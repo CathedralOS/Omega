@@ -8,6 +8,9 @@ use publish_canonical_psiart.omg as publisher;
 use production/publication/translation_arenas.omg as arenas_mod;
 use production/publication/structure/machines.omg;
 use production/publication/structure/blocks.omg;
+use production/machines/machine_results.omg;
+use production/publication/structure/block_state.omg;
+use production/publication/values/value_bindings.omg;
 use production/machines/call_arguments.omg;
 use production/machines/machine_order.omg as order;
 use production/machines/callbacks.omg;
@@ -286,6 +289,7 @@ machine test_call_and_constructor_type_matching()
             require_ok(|lowered|::append_inst(@mutable program, call_block, |lowered|::OP_LOAD_LOCAL, 26u32, 0u32, 0u32, 0u64) != 0u32);
             require_ok(|lowered|::append_inst(@mutable program, call_block, |lowered|::OP_CALL, 25u32, 9u32, 0u32, 1u64) != 0u32);
             require_ok(|lowered|::append_arg(@mutable program, 1u32));
+            require_ok(|lowered|::rebuild_machine_spec_index(@mutable program));
 
             match |publisher|::create_arena() {
                 |publisher|::CreateArenaOutcome::Failed -> {
@@ -710,6 +714,7 @@ machine test_affine_sum_param_joins()
             };
             ws.input.structural_param_count = 1u64;
             ws.input.structural_place_count = 2u64;
+            ws.input.structural_place_count = 2u64;
 
             // Path [Case(2), Field(1)] for Open.pipe (segs 0..2), and [Case(3), Field(2)] for partial Pair.a (segs 2..4).
             ws.input.path_segs[0] = |codec|::PublishedPathSeg { tag: |declaration|::SEG_CASE, u64_a: 2u64, .. };
@@ -949,4 +954,477 @@ public machine test_s07_decomposed_linear_parameters()
     crashes? Trap
 {
     test_decomposed_linear_parameters();
+}
+
+// 6. Stage 07 TERM_TAIL_CALL terminator emission (positive scalar + unit twins,
+//    plus fail-closed negative twins for unknown callee and wrong arity).
+machine test_tail_call_terminator_twins()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |lowered|::lowered_program_create() {
+        |lowered|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lowered|::LoweredProgramCreateOutcome::Ok { program as owned_program } -> {
+            mutable program: |lowered|::LoweredProgram = move owned_program;
+            init_base_types(@mutable program, 4u64, 20u64);
+            // Machine 1 (scalar callee): (u64) -> u64
+            let local_m1: u32 = |lowered|::append_local(@mutable program, 1u32, |facts|::TYPE_U64, true, false);
+            require_ok(local_m1 != 0u32);
+            require_ok(|lowered|::append_machine(
+                @mutable program,
+                |lowered|::LoweredMachine {
+                    sym_id: 1u32,
+                    spec_id: 1u32,
+                    param_start: 0u32,
+                    param_count: 1u32,
+                    return_type: |facts|::TYPE_U64,
+                    ..
+                }
+            ) != 0u32);
+            // Machine 2 (unit callee): () -> ()
+            require_ok(|lowered|::append_machine(
+                @mutable program,
+                |lowered|::LoweredMachine {
+                    sym_id: 2u32,
+                    spec_id: 2u32,
+                    param_start: 1u32,
+                    param_count: 0u32,
+                    return_type: |facts|::TYPE_UNIT,
+                    ..
+                }
+            ) != 0u32);
+            // Arg 0 -> value 1 (scalar param)
+            require_ok(|lowered|::append_inst(@mutable program, 1u32, |lowered|::OP_PARAM, |facts|::TYPE_U64, 0u32, 0u32, 0u64) != 0u32);
+            require_ok(|lowered|::append_arg(@mutable program, 1u32));
+
+            match |publisher|::create_arena() {
+                |publisher|::CreateArenaOutcome::Failed -> {
+                    |lowered|::lowered_program_release(move program);
+                    crash Trap;
+                },
+                |publisher|::CreateArenaOutcome::Ok { arena as owned_arena } -> {
+                    mutable arena: |publisher|::CanonicalPublishArena = move owned_arena;
+                    require_ok(|publisher|::ensure_test_arena_capacity(@mutable arena));
+                    mutable ws: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable arena);
+                    match |arenas_mod|::create(4u64, 4u64, 20u64, 4u64, 4u64, 4u64) {
+                        |arenas_mod|::TranslationArenasCreateOutcome::Failed -> {
+                            |publisher|::release_arena(move arena);
+                            |lowered|::lowered_program_release(move program);
+                            crash Trap;
+                        },
+                        |arenas_mod|::TranslationArenasCreateOutcome::Ok { arenas as owned_arenas } -> {
+                            mutable arenas: |arenas_mod|::Stage07TranslationArenas = move owned_arenas;
+                            require_ok(|cleanup|::reset(@mutable arenas.ownership, 4u64, 0u64));
+                            |arenas_mod|::set_val_remap(@mutable arenas, 0u64, 1u64);
+                            |arenas_mod|::set_val_types(@mutable arenas, 0u64, |value_bindings|::pack_scalar_type(|scalar_body|::unsigned_type(64u16)));
+                            match |checked_verdict|::verdict_create() {
+                                |checked_verdict|::VerdictCreateOutcome::Failed -> {
+                                    |arenas_mod|::release(move arenas);
+                                    |publisher|::release_arena(move arena);
+                                    |lowered|::lowered_program_release(move program);
+                                    crash Trap;
+                                },
+                                |checked_verdict|::VerdictCreateOutcome::Ok { verdict as owned_verdict } -> {
+                                    let verdict: |checked_verdict|::CheckedProgramVerdict = move owned_verdict;
+                                    let roots: |cleanup|::BlockRoots = |cleanup|::BlockRoots { .. };
+                                    require_ok(ws.input.blocks.rows.length >= 4u64);
+                                    let u64_carrier: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
+                                    let scalar_shape: |machine_results|::Shape = |machine_results|::Shape { source: |facts|::TYPE_U64, carrier: u64_carrier, .. };
+                                    let unit_shape: |machine_results|::Shape = |machine_results|::Shape {
+                                        source: |facts|::TYPE_UNIT,
+                                        carrier: |scalar_body|::unit_result_type(),
+                                        ..
+                                    };
+                                    let initial_state: |block_state|::MachineBlockState = |block_state|::MachineBlockState {
+                                        machine_id: 2u64,
+                                        next_op_id: 1u64,
+                                        next_value_id: 2u64,
+                                        next_edge_id: 1u64,
+                                        ..
+                                    };
+                                    // Positive twin 1: scalar TERM_TAIL_CALL -> OP_CALL + ScalarExit::Return
+                                    let scalar_tail_block: |lowered|::LoweredBlock = |lowered|::LoweredBlock {
+                                        terminator_kind: |lowered|::TERM_TAIL_CALL,
+                                        term_val_a: 1u32,
+                                        term_val_b: 0u32,
+                                        term_target_true: 1u32,
+                                        ..
+                                    };
+                                    let res_scalar: |block_state|::MachineBlockState = |blocks|::finish_tail_call_exit(
+                                        @program.types,
+                                        @verdict,
+                                        @program,
+                                        scalar_tail_block,
+                                        scalar_shape,
+                                        @roots,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        1u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        initial_state,
+                                        @mutable ws,
+                                        @mutable arenas
+                                    );
+                                    require_ok(res_scalar.error_code == |publisher|::CANONICAL_PUB_OK);
+                                    require_ok(ws.input.op_count == 1u64 && ws.input.blocks.count == 1u64 && ws.input.blocks.rows.length >= 2u64);
+                                    let exit0_ok: bool8 = match ws.input.blocks.rows[0u64].exit {
+                                        |scalar_body|::ScalarExit::Return { edge, value } -> edge == 1u64 && value == 2u64,
+                                        _ -> false
+                                    };
+                                    require_ok(exit0_ok);
+
+                                    // Positive twin 2: unit TERM_TAIL_CALL -> OP_CALL + ScalarExit::ReturnUnit
+                                    let unit_tail_block: |lowered|::LoweredBlock = |lowered|::LoweredBlock {
+                                        terminator_kind: |lowered|::TERM_TAIL_CALL,
+                                        term_val_a: 2u32,
+                                        term_val_b: 0u32,
+                                        term_target_true: 0u32,
+                                        ..
+                                    };
+                                    let res_unit: |block_state|::MachineBlockState = |blocks|::finish_tail_call_exit(
+                                        @program.types,
+                                        @verdict,
+                                        @program,
+                                        unit_tail_block,
+                                        unit_shape,
+                                        @roots,
+                                        ws.input.op_count,
+                                        ws.input.struct_op_count,
+                                        1u64,
+                                        2u64,
+                                        0u64,
+                                        0u64,
+                                        ws.input.op_count,
+                                        res_scalar,
+                                        @mutable ws,
+                                        @mutable arenas
+                                    );
+                                    require_ok(res_unit.error_code == |publisher|::CANONICAL_PUB_OK);
+                                    require_ok(ws.input.blocks.count == 2u64);
+                                    let exit1_ok: bool8 = match ws.input.blocks.rows[1u64].exit {
+                                        |scalar_body|::ScalarExit::ReturnUnit { edge } -> edge == 2u64,
+                                        _ -> false
+                                    };
+                                    require_ok(exit1_ok);
+
+                                    // Negative twin 1: unknown callee fails closed.
+                                    let bad_callee_block: |lowered|::LoweredBlock = |lowered|::LoweredBlock {
+                                        terminator_kind: |lowered|::TERM_TAIL_CALL,
+                                        term_val_a: 999u32,
+                                        term_val_b: 0u32,
+                                        term_target_true: 0u32,
+                                        ..
+                                    };
+                                    let res_bad_callee: |block_state|::MachineBlockState = |blocks|::finish_tail_call_exit(
+                                        @program.types,
+                                        @verdict,
+                                        @program,
+                                        bad_callee_block,
+                                        unit_shape,
+                                        @roots,
+                                        ws.input.op_count,
+                                        ws.input.struct_op_count,
+                                        2u64,
+                                        3u64,
+                                        0u64,
+                                        0u64,
+                                        ws.input.op_count,
+                                        res_unit,
+                                        @mutable ws,
+                                        @mutable arenas
+                                    );
+                                    require_ok(res_bad_callee.error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+                                    // Negative twin 2: wrong arity fails closed.
+                                    let bad_arity_block: |lowered|::LoweredBlock = |lowered|::LoweredBlock {
+                                        terminator_kind: |lowered|::TERM_TAIL_CALL,
+                                        term_val_a: 2u32,
+                                        term_val_b: 0u32,
+                                        term_target_true: 1u32,
+                                        ..
+                                    };
+                                    let res_bad_arity: |block_state|::MachineBlockState = |blocks|::finish_tail_call_exit(
+                                        @program.types,
+                                        @verdict,
+                                        @program,
+                                        bad_arity_block,
+                                        unit_shape,
+                                        @roots,
+                                        ws.input.op_count,
+                                        ws.input.struct_op_count,
+                                        2u64,
+                                        3u64,
+                                        0u64,
+                                        0u64,
+                                        ws.input.op_count,
+                                        res_unit,
+                                        @mutable ws,
+                                        @mutable arenas
+                                    );
+                                    require_ok(res_bad_arity.error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+                                    |checked_verdict|::verdict_release(move verdict);
+                                }
+                            };
+
+                            |arenas_mod|::release(move arenas);
+                        }
+                    };
+                    |publisher|::release_arena(move arena);
+                }
+            };
+            |lowered|::lowered_program_release(move program);
+        }
+    };
+}
+
+// 7. Depth >= 3 nested partial-affine residual cleanup + exhaustive FieldType
+//    variants (positive + fail-closed negative twins).
+machine test_deep_partial_affine_and_field_types_twins()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |publisher|::create_arena() {
+        |publisher|::CreateArenaOutcome::Failed -> {
+            crash Trap;
+        },
+        |publisher|::CreateArenaOutcome::Ok { arena as owned_arena } -> {
+            mutable arena: |publisher|::CanonicalPublishArena = move owned_arena;
+            require_ok(|publisher|::ensure_test_arena_capacity(@mutable arena));
+            mutable ws: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable arena);
+            match |cleanup|::create(6u64) {
+                |cleanup|::ParameterFlowCreateOutcome::Failed -> {
+                    |publisher|::release_arena(move arena);
+                    crash Trap;
+                },
+                |cleanup|::ParameterFlowCreateOutcome::Ok { flow as owned_flow } -> {
+                    mutable flow: |cleanup|::ParameterFlow = move owned_flow;
+                    require_ok(|cleanup|::reset(@mutable flow, 6u64, 0u64));
+                    require_ok(ws.input.structural_types.length >= 6u64 && ws.input.structural_fields.length >= 11u64);
+                    require_ok(ws.input.path_segs.length >= 16u64 && ws.input.struct_args.length >= 4u64 && ws.input.structural_params.length >= 2u64);
+
+                    // Type 1 (Top, affine): field 1 -> Outer (type 2)
+                    ws.input.structural_types[0] = |codec|::PublishedStructuralTypeSpec {
+                        id: 1u64,
+                        multiplicity: |declaration|::MULTIPLICITY_AFFINE,
+                        first_field: 0u64,
+                        field_count: 1u64,
+                        ..
+                    };
+                    // Type 2 (Outer, affine): field 2 -> Inner (type 3)
+                    ws.input.structural_types[1] = |codec|::PublishedStructuralTypeSpec {
+                        id: 2u64,
+                        multiplicity: |declaration|::MULTIPLICITY_AFFINE,
+                        first_field: 1u64,
+                        field_count: 1u64,
+                        ..
+                    };
+                    // Type 3 (Inner, affine): fields 3..8 (Leaf, Leaf, IeeeFloat, BoundedInteger, PredicateByteSequence, AtomicBoundedInteger, ErasedScalar)
+                    ws.input.structural_types[2] = |codec|::PublishedStructuralTypeSpec {
+                        id: 3u64,
+                        multiplicity: |declaration|::MULTIPLICITY_AFFINE,
+                        first_field: 2u64,
+                        field_count: 7u64,
+                        ..
+                    };
+                    // Type 4 (Leaf, affine disposable)
+                    ws.input.structural_types[3] = |codec|::PublishedStructuralTypeSpec {
+                        id: 4u64,
+                        shape_tag: |stype|::TAG_RECORD_PACKED,
+                        multiplicity: |declaration|::MULTIPLICITY_AFFINE,
+                        descriptor_cleanup: true,
+                        no_code_affine_cleanup: true,
+                        ..
+                    };
+                    // Type 5 (RawLinear, linear non-disposable without nominal cleanup)
+                    ws.input.structural_types[4] = |codec|::PublishedStructuralTypeSpec {
+                        id: 5u64,
+                        multiplicity: |declaration|::MULTIPLICITY_LINEAR,
+                        owns_linear_claim: true,
+                        ..
+                    };
+                    // Type 6 (BadInner, affine): field 10 -> RawLinear (type 5), field 11 -> Leaf (type 4)
+                    ws.input.structural_types[5] = |codec|::PublishedStructuralTypeSpec {
+                        id: 6u64,
+                        multiplicity: |declaration|::MULTIPLICITY_AFFINE,
+                        first_field: 9u64,
+                        field_count: 2u64,
+                        ..
+                    };
+                    ws.input.structural_type_count = 6u64;
+
+                    // Fields 1..11 (1-based IDs at slots 0..10)
+                    ws.input.structural_fields[0] = |codec|::PublishedStructuralField {
+                        id: 1u64,
+                        relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+                        field_type: |sfield|::FieldType::Structural { type_id: 2u64 },
+                        ..
+                    };
+                    ws.input.structural_fields[1] = |codec|::PublishedStructuralField {
+                        id: 2u64,
+                        relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+                        field_type: |sfield|::FieldType::Structural { type_id: 3u64 },
+                        ..
+                    };
+                    ws.input.structural_fields[2] = |codec|::PublishedStructuralField {
+                        id: 3u64,
+                        relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+                        field_type: |sfield|::FieldType::Structural { type_id: 4u64 },
+                        ..
+                    };
+                    ws.input.structural_fields[3] = |codec|::PublishedStructuralField {
+                        id: 4u64,
+                        relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+                        field_type: |sfield|::FieldType::Structural { type_id: 4u64 },
+                        ..
+                    };
+                    ws.input.structural_fields[4] = |codec|::PublishedStructuralField {
+                        id: 5u64,
+                        relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+                        field_type: |sfield|::FieldType::IeeeFloat { format: 2u8 },
+                        ..
+                    };
+                    ws.input.structural_fields[5] = |codec|::PublishedStructuralField {
+                        id: 6u64,
+                        relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+                        field_type: |sfield|::FieldType::BoundedInteger { .. },
+                        ..
+                    };
+                    ws.input.structural_fields[6] = |codec|::PublishedStructuralField {
+                        id: 7u64,
+                        relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+                        field_type: |sfield|::FieldType::PredicateByteSequence { .. },
+                        inline_carrier: 4u64,
+                        ..
+                    };
+                    ws.input.structural_fields[7] = |codec|::PublishedStructuralField {
+                        id: 8u64,
+                        relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+                        field_type: |sfield|::FieldType::AtomicBoundedInteger { .. },
+                        inline_carrier: 4u64,
+                        ..
+                    };
+                    ws.input.structural_fields[8] = |codec|::PublishedStructuralField {
+                        id: 9u64,
+                        relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+                        field_type: |sfield|::FieldType::ErasedScalar { .. },
+                        ..
+                    };
+                    ws.input.structural_fields[9] = |codec|::PublishedStructuralField {
+                        id: 10u64,
+                        relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+                        field_type: |sfield|::FieldType::Structural { type_id: 5u64 },
+                        ..
+                    };
+                    ws.input.structural_fields[10] = |codec|::PublishedStructuralField {
+                        id: 11u64,
+                        relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+                        field_type: |sfield|::FieldType::Structural { type_id: 4u64 },
+                        ..
+                    };
+                    ws.input.structural_field_count = 11u64;
+
+                    // Path [SEG_FIELD(1), SEG_FIELD(2), SEG_FIELD(3)] (depth 3!)
+                    ws.input.path_segs[0] = |codec|::PublishedPathSeg { tag: |declaration|::SEG_FIELD, u64_a: 1u64, .. };
+                    ws.input.path_segs[1] = |codec|::PublishedPathSeg { tag: |declaration|::SEG_FIELD, u64_a: 2u64, .. };
+                    ws.input.path_segs[2] = |codec|::PublishedPathSeg { tag: |declaration|::SEG_FIELD, u64_a: 3u64, .. };
+                    ws.input.path_seg_count = 3u64;
+
+                    ws.input.structural_params[0] = |codec|::PublishedStructuralParam {
+                        place_id: 1u64,
+                        structural_type: 1u64,
+                        access: |declaration|::ACCESS_OWNED,
+                        multiplicity: |declaration|::MULTIPLICITY_AFFINE,
+                        ..
+                    };
+                    ws.input.structural_param_count = 1u64;
+                    ws.input.structural_place_count = 2u64;
+
+                    // Move arg 0: depth-3 owned move of place 1 along [1, 2, 3]
+                    ws.input.struct_args[0] = |codec|::PublishedStructArg {
+                        place_id: 1u64,
+                        access: |declaration|::ACCESS_OWNED,
+                        first_seg: 0u32,
+                        seg_count: 3u32
+                    };
+                    ws.input.struct_arg_count = 1u64;
+
+                    // Positive twin: return_discards settles depth-3 siblings (fields 4, 7, 8 via TAG_CLEANUP_DISCARD_RESIDUAL
+                    // with seg_count==3; skips IeeeFloat/BoundedInteger/ErasedScalar trivially) + RetireHome(1)!
+                    mutable roots_ok: |cleanup|::BlockRoots = |cleanup|::BlockRoots { first_param: 0u64, end_param: 1u64, first_arg: 0u64, .. };
+                    require_ok(|cleanup|::index_transfers(@ws.input, @mutable flow));
+                    require_ok(|cleanup|::return_discards(@mutable ws.input, @roots_ok, @mutable flow, 0u64, 0u64, 0u64, false));
+                    require_ok(ws.input.cleanup_action_count == 4u64 && ws.input.cleanup_actions.length >= 4u64);
+                    require_ok(ws.input.cleanup_actions[0].tag == |cleanup|::TAG_CLEANUP_DISCARD_RESIDUAL && ws.input.cleanup_actions[0].seg_count == 3u32);
+                    require_ok(ws.input.cleanup_actions[1].tag == |cleanup|::TAG_CLEANUP_DISCARD_RESIDUAL && ws.input.cleanup_actions[1].seg_count == 3u32);
+                    require_ok(ws.input.cleanup_actions[2].tag == |cleanup|::TAG_CLEANUP_DISCARD_RESIDUAL && ws.input.cleanup_actions[2].seg_count == 3u32);
+                    require_ok(ws.input.cleanup_actions[3].tag == |cleanup|::TAG_CLEANUP_RETIRE_HOME && ws.input.cleanup_actions[3].place_id == 1u64);
+
+                    // Negative twin 1: mismatched depth-3 prefixes in the same window MUST fail closed.
+                    let seg_base: u64 = ws.input.path_seg_count;
+                    require_ok(seg_base <= 4294967292u64 && ws.input.path_segs.length >= 3u64 && seg_base <= ws.input.path_segs.length - 3u64);
+                    ws.input.path_segs[seg_base] = |codec|::PublishedPathSeg { tag: |declaration|::SEG_FIELD, u64_a: 1u64, .. };
+                    ws.input.path_segs[seg_base + 1u64] = |codec|::PublishedPathSeg { tag: |declaration|::SEG_FIELD, u64_a: 99u64, .. };
+                    ws.input.path_segs[seg_base + 2u64] = |codec|::PublishedPathSeg { tag: |declaration|::SEG_FIELD, u64_a: 4u64, .. };
+                    ws.input.path_seg_count = seg_base + 3u64;
+                    ws.input.struct_args[1] = |codec|::PublishedStructArg {
+                        place_id: 1u64,
+                        access: |declaration|::ACCESS_OWNED,
+                        first_seg: seg_base as u32,
+                        seg_count: 3u32
+                    };
+                    ws.input.struct_arg_count = 2u64;
+                    require_ok(|cleanup|::index_transfers(@ws.input, @mutable flow));
+                    require_ok(!|cleanup|::return_discards(@mutable ws.input, @roots_ok, @mutable flow, 0u64, 0u64, 1u64, false));
+
+                    // Negative twin 2: depth-1 move leaving non-disposable RawLinear sibling (field 10 of BadInner) MUST fail closed.
+                    let bad_seg: u64 = ws.input.path_seg_count;
+                    require_ok(bad_seg <= 4294967294u64 && ws.input.path_segs.length >= 1u64 && bad_seg <= ws.input.path_segs.length - 1u64);
+                    ws.input.path_segs[bad_seg] = |codec|::PublishedPathSeg { tag: |declaration|::SEG_FIELD, u64_a: 11u64, .. };
+                    ws.input.path_seg_count = bad_seg + 1u64;
+                    ws.input.structural_params[1] = |codec|::PublishedStructuralParam {
+                        place_id: 2u64,
+                        structural_type: 6u64,
+                        access: |declaration|::ACCESS_OWNED,
+                        multiplicity: |declaration|::MULTIPLICITY_AFFINE,
+                        ..
+                    };
+                    ws.input.structural_param_count = 2u64;
+                    ws.input.struct_args[2] = |codec|::PublishedStructArg {
+                        place_id: 2u64,
+                        access: |declaration|::ACCESS_OWNED,
+                        first_seg: bad_seg as u32,
+                        seg_count: 1u32
+                    };
+                    ws.input.struct_arg_count = 3u64;
+                    mutable roots_bad: |cleanup|::BlockRoots = |cleanup|::BlockRoots { first_param: 1u64, end_param: 2u64, first_arg: 2u64, .. };
+                    require_ok(|cleanup|::index_transfers(@ws.input, @mutable flow));
+                    require_ok(!|cleanup|::return_discards(@mutable ws.input, @roots_bad, @mutable flow, 0u64, 0u64, 2u64, false));
+
+                    |cleanup|::release(move flow);
+                }
+            };
+            |publisher|::release_arena(move arena);
+        }
+    };
+}
+
+public machine test_s07_tail_call_terminator_twins()
+    satisfies PsiR9S07CallsParamsJoinsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    test_tail_call_terminator_twins();
+}
+
+public machine test_s07_deep_partial_affine_and_field_types_twins()
+    satisfies PsiR9S07CallsParamsJoinsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    test_deep_partial_affine_and_field_types_twins();
 }

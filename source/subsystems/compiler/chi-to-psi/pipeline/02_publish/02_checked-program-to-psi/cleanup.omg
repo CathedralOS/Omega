@@ -27,6 +27,7 @@ public data InheritedLocals [copy] {
 const CONSUMED_MASK_BITS: u64 = 64u64;
 // Canonical cleanup action wire tags matching `structural_place_wire.omg`.
 public const TAG_CLEANUP_DISCARD_ROOT: u8 = 1u8;
+public const TAG_CLEANUP_DISCARD_RESIDUAL: u8 = 2u8;
 public const TAG_CLEANUP_RETIRE_HOME: u8 = 4u8;
 public const TAG_CLEANUP_INVOKE_OWNED: u8 = 6u8;
 
@@ -869,14 +870,14 @@ machine field_needs_settlement(
                     type_id == 0 || type_id > input.structural_type_count || type_id > input.structural_types.length || input.structural_types[type_id - 1].id != type_id
                         || input.structural_types[type_id - 1].multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED || input.structural_types[type_id - 1].owns_linear_claim
                         || input.structural_types[type_id - 1].has_nominal_cleanup,
-                |fields|::FieldType::Erased { .. } -> true,
-                |fields|::FieldType::IeeeFloat { .. } -> true,
+                |fields|::FieldType::Erased { .. } -> false,
+                |fields|::FieldType::IeeeFloat { .. } -> false,
                 |fields|::FieldType::ByteSequence { .. } -> true,
-                |fields|::FieldType::BoundedInteger { .. } -> true,
+                |fields|::FieldType::BoundedInteger { .. } -> false,
                 |fields|::FieldType::PredicateByteSequence { .. } -> true,
                 |fields|::FieldType::Atomic { .. } -> true,
                 |fields|::FieldType::AtomicBoundedInteger { .. } -> true,
-                |fields|::FieldType::ErasedScalar { .. } -> true
+                |fields|::FieldType::ErasedScalar { .. } -> false
             }
     };
     needs
@@ -2211,7 +2212,7 @@ machine carry_edge(
             head == 0 -> true,
             _ -> {
                 let summary: WindowMoveSummary = move_list_validate_and_summary(input, move_nodes, param.place_id, head);
-                let span: ParentFieldSpan = parent_field_span(input, type_id, summary.seg_count, summary.case_id, false);
+                let span: ParentFieldSpan = parent_field_span(input, type_id, summary.first_seg, summary.seg_count, false);
                 summary.kind == WINDOW_MOVE_PROJECTED && summary.seg_count == 2u32 && span.valid && move_list_all_fields_in_span(input, move_nodes, head, span)
                     && payload_moved(input, move_nodes, head, span.first_field, span.field_count)
             }
@@ -3999,15 +4000,15 @@ const WINDOW_MOVE_INVALID: u8 = 3u8;
 data WindowMoveSummary [copy] {
     kind: u8;
     move_count: u64;
+    first_seg: u32;
     seg_count: u32;
-    case_id: u64;
     exemplar_slot: u64;
 }
 
 data ProjectedPathKey [copy] {
     valid: bool8;
+    first_seg: u32;
     seg_count: u32;
-    case_id: u64;
     field_id: u64;
 }
 
@@ -4061,32 +4062,82 @@ machine is_place_owned_move_slot(
     outcome
 }
 
+machine valid_prefix_segments(
+    input: @|codec|::CanonicalPublishInput,
+    first_seg: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0u64 {
+        true -> true,
+        false -> {
+            let slot: u64 = first_seg +| (remaining -| 1u64);
+            match slot >= input.path_seg_count || slot >= input.path_segs.length {
+                true -> false,
+                false -> {
+                    let seg: |codec|::PublishedPathSeg = input.path_segs[slot];
+                    let seg_ok: bool8 = (seg.tag == |tags|::SEG_FIELD || seg.tag == |tags|::SEG_CASE) && seg.u64_a != 0u64;
+                    match seg_ok {
+                        true -> valid_prefix_segments(input, first_seg, remaining - 1u64),
+                        false -> false
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine same_prefix(
+    input: @|codec|::CanonicalPublishInput,
+    first_a: u64,
+    first_b: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0u64 {
+        true -> true,
+        false -> {
+            let offset: u64 = remaining -| 1u64;
+            let slot_a: u64 = first_a +| offset;
+            let slot_b: u64 = first_b +| offset;
+            match slot_a >= input.path_seg_count || slot_a >= input.path_segs.length || slot_b >= input.path_seg_count || slot_b >= input.path_segs.length {
+                true -> false,
+                false -> {
+                    let seg_a: |codec|::PublishedPathSeg = input.path_segs[slot_a];
+                    let seg_b: |codec|::PublishedPathSeg = input.path_segs[slot_b];
+                    match seg_a.tag == seg_b.tag && seg_a.u64_a == seg_b.u64_a {
+                        true -> same_prefix(input, first_a, first_b, remaining - 1u64),
+                        false -> false
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
 machine projected_path_key(
     input: @|codec|::CanonicalPublishInput,
     moved: |codec|::PublishedStructArg
 ) -> ProjectedPathKey {
     let invalid: ProjectedPathKey = ProjectedPathKey { .. };
     let first_seg: u64 = moved.first_seg as u64;
-    let leaf: u64 = first_seg +| ((moved.seg_count as u64) -| 1u64);
+    let count: u64 = moved.seg_count as u64;
+    let leaf: u64 = first_seg +| (count -| 1u64);
     let outcome: ProjectedPathKey = match {
-        moved.seg_count == 0u32 || moved.seg_count > 2u32 || first_seg >= input.path_segs.length || leaf >= input.path_seg_count || leaf >= input.path_segs.length ->
-            invalid,
+        count == 0u64 || first_seg >= input.path_segs.length || leaf >= input.path_seg_count || leaf >= input.path_segs.length -> invalid,
         _ -> {
             let leaf_seg: |codec|::PublishedPathSeg = input.path_segs[leaf];
-            let prefix_seg: |codec|::PublishedPathSeg = input.path_segs[first_seg];
-            match {
-                leaf_seg.tag != |tags|::SEG_FIELD || leaf_seg.u64_a == 0u64 -> invalid,
-                moved.seg_count == 1u32 -> ProjectedPathKey {
+            let prefix_len: u64 = count -| 1u64;
+            match leaf_seg.tag != |tags|::SEG_FIELD || leaf_seg.u64_a == 0u64 || !valid_prefix_segments(input, first_seg, prefix_len) {
+                true -> invalid,
+                false -> ProjectedPathKey {
                         valid: true,
-                        seg_count: 1u32,
-                        case_id: 0u64,
-                        field_id: leaf_seg.u64_a
-                    },
-                prefix_seg.tag != |tags|::SEG_CASE || prefix_seg.u64_a == 0u64 -> invalid,
-                _ -> ProjectedPathKey {
-                        valid: true,
-                        seg_count: 2u32,
-                        case_id: prefix_seg.u64_a,
+                        first_seg: moved.first_seg,
+                        seg_count: moved.seg_count,
                         field_id: leaf_seg.u64_a
                     }
             }
@@ -4159,8 +4210,8 @@ machine classify_place_window(
                                     WindowMoveSummary {
                                         kind: WINDOW_MOVE_PROJECTED,
                                         move_count: 1u64,
+                                        first_seg: key.first_seg,
                                         seg_count: key.seg_count,
-                                        case_id: key.case_id,
                                         exemplar_slot: window_end
                                     }
                             }
@@ -4228,13 +4279,14 @@ machine classify_place_window(
                                             WindowMoveSummary {
                                                 kind: WINDOW_MOVE_PROJECTED,
                                                 move_count: 1u64,
+                                                first_seg: key.first_seg,
                                                 seg_count: key.seg_count,
-                                                case_id: key.case_id,
                                                 exemplar_slot: cursor + 1u64
                                             }
                                         ),
                                     acc.kind != WINDOW_MOVE_PROJECTED -> invalid_summary,
-                                    acc.seg_count != key.seg_count || acc.case_id != key.case_id -> invalid_summary,
+                                    acc.seg_count != key.seg_count || !same_prefix(input, acc.first_seg as u64, key.first_seg as u64, (acc.seg_count as u64) -| 1u64) ->
+                                        invalid_summary,
                                     window_contains_field(input, place, mark, window_start, cursor, key.field_id) -> invalid_summary,
                                     _ ->
                                         scan_window(
@@ -4247,8 +4299,8 @@ machine classify_place_window(
                                             WindowMoveSummary {
                                                 kind: WINDOW_MOVE_PROJECTED,
                                                 move_count: acc.move_count +| 1u64,
+                                                first_seg: acc.first_seg,
                                                 seg_count: acc.seg_count,
-                                                case_id: acc.case_id,
                                                 exemplar_slot: cursor + 1u64
                                             }
                                         )
@@ -4347,8 +4399,8 @@ machine move_list_validate_and_summary(
                                 WindowMoveSummary {
                                     kind: WINDOW_MOVE_PROJECTED,
                                     move_count: 1u64,
+                                    first_seg: head_key.first_seg,
                                     seg_count: head_key.seg_count,
-                                    case_id: head_key.case_id,
                                     exemplar_slot: head_arg_slot
                                 },
                                 head_key.field_id
@@ -4384,12 +4436,8 @@ machine move_list_validate_and_summary(
                         let moved: |codec|::PublishedStructArg = input.struct_args[argument_slot - 1u64];
                         let key: ProjectedPathKey = projected_path_key(input, moved);
                         match moved.place_id != place || moved.access != |tags|::ACCESS_OWNED || !key.valid || key.seg_count != acc.seg_count
-                                || key.case_id != acc.case_id || key.field_id == head_field || move_list_contains_field(
-                                input,
-                                move_nodes,
-                                previous_node,
-                                key.field_id
-                            ) {
+                                || !same_prefix(input, acc.first_seg as u64, key.first_seg as u64, (acc.seg_count as u64) -| 1u64) || key.field_id == head_field
+                                || move_list_contains_field(input, move_nodes, previous_node, key.field_id) {
                             true -> invalid_summary,
                             false ->
                                 walk_list(
@@ -4400,8 +4448,8 @@ machine move_list_validate_and_summary(
                                     WindowMoveSummary {
                                         kind: WINDOW_MOVE_PROJECTED,
                                         move_count: acc.move_count +| 1u64,
+                                        first_seg: acc.first_seg,
                                         seg_count: acc.seg_count,
-                                        case_id: acc.case_id,
                                         exemplar_slot: acc.exemplar_slot
                                     },
                                     head_field
@@ -4468,8 +4516,12 @@ machine append_window_projected_moves(
                                             false -> {
                                                 let head_arg: |codec|::PublishedStructArg = input.struct_args[head_slot - 1u64];
                                                 let head_key: ProjectedPathKey = projected_path_key(input, head_arg);
-                                                head_arg.place_id == place && head_key.valid && head_key.seg_count == key.seg_count && head_key.case_id == key.case_id
-                                                    && !move_list_contains_field(input, existing_nodes, current_head, key.field_id)
+                                                head_arg.place_id == place && head_key.valid && head_key.seg_count == key.seg_count && same_prefix(
+                                                    input,
+                                                    head_key.first_seg as u64,
+                                                    key.first_seg as u64,
+                                                    (key.seg_count as u64) -| 1u64
+                                                ) && !move_list_contains_field(input, existing_nodes, current_head, key.field_id)
                                             }
                                         }
                                     }
@@ -4632,15 +4684,34 @@ machine residual_field_disposable(
     outcome
 }
 
+machine field_child_storage_type(
+    field: |codec|::PublishedStructuralField
+) -> u64 {
+    let outcome: u64 = match field.field_type {
+        |fields|::FieldType::Structural { type_id } -> type_id,
+        |fields|::FieldType::ByteSequence { .. } -> field.inline_carrier,
+        |fields|::FieldType::PredicateByteSequence { .. } -> field.inline_carrier,
+        |fields|::FieldType::Atomic { .. } -> field.inline_carrier,
+        |fields|::FieldType::AtomicBoundedInteger { .. } -> field.inline_carrier,
+        |fields|::FieldType::Scalar { .. } -> 0u64,
+        |fields|::FieldType::IeeeFloat { .. } -> 0u64,
+        |fields|::FieldType::BoundedInteger { .. } -> 0u64,
+        |fields|::FieldType::Erased { .. } -> 0u64,
+        |fields|::FieldType::ErasedScalar { .. } -> 0u64
+    };
+    outcome
+}
+
 machine parent_field_span(
     input: @|codec|::CanonicalPublishInput,
     entry_id: u64,
+    first_seg: u32,
     seg_count: u32,
-    case_id: u64,
     decomposed: bool8
 ) -> ParentFieldSpan {
     let invalid: ParentFieldSpan = ParentFieldSpan { .. };
-    let outcome: ParentFieldSpan = match entry_id == 0u64 || entry_id > input.structural_type_count || entry_id > input.structural_types.length {
+    let outcome: ParentFieldSpan = match entry_id == 0u64 || entry_id > input.structural_type_count || entry_id > input.structural_types.length
+            || seg_count == 0u32 {
         true -> invalid,
         false -> {
             let parent: |codec|::PublishedStructuralTypeSpec = input.structural_types[entry_id - 1u64];
@@ -4653,29 +4724,115 @@ machine parent_field_span(
                         first_field: parent.first_field,
                         field_count: parent.field_count
                     },
-                seg_count != 2u32 || case_id == 0u64 || parent.field_count != 0u64 -> invalid,
-                _ -> {
-                    let case_index: u64 = case_id - 1u64;
-                    match case_index < parent.first_case || case_index -| parent.first_case >= parent.case_count || case_index >= input.structural_case_count
-                            || case_index >= input.structural_cases.length {
-                        true -> invalid,
-                        false -> {
-                            let variant: |codec|::PublishedStructuralCase = input.structural_cases[case_index];
-                            match variant.id == case_id {
-                                true -> ParentFieldSpan {
-                                        valid: true,
-                                        first_field: variant.first_field,
-                                        field_count: variant.field_count
-                                    },
-                                false -> invalid
-                            }
-                        }
-                    }
-                }
+                _ ->
+                    walk_prefix_span(
+                        input,
+                        first_seg as u64,
+                        0u64,
+                        (seg_count as u64) -| 1u64,
+                        parent.first_field,
+                        parent.field_count,
+                        parent.first_case,
+                        parent.case_count
+                    )
             }
         }
     };
     outcome
+
+    machine walk_prefix_span(
+        input: @|codec|::CanonicalPublishInput,
+        base_seg: u64,
+        offset: u64,
+        prefix_len: u64,
+        cur_first_field: u64,
+        cur_field_count: u64,
+        cur_first_case: u64,
+        cur_case_count: u64
+    ) -> ParentFieldSpan
+        requires offset <= prefix_len
+        terminates by prefix_len - offset
+    {
+        let invalid_span: ParentFieldSpan = ParentFieldSpan { .. };
+        let outcome: ParentFieldSpan = match offset == prefix_len {
+            true -> ParentFieldSpan {
+                    valid: true,
+                    first_field: cur_first_field,
+                    field_count: cur_field_count
+                },
+            false -> {
+                let seg_slot: u64 = base_seg +| offset;
+                match seg_slot >= input.path_seg_count || seg_slot >= input.path_segs.length {
+                    true -> invalid_span,
+                    false -> {
+                        let seg: |codec|::PublishedPathSeg = input.path_segs[seg_slot];
+                        match {
+                            seg.tag == |tags|::SEG_CASE -> {
+                                let case_id: u64 = seg.u64_a;
+                                let case_index: u64 = case_id -| 1u64;
+                                match case_id == 0u64 || cur_field_count != 0u64 || case_index < cur_first_case || case_index -| cur_first_case >= cur_case_count
+                                        || case_index >= input.structural_case_count || case_index >= input.structural_cases.length {
+                                    true -> invalid_span,
+                                    false -> {
+                                        let variant: |codec|::PublishedStructuralCase = input.structural_cases[case_index];
+                                        match variant.id == case_id {
+                                            true ->
+                                                walk_prefix_span(
+                                                    input,
+                                                    base_seg,
+                                                    offset + 1u64,
+                                                    prefix_len,
+                                                    variant.first_field,
+                                                    variant.field_count,
+                                                    0u64,
+                                                    0u64
+                                                ),
+                                            false -> invalid_span
+                                        }
+                                    }
+                                }
+                            },
+                            seg.tag == |tags|::SEG_FIELD -> {
+                                let field_id: u64 = seg.u64_a;
+                                let field_index: u64 = field_id -| 1u64;
+                                match field_id == 0u64 || field_index < cur_first_field || field_index -| cur_first_field >= cur_field_count || field_index >= input.structural_field_count
+                                        || field_index >= input.structural_fields.length {
+                                    true -> invalid_span,
+                                    false -> {
+                                        let field: |codec|::PublishedStructuralField = input.structural_fields[field_index];
+                                        let child_type_id: u64 = field_child_storage_type(field);
+                                        let child_slot: u64 = child_type_id -| 1u64;
+                                        match field.id != field_id || child_type_id == 0u64 || child_slot >= input.structural_type_count || child_slot >= input.structural_types.length {
+                                            true -> invalid_span,
+                                            false -> {
+                                                let child: |codec|::PublishedStructuralTypeSpec = input.structural_types[child_slot];
+                                                match child.id != child_type_id || child.has_nominal_cleanup {
+                                                    true -> invalid_span,
+                                                    false ->
+                                                        walk_prefix_span(
+                                                            input,
+                                                            base_seg,
+                                                            offset + 1u64,
+                                                            prefix_len,
+                                                            child.first_field,
+                                                            child.field_count,
+                                                            child.first_case,
+                                                            child.case_count
+                                                        )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            _ -> invalid_span
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
 }
 
 machine span_contains_field(
@@ -4746,6 +4903,94 @@ machine move_list_all_fields_in_span(
     outcome
 }
 
+machine push_residual_deep(
+    input: @mutable |codec|::CanonicalPublishInput,
+    moved: |codec|::PublishedStructArg,
+    field_id: u64,
+    storage: u64
+) -> bool8 {
+    let outcome: bool8 = match moved.seg_count <= 2u32 {
+        true -> |codec|::push_residual(input, moved, field_id, storage),
+        false -> {
+            let at: u64 = input.cleanup_action_count;
+            let first: u64 = input.path_seg_count;
+            let prefix: u64 = moved.first_seg as u64;
+            let prefix_len: u64 = (moved.seg_count as u64) -| 1u64;
+            let leaf: u64 = first +| prefix_len;
+            let storage_slot: u64 = storage -| 1u64;
+            match {
+                moved.place_id == 0u64 || storage == 0u64 || storage > input.structural_type_count || storage_slot >= input.structural_types.length -> false,
+                field_id == 0u64 || field_id > input.structural_field_count || field_id > input.structural_fields.length -> false,
+                input.structural_fields[field_id - 1u64].id != field_id -> false,
+                prefix > input.path_segs.length || prefix_len > input.path_segs.length - prefix || first > input.path_segs.length || prefix_len > input.path_segs.length - first || prefix +| prefix_len > first ->
+                    false,
+                at >= input.cleanup_actions.length || first >= input.path_segs.length || leaf >= input.path_segs.length || first > 4294967295u64 || leaf > 4294967295u64 ->
+                    false,
+                _ -> {
+                    let row: |codec|::PublishedStructuralTypeSpec = input.structural_types[storage_slot];
+                    match row.id != storage || (row.has_nominal_cleanup && (row.cleanup_machine == 0u64 || row.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED)) {
+                        true -> false,
+                        false -> {
+                            _ = copy_prefix_segments(input, prefix, first, prefix_len, 0u64);
+                            input.path_segs[leaf] = |codec|::PublishedPathSeg { tag: |tags|::SEG_FIELD, u64_a: field_id, .. };
+                            input.path_seg_count = leaf + 1u64;
+                            input.cleanup_actions[at] = match row.has_nominal_cleanup {
+                                true ->
+                                    |codec|::PublishedCleanupAction {
+                                        tag: TAG_CLEANUP_INVOKE_OWNED,
+                                        access: |tags|::ACCESS_OWNED,
+                                        place_id: moved.place_id,
+                                        first_seg: first as u32,
+                                        seg_count: moved.seg_count,
+                                        structural_type: storage,
+                                        cleanup_machine: row.cleanup_machine,
+                                        ..
+                                    },
+                                false ->
+                                    |codec|::PublishedCleanupAction {
+                                        tag: TAG_CLEANUP_DISCARD_RESIDUAL,
+                                        place_id: moved.place_id,
+                                        first_seg: first as u32,
+                                        seg_count: moved.seg_count,
+                                        structural_type: storage,
+                                        ..
+                                    }
+                            };
+                            input.cleanup_action_count = at + 1u64;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine copy_prefix_segments(
+        input: @mutable |codec|::CanonicalPublishInput,
+        src: u64,
+        dst: u64,
+        count: u64,
+        offset: u64
+    ) -> bool8
+        requires offset <= count
+            && src <= input.path_segs.length
+            && count <= input.path_segs.length - src
+            && dst <= input.path_segs.length
+            && count <= input.path_segs.length - dst
+        terminates by count - offset
+    {
+        let ok: bool8 = match offset == count {
+            true -> true,
+            false -> {
+                input.path_segs[dst + offset] = input.path_segs[src + offset];
+                copy_prefix_segments(input, src, dst, count, offset + 1u64)
+            }
+        };
+        ok
+    }
+}
+
 machine field_residual_disposable(
     input: @|codec|::CanonicalPublishInput,
     field: |codec|::PublishedStructuralField
@@ -4755,10 +5000,15 @@ machine field_residual_disposable(
         false ->
             match field.field_type {
                 |fields|::FieldType::Scalar { .. } -> true,
+                |fields|::FieldType::IeeeFloat { .. } -> true,
+                |fields|::FieldType::BoundedInteger { .. } -> true,
+                |fields|::FieldType::Erased { .. } -> true,
+                |fields|::FieldType::ErasedScalar { .. } -> true,
                 |fields|::FieldType::Structural { type_id } -> residual_field_disposable(input, type_id),
                 |fields|::FieldType::ByteSequence { .. } -> residual_field_disposable(input, field.inline_carrier),
+                |fields|::FieldType::PredicateByteSequence { .. } -> residual_field_disposable(input, field.inline_carrier),
                 |fields|::FieldType::Atomic { .. } -> residual_field_disposable(input, field.inline_carrier),
-                _ -> false
+                |fields|::FieldType::AtomicBoundedInteger { .. } -> residual_field_disposable(input, field.inline_carrier)
             }
     };
     outcome
@@ -4774,13 +5024,20 @@ machine emit_field_residual(
         false ->
             match field.field_type {
                 |fields|::FieldType::Scalar { .. } -> true,
+                |fields|::FieldType::IeeeFloat { .. } -> true,
+                |fields|::FieldType::BoundedInteger { .. } -> true,
+                |fields|::FieldType::Erased { .. } -> true,
+                |fields|::FieldType::ErasedScalar { .. } -> true,
                 |fields|::FieldType::Structural { type_id } ->
-                    residual_field_disposable(input, type_id) && |codec|::push_residual(input, exemplar, field.id, type_id),
+                    residual_field_disposable(input, type_id) && push_residual_deep(input, exemplar, field.id, type_id),
                 |fields|::FieldType::ByteSequence { .. } ->
-                    residual_field_disposable(input, field.inline_carrier) && |codec|::push_residual(input, exemplar, field.id, field.inline_carrier),
+                    residual_field_disposable(input, field.inline_carrier) && push_residual_deep(input, exemplar, field.id, field.inline_carrier),
+                |fields|::FieldType::PredicateByteSequence { .. } ->
+                    residual_field_disposable(input, field.inline_carrier) && push_residual_deep(input, exemplar, field.id, field.inline_carrier),
                 |fields|::FieldType::Atomic { .. } ->
-                    residual_field_disposable(input, field.inline_carrier) && |codec|::push_residual(input, exemplar, field.id, field.inline_carrier),
-                _ -> false
+                    residual_field_disposable(input, field.inline_carrier) && push_residual_deep(input, exemplar, field.id, field.inline_carrier),
+                |fields|::FieldType::AtomicBoundedInteger { .. } ->
+                    residual_field_disposable(input, field.inline_carrier) && push_residual_deep(input, exemplar, field.id, field.inline_carrier)
             }
     };
     outcome
@@ -4809,7 +5066,7 @@ machine complement_place_window(
 ) -> bool8 {
     let summary: WindowMoveSummary = classify_place_window(input, place, mark, min_arg);
     let span: ParentFieldSpan = match summary.kind == WINDOW_MOVE_PROJECTED {
-        true -> parent_field_span(input, entry_id, summary.seg_count, summary.case_id, mark.decomposed),
+        true -> parent_field_span(input, entry_id, summary.first_seg, summary.seg_count, mark.decomposed),
         false -> ParentFieldSpan { .. }
     };
     let window_start: u64 = place_window_start(mark, min_arg);
@@ -4867,7 +5124,7 @@ machine can_complement_place_window(
 ) -> bool8 {
     let summary: WindowMoveSummary = classify_place_window(input, place, mark, min_arg);
     let span: ParentFieldSpan = match summary.kind == WINDOW_MOVE_PROJECTED {
-        true -> parent_field_span(input, entry_id, summary.seg_count, summary.case_id, mark.decomposed),
+        true -> parent_field_span(input, entry_id, summary.first_seg, summary.seg_count, mark.decomposed),
         false -> ParentFieldSpan { .. }
     };
     let window_start: u64 = place_window_start(mark, min_arg);
@@ -4934,7 +5191,7 @@ machine complement_place_list(
 ) -> bool8 {
     let summary: WindowMoveSummary = move_list_validate_and_summary(input, move_nodes, place, head);
     let span: ParentFieldSpan = match summary.kind == WINDOW_MOVE_PROJECTED {
-        true -> parent_field_span(input, entry_id, summary.seg_count, summary.case_id, decomposed),
+        true -> parent_field_span(input, entry_id, summary.first_seg, summary.seg_count, decomposed),
         false -> ParentFieldSpan { .. }
     };
     let outcome: bool8 = match {
