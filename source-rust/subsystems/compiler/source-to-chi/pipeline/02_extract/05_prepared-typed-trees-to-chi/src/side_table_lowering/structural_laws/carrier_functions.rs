@@ -78,17 +78,6 @@ pub(super) fn declare_carrier_function<'syntax>(
     machine: &'syntax Machine,
     in_progress: &mut Vec<u32>,
 ) -> Option<u32> {
-    if let Some(existing) = find_existing_function(signature, machine_symbol) {
-        return Some(existing);
-    }
-    if in_progress.contains(&machine_symbol)
-        || (!machine.type_parameters.is_empty()
-            && !is_callable_generic_proof_machine(context, machine))
-        || machine.boundary
-        || machine.bodyless
-    {
-        return None;
-    }
     let syntax = context.syntax;
     let state = entry(syntax, machine)?;
     let return_declaration = type_decl_for_ref(context, carrier, signature, state.return_type)?;
@@ -102,6 +91,17 @@ pub(super) fn declare_carrier_function<'syntax>(
     for parameter in &parameters {
         let decl = type_decl_for_ref(context, carrier, signature, parameter.type_reference)?;
         parameter_declarations.push(decl);
+    }
+    if let Some(existing) = find_existing_function(signature, machine_symbol) {
+        return Some(existing);
+    }
+    if in_progress.contains(&machine_symbol)
+        || (!machine.type_parameters.is_empty()
+            && !is_callable_generic_proof_machine(context, machine))
+        || machine.boundary
+        || machine.bodyless
+    {
+        return None;
     }
     in_progress.push(machine_symbol);
     let declared = lower_carrier_function_body(

@@ -357,6 +357,10 @@ pub(super) fn lower_proof_law_machine<'syntax>(
             premises.push((left, right));
         }
     }
+    if !reader.applications.is_empty() {
+        in_progress.pop();
+        return None;
+    }
     let count = reader.binders.len();
     let formal_names: Vec<String> = reader.binders.into_iter().map(str::to_owned).collect();
     let declared_functions = reader.declared_functions;

@@ -1836,3 +1836,158 @@ machine rat_within_add_ones(
 {
     rat_within_add(p, p2, q, q2, |nat|::one(), |nat|::one(), target);
 }
+
+// Rational half (1/2) and absolute value |q| = |pos - neg| / den.
+public machine rat_half(
+) -> Rat {
+    Rat {
+        num: |int|::IntPair { pos: |nat|::one(), neg: |nat|::Nat::Zero },
+        den: |nat|::two()
+    }
+}
+
+public machine rat_abs(
+    value: Rat
+) -> Rat {
+    Rat {
+        num: |int|::IntPair {
+            pos: |nat_metric|::nat_gap(value.num.pos, value.num.neg),
+            neg: |nat|::Nat::Zero
+        },
+        den: value.den
+    }
+}
+
+machine rat_neg(
+    value: Rat
+) -> Rat {
+    Rat {
+        num: |int|::IntPair { pos: value.num.neg, neg: value.num.pos },
+        den: value.den
+    }
+}
+
+// Reverse triangle inequality on Rat: ||left| - |right|| <= |left - right|.
+machine rat_within_abs(
+    left: Rat,
+    right: Rat,
+    bound: |nat|::Nat,
+    precision: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(rat_within(left, right, bound, precision), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(rat_within(rat_abs(left), rat_abs(right), bound, precision), |nat|::Nat::Zero)
+{
+    let left_mag: |nat|::Nat = |nat_metric|::nat_gap(left.num.pos, left.num.neg);
+    let right_mag: |nat|::Nat = |nat_metric|::nat_gap(right.num.pos, right.num.neg);
+    let abs_gap: |nat|::Nat = |nat_metric|::nat_gap(|nat|::mul(left_mag, right.den), |nat|::mul(right_mag, left.den));
+    let raw_gap: |nat|::Nat = |nat_metric|::nat_gap(rat_cross_positive(left, right), rat_cross_negative(left, right));
+    |nat|::add_zero_right(|nat|::mul(left_mag, right.den));
+    |nat|::add_zero_right(|nat|::mul(right_mag, left.den));
+    _ = |nat_metric|::nat_gap_mul_right(left.num.pos, left.num.neg, right.den);
+    _ = |nat_metric|::nat_gap_mul_right(right.num.pos, right.num.neg, left.den);
+    |nat_metric|::nat_gap_reverse_triangle(
+        |nat|::mul(left.num.pos, right.den),
+        |nat|::mul(left.num.neg, right.den),
+        |nat|::mul(right.num.pos, left.den),
+        |nat|::mul(right.num.neg, left.den)
+    );
+    _ = |nat_metric|::mul_le_mul_right(abs_gap, raw_gap, precision);
+    _ = |nat_metric|::le_trans(|nat|::mul(abs_gap, precision), |nat|::mul(raw_gap, precision), |nat|::mul(bound, |nat|::mul(left.den, right.den)));
+}
+
+// |left * right| == |left| * |right| identically as Rat values.
+machine rat_abs_mul_eq(
+    left: Rat,
+    right: Rat
+)
+    ensures |proof|::Identity::<Rat>(rat_abs(rat_mul(left, right)), rat_mul(rat_abs(left), rat_abs(right)))
+{
+    _ = |nat_metric|::nat_gap_cross_mul(left.num.pos, left.num.neg, right.num.pos, right.num.neg);
+    _ = |nat|::mul_zero_right(|nat_metric|::nat_gap(left.num.pos, left.num.neg));
+    |nat|::add_zero_right(|nat|::mul(|nat_metric|::nat_gap(left.num.pos, left.num.neg), |nat_metric|::nat_gap(right.num.pos, right.num.neg)));
+}
+
+// Any nonnegative Rat (`neg <= pos`) has zero distance to its own `rat_abs`.
+machine rat_within_abs_of_nonneg(
+    value: Rat,
+    bound: |nat|::Nat,
+    precision: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(value.num.neg, value.num.pos), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(rat_within(rat_abs(value), value, bound, precision), |nat|::Nat::Zero)
+{
+    let mag: |nat|::Nat = |nat_metric|::nat_gap(value.num.pos, value.num.neg);
+    _ = |nat_metric|::nat_gap_add_eq_of_le(value.num.neg, value.num.pos);
+    _ = |nat|::mul_distributes_right(mag, value.num.neg, value.den);
+    |nat_metric|::nat_gap_reflexive(|nat|::mul(value.num.pos, value.den));
+    _ = |nat|::mul_zero_right(precision);
+    _ = |nat|::sub_zero_left(|nat|::mul(bound, |nat|::mul(value.den, value.den)));
+}
+
+// Every rational square is nonnegative, so `|q * q|` agrees with `q * q`.
+machine rat_within_abs_sq(
+    value: Rat,
+    bound: |nat|::Nat,
+    precision: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(rat_within(rat_abs(rat_mul(value, value)), rat_mul(value, value), bound, precision), |nat|::Nat::Zero)
+{
+    _ = |nat_metric|::two_mul_le_sq_add_sq(value.num.pos, value.num.neg);
+    rat_within_abs_of_nonneg(rat_mul(value, value), bound, precision);
+}
+
+// For any rational `value`, `|value| - value >= 0`.
+machine rat_within_abs_sub_self(
+    value: Rat,
+    bound: |nat|::Nat,
+    precision: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(rat_within(rat_abs(rat_add(rat_abs(value), rat_neg(value))), rat_add(rat_abs(value), rat_neg(value)), bound, precision), |nat|::Nat::Zero)
+{
+    let mag: |nat|::Nat = |nat_metric|::nat_gap(value.num.pos, value.num.neg);
+    _ = |nat_metric|::le_add_gap(value.num.neg, value.num.pos);
+    |nat_metric|::nat_gap_symmetric(value.num.neg, value.num.pos);
+    |nat|::add_comm(value.num.neg, mag);
+    _ = |nat_metric|::mul_le_mul_right(value.num.pos, |nat|::add(mag, value.num.neg), value.den);
+    rat_within_abs_of_nonneg(rat_add(rat_abs(value), rat_neg(value)), bound, precision);
+}
+
+// Triangle inequality in nonnegative difference form: `(|left| + |right|) - |left + right| >= 0`.
+machine rat_within_abs_triangle(
+    left: Rat,
+    right: Rat,
+    bound: |nat|::Nat,
+    precision: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(rat_within(rat_abs(rat_add(rat_add(rat_abs(left), rat_abs(right)), rat_neg(rat_abs(rat_add(left, right))))), rat_add(rat_add(rat_abs(left), rat_abs(right)), rat_neg(rat_abs(rat_add(left, right)))), bound, precision), |nat|::Nat::Zero)
+{
+    let left_mag: |nat|::Nat = |nat_metric|::nat_gap(left.num.pos, left.num.neg);
+    let right_mag: |nat|::Nat = |nat_metric|::nat_gap(right.num.pos, right.num.neg);
+    let sum_rat: Rat = rat_add(left, right);
+    let sum_mag: |nat|::Nat = |nat_metric|::nat_gap(sum_rat.num.pos, sum_rat.num.neg);
+    let combined_mag: |nat|::Nat = |nat|::add(|nat|::mul(left_mag, right.den), |nat|::mul(right_mag, left.den));
+    let common_den: |nat|::Nat = |nat|::mul(left.den, right.den);
+    |nat_metric|::nat_gap_add_add(
+        |nat|::mul(left.num.pos, right.den),
+        |nat|::mul(left.num.neg, right.den),
+        |nat|::mul(right.num.pos, left.den),
+        |nat|::mul(right.num.neg, left.den)
+    );
+    _ = |nat_metric|::nat_gap_mul_right(left.num.pos, left.num.neg, right.den);
+    _ = |nat_metric|::nat_gap_mul_right(right.num.pos, right.num.neg, left.den);
+    _ = |nat_metric|::mul_le_mul_right(sum_mag, combined_mag, common_den);
+    rat_within_abs_of_nonneg(rat_add(rat_add(rat_abs(left), rat_abs(right)), rat_neg(rat_abs(sum_rat))), bound, precision);
+}
+
+// `1/2 + 1/2` has zero distance to `1`.
+machine rat_within_half_add_half(
+    bound: |nat|::Nat,
+    precision: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(rat_within(rat_add(rat_half(), rat_half()), rat_one(), bound, precision), |nat|::Nat::Zero)
+{
+    let sum_half: Rat = rat_add(rat_half(), rat_half());
+    |nat_metric|::nat_gap_reflexive(rat_cross_positive(sum_half, rat_one()));
+    _ = |nat|::mul_zero_right(precision);
+    _ = |nat|::sub_zero_left(|nat|::mul(bound, |nat|::mul(sum_half.den, rat_one().den)));
+}

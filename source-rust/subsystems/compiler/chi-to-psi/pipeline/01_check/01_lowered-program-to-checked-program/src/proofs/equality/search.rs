@@ -257,7 +257,7 @@ pub(crate) fn prove_licensed(
         };
         let as_written = prove_as(
             &mut folded_all_env,
-            goal,
+            head,
             &folded_citations,
             licenses,
             search_steps.min(FOLDED_PASS_SEARCH_STEPS),
@@ -281,7 +281,7 @@ pub(crate) fn prove_licensed(
             };
             let folded_quotients = prove_as(
                 &mut folded_quotients_env,
-                goal,
+                head,
                 &folded_citations,
                 licenses,
                 search_steps.min(FOLDED_PASS_SEARCH_STEPS),
@@ -305,7 +305,7 @@ pub(crate) fn prove_licensed(
         };
         let as_written = prove_as(
             &mut abbreviated_env,
-            goal,
+            head,
             citations,
             licenses,
             search_steps,

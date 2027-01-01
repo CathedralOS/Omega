@@ -6744,3 +6744,209 @@ public machine mul_i_i_false_eq_one()
         "false i^2 == 1 claim must fail closed: {report}"
     );
 }
+
+#[test]
+fn real_abs_half_and_ordered_ring_laws_and_refusals() {
+    const PASS: &str = r#"use {omega}/language/core/math/real.omg as real;
+use {omega}/language/core/proof/foundation.omg as proof;
+
+public machine check_negate_zero()
+    ensures |proof|::Identity::<|real|::Real>(|real|::negate(|real|::zero()), |real|::zero())
+{
+    |real|::negate_zero();
+}
+
+public machine check_half_add_half()
+    ensures |proof|::Identity::<|real|::Real>(|real|::add(|real|::half(), |real|::half()), |real|::one())
+{
+    |real|::half_add_half();
+}
+
+public machine check_abs_zero()
+    ensures |proof|::Identity::<|real|::Real>(|real|::abs(|real|::zero()), |real|::zero())
+{
+    |real|::abs_zero();
+}
+
+public machine check_abs_one()
+    ensures |proof|::Identity::<|real|::Real>(|real|::abs(|real|::one()), |real|::one())
+{
+    |real|::abs_one();
+}
+
+public machine check_abs_neg(value: |real|::Real)
+    ensures |proof|::Identity::<|real|::Real>(|real|::abs(|real|::negate(value)), |real|::abs(value))
+{
+    |real|::abs_neg(value);
+}
+
+public machine check_abs_idem(value: |real|::Real)
+    ensures |proof|::Identity::<|real|::Real>(|real|::abs(|real|::abs(value)), |real|::abs(value))
+{
+    |real|::abs_idem(value);
+}
+
+public machine check_abs_mul(left: |real|::Real, right: |real|::Real)
+    ensures |proof|::Identity::<|real|::Real>(
+        |real|::abs(|real|::multiply(left, right)),
+        |real|::multiply(|real|::abs(left), |real|::abs(right))
+    )
+{
+    |real|::abs_mul(left, right);
+}
+
+public machine check_nonneg_sq(value: |real|::Real)
+    ensures |real|::Nonneg(|real|::multiply(value, value))
+{
+    |real|::nonneg_sq(value);
+}
+
+public machine check_nonneg_add(left: |real|::Real, right: |real|::Real)
+    requires |real|::Nonneg(left), |real|::Nonneg(right)
+    ensures |real|::Nonneg(|real|::add(left, right))
+{
+    |real|::nonneg_add(left, right);
+}
+
+public machine check_nonneg_mul(left: |real|::Real, right: |real|::Real)
+    requires |real|::Nonneg(left), |real|::Nonneg(right)
+    ensures |real|::Nonneg(|real|::multiply(left, right))
+{
+    |real|::nonneg_mul(left, right);
+}
+
+public machine check_le_refl(value: |real|::Real)
+    ensures |real|::Le(value, value)
+{
+    |real|::le_refl(value);
+}
+
+public machine check_le_trans(first: |real|::Real, middle: |real|::Real, last: |real|::Real)
+    requires |real|::Le(first, middle), |real|::Le(middle, last)
+    ensures |real|::Le(first, last)
+{
+    |real|::le_trans(first, middle, last);
+}
+
+public machine check_le_antisymm(left: |real|::Real, right: |real|::Real)
+    requires |real|::Le(left, right), |real|::Le(right, left)
+    ensures |proof|::Identity::<|real|::Real>(left, right)
+{
+    |real|::le_antisymm(left, right);
+}
+
+public machine check_add_le_add_left(left: |real|::Real, right: |real|::Real, offset: |real|::Real)
+    requires |real|::Le(left, right)
+    ensures |real|::Le(|real|::add(offset, left), |real|::add(offset, right))
+{
+    |real|::add_le_add_left(left, right, offset);
+}
+
+public machine check_add_le_add_right(left: |real|::Real, right: |real|::Real, offset: |real|::Real)
+    requires |real|::Le(left, right)
+    ensures |real|::Le(|real|::add(left, offset), |real|::add(right, offset))
+{
+    |real|::add_le_add_right(left, right, offset);
+}
+
+public machine check_mul_le_mul_of_nonneg_left(
+    factor: |real|::Real,
+    left: |real|::Real,
+    right: |real|::Real
+)
+    requires |real|::Nonneg(factor), |real|::Le(left, right)
+    ensures |real|::Le(|real|::multiply(factor, left), |real|::multiply(factor, right))
+{
+    |real|::mul_le_mul_of_nonneg_left(factor, left, right);
+}
+
+public machine check_mul_le_mul_of_nonneg_right(
+    left: |real|::Real,
+    right: |real|::Real,
+    factor: |real|::Real
+)
+    requires |real|::Le(left, right), |real|::Nonneg(factor)
+    ensures |real|::Le(|real|::multiply(left, factor), |real|::multiply(right, factor))
+{
+    |real|::mul_le_mul_of_nonneg_right(left, right, factor);
+}
+
+public machine check_le_abs_self(value: |real|::Real)
+    ensures |real|::Le(value, |real|::abs(value))
+{
+    |real|::le_abs_self(value);
+}
+
+public machine check_neg_le_abs_self(value: |real|::Real)
+    ensures |real|::Le(|real|::negate(value), |real|::abs(value))
+{
+    |real|::neg_le_abs_self(value);
+}
+
+public machine check_abs_add_le(left: |real|::Real, right: |real|::Real)
+    ensures |real|::Le(
+        |real|::abs(|real|::add(left, right)),
+        |real|::add(|real|::abs(left), |real|::abs(right))
+    )
+{
+    |real|::abs_add_le(left, right);
+}
+"#;
+    let (output, report) = invoke(PASS, &["--check", "--verify"]);
+    assert!(
+        output.status.success(),
+        "Real abs, half, and OrderedRing laws must verify: {report}"
+    );
+
+    const BAD_ABS_EQ_SELF: &str = r#"use {omega}/language/core/math/real.omg as real;
+use {omega}/language/core/proof/foundation.omg as proof;
+
+public machine bad_abs_eq_self(value: |real|::Real)
+    ensures |proof|::Identity::<|real|::Real>(|real|::abs(value), value)
+{
+    |real|::abs_idem(value);
+}
+"#;
+    let (output, report) = invoke(BAD_ABS_EQ_SELF, &["--check", "--verify"]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "false |x| == x claim without Nonneg(x) must fail closed: {report}"
+    );
+
+    const BAD_LE_SYMM: &str = r#"use {omega}/language/core/math/real.omg as real;
+
+public machine bad_le_symm(left: |real|::Real, right: |real|::Real)
+    requires |real|::Le(left, right)
+    ensures |real|::Le(right, left)
+{
+    |real|::le_refl(left);
+}
+"#;
+    let (output, report) = invoke(BAD_LE_SYMM, &["--check", "--verify"]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "false Le symmetry claim must fail closed: {report}"
+    );
+
+    const BAD_MUL_LE_WITHOUT_NONNEG: &str = r#"use {omega}/language/core/math/real.omg as real;
+
+public machine bad_mul_le_without_nonneg(
+    factor: |real|::Real,
+    left: |real|::Real,
+    right: |real|::Real
+)
+    requires |real|::Le(left, right)
+    ensures |real|::Le(|real|::multiply(factor, left), |real|::multiply(factor, right))
+{
+    |real|::mul_le_mul_of_nonneg_left(factor, left, right);
+}
+"#;
+    let (output, report) = invoke(BAD_MUL_LE_WITHOUT_NONNEG, &["--check", "--verify"]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "mul_le_mul_of_nonneg_left without Nonneg(factor) must fail closed: {report}"
+    );
+}
