@@ -1,0 +1,262 @@
+use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
+use {native_selected_instructions}/conditions.omg;
+use licm.omg;
+
+// This oracle folds divisibility predicates only. A quotient or a live
+// remainder needs a different lowering.
+public data Divisibility [copy] {
+    inverse: u64;
+    rotation: u8;
+    limit: u64;
+}
+
+machine trailing_zeros(
+    divisor: u64,
+    remaining: u64,
+    count: u64
+) -> u64
+    terminates by remaining
+{
+    transition remaining == 0 || (divisor & 1) != 0 {
+        true -> count,
+        false -> trailing_zeros(divisor >> 1, remaining - 1, count +% 1)
+    }
+}
+
+// Each Newton step doubles the number of correct low bits.
+machine inverse_word(
+    odd: u64,
+    inverse: u64,
+    remaining: u64
+) -> u64
+    terminates by remaining
+{
+    transition remaining == 0 {
+        true -> inverse,
+        false -> inverse_word(odd, inverse *% (2 -% (odd *% inverse)), remaining - 1)
+    }
+}
+
+public machine parameters(
+    divisor: u64
+) -> Divisibility
+    requires divisor > 0
+{
+    let rotation: u64 = trailing_zeros(divisor, 63, 0);
+    let inverse: u64 = inverse_word(divisor >>% rotation, 1, 6);
+    Divisibility {
+        inverse: inverse,
+        rotation: (rotation & 63) as u8,
+        limit: 18446744073709551615u64 / divisor
+    }
+}
+
+// Function-wide facts include terminator, implicit and call argument uses.
+// A constant must be valid at this use and have one reaching definition.
+public data RegisterFacts [copy] {
+    definitions: u64;
+    uses: u64;
+    pinned_or_tied: bool8;
+    known: bool8;
+    value: u64;
+}
+
+public data FoldResult [copy] {
+    consumed: u64;
+    emitted: u64;
+    next_register: u64;
+}
+
+machine single_use(
+    facts: @[RegisterFacts],
+    register: u64
+) -> bool8 {
+    register < facts.length && facts[register].definitions == 1 && facts[register].uses == 1 && !facts[register].pinned_or_tied
+}
+
+machine zero_register(
+    facts: @[RegisterFacts],
+    register: u64
+) -> bool8 {
+    register < facts.length && facts[register].known && facts[register].value == 0 && facts[register].definitions == 1
+}
+
+machine zero_test(
+    row: |selected_ir|::SelectedInstructionEntry,
+    destination: u16,
+    facts: @[RegisterFacts]
+) -> bool8 {
+    mutable scalar: |selected_ir|::SelectedInstructionEntry = row;
+    scalar.register_class = |selected_ir|::SEL_REG_CLASS_GPR64;
+    let left: bool8 = row.source_left_vreg == destination;
+    let right: bool8 = row.source_right_vreg == destination;
+    let matches: bool8 = match row.opcode {
+        |selected_ir|::SEL_OP_CMP_ZERO -> left,
+        |selected_ir|::SEL_OP_CMP_RI -> left && row.immediate_value == 0,
+        |selected_ir|::SEL_OP_CMP_RR ->
+            (left && zero_register(facts, row.source_right_vreg as u64)) || (right && zero_register(facts, row.source_left_vreg as u64)),
+        _ -> false
+    };
+    matches && (row.register_class == |selected_ir|::SEL_REG_CLASS_FLAGS || row.register_class == |selected_ir|::SEL_REG_CLASS_GPR64) && row.writes_flags
+        && !row.reads_flags && row.auxiliary_kind == 0 && row.shift_amount == 0 && |licm|::plain_scalar(scalar)
+}
+
+machine equality(
+    row: |selected_ir|::SelectedInstructionEntry
+) -> bool8 {
+    row.opcode == |selected_ir|::SEL_OP_MAT_BOOL && row.auxiliary_kind == 0 && |licm|::plain_scalar(row) && row.reads_flags && !row.writes_flags
+}
+
+machine synthetic(
+    row: |selected_ir|::SelectedInstructionEntry
+) -> bool8 {
+    row.psi_owner_machine == 0 && row.psi_operation == 0 && row.psi_result_value == 0 && row.psi_obligation == 0
+}
+
+machine inverted_test(
+    input: @[|selected_ir|::SelectedInstructionEntry],
+    facts: @[RegisterFacts]
+) -> bool8 {
+    input.length >= 5 && equality(input[2]) && single_use(facts, input[2].destination_vreg as u64) && synthetic(input[2]) && zero_test(
+        input[3],
+        input[2].destination_vreg,
+        facts
+    ) && synthetic(input[3]) && equality(input[4])
+}
+
+machine literal(
+    destination: u16,
+    value: u64
+) -> |selected_ir|::SelectedInstructionEntry {
+    |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: destination,
+        immediate_value: value,
+        ..
+    }
+}
+
+// Input is the remaining block stream. Output is unused space in the
+// destination stream. The caller supplies the function's next fresh ID and
+// the liveness verdict after the matched consumer, including successor flags.
+public machine fold_div_rem_magic(
+    input: @[|selected_ir|::SelectedInstructionEntry],
+    output: @mutable [|selected_ir|::SelectedInstructionEntry],
+    term: @mutable |selected_ir|::SelectedTerminatorEntry,
+    facts: @[RegisterFacts],
+    next_register: u64,
+    flags_dead_after_consumer: bool8,
+    unsettled: bool8,
+    constraints_supported: bool8
+) -> FoldResult {
+    let unchanged: FoldResult = FoldResult { next_register: next_register, .. };
+    let result: FoldResult = match input.length >= 2 && flags_dead_after_consumer && unsettled && constraints_supported && next_register >= facts.length
+            && next_register <= 65533 {
+        false -> unchanged,
+        true -> {
+            let remainder: |selected_ir|::SelectedInstructionEntry = input[0];
+            let divisor_register: u64 = remainder.source_right_vreg as u64;
+            let destination: u64 = remainder.destination_vreg as u64;
+            let eligible: bool8 = remainder.opcode == |selected_ir|::SEL_OP_REM_RR && remainder.auxiliary_kind == 0 && !remainder.reads_flags
+                && !remainder.writes_flags && |licm|::plain_scalar(remainder) && single_use(facts, destination) && (remainder.source_left_vreg as u64) < facts.length
+                && zero_test(input[1], remainder.destination_vreg, facts);
+            match eligible && divisor_register < facts.length && facts[divisor_register].known && facts[divisor_register].definitions == 1 {
+                false -> unchanged,
+                true -> {
+                    let divisor: u64 = facts[divisor_register].value;
+                    let branch: bool8 = input.length == 2 && term.terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH && (term.branch_condition_kind == 2
+                        || term.branch_condition_kind == 3) && term.inverted_condition_code == 0;
+                    let inverted: bool8 = inverted_test(input, facts);
+                    let boolean: bool8 = input.length >= 3 && equality(input[2]);
+                    let select: bool8 = input.length >= 3 && input[2].opcode == |selected_ir|::SEL_OP_CSEL && |licm|::plain_scalar(input[2]) && input[2].reads_flags
+                        && !input[2].writes_flags && (input[2].auxiliary_kind == 2 || input[2].auxiliary_kind == 3);
+                    let extra: u64 = match (divisor & 1) == 0 {
+                        true -> 1,
+                        false -> 0
+                    };
+                    let consumed: u64 = match {
+                        branch -> 2,
+                        inverted -> 5,
+                        _ -> 3
+                    };
+                    let comparison_index: u64 = 3 +% extra;
+                    let consumer_index: u64 = 4 +% extra;
+                    let emitted: u64 = match branch {
+                        true -> consumer_index,
+                        false -> consumer_index +% 1
+                    };
+                    match divisor >= 3 && (divisor & (divisor - 1)) != 0 && (branch || boolean || select) && next_register +% extra <= 65533 && output.length >= emitted
+                            && output.length >= 4 && 2 +% extra < output.length && comparison_index < output.length && (branch || consumer_index < output.length)
+                            && consumed > 0 && consumed <= input.length {
+                        false -> unchanged,
+                        true -> {
+                            let magic: Divisibility = parameters(divisor);
+                            let inverse: u16 = (next_register & 65535) as u16;
+                            let bound: u16 = ((next_register +% 1) & 65535) as u16;
+                            let product: u16 = ((next_register +% 2) & 65535) as u16;
+                            let value: u16 = ((next_register +% 2 +% extra) & 65535) as u16;
+                            output[0] = literal(inverse, magic.inverse);
+                            mutable multiply: |selected_ir|::SelectedInstructionEntry = remainder;
+                            multiply.opcode = |selected_ir|::SEL_OP_MUL_RR;
+                            multiply.destination_vreg = product;
+                            multiply.source_right_vreg = inverse;
+                            output[1] = multiply;
+                            match extra != 0 {
+                                true -> {
+                                    output[2] = |selected_ir|::SelectedInstructionEntry {
+                                        opcode: |selected_ir|::SEL_OP_ROR_RI,
+                                        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+                                        source_left_vreg: product,
+                                        destination_vreg: value,
+                                        shift_amount: magic.rotation,
+                                        ..
+                                    };
+                                },
+                                false -> {}
+                            };
+                            output[2 +% extra] = literal(bound, magic.limit);
+                            mutable compare: |selected_ir|::SelectedInstructionEntry = input[1];
+                            compare.opcode = |selected_ir|::SEL_OP_CMP_RR;
+                            compare.source_left_vreg = match inverted {
+                                true -> bound,
+                                false -> value
+                            };
+                            compare.source_right_vreg = match inverted {
+                                true -> value,
+                                false -> bound
+                            };
+                            compare.immediate_value = 0;
+                            output[comparison_index] = compare;
+                            match branch {
+                                true -> {
+                                    term.branch_condition_kind = match term.branch_condition_kind == 3 {
+                                        true -> 8,
+                                        false -> 9
+                                    };
+                                },
+                                false -> {
+                                    mutable consumer: |selected_ir|::SelectedInstructionEntry = input[consumed - 1];
+                                    consumer.auxiliary_kind = match {
+                                        inverted -> |conditions|::encoding(|conditions|::ULT).auxiliary,
+                                        boolean -> |conditions|::encoding(|conditions|::ULE).auxiliary,
+                                        consumer.auxiliary_kind == 3 -> 8,
+                                        consumer.auxiliary_kind == 2 -> 9,
+                                        _ -> |conditions|::NONE
+                                    };
+                                    output[consumer_index] = consumer;
+                                }
+                            };
+                            FoldResult {
+                                consumed: consumed,
+                                emitted: emitted,
+                                next_register: next_register +% 3 +% extra
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    result
+}
