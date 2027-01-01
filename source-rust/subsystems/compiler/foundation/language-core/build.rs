@@ -44,6 +44,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ),
         ("PROGRAM_IMAGE", &["process", "program_image.omg"]),
         ("PROGRAM_LAUNCH", &["process", "program_launch.omg"]),
+        ("PROVIDER", &["types", "provider.omg"]),
         ("REGION", &["memory", "region.omg"]),
         ("REPLY", &["concurrency", "reply.omg"]),
         ("RESIDENT", &["memory", "resident.omg"]),

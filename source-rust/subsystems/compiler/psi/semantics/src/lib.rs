@@ -120,6 +120,10 @@ pub use calls::compiler_invocation::{
 pub use calls::program_launcher::{
     CapturedRunResultShape, HostedProgramLauncherShape, RunResultShape, hosted_program_launcher,
 };
+pub use calls::provider_loader::{
+    HostedProviderLoaderShape, ProviderOperationFieldShape, ProviderOperationsShape,
+    hosted_provider_loader,
+};
 pub use descriptors::descriptor_results;
 pub use owned_sequence_bounds::closed_owned_sequence_bounds;
 pub use references::resident_references::{

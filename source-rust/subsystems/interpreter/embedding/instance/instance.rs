@@ -127,6 +127,8 @@ pub struct TerminalInstance<'host, 'artifact> {
     required_imports: Vec<BoundaryMachineId>,        // Sorted import slots demanded by `entry`.
     bindings: BoundarySlots<TerminalImportBinding<'host>>,
     storage_resolver: Option<std::rc::Rc<dyn crate::TerminalProviderStorageResolver + 'host>>,
+    runtime_callable_dispatcher:
+        Option<std::rc::Rc<dyn crate::TerminalRuntimeCallableDispatcher + 'host>>,
     components: ComponentBindings<'host, 'artifact>,
 
     // Lifecycle and progress bookkeeping
@@ -367,6 +369,7 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
             required_imports,
             bindings: BoundarySlots::new(),
             storage_resolver: None,
+            runtime_callable_dispatcher: None,
             components: BoundarySlots::new(),
             checked_progress: None,
             invoked: false,
@@ -515,6 +518,20 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
         }
         self.checked_progress = None;
         self.storage_resolver = Some(resolver);
+        Ok(())
+    }
+
+    pub fn bind_runtime_callable_dispatcher(
+        &mut self,
+        dispatcher: std::rc::Rc<impl crate::TerminalRuntimeCallableDispatcher + 'host>,
+    ) -> Result<(), String> {
+        if self.invoked || self.closed || self.runtime_callable_dispatcher.is_some() {
+            return Err(
+                "runtime callable dispatcher is already frozen or instance is closed".into(),
+            );
+        }
+        self.checked_progress = None;
+        self.runtime_callable_dispatcher = Some(dispatcher);
         Ok(())
     }
 
@@ -941,6 +958,7 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
 struct ImportDispatch<'a, 'host> {
     bindings: &'a mut BoundarySlots<TerminalImportBinding<'host>>,
     storage_resolver: Option<&'a (dyn crate::TerminalProviderStorageResolver + 'host)>,
+    runtime_callable_dispatcher: Option<&'a (dyn crate::TerminalRuntimeCallableDispatcher + 'host)>,
 }
 
 impl<'a, 'host> ImportDispatch<'a, 'host> {
@@ -986,6 +1004,29 @@ impl TerminalEffectHandler for ImportDispatch<'_, '_> {
         } else {
             Ok(None)
         }
+    }
+
+    fn admits_runtime_callable(
+        &self,
+        contract: semantic_vocabulary::CallableContractId,
+        descriptor: semantic_vocabulary::MachineDescriptorId,
+    ) -> bool {
+        self.runtime_callable_dispatcher
+            .is_some_and(|dispatcher| dispatcher.admits_runtime_callable(contract, descriptor))
+    }
+
+    fn invoke_runtime_callable(
+        &mut self,
+        contract: semantic_vocabulary::CallableContractId,
+        descriptor: semantic_vocabulary::MachineDescriptorId,
+        arguments: &[TerminalScalarValue],
+    ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+        let Some(dispatcher) = self.runtime_callable_dispatcher else {
+            return Err(TerminalEffectRejection::new(
+                "no runtime provider callable dispatcher is bound",
+            ));
+        };
+        dispatcher.invoke_runtime_callable(contract, descriptor, arguments)
     }
     fn poll_host_computation(
         &mut self,

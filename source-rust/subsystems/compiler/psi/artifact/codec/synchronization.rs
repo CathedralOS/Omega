@@ -73,43 +73,16 @@ impl ClosedSynchronization {
         } else {
             1
         };
-        let (inventory, local) = if worker_count > 1 {
+        let (inventory, catalog_admission) = if worker_count > 1 {
             worker_budget::join(
                 || HardwareInventory::inspect(module, Admission::Native),
-                || {
-                    let descriptors = &module.execution.callables.descriptors;
-                    if descriptors.is_empty() {
-                        false
-                    } else {
-                        let mut ids: Vec<_> =
-                            module.machines.iter().map(|machine| machine.id).collect();
-                        if !ids.is_sorted() {
-                            ids.sort_unstable();
-                        }
-                        descriptors
-                            .iter()
-                            .all(|descriptor| ids.binary_search(&descriptor.machine).is_ok())
-                    }
-                },
+                || visit::CatalogLocalAdmission::inspect(module),
             )
         } else {
-            let inventory = HardwareInventory::inspect(module, Admission::Native);
-            let local = {
-                let descriptors = &module.execution.callables.descriptors;
-                if descriptors.is_empty() {
-                    false
-                } else {
-                    let mut ids: Vec<_> =
-                        module.machines.iter().map(|machine| machine.id).collect();
-                    if !ids.is_sorted() {
-                        ids.sort_unstable();
-                    }
-                    descriptors
-                        .iter()
-                        .all(|descriptor| ids.binary_search(&descriptor.machine).is_ok())
-                }
-            };
-            (inventory, local)
+            (
+                HardwareInventory::inspect(module, Admission::Native),
+                visit::CatalogLocalAdmission::inspect(module),
+            )
         };
         let same_root = root == module.entry;
         let caller = matches!(module.entry, Some(TargetMachineCallable::Machine(id)) if module.caller_owned_transfers(id));
@@ -240,7 +213,7 @@ impl ClosedSynchronization {
                     machine,
                     false,
                     false,
-                    || local,
+                    |contract| catalog_admission.admits(contract),
                     get_transfer,
                     &mut |owner, row| {
                         rows += 1;

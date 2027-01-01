@@ -120,6 +120,7 @@ impl<'artifact> TerminalExecution<'artifact> {
         &mut self,
         operation: &terminal_psi::Operation,
         program: &std::sync::Arc<crate::embedding::program::AdmittedTerminalProgram>,
+        handler: &mut impl crate::TerminalEffectHandler,
     ) -> Result<OperationFlow, TerminalInterpretError> {
         dispatched_operation!(operation => CallMachine {
             callee: operand, contract, ref arguments, ref structural_arguments,
@@ -157,6 +158,44 @@ impl<'artifact> TerminalExecution<'artifact> {
         } else {
             contract
         };
+        if let crate::boundary::values::TerminalScalarValue::Callable {
+            contract: actual_contract,
+            descriptor: descriptor_id,
+        } = descriptor
+            && crate::is_runtime_provider_descriptor(descriptor_id)
+        {
+            if actual_contract != dispatch_contract
+                || !self.is_registered_runtime_callable(dispatch_contract, descriptor_id)
+            {
+                return Err(malformed());
+            }
+            if !handler.admits_runtime_callable(dispatch_contract, descriptor_id) {
+                let crash = crate::boundary::results::TerminalCrash {
+                    site: crate::boundary::results::TerminalCrashSite::Operation {
+                        machine: self.current_machine,
+                        block: self.current,
+                        operation: operation.id,
+                    },
+                    cause: terminal_psi::CrashCause::Trap,
+                    site_guard: Vec::new(),
+                    frontier_lower_bound: self.live_claims.keys().copied().collect(),
+                };
+                self.crash = Some(crash.clone());
+                return Ok(OperationFlow::Yield(
+                    crate::boundary::results::TerminalExecutionStatus::Crashed(crash),
+                ));
+            }
+            if !structural_arguments.is_empty() || !claim_transfers.is_empty() {
+                return Err(malformed());
+            }
+            return self.execute_runtime_provider_callable(
+                operation,
+                dispatch_contract,
+                descriptor_id,
+                arguments,
+                handler,
+            );
+        }
         let callee = descriptor
             .selected_machine(catalog, dispatch_contract)
             .ok_or(malformed())?;
@@ -178,6 +217,58 @@ impl<'artifact> TerminalExecution<'artifact> {
         );
         self.opened_call_references.clear();
         outcome
+    }
+
+    fn execute_runtime_provider_callable(
+        &mut self,
+        operation: &terminal_psi::Operation,
+        contract: semantic_vocabulary::CallableContractId,
+        descriptor: semantic_vocabulary::MachineDescriptorId,
+        arguments: &[semantic_vocabulary::ValueId],
+        handler: &mut impl crate::TerminalEffectHandler,
+    ) -> Result<OperationFlow, TerminalInterpretError> {
+        let mut scalar_arguments = Vec::with_capacity(arguments.len());
+        for &argument in arguments {
+            scalar_arguments.push(self.scalar_value(argument)?);
+        }
+        let returned = handler
+            .invoke_runtime_callable(contract, descriptor, &scalar_arguments)
+            .map_err(|rejection| TerminalInterpretError::EffectRejected {
+                operation: operation.id,
+                rejection,
+            })?;
+        match (&operation.result, returned) {
+            (terminal_psi::OperationResult::Unit, TerminalEffectResult::Unit) => {
+                Ok(OperationFlow::Advance)
+            }
+            (
+                terminal_psi::OperationResult::Scalar(result_decl),
+                TerminalEffectResult::Scalar(value),
+            ) if value.scalar_type() == result_decl.scalar_type
+                && crate::engine::scalar_operations::terminal_scalar_belongs_to_type(&value) =>
+            {
+                self.values
+                    .insert_with_secrecy(result_decl.id, value, result_decl.secrecy)?;
+                Ok(OperationFlow::Advance)
+            }
+            (_, TerminalEffectResult::Crash(cause)) => {
+                let crash = crate::boundary::results::TerminalCrash {
+                    site: crate::boundary::results::TerminalCrashSite::Operation {
+                        machine: self.current_machine,
+                        block: self.current,
+                        operation: operation.id,
+                    },
+                    cause,
+                    site_guard: Vec::new(),
+                    frontier_lower_bound: self.live_claims.keys().copied().collect(),
+                };
+                self.crash = Some(crash.clone());
+                Ok(OperationFlow::Yield(
+                    crate::boundary::results::TerminalExecutionStatus::Crashed(crash),
+                ))
+            }
+            _ => Err(malformed()),
+        }
     }
 
     fn prepare_opened_call_references(
@@ -1020,6 +1111,25 @@ impl<'artifact> TerminalExecution<'artifact> {
                 prepared,
             )?;
         } else {
+            if let TerminalEffectResult::Aggregate(aggregate) = &returned {
+                for field in &aggregate.fields {
+                    if let crate::TerminalStorageContents::Scalar {
+                        value:
+                            crate::boundary::values::TerminalScalarValue::Callable {
+                                contract,
+                                descriptor,
+                            },
+                        ..
+                    } = &field.contents
+                        && crate::is_runtime_provider_descriptor(*descriptor)
+                    {
+                        if !handler.admits_runtime_callable(*contract, *descriptor) {
+                            return Err(malformed());
+                        }
+                        self.register_runtime_provider_callable(*descriptor, *contract)?;
+                    }
+                }
+            }
             self.commit_host_boundary_result(boundary_declaration, &operation.result, returned)
                 .map_err(|error| error.in_argument_preparation("commit host result"))?;
         }

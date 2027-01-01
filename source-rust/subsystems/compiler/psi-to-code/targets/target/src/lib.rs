@@ -74,7 +74,7 @@ pub use image::image_request::{
     ExecutableImageEmissionRequest, ForeignSharedLibraryDataRelocation,
     ForeignSharedLibraryExportRequest, ForeignSharedLibraryExportTarget,
     ForeignSharedLibraryRequest, ImageApplicationMetadataError, WasmProviderExport,
-    wasm_provider_export_name,
+    native_provider_export_symbol, wasm_provider_export_name,
 };
 pub use image::linux_filesystem::LinuxFilesystemOperation;
 pub use language_core::cpu_features::{

@@ -159,6 +159,11 @@ fn saved_program_owners_match_the_producers_canonical_revisions() {
             core_revision::PROGRAM_IMAGE,
         ),
         (
+            BundledFile::CoreProvider,
+            &["types", "provider.omg"],
+            core_revision::PROVIDER,
+        ),
+        (
             BundledFile::CoreFilesystemAuthority,
             &["authority", "filesystem_authority.omg"],
             core_revision::FILESYSTEM_AUTHORITY,

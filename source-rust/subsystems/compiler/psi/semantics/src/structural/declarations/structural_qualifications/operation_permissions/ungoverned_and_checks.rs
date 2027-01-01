@@ -404,6 +404,12 @@ impl<'m, 'g> Permissions<'_, 'm, 'g> {
                 sites.push((*position, call.owner));
                 continue;
             }
+            if let Some(call_operation) = operation
+                && self.ungoverned_scalar_dynamic_call(call_operation, call, scalar_type)
+            {
+                sites.push((*position, call.owner));
+                continue;
+            }
             if let Some(accesses) = operation.and_then(|call_operation| {
                 self.compiler_owned_argument_accesses(call_operation, call)
                     .or_else(|| self.access_view_accessor_argument_accesses(call_operation, call))
@@ -421,6 +427,12 @@ impl<'m, 'g> Permissions<'_, 'm, 'g> {
                     scalar_type,
                     true,
                 )?
+            {
+                sites.push((*position, call.owner));
+                continue;
+            }
+            if let Some(call_operation) = operation
+                && self.ungoverned_scalar_dynamic_call(call_operation, call, scalar_type)
             {
                 sites.push((*position, call.owner));
                 continue;
@@ -788,6 +800,71 @@ impl<'m, 'g> Permissions<'_, 'm, 'g> {
         Ok(true)
     }
 
+    /// A dynamic `CallMachine` whose contract takes only non-address scalars,
+    /// returns only unit or a non-address scalar, carries no structural
+    /// parameters or claims, and has an empty operational envelope
+    /// (`reaches none`, no synchronous callback invocations, no suspension)
+    /// cannot access any caller structural storage.
+    pub(super) fn ungoverned_scalar_dynamic_call(
+        &self,
+        operation: &Operation,
+        call: &crate::descriptor_results::DescriptorInvocation,
+        scalar_type: impl Fn(ValueId) -> Option<semantic_vocabulary::ScalarType>,
+    ) -> bool {
+        let OperationKind::CallMachine {
+            contract: call_contract,
+            callee,
+            arguments,
+            structural_arguments,
+            claim_transfers,
+            ..
+        } = &operation.kind
+        else {
+            return false;
+        };
+        if call.owner != terminal_psi::InvocationOwner::Operation(operation.id)
+            || !structural_arguments.is_empty()
+            || !claim_transfers.is_empty()
+            || !call.argument_contents.is_empty()
+        {
+            return false;
+        }
+        let Some(semantic_vocabulary::ScalarType::Callable(contract_id)) = scalar_type(*callee)
+        else {
+            return false;
+        };
+        if *call_contract != contract_id {
+            return false;
+        }
+        let Some(contract) = self.module.execution.callables.contract(contract_id) else {
+            return false;
+        };
+        if !contract.structural_parameters.is_empty()
+            || !contract.entry_claim_paths.is_empty()
+            || !contract.result_claim_paths.is_empty()
+            || !contract.envelope.service_reach.is_empty()
+            || !contract.envelope.invocations.is_empty()
+            || contract.envelope.suspends
+            || arguments.len() != contract.scalar_parameters.len()
+            || !arguments
+                .iter()
+                .zip(&contract.scalar_parameters)
+                .all(|(actual, formal)| {
+                    boundary_accesses::non_address_scalar(formal.scalar_type)
+                        && scalar_type(*actual) == Some(formal.scalar_type)
+                })
+        {
+            return false;
+        }
+        match &contract.result {
+            terminal_psi::BoundaryMachineResult::Unit => true,
+            terminal_psi::BoundaryMachineResult::Scalar(value) => {
+                boundary_accesses::non_address_scalar(value.scalar_type)
+            }
+            terminal_psi::BoundaryMachineResult::Structural(_) => false,
+        }
+    }
+
     pub(super) fn boundary_route_matches(
         header: &terminal_psi::BoundaryMachineDeclaration,
         route: &StructuralEstablishmentRoute,
@@ -800,7 +877,11 @@ impl<'m, 'g> Permissions<'_, 'm, 'g> {
             StructuralEstablishmentRoute::BoundaryRequirement {
                 declaration: route_decl,
                 requirement_identity,
-            } if *route_decl == declaration.source.state && *requirement_identity == header.identity
+            } if (*route_decl == declaration.source.state && *requirement_identity == header.identity)
+                || declaration.source.specialization.as_ref().is_some_and(|spec| {
+                    (*route_decl == spec.template || *route_decl == spec.template_entry)
+                        && *requirement_identity == spec.template_callable
+                })
         )
     }
 

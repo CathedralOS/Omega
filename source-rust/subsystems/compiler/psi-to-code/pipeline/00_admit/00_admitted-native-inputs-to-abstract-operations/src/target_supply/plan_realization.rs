@@ -923,6 +923,7 @@ pub(crate) fn assess_target_supply_with_analyses(
         }
         if terminal_semantics::hosted_program_launcher(module, row).is_some()
             || terminal_semantics::hosted_compiler_invocation(module, row).is_some()
+            || terminal_semantics::hosted_provider_loader(module, row).is_some()
         {
             continue;
         }

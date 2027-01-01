@@ -61,6 +61,7 @@ mod native_provider;
 mod numerics;
 mod process;
 pub(super) mod program_launch;
+pub(super) mod provider_loader;
 #[path = "storage/storage.rs"]
 mod storage;
 mod topology;
@@ -204,6 +205,8 @@ impl HostBoundarySelections {
             if (terminal_semantics::hosted_program_launcher(program.module(), declaration)
                 .is_some()
                 || terminal_semantics::hosted_compiler_invocation(program.module(), declaration)
+                    .is_some()
+                || terminal_semantics::hosted_provider_loader(program.module(), declaration)
                     .is_some())
                 && !selections.imports.contains(&declaration.id)
             {
@@ -492,6 +495,8 @@ pub struct HostContext<'host> {
     mapped_directories: Option<platform_custody::directory_mappings::DirectoryMappings>, // Set only for `Mapped`; mutually exclusive with native sponsor.
     program_launch: program_launch::TerminalProgramLaunchDelegation,
     compiler_invocation: compiler_invocation::TerminalCompilerInvocationDelegation<'host>,
+    provider_loader: provider_loader::TerminalProviderLoaderDelegation,
+    target_profile: Option<TargetProfile>,
     guest_arguments: Option<Vec<std::sync::Arc<str>>>,
     allocations: std::sync::Arc<std::sync::Mutex<allocation::AllocationValues>>, // Shared emulated heap/VM allocation table; charged to containment account when present.
 }
@@ -517,6 +522,19 @@ impl<'host> HostContext<'host> {
         compiler_invocation: compiler_invocation::TerminalCompilerInvocationDelegation<'host>,
     ) -> Self {
         self.compiler_invocation = compiler_invocation;
+        self
+    }
+
+    pub(crate) fn with_provider_loader(
+        mut self,
+        provider_loader: provider_loader::TerminalProviderLoaderDelegation,
+    ) -> Self {
+        self.provider_loader = provider_loader;
+        self
+    }
+
+    pub(crate) fn with_target_profile(mut self, target_profile: Option<TargetProfile>) -> Self {
+        self.target_profile = target_profile;
         self
     }
 
@@ -606,6 +624,8 @@ impl<'host> HostContext<'host> {
             program_launch: program_launch::TerminalProgramLaunchDelegation::Unprovided,
             compiler_invocation:
                 compiler_invocation::TerminalCompilerInvocationDelegation::Unprovided,
+            provider_loader: provider_loader::TerminalProviderLoaderDelegation::Unprovided,
+            target_profile: None,
             guest_arguments: None,
             output: buffered_output::BufferedStreams::new(None),
             input: input.map(|reader| std::sync::Arc::new(std::sync::Mutex::new(reader))),
@@ -630,6 +650,10 @@ pub(super) trait HostBindingTarget<'host> {
         &mut self,
         resolver: std::rc::Rc<allocation::AllocationStorage>,
     ) -> Result<(), TerminalRuntimeError>;
+    fn bind_runtime_callable_dispatcher(
+        &mut self,
+        dispatcher: std::rc::Rc<provider_loader::LiveProviderCallableDispatcher>,
+    ) -> Result<(), TerminalRuntimeError>;
     fn import(&self, slot: BoundaryMachineId) -> Option<&terminal_psi::BoundaryMachineDeclaration>;
     fn bind_import(
         &mut self,
@@ -647,6 +671,13 @@ impl<'host> HostBindingTarget<'host> for TerminalInstance<'host, '_> {
     ) -> Result<(), TerminalRuntimeError> {
         self.bind_storage_resolver(resolver)
             .map_err(|error| TerminalRuntimeError::missing("runtime-provider-storage", error))
+    }
+    fn bind_runtime_callable_dispatcher(
+        &mut self,
+        dispatcher: std::rc::Rc<provider_loader::LiveProviderCallableDispatcher>,
+    ) -> Result<(), TerminalRuntimeError> {
+        self.bind_runtime_callable_dispatcher(dispatcher)
+            .map_err(|error| TerminalRuntimeError::missing("runtime-provider-loader", error))
     }
     fn import(&self, slot: BoundaryMachineId) -> Option<&terminal_psi::BoundaryMachineDeclaration> {
         self.import(slot)
@@ -667,6 +698,13 @@ impl<'host> HostBindingTarget<'host> for terminal_interpreter::TerminalComponent
     ) -> Result<(), TerminalRuntimeError> {
         self.bind_storage_resolver(resolver)
             .map_err(|error| TerminalRuntimeError::missing("runtime-provider-storage", error))
+    }
+    fn bind_runtime_callable_dispatcher(
+        &mut self,
+        dispatcher: std::rc::Rc<provider_loader::LiveProviderCallableDispatcher>,
+    ) -> Result<(), TerminalRuntimeError> {
+        self.bind_runtime_callable_dispatcher(dispatcher)
+            .map_err(|error| TerminalRuntimeError::missing("runtime-provider-loader", error))
     }
     fn import(&self, slot: BoundaryMachineId) -> Option<&terminal_psi::BoundaryMachineDeclaration> {
         self.import(slot)
@@ -751,6 +789,16 @@ pub(super) fn bind<'host>(
         values: std::sync::Arc::clone(allocations),
     });
     instance.bind_storage_resolver(storage.clone())?;
+    let provider_callable_table = match &context.provider_loader {
+        provider_loader::TerminalProviderLoaderDelegation::Granted(host) => {
+            let table = provider_loader::LiveProviderCallableTable::new(std::rc::Rc::clone(host));
+            instance.bind_runtime_callable_dispatcher(std::rc::Rc::new(
+                provider_loader::LiveProviderCallableDispatcher::new(table.clone()),
+            ))?;
+            Some(table)
+        }
+        provider_loader::TerminalProviderLoaderDelegation::Unprovided => None,
+    };
     let mut installed = InstalledAdapters {
         storage,
         descriptors: Vec::new(),
@@ -790,6 +838,19 @@ pub(super) fn bind<'host>(
                 program,
                 declaration,
                 context.compiler_invocation,
+            )?
+        {
+            instance.bind_import(*slot, adapter)?;
+            installed.synchronous.push(*slot);
+            continue;
+        }
+        if let Some(declaration) = instance.import(*slot)
+            && let Some(adapter) = provider_loader::LiveProviderLoaderImport::admit(
+                program,
+                declaration,
+                context.target_profile,
+                &context.provider_loader,
+                provider_callable_table.as_ref(),
             )?
         {
             instance.bind_import(*slot, adapter)?;

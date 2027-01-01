@@ -187,6 +187,25 @@ pub trait TerminalEffectHandler {
     ) -> Result<Option<crate::TerminalProviderStorageSupply>, TerminalEffectRejection> {
         Ok(None)
     }
+
+    fn admits_runtime_callable(
+        &self,
+        _contract: semantic_vocabulary::CallableContractId,
+        _descriptor: semantic_vocabulary::MachineDescriptorId,
+    ) -> bool {
+        false
+    }
+
+    fn invoke_runtime_callable(
+        &mut self,
+        _contract: semantic_vocabulary::CallableContractId,
+        _descriptor: semantic_vocabulary::MachineDescriptorId,
+        _arguments: &[TerminalScalarValue],
+    ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+        Err(TerminalEffectRejection::new(
+            "no runtime provider callable dispatcher is bound",
+        ))
+    }
     fn poll_host_computation(
         &mut self,
         _effect: &TerminalEffect,

@@ -18,6 +18,7 @@ pub(super) fn execute(
     directories: platform_custody::directory_mappings::DirectoryMappings,
     program_launch: terminal_runtime::TerminalProgramLaunchDelegation,
     allow_compiler_invocation: bool,
+    allow_provider_loader: bool,
     guest_arguments: Vec<String>,
     output: Output,
 ) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
@@ -52,6 +53,13 @@ pub(super) fn execute(
         Some(host) => terminal_runtime::TerminalCompilerInvocationDelegation::Granted(host),
         None => terminal_runtime::TerminalCompilerInvocationDelegation::Unprovided,
     };
+    let provider_loader = if allow_provider_loader {
+        terminal_runtime::TerminalProviderLoaderDelegation::Granted(std::rc::Rc::new(
+            super::provider_loader::ToolchainProviderLoaderHost::new(),
+        ))
+    } else {
+        terminal_runtime::TerminalProviderLoaderDelegation::Unprovided
+    };
     let request = TerminalRuntimeRequest {
         entry: None,
         filesystem,
@@ -73,6 +81,7 @@ pub(super) fn execute(
         clock: Some(terminal_runtime::TerminalClockEnvironment::Host),
         program_launch,
         compiler_invocation,
+        provider_loader,
         guest_arguments: guest_arguments.into_iter().map(Into::into).collect(),
         containment: None,
     };

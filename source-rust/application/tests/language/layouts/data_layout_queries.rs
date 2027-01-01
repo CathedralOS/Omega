@@ -141,6 +141,7 @@ fn compile_and_execute_retained_code_layout(
             clock: None,
             program_launch: Default::default(),
             compiler_invocation: Default::default(),
+            provider_loader: Default::default(),
             guest_arguments: Vec::new(),
             containment: None,
         },

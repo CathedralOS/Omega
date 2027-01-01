@@ -33,4 +33,5 @@ pub(crate) mod layout_target;
 pub(crate) mod program;
 #[cfg(test)]
 mod reference_completion_tests;
+pub(crate) mod runtime_callables;
 pub(crate) mod suspension;

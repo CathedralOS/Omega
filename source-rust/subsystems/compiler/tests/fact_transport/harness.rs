@@ -536,6 +536,7 @@ pub fn run_psi_artifact(
             clock: None,
             program_launch: TerminalProgramLaunchDelegation::Unprovided,
             compiler_invocation: terminal_runtime::TerminalCompilerInvocationDelegation::Unprovided,
+            provider_loader: terminal_runtime::TerminalProviderLoaderDelegation::Unprovided,
             guest_arguments: Vec::new(),
             containment: Some(containment),
         })?
@@ -562,6 +563,7 @@ pub fn run_psi_artifact(
             clock: None,
             program_launch: TerminalProgramLaunchDelegation::Unprovided,
             compiler_invocation: terminal_runtime::TerminalCompilerInvocationDelegation::Unprovided,
+            provider_loader: terminal_runtime::TerminalProviderLoaderDelegation::Unprovided,
             guest_arguments: Vec::new(),
             containment: None,
         })?

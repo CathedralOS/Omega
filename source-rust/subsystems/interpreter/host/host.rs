@@ -77,13 +77,16 @@ pub use execution::{
     CompilerInMemoryChiStmtNode, CompilerInMemoryChiType, CompilerInvocationHost,
     CompilerInvocationOutcome, CompilerStatusCode, CompilerTargetArchitecture,
     CompilerTargetEnvironment, CompilerTargetOperatingSystem, DEFAULT_RUNTIME_PROGRAM_TIMEOUT_MS,
-    InitialFiles, MAX_RUNTIME_PROGRAM_TIMEOUT_MS, ObservedFiles, RuntimeProgramGrant,
+    InitialFiles, LoadedHostProvider, MAX_RUNTIME_PROGRAM_TIMEOUT_MS, ObservedFiles,
+    ProviderInvokeError, ProviderLoadHostError, ProviderLoadHostRequest, ProviderLoaderHost,
+    ProviderOperationContract, ProviderRetirementReport, RuntimeProgramGrant,
     RuntimeProgramLaunchTable, TerminalClockEnvironment, TerminalClockSnapshot,
     TerminalCompilerInvocationDelegation, TerminalDomainExitDelegation,
     TerminalFilesystemDelegation, TerminalNativeServiceDelegation, TerminalOutputLimits,
-    TerminalProgramLaunchDelegation, TerminalRuntimeContainment, TerminalRuntimeError,
-    TerminalRuntimeObservation, TerminalRuntimeRequest, TerminalStandardInput,
-    capture_host_cpu_features, capture_host_x86_flags,
+    TerminalProgramLaunchDelegation, TerminalProviderLoaderDelegation, TerminalRuntimeContainment,
+    TerminalRuntimeError, TerminalRuntimeObservation, TerminalRuntimeRequest,
+    TerminalStandardInput, capture_host_cpu_features, capture_host_x86_flags,
+    invoke_verified_psi_scalar_export, native_provider_realization_identity,
 };
 pub use native_provider_runtime::run_worker_if_requested as run_native_provider_worker_if_requested;
 pub use terminal_interpreter::TerminalMemoryOrderingEnvironment;

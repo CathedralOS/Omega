@@ -48,13 +48,13 @@ psi-authorization = { path = "../subsystems/compiler/psi/artifact/authorization"
 build-model = { path = "../subsystems/compiler/build/model" }
 terminal-work = { path = "../subsystems/compiler/psi/semantics/work" }
 published-runtime-input = { path = "../subsystems/compiler/psi-to-code/verification/runtime-publication" }
+component-description = { path = "../subsystems/compiler/psi-to-code/verification/component-description" }
 
 [build-dependencies]
 cc = "1.2"
 
 [dev-dependencies]
 access-vocabulary = { path = "../subsystems/compiler/psi/access/policies" }
-component-description = { path = "../subsystems/compiler/psi-to-code/verification/component-description" }
 native-provider-sponsor = { path = "../subsystems/interpreter/host/native-sponsor" }
 terminal-interpreter = { path = "../subsystems/interpreter" }
 psi-provider-selections = { path = "../subsystems/compiler/psi/execution-inputs/providers" }
@@ -724,3 +724,7 @@ path = "tests/chi_compiler_invocation_host.rs"
 [[test]]
 name = "chi_mixed_and_superblocks"
 path = "tests/chi_mixed_and_superblocks.rs"
+
+[[test]]
+name = "live_provider_loader_host"
+path = "tests/live_provider_loader_host.rs"

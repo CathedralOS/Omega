@@ -77,9 +77,18 @@ fn prepare_published_application<Publisher>(
         } else {
             Vec::new()
         };
-        let mut export_machines =
-            Vec::with_capacity(shared.exports.len() + wasm_provider_exports.len());
-        let mut roots = Vec::with_capacity(shared.exports.len() + wasm_provider_exports.len());
+        let native_provider_exports =
+            if !profile.is_wasm() && !module.interfaces.provider_exports.is_empty() {
+                collect_native_provider_exports(module, profile, &refuse)?
+            } else {
+                Vec::new()
+            };
+        let mut export_machines = Vec::with_capacity(
+            shared.exports.len() + wasm_provider_exports.len() + native_provider_exports.len(),
+        );
+        let mut roots = Vec::with_capacity(
+            shared.exports.len() + wasm_provider_exports.len() + native_provider_exports.len(),
+        );
         let mut seen_machines = arena::IdSet::new();
         let mut register_machine = |export_machines: &mut Vec<semantic_vocabulary::MachineId>,
                                     roots: &mut Vec<terminal_psi::ProofDeclarationId>,
@@ -172,6 +181,42 @@ fn prepare_published_application<Publisher>(
                 machine_id,
                 &provider_export.export_name,
             )?;
+        }
+        if !native_provider_exports.is_empty() {
+            for provider_export in native_provider_exports {
+                let duplicate = shared.exports.iter().any(|existing| {
+                    !existing.export_name.is_empty()
+                        && existing.export_name == provider_export.export_name
+                });
+                if duplicate {
+                    return Err(refuse(format!(
+                        "duplicate shared library export name `{}` between explicit foreign export and `Build::export_provider`",
+                        String::from_utf8_lossy(&provider_export.export_name)
+                    )));
+                }
+                let target::ForeignSharedLibraryExportTarget::Function { machine_id } =
+                    provider_export.target
+                else {
+                    return Err(refuse(format!(
+                        "native provider export `{}` lost its target machine",
+                        provider_export.declaration_path
+                    )));
+                };
+                let machine_id =
+                    semantic_vocabulary::MachineId::new(machine_id).ok_or_else(|| {
+                        refuse(format!(
+                            "native provider export `{}` has an invalid machine identity",
+                            provider_export.declaration_path
+                        ))
+                    })?;
+                register_machine(
+                    &mut export_machines,
+                    &mut roots,
+                    machine_id,
+                    &provider_export.declaration_path,
+                )?;
+                shared.exports.push(provider_export);
+            }
         }
         // `NativeRootNomination::SharedLibrary` requires at least one root
         // machine to anchor the artifact; for data-only libraries we pick the
@@ -583,6 +628,98 @@ fn collect_wasm_provider_exports(
             resolved.push(target::WasmProviderExport {
                 export_name,
                 machine_id: machine_id.get(),
+            });
+        }
+    }
+    Ok(resolved)
+}
+
+fn collect_native_provider_exports(
+    module: &terminal_psi::TerminalModule,
+    profile: target::TargetProfile,
+    refuse: &impl Fn(String) -> Vec<Diagnostic>,
+) -> Result<Vec<target::ForeignSharedLibraryExportRequest>, Vec<Diagnostic>> {
+    let mut resolved = Vec::new();
+    let mut seen_export_names: Vec<Vec<u8>> = Vec::new();
+    for export in &module.interfaces.provider_exports {
+        let schema = module
+            .service_schema(export.schema_declaration, export.schema_application)
+            .map_err(|reason| refuse(format!("invalid provider export schema: {reason}")))?;
+        let schema_declaration = module
+            .identities
+            .text(export.schema_declaration)
+            .filter(|text| !text.is_empty())
+            .ok_or_else(|| {
+                refuse("exported provider schema lacks its declaration identity".into())
+            })?;
+        let schema_application = module
+            .identities
+            .text(export.schema_application)
+            .filter(|text| !text.is_empty())
+            .ok_or_else(|| {
+                refuse("exported provider schema lacks its closed requirement application".into())
+            })?;
+        let mut machine_by_requirement = Vec::with_capacity(export.members.len());
+        export
+            .check_member_contracts(module, |boundary, method| {
+                let member = export
+                    .members
+                    .iter()
+                    .find(|entry| entry.boundary == boundary)
+                    .ok_or("exported provider member lost its boundary binding")?;
+                let key = method.requirement_identity;
+                if machine_by_requirement
+                    .iter()
+                    .any(|&(existing_key, _)| existing_key == key)
+                {
+                    return Err("duplicate exported provider requirement");
+                }
+                machine_by_requirement.push((key, member.machine));
+                Ok(())
+            })
+            .map_err(|reason| refuse(format!("invalid provider export: {reason}")))?;
+        for method in &schema.surface.methods {
+            let requirement_key = method.requirement_identity;
+            let Some(&(_, machine_id)) = machine_by_requirement
+                .iter()
+                .find(|&&(key, _)| key == requirement_key)
+            else {
+                return Err(refuse(format!(
+                    "exported provider `{schema_application}` is missing lowered member `{}`",
+                    method.name
+                )));
+            };
+            if module.machine(machine_id).is_none() {
+                return Err(refuse(format!(
+                    "exported provider `{schema_application}::{}` references an unknown machine",
+                    method.name
+                )));
+            }
+            let export_name = target::native_provider_export_symbol(
+                profile,
+                schema_declaration,
+                schema_application,
+                &method.name,
+            )
+            .map_err(|reason| refuse(reason.to_owned()))?;
+            if seen_export_names
+                .iter()
+                .any(|existing| existing == &export_name)
+            {
+                return Err(refuse(format!(
+                    "duplicate native provider export symbol `{}`",
+                    String::from_utf8_lossy(&export_name)
+                )));
+            }
+            seen_export_names.push(export_name.clone());
+            resolved.push(target::ForeignSharedLibraryExportRequest {
+                declaration_path: format!("{schema_application}::{}", method.name),
+                target: target::ForeignSharedLibraryExportTarget::Function {
+                    machine_id: machine_id.get(),
+                },
+                export_name,
+                ordinal: None,
+                section: Vec::new(),
             });
         }
     }

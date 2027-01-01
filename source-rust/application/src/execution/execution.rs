@@ -14,6 +14,7 @@
 mod compilation;
 mod compiler_invocation;
 mod contained;
+pub mod provider_loader;
 mod psi;
 mod retained_artifacts;
 
@@ -83,6 +84,7 @@ pub struct RunRequest {
     pub run_directories: platform_custody::directory_mappings::DirectoryMappings,
     pub program_launch: terminal_runtime::TerminalProgramLaunchDelegation,
     pub allow_compiler_invocation: bool,
+    pub allow_provider_loader: bool,
     pub guest_arguments: Vec<String>,
     pub build_snapshot: Option<BuildSnapshotRequest>,
     pub root_path: PathBuf,
@@ -156,6 +158,7 @@ pub struct PreparedProjectRun {
     run_directories: platform_custody::directory_mappings::DirectoryMappings,
     program_launch: terminal_runtime::TerminalProgramLaunchDelegation,
     allow_compiler_invocation: bool,
+    allow_provider_loader: bool,
     guest_arguments: Vec<String>,
     keep_artifacts: bool,
     stream_output: bool,
@@ -198,6 +201,7 @@ pub fn prepare_project(
         run_directories: request.run_directories,
         program_launch: request.program_launch,
         allow_compiler_invocation: request.allow_compiler_invocation,
+        allow_provider_loader: request.allow_provider_loader,
         guest_arguments: request.guest_arguments,
         keep_artifacts: request.keep_artifacts,
         stream_output: request.stream_output,
@@ -213,6 +217,7 @@ pub fn execute_prepared_project(prepared: PreparedProjectRun) -> Result<RunOutco
         run_directories,
         program_launch,
         allow_compiler_invocation,
+        allow_provider_loader,
         guest_arguments,
         keep_artifacts,
         stream_output,
@@ -244,6 +249,7 @@ pub fn execute_prepared_project(prepared: PreparedProjectRun) -> Result<RunOutco
         run_directories,
         program_launch,
         allow_compiler_invocation,
+        allow_provider_loader,
         guest_arguments,
         if keep_artifacts {
             psi::Output::Capture

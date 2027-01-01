@@ -273,13 +273,18 @@ impl TerminalExecution<'_> {
             )?;
             let cell = self.observed_field_cell_in(&package.value, package.view_tip, &[], field)?;
             let stored = self.scalar_field_contents(&cell)?.ok_or(malformed())?;
-            let TerminalScalarValue::Callable { contract, .. } = stored else {
+            let TerminalScalarValue::Callable {
+                contract,
+                descriptor,
+            } = stored
+            else {
                 return Err(malformed());
             };
             let module = &self.program.catalogs;
-            if stored
+            if (stored
                 .selected_machine(&module.execution.callables, contract)
                 .is_none()
+                && !self.is_registered_runtime_callable(contract, descriptor))
                 || !sites.admits_descriptor(module, self.current_machine, operation.id, contract)
             {
                 return Err(malformed());

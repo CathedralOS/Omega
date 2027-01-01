@@ -948,9 +948,35 @@ fn check_reach(
                             return Err(malformed());
                         };
                         if !values.is_resolved() {
-                            return Err(TerminalInterpretError::ScalarApplicationEvaluation(
-                                "execution capabilities require the actual callable inputs for this entry".into(),
-                            ));
+                            let supplied_by_provider_loader = values.inputs.is_empty()
+                                && !values.unresolved_ceilings.is_empty()
+                                && values.unresolved_ceilings.iter().all(|&contract| {
+                                    program.catalogs.interfaces.boundary_machines.iter().any(
+                                        |boundary| {
+                                            matches!(
+                                                terminal_semantics::hosted_provider_loader(
+                                                    &program.catalogs,
+                                                    boundary,
+                                                ),
+                                                Some(terminal_semantics::HostedProviderLoaderShape {
+                                                    operations:
+                                                        terminal_semantics::ProviderOperationsShape::CallableRecord {
+                                                            ref operations,
+                                                            ..
+                                                        },
+                                                    ..
+                                                }) if operations
+                                                    .iter()
+                                                    .any(|op| op.contract_id == contract)
+                                            )
+                                        },
+                                    )
+                                });
+                            if !supplied_by_provider_loader {
+                                return Err(TerminalInterpretError::ScalarApplicationEvaluation(
+                                    "execution capabilities require the actual callable inputs for this entry".into(),
+                                ));
+                            }
                         }
                         for descriptor in &values.descriptors {
                             let selected = program
