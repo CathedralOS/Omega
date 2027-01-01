@@ -230,16 +230,13 @@ machine compare_serial(
                     mutable serial: |verdict|::CheckedProgramVerdict = move initial;
                     |stage|::check_wave(program, @mutable checker, 4u64, 0u64, program.machine_count as u64, @mutable serial);
                     |stage|::finish_waves(program, @mutable checker, @mutable serial);
-                    let same: bool8 = match should_admit {
-                        true -> same_verdict(@serial, parallel, program.machine_count as u64),
-                        false ->
-                            !serial.admitted && !parallel.admitted && serial.refusal.kind == |verdict|::CHECK_REFUSAL_CAPACITY && serial.refusal.machine_index == 4u32
-                                && parallel.refusal.kind == serial.refusal.kind && parallel.refusal.machine_index == serial.refusal.machine_index
-                                && parallel.refusal.block_index == serial.refusal.block_index && parallel.refusal.inst_index == serial.refusal.inst_index
-                                && parallel.refusal.related_id == serial.refusal.related_id && parallel.checked_machine_count == serial.checked_machine_count
-                                && parallel.checked_inst_count == serial.checked_inst_count && parallel.checked_block_count == serial.checked_block_count
-                                && parallel.discharged_obligations == serial.discharged_obligations && parallel.unproved_obligations == serial.unproved_obligations
+                    let expected: bool8 = match should_admit {
+                        true ->
+                            |stage|::is_admitted(@serial) && serial.checked_machine_count == program.machine_count && serial.checked_inst_count == program.inst_count
+                                && serial.checked_block_count == program.block_count,
+                        false -> !serial.admitted && serial.refusal.kind == |verdict|::CHECK_REFUSAL_CAPACITY && serial.refusal.machine_index == 4u32
                     };
+                    let same: bool8 = expected && same_verdict(@serial, parallel, program.machine_count as u64);
                     |verdict|::verdict_release(move serial);
                     same
                 }
@@ -258,14 +255,24 @@ machine same_verdict(
     parallel: @|verdict|::CheckedProgramVerdict,
     count: u64
 ) -> bool8 {
-    |stage|::is_admitted(serial) && |stage|::is_admitted(parallel) && (serial.checked_machine_count as u64) == count && (serial.checked_inst_count as u64) == count
-        && (serial.checked_block_count as u64) == count && parallel.initialized == serial.initialized && parallel.admitted == serial.admitted
-        && parallel.checked_machine_count == serial.checked_machine_count && parallel.checked_block_count == serial.checked_block_count && parallel.checked_inst_count == serial.checked_inst_count
-        && parallel.discharged_obligations == serial.discharged_obligations && parallel.unproved_obligations == serial.unproved_obligations && parallel.wave_instruction_base == serial.wave_instruction_base
-        && parallel.machine_unsafe_atoms_count == serial.machine_unsafe_atoms_count && parallel.refusal.kind == serial.refusal.kind && parallel.refusal.machine_index == serial.refusal.machine_index
-        && parallel.refusal.block_index == serial.refusal.block_index && parallel.refusal.inst_index == serial.refusal.inst_index && parallel.refusal.related_id == serial.refusal.related_id
-        && parallel.sparse_facts.count == serial.sparse_facts.count && parallel.wide_ranges.count == serial.wide_ranges.count && parallel.moved_into_argument.count == serial.moved_into_argument.count
-        && |verdict|::checked_calls_slice(serial).length == 0u64 && |verdict|::checked_semantic_facts_slice(serial).length == 0u64 && |verdict|::unresolved_semantic_facts_slice(serial).length == 0u64
+    let extent_matches: bool8 = match serial.exposed_values {
+        |verdict|::ValueExtent::Unknown -> parallel.exposed_values in |verdict|::ValueExtent::Unknown,
+        |verdict|::ValueExtent::Rows { count as expected } ->
+            match parallel.exposed_values {
+                |verdict|::ValueExtent::Unknown -> false,
+                |verdict|::ValueExtent::Rows { count as actual } -> expected == actual
+            }
+    };
+    extent_matches && serial.refusal.evidence in |verdict|::RefusalEvidence::Unknown && parallel.refusal.evidence in |verdict|::RefusalEvidence::Unknown
+        && serial.order_model in |verdict|::OrderModel::Absent && parallel.order_model in |verdict|::OrderModel::Absent && !|verdict|::has_sparse_overflow(serial)
+        && !|verdict|::has_sparse_overflow(parallel) && serial.sparse_facts.count == 0u64 && serial.wide_ranges.count == 0u64 && serial.moved_into_argument.count == 0u64
+        && parallel.initialized == serial.initialized && parallel.admitted == serial.admitted && parallel.checked_machine_count == serial.checked_machine_count
+        && parallel.checked_block_count == serial.checked_block_count && parallel.checked_inst_count == serial.checked_inst_count && parallel.discharged_obligations == serial.discharged_obligations
+        && parallel.unproved_obligations == serial.unproved_obligations && parallel.wave_instruction_base == serial.wave_instruction_base && parallel.machine_unsafe_atoms_count == serial.machine_unsafe_atoms_count
+        && parallel.refusal.kind == serial.refusal.kind && parallel.refusal.machine_index == serial.refusal.machine_index && parallel.refusal.block_index == serial.refusal.block_index
+        && parallel.refusal.inst_index == serial.refusal.inst_index && parallel.refusal.related_id == serial.refusal.related_id && parallel.sparse_facts.count == serial.sparse_facts.count
+        && parallel.wide_ranges.count == serial.wide_ranges.count && parallel.moved_into_argument.count == serial.moved_into_argument.count && |verdict|::checked_calls_slice(serial).length == 0u64
+        && |verdict|::checked_semantic_facts_slice(serial).length == 0u64 && |verdict|::unresolved_semantic_facts_slice(serial).length == 0u64
         && |verdict|::withheld_guarantee_facts_slice(serial).length == 0u64 && |verdict|::progress_calls_count(serial) == 0u64 && |verdict|::evidence_seal_count(serial) == 0u64
         && |verdict|::checked_calls_slice(parallel).length == 0u64 && |verdict|::checked_semantic_facts_slice(parallel).length == 0u64 && |verdict|::unresolved_semantic_facts_slice(parallel).length == 0u64
         && |verdict|::withheld_guarantee_facts_slice(parallel).length == 0u64 && |verdict|::progress_calls_count(parallel) == 0u64 && |verdict|::evidence_seal_count(parallel) == 0u64
