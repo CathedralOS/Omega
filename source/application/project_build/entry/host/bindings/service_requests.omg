@@ -1,3 +1,4 @@
+use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use {build_inputs}/package_construction.omg as wire_bytes;
 use {checked_program_to_psi}/production/root_bindings.omg as companion_names;
@@ -26,7 +27,7 @@ public machine install(
     host: @mutable |tickets|::Activation,
     buffers: @mutable |tickets|::ActivationBuffers,
     publication: @|source|::Companions,
-    service_names: @|companion_names|::CompanionNames,
+    pools: @|source|::CompanionNamePools,
     summary: @|inspection|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
     semantic: @[u8],
@@ -46,7 +47,7 @@ public machine install(
         semantic.length != summary.expanded_length || names.length != summary.identity_count -> false,
         services > tables.services.length || parents > tables.service_parents.length -> false,
         !|reflection|::load(@mutable host.catalog, @tables.services[..services], @tables.service_parents[..parents], summary.identity_count) -> false,
-        retain_names(host, semantic, names, 0) && pair(host, buffers, @publication.calls[..publication.count], service_names, calls_machine_sorted(@publication.calls[..publication.count], 0), 0, 0, 0) ->
+        retain_names(host, semantic, names, 0) && pair(host, buffers, @publication.calls[..publication.count], pools, calls_machine_sorted(@publication.calls[..publication.count], 0), 0, 0, 0) ->
             true,
         _ -> {
             // Discard appended names and pairs together. Keep earlier bindings intact.
@@ -164,7 +165,7 @@ machine pair(
     host: @mutable |tickets|::Activation,
     buffers: @mutable |tickets|::ActivationBuffers,
     calls: @[|source|::Call],
-    names: @|companion_names|::CompanionNames,
+    pools: @|source|::CompanionNamePools,
     machine_sorted: bool8,
     index: u64,
     prepared: u64,
@@ -180,15 +181,17 @@ machine pair(
             let row: |source|::Call = calls[index];
             let prepare: bool8 = (row.request in |source|::Request::PrepareService) || (row.request in |source|::Request::PrepareProductService)
                 || (row.request in |source|::Request::PrepareUnsafe) || (row.request in |source|::Request::PrepareBoundaryAcceptance) || (row.request in |source|::Request::PrepareRepresentation)
-                || (row.request in |source|::Request::PrepareServiceAudit) || (row.request in |source|::Request::PrepareServiceExclusion) || (row.request in |source|::Request::PrepareMathematicsExport);
+                || (row.request in |source|::Request::PrepareServiceAudit) || (row.request in |source|::Request::PrepareServiceExclusion) || (row.request in |source|::Request::PrepareMathematicsExport)
+                || (row.request in |source|::Request::PrepareWire);
             let commit: bool8 = (row.request in |source|::Request::DescribeService) || (row.request in |source|::Request::DescribeProductService)
                 || (row.request in |source|::Request::EnableUnsafe) || (row.request in |source|::Request::SelectBoundaryAcceptance) || (row.request in |source|::Request::SelectRepresentation)
-                || (row.request in |source|::Request::SelectServiceAudit) || (row.request in |source|::Request::SelectServiceExclusion) || (row.request in |source|::Request::SelectMathematicsExport);
+                || (row.request in |source|::Request::SelectServiceAudit) || (row.request in |source|::Request::SelectServiceExclusion) || (row.request in |source|::Request::SelectMathematicsExport)
+                || (row.request in |source|::Request::SelectWire);
             match {
-                prepare -> pair(host, buffers, calls, names, machine_sorted, index + 1, prepared + 1, committed),
-                !commit -> pair(host, buffers, calls, names, machine_sorted, index + 1, prepared, committed),
-                !install_pair(host, buffers, calls, names, machine_sorted, row) -> false,
-                _ -> pair(host, buffers, calls, names, machine_sorted, index + 1, prepared, committed + 1)
+                prepare -> pair(host, buffers, calls, pools, machine_sorted, index + 1, prepared + 1, committed),
+                !commit -> pair(host, buffers, calls, pools, machine_sorted, index + 1, prepared, committed),
+                !install_pair(host, buffers, calls, pools, machine_sorted, row) -> false,
+                _ -> pair(host, buffers, calls, pools, machine_sorted, index + 1, prepared, committed + 1)
             }
         }
     };
@@ -199,7 +202,7 @@ machine install_pair(
     host: @mutable |tickets|::Activation,
     buffers: @mutable |tickets|::ActivationBuffers,
     calls: @[|source|::Call],
-    names: @|companion_names|::CompanionNames,
+    pools: @|source|::CompanionNamePools,
     machine_sorted: bool8,
     row: |source|::Call
 ) -> bool8
@@ -209,7 +212,13 @@ machine install_pair(
         true -> find_machine_lower_bound(calls, row.machine_id, 0, calls.length),
         false -> 0
     };
-    let prepare: |tickets|::Site = preparation(calls, row, machine_sorted, start_index, |tickets|::Site { .. });
+    let names: @|companion_names|::CompanionNames = @pools.services;
+    let position: u64 = preparation(calls, row, machine_sorted, start_index, calls.length);
+    let prepared: |source|::Call = match position < calls.length {
+        true -> calls[position],
+        false -> |source|::Call { .. }
+    };
+    let prepare: |tickets|::Site = site(prepared);
     let outcome: bool8 = match row.request {
         |source|::Request::DescribeService { occurrence, service } -> |tickets|::install_service(host, buffers, prepare, site(row), occurrence, service),
         |source|::Request::EnableUnsafe { occurrence, atom } -> |tickets|::install_unsafe(host, buffers, prepare, site(row), occurrence, atom),
@@ -295,6 +304,28 @@ machine install_pair(
                 }
             }
         },
+        |source|::Request::SelectWire { occurrence, start, count } ->
+            match prepared.request {
+                |source|::Request::PrepareWire { start as prior, count as size,.. } -> {
+                    let operands: @[|types|::ProductOperands] = |dynamic_buffer|::as_slice::<|types|::ProductOperands>(@pools.wire_operands);
+                    match {
+                        size != count || prior > operands.length || size > operands.length - prior -> false,
+                        start > operands.length || count > operands.length - start -> false,
+                        _ ->
+                            install_wire_pair(
+                                host,
+                                buffers,
+                                prepare,
+                                site(row),
+                                occurrence,
+                                names,
+                                @operands[prior..prior + size],
+                                @operands[start..start + count]
+                            )
+                    }
+                },
+                _ -> false
+            },
         |source|::Request::SelectMathematicsExport { occurrence, operand } -> {
             let path: @[u8] = |companion_names|::path(names, operand.subject.name);
             let start: u64 = operand.subject.written.start;
@@ -476,12 +507,12 @@ machine preparation(
     commit: |source|::Call,
     machine_sorted: bool8,
     index: u64,
-    found: |tickets|::Site
-) -> |tickets|::Site
+    found: u64
+) -> u64
     requires index <= calls.length
     terminates by calls.length - index
 {
-    let outcome: |tickets|::Site = match index == calls.length {
+    let outcome: u64 = match index == calls.length {
         true -> found,
         false -> {
             let row: |source|::Call = calls[index];
@@ -496,6 +527,7 @@ machine preparation(
                         |source|::Request::PrepareRepresentation { occurrence,.. } -> occurrence,
                         |source|::Request::PrepareServiceAudit { occurrence,.. } -> occurrence,
                         |source|::Request::PrepareServiceExclusion { occurrence,.. } -> occurrence,
+                        |source|::Request::PrepareWire { occurrence,.. } -> occurrence,
                         |source|::Request::PrepareMathematicsExport { occurrence,.. } -> occurrence,
                         _ -> 0
                     };
@@ -507,13 +539,14 @@ machine preparation(
                         |source|::Request::SelectRepresentation { occurrence,.. } -> occurrence,
                         |source|::Request::SelectServiceAudit { occurrence,.. } -> occurrence,
                         |source|::Request::SelectServiceExclusion { occurrence,.. } -> occurrence,
+                        |source|::Request::SelectWire { occurrence,.. } -> occurrence,
                         |source|::Request::SelectMathematicsExport { occurrence,.. } -> occurrence,
                         _ -> 0
                     };
                     match {
                         row.machine_id != commit.machine_id || id == 0 || id != selected -> preparation(calls, commit, machine_sorted, index + 1, found),
-                        found.machine_id != 0 || !same_selection(row.request, commit.request) -> |tickets|::Site { .. },
-                        _ -> preparation(calls, commit, machine_sorted, index + 1, site(row))
+                        found != calls.length || !same_selection(row.request, commit.request) -> calls.length,
+                        _ -> preparation(calls, commit, machine_sorted, index + 1, index)
                     }
                 }
             }
@@ -557,6 +590,7 @@ machine same_selection(
                 |source|::Request::SelectServiceAudit { operand as selected,.. } -> same_subject(operand, selected),
                 _ -> false
             },
+        |source|::Request::PrepareWire { .. } -> last in |source|::Request::SelectWire,
         |source|::Request::PrepareMathematicsExport { operand,.. } ->
             match last {
                 |source|::Request::SelectMathematicsExport { operand as selected,.. } -> same_subject(operand, selected),

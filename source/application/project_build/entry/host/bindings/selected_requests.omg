@@ -182,7 +182,7 @@ machine start(
                     };
                     match {
                         !host.roots.active -> false,
-                        host.site_count != count && !|services|::install(@mutable host.roots, buffers, companion, @companion_names.services, summary, tables, semantic, names) ->
+                        host.site_count != count && !|services|::install(@mutable host.roots, buffers, companion, companion_names, summary, tables, semantic, names) ->
                             false,
                         !|groups|::install(@mutable host.roots, buffers, companion, companion_names.groups.count, summary, tables, catalog_buffers, semantic, names) ->
                             false,

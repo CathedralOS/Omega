@@ -593,6 +593,8 @@ public data RequestMember [copy] {
     case FilesystemForwardDirectory;
     case WriteLog;
     case LaunchProgram;
+    case SendDatagram;
+    case ReceiveDatagram;
 }
 
 // A named entry must be a root machine. Unbound inspection has a separate
@@ -661,6 +663,7 @@ public data BuildSelection [copy] {
     route: CallRoute;
     requirement_symbol: u32;
     unsafe_atom: u8;
+    wire_start: u64;
     name_count: u32;
     value_count: u32;
     names_present: bool8;
@@ -2886,6 +2889,7 @@ public data LoweredTypes [linear] {
     field_applications: |dynamic_buffer|::DynamicBuffer<FieldApplication>;
     field_application_count: u64;
     selections: |dynamic_buffer|::DynamicBuffer<BuildSelection>;
+    wire_operands: |dynamic_buffer|::DynamicBuffer<ProductOperands>;
     selection_count: u64;
     boundary_applications: |dynamic_buffer|::DynamicBuffer<BoundaryApplication>;
     boundary_count: u64;
@@ -2982,6 +2986,7 @@ data TypesDenseBundle [linear] {
     contracts: ContractStorage;
     field_applications: |dynamic_buffer|::DynamicBuffer<FieldApplication>;
     selections: |dynamic_buffer|::DynamicBuffer<BuildSelection>;
+    wire_operands: |dynamic_buffer|::DynamicBuffer<ProductOperands>;
     boundary_applications: |dynamic_buffer|::DynamicBuffer<BoundaryApplication>;
     sym_types: |dynamic_buffer|::DynamicBuffer<u32>;
     erased_data: |dynamic_buffer|::DynamicBuffer<u32>;
@@ -3026,15 +3031,37 @@ machine types_dense_bundle_step2(
                             TypesDenseBundleCreate::Failed
                         },
                         ContractStorageCreate::Ok { storage } ->
-                            TypesDenseBundleCreate::Ok {
-                                bundle: TypesDenseBundle {
-                                    contracts: move storage,
-                                    field_applications: move field_applications,
-                                    selections: move selections,
-                                    boundary_applications: move boundary_applications,
-                                    sym_types: move sym_types,
-                                    erased_data: move erased_data
-                                }
+                            match |dynamic_buffer|::allocate::<ProductOperands>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    let {
+                                        assembly,
+                                        domain_issuer_routes,
+                                        requirement_entries,
+                                        postconditions
+                                    } = move storage;
+                                    |ir|::service_rows_release(move requirement_entries);
+                                    |dynamic_buffer|::release::<DomainIssuerRoute>(move domain_issuer_routes);
+                                    |dynamic_buffer|::release::<|assembly_contracts|::Row>(move assembly);
+                                    |dynamic_buffer|::release::<PostconditionTerm>(move postconditions);
+                                    |dynamic_buffer|::release::<u32>(move erased_data);
+                                    |dynamic_buffer|::release::<u32>(move sym_types);
+                                    |dynamic_buffer|::release::<BoundaryApplication>(move boundary_applications);
+                                    |dynamic_buffer|::release::<BuildSelection>(move selections);
+                                    |dynamic_buffer|::release::<FieldApplication>(move field_applications);
+                                    TypesDenseBundleCreate::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as wire_operands } ->
+                                    TypesDenseBundleCreate::Ok {
+                                        bundle: TypesDenseBundle {
+                                            contracts: move storage,
+                                            field_applications: move field_applications,
+                                            selections: move selections,
+                                            wire_operands: move wire_operands,
+                                            boundary_applications: move boundary_applications,
+                                            sym_types: move sym_types,
+                                            erased_data: move erased_data
+                                        }
+                                    }
                             }
                     }
             }
@@ -3078,6 +3105,7 @@ machine types_dense_bundle_release(
         contracts,
         field_applications,
         selections,
+        wire_operands,
         boundary_applications,
         sym_types,
         erased_data
@@ -3096,6 +3124,7 @@ machine types_dense_bundle_release(
     |dynamic_buffer|::release::<u32>(move sym_types);
     |dynamic_buffer|::release::<BoundaryApplication>(move boundary_applications);
     |dynamic_buffer|::release::<BuildSelection>(move selections);
+    |dynamic_buffer|::release::<ProductOperands>(move wire_operands);
     |dynamic_buffer|::release::<FieldApplication>(move field_applications);
 }
 
@@ -3252,6 +3281,7 @@ machine lowered_types_create_finish(
                         contracts,
                         field_applications,
                         selections,
+                        wire_operands,
                         boundary_applications,
                         sym_types,
                         erased_data
@@ -3282,6 +3312,7 @@ machine lowered_types_create_finish(
                             field_applications: move field_applications,
                             field_application_count: 0u64,
                             selections: move selections,
+                            wire_operands: move wire_operands,
                             selection_count: 0u64,
                             boundary_applications: move boundary_applications,
                             boundary_count: 0u64,
@@ -3348,6 +3379,7 @@ public machine lowered_types_release(
         field_applications,
         field_application_count as _,
         selections,
+        wire_operands,
         selection_count as _,
         boundary_applications,
         boundary_count as _,
@@ -3378,6 +3410,7 @@ public machine lowered_types_release(
     type_pool_release(move pool);
     |dynamic_buffer|::release::<BoundaryApplication>(move boundary_applications);
     |dynamic_buffer|::release::<BuildSelection>(move selections);
+    |dynamic_buffer|::release::<ProductOperands>(move wire_operands);
     |dynamic_buffer|::release::<FieldApplication>(move field_applications);
     boundary_types_release(move boundary_types);
     |publication|::name_pool_release(move selection_names);
@@ -3414,6 +3447,7 @@ public machine lowered_types_clear(
     facts.field_application_count = 0u64;
     |dynamic_buffer|::clear::<BuildSelection>(@mutable facts.selections);
     facts.selection_count = 0u64;
+    |dynamic_buffer|::clear::<ProductOperands>(@mutable facts.wire_operands);
     |dynamic_buffer|::clear::<BoundaryApplication>(@mutable facts.boundary_applications);
     facts.boundary_count = 0u64;
     type_pool_clear(@mutable facts.pool);

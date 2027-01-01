@@ -751,6 +751,7 @@ public data ResolvedSyntaxSideTable [linear] {
     request_protocol: u32;
     filesystem_protocol: u32;
     program_module: u32;
+    datagram_module: u32;
     selection_protocol: u32;
     selection_receiver: u32;
     selection_module: u32;
@@ -10360,6 +10361,7 @@ machine reset_common_state(
     resolved.has_file_selection = false;
     resolved.product_package = |provenance|::package_key_zero();
     resolved.program_module = SYMBOL_NONE;
+    resolved.datagram_module = SYMBOL_NONE;
     resolved.imported_file_count = 0;
     resolved.entry_end = 0;
     resolved.shared_end = 0;
@@ -10659,6 +10661,7 @@ public machine init_side_table(
     resolved.has_file_selection = false;
     resolved.product_package = |provenance|::package_key_zero();
     resolved.program_module = SYMBOL_NONE;
+    resolved.datagram_module = SYMBOL_NONE;
     resolved.imported_file_count = 0;
     resolved.entry_end = 0;
     resolved.shared_end = 0;
@@ -11350,6 +11353,12 @@ public machine retain_file(
                         },
                         false -> {}
                     };
+                    match file.owner in FileOwner::Toolchain && name_equals(@resolved.names, file.filename, "language/core/sandbox/datagram.omg") {
+                        true -> {
+                            resolved.datagram_module = file.scope;
+                        },
+                        false -> {}
+                    };
                     imported_files_set(resolved, count, file);
                     resolved.imported_file_count = count + 1;
                     true
@@ -11662,6 +11671,11 @@ public data BuildNames [copy] {
     member_write_line: u32;
     member_write_log: u32;
     type_launcher: u32;
+    type_datagram: u32;
+    type_datagram_replies: u32;
+    type_receive_result: u32;
+    member_send: u32;
+    member_receive: u32;
     type_run_result: u32;
     member_launch_program: u32;
     member_x86_deployment_features: u32;
@@ -11896,6 +11910,11 @@ public machine intern_build_names(
     names.member_windows_x86_64 = intern_name(pool, "windows_x86_64");
     names.member_write_line = intern_name(pool, "write_line");
     names.type_launcher = intern_name(pool, "Launcher");
+    names.type_datagram = intern_name(pool, "Datagram");
+    names.type_datagram_replies = intern_name(pool, "DatagramReplies");
+    names.type_receive_result = intern_name(pool, "ReceiveResult");
+    names.member_send = intern_name(pool, "send");
+    names.member_receive = intern_name(pool, "receive");
     names.type_run_result = intern_name(pool, "RunResult");
     names.member_launch_program = intern_name(pool, "launch_program");
     names.member_write_log = intern_name(pool, "write_log");

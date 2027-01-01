@@ -614,7 +614,7 @@ public machine selection_request(
     occurrence: u32,
     application: u32,
     catalog: @mutable Catalog,
-    service_names: @mutable |roots|::CompanionNames,
+    pools: @mutable |requests|::CompanionNamePools,
     input: @mutable |codec|::CanonicalPublishInput
 ) -> |requests|::Request {
     let key: u64 = (occurrence as u64) -| 1;
@@ -624,12 +624,13 @@ public machine selection_request(
             let prepare: bool8 = application == |types|::selection_at(typed, key).prepare;
             match |requests|::selected_requirement(resolved, typed, occurrence, application) {
                 |requests|::Requirement::Invalid -> |requests|::Request::Unsupported,
-                |requests|::Requirement::ProductService -> |requests|::product_service(typed, occurrence, prepare, service_names),
-                |requests|::Requirement::BoundaryAcceptance -> |requests|::boundary_acceptance(typed, occurrence, prepare, service_names),
-                |requests|::Requirement::RepresentationSelection -> |requests|::representation_selection(typed, occurrence, prepare, service_names),
-                |requests|::Requirement::ServiceAudit -> |requests|::service_audit(typed, occurrence, prepare, service_names),
-                |requests|::Requirement::MathematicsExport -> |requests|::single_selection(typed, occurrence, prepare, service_names),
-                |requests|::Requirement::ServiceExclusion -> |requests|::single_selection(typed, occurrence, prepare, service_names),
+                |requests|::Requirement::ProductService -> |requests|::product_service(typed, occurrence, prepare, @mutable pools.services),
+                |requests|::Requirement::BoundaryAcceptance -> |requests|::boundary_acceptance(typed, occurrence, prepare, @mutable pools.services),
+                |requests|::Requirement::RepresentationSelection -> |requests|::representation_selection(typed, occurrence, prepare, @mutable pools.services),
+                |requests|::Requirement::WireCompatibility -> |requests|::wire_selection(typed, occurrence, prepare, pools),
+                |requests|::Requirement::ServiceAudit -> |requests|::service_audit(typed, occurrence, prepare, @mutable pools.services),
+                |requests|::Requirement::MathematicsExport -> |requests|::single_selection(typed, occurrence, prepare, @mutable pools.services),
+                |requests|::Requirement::ServiceExclusion -> |requests|::single_selection(typed, occurrence, prepare, @mutable pools.services),
                 |requests|::Requirement::UnsafeAtom { atom } ->
                     match prepare {
                         true -> |requests|::Request::PrepareUnsafe { occurrence: occurrence, atom: atom },
@@ -948,7 +949,7 @@ public machine emit(
                     }
                 },
                 binding || selecting || grouping || recording -> |requests|::Request::Unsupported,
-                selected -> selection_request(resolved, typed, instruction.selection, instruction.arg_a, catalog, @mutable companion_names.services, input),
+                selected -> selection_request(resolved, typed, instruction.selection, instruction.arg_a, catalog, companion_names, input),
                 catalog.collect_requests && row.symbol > 0 ->
                     |requests|::classify(resolved, typed, |types|::declaration_at(@program.types, (row.symbol - 1) as u64).request, row.symbol, signature),
                 catalog.collect_requests -> |requests|::Request::Unsupported,

@@ -7,6 +7,8 @@ use {lowered_program_names}/publication_facts.omg as syntax;
 use {lowered_program_names}/lowered_types.omg as types;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {system}/virtual_memory/virtual_memory.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {psi_artifact_codec}/publication/declaration_tags.omg as declaration;
 use production/stored_views.omg as views;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {compiler_foundation}/language-core/build_ops.omg as build_operations;
@@ -43,6 +45,8 @@ public data Request [copy] {
     case FilesystemForwardDirectory;
     case WriteLog;
     case LaunchProgram;
+    case SendDatagram;
+    case ReceiveDatagram;
     // The occurrence pairs the activation with its commit. Service is
     // an artifact catalog id, never a typed symbol or a syntax handle.
     case PrepareService(occurrence: u32, service: u64);
@@ -62,6 +66,8 @@ public data Request [copy] {
     case SelectServiceAudit(occurrence: u32, operand: |types|::ProductOperands);
     case PrepareServiceExclusion(occurrence: u32, operand: |types|::ProductOperands);
     case SelectServiceExclusion(occurrence: u32, operand: |types|::ProductOperands);
+    case PrepareWire(occurrence: u32, start: u64, count: u64);
+    case SelectWire(occurrence: u32, start: u64, count: u64);
     case PrepareMathematicsExport(occurrence: u32, operand: |types|::ProductOperands);
     case SelectMathematicsExport(occurrence: u32, operand: |types|::ProductOperands);
 }
@@ -94,6 +100,7 @@ public data CompanionNamePools [linear] {
     groups: |roots|::CompanionNames;
     services: |roots|::CompanionNames;
     natives: |roots|::CompanionNames;
+    wire_operands: |dynamic_buffer|::DynamicBuffer<|types|::ProductOperands>;
 }
 
 public data CompanionNamePoolsOutcome {
@@ -149,14 +156,26 @@ machine companion_name_pools_create_tail(
                             CompanionNamePoolsOutcome::Failed
                         },
                         |roots|::CompanionNamesOutcome::Ok { names as natives_pool } ->
-                            CompanionNamePoolsOutcome::Ok {
-                                pools: CompanionNamePools {
-                                    roots: move roots_pool,
-                                    providers: move providers_pool,
-                                    groups: move groups_pool,
-                                    services: move services_pool,
-                                    natives: move natives_pool
-                                }
+                            match |dynamic_buffer|::allocate::<|types|::ProductOperands>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |roots|::companion_names_release(move natives_pool);
+                                    |roots|::companion_names_release(move services_pool);
+                                    |roots|::companion_names_release(move groups_pool);
+                                    |roots|::companion_names_release(move providers_pool);
+                                    |roots|::companion_names_release(move roots_pool);
+                                    CompanionNamePoolsOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as wire_operands } ->
+                                    CompanionNamePoolsOutcome::Ok {
+                                        pools: CompanionNamePools {
+                                            roots: move roots_pool,
+                                            providers: move providers_pool,
+                                            groups: move groups_pool,
+                                            services: move services_pool,
+                                            natives: move natives_pool,
+                                            wire_operands: move wire_operands
+                                        }
+                                    }
                             }
                     }
             }
@@ -169,7 +188,8 @@ public machine companion_name_pools_release(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let { roots, providers, groups, services, natives } = move pools;
+    let { roots, providers, groups, services, natives, wire_operands } = move pools;
+    |dynamic_buffer|::release::<|types|::ProductOperands>(move wire_operands);
     |roots|::companion_names_release(move natives);
     |roots|::companion_names_release(move services);
     |roots|::companion_names_release(move groups);
@@ -187,6 +207,7 @@ public machine companion_name_pools_clear(
     |roots|::companion_names_clear(@mutable pools.groups);
     |roots|::companion_names_clear(@mutable pools.services);
     |roots|::companion_names_clear(@mutable pools.natives);
+    |dynamic_buffer|::clear::<|types|::ProductOperands>(@mutable pools.wire_operands);
 }
 
 machine has_build_role(
@@ -236,6 +257,7 @@ public data Requirement [copy] {
     case ServiceAudit;
     case ServiceExclusion;
     case MathematicsExport;
+    case WireCompatibility;
 }
 
 public machine selected_requirement(
@@ -273,6 +295,8 @@ public machine selected_requirement(
                     Requirement::ServiceExclusion,
                 owner == 0 && row.route.operation == |build_operations|::BUILD_OP_MATHEMATICS_EXPORT && row.protocol == |build_operations|::SEL_PROTO_SELECT && row.operands.subject.name != 0 && !row.operands.subject.applied && row.operands.provider.name == 0 ->
                     Requirement::MathematicsExport,
+                owner == 0 && row.route.operation == |build_operations|::BUILD_OP_WIRE_COMPATIBILITY_REQUEST && row.protocol == |build_operations|::SEL_PROTO_SELECT && row.names_present && row.name_count <= 9 && row.wire_start <= typed.wire_operands.length && (row.name_count as u64) <= typed.wire_operands.length - row.wire_start ->
+                    Requirement::WireCompatibility,
                 owner == 0 && representation -> Requirement::RepresentationSelection,
                 owner == 0 || owner > resolved.symbol_count || index >= resolved.symbol_kind.length -> Requirement::Invalid,
                 |symbols|::symbol_kind_at(resolved, index) != |symbols|::KIND_TRAIT || !|symbols|::symbol_flag_at(resolved, index, |symbols|::PUB_FLAG_IS_BOUNDARY_TRAIT) ->
@@ -384,6 +408,61 @@ public machine service_audit(
         }
     };
     outcome
+}
+
+public machine wire_selection(
+    typed: @|types|::LoweredTypes,
+    occurrence: u32,
+    prepare: bool8,
+    pools: @mutable CompanionNamePools
+) -> Request
+    reaches |virtual_memory|::OsPageMemory
+{
+    let position: u64 = occurrence as u64;
+    let source: @[|types|::ProductOperands] = |dynamic_buffer|::as_slice::<|types|::ProductOperands>(@typed.wire_operands);
+    let outcome: Request = match {
+        position == 0 || position > typed.selection_count || position > typed.selections.length -> Request::Unsupported,
+        _ -> {
+            let row: |types|::BuildSelection = |types|::selection_at(typed, position - 1);
+            let count: u64 = row.name_count as u64;
+            let first: u64 = row.wire_start;
+            let start: u64 = pools.wire_operands.length;
+            match {
+                row.route.operation != |build_operations|::BUILD_OP_WIRE_COMPATIBILITY_REQUEST || count < 5 || count > 9 -> Request::Unsupported,
+                first > source.length || count > source.length - first -> Request::Unsupported,
+                !retain_range(@source[first..first + count], @typed.selection_names, pools, 0) -> Request::Unsupported,
+                prepare -> Request::PrepareWire { occurrence: occurrence, start: start, count: count },
+                _ -> Request::SelectWire { occurrence: occurrence, start: start, count: count }
+            }
+        }
+    };
+    outcome
+
+    machine retain_range(
+        source: @[|types|::ProductOperands],
+        names: @|symbols|::NamePool,
+        pools: @mutable CompanionNamePools,
+        index: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        terminates by source.length -| index
+    {
+        let kept: bool8 = match index < source.length {
+            false -> true,
+            true -> {
+                mutable item: |types|::ProductOperands = source[index];
+                item.subject.name = |roots|::keep(names, item.subject.name, @mutable pools.services);
+                item.subject.name != 0 && !item.subject.applied && item.provider.name == 0 && |dynamic_buffer|::push_in_place::<|types|::ProductOperands>(
+                    @mutable pools.wire_operands,
+                    item
+                )
+            }
+        };
+        transition {
+            !kept || index >= source.length -> kept,
+            _ -> retain_range(source, names, pools, index + 1)
+        }
+    }
 }
 
 public machine single_selection(
@@ -756,6 +835,24 @@ public machine classify(
         member == 0 || member > resolved.symbol_count || slot >= resolved.symbol_kind.length -> Request::Unsupported,
         |symbols|::symbol_kind_at(resolved, slot) != |symbols|::KIND_STATE -> Request::Unsupported,
         |types|::type_kind(@typed.pool, signature) != |types|::TY_KIND_MACHINE -> Request::Unsupported,
+        role in |lowered|::RequestMember::SendDatagram || role in |lowered|::RequestMember::ReceiveDatagram -> {
+            let send: bool8 = role in |lowered|::RequestMember::SendDatagram;
+            let owner: u32 = match send {
+                true -> resolved.datagram_protocol,
+                false -> resolved.replies_protocol
+            };
+            let arguments: @[u32] = |lowered|::pool_args_slice(@typed.pool);
+            match {
+                owner == 0 || owner > resolved.symbol_count || |symbols|::symbol_parent_at(resolved, slot) != owner || |lowered|::boundary_owner_at(typed, slot) != owner ->
+                    Request::Unsupported,
+                limit > arguments.length || first > limit || count > limit - first -> Request::Unsupported,
+                send && count == 2 && first + 1 < arguments.length && (|types|::TYPE_BOOL == result || |types|::boolean_width(@typed.pool, result) == 8) && |views|::shared_bytes(@typed.pool, arguments[first]) && |views|::shared_bytes(@typed.pool, arguments[first + 1]) ->
+                    Request::SendDatagram,
+                !send && count == 1 && first < arguments.length && resolved.receive_result != 0 && resolved.receive_result <= resolved.symbol_count && |types|::type_kind(@typed.pool, result) == |types|::TY_KIND_DATA && |types|::type_data_a(@typed.pool, result) == resolved.receive_result && |views|::byte_view_access(@typed.pool, arguments[first]) == |declaration|::ACCESS_MUTABLE_BORROW ->
+                    Request::ReceiveDatagram,
+                _ -> Request::Unsupported
+            }
+        },
         role in |lowered|::RequestMember::LaunchProgram -> {
             let arguments: @[u32] = |lowered|::pool_args_slice(@typed.pool);
             match {
@@ -1177,6 +1274,8 @@ public machine admit_build_unsafe_execution(
                     Request::FilesystemForwardDirectory -> true,
                     Request::WriteLog -> true,
                     Request::LaunchProgram -> true,
+                    Request::SendDatagram -> true,
+                    Request::ReceiveDatagram -> true,
                     Request::PrepareService { .. } -> true,
                     Request::DescribeService { .. } -> true,
                     Request::PrepareProductService { .. } -> true,
@@ -1190,6 +1289,8 @@ public machine admit_build_unsafe_execution(
                     Request::PrepareServiceAudit { .. } -> true,
                     Request::SelectServiceAudit { .. } -> true,
                     Request::PrepareServiceExclusion { .. } -> true,
+                    Request::PrepareWire { .. } -> true,
+                    Request::SelectWire { .. } -> true,
                     Request::PrepareMathematicsExport { .. } -> true,
                     Request::SelectServiceExclusion { .. } -> true,
                     Request::SelectMathematicsExport { .. } -> true
