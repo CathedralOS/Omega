@@ -96,6 +96,7 @@ pub(crate) struct AeGraphBodyScratch {
     pub(super) force_regions: bool,
     eligible_blocks: selected_instructions::scratch::StampSet,
     region_scratch: Option<RegionScratch>,
+    skeleton_scratch: super::skeleton::SkeletonScratch,
     live_implicit: LiveImplicitUnits,
     def_count: Vec<u32>,
     banks: Vec<Option<RegFileClass>>,
@@ -120,6 +121,8 @@ pub(crate) struct AeGraphBodyScratch {
 
 impl AeGraphBodyScratch {
     fn trim_to_l2_budget(&mut self) {
+        self.skeleton_scratch
+            .trim_to_budget(AEGRAPH_SCRATCH_BUFFER_BUDGET_BYTES);
         trim_vec_to_l2(&mut self.def_count);
         trim_vec_to_l2(&mut self.banks);
         trim_vec_to_l2(&mut self.is_vec128);
@@ -282,6 +285,9 @@ fn collect_actionable_blocks(
             continue;
         }
         let actionable = || {
+            if super::skeleton::block_has_candidate(&block.instructions) {
+                return true;
+            }
             let available_features = available(machine, block.id);
             if architecture == Architecture::X86_64 {
                 let features = available_features.x86_features();
@@ -736,6 +742,7 @@ impl AeGraphBodyScratch {
         let new_scratch_vregs = &mut body_scratch.new_scratch_vregs;
         new_scratch_vregs.clear();
         let region_scratch = &mut body_scratch.region_scratch;
+        let skeleton_scratch = &mut body_scratch.skeleton_scratch;
         let mut fn_implicit_liveness: Option<FunctionImplicitLiveness> = None;
         let live_implicit = &mut body_scratch.live_implicit;
         let saved_ranges = &mut body_scratch.saved_ranges;
@@ -799,6 +806,24 @@ impl AeGraphBodyScratch {
                         any_changed = true;
                     }
                 }
+            }
+            if super::skeleton::optimize_block(
+                &mut function.blocks[block_index],
+                &super::skeleton::SkeletonContext {
+                    def_count,
+                    banks,
+                    is_edge_transfer_argument,
+                    mem_inst_ids,
+                    protected_foreign_ops,
+                    environment,
+                    keys,
+                    features: available_features,
+                    architecture,
+                },
+                total_uses,
+                skeleton_scratch,
+            ) {
+                any_changed = true;
             }
             let block_len = function.blocks[block_index].instructions.len();
             if block_len == 0 {

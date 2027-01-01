@@ -234,7 +234,14 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_width_blocks_with_scr
             SelectedInstructionKind::Load8Indexed if inst.operands.len() == 3 => {
                 Some((inst.operands[2].virtual_register, Some(8), Some(9)))
             }
+            SelectedInstructionKind::PackedMovemaskU64x2Reg if inst.operands.len() == 2 => {
+                Some((inst.operands[1].virtual_register, Some(2), Some(3)))
+            }
+            SelectedInstructionKind::PackedMovemaskU32x4Reg if inst.operands.len() == 2 => {
+                Some((inst.operands[1].virtual_register, Some(4), Some(5)))
+            }
             SelectedInstructionKind::ZeroExtendU16
+            | SelectedInstructionKind::PackedMovemaskU8x16Reg
             | SelectedInstructionKind::Load16 { .. }
             | SelectedInstructionKind::Load16Frame { .. } => {
                 let destination = inst.operands.last()?.virtual_register;
@@ -244,6 +251,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_width_blocks_with_scr
                 Some((inst.operands[2].virtual_register, Some(16), Some(17)))
             }
             SelectedInstructionKind::ZeroExtendU32
+            | SelectedInstructionKind::PackedMovemaskU8x32Reg
             | SelectedInstructionKind::RotateRightI32Immediate { .. }
             | SelectedInstructionKind::SwapBytesU32
             | SelectedInstructionKind::Load32 { .. }

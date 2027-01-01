@@ -69,6 +69,7 @@ mod region;
 #[path = "tests/region_benchmarks.rs"]
 mod region_benchmarks;
 pub(crate) mod rewrites;
+mod skeleton;
 #[cfg(test)]
 #[path = "tests/mod_tests.rs"]
 mod tests;

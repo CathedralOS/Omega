@@ -108,6 +108,44 @@ pub(crate) struct EdgeCopyRows<'a> {
     )>,
 }
 
+#[derive(Clone, Copy)]
+struct CorrelatedDispatchTarget {
+    condition: selected_instructions::VirtualRegisterId,
+    when_nonzero: SelectedBlockId,
+    when_nonzero_source: BlockId,
+    when_zero: SelectedBlockId,
+    when_zero_source: BlockId,
+}
+
+#[derive(Clone, Copy, Default)]
+struct CorrelatedFactSet {
+    entries: [Option<(selected_instructions::VirtualRegisterId, bool)>; 4],
+}
+
+impl CorrelatedFactSet {
+    fn insert(&mut self, register: selected_instructions::VirtualRegisterId, is_nonzero: bool) {
+        for slot in &mut self.entries {
+            match *slot {
+                Some((existing_register, _)) if existing_register == register => return,
+                None => {
+                    *slot = Some((register, is_nonzero));
+                    return;
+                }
+                Some(_) => {}
+            }
+        }
+    }
+
+    fn lookup(&self, register: selected_instructions::VirtualRegisterId) -> Option<bool> {
+        self.entries
+            .iter()
+            .flatten()
+            .find_map(|&(entry_register, is_nonzero)| {
+                (entry_register == register).then_some(is_nonzero)
+            })
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct CfgCleanupScratch {
     /// Threading can only remove instructions and successor payloads.
@@ -134,6 +172,29 @@ pub(crate) struct CfgCleanupScratch {
     claimed_blocks: StampSet,
     pending_folds: ScratchArena<(usize, usize, usize)>,
     fold_copies: ScratchArena<SelectedInstruction>,
+
+    block_param_vregs: StampSet,
+    mem_access_insts: StampSet,
+    def_counts: StampMap<u32>,
+    bool_vregs: StampSet,
+    dispatch_blocks: StampMap<CorrelatedDispatchTarget>,
+    fallthrough_pred_owner: StampMap<SelectedBlockId>,
+    unique_pred: ScratchArena<
+        Option<(
+            usize,
+            Option<(selected_instructions::VirtualRegisterId, bool)>,
+        )>,
+    >,
+    block_facts: ScratchArena<CorrelatedFactSet>,
+    planned_retargets: ScratchArena<(
+        usize,
+        usize,
+        SelectedBlockId,
+        SelectedBlockId,
+        BlockId,
+        bool,
+    )>,
+    remaining_preds: StampMap<usize>,
 }
 
 /// Folds `A -> E -> B` into `A` when `A` jumps unconditionally to edge-transfer block `E`,
@@ -881,6 +942,821 @@ pub(crate) fn thread_trivial_jump_blocks_with_scratch(
     changed
 }
 
+fn is_materialize_boolean_kind(kind: &SelectedInstructionKind) -> bool {
+    matches!(
+        kind,
+        SelectedInstructionKind::MaterializeBooleanEqual
+            | SelectedInstructionKind::MaterializeBooleanNotEqual
+            | SelectedInstructionKind::MaterializeBooleanU64LessThan
+            | SelectedInstructionKind::MaterializeBooleanI64LessThan
+            | SelectedInstructionKind::MaterializeBooleanU64LessOrEqual
+            | SelectedInstructionKind::MaterializeBooleanI64LessOrEqual
+    )
+}
+
+fn is_integer_zero_immediate(immediate: selected_instructions::SelectedInt64Immediate) -> bool {
+    matches!(
+        immediate.into_integer_value(),
+        semantic_vocabulary::IntegerValue::Unsigned(0)
+            | semantic_vocabulary::IntegerValue::Signed(0)
+    )
+}
+
+fn is_integer_one_immediate(immediate: selected_instructions::SelectedInt64Immediate) -> bool {
+    matches!(
+        immediate.into_integer_value(),
+        semantic_vocabulary::IntegerValue::Unsigned(1)
+            | semantic_vocabulary::IntegerValue::Signed(1)
+    )
+}
+
+fn is_conditional_branch_terminator(terminator: &SelectedTerminator) -> bool {
+    matches!(
+        terminator,
+        SelectedTerminator::ConditionalBranch { .. }
+            | SelectedTerminator::ConditionalBranchZero { .. }
+            | SelectedTerminator::ConditionalBranchU64LessThan { .. }
+            | SelectedTerminator::ConditionalBranchI64LessThan { .. }
+            | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
+    )
+}
+
+fn last_flag_writer_compare_condition(
+    instructions: &[SelectedInstruction],
+    flag_units: &[register_model::RegisterUnitId],
+    def_counts: &StampMap<u32>,
+    block_param_vregs: &StampSet,
+    bool_vregs: &StampSet,
+) -> Option<(selected_instructions::VirtualRegisterId, bool)> {
+    if flag_units.is_empty() {
+        return None;
+    }
+    for instruction in instructions.iter().rev() {
+        let writes_flags = instruction
+            .implicit_defs
+            .iter()
+            .any(|unit| flag_units.contains(unit))
+            || instruction
+                .clobbers
+                .iter()
+                .any(|unit| flag_units.contains(unit));
+        if !writes_flags {
+            continue;
+        }
+        if (instruction.kind == SelectedInstructionKind::CompareI64Zero
+            || matches!(
+                instruction.kind,
+                SelectedInstructionKind::CompareI64Immediate { immediate }
+                    if is_integer_zero_immediate(immediate)
+            ))
+            && instruction.operands.len() == 1
+        {
+            let condition = instruction.operands[0].virtual_register;
+            if def_counts.get(condition.0).copied().unwrap_or(0) <= 1
+                && !block_param_vregs.contains(condition.0)
+            {
+                return Some((condition, false));
+            }
+            return None;
+        }
+        if let SelectedInstructionKind::CompareI64Immediate { immediate } = instruction.kind
+            && instruction.operands.len() == 1
+            && is_integer_one_immediate(immediate)
+        {
+            let condition = instruction.operands[0].virtual_register;
+            if bool_vregs.contains(condition.0) {
+                return Some((condition, true));
+            }
+            return None;
+        }
+        return None;
+    }
+    None
+}
+
+/// Returns `(condition_vreg, ord0_means_nonzero)` when successor 0 and successor 1
+/// of `block` partition `condition_vreg != 0` vs `condition_vreg == 0`.
+fn conditional_branch_condition(
+    block: &selected_instructions::SelectedBlock,
+    flag_units: &[register_model::RegisterUnitId],
+    def_counts: &StampMap<u32>,
+    block_param_vregs: &StampSet,
+    bool_vregs: &StampSet,
+) -> Option<(selected_instructions::VirtualRegisterId, bool)> {
+    match &block.terminator {
+        SelectedTerminator::ConditionalBranch {
+            instruction,
+            when_nonzero,
+            when_zero,
+        } => {
+            if when_nonzero.block == when_zero.block {
+                return None;
+            }
+            if instruction.kind == SelectedInstructionKind::BranchIfNonZeroI64
+                && instruction.operands.len() == 1
+            {
+                let condition = instruction.operands[0].virtual_register;
+                if def_counts.get(condition.0).copied().unwrap_or(0) <= 1
+                    && !block_param_vregs.contains(condition.0)
+                {
+                    return Some((condition, true));
+                }
+                return None;
+            }
+            if instruction.kind == SelectedInstructionKind::ConditionalBranchNonZero {
+                let (condition, compare_is_eq_one) = last_flag_writer_compare_condition(
+                    &block.instructions,
+                    flag_units,
+                    def_counts,
+                    block_param_vregs,
+                    bool_vregs,
+                )?;
+                return Some((condition, !compare_is_eq_one));
+            }
+            None
+        }
+        SelectedTerminator::ConditionalBranchZero {
+            instruction,
+            when_zero,
+            when_nonzero,
+        } => {
+            if when_zero.block == when_nonzero.block {
+                return None;
+            }
+            if instruction.kind == SelectedInstructionKind::ConditionalBranchZero {
+                let (condition, compare_is_eq_one) = last_flag_writer_compare_condition(
+                    &block.instructions,
+                    flag_units,
+                    def_counts,
+                    block_param_vregs,
+                    bool_vregs,
+                )?;
+                return Some((condition, compare_is_eq_one));
+            }
+            None
+        }
+        SelectedTerminator::ConditionalBranchU64LessThan { .. }
+        | SelectedTerminator::ConditionalBranchI64LessThan { .. }
+        | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
+        | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+        | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+        | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
+        | SelectedTerminator::Jump { .. }
+        | SelectedTerminator::EliminateEmpty { .. }
+        | SelectedTerminator::InvokeNoNormal { .. }
+        | SelectedTerminator::OperationInvokeNoNormal { .. }
+        | SelectedTerminator::OperationTrap { .. }
+        | SelectedTerminator::Crash { .. }
+        | SelectedTerminator::PrivilegeExit { .. }
+        | SelectedTerminator::HostedExitProcess { .. }
+        | SelectedTerminator::Return { .. }
+        | SelectedTerminator::TailCall { .. } => None,
+    }
+}
+
+/// Threads `Semantic` edges past trivial single-condition boolean-dispatch blocks
+/// when the tested single-definition condition is already known zero or non-zero
+/// along the incoming path (e.g., short-circuit `cond && check` whose exit block
+/// re-tests `cond`), respecting Stage 12 fallthrough constraints and pruning
+/// blocks rendered unreachable.
+#[cfg(test)]
+pub(crate) fn thread_correlated_boolean_branches(
+    function: &mut SelectedFunction,
+    environment: &register_environment::ValidatedTargetRegisterEnvironment,
+) -> bool {
+    let mut scratch = CfgCleanupScratch::default();
+    thread_correlated_boolean_branches_with_scratch(function, environment, &mut scratch)
+}
+
+pub(crate) fn thread_correlated_boolean_branches_with_scratch(
+    function: &mut SelectedFunction,
+    environment: &register_environment::ValidatedTargetRegisterEnvironment,
+    scratch: &mut CfgCleanupScratch,
+) -> bool {
+    if function.blocks.len() <= 2 {
+        return false;
+    }
+    let flag_units = environment
+        .constraint(environment.selected_keys().compare_i64)
+        .map(|row| row.implicit_defs.as_slice())
+        .unwrap_or(&[]);
+
+    let block_param_blocks = &mut scratch.block_param_blocks;
+    let block_param_vregs = &mut scratch.block_param_vregs;
+    block_param_blocks.clear();
+    block_param_vregs.clear();
+    for register in &function.virtual_registers {
+        if let VirtualRegisterOrigin::BlockParameter { block, .. } = register.origin {
+            block_param_blocks.insert(block.0);
+            block_param_vregs.insert(register.id.0);
+        }
+    }
+    let settlement_blocks = &mut scratch.settlement_blocks;
+    settlement_blocks.clear();
+    for settlement in &function.boundary_settlements {
+        settlement_blocks.insert(settlement.block.0);
+    }
+    let mem_access_insts = &mut scratch.mem_access_insts;
+    mem_access_insts.clear();
+    for access in &function.memory_accesses {
+        mem_access_insts.insert(access.instruction.0);
+    }
+    let def_counts = &mut scratch.def_counts;
+    def_counts.clear();
+    for block in &function.blocks {
+        for instruction in &block.instructions {
+            for operand in &instruction.operands {
+                if matches!(
+                    operand.access,
+                    register_model::RegisterOperandAccess::Def
+                        | register_model::RegisterOperandAccess::UseDef
+                ) {
+                    *def_counts.get_or_insert_with(operand.virtual_register.0, || 0) += 1;
+                }
+            }
+        }
+        for operand in &terminator_instruction(&block.terminator).operands {
+            if matches!(
+                operand.access,
+                register_model::RegisterOperandAccess::Def
+                    | register_model::RegisterOperandAccess::UseDef
+            ) {
+                *def_counts.get_or_insert_with(operand.virtual_register.0, || 0) += 1;
+            }
+        }
+    }
+    let bool_vregs = &mut scratch.bool_vregs;
+    bool_vregs.clear();
+    for block in &function.blocks {
+        for instruction in &block.instructions {
+            if is_materialize_boolean_kind(&instruction.kind) && instruction.operands.len() == 1 {
+                let destination = instruction.operands[0].virtual_register;
+                if def_counts.get(destination.0).copied().unwrap_or(0) == 1
+                    && !block_param_vregs.contains(destination.0)
+                {
+                    bool_vregs.insert(destination.0);
+                }
+            }
+        }
+    }
+
+    let by_id = &mut scratch.index_by_id;
+    let pred_counts = &mut scratch.pred_counts;
+    let dispatch_blocks = &mut scratch.dispatch_blocks;
+    let fallthrough_pred_counts = &mut scratch.fallthrough_pred_counts;
+    let fallthrough_pred_owner = &mut scratch.fallthrough_pred_owner;
+    let fallthrough_next = &mut scratch.fallthrough_next;
+    let remaining_preds = &mut scratch.remaining_preds;
+    let reachable = &mut scratch.reachable;
+    let removed = &mut scratch.removed;
+    let stack = scratch.stack.reset();
+    let unique_pred = scratch.unique_pred.reset();
+    let block_facts = scratch.block_facts.reset();
+    let planned_retargets = scratch.planned_retargets.reset();
+
+    let mut changed = false;
+    for _round in 0..8 {
+        let block_count = function.blocks.len();
+        by_id.clear();
+        for (block_index, block) in function.blocks.iter().enumerate() {
+            by_id.insert(block.id.0, block_index);
+        }
+
+        dispatch_blocks.clear();
+        let mut dispatch_count = 0usize;
+        for block in &function.blocks {
+            if block.id == function.entry_block
+                || block_param_blocks.contains(block.id.0)
+                || settlement_blocks.contains(block.id.0)
+                || !matches!(
+                    block.origin,
+                    SelectedBlockOrigin::Source(_)
+                        | SelectedBlockOrigin::EdgeTransfer { .. }
+                        | SelectedBlockOrigin::Operation { .. }
+                )
+            {
+                continue;
+            }
+            let (condition, when_nonzero, when_zero, term_instruction) = match &block.terminator {
+                SelectedTerminator::ConditionalBranch {
+                    instruction,
+                    when_nonzero,
+                    when_zero,
+                } if block.instructions.is_empty()
+                    && instruction.kind == SelectedInstructionKind::BranchIfNonZeroI64
+                    && instruction.operands.len() == 1 =>
+                {
+                    let condition = instruction.operands[0].virtual_register;
+                    if def_counts.get(condition.0).copied().unwrap_or(0) > 1
+                        || block_param_vregs.contains(condition.0)
+                    {
+                        continue;
+                    }
+                    (condition, when_nonzero, when_zero, instruction)
+                }
+                SelectedTerminator::ConditionalBranch {
+                    instruction,
+                    when_nonzero,
+                    when_zero,
+                } if block.instructions.len() == 1
+                    && instruction.kind == SelectedInstructionKind::ConditionalBranchNonZero =>
+                {
+                    let compare = &block.instructions[0];
+                    if !compare.provenance.work_slice().is_empty()
+                        || !compare.provenance.edges_slice().is_empty()
+                        || compare.provenance.has_any_obligations()
+                        || mem_access_insts.contains(compare.id.0)
+                    {
+                        continue;
+                    }
+                    if (compare.kind == SelectedInstructionKind::CompareI64Zero
+                        || matches!(
+                            compare.kind,
+                            SelectedInstructionKind::CompareI64Immediate { immediate }
+                                if is_integer_zero_immediate(immediate)
+                        ))
+                        && compare.operands.len() == 1
+                    {
+                        let condition = compare.operands[0].virtual_register;
+                        if def_counts.get(condition.0).copied().unwrap_or(0) > 1
+                            || block_param_vregs.contains(condition.0)
+                        {
+                            continue;
+                        }
+                        (condition, when_nonzero, when_zero, instruction)
+                    } else if let SelectedInstructionKind::CompareI64Immediate { immediate } =
+                        compare.kind
+                        && compare.operands.len() == 1
+                        && is_integer_one_immediate(immediate)
+                        && bool_vregs.contains(compare.operands[0].virtual_register.0)
+                    {
+                        let condition = compare.operands[0].virtual_register;
+                        (condition, when_zero, when_nonzero, instruction)
+                    } else {
+                        continue;
+                    }
+                }
+                SelectedTerminator::ConditionalBranchZero {
+                    instruction,
+                    when_zero,
+                    when_nonzero,
+                } if block.instructions.len() == 1
+                    && instruction.kind == SelectedInstructionKind::ConditionalBranchZero =>
+                {
+                    let compare = &block.instructions[0];
+                    if !compare.provenance.work_slice().is_empty()
+                        || !compare.provenance.edges_slice().is_empty()
+                        || compare.provenance.has_any_obligations()
+                        || mem_access_insts.contains(compare.id.0)
+                    {
+                        continue;
+                    }
+                    if (compare.kind == SelectedInstructionKind::CompareI64Zero
+                        || matches!(
+                            compare.kind,
+                            SelectedInstructionKind::CompareI64Immediate { immediate }
+                                if is_integer_zero_immediate(immediate)
+                        ))
+                        && compare.operands.len() == 1
+                    {
+                        let condition = compare.operands[0].virtual_register;
+                        if def_counts.get(condition.0).copied().unwrap_or(0) > 1
+                            || block_param_vregs.contains(condition.0)
+                        {
+                            continue;
+                        }
+                        (condition, when_nonzero, when_zero, instruction)
+                    } else if let SelectedInstructionKind::CompareI64Immediate { immediate } =
+                        compare.kind
+                        && compare.operands.len() == 1
+                        && is_integer_one_immediate(immediate)
+                        && bool_vregs.contains(compare.operands[0].virtual_register.0)
+                    {
+                        let condition = compare.operands[0].virtual_register;
+                        (condition, when_zero, when_nonzero, instruction)
+                    } else {
+                        continue;
+                    }
+                }
+                SelectedTerminator::ConditionalBranch { .. }
+                | SelectedTerminator::ConditionalBranchZero { .. }
+                | SelectedTerminator::ConditionalBranchU64LessThan { .. }
+                | SelectedTerminator::ConditionalBranchI64LessThan { .. }
+                | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
+                | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+                | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+                | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
+                | SelectedTerminator::Jump { .. }
+                | SelectedTerminator::EliminateEmpty { .. }
+                | SelectedTerminator::InvokeNoNormal { .. }
+                | SelectedTerminator::OperationInvokeNoNormal { .. }
+                | SelectedTerminator::OperationTrap { .. }
+                | SelectedTerminator::Crash { .. }
+                | SelectedTerminator::PrivilegeExit { .. }
+                | SelectedTerminator::HostedExitProcess { .. }
+                | SelectedTerminator::Return { .. }
+                | SelectedTerminator::TailCall { .. } => continue,
+            };
+
+            if !term_instruction.provenance.work_slice().is_empty()
+                || term_instruction.provenance.has_any_obligations()
+            {
+                continue;
+            }
+            let successor_is_clean = |successor: &SelectedSuccessor| -> Option<BlockId> {
+                if successor.block == block.id
+                    || successor.role != SelectedSuccessorRole::Semantic
+                    || successor.bindings.iter().any(|binding| {
+                        binding.transport != selected_instructions::SelectedValueTransport::Unused
+                    })
+                    || !successor.structural_bindings.is_empty()
+                    || successor.structural_case.is_some()
+                    || !successor.work.is_empty()
+                {
+                    return None;
+                }
+                let &target_index = by_id.get(successor.block.0)?;
+                matches!(
+                    function.blocks[target_index].origin,
+                    SelectedBlockOrigin::Source(_) | SelectedBlockOrigin::Operation { .. }
+                )
+                .then_some(function.blocks[target_index].source_block())
+            };
+            let (Some(when_nonzero_source), Some(when_zero_source)) = (
+                successor_is_clean(when_nonzero),
+                successor_is_clean(when_zero),
+            ) else {
+                continue;
+            };
+            dispatch_blocks.insert(
+                block.id.0,
+                CorrelatedDispatchTarget {
+                    condition,
+                    when_nonzero: when_nonzero.block,
+                    when_nonzero_source,
+                    when_zero: when_zero.block,
+                    when_zero_source,
+                },
+            );
+            dispatch_count += 1;
+        }
+        if dispatch_count == 0 {
+            break;
+        }
+
+        // Count predecessors and record unique incoming edges with their conditional facts.
+        pred_counts.clear();
+        pred_counts.prepare_len(block_count);
+        unique_pred.clear();
+        unique_pred.resize(block_count, None);
+        for (source_index, block) in function.blocks.iter().enumerate() {
+            let branch_fact = conditional_branch_condition(
+                block,
+                flag_units,
+                def_counts,
+                block_param_vregs,
+                bool_vregs,
+            );
+            for (ordinal, successor) in terminator_successors(&block.terminator)
+                .into_iter()
+                .enumerate()
+            {
+                let Some(&target_index) = by_id.get(successor.block.0) else {
+                    continue;
+                };
+                let count = pred_counts.get_or_insert_with(target_index as u32, || 0);
+                *count += 1;
+                if *count == 1 {
+                    let edge_fact = branch_fact.map(|(condition, ord0_nonzero)| {
+                        let is_nonzero = if ordinal == 0 {
+                            ord0_nonzero
+                        } else {
+                            !ord0_nonzero
+                        };
+                        (condition, is_nonzero)
+                    });
+                    unique_pred[target_index] = Some((source_index, edge_fact));
+                } else {
+                    unique_pred[target_index] = None;
+                }
+            }
+        }
+
+        // Propagate correlated boolean facts along single-predecessor chains (depth <= 8).
+        block_facts.clear();
+        block_facts.resize(block_count, CorrelatedFactSet::default());
+        for block_index in 0..block_count {
+            if function.blocks[block_index].id == function.entry_block {
+                continue;
+            }
+            let mut facts = CorrelatedFactSet::default();
+            let mut cursor = block_index;
+            for _depth in 0..8 {
+                let Some((pred_index, edge_fact)) = unique_pred[cursor] else {
+                    break;
+                };
+                if pred_index == block_index {
+                    break;
+                }
+                if let Some((condition, is_nonzero)) = edge_fact {
+                    facts.insert(condition, is_nonzero);
+                }
+                cursor = pred_index;
+                if function.blocks[cursor].id == function.entry_block {
+                    break;
+                }
+            }
+            block_facts[block_index] = facts;
+        }
+
+        // Plan correlated retargets.
+        planned_retargets.clear();
+        for (source_index, block) in function.blocks.iter().enumerate() {
+            if !matches!(
+                block.origin,
+                SelectedBlockOrigin::Source(_)
+                    | SelectedBlockOrigin::CaseDispatch { .. }
+                    | SelectedBlockOrigin::Operation { .. }
+            ) {
+                continue;
+            }
+            let source_accepts_dispatch_provenance = !matches!(
+                block.terminator,
+                SelectedTerminator::OperationTrap { .. }
+                    | SelectedTerminator::OperationInvokeNoNormal { .. }
+            ) && terminator_successors(&block.terminator)
+                .into_iter()
+                .all(|successor| successor.role == SelectedSuccessorRole::Semantic);
+            let branch_fact = conditional_branch_condition(
+                block,
+                flag_units,
+                def_counts,
+                block_param_vregs,
+                bool_vregs,
+            );
+            let is_cond = is_conditional_branch_terminator(&block.terminator);
+            let successors = terminator_successors(&block.terminator);
+            let total_successors = successors.len();
+            for (ordinal, edge) in successors.into_iter().enumerate() {
+                if edge.role != SelectedSuccessorRole::Semantic
+                    || edge.bindings.iter().any(|binding| {
+                        binding.transport != selected_instructions::SelectedValueTransport::Unused
+                    })
+                    || !edge.structural_bindings.is_empty()
+                    || edge.structural_case.is_some()
+                    || !edge.work.is_empty()
+                {
+                    continue;
+                }
+                let Some(&dispatch) = dispatch_blocks.get(edge.block.0) else {
+                    continue;
+                };
+                let Some(&dispatch_index) = by_id.get(edge.block.0) else {
+                    continue;
+                };
+                let dispatch_block = &function.blocks[dispatch_index];
+                let dispatch_has_provenance = !terminator_instruction(&dispatch_block.terminator)
+                    .provenance
+                    .is_empty()
+                    || dispatch_block
+                        .instructions
+                        .iter()
+                        .any(|instruction| !instruction.provenance.is_empty());
+                if dispatch_has_provenance && !source_accepts_dispatch_provenance {
+                    continue;
+                }
+                let edge_known = branch_fact.and_then(|(condition, ord0_nonzero)| {
+                    (condition == dispatch.condition).then_some(if ordinal == 0 {
+                        ord0_nonzero
+                    } else {
+                        !ord0_nonzero
+                    })
+                });
+                let known_nonzero =
+                    edge_known.or_else(|| block_facts[source_index].lookup(dispatch.condition));
+                let Some(is_nonzero) = known_nonzero else {
+                    continue;
+                };
+                let (target_block, target_source_block) = if is_nonzero {
+                    (dispatch.when_nonzero, dispatch.when_nonzero_source)
+                } else {
+                    (dispatch.when_zero, dispatch.when_zero_source)
+                };
+                if target_block == edge.block {
+                    continue;
+                }
+                let is_fallthrough = is_cond && total_successors == 2 && ordinal == 1;
+                planned_retargets.push((
+                    source_index,
+                    ordinal,
+                    edge.block,
+                    target_block,
+                    target_source_block,
+                    is_fallthrough,
+                ));
+            }
+        }
+        if planned_retargets.is_empty() {
+            break;
+        }
+
+        // Track fallthrough constraints and remaining predecessor counts per dispatch block
+        // so retargeting the last edge out of a dying dispatch block can inherit its fallthrough slot.
+        fallthrough_pred_counts.clear();
+        fallthrough_pred_owner.clear();
+        fallthrough_next.clear();
+        let mut fallthrough_edges = 0usize;
+        for block in &function.blocks {
+            if let Some(target) = conditional_fallthrough(&block.terminator) {
+                let count = fallthrough_pred_counts.get_or_insert_with(target.0, || 0);
+                *count += 1;
+                if *count == 1 {
+                    fallthrough_pred_owner.insert(target.0, block.id);
+                }
+                if fallthrough_next.insert(block.id.0, target).is_none() {
+                    fallthrough_edges += 1;
+                }
+            }
+        }
+        remaining_preds.clear();
+        for (block_index, block) in function.blocks.iter().enumerate() {
+            if dispatch_blocks.contains_key(block.id.0) {
+                let count = pred_counts.get(block_index as u32).copied().unwrap_or(0);
+                remaining_preds.insert(block.id.0, count);
+            }
+        }
+
+        let entry_block = function.entry_block;
+        let mut step_changed = false;
+        // Apply non-fallthrough retargets first so `remaining_preds` drops before
+        // fallthrough retargets check whether a dispatch block is dying.
+        for apply_fallthrough in [false, true] {
+            for &(
+                source_index,
+                ordinal,
+                old_target,
+                target_block,
+                target_source_block,
+                is_fallthrough,
+            ) in planned_retargets.iter()
+            {
+                if is_fallthrough != apply_fallthrough {
+                    continue;
+                }
+                let source_block_id = function.blocks[source_index].id;
+                if is_fallthrough {
+                    if target_block == entry_block || target_block == source_block_id {
+                        continue;
+                    }
+                    let target_ft_count = fallthrough_pred_counts
+                        .get(target_block.0)
+                        .copied()
+                        .unwrap_or(0);
+                    let inherits_dying_dispatch_ft = target_ft_count == 1
+                        && fallthrough_pred_owner.get(target_block.0).copied() == Some(old_target)
+                        && remaining_preds.get(old_target.0).copied().unwrap_or(0) == 1;
+                    if target_ft_count != 0 && !inherits_dying_dispatch_ft {
+                        continue;
+                    }
+                    let mut cycle = false;
+                    let mut cursor = Some(target_block);
+                    for _ in 0..=fallthrough_edges {
+                        let Some(next) = cursor else { break };
+                        if next == source_block_id {
+                            cycle = true;
+                            break;
+                        }
+                        if inherits_dying_dispatch_ft && next == old_target {
+                            break;
+                        }
+                        cursor = fallthrough_next.get(next.0).copied();
+                    }
+                    if cycle {
+                        continue;
+                    }
+                    if let Some(count) = fallthrough_pred_counts.get_mut(old_target.0) {
+                        *count = count.saturating_sub(1);
+                    }
+                    if inherits_dying_dispatch_ft {
+                        fallthrough_pred_owner.insert(target_block.0, source_block_id);
+                    } else {
+                        let count =
+                            fallthrough_pred_counts.get_or_insert_with(target_block.0, || 0);
+                        *count += 1;
+                        if *count == 1 {
+                            fallthrough_pred_owner.insert(target_block.0, source_block_id);
+                        }
+                    }
+                    if fallthrough_next
+                        .insert(source_block_id.0, target_block)
+                        .is_none()
+                    {
+                        fallthrough_edges += 1;
+                    }
+                }
+                let dispatch_provenances: (
+                    Option<SelectedInstructionProvenance>,
+                    SelectedInstructionProvenance,
+                ) = if let Some(&dispatch_index) = by_id.get(old_target.0) {
+                    let dispatch_block = &function.blocks[dispatch_index];
+                    (
+                        dispatch_block
+                            .instructions
+                            .first()
+                            .map(|instruction| instruction.provenance.clone()),
+                        terminator_instruction(&dispatch_block.terminator)
+                            .provenance
+                            .clone(),
+                    )
+                } else {
+                    (None, SelectedInstructionProvenance::default())
+                };
+                let retargeted = {
+                    let successors =
+                        terminator_successors_mut(&mut function.blocks[source_index].terminator);
+                    if let Some(edge) = successors.into_iter().nth(ordinal) {
+                        edge.block = target_block;
+                        edge.source_target = target_source_block;
+                        scratch.removed_body_or_bindings |= !edge.bindings.is_empty();
+                        edge.bindings.clear();
+                        if let Some(rem) = remaining_preds.get_mut(old_target.0) {
+                            *rem = rem.saturating_sub(1);
+                        }
+                        step_changed = true;
+                        true
+                    } else {
+                        false
+                    }
+                };
+                if retargeted {
+                    let source_term_prov = &mut selected_instructions::terminator_instruction_mut(
+                        &mut function.blocks[source_index].terminator,
+                    )
+                    .provenance;
+                    if let Some(compare_prov) = dispatch_provenances.0 {
+                        merge_provenance_and_work(source_term_prov, compare_prov, Vec::new());
+                    }
+                    merge_provenance_and_work(source_term_prov, dispatch_provenances.1, Vec::new());
+                }
+            }
+        }
+
+        if !step_changed {
+            break;
+        }
+
+        // Prune blocks now unreachable from `entry_block`.
+        by_id.clear();
+        for (block_index, block) in function.blocks.iter().enumerate() {
+            by_id.insert(block.id.0, block_index);
+        }
+        reachable.clear();
+        if let Some(&entry_idx) = by_id.get(function.entry_block.0) {
+            stack.clear();
+            stack.push(entry_idx);
+            reachable.insert(entry_idx as u32);
+            while let Some(idx) = stack.pop() {
+                for succ in terminator_successors(&function.blocks[idx].terminator) {
+                    if let Some(&next) = by_id.get(succ.block.0)
+                        && reachable.insert(next as u32)
+                    {
+                        stack.push(next);
+                    }
+                }
+            }
+            removed.clear();
+            let mut any_removed = false;
+            for (idx, block) in function.blocks.iter().enumerate() {
+                let is_dead =
+                    !reachable.contains(idx as u32) && !settlement_blocks.contains(block.id.0);
+                if is_dead {
+                    scratch.removed_body_or_bindings |= !block.instructions.is_empty()
+                        || !terminator_instruction(&block.terminator)
+                            .operands
+                            .is_empty()
+                        || terminator_successors(&block.terminator)
+                            .into_iter()
+                            .any(|edge| {
+                                !edge.bindings.is_empty()
+                                    || !edge.structural_bindings.is_empty()
+                                    || edge.structural_case.is_some()
+                            });
+                    any_removed = true;
+                    removed.insert(idx as u32);
+                }
+            }
+            if any_removed {
+                remove_blocks(&mut function.blocks, removed);
+            }
+        }
+        changed = true;
+    }
+    changed
+}
+
 /// Merges each single-predecessor block into its predecessor when the jump carries no work
 /// or bindings. One forward pass suffices: merging `b2` into `b1` preserves all other
 /// predecessor counts and cannot unlock merges for earlier blocks, so re-checking `b1` in
@@ -1295,5 +2171,213 @@ mod provenance_tests {
             Vec::new(),
         );
         assert_eq!(evidence.operations_slice(), [absorbed, owner]);
+    }
+
+    #[test]
+    fn correlated_boolean_jump_threading_bypasses_retest_block() {
+        let env = register_environment::baseline_target_register_environment(
+            target::NativeTarget::linux_x64(),
+        )
+        .unwrap();
+        let keys = env.selected_keys();
+        let cmp_zero_row = env.constraint(keys.compare_i64_zero).unwrap();
+        let cmp_row = env.constraint(keys.compare_i64).unwrap();
+        let branch_row = env.constraint(keys.conditional_branch).unwrap();
+        let ret_row = env.constraint(keys.return_unit).unwrap();
+        let gpr64 = cmp_zero_row.operands[0].class;
+
+        let build_inst =
+            |id: u32,
+             kind: SelectedInstructionKind,
+             row: &RegisterInstructionConstraint,
+             vregs: &[selected_instructions::VirtualRegisterId]| {
+                SelectedInstruction {
+                    id: SelectedInstructionId(id),
+                    kind,
+                    constraint: row.key,
+                    operands: row
+                        .operands
+                        .iter()
+                        .zip(vregs.iter().copied())
+                        .map(
+                            |(spec, virtual_register)| selected_instructions::SelectedOperand {
+                                operand: spec.operand,
+                                virtual_register,
+                                class: spec.class,
+                                access: spec.access,
+                                fixed_view: spec.fixed_view,
+                                early_clobber: spec.early_clobber,
+                                tied_to: spec.tied_to,
+                            },
+                        )
+                        .collect::<Vec<_>>()
+                        .into(),
+                    implicit_uses: row.implicit_uses.as_slice().into(),
+                    implicit_defs: row.implicit_defs.as_slice().into(),
+                    clobbers: row.clobbers.as_slice().into(),
+                    provenance: SelectedInstructionProvenance::default(),
+                }
+            };
+
+        let source_block = BlockId::new(1).unwrap();
+        let make_succ = |block_id: u32| SelectedSuccessor {
+            role: SelectedSuccessorRole::Semantic,
+            psi_edge: None,
+            block: SelectedBlockId(block_id),
+            source_target: source_block,
+            bindings: Vec::new(),
+            structural_bindings: Vec::new(),
+            structural_case: None,
+            work: Vec::new(),
+        };
+
+        // Block 0: if is_miss != 0 -> block 1 (check bound), else -> block 2 (exit dispatch).
+        // Block 1 (single pred = block 0, inherits is_miss != 0): if next < end -> block 3, else -> block 2.
+        // Block 2 (exit dispatch): re-tests is_miss -> block 4 (miss) / block 5 (hit).
+        let v_is_miss = selected_instructions::VirtualRegisterId(0);
+        let v_next = selected_instructions::VirtualRegisterId(1);
+        let v_end = selected_instructions::VirtualRegisterId(2);
+        let b0 = selected_instructions::SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(source_block),
+            instructions: vec![build_inst(
+                1,
+                SelectedInstructionKind::CompareI64Zero,
+                cmp_zero_row,
+                &[v_is_miss],
+            )],
+            terminator: SelectedTerminator::ConditionalBranch {
+                instruction: build_inst(
+                    2,
+                    SelectedInstructionKind::ConditionalBranchNonZero,
+                    branch_row,
+                    &[],
+                ),
+                when_nonzero: make_succ(1),
+                when_zero: make_succ(2),
+            },
+        };
+        let b1 = selected_instructions::SelectedBlock {
+            id: SelectedBlockId(1),
+            origin: SelectedBlockOrigin::Source(source_block),
+            instructions: vec![build_inst(
+                3,
+                SelectedInstructionKind::CompareI64,
+                cmp_row,
+                &[v_next, v_end],
+            )],
+            terminator: SelectedTerminator::ConditionalBranchU64LessThan {
+                instruction: build_inst(
+                    4,
+                    SelectedInstructionKind::ConditionalBranchU64LessThan,
+                    branch_row,
+                    &[],
+                ),
+                when_less: make_succ(3),
+                when_not_less: make_succ(2),
+            },
+        };
+        let b2 = selected_instructions::SelectedBlock {
+            id: SelectedBlockId(2),
+            origin: SelectedBlockOrigin::Source(source_block),
+            instructions: vec![build_inst(
+                5,
+                SelectedInstructionKind::CompareI64Zero,
+                cmp_zero_row,
+                &[v_is_miss],
+            )],
+            terminator: SelectedTerminator::ConditionalBranch {
+                instruction: build_inst(
+                    6,
+                    SelectedInstructionKind::ConditionalBranchNonZero,
+                    branch_row,
+                    &[],
+                ),
+                when_nonzero: make_succ(4),
+                when_zero: make_succ(5),
+            },
+        };
+        let make_ret = |block_id: u32, inst_id: u32| selected_instructions::SelectedBlock {
+            id: SelectedBlockId(block_id),
+            origin: SelectedBlockOrigin::Source(source_block),
+            instructions: Vec::new(),
+            terminator: SelectedTerminator::Return {
+                psi_return_edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
+                instruction: build_inst(inst_id, SelectedInstructionKind::ReturnUnit, ret_row, &[]),
+            },
+        };
+        let u64_ty = semantic_vocabulary::ScalarType::Integer(
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+                .unwrap(),
+        );
+        let vreg = |id: u32, parameter_index: usize| selected_instructions::VirtualRegister {
+            id: selected_instructions::VirtualRegisterId(id),
+            class: gpr64,
+            scalar_type: u64_ty,
+            origin: VirtualRegisterOrigin::EntryParameter {
+                parameter_index,
+                source_value: semantic_vocabulary::ValueId::new(u64::from(id) + 1).unwrap(),
+            },
+            entry_fixed_view: None,
+            definition_site: None,
+        };
+        let mut function = SelectedFunction {
+            contracts: std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
+                payloads: Default::default(),
+                machine: semantic_vocabulary::MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: target_vocabulary::TerminalPsiProvenance::default(),
+                structural: None,
+                local_storage_slots: Vec::new(),
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: Vec::new(),
+                boundary_settlements: Vec::new(),
+                structural_block_parameters: Vec::new(),
+                virtual_registers: vec![vreg(0, 0), vreg(1, 1), vreg(2, 2)],
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: vec![b0, b1, b2, make_ret(3, 7), make_ret(4, 8), make_ret(5, 9)].into(),
+        };
+
+        assert!(thread_correlated_boolean_branches(&mut function, &env));
+        assert!(
+            function
+                .blocks
+                .iter()
+                .all(|block| block.id != SelectedBlockId(2)),
+            "correlated exit-dispatch block 2 must be completely bypassed and pruned"
+        );
+        let b0_after = function
+            .blocks
+            .iter()
+            .find(|block| block.id == SelectedBlockId(0))
+            .unwrap();
+        let SelectedTerminator::ConditionalBranch {
+            when_nonzero,
+            when_zero,
+            ..
+        } = &b0_after.terminator
+        else {
+            panic!("expected ConditionalBranch on b0");
+        };
+        assert_eq!(when_nonzero.block, SelectedBlockId(1));
+        assert_eq!(when_zero.block, SelectedBlockId(5));
+        let b1_after = function
+            .blocks
+            .iter()
+            .find(|block| block.id == SelectedBlockId(1))
+            .unwrap();
+        let SelectedTerminator::ConditionalBranchU64LessThan {
+            when_less,
+            when_not_less,
+            ..
+        } = &b1_after.terminator
+        else {
+            panic!("expected ConditionalBranchU64LessThan on b1");
+        };
+        assert_eq!(when_less.block, SelectedBlockId(3));
+        assert_eq!(when_not_less.block, SelectedBlockId(4));
     }
 }

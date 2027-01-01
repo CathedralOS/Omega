@@ -229,11 +229,27 @@ fn paired_inputs_preserve_the_separator_and_pass_verification() {
                 let original = separators(&function);
                 optimize_function_aegraph(&mut function, &environment, &keys, class, None);
                 selected_instructions::verify_selected_function_invariants(&function).unwrap();
-                assert_eq!(separators(&function), original);
+                if matches!(shape, Shape::Mix { .. }) {
+                    let after_separators = separators(&function);
+                    assert_eq!(after_separators.len(), 1);
+                    assert_eq!(after_separators[0].id, original[1].id);
+                    assert_eq!(after_separators[0].kind, Load64 { byte_offset: 8 });
+                    assert_eq!(
+                        after_separators[0].operands[0].virtual_register,
+                        VirtualRegisterId(ADDRESS)
+                    );
+                    assert_eq!(
+                        after_separators[0].operands[1].virtual_register,
+                        original[1].operands[1].virtual_register
+                    );
+                } else {
+                    assert_eq!(separators(&function), original);
+                }
                 let count = function.blocks[0].instructions.len();
                 let extra = usize::from(separated);
                 match shape {
-                    Shape::Shift | Shape::Copies => assert_eq!(count, 2 + extra),
+                    Shape::Shift => assert_eq!(count, 2 + extra),
+                    Shape::Copies => assert_eq!(count, 2),
                     Shape::Indexed => assert_eq!(count, 5 + extra),
                     Shape::Mix { .. } | Shape::Immediate => {}
                 }
