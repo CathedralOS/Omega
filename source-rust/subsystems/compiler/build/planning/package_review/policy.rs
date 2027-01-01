@@ -1452,26 +1452,108 @@ pub(super) fn project(
         });
     // Exclusions constrain executable admission without narrowing the package's
     // callable ceilings. Account for the published choices and join each service
-    // to its exact checked owner, never to a matching display name.
-    let has_unique_owner = |owner| {
-        let mut matches = reviewed_services.iter().filter(|service| {
+    // to its exact checked owner (including applied generic boundary services and
+    // unreached boundary traits), never to a matching display name.
+    let excluded_service_covered = |owner: u32| -> bool {
+        let mut reviewed_matches = reviewed_services.iter().filter(|service| {
             let index = (service.id.get() - 1) as usize;
             declarations.service_owners.get(index) == Some(&Some(owner))
-                && service.identity.application.is_none()
         });
-        matches!((matches.next(), matches.next()), (Some(_), None))
+        if let Some(first) = reviewed_matches.next() {
+            let all_same_declaration = reviewed_matches.all(|other| {
+                other.identity.declaration == first.identity.declaration
+                    && (first.identity.application.is_some()
+                        || other.identity.application.is_some())
+            });
+            return all_same_declaration
+                && declarations
+                    .unique_item_for_raw_symbol(owner)
+                    .is_some_and(|handle| {
+                        matches!(
+                            syntax.ast.root_item(handle),
+                            Item::Trait(definition) if definition.is_boundary
+                        )
+                    });
+        }
+        declarations
+            .unique_item_for_raw_symbol(owner)
+            .is_some_and(|handle| {
+                matches!(
+                    syntax.ast.root_item(handle),
+                    Item::Trait(definition)
+                        if definition.is_boundary
+                            && declarations::selected_file_at(files, definition.name.source_span())
+                                .is_some()
+                )
+            })
     };
     let exclusions_covered = checked.retains_behavior_exclusions(target.target_name())
         && policy.exclusions.iter().all(|exclusion| {
             use source_compiler::compile_product::SideTableBehaviorExclusionKind;
             match &exclusion.kind {
                 SideTableBehaviorExclusionKind::Service { symbol, .. } => {
-                    has_unique_owner(symbol.raw())
+                    excluded_service_covered(symbol.raw())
                 }
                 SideTableBehaviorExclusionKind::CrashCause(_)
                 | SideTableBehaviorExclusionKind::PhysicalAuthorityClass(_) => true,
             }
         });
+    let native_export_machines_covered = policy.native_export_machines.iter().all(|exported| {
+        let declared_machine =
+            if let Some(handle) = declarations.unique_item_for_symbol(exported.symbol) {
+                matches!(
+                    syntax.ast.root_item(handle),
+                    Item::Machine(machine) if !machine.bodyless && !machine.boundary
+                )
+            } else if let Some((owner_handle, ordinal)) =
+                declarations.conformance_member_location_for_raw_symbol(exported.symbol.raw())
+            {
+                matches!(
+                    syntax.ast.root_item(owner_handle),
+                    Item::Conformance(conformance)
+                        if matches!(
+                            syntax
+                                .ast
+                                .items
+                                .conformance_members(conformance.members)
+                                .get(ordinal),
+                            Some(syntax_trees::item::ConformanceMember::Machine(machine))
+                                if !machine.bodyless && !machine.boundary
+                        )
+                )
+            } else {
+                false
+            };
+        if !declared_machine {
+            return false;
+        }
+        let mut matched_bodies = declarations
+            .bodies
+            .iter()
+            .filter(|(candidate, _)| *candidate == exported.symbol.raw());
+        let Some((_, first_body)) = matched_bodies.next() else {
+            return false;
+        };
+        is_reviewed_machine(*first_body)
+            && matched_bodies.all(|(_, body)| is_reviewed_machine(*body))
+    });
+    let native_export_constants_covered = policy.native_export_constants.iter().all(|exported| {
+        declarations
+            .unique_item_for_symbol(exported.symbol)
+            .is_some_and(|handle| {
+                matches!(
+                    syntax.ast.root_item(handle),
+                    Item::Const(constant)
+                        if declarations::selected_file_at(
+                            files,
+                            constant.declaration.name.source_span(),
+                        )
+                        .is_some()
+                )
+            })
+    });
+    let installed_interrupts_covered =
+        installed_interrupt_registrations_covered(module, &reviewed_services, &is_reviewed_machine);
     // Fail closed on any inventory category that this side-table policy projection
     // does not yet emit into `PackagePolicyBaseline`, so nothing silently drops out.
     let target_external_provider_count = module
@@ -1517,40 +1599,8 @@ pub(super) fn project(
         (!exclusions_covered, "exclusions"),
 
         (!all_native_bindings_covered, "native bindings"),
-        (
-            !policy.native_export_machines.iter().all(|exported| {
-                declarations
-                    .unique_item_for_symbol(exported.symbol)
-                    .is_some_and(|handle| {
-                        matches!(
-                            syntax.ast.root_item(handle),
-                            Item::Machine(machine)
-                                if !machine.bodyless
-                                    && !machine.boundary
-                                    && machine.is_public
-                                    && machine.type_parameters.is_empty()
-                        )
-                    }) && declarations
-                    .bodies
-                    .iter()
-                    .find(|(candidate, _)| *candidate == exported.symbol.raw())
-                    .is_some_and(|(_, body)| public_retained_ids.contains(body))
-            }),
-            "native export machines",
-        ),
-        (
-            !policy.native_export_constants.iter().all(|exported| {
-                declarations
-                    .unique_item_for_symbol(exported.symbol)
-                    .is_some_and(|handle| {
-                        matches!(
-                            syntax.ast.root_item(handle),
-                            Item::Const(constant) if constant.declaration.is_public
-                        )
-                    })
-            }),
-            "native export constants",
-        ),
+        (!native_export_machines_covered, "native export machines"),
+        (!native_export_constants_covered, "native export constants"),
         (has_unprojected_active_providers, "providers"),
         (
             projected_external.accounted_count != target_external_provider_count,
@@ -1569,10 +1619,7 @@ pub(super) fn project(
             "boundary application demands",
         ),
         (
-            !module
-                .interfaces
-                .installed_interrupt_registrations
-                .is_empty(),
+            !installed_interrupts_covered,
             "installed interrupt registrations",
         ),
         (
@@ -3124,6 +3171,165 @@ fn merge_canonical_provider_plans(
 // targets outside the reviewed target; skip them here just like native
 // admission (`plan_realization.rs`), while staying fail-closed on their own
 // target families and on every Hosted or unsealed external provider row.
+/// Validates every `TerminalInstalledInterruptRegistration` in `module` against
+/// reviewed installer/callback bodies, slot commitment/encoding, registrar boundary
+/// ownership, and core `InterruptEntry`/`InterruptControl` reach.
+fn installed_interrupt_registrations_covered(
+    module: &terminal_psi::TerminalModule,
+    reviewed_services: &[super::services::ReviewedService],
+    is_reviewed_machine: &impl Fn(semantic_vocabulary::MachineId) -> bool,
+) -> bool {
+    let find_reviewed_service = |service_id: semantic_vocabulary::ServiceId| {
+        reviewed_services
+            .iter()
+            .find(|service| service.id == service_id)
+    };
+    let is_interrupt_authority_service = |service_id: semantic_vocabulary::ServiceId| {
+        find_reviewed_service(service_id).is_some_and(|service| {
+            matches!(
+                core_dangerous_authority_class(&service.identity),
+                Some(
+                    PackageReviewDangerousAuthorityClass::InterruptEntry
+                        | PackageReviewDangerousAuthorityClass::InterruptControl
+                )
+            )
+        })
+    };
+
+    module
+        .interfaces
+        .installed_interrupt_registrations
+        .iter()
+        .all(|registration| {
+            let Some(installer_machine) = module.machine(registration.machine) else {
+                return false;
+            };
+            if !is_reviewed_machine(installer_machine.id) {
+                return false;
+            }
+            let Some(operation) = installer_machine
+                .operations()
+                .find(|operation| operation.id == registration.operation)
+            else {
+                return false;
+            };
+            let terminal_psi::OperationKind::BoundaryCall { boundary, .. } = operation.kind else {
+                return false;
+            };
+            if boundary != registration.installer {
+                return false;
+            }
+            let Some(installer_header) = module.boundary_machine(registration.installer) else {
+                return false;
+            };
+            if !installer_header.declaration.as_ref().is_some_and(|decl| {
+                decl.execution == terminal_psi::CheckedBoundaryExecution::StaticInterruptInstall
+            }) {
+                return false;
+            }
+            let Some(registrar_header) = module.boundary_machine(registration.registrar_boundary)
+            else {
+                return false;
+            };
+            if registrar_header.declaration.is_none()
+                || registrar_header.owning_service != Some(registration.service)
+            {
+                return false;
+            }
+            let all_services_reviewed = std::iter::once(registration.service)
+                .chain(installer_header.owning_service)
+                .chain(installer_header.fixed_service_reach.iter().copied())
+                .chain(installer_header.published_service_ceiling.iter().copied())
+                .chain(registrar_header.owning_service)
+                .chain(registrar_header.fixed_service_reach.iter().copied())
+                .chain(registrar_header.published_service_ceiling.iter().copied())
+                .all(|service_id| find_reviewed_service(service_id).is_some());
+            if !all_services_reviewed {
+                return false;
+            }
+            let identities_present = module
+                .identities
+                .text(registration.registrar.identity())
+                .is_some_and(|text| !text.is_empty())
+                && module
+                    .identities
+                    .text(registration.registrar_owner.identity())
+                    .is_some_and(|text| !text.is_empty())
+                && !registration.registrar_application.is_empty()
+                && !registration.registrar_declaring_application.is_empty()
+                && !registration.registrar_requirement.is_empty()
+                && module
+                    .identities
+                    .text(registration.slot_declaration.identity())
+                    .is_some_and(|text| !text.is_empty());
+            if !identities_present
+                || registration.slot_commitment == [0; 32]
+                || registration.slot_encoding.is_empty()
+                || registration.callbacks.is_empty()
+            {
+                return false;
+            }
+            let callbacks_ok =
+                registration
+                    .callbacks
+                    .iter()
+                    .enumerate()
+                    .all(|(ordinal, callback)| {
+                        if callback.static_machine_ordinal as usize != ordinal {
+                            return false;
+                        }
+                        let Some(inbound_id) = callback.boundary else {
+                            return false;
+                        };
+                        let Some(inbound_header) = module.boundary_machine(inbound_id) else {
+                            return false;
+                        };
+                        if module.identities.text(inbound_header.identity)
+                            != Some(callback.requirement.as_ref())
+                            || !inbound_header.declaration.as_ref().is_some_and(|decl| {
+                                decl.source.contract == callback.published_contract
+                            })
+                        {
+                            return false;
+                        }
+                        let mut matching_bodies = module
+                            .machines
+                            .iter()
+                            .filter(|body| body.declaration.as_ref() == Some(&callback.body));
+                        matches!(
+                            (matching_bodies.next(), matching_bodies.next()),
+                            (Some(body), None) if is_reviewed_machine(body.id)
+                        )
+                    });
+            if !callbacks_ok {
+                return false;
+            }
+            std::iter::once(registration.service)
+                .chain(installer_header.owning_service)
+                .chain(installer_header.fixed_service_reach.iter().copied())
+                .chain(installer_header.published_service_ceiling.iter().copied())
+                .chain(registrar_header.owning_service)
+                .chain(registrar_header.fixed_service_reach.iter().copied())
+                .chain(registrar_header.published_service_ceiling.iter().copied())
+                .chain(
+                    installer_machine
+                        .contract
+                        .published_service_ceiling
+                        .iter()
+                        .copied(),
+                )
+                .chain(
+                    installer_machine
+                        .contract
+                        .declared_service_reach
+                        .iter()
+                        .flatten()
+                        .copied(),
+                )
+                .any(is_interrupt_authority_service)
+        })
+}
+
 fn external_provider_applies_to_target(
     row: &terminal_psi::ExternalProviderConformance,
     target: &str,
@@ -3218,6 +3424,306 @@ mod external_provider_target_tests {
         assert!(!external_provider_applies_to_target(
             &pinned_row,
             "windows_x86_64"
+        ));
+    }
+
+    #[test]
+    fn arm15_installed_interrupt_registrations_positive_and_negative_twins() {
+        use super::installed_interrupt_registrations_covered;
+        use review_evidence::record::{
+            PackageReviewNominalIdentity, PackageReviewNominalOwner, PackageReviewServiceIdentity,
+            PackageReviewToolchainSourceIdentity,
+        };
+        use semantic_vocabulary::{
+            BlockId, BoundaryMachineId, ContractId, EdgeId, IntegerSign, IntegerType, IntegerValue,
+            MachineId, OperationId, ScalarType, ServiceId, ValueId,
+        };
+        use terminal_psi::{
+            Block, BoundaryMachineDeclaration, CheckedBoundaryCallable, CheckedBoundaryExecution,
+            CheckedMachineDeclaration, MachineContract, NominalDeclarationIdentity, Operation,
+            OperationKind, OperationResult, TerminalCallbackApplication,
+            TerminalIdentityTableBuilder, TerminalInstalledInterruptRegistration, TerminalMachine,
+            TerminalMachineResult, TerminalModule, Terminator, ValueDeclaration,
+        };
+
+        let installer_machine_id = MachineId::new(1).unwrap();
+        let handler_machine_id = MachineId::new(2).unwrap();
+        let install_op_id = OperationId::new(1).unwrap();
+        let installer_boundary_id = BoundaryMachineId::new(1).unwrap();
+        let registrar_boundary_id = BoundaryMachineId::new(2).unwrap();
+        let inbound_boundary_id = BoundaryMachineId::new(3).unwrap();
+        let interrupt_service_id = ServiceId::new(1).unwrap();
+
+        let mut ids = TerminalIdentityTableBuilder::default();
+        let installer_id = ids.intern("Interrupt::install");
+        let registrar_id = ids.intern("IrqTable::register");
+        let registrar_owner_id = ids.intern("IrqTable");
+        let slot_id = ids.intern("IrqSlot");
+        let inbound_id = ids.intern("IrqHandler::on_irq");
+        let handler_id = ids.intern("main.omg::on_timer_irq");
+        let unit_type_id = ids.intern("unit");
+
+        let checked_decl = |name| CheckedMachineDeclaration {
+            crypto_round: None,
+            machine: NominalDeclarationIdentity::new(name),
+            state: NominalDeclarationIdentity::new(name),
+            semantic_declaration: name,
+            parameter_types: Vec::new(),
+            callable: name,
+            result_type: unit_type_id,
+            contract: [7; 32],
+            published_may_suspend: false,
+            published_may_block: false,
+            specialization: None,
+        };
+        let handler_decl = checked_decl(handler_id);
+        let inbound_decl = checked_decl(inbound_id);
+
+        let result_val = ValueDeclaration {
+            id: ValueId::new(1).unwrap(),
+            scalar_type: ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap()),
+            qualifications: Default::default(),
+            secrecy: Default::default(),
+        };
+        let make_machine =
+            |id: MachineId, kind: OperationKind, decl: Option<CheckedMachineDeclaration>| {
+                let mut m = TerminalMachine {
+                    id,
+                    attachment: None,
+                    structural_places: Default::default(),
+                    call_formations: Default::default(),
+                    block_entry_claims: Default::default(),
+                    loan_completions: Default::default(),
+                    entry: BlockId::new(1).unwrap(),
+                    blocks: vec![Block {
+                        assembly_exit: None,
+                        id: BlockId::new(1).unwrap(),
+                        parameters: Default::default(),
+                        erased_scalar_formals: Vec::new().into(),
+                        erased_proof_formals: Vec::new().into(),
+                        structural_parameters: Default::default(),
+                        operations: vec![Operation::unsuspended(
+                            install_op_id,
+                            OperationResult::Scalar(result_val),
+                            kind,
+                        )]
+                        .into(),
+                        terminator: Terminator::Return {
+                            edge: EdgeId::new(1).unwrap(),
+                            value: result_val.id,
+                            cleanup_actions: Vec::new().into(),
+                        },
+                    }]
+                    .into(),
+                    ranked_scc: None,
+                    content_identity_reshuffles: Default::default(),
+                    content_partition_compositions: Default::default(),
+                    contract: MachineContract {
+                        selected_application: Default::default(),
+                        declaration: decl,
+                        parameters: Vec::new(),
+                        parameter_order: Vec::new(),
+                        structural_parameters: Vec::new(),
+                        entry_claims: Vec::new(),
+                        content_entry_claims: Vec::new(),
+                        result: TerminalMachineResult::Scalar(result_val),
+                        declared_service_reach: None,
+                        closed_reach_application: Default::default(),
+                        published_synchronous_entries: Vec::new(),
+                        published_service_ceiling: vec![interrupt_service_id],
+                        ..MachineContract::empty(ContractId::new(id.get()).unwrap())
+                    },
+                    assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
+                    assembly_verbatim: false,
+                };
+                m.declaration = m.contract.declaration.clone();
+                m
+            };
+
+        let make_boundary = |id: BoundaryMachineId,
+                             identity,
+                             owning_service: Option<ServiceId>,
+                             execution: CheckedBoundaryExecution,
+                             source: CheckedMachineDeclaration| {
+            BoundaryMachineDeclaration {
+                id,
+                declaration: Some(CheckedBoundaryCallable {
+                    source,
+                    service_declaration: [3; 32],
+                    execution,
+                    method_arguments: Vec::new(),
+                    operational_dependencies: Default::default(),
+                }),
+                numeric_intrinsic: None,
+                role: terminal_psi::BoundaryDeclarationRole::Callable,
+                kind: semantic_vocabulary::BoundaryRequirementKind::Trait,
+                completion: semantic_vocabulary::BoundaryCompletion::NormalReturn,
+                unconditional_termination: true,
+                identity,
+                owner: NominalDeclarationIdentity::new(identity),
+                attachment: None,
+                parameter_order: Vec::new(),
+                scalar_parameters: Vec::new(),
+                crash_routes: Vec::new(),
+                structural_parameters: Vec::new(),
+                result: terminal_psi::BoundaryMachineResult::Unit,
+                result_lifetimes: None,
+                requires: Vec::new(),
+                normal_qualifications: Vec::new(),
+                scalar_domain_requirements: Vec::new(),
+                membership_requires: Vec::new(),
+                membership_ensures: Vec::new(),
+                scalar_requires: Vec::new(),
+                scalar_ensures: Vec::new(),
+                reference_outputs: Vec::new(),
+                program_local_root_introductions: Vec::new(),
+                content_guarantees: Vec::new(),
+                fixed_service_reach: Vec::new(),
+                service_reach_is_installation_bound: false,
+                owning_service,
+                published_service_ceiling: owning_service.into_iter().collect(),
+                published_synchronous_entries: Vec::new(),
+            }
+        };
+
+        let mut module = TerminalModule::for_entry(installer_machine_id);
+        module.identities = ids.build();
+        module.machines.push(make_machine(
+            installer_machine_id,
+            OperationKind::BoundaryCall {
+                boundary: installer_boundary_id,
+                arguments: Vec::new().into(),
+                structural_arguments: Default::default(),
+                completion_receipts: Default::default(),
+                requirement_obligations: Default::default(),
+            },
+            None,
+        ));
+        module.machines.push(make_machine(
+            handler_machine_id,
+            OperationKind::IntegerConstant {
+                value: IntegerValue::Unsigned(0),
+            },
+            Some(handler_decl.clone()),
+        ));
+        module.interfaces.boundary_machines.push(make_boundary(
+            installer_boundary_id,
+            installer_id,
+            Some(interrupt_service_id),
+            CheckedBoundaryExecution::StaticInterruptInstall,
+            checked_decl(installer_id),
+        ));
+        module.interfaces.boundary_machines.push(make_boundary(
+            registrar_boundary_id,
+            registrar_id,
+            Some(interrupt_service_id),
+            CheckedBoundaryExecution::Provider,
+            checked_decl(registrar_id),
+        ));
+        module.interfaces.boundary_machines.push(make_boundary(
+            inbound_boundary_id,
+            inbound_id,
+            Some(interrupt_service_id),
+            CheckedBoundaryExecution::Provider,
+            inbound_decl,
+        ));
+        module.interfaces.installed_interrupt_registrations.push(
+            TerminalInstalledInterruptRegistration {
+                machine: installer_machine_id,
+                operation: install_op_id,
+                installer: installer_boundary_id,
+                service: interrupt_service_id,
+                registrar_boundary: registrar_boundary_id,
+                registrar: NominalDeclarationIdentity::new(registrar_id),
+                registrar_owner: NominalDeclarationIdentity::new(registrar_owner_id),
+                registrar_application: "IrqTable::register".into(),
+                registrar_declaring_application: "IrqTable".into(),
+                registrar_arguments: Vec::new(),
+                registrar_lifetimes: Vec::new(),
+                registrar_requirement: "IrqTable::register".into(),
+                slot_declaration: NominalDeclarationIdentity::new(slot_id),
+                slot_commitment: [9; 32],
+                slot_encoding: vec![1, 2, 3],
+                callbacks: vec![TerminalCallbackApplication {
+                    application_index: 0,
+                    registrar_machine: installer_machine_id,
+                    registrar: install_op_id,
+                    static_machine_ordinal: 0,
+                    requirement: "IrqHandler::on_irq".into(),
+                    calling_owner_application: "IrqTable".into(),
+                    boundary: Some(inbound_boundary_id),
+                    published_contract: [7; 32],
+                    entry_admitted: true,
+                    body: handler_decl,
+                }],
+            },
+        );
+
+        let interrupt_entry_service = super::super::services::ReviewedService {
+            id: interrupt_service_id,
+            identity: PackageReviewServiceIdentity {
+                declaration: PackageReviewNominalIdentity {
+                    owner: PackageReviewNominalOwner::ToolchainSource(
+                        PackageReviewToolchainSourceIdentity { digest: [5; 32] },
+                    ),
+                    path: "omega::hardware::InterruptEntry".into(),
+                },
+                application: None,
+            },
+        };
+        let reviewed_all = |id: MachineId| id == installer_machine_id || id == handler_machine_id;
+
+        // Positive twin: valid static interrupt registration with reviewed installer,
+        // reviewed callback body, non-zero commitment/encoding, and InterruptEntry reach.
+        assert!(installed_interrupt_registrations_covered(
+            &module,
+            std::slice::from_ref(&interrupt_entry_service),
+            &reviewed_all,
+        ));
+
+        // Negative twin 1: unreviewed callback body -> refused fail-closed.
+        let missing_callback_review = |id: MachineId| id == installer_machine_id;
+        assert!(!installed_interrupt_registrations_covered(
+            &module,
+            std::slice::from_ref(&interrupt_entry_service),
+            &missing_callback_review,
+        ));
+
+        // Negative twin 2: missing InterruptEntry / InterruptControl reach -> refused fail-closed.
+        let non_interrupt_service = super::super::services::ReviewedService {
+            id: interrupt_service_id,
+            identity: PackageReviewServiceIdentity {
+                declaration: PackageReviewNominalIdentity {
+                    owner: PackageReviewNominalOwner::ToolchainSource(
+                        PackageReviewToolchainSourceIdentity { digest: [5; 32] },
+                    ),
+                    path: "omega::custom::BenignService".into(),
+                },
+                application: None,
+            },
+        };
+        assert!(!installed_interrupt_registrations_covered(
+            &module,
+            std::slice::from_ref(&non_interrupt_service),
+            &reviewed_all,
+        ));
+
+        // Negative twin 3: empty slot_encoding or zero slot_commitment -> refused fail-closed.
+        let mut zero_commitment = module.clone();
+        zero_commitment.interfaces.installed_interrupt_registrations[0].slot_commitment = [0; 32];
+        assert!(!installed_interrupt_registrations_covered(
+            &zero_commitment,
+            std::slice::from_ref(&interrupt_entry_service),
+            &reviewed_all,
+        ));
+        let mut empty_encoding = module;
+        empty_encoding.interfaces.installed_interrupt_registrations[0]
+            .slot_encoding
+            .clear();
+        assert!(!installed_interrupt_registrations_covered(
+            &empty_encoding,
+            std::slice::from_ref(&interrupt_entry_service),
+            &reviewed_all,
         ));
     }
 }
