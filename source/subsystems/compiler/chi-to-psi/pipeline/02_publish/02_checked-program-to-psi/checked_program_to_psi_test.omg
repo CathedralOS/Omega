@@ -2537,21 +2537,32 @@ public machine test_service_audit_and_exclusion_requests_twins()
         },
         |roots|::CompanionNamesOutcome::Ok { names as owned_names } -> {
             mutable names: |roots|::CompanionNames = move owned_names;
+            build_selection.route.operation = |build_operations|::BUILD_OP_SERVICE_EXCLUSION;
+            _ = |facts|::set_selection_at(@mutable typed, 0u64, build_selection);
             // Positive twins: Prepare/Select ServiceAudit and ServiceExclusion keep subject name.
             require_ok(|requests|::service_audit(@typed, 1u32, true, @mutable names) in |requests|::Request::PrepareServiceAudit);
             require_ok(|requests|::service_audit(@typed, 1u32, false, @mutable names) in |requests|::Request::SelectServiceAudit);
-            require_ok(|requests|::service_exclusion(@typed, 1u32, true, @mutable names) in |requests|::Request::PrepareServiceExclusion);
-            require_ok(|requests|::service_exclusion(@typed, 1u32, false, @mutable names) in |requests|::Request::SelectServiceExclusion);
+            require_ok(|requests|::single_selection(@typed, 1u32, true, @mutable names) in |requests|::Request::PrepareServiceExclusion);
+            require_ok(|requests|::single_selection(@typed, 1u32, false, @mutable names) in |requests|::Request::SelectServiceExclusion);
 
+            build_selection.route.operation = |build_operations|::BUILD_OP_MATHEMATICS_EXPORT;
+            _ = |facts|::set_selection_at(@mutable typed, 0u64, build_selection);
+            require_ok(|requests|::single_selection(@typed, 1u32, true, @mutable names) in |requests|::Request::PrepareMathematicsExport);
+            require_ok(|requests|::single_selection(@typed, 1u32, false, @mutable names) in |requests|::Request::SelectMathematicsExport);
+            build_selection.operands.subject.applied = true;
+            _ = |facts|::set_selection_at(@mutable typed, 0u64, build_selection);
+            require_ok(|requests|::single_selection(@typed, 1u32, false, @mutable names) in |requests|::Request::Unsupported);
+            build_selection.operands.subject.applied = false;
+            build_selection.route.operation = |build_operations|::BUILD_OP_SERVICE_EXCLUSION;
             // Negative twin 1: out-of-range occurrence fails closed.
             require_ok(|requests|::service_audit(@typed, 2u32, true, @mutable names) in |requests|::Request::Unsupported);
-            require_ok(|requests|::service_exclusion(@typed, 0u32, false, @mutable names) in |requests|::Request::Unsupported);
+            require_ok(|requests|::single_selection(@typed, 0u32, false, @mutable names) in |requests|::Request::Unsupported);
 
             // Negative twin 2: unexpected provider operand fails closed.
             build_selection.operands.provider.name = pkg_name;
             _ = |facts|::set_selection_at(@mutable typed, 0u64, build_selection);
             require_ok(|requests|::service_audit(@typed, 1u32, true, @mutable names) in |requests|::Request::Unsupported);
-            require_ok(|requests|::service_exclusion(@typed, 1u32, false, @mutable names) in |requests|::Request::Unsupported);
+            require_ok(|requests|::single_selection(@typed, 1u32, false, @mutable names) in |requests|::Request::Unsupported);
             |roots|::companion_names_release(move names);
 
             // Positive & negative twins for selected_requirement(BUILD_OP_SERVICE_EXCLUSION):
@@ -2617,6 +2628,14 @@ public machine test_service_audit_and_exclusion_requests_twins()
             _ = |facts|::set_selection_at(@mutable typed, 0u64, excl_row);
             require_ok(|requests|::selected_requirement(@typed.publication, @typed, 1u32, 1u32) in |requests|::Requirement::ServiceExclusion);
             require_ok(|requests|::selected_requirement(@typed.publication, @typed, 1u32, 2u32) in |requests|::Requirement::ServiceExclusion);
+            mutable mathematics: |facts|::BuildSelection = excl_row;
+            mathematics.route.operation = |build_operations|::BUILD_OP_MATHEMATICS_EXPORT;
+            mathematics.operands.subject.name = 1u32;
+            _ = |facts|::set_selection_at(@mutable typed, 0u64, mathematics);
+            require_ok(|requests|::selected_requirement(@typed.publication, @typed, 1u32, 2u32) in |requests|::Requirement::MathematicsExport);
+            mathematics.operands.subject.applied = true;
+            _ = |facts|::set_selection_at(@mutable typed, 0u64, mathematics);
+            require_ok(|requests|::selected_requirement(@typed.publication, @typed, 1u32, 2u32) in |requests|::Requirement::Invalid);
             excl_row.protocol = |build_operations|::SEL_PROTO_EXCLUDE;
             excl_row.commit = 3u32;
             _ = |facts|::set_selection_at(@mutable typed, 0u64, excl_row);

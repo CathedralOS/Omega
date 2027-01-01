@@ -1,0 +1,12 @@
+use {omega}/language/core/proof/foundation.omg;
+
+public let identity_poly < universe: |foundation|::Level, Element: |foundation|::Type<universe>>(value: Element): Element = value;
+
+let private_definition(): bool8 = true;
+
+public boundary let assumption(): bool8;
+
+public machine ordinary(
+) -> bool8 {
+    true
+}

@@ -627,3 +627,13 @@ public machine select_stage_roots(
     };
     outcome
 }
+
+// Mathematical roots are common Product selections. They neither bind an
+// executable entry nor require a native library export table.
+public machine admits_mathematics(
+    kind: u8,
+    artifact_only: bool8,
+    successor: bool8
+) -> bool8 {
+    !successor && (kind == BUILD_DECL_APPLICATION || (!artifact_only && (kind == BUILD_DECL_PACKAGE || kind == BUILD_DECL_SHARED_LIBRARY)))
+}

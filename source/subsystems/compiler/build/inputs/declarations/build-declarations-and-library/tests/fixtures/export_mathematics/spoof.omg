@@ -1,0 +1,8 @@
+use helper.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "math_exports" };
+    |helper|::export_mathematics::<u64>(builder);
+}

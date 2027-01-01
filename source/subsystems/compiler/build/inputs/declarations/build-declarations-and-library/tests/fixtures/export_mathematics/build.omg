@@ -1,0 +1,27 @@
+use definitions.omg;
+
+machine register_exports(
+    builder: @mutable BuildPlan
+) {
+    Build::export_mathematics::<|definitions|::identity_poly>(builder);
+}
+
+machine enabled(
+    flag: bool8
+) -> bool8 {
+    flag
+}
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "math_exports" };
+    register_exports(builder);
+    // Resolving every authored operand would reject this valid package.
+    match enabled(false) {
+        true -> {
+            Build::export_mathematics::<|definitions|::private_definition>(builder);
+        },
+        false -> {}
+    };
+}

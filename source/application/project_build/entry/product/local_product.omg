@@ -489,7 +489,7 @@ public machine admission_message(
 machine local_tickets_accounted(
     roots: @|tickets|::Activation
 ) -> bool8 {
-    let policy_tickets: u64 = roots.boundary_acceptances +| roots.representation_selections +| roots.service_audits +| roots.service_exclusions;
+    let policy_tickets: u64 = roots.boundary_acceptances +| roots.representation_selections +| roots.service_audits +| roots.service_exclusions +| roots.mathematics_exports;
     let accounted: u64 = roots.committed +| roots.provider_count +| roots.group_count +| roots.unsafe_enables +| roots.native_count +| policy_tickets;
     roots.service_count == 0 && roots.deferred_count == 0 && roots.option_count == 0 && roots.consumed == accounted
 }
@@ -551,8 +551,9 @@ public machine admit(
                 |installed|::request_free_receiver(companion, session, receiver_type) -> Admission::MissingBinding,
                 session.last_activation == 0 -> Admission::InvalidReceiver,
                 session.host.roots.original.root != root_id || session.host.roots.original.record_type != receiver_type -> Admission::InvalidReceiver,
-                session.host.roots.root_count != companion.roots.count || session.host.roots.committed == 0 -> Admission::MissingBinding,
-                !unsafe_atoms_ok || roots.native_count != session.native.count || artifact_status != |checked|::ARTIFACT_OK || export_status != |decoder|::EXPORT_TABLE_OK ->
+                session.host.roots.root_count != companion.roots.count || (session.host.roots.committed == 0 && session.host.artifact_only_requests == 0) ->
+                    Admission::MissingBinding,
+                session.host.artifact_only_requests > 1 || (session.host.artifact_only_requests != 0 && roots.native_count != 0) || !unsafe_atoms_ok || roots.native_count != session.native.count || artifact_status != |checked|::ARTIFACT_OK || export_status != |decoder|::EXPORT_TABLE_OK ->
                     Admission::UnsupportedRequests,
                 roots.group_count != session.groups.count || roots.group_count > roots.groups.length || roots.group_count > session.groups.rows.length ->
                     Admission::UnsupportedRequests,

@@ -1859,3 +1859,31 @@ public machine test_active_owner_tracks_live_activation_and_fails_closed()
 
     |tickets|::release_activation_buffers(move buffers);
 }
+
+public machine test_mathematics_records_only_the_executed_pair()
+    satisfies BindingTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable buffers: |tickets|::ActivationBuffers = allocate_buffers();
+    mutable context: ActivationContext = begin_context(@mutable buffers, 9u64, 5u8, 2u64, 7u64);
+    let prepare: |tickets|::Site = site_on(1, 1, 10);
+    let select: |tickets|::Site = site_on(1, 2, 11);
+    let skipped: |tickets|::Site = site_on(1, 4, 13);
+    mutable request: |tickets|::MathematicsRequest = |tickets|::MathematicsRequest { machine_id: 1, name: 1, start: 3, end: 12, .. };
+    expect(!|tickets|::install_mathematics(@mutable context.host, @mutable buffers, prepare, select, request));
+    request.occurrence = 1;
+    expect(|tickets|::install_mathematics(@mutable context.host, @mutable buffers, prepare, select, request));
+    request.occurrence = 2;
+    expect(|tickets|::install_mathematics(@mutable context.host, @mutable buffers, site_on(1, 3, 12), skipped, request));
+    expect_ticket(@mutable context, @mutable buffers, prepare, context.receiver);
+    let ticket: |tickets|::Arguments = |tickets|::Arguments::Unsigned { ticket: 0 };
+    expect_refused(@mutable context, @mutable buffers, skipped, ticket);
+    expect(context.host.mathematics_exports == 0);
+    expect_unit(@mutable context, @mutable buffers, select, ticket);
+    expect_refused(@mutable context, @mutable buffers, select, ticket);
+    expect_finish(@mutable context, @mutable buffers, true, true);
+    let rows: @[|tickets|::MathematicsEvent] = |tickets|::mathematics_slice(@buffers);
+    expect(context.host.committed == 0 && rows.length == 1 && rows[0].request.occurrence == 1);
+    |tickets|::release_activation_buffers(move buffers);
+}

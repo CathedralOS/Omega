@@ -1,0 +1,9 @@
+use definitions.omg;
+use other.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "math_exports" };
+    Build::export_mathematics::<identity_poly>(builder);
+}

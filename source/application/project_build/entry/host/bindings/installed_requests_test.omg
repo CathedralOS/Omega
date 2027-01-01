@@ -1565,6 +1565,12 @@ public machine test_aud5_boundary_and_representation_pairing(
     buffers.companion.calls[0].request = |source|::Request::PrepareServiceExclusion { occurrence: 4u32, operand: empty_operation };
     |fixtures|::check(|installed|::install_reason(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers) == 17u8);
 
+    buffers.companion.calls[0].request = |source|::Request::PrepareMathematicsExport { occurrence: 5u32, operand: empty_operation };
+    |fixtures|::check(|installed|::install_reason(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers) == 17u8);
+    buffers.companion.count = 2;
+    buffers.companion.calls[1].request = |source|::Request::SelectMathematicsExport { occurrence: 5u32, operand: empty_operation };
+    |fixtures|::check(|installed|::install_reason(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers) == 0u8);
+
     // Positive twins: balanced audit and exclusion pairs are tracked cleanly.
     buffers.companion.count = 4;
     buffers.companion.calls[0] = |source|::Call {
