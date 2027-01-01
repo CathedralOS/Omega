@@ -1,3 +1,4 @@
+use fresh.omg;
 // DynamicBuffer-backed driver for package inspection reports, policy authority
 // and baseline rendering, transaction change/source review rendering, and
 // tamper-proof review document recovery.
@@ -65,6 +66,7 @@ data DecisionBuffersCreateOutcome {
 }
 
 public data InspectDriverScratch [linear] {
+    evidence: |fresh|::Collection;
     outputs: InspectOutputBuffers;
     decisions: InspectDecisionBuffers;
     report_len: u64;
@@ -297,6 +299,7 @@ public machine inspect_scratch_create(
                 DecisionBuffersCreateOutcome::Ok { buffers as decisions } ->
                     InspectScratchCreateOutcome::Ok {
                         scratch: InspectDriverScratch {
+                            evidence: |fresh|::Collection::Unavailable,
                             outputs: move outputs,
                             decisions: move decisions,
                             report_len: 0u64,
@@ -342,6 +345,7 @@ public machine inspect_scratch_release(
     reaches |virtual_memory|::OsPageMemory
 {
     let InspectDriverScratch {
+        evidence,
         outputs,
         decisions,
         report_len as _,
@@ -352,6 +356,7 @@ public machine inspect_scratch_release(
         resolved_decision_count as _,
         inspection_header as _
     } = move scratch;
+    |fresh|::release(move evidence);
     release_output_buffers(move outputs);
     release_decision_buffers(move decisions);
 }

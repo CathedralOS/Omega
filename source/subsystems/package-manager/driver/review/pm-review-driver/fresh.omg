@@ -1,0 +1,1285 @@
+use {review_evidence}/validation/flat_declaration_uniqueness.omg as ordering;
+use {review_evidence}/encoding/policy/service_row.omg;
+use {review_evidence}/encoding/policy/policy_rows_encoding.omg as projection;
+use {review_evidence}/validation/baseline_validation.omg as baseline;
+use {package_manager_review_compare}/diff/limits.omg;
+use {package_manager_review_compare}/diff/merge.omg;
+use {package_manager_review_inspect}/target_policy.omg;
+use {package_manager_review_inspect}/reports/rendering.omg;
+use {package_manager_review_inspect}/reports/package_report_render.omg as report;
+use {package_manager_lockfile_primitives}/wire/lockfile_wire.omg as wire;
+use {pm_lockfile_text_and_framing}/acceptance_wire.omg as acceptance;
+use {system}/virtual_memory/dynamic_buffer.omg as buffer;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// Offsets into the command's arena survive compiler workspace release.
+public data Target [copy] {
+    id: u32;
+    digest: [u8; 32];
+    application: bool8;
+    package_id: u64;
+    first_package: u64;
+    packages: u64;
+    is_root: bool8;
+    first_edge: u64;
+    edges: u64;
+    name: |rendering|::TextSpan;
+    root: |rendering|::TextSpan;
+    profile: |rendering|::TextSpan;
+    execution: |rendering|::TextSpan;
+    first_call: u64;
+    calls: u64;
+    first_id: u64;
+    registrations: u64;
+    first_slack: u64;
+    slack_count: u64;
+    first_reach: u64;
+    first_capability: u64;
+    capabilities: u64;
+    policy_rows: u64;
+    first_value: u64;
+    values: u64;
+}
+
+public data Batch [linear] {
+    targets: |buffer|::DynamicBuffer<Target>;
+    calls: |buffer|::DynamicBuffer<|baseline|::CallableSummary>;
+    reach: |buffer|::DynamicBuffer<u64>;
+    ids: |buffer|::DynamicBuffer<u64>;
+    values: |buffer|::DynamicBuffer<|projection|::EncodedValue>;
+    spans: |buffer|::DynamicBuffer<|target_policy|::Payload>;
+    bytes: |buffer|::DynamicBuffer<u8>;
+    prior: |buffer|::DynamicBuffer<|merge|::AcceptanceRowRecord>;
+    candidate: |buffer|::DynamicBuffer<|merge|::AcceptanceRowRecord>;
+    projected: |buffer|::DynamicBuffer<|projection|::ProjectedRow>;
+    changes: |buffer|::DynamicBuffer<|merge|::PolicyRowChangeRecord>;
+    exposed: |buffer|::DynamicBuffer<bool8>;
+    dangerous: |buffer|::DynamicBuffer<|baseline|::DangerousAuthorityRow>;
+    slack: |buffer|::DynamicBuffer<|baseline|::DangerousAuthoritySlackRow>;
+    edges: |buffer|::DynamicBuffer<|report|::GraphEdgeRow>;
+    nodes: |buffer|::DynamicBuffer<|report|::GraphPackageNode>;
+    reviews: |buffer|::DynamicBuffer<|report|::FreshReviewOccurrenceRow>;
+}
+public data Collection {
+    case Unavailable;
+    case Ready(batch: Batch);
+}
+
+public machine release(
+    collection: Collection
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    match collection {
+        Collection::Unavailable -> {},
+        Collection::Ready { batch } -> {
+            let Batch {
+                targets,
+                calls,
+                reach,
+                ids,
+                values,
+                spans,
+                bytes,
+                prior,
+                candidate,
+                projected,
+                changes,
+                exposed,
+                dangerous,
+                slack,
+                edges,
+                nodes,
+                reviews
+            } = move batch;
+            |buffer|::release::<Target>(move targets);
+            |buffer|::release::<|baseline|::CallableSummary>(move calls);
+            |buffer|::release::<u64>(move reach);
+            |buffer|::release::<u64>(move ids);
+            |buffer|::release::<|projection|::EncodedValue>(move values);
+            |buffer|::release::<|target_policy|::Payload>(move spans);
+            |buffer|::release::<u8>(move bytes);
+            |buffer|::release::<|merge|::AcceptanceRowRecord>(move prior);
+            |buffer|::release::<|merge|::AcceptanceRowRecord>(move candidate);
+            |buffer|::release::<|projection|::ProjectedRow>(move projected);
+            |buffer|::release::<|merge|::PolicyRowChangeRecord>(move changes);
+            |buffer|::release::<bool8>(move exposed);
+            |buffer|::release::<|baseline|::DangerousAuthorityRow>(move dangerous);
+            |buffer|::release::<|baseline|::DangerousAuthoritySlackRow>(move slack);
+            |buffer|::release::<|report|::GraphEdgeRow>(move edges);
+            |buffer|::release::<|report|::GraphPackageNode>(move nodes);
+            |buffer|::release::<|report|::FreshReviewOccurrenceRow>(move reviews);
+        }
+    };
+}
+
+public machine create(
+) -> Collection
+    reaches |virtual_memory|::OsPageMemory
+{
+    let result: Collection = match |buffer|::allocate_zeroed::<Target>(0u64) {
+        |buffer|::CreateOutcome::Failed -> {
+            Collection::Unavailable
+        },
+        |buffer|::CreateOutcome::Ok { buffer as targets } -> allocate_calls(move targets)
+    };
+    result
+}
+
+machine allocate_calls(
+    targets: |buffer|::DynamicBuffer<Target>
+) -> Collection
+    reaches |virtual_memory|::OsPageMemory
+{
+    let result: Collection = match |buffer|::allocate_zeroed::<|baseline|::CallableSummary>(0u64) {
+        |buffer|::CreateOutcome::Failed -> {
+            |buffer|::release::<Target>(move targets);
+            Collection::Unavailable
+        },
+        |buffer|::CreateOutcome::Ok { buffer as calls } -> allocate_reach(move targets, move calls)
+    };
+    result
+}
+
+machine allocate_reach(
+    targets: |buffer|::DynamicBuffer<Target>,
+    calls: |buffer|::DynamicBuffer<|baseline|::CallableSummary>
+) -> Collection
+    reaches |virtual_memory|::OsPageMemory
+{
+    let result: Collection = match |buffer|::allocate_zeroed::<u64>(0u64) {
+        |buffer|::CreateOutcome::Failed -> {
+            |buffer|::release::<Target>(move targets);
+            |buffer|::release::<|baseline|::CallableSummary>(move calls);
+            Collection::Unavailable
+        },
+        |buffer|::CreateOutcome::Ok { buffer as reach } -> allocate_ids(move targets, move calls, move reach)
+    };
+    result
+}
+
+machine allocate_ids(
+    targets: |buffer|::DynamicBuffer<Target>,
+    calls: |buffer|::DynamicBuffer<|baseline|::CallableSummary>,
+    reach: |buffer|::DynamicBuffer<u64>
+) -> Collection
+    reaches |virtual_memory|::OsPageMemory
+{
+    let result: Collection = match |buffer|::allocate_zeroed::<u64>(0u64) {
+        |buffer|::CreateOutcome::Failed -> {
+            |buffer|::release::<Target>(move targets);
+            |buffer|::release::<|baseline|::CallableSummary>(move calls);
+            |buffer|::release::<u64>(move reach);
+            Collection::Unavailable
+        },
+        |buffer|::CreateOutcome::Ok { buffer as ids } -> allocate_values(move targets, move calls, move reach, move ids)
+    };
+    result
+}
+
+machine allocate_values(
+    targets: |buffer|::DynamicBuffer<Target>,
+    calls: |buffer|::DynamicBuffer<|baseline|::CallableSummary>,
+    reach: |buffer|::DynamicBuffer<u64>,
+    ids: |buffer|::DynamicBuffer<u64>
+) -> Collection
+    reaches |virtual_memory|::OsPageMemory
+{
+    let result: Collection = match |buffer|::allocate_zeroed::<|projection|::EncodedValue>(0u64) {
+        |buffer|::CreateOutcome::Failed -> {
+            |buffer|::release::<Target>(move targets);
+            |buffer|::release::<|baseline|::CallableSummary>(move calls);
+            |buffer|::release::<u64>(move reach);
+            |buffer|::release::<u64>(move ids);
+            Collection::Unavailable
+        },
+        |buffer|::CreateOutcome::Ok { buffer as values } -> allocate_spans(move targets, move calls, move reach, move ids, move values)
+    };
+    result
+}
+
+machine allocate_spans(
+    targets: |buffer|::DynamicBuffer<Target>,
+    calls: |buffer|::DynamicBuffer<|baseline|::CallableSummary>,
+    reach: |buffer|::DynamicBuffer<u64>,
+    ids: |buffer|::DynamicBuffer<u64>,
+    values: |buffer|::DynamicBuffer<|projection|::EncodedValue>
+) -> Collection
+    reaches |virtual_memory|::OsPageMemory
+{
+    let result: Collection = match |buffer|::allocate_zeroed::<|target_policy|::Payload>(0u64) {
+        |buffer|::CreateOutcome::Failed -> {
+            |buffer|::release::<Target>(move targets);
+            |buffer|::release::<|baseline|::CallableSummary>(move calls);
+            |buffer|::release::<u64>(move reach);
+            |buffer|::release::<u64>(move ids);
+            |buffer|::release::<|projection|::EncodedValue>(move values);
+            Collection::Unavailable
+        },
+        |buffer|::CreateOutcome::Ok { buffer as spans } -> allocate_bytes(move targets, move calls, move reach, move ids, move values, move spans)
+    };
+    result
+}
+
+machine allocate_bytes(
+    targets: |buffer|::DynamicBuffer<Target>,
+    calls: |buffer|::DynamicBuffer<|baseline|::CallableSummary>,
+    reach: |buffer|::DynamicBuffer<u64>,
+    ids: |buffer|::DynamicBuffer<u64>,
+    values: |buffer|::DynamicBuffer<|projection|::EncodedValue>,
+    spans: |buffer|::DynamicBuffer<|target_policy|::Payload>
+) -> Collection
+    reaches |virtual_memory|::OsPageMemory
+{
+    let result: Collection = match |buffer|::allocate_zeroed::<u8>(0u64) {
+        |buffer|::CreateOutcome::Failed -> {
+            |buffer|::release::<Target>(move targets);
+            |buffer|::release::<|baseline|::CallableSummary>(move calls);
+            |buffer|::release::<u64>(move reach);
+            |buffer|::release::<u64>(move ids);
+            |buffer|::release::<|projection|::EncodedValue>(move values);
+            |buffer|::release::<|target_policy|::Payload>(move spans);
+            Collection::Unavailable
+        },
+        |buffer|::CreateOutcome::Ok { buffer as bytes } -> allocate_prior(move targets, move calls, move reach, move ids, move values, move spans, move bytes)
+    };
+    result
+}
+
+machine allocate_prior(
+    targets: |buffer|::DynamicBuffer<Target>,
+    calls: |buffer|::DynamicBuffer<|baseline|::CallableSummary>,
+    reach: |buffer|::DynamicBuffer<u64>,
+    ids: |buffer|::DynamicBuffer<u64>,
+    values: |buffer|::DynamicBuffer<|projection|::EncodedValue>,
+    spans: |buffer|::DynamicBuffer<|target_policy|::Payload>,
+    bytes: |buffer|::DynamicBuffer<u8>
+) -> Collection
+    reaches |virtual_memory|::OsPageMemory
+{
+    let result: Collection = match |buffer|::allocate_zeroed::<|merge|::AcceptanceRowRecord>(0u64) {
+        |buffer|::CreateOutcome::Failed -> {
+            |buffer|::release::<Target>(move targets);
+            |buffer|::release::<|baseline|::CallableSummary>(move calls);
+            |buffer|::release::<u64>(move reach);
+            |buffer|::release::<u64>(move ids);
+            |buffer|::release::<|projection|::EncodedValue>(move values);
+            |buffer|::release::<|target_policy|::Payload>(move spans);
+            |buffer|::release::<u8>(move bytes);
+            Collection::Unavailable
+        },
+        |buffer|::CreateOutcome::Ok { buffer as prior } ->
+            allocate_candidate(move targets, move calls, move reach, move ids, move values, move spans, move bytes, move prior)
+    };
+    result
+}
+
+machine allocate_candidate(
+    targets: |buffer|::DynamicBuffer<Target>,
+    calls: |buffer|::DynamicBuffer<|baseline|::CallableSummary>,
+    reach: |buffer|::DynamicBuffer<u64>,
+    ids: |buffer|::DynamicBuffer<u64>,
+    values: |buffer|::DynamicBuffer<|projection|::EncodedValue>,
+    spans: |buffer|::DynamicBuffer<|target_policy|::Payload>,
+    bytes: |buffer|::DynamicBuffer<u8>,
+    prior: |buffer|::DynamicBuffer<|merge|::AcceptanceRowRecord>
+) -> Collection
+    reaches |virtual_memory|::OsPageMemory
+{
+    let result: Collection = match |buffer|::allocate_zeroed::<|merge|::AcceptanceRowRecord>(0u64) {
+        |buffer|::CreateOutcome::Failed -> {
+            |buffer|::release::<Target>(move targets);
+            |buffer|::release::<|baseline|::CallableSummary>(move calls);
+            |buffer|::release::<u64>(move reach);
+            |buffer|::release::<u64>(move ids);
+            |buffer|::release::<|projection|::EncodedValue>(move values);
+            |buffer|::release::<|target_policy|::Payload>(move spans);
+            |buffer|::release::<u8>(move bytes);
+            |buffer|::release::<|merge|::AcceptanceRowRecord>(move prior);
+            Collection::Unavailable
+        },
+        |buffer|::CreateOutcome::Ok { buffer as candidate } ->
+            allocate_projected(move targets, move calls, move reach, move ids, move values, move spans, move bytes, move prior, move candidate)
+    };
+    result
+}
+
+machine allocate_projected(
+    targets: |buffer|::DynamicBuffer<Target>,
+    calls: |buffer|::DynamicBuffer<|baseline|::CallableSummary>,
+    reach: |buffer|::DynamicBuffer<u64>,
+    ids: |buffer|::DynamicBuffer<u64>,
+    values: |buffer|::DynamicBuffer<|projection|::EncodedValue>,
+    spans: |buffer|::DynamicBuffer<|target_policy|::Payload>,
+    bytes: |buffer|::DynamicBuffer<u8>,
+    prior: |buffer|::DynamicBuffer<|merge|::AcceptanceRowRecord>,
+    candidate: |buffer|::DynamicBuffer<|merge|::AcceptanceRowRecord>
+) -> Collection
+    reaches |virtual_memory|::OsPageMemory
+{
+    let result: Collection = match |buffer|::allocate_zeroed::<|projection|::ProjectedRow>(0u64) {
+        |buffer|::CreateOutcome::Failed -> {
+            |buffer|::release::<Target>(move targets);
+            |buffer|::release::<|baseline|::CallableSummary>(move calls);
+            |buffer|::release::<u64>(move reach);
+            |buffer|::release::<u64>(move ids);
+            |buffer|::release::<|projection|::EncodedValue>(move values);
+            |buffer|::release::<|target_policy|::Payload>(move spans);
+            |buffer|::release::<u8>(move bytes);
+            |buffer|::release::<|merge|::AcceptanceRowRecord>(move prior);
+            |buffer|::release::<|merge|::AcceptanceRowRecord>(move candidate);
+            Collection::Unavailable
+        },
+        |buffer|::CreateOutcome::Ok { buffer as projected } ->
+            allocate_changes(move targets, move calls, move reach, move ids, move values, move spans, move bytes, move prior, move candidate, move projected)
+    };
+    result
+}
+
+machine allocate_changes(
+    targets: |buffer|::DynamicBuffer<Target>,
+    calls: |buffer|::DynamicBuffer<|baseline|::CallableSummary>,
+    reach: |buffer|::DynamicBuffer<u64>,
+    ids: |buffer|::DynamicBuffer<u64>,
+    values: |buffer|::DynamicBuffer<|projection|::EncodedValue>,
+    spans: |buffer|::DynamicBuffer<|target_policy|::Payload>,
+    bytes: |buffer|::DynamicBuffer<u8>,
+    prior: |buffer|::DynamicBuffer<|merge|::AcceptanceRowRecord>,
+    candidate: |buffer|::DynamicBuffer<|merge|::AcceptanceRowRecord>,
+    projected: |buffer|::DynamicBuffer<|projection|::ProjectedRow>
+) -> Collection
+    reaches |virtual_memory|::OsPageMemory
+{
+    let result: Collection = match |buffer|::allocate_zeroed::<|merge|::PolicyRowChangeRecord>(0u64) {
+        |buffer|::CreateOutcome::Failed -> {
+            |buffer|::release::<Target>(move targets);
+            |buffer|::release::<|baseline|::CallableSummary>(move calls);
+            |buffer|::release::<u64>(move reach);
+            |buffer|::release::<u64>(move ids);
+            |buffer|::release::<|projection|::EncodedValue>(move values);
+            |buffer|::release::<|target_policy|::Payload>(move spans);
+            |buffer|::release::<u8>(move bytes);
+            |buffer|::release::<|merge|::AcceptanceRowRecord>(move prior);
+            |buffer|::release::<|merge|::AcceptanceRowRecord>(move candidate);
+            |buffer|::release::<|projection|::ProjectedRow>(move projected);
+            Collection::Unavailable
+        },
+        |buffer|::CreateOutcome::Ok { buffer as changes } ->
+            allocate_exposed(
+                move targets,
+                move calls,
+                move reach,
+                move ids,
+                move values,
+                move spans,
+                move bytes,
+                move prior,
+                move candidate,
+                move projected,
+                move changes
+            )
+    };
+    result
+}
+
+machine allocate_exposed(
+    targets: |buffer|::DynamicBuffer<Target>,
+    calls: |buffer|::DynamicBuffer<|baseline|::CallableSummary>,
+    reach: |buffer|::DynamicBuffer<u64>,
+    ids: |buffer|::DynamicBuffer<u64>,
+    values: |buffer|::DynamicBuffer<|projection|::EncodedValue>,
+    spans: |buffer|::DynamicBuffer<|target_policy|::Payload>,
+    bytes: |buffer|::DynamicBuffer<u8>,
+    prior: |buffer|::DynamicBuffer<|merge|::AcceptanceRowRecord>,
+    candidate: |buffer|::DynamicBuffer<|merge|::AcceptanceRowRecord>,
+    projected: |buffer|::DynamicBuffer<|projection|::ProjectedRow>,
+    changes: |buffer|::DynamicBuffer<|merge|::PolicyRowChangeRecord>
+) -> Collection
+    reaches |virtual_memory|::OsPageMemory
+{
+    let result: Collection = match |buffer|::allocate_zeroed::<bool8>(0u64) {
+        |buffer|::CreateOutcome::Failed -> {
+            |buffer|::release::<Target>(move targets);
+            |buffer|::release::<|baseline|::CallableSummary>(move calls);
+            |buffer|::release::<u64>(move reach);
+            |buffer|::release::<u64>(move ids);
+            |buffer|::release::<|projection|::EncodedValue>(move values);
+            |buffer|::release::<|target_policy|::Payload>(move spans);
+            |buffer|::release::<u8>(move bytes);
+            |buffer|::release::<|merge|::AcceptanceRowRecord>(move prior);
+            |buffer|::release::<|merge|::AcceptanceRowRecord>(move candidate);
+            |buffer|::release::<|projection|::ProjectedRow>(move projected);
+            |buffer|::release::<|merge|::PolicyRowChangeRecord>(move changes);
+            Collection::Unavailable
+        },
+        |buffer|::CreateOutcome::Ok { buffer as exposed } ->
+            allocate_dangerous(
+                move targets,
+                move calls,
+                move reach,
+                move ids,
+                move values,
+                move spans,
+                move bytes,
+                move prior,
+                move candidate,
+                move projected,
+                move changes,
+                move exposed
+            )
+    };
+    result
+}
+
+machine allocate_dangerous(
+    targets: |buffer|::DynamicBuffer<Target>,
+    calls: |buffer|::DynamicBuffer<|baseline|::CallableSummary>,
+    reach: |buffer|::DynamicBuffer<u64>,
+    ids: |buffer|::DynamicBuffer<u64>,
+    values: |buffer|::DynamicBuffer<|projection|::EncodedValue>,
+    spans: |buffer|::DynamicBuffer<|target_policy|::Payload>,
+    bytes: |buffer|::DynamicBuffer<u8>,
+    prior: |buffer|::DynamicBuffer<|merge|::AcceptanceRowRecord>,
+    candidate: |buffer|::DynamicBuffer<|merge|::AcceptanceRowRecord>,
+    projected: |buffer|::DynamicBuffer<|projection|::ProjectedRow>,
+    changes: |buffer|::DynamicBuffer<|merge|::PolicyRowChangeRecord>,
+    exposed: |buffer|::DynamicBuffer<bool8>
+) -> Collection
+    reaches |virtual_memory|::OsPageMemory
+{
+    let result: Collection = match |buffer|::allocate_zeroed::<|baseline|::DangerousAuthorityRow>(0u64) {
+        |buffer|::CreateOutcome::Failed -> {
+            |buffer|::release::<Target>(move targets);
+            |buffer|::release::<|baseline|::CallableSummary>(move calls);
+            |buffer|::release::<u64>(move reach);
+            |buffer|::release::<u64>(move ids);
+            |buffer|::release::<|projection|::EncodedValue>(move values);
+            |buffer|::release::<|target_policy|::Payload>(move spans);
+            |buffer|::release::<u8>(move bytes);
+            |buffer|::release::<|merge|::AcceptanceRowRecord>(move prior);
+            |buffer|::release::<|merge|::AcceptanceRowRecord>(move candidate);
+            |buffer|::release::<|projection|::ProjectedRow>(move projected);
+            |buffer|::release::<|merge|::PolicyRowChangeRecord>(move changes);
+            |buffer|::release::<bool8>(move exposed);
+            Collection::Unavailable
+        },
+        |buffer|::CreateOutcome::Ok { buffer as dangerous } ->
+            allocate_slack(
+                move targets,
+                move calls,
+                move reach,
+                move ids,
+                move values,
+                move spans,
+                move bytes,
+                move prior,
+                move candidate,
+                move projected,
+                move changes,
+                move exposed,
+                move dangerous
+            )
+    };
+    result
+}
+
+machine allocate_slack(
+    targets: |buffer|::DynamicBuffer<Target>,
+    calls: |buffer|::DynamicBuffer<|baseline|::CallableSummary>,
+    reach: |buffer|::DynamicBuffer<u64>,
+    ids: |buffer|::DynamicBuffer<u64>,
+    values: |buffer|::DynamicBuffer<|projection|::EncodedValue>,
+    spans: |buffer|::DynamicBuffer<|target_policy|::Payload>,
+    bytes: |buffer|::DynamicBuffer<u8>,
+    prior: |buffer|::DynamicBuffer<|merge|::AcceptanceRowRecord>,
+    candidate: |buffer|::DynamicBuffer<|merge|::AcceptanceRowRecord>,
+    projected: |buffer|::DynamicBuffer<|projection|::ProjectedRow>,
+    changes: |buffer|::DynamicBuffer<|merge|::PolicyRowChangeRecord>,
+    exposed: |buffer|::DynamicBuffer<bool8>,
+    dangerous: |buffer|::DynamicBuffer<|baseline|::DangerousAuthorityRow>
+) -> Collection
+    reaches |virtual_memory|::OsPageMemory
+{
+    let result: Collection = match |buffer|::allocate_zeroed::<|baseline|::DangerousAuthoritySlackRow>(0u64) {
+        |buffer|::CreateOutcome::Failed -> {
+            |buffer|::release::<Target>(move targets);
+            |buffer|::release::<|baseline|::CallableSummary>(move calls);
+            |buffer|::release::<u64>(move reach);
+            |buffer|::release::<u64>(move ids);
+            |buffer|::release::<|projection|::EncodedValue>(move values);
+            |buffer|::release::<|target_policy|::Payload>(move spans);
+            |buffer|::release::<u8>(move bytes);
+            |buffer|::release::<|merge|::AcceptanceRowRecord>(move prior);
+            |buffer|::release::<|merge|::AcceptanceRowRecord>(move candidate);
+            |buffer|::release::<|projection|::ProjectedRow>(move projected);
+            |buffer|::release::<|merge|::PolicyRowChangeRecord>(move changes);
+            |buffer|::release::<bool8>(move exposed);
+            |buffer|::release::<|baseline|::DangerousAuthorityRow>(move dangerous);
+            Collection::Unavailable
+        },
+        |buffer|::CreateOutcome::Ok { buffer as slack } ->
+            allocate_edges(
+                move targets,
+                move calls,
+                move reach,
+                move ids,
+                move values,
+                move spans,
+                move bytes,
+                move prior,
+                move candidate,
+                move projected,
+                move changes,
+                move exposed,
+                move dangerous,
+                move slack
+            )
+    };
+    result
+}
+
+machine allocate_edges(
+    targets: |buffer|::DynamicBuffer<Target>,
+    calls: |buffer|::DynamicBuffer<|baseline|::CallableSummary>,
+    reach: |buffer|::DynamicBuffer<u64>,
+    ids: |buffer|::DynamicBuffer<u64>,
+    values: |buffer|::DynamicBuffer<|projection|::EncodedValue>,
+    spans: |buffer|::DynamicBuffer<|target_policy|::Payload>,
+    bytes: |buffer|::DynamicBuffer<u8>,
+    prior: |buffer|::DynamicBuffer<|merge|::AcceptanceRowRecord>,
+    candidate: |buffer|::DynamicBuffer<|merge|::AcceptanceRowRecord>,
+    projected: |buffer|::DynamicBuffer<|projection|::ProjectedRow>,
+    changes: |buffer|::DynamicBuffer<|merge|::PolicyRowChangeRecord>,
+    exposed: |buffer|::DynamicBuffer<bool8>,
+    dangerous: |buffer|::DynamicBuffer<|baseline|::DangerousAuthorityRow>,
+    slack: |buffer|::DynamicBuffer<|baseline|::DangerousAuthoritySlackRow>
+) -> Collection
+    reaches |virtual_memory|::OsPageMemory
+{
+    let result: Collection = match |buffer|::allocate_zeroed::<|report|::GraphEdgeRow>(0u64) {
+        |buffer|::CreateOutcome::Failed -> {
+            |buffer|::release::<Target>(move targets);
+            |buffer|::release::<|baseline|::CallableSummary>(move calls);
+            |buffer|::release::<u64>(move reach);
+            |buffer|::release::<u64>(move ids);
+            |buffer|::release::<|projection|::EncodedValue>(move values);
+            |buffer|::release::<|target_policy|::Payload>(move spans);
+            |buffer|::release::<u8>(move bytes);
+            |buffer|::release::<|merge|::AcceptanceRowRecord>(move prior);
+            |buffer|::release::<|merge|::AcceptanceRowRecord>(move candidate);
+            |buffer|::release::<|projection|::ProjectedRow>(move projected);
+            |buffer|::release::<|merge|::PolicyRowChangeRecord>(move changes);
+            |buffer|::release::<bool8>(move exposed);
+            |buffer|::release::<|baseline|::DangerousAuthorityRow>(move dangerous);
+            |buffer|::release::<|baseline|::DangerousAuthoritySlackRow>(move slack);
+            Collection::Unavailable
+        },
+        |buffer|::CreateOutcome::Ok { buffer as edges } ->
+            allocate_nodes(
+                move targets,
+                move calls,
+                move reach,
+                move ids,
+                move values,
+                move spans,
+                move bytes,
+                move prior,
+                move candidate,
+                move projected,
+                move changes,
+                move exposed,
+                move dangerous,
+                move slack,
+                move edges
+            )
+    };
+    result
+}
+
+machine allocate_nodes(
+    targets: |buffer|::DynamicBuffer<Target>,
+    calls: |buffer|::DynamicBuffer<|baseline|::CallableSummary>,
+    reach: |buffer|::DynamicBuffer<u64>,
+    ids: |buffer|::DynamicBuffer<u64>,
+    values: |buffer|::DynamicBuffer<|projection|::EncodedValue>,
+    spans: |buffer|::DynamicBuffer<|target_policy|::Payload>,
+    bytes: |buffer|::DynamicBuffer<u8>,
+    prior: |buffer|::DynamicBuffer<|merge|::AcceptanceRowRecord>,
+    candidate: |buffer|::DynamicBuffer<|merge|::AcceptanceRowRecord>,
+    projected: |buffer|::DynamicBuffer<|projection|::ProjectedRow>,
+    changes: |buffer|::DynamicBuffer<|merge|::PolicyRowChangeRecord>,
+    exposed: |buffer|::DynamicBuffer<bool8>,
+    dangerous: |buffer|::DynamicBuffer<|baseline|::DangerousAuthorityRow>,
+    slack: |buffer|::DynamicBuffer<|baseline|::DangerousAuthoritySlackRow>,
+    edges: |buffer|::DynamicBuffer<|report|::GraphEdgeRow>
+) -> Collection
+    reaches |virtual_memory|::OsPageMemory
+{
+    let result: Collection = match |buffer|::allocate_zeroed::<|report|::GraphPackageNode>(0u64) {
+        |buffer|::CreateOutcome::Failed -> {
+            |buffer|::release::<Target>(move targets);
+            |buffer|::release::<|baseline|::CallableSummary>(move calls);
+            |buffer|::release::<u64>(move reach);
+            |buffer|::release::<u64>(move ids);
+            |buffer|::release::<|projection|::EncodedValue>(move values);
+            |buffer|::release::<|target_policy|::Payload>(move spans);
+            |buffer|::release::<u8>(move bytes);
+            |buffer|::release::<|merge|::AcceptanceRowRecord>(move prior);
+            |buffer|::release::<|merge|::AcceptanceRowRecord>(move candidate);
+            |buffer|::release::<|projection|::ProjectedRow>(move projected);
+            |buffer|::release::<|merge|::PolicyRowChangeRecord>(move changes);
+            |buffer|::release::<bool8>(move exposed);
+            |buffer|::release::<|baseline|::DangerousAuthorityRow>(move dangerous);
+            |buffer|::release::<|baseline|::DangerousAuthoritySlackRow>(move slack);
+            |buffer|::release::<|report|::GraphEdgeRow>(move edges);
+            Collection::Unavailable
+        },
+        |buffer|::CreateOutcome::Ok { buffer as nodes } ->
+            allocate_reviews(
+                move targets,
+                move calls,
+                move reach,
+                move ids,
+                move values,
+                move spans,
+                move bytes,
+                move prior,
+                move candidate,
+                move projected,
+                move changes,
+                move exposed,
+                move dangerous,
+                move slack,
+                move edges,
+                move nodes
+            )
+    };
+    result
+}
+
+machine allocate_reviews(
+    targets: |buffer|::DynamicBuffer<Target>,
+    calls: |buffer|::DynamicBuffer<|baseline|::CallableSummary>,
+    reach: |buffer|::DynamicBuffer<u64>,
+    ids: |buffer|::DynamicBuffer<u64>,
+    values: |buffer|::DynamicBuffer<|projection|::EncodedValue>,
+    spans: |buffer|::DynamicBuffer<|target_policy|::Payload>,
+    bytes: |buffer|::DynamicBuffer<u8>,
+    prior: |buffer|::DynamicBuffer<|merge|::AcceptanceRowRecord>,
+    candidate: |buffer|::DynamicBuffer<|merge|::AcceptanceRowRecord>,
+    projected: |buffer|::DynamicBuffer<|projection|::ProjectedRow>,
+    changes: |buffer|::DynamicBuffer<|merge|::PolicyRowChangeRecord>,
+    exposed: |buffer|::DynamicBuffer<bool8>,
+    dangerous: |buffer|::DynamicBuffer<|baseline|::DangerousAuthorityRow>,
+    slack: |buffer|::DynamicBuffer<|baseline|::DangerousAuthoritySlackRow>,
+    edges: |buffer|::DynamicBuffer<|report|::GraphEdgeRow>,
+    nodes: |buffer|::DynamicBuffer<|report|::GraphPackageNode>
+) -> Collection
+    reaches |virtual_memory|::OsPageMemory
+{
+    let result: Collection = match |buffer|::allocate_zeroed::<|report|::FreshReviewOccurrenceRow>(0u64) {
+        |buffer|::CreateOutcome::Failed -> {
+            |buffer|::release::<Target>(move targets);
+            |buffer|::release::<|baseline|::CallableSummary>(move calls);
+            |buffer|::release::<u64>(move reach);
+            |buffer|::release::<u64>(move ids);
+            |buffer|::release::<|projection|::EncodedValue>(move values);
+            |buffer|::release::<|target_policy|::Payload>(move spans);
+            |buffer|::release::<u8>(move bytes);
+            |buffer|::release::<|merge|::AcceptanceRowRecord>(move prior);
+            |buffer|::release::<|merge|::AcceptanceRowRecord>(move candidate);
+            |buffer|::release::<|projection|::ProjectedRow>(move projected);
+            |buffer|::release::<|merge|::PolicyRowChangeRecord>(move changes);
+            |buffer|::release::<bool8>(move exposed);
+            |buffer|::release::<|baseline|::DangerousAuthorityRow>(move dangerous);
+            |buffer|::release::<|baseline|::DangerousAuthoritySlackRow>(move slack);
+            |buffer|::release::<|report|::GraphEdgeRow>(move edges);
+            |buffer|::release::<|report|::GraphPackageNode>(move nodes);
+            Collection::Unavailable
+        },
+        |buffer|::CreateOutcome::Ok { buffer as reviews } ->
+            Collection::Ready {
+                batch: Batch {
+                    targets: move targets,
+                    calls: move calls,
+                    reach: move reach,
+                    ids: move ids,
+                    values: move values,
+                    spans: move spans,
+                    bytes: move bytes,
+                    prior: move prior,
+                    candidate: move candidate,
+                    projected: move projected,
+                    changes: move changes,
+                    exposed: move exposed,
+                    dangerous: move dangerous,
+                    slack: move slack,
+                    edges: move edges,
+                    nodes: move nodes,
+                    reviews: move reviews
+                }
+            }
+    };
+    result
+}
+
+machine add_value(
+    batch: @mutable Batch,
+    value: |projection|::EncodedValue,
+    span: |target_policy|::Payload
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |buffer|::push_in_place::<|projection|::EncodedValue>(@mutable batch.values, value) && |buffer|::push_in_place::<|target_policy|::Payload>(
+        @mutable batch.spans,
+        span
+    )
+}
+
+machine component(
+    batch: @mutable Batch,
+    kind: u8,
+    key: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    add_value(batch, |projection|::EncodedValue { kind: kind, key_id: key,.. }, |target_policy|::Payload { .. })
+}
+
+public machine begin_target(
+    batch: @mutable Batch,
+    id: u32,
+    profile: @[u8],
+    execution: @[u8],
+    digest: [u8; 32],
+    application: bool8,
+    name: @[u8],
+    root: @[u8]
+) -> Target
+    reaches |virtual_memory|::OsPageMemory
+{
+    let identity: @[u8] = |wire|::target_profile_identity_bytes(id as u64);
+    let start: u64 = batch.bytes.length;
+    let target: Target = Target {
+        id: id,
+        digest: digest,
+        application: application,
+        package_id: batch.targets.length +| 1,
+        first_package: batch.targets.length,
+        packages: 1,
+        is_root: true,
+        first_edge: batch.edges.length,
+        name: |rendering|::TextSpan { start: start, len: name.length },
+        root: |rendering|::TextSpan { start: start +| name.length, len: root.length },
+        profile: |rendering|::TextSpan {
+            start: start +| name.length +| root.length,
+            len: identity.length
+        },
+        execution: |rendering|::TextSpan {
+            start: start +| name.length +| root.length +| identity.length,
+            len: execution.length
+        },
+        first_call: batch.calls.length,
+        first_id: batch.ids.length,
+        first_slack: batch.slack.length,
+        first_reach: batch.reach.length,
+        first_capability: batch.dangerous.length,
+        first_value: batch.values.length,
+        ..
+    };
+    let ok: bool8 = id != 0 && |rendering|::bytes_eq(identity, profile) && |target_policy|::review_profile(id as u64) != 255u8 && identity.length != 0
+        && name.length != 0 && root.length != 0 && |buffer|::extend_bytes_in_place(@mutable batch.bytes, name) && |buffer|::extend_bytes_in_place(
+        @mutable batch.bytes,
+        root
+    ) && |buffer|::extend_bytes_in_place(@mutable batch.bytes, identity) && execution.length != 0 && |buffer|::extend_bytes_in_place(
+        @mutable batch.bytes,
+        execution
+    ) && component(batch, |projection|::KIND_HEADER, 0);
+    transition ok {
+        true -> target,
+        false -> Target { .. }
+    }
+}
+
+machine append_sorted(
+    storage: @mutable |buffer|::DynamicBuffer<u64>,
+    source: @[u64]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let start: u64 = storage.length;
+    let allocated: bool8 = |buffer|::ensure_len_zeroed_in_place::<u64>(storage, start +| source.length);
+    let rows: @mutable [u64] = |buffer|::as_mut_slice::<u64>(storage);
+    let result: bool8 = match allocated && start <= rows.length && source.length == rows.length - start {
+        false -> false,
+        true -> {
+            let output: @mutable [u64] = @mutable rows[start..];
+            let _already_sorted: bool8 = |ordering|::build_sorted_requirement_table(source, output);
+            true
+        }
+    };
+    result
+}
+
+public machine callable(
+    batch: @mutable Batch,
+    identity: u64,
+    services: @[u64],
+    declared: bool8,
+    contributions: @[u64]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let start: u64 = batch.reach.length;
+    let copied: bool8 = append_sorted(@mutable batch.reach, services);
+    let realized: u64 = match declared {
+        true -> batch.reach.length,
+        false -> start
+    };
+    let indexed: bool8 = copied && (!declared || append_sorted(@mutable batch.reach, contributions));
+    let sorted: @mutable [u64] = |buffer|::as_mut_slice::<u64>(@mutable batch.reach);
+    let length: u64 = match declared && realized <= sorted.length {
+        true -> compact(@mutable sorted[realized..], 0, 0),
+        false -> services.length
+    };
+    |buffer|::truncate::<u64>(@mutable batch.reach, realized +| length);
+    let row: |baseline|::CallableSummary = |baseline|::CallableSummary {
+        identity_id: identity,
+        supply: |baseline|::CALLABLE_SUPPLY_CHECKED_BODY,
+        has_declared_reach: declared,
+        has_realized_reach: true,
+        realized_reach_start: realized,
+        realized_reach_len: length,
+        concrete_reach_start: realized,
+        concrete_reach_len: length,
+        published_reach_start: start,
+        published_reach_len: services.length,
+        ..
+    };
+    indexed && |buffer|::push_in_place::<|baseline|::CallableSummary>(@mutable batch.calls, row) && component(batch, |projection|::KIND_CALLABLE, identity)
+}
+
+machine compact(
+    rows: @mutable [u64],
+    index: u64,
+    count: u64
+) -> u64
+    requires count <= index && index <= rows.length
+    terminates by rows.length - index
+{
+    let keep: bool8 = index < rows.length && (count == 0 || rows[count - 1] != rows[index]);
+    match keep && count < rows.length && index < rows.length {
+        true -> {
+            rows[count] = rows[index];
+        },
+        false -> {}
+    };
+    transition {
+        index == rows.length -> count,
+        keep -> compact(rows, index + 1, count + 1),
+        _ -> compact(rows, index + 1, count)
+    }
+}
+
+// Compute exposure once, while the selected Product still owns the
+// nominal declarations. The projection visits authority before audit rows.
+public machine finish_callables(
+    batch: @mutable Batch,
+    target: @mutable Target,
+    services: @[u64]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    // Each slack witness consumes at least one published service.
+    let bound: u64 = match services.length == 0 {
+        true -> 0,
+        false -> batch.reach.length -| target.first_reach
+    };
+    let ready: bool8 = |buffer|::ensure_len_zeroed_in_place::<|baseline|::DangerousAuthoritySlackRow>(@mutable batch.slack, target.first_slack +| bound)
+        && component(batch, |projection|::KIND_SELECTED_PROVIDER_ASSOCIATION, 0) && component(batch, |projection|::KIND_REPRESENTATION_TARGET, 0)
+        && append_sorted(@mutable batch.ids, services) && |buffer|::ensure_len_zeroed_in_place::<bool8>(@mutable batch.exposed, services.length)
+        && |buffer|::ensure_len_zeroed_in_place::<|baseline|::DangerousAuthorityRow>(@mutable batch.dangerous, target.first_capability +| services.length);
+    let calls: @[|baseline|::CallableSummary] = |buffer|::as_slice::<|baseline|::CallableSummary>(@batch.calls);
+    let ids: @[u64] = |buffer|::as_slice::<u64>(@batch.ids);
+    let dangerous: @mutable [|baseline|::DangerousAuthorityRow] = |buffer|::as_mut_slice::<|baseline|::DangerousAuthorityRow>(@mutable batch.dangerous);
+    let slack: @mutable [|baseline|::DangerousAuthoritySlackRow] = |buffer|::as_mut_slice::<|baseline|::DangerousAuthoritySlackRow>(@mutable batch.slack);
+    let applied: |baseline|::AuditApplyResult = match ready && target.first_slack <= slack.length && target.first_call <= calls.length && target.first_id <= ids.length
+            && target.first_capability <= dangerous.length {
+        false -> |baseline|::AuditApplyResult { .. },
+        true ->
+            |baseline|::apply_service_audit_policy(
+                @calls[target.first_call..],
+                |buffer|::as_slice::<u64>(@batch.reach),
+                @ids[target.first_id..],
+                |buffer|::as_mut_slice::<bool8>(@mutable batch.exposed),
+                @mutable dangerous[target.first_capability..],
+                0,
+                @mutable slack[target.first_slack..],
+                0
+            )
+    };
+    target.calls = batch.calls.length -| target.first_call;
+    target.registrations = services.length;
+    target.capabilities = applied.dangerous_count;
+    target.policy_rows = target.capabilities +| services.length;
+    |buffer|::truncate::<|baseline|::DangerousAuthorityRow>(@mutable batch.dangerous, target.first_capability +| applied.dangerous_count);
+    target.slack_count = applied.slack_count;
+    |buffer|::truncate::<|baseline|::DangerousAuthoritySlackRow>(@mutable batch.slack, target.first_slack +| target.slack_count);
+    applied.ok
+}
+
+public machine service_symbol(
+    batch: @Batch,
+    target: Target,
+    index: u64
+) -> u64 {
+    let dangerous: @[|baseline|::DangerousAuthorityRow] = |buffer|::as_slice::<|baseline|::DangerousAuthorityRow>(@batch.dangerous);
+    let ids: @[u64] = |buffer|::as_slice::<u64>(@batch.ids);
+    let authority: u64 = target.first_capability +| index;
+    let registration_index: u64 = target.first_id +| (index -| target.capabilities);
+    transition {
+        index >= target.policy_rows -> 0,
+        index < target.capabilities && authority < dangerous.length -> dangerous[authority].service_id,
+        index >= target.capabilities && registration_index < ids.length -> ids[registration_index],
+        _ -> 0
+    }
+}
+
+// Slack is inspected but never retained in acceptance.
+machine slack_values(
+    batch: @mutable Batch,
+    count: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    terminates by count
+{
+    let saved: bool8 = count != 0 && component(batch, |projection|::KIND_DANGEROUS_SLACK, count);
+    transition {
+        count == 0 -> true,
+        saved -> slack_values(batch, count - 1),
+        _ -> false
+    }
+}
+
+public machine registration(
+    batch: @mutable Batch,
+    target: Target,
+    index: u64,
+    toolchain: bool8,
+    owner: @[u8],
+    path: @[u8]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let start: u64 = batch.bytes.length;
+    let symbol: u64 = service_symbol(batch, target, index);
+    let profile: @[u8] = |wire|::target_profile_identity_bytes(target.id as u64);
+    // Each escaped byte takes at most four characters in the canonical text.
+    let size: u64 = 1024u64 +| (path.length +| profile.length) *| 5u64;
+    let ok: bool8 = match symbol != 0 && (index != target.capabilities || slack_values(batch, target.slack_count)) && |buffer|::ensure_len_zeroed_in_place::<u8>(
+            @mutable batch.bytes,
+            start +| size
+        ) {
+        false -> false,
+        true -> {
+            let pool: @mutable [u8] = |buffer|::as_mut_slice::<u8>(@mutable batch.bytes);
+            let row: |service_row|::ServiceRow = match start <= pool.length {
+                true -> |service_row|::encode(@target.digest[..], profile, index < target.capabilities, toolchain, owner, path, symbol, @mutable pool[start..]),
+                false -> |service_row|::ServiceRow { .. }
+            };
+            let valid: bool8 = row.ok && start <= pool.length && row.end <= pool.length - start;
+            |buffer|::truncate::<u8>(@mutable batch.bytes, start +| row.end);
+            valid && add_value(batch, row.value, |target_policy|::Payload { key: start +| row.key_start, binary: start, text: start +| row.text_start })
+        }
+    };
+    ok
+}
+
+public machine finish_target(
+    batch: @mutable Batch,
+    target: Target
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable row: Target = target;
+    row.calls = batch.calls.length -| target.first_call;
+    row.registrations = batch.ids.length -| target.first_id;
+    row.values = batch.values.length -| target.first_value;
+    target.id != 0 && row.values == 3u64 +| row.calls +| row.slack_count +| row.policy_rows && |buffer|::push_in_place::<Target>(@mutable batch.targets, row)
+}
+
+public machine lookup(
+    collection: @Collection,
+    id: u32
+) -> Target {
+    let result: Target = match $collection in Collection::Ready {
+        true -> scan(|buffer|::as_slice::<Target>(@collection.batch.targets), id, 0),
+        false -> Target { .. }
+    };
+    result
+
+    machine scan(
+        rows: @[Target],
+        id: u32,
+        index: u64
+    ) -> Target
+        requires index <= rows.length
+        terminates by rows.length - index
+    {
+        transition {
+            index == rows.length -> Target { .. },
+            rows[index].id == id && rows[index].is_root -> rows[index],
+            _ -> scan(rows, id, index + 1)
+        }
+    }
+}
+
+// The acceptance section uses compact kind ordinals, while the projection
+// compares schema tags. Keep the digest and canonical meaning byte-exact.
+machine accepted_kind(
+    kind: u64
+) -> u8 {
+    transition {
+        kind == |acceptance|::ROW_KIND_CALLABLE -> |projection|::KIND_CALLABLE,
+        kind == |acceptance|::ROW_KIND_TERMINAL_PERMISSION -> |projection|::KIND_TERMINAL_PERMISSION,
+        kind == |acceptance|::ROW_KIND_EXTERNAL_SUPPLY -> |projection|::KIND_EXTERNAL_SUPPLY,
+        kind == |acceptance|::ROW_KIND_DANGEROUS_CAPABILITY -> |projection|::KIND_DANGEROUS_CAPABILITY,
+        kind == |acceptance|::ROW_KIND_RESTRICTED_BUILD_REQUEST -> |projection|::KIND_RESTRICTED_BUILD_REQUEST,
+        kind == |acceptance|::ROW_KIND_SERVICE_AUDIT -> |projection|::KIND_SERVICE_AUDIT,
+        kind == |acceptance|::ROW_KIND_NATIVE_BINDING -> |projection|::KIND_NATIVE_BINDING,
+        kind == |acceptance|::ROW_KIND_COMPONENT_ASSUMPTION -> |projection|::KIND_COMPONENT_ASSUMPTION,
+        kind == |acceptance|::ROW_KIND_DOMAIN_ISSUANCE -> |projection|::KIND_DOMAIN_ISSUANCE,
+        _ -> 255u8
+    }
+}
+
+machine retain_prior(
+    batch: @mutable Batch,
+    history: @[|report|::AcceptedHistoricalRow],
+    pool: @[u8],
+    index: u64
+) -> bool8
+    requires index <= history.length
+    reaches |virtual_memory|::OsPageMemory
+    terminates by history.length - index
+{
+    let ok: bool8 = match index < history.length {
+        false -> false,
+        true -> {
+            let kind: u8 = accepted_kind(history[index].kind);
+            let text: |rendering|::TextSpan = history[index].canonical_text;
+            let key: u64 = batch.bytes.length;
+            let consent: bool8 = kind != |projection|::KIND_DOMAIN_ISSUANCE;
+            kind != 255u8 && text.start <= pool.length && text.len <= pool.length - text.start && text.len != 0 && |buffer|::extend_bytes_in_place(
+                @mutable batch.bytes,
+                @history[index].key[..]
+            ) && |buffer|::extend_bytes_in_place(@mutable batch.bytes, @pool[text.start..text.start + text.len]) && |buffer|::push_in_place::<|merge|::AcceptanceRowRecord>(
+                @mutable batch.prior,
+                |merge|::AcceptanceRowRecord {
+                    kind_tag: kind,
+                    key_start: key,
+                    key_len: 32,
+                    canonical_bytes_start: key +| 32,
+                    canonical_bytes_len: text.len,
+                    canonical_text_start: key +| 32,
+                    canonical_text_len: text.len,
+                    initial_requires_decision: consent,
+                    update_requires_decision: consent,
+                    audit_recommended_when_present: consent,
+                    audit_recommended_on_change: true
+                }
+            )
+        }
+    };
+    transition {
+        index == history.length -> true,
+        ok && index < history.length -> retain_prior(batch, history, pool, index + 1),
+        _ -> false
+    }
+}
+
+public machine compare(
+    collection: @mutable Collection,
+    target: Target,
+    locked: bool8,
+    history: @[|report|::AcceptedHistoricalRow],
+    pool: @[u8]
+) -> |target_policy|::Findings
+    reaches |virtual_memory|::OsPageMemory
+{
+    let result: |target_policy|::Findings = match target.id != 0 && $collection in Collection::Ready {
+        false -> |target_policy|::Findings { failed: true, .. },
+        true -> compare_target(@mutable collection.batch, target, locked, history, pool)
+    };
+    result
+}
+
+machine compare_target(
+    batch: @mutable Batch,
+    target: Target,
+    locked: bool8,
+    history: @[|report|::AcceptedHistoricalRow],
+    pool: @[u8]
+) -> |target_policy|::Findings
+    reaches |virtual_memory|::OsPageMemory
+{
+    let start: u64 = batch.bytes.length;
+    |buffer|::clear::<|merge|::AcceptanceRowRecord>(@mutable batch.prior);
+    let count: u64 = target.policy_rows;
+    let ready: bool8 = retain_prior(batch, history, pool, 0) && |buffer|::ensure_len_zeroed_in_place::<|merge|::AcceptanceRowRecord>(
+        @mutable batch.candidate,
+        count
+    ) && |buffer|::ensure_len_zeroed_in_place::<|merge|::PolicyRowChangeRecord>(@mutable batch.changes, history.length +| count) && |buffer|::ensure_len_zeroed_in_place::<|projection|::ProjectedRow>(
+        @mutable batch.projected,
+        count
+    );
+    let end: u64 = batch.bytes.length;
+    let sized: bool8 = ready && |buffer|::ensure_len_zeroed_in_place::<u8>(@mutable batch.bytes, end +| count *| 32u64);
+    let calls: @[|baseline|::CallableSummary] = |buffer|::as_slice::<|baseline|::CallableSummary>(@batch.calls);
+    let reach: @[u64] = |buffer|::as_slice::<u64>(@batch.reach);
+    let ids: @[u64] = |buffer|::as_slice::<u64>(@batch.ids);
+    let values: @[|projection|::EncodedValue] = |buffer|::as_slice::<|projection|::EncodedValue>(@batch.values);
+    let spans: @[|target_policy|::Payload] = |buffer|::as_slice::<|target_policy|::Payload>(@batch.spans);
+    let prior: @[|merge|::AcceptanceRowRecord] = |buffer|::as_slice::<|merge|::AcceptanceRowRecord>(@batch.prior);
+    let dangerous: @[|baseline|::DangerousAuthorityRow] = |buffer|::as_slice::<|baseline|::DangerousAuthorityRow>(@batch.dangerous);
+    let slack: @[|baseline|::DangerousAuthoritySlackRow] = |buffer|::as_slice::<|baseline|::DangerousAuthoritySlackRow>(@batch.slack);
+    mutable findings: |target_policy|::Findings = |target_policy|::Findings { target_id: target.id, expected: 1, .. };
+    let ok: bool8 = match sized && target.first_slack <= slack.length && target.slack_count <= slack.length - target.first_slack && target.first_call <= calls.length
+            && target.calls <= calls.length - target.first_call && target.first_id <= ids.length && target.registrations <= ids.length - target.first_id
+            && target.first_capability <= dangerous.length && target.capabilities <= dangerous.length - target.first_capability && target.first_value <= values.length
+            && target.values <= values.length - target.first_value && values.length == spans.length {
+        false -> false,
+        true -> {
+            let callables: @[|baseline|::CallableSummary] = @calls[target.first_call..target.first_call + target.calls];
+            let registrations: @[u64] = @ids[target.first_id..target.first_id + target.registrations];
+            let activation: |projection|::Activation = |projection|::Activation {
+                package: target.package_id,
+                target: |target_policy|::review_profile(target.id as u64)
+            };
+            let policy: |projection|::PackagePolicyBaseline = |projection|::PackagePolicyBaseline {
+                schema_version: |projection|::PACKAGE_POLICY_BASELINE_VERSION,
+                package: activation.package,
+                target: activation.target,
+                callables: |projection|::Callables { activation: activation, count: target.calls },
+                selected_providers: activation,
+                terminal_permissions: |projection|::TerminalPermissions { activation: activation, .. },
+                representation: |projection|::Representation { activation: activation, .. },
+                dangerous_capabilities: target.capabilities,
+                slack_uses: target.slack_count,
+                service_audits: target.registrations,
+                ..
+            };
+            let current: |merge|::CheckedContextSummary = |merge|::CheckedContextSummary {
+                present: true,
+                purpose: |rendering|::PURPOSE_PRODUCT,
+                target_start: target.profile.start,
+                target_len: target.profile.len,
+                has_build_profile: true,
+                build_profile_start: target.execution.start,
+                build_profile_len: target.execution.len,
+                ..
+            };
+            let previous: |merge|::CheckedContextSummary = match locked {
+                true -> current,
+                false -> |merge|::empty_context()
+            };
+            mutable budget: |limits|::Budget = |limits|::budget_new(|limits|::default_limits());
+            |target_policy|::compare_occurrence(
+                @mutable findings,
+                @policy,
+                registrations,
+                callables,
+                reach,
+                @dangerous[target.first_capability..target.first_capability + target.capabilities],
+                @slack[target.first_slack..target.first_slack + target.slack_count],
+                @values[target.first_value..target.first_value + target.values],
+                @spans[target.first_value..target.first_value + target.values],
+                |buffer|::as_mut_slice::<u8>(@mutable batch.bytes),
+                end,
+                prior,
+                locked,
+                previous,
+                current,
+                @mutable budget,
+                |buffer|::as_mut_slice::<|projection|::ProjectedRow>(@mutable batch.projected),
+                |buffer|::as_mut_slice::<|merge|::AcceptanceRowRecord>(@mutable batch.candidate),
+                |buffer|::as_mut_slice::<|merge|::PolicyRowChangeRecord>(@mutable batch.changes)
+            )
+        }
+    };
+    |buffer|::truncate::<u8>(@mutable batch.bytes, start);
+    findings.failed = !ok;
+    findings
+}
+
+public machine initialize(
+    slot: @mutable Collection
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let replacement: Collection = create();
+    let previous: Collection = move $slot;
+    $slot = move replacement;
+    release(move previous);
+    $slot in Collection::Ready
+}
+
+public machine value_text(
+    batch: @Batch,
+    index: u64
+) -> |rendering|::TextSpan {
+    let values: @[|projection|::EncodedValue] = |buffer|::as_slice::<|projection|::EncodedValue>(@batch.values);
+    let spans: @[|target_policy|::Payload] = |buffer|::as_slice::<|target_policy|::Payload>(@batch.spans);
+    transition index < values.length && index < spans.length {
+        true -> |rendering|::TextSpan { start: spans[index].text, len: values[index].emitted_text },
+        false -> |rendering|::TextSpan { .. }
+    }
+}
+
+public machine edge(
+    batch: @mutable Batch,
+    requester: [u8; 32],
+    selected: [u8; 32],
+    alias: @[u8]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let start: u64 = batch.bytes.length;
+    alias.length != 0 && |buffer|::extend_bytes_in_place(@mutable batch.bytes, alias) && |buffer|::push_in_place::<|report|::GraphEdgeRow>(
+        @mutable batch.edges,
+        |report|::GraphEdgeRow {
+            requester_digest: requester,
+            selected_digest: selected,
+            purpose: |rendering|::PURPOSE_PRODUCT,
+            alias: |rendering|::TextSpan { start: start, len: alias.length },
+            ..
+        }
+    )
+}
+
+// Package service paths are scoped by logical source file. Toolchain
+// services instead carry the exact source revision and the bare trait name.
+public machine package_registration(
+    batch: @mutable Batch,
+    target: Target,
+    index: u64,
+    owner: @[u8],
+    file: @[u8],
+    name: @[u8]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let result: bool8 = match |buffer|::allocate::<u8>(file.length +| 2 +| name.length) {
+        |buffer|::CreateOutcome::Failed -> false,
+        |buffer|::CreateOutcome::Ok { buffer as allocated } -> {
+            mutable path: |buffer|::DynamicBuffer<u8> = move allocated;
+            let saved: bool8 = file.length != 0 && name.length != 0 && |buffer|::extend_bytes_in_place(@mutable path, file) && |buffer|::extend_bytes_in_place(
+                @mutable path,
+                "::"
+            ) && |buffer|::extend_bytes_in_place(@mutable path, name) && registration(batch, target, index, false, owner, |buffer|::as_slice::<u8>(@path));
+            |buffer|::release::<u8>(move path);
+            saved
+        }
+    };
+    result
+}

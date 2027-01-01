@@ -339,43 +339,35 @@ machine symbol_spelling<'a>(
     |symbols|::name_path(@resolved.names, name)
 }
 
+// A product symbol is usable only when the declaration is unique.
+// Never let symbol-table order choose between two nominal owners.
 machine resolve_audit_symbol(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     authored: @[u8],
     slot: u64,
     symbol_count: u64,
-    is_root_activation: bool8
+    is_root_activation: bool8,
+    found: u64
 ) -> |review_policy|::CriticalAuditRegistration
     requires slot <= symbol_count && symbol_count <= (resolved.symbol_count as u64)
     terminates by symbol_count - slot
 {
-    let outcome: |review_policy|::CriticalAuditRegistration = match slot == symbol_count {
-        true ->
+    let candidate: bool8 = slot < symbol_count && bytes_equal_exact(authored, symbol_spelling(resolved, (slot +| 1) as u32));
+    let boundary: bool8 = found != 0 && found <= symbol_count && |symbols|::symbol_kind_get(resolved, found -| 1) == |symbols|::KIND_TRAIT && |symbols|::symbol_is_boundary_trait_get(
+        resolved,
+        found -| 1
+    );
+    transition {
+        slot == symbol_count || (candidate && found != 0) ->
             |review_policy|::CriticalAuditRegistration {
-                service_identity_id: 0u64,
-                is_boundary_trait: false,
-                is_resolved: false,
+                service_identity_id: found,
+                is_boundary_trait: boundary,
+                is_resolved: found != 0 && !candidate,
                 is_root_activation: is_root_activation
             },
-        false -> {
-            let symbol_id: u32 = (slot + 1u64) as u32;
-            let spelling: @[u8] = symbol_spelling(resolved, symbol_id);
-            match service_name_matches_authored(authored, spelling) {
-                true -> {
-                    let kind: u8 = |symbols|::symbol_kind_get(resolved, slot);
-                    let is_boundary: bool8 = kind == |symbols|::KIND_TRAIT && |symbols|::symbol_is_boundary_trait_get(resolved, slot);
-                    |review_policy|::CriticalAuditRegistration {
-                        service_identity_id: symbol_id as u64,
-                        is_boundary_trait: is_boundary,
-                        is_resolved: true,
-                        is_root_activation: is_root_activation
-                    }
-                },
-                false -> resolve_audit_symbol(resolved, authored, slot + 1u64, symbol_count, is_root_activation)
-            }
-        }
-    };
-    outcome
+        candidate -> resolve_audit_symbol(resolved, authored, slot + 1, symbol_count, is_root_activation, slot + 1),
+        _ -> resolve_audit_symbol(resolved, authored, slot + 1, symbol_count, is_root_activation, found)
+    }
 }
 
 machine build_audit_registrations(
@@ -412,7 +404,14 @@ machine build_audit_registrations(
                             },
                         true -> {
                             let end: u64 = span.offset + span.len;
-                            resolve_audit_symbol(resolved, @pool[span.offset..end], 0u64, resolved.symbol_count as u64, is_root_activation)
+                            resolve_audit_symbol(
+                                resolved,
+                                strip_alias_qualifier(@pool[span.offset..end]),
+                                0u64,
+                                resolved.symbol_count as u64,
+                                is_root_activation,
+                                0u64
+                            )
                         }
                     }
             };

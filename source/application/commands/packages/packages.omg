@@ -1,3 +1,4 @@
+use commands/packages/fresh_audit.omg;
 // Hosted console adapter for `omega packages audit`, `omega packages install`,
 // and `omega packages update`.
 // Routes project lockfile audit and review inspection directly through the
@@ -13,7 +14,6 @@ use commands/packages/git_host.omg;
 use commands/packages/recovery.omg as publication;
 use arguments/build_inputs.omg as capture;
 use arguments/directory_inputs.omg;
-use commands/run/directories.omg as mapped;
 use project_build/inputs/build_inputs.omg as selected_inputs;
 use project_build/planning/staged_entry.omg as staged;
 use {omega_package_manager}/driver/staged_entry.omg as entry_path;
@@ -474,6 +474,7 @@ machine report_lock_audit_failure(
             audit_error("omega.lock contains an invalid acceptance section", verbose),
         outcome.status == |pm_lock_audit|::LOCK_AUDIT_ERR_INVALID_PACKAGE_KEY -> audit_error("omega.lock contains an invalid package key identity", verbose),
         outcome.status == |pm_lock_audit|::LOCK_AUDIT_ERR_INVALID_RESOLUTION -> audit_error("omega.lock contains an invalid source resolution", verbose),
+        outcome.status == |pm_lock_audit|::LOCK_AUDIT_ERR_COMPILATION -> audit_error("cannot establish fresh checked package evidence", verbose),
         outcome.status == |pm_lock_audit|::LOCK_AUDIT_ERR_ALLOCATION -> audit_error("virtual memory allocation failed during package inspection", verbose),
         outcome.status == |pm_lock_audit|::LOCK_AUDIT_ERR_BEGIN_INSPECTION -> audit_error("cannot start canonical package inspection session", verbose),
         outcome.status == |pm_lock_audit|::LOCK_AUDIT_ERR_RENDER -> audit_error("package inspection report exceeded output limit", verbose),
@@ -514,14 +515,21 @@ machine audit_files_unchanged(
     unchanged
 }
 
-machine render_project_audit(
+machine render_project_audit<'a>(
+    selection: |fresh_audit|::Selection<'a>,
+    directories: @mutable |directory_inputs|::Scope,
     scratch: @mutable |pm_inspect_driver|::InspectDriverScratch,
     profiles: @[u8],
     has_lock: bool8,
     lock_bytes: @[u8],
+    source: @[u8],
     include_details: bool8
 ) -> |pm_lock_audit|::LockAuditReportOutcome
-    reaches |virtual_memory|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
 {
     let maximum: u64 = |package_manager|::pm_review_maximum_report_bytes();
     let allocation_failed: |pm_lock_audit|::LockAuditReportOutcome = |pm_lock_audit|::LockAuditReportOutcome {
@@ -532,19 +540,28 @@ machine render_project_audit(
         |dynamic_buffer|::CreateOutcome::Failed -> allocation_failed,
         |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
             mutable ids: |dynamic_buffer|::DynamicBuffer<u64> = move buffer;
-            let target_ids: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable ids);
-            let result: |pm_lock_audit|::LockAuditReportOutcome = match profiles.length <= target_ids.length {
-                false -> allocation_failed,
-                true -> {
-                    fill_requested_target_ids(profiles, target_ids, 0u64);
-                    match has_lock {
-                        true -> |package_manager|::pm_review_audit_omega_lock_v4(scratch, lock_bytes, @target_ids[..profiles.length], include_details, maximum),
-                        false -> {
-                            let host_id: u64 = |package_driver|::parse_target_profile_id(|profile|::profile_identity(|hosted|::HostTarget::profile()));
-                            |package_manager|::pm_review_audit_missing_lock(scratch, @target_ids[..profiles.length], host_id, include_details, maximum)
+            let host_id: u64 = |package_driver|::parse_target_profile_id(|profile|::profile_identity(|hosted|::HostTarget::profile()));
+            let selected: bool8 = match {
+                profiles.length != 0 -> {
+                    let target_ids: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable ids);
+                    match profiles.length == target_ids.length {
+                        false -> false,
+                        true -> {
+                            fill_requested_target_ids(profiles, target_ids, 0);
+                            true
                         }
                     }
-                }
+                },
+                has_lock -> |pm_lock_audit|::lock_targets(lock_bytes, @mutable ids),
+                _ -> |dynamic_buffer|::push_in_place::<u64>(@mutable ids, host_id)
+            };
+            let requested: @[u64] = |dynamic_buffer|::as_slice::<u64>(@ids);
+            let result: |pm_lock_audit|::LockAuditReportOutcome = match {
+                !selected -> |pm_lock_audit|::LockAuditReportOutcome { status: |pm_lock_audit|::LOCK_AUDIT_ERR_INVALID_LOCK, .. },
+                !blocks? |fresh_audit|::collect(selection, source, directories, requested, @mutable scratch.evidence) ->
+                    |pm_lock_audit|::LockAuditReportOutcome { status: |pm_lock_audit|::LOCK_AUDIT_ERR_COMPILATION, .. },
+                has_lock -> |package_manager|::pm_review_audit_omega_lock_v4(scratch, lock_bytes, requested, include_details, maximum),
+                _ -> |package_manager|::pm_review_audit_missing_lock(scratch, requested, host_id, include_details, maximum)
             };
             |dynamic_buffer|::release::<u64>(move ids);
             result
@@ -553,7 +570,9 @@ machine render_project_audit(
     outcome
 }
 
-machine audit_observed_project(
+machine audit_observed_project<'a>(
+    selection: |fresh_audit|::Selection<'a>,
+    directories: @mutable |directory_inputs|::Scope,
     profiles: @[u8],
     project_path: @[u8],
     pair: @[u8],
@@ -563,16 +582,27 @@ machine audit_observed_project(
     verbose: bool8
 ) -> i32
     requires lock_length <= pair.length
-    reaches |virtual_memory|::OsPageMemory + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
+    crashes? Trap
+    crashes? Abort
 {
     let code: i32 = match |package_manager|::pm_review_inspect_scratch_create() {
         |pm_inspect_driver|::InspectScratchCreateOutcome::AllocationFailed -> audit_error("virtual memory allocation failed", verbose),
         |pm_inspect_driver|::InspectScratchCreateOutcome::Ok { scratch as raw_scratch } -> {
             mutable scratch: |pm_inspect_driver|::InspectDriverScratch = move raw_scratch;
             let lock_bytes: @[u8] = @pair[..lock_length];
-            let result: |pm_lock_audit|::LockAuditReportOutcome = render_project_audit(@mutable scratch, profiles, has_lock, lock_bytes, include_details);
+            let result: |pm_lock_audit|::LockAuditReportOutcome = blocks? render_project_audit(
+                selection,
+                directories,
+                @mutable scratch,
+                profiles,
+                has_lock,
+                lock_bytes,
+                @pair[lock_length..],
+                include_details
+            );
             let status: i32 = match {
                 result.status != |pm_lock_audit|::LOCK_AUDIT_OK -> report_lock_audit_failure(result, profiles, lock_bytes, verbose),
                 !blocks? audit_files_unchanged(project_path, pair, has_lock, lock_length) ->
@@ -590,16 +620,20 @@ machine audit_observed_project(
     code
 }
 
-machine audit_project_with_storage(
+machine audit_project_with_storage<'a>(
+    selection: |fresh_audit|::Selection<'a>,
+    directories: @mutable |directory_inputs|::Scope,
     profiles: @[u8],
     project_path: @[u8],
     include_details: bool8,
     verbose: bool8,
     storage: @mutable |dynamic_buffer|::DynamicBuffer<u8>
 ) -> i32
-    reaches |virtual_memory|::OsPageMemory + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
+    crashes? Trap
+    crashes? Abort
 {
     let snapshot: |publication|::AuditSnapshot = blocks? |publication|::audit_snapshot(project_path, |dynamic_buffer|::as_mut_slice::<u8>(storage));
     let outcome: i32 = match snapshot {
@@ -626,7 +660,7 @@ machine audit_project_with_storage(
             let current: u64 = |dynamic_buffer|::len::<u8>(storage);
             match required > current && |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(storage, required) {
                 false -> audit_error("cannot allocate audit snapshot", verbose),
-                true -> blocks? audit_project_with_storage(profiles, project_path, include_details, verbose, storage)
+                true -> blocks? audit_project_with_storage(selection, directories, profiles, project_path, include_details, verbose, storage)
             }
         },
         |publication|::AuditSnapshot::Ready { has_lock, lock_length, build_length } -> {
@@ -635,6 +669,8 @@ machine audit_project_with_storage(
                 false -> audit_error("project files exceed buffer capacity", verbose),
                 true ->
                     blocks? audit_observed_project(
+                        selection,
+                        directories,
                         profiles,
                         project_path,
                         @bytes[..lock_length + build_length],
@@ -649,21 +685,25 @@ machine audit_project_with_storage(
     outcome
 }
 
-machine audit_project_in_scratch(
+machine audit_project_in_scratch<'a>(
+    selection: |fresh_audit|::Selection<'a>,
+    directories: @mutable |directory_inputs|::Scope,
     profiles: @[u8],
     project_path: @[u8],
     include_details: bool8,
     verbose: bool8
 ) -> i32
-    reaches |virtual_memory|::OsPageMemory + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
+    crashes? Trap
+    crashes? Abort
 {
     let outcome: i32 = match allocate_bytes_buffer(STREAM_CHUNK_BUFFER_BYTES) {
         |dynamic_buffer|::CreateOutcome::Failed -> audit_error("virtual memory allocation failed", verbose),
         |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
             mutable active: |dynamic_buffer|::DynamicBuffer<u8> = move buffer;
-            let code: i32 = blocks? audit_project_with_storage(profiles, project_path, include_details, verbose, @mutable active);
+            let code: i32 = blocks? audit_project_with_storage(selection, directories, profiles, project_path, include_details, verbose, @mutable active);
             |dynamic_buffer|::release::<u8>(move active);
             code
         }
@@ -1804,7 +1844,7 @@ public machine run_project_audit(
     inputs: @|capture|::Inventory,
     verbose: bool8
 )
-    reaches |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration
+    reaches |process|::ProcessArguments + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration
     blocks?
     terminates?
     crashes? Trap
@@ -1837,13 +1877,38 @@ public machine run_project_audit(
             |process_exit|::ProcessExit::exit_process(|command_policies|::USAGE_ERROR_EXIT);
         },
         |cli_subcommands|::PackageGrantPolicy::BuildInputsRequireRootCapture ->
-            blocks? inspect_selected_project(profiles, project_path, has_project, include_details, inputs, directories, verbose),
+            blocks? inspect_selected_project(
+                offline,
+                allow_network,
+                allow_program_launch,
+                profiles,
+                project_path,
+                has_project,
+                include_details,
+                inputs,
+                directories,
+                verbose
+            ),
         |cli_subcommands|::PackageGrantPolicy::Admitted ->
-            blocks? inspect_selected_project(profiles, project_path, has_project, include_details, inputs, directories, verbose)
+            blocks? inspect_selected_project(
+                offline,
+                allow_network,
+                allow_program_launch,
+                profiles,
+                project_path,
+                has_project,
+                include_details,
+                inputs,
+                directories,
+                verbose
+            )
     };
 }
 
 machine inspect_selected_project(
+    offline: bool8,
+    allow_network: bool8,
+    allow_program_launch: bool8,
     profiles: @[u8],
     project_path: @[u8],
     has_project: bool8,
@@ -1852,7 +1917,7 @@ machine inspect_selected_project(
     directories: @mutable |directory_inputs|::Scope,
     verbose: bool8
 )
-    reaches |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
+    reaches |process|::ProcessArguments + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -1862,14 +1927,18 @@ machine inspect_selected_project(
         true -> project_path,
         false -> "."
     };
-    let requested: bool8 = directories.header.count != 0u64;
-    let installation: |mapped|::Installation = blocks? |mapped|::install(directories);
-    let code: i32 = match {
-        requested && !(installation in |mapped|::Installation::Ready) -> audit_error("cannot open the requested Build directories", verbose),
-        inputs.count != 0u64 && !(blocks? admit_audit_inventory(root, inputs)) -> audit_error("cannot select the requested root Build inputs", verbose),
-        _ -> blocks? audit_project_in_scratch(profiles, root, include_details, verbose)
+    let request: |compile|::ProjectBuildRequest = |compile|::ProjectBuildRequest {
+        mode: |compile|::ProjectBuildModeKind::Check,
+        offline: offline,
+        verbose: verbose,
+        has_build_directories: directories.header.count != 0,
+        grants: |compile|::BuildGrantState {
+            allow_network: allow_network,
+            allow_program_launch: allow_program_launch
+        },
+        ..
     };
-    |mapped|::finish(move installation);
+    let code: i32 = blocks? admit_audit_inventory(root, inputs, directories, request, profiles, include_details, verbose);
     match code == 0i32 {
         true -> {},
         false -> |process_exit|::ProcessExit::exit_process(code)
@@ -1881,31 +1950,38 @@ machine inspect_selected_project(
 // itself to be in the caller's selection.
 machine admit_audit_inventory(
     root: @[u8],
-    inputs: @|capture|::Inventory
-) -> bool8
-    reaches |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
+    inputs: @|capture|::Inventory,
+    directories: @mutable |directory_inputs|::Scope,
+    request: |compile|::ProjectBuildRequest,
+    profiles: @[u8],
+    include_details: bool8,
+    verbose: bool8
+) -> i32
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
+    crashes? Trap
+    crashes? Abort
 {
     let host: u8 = |hosted|::HostTarget::profile();
     let windows: bool8 = host == |profile|::PROFILE_WINDOWS_X64 || host == |profile|::PROFILE_WINDOWS_ARM64;
-    let admitted: bool8 = match allocate_bytes_buffer(root.length +| 10u64) {
-        |dynamic_buffer|::CreateOutcome::Failed -> false,
+    let admitted: i32 = match allocate_bytes_buffer(root.length +| 10u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> audit_error("cannot allocate audit paths", verbose),
         |dynamic_buffer|::CreateOutcome::Ok { buffer as entry_buffer } -> {
             mutable entry_paths: |dynamic_buffer|::DynamicBuffer<u8> = move entry_buffer;
-            let accepted: bool8 = match allocate_bytes_buffer(INITIAL_AUDIT_PATH_BYTES) {
-                |dynamic_buffer|::CreateOutcome::Failed -> false,
+            let accepted: i32 = match allocate_bytes_buffer(INITIAL_AUDIT_PATH_BYTES) {
+                |dynamic_buffer|::CreateOutcome::Failed -> audit_error("cannot allocate audit paths", verbose),
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as canonical_buffer } -> {
                     mutable canonical_paths: |dynamic_buffer|::DynamicBuffer<u8> = move canonical_buffer;
                     let entry_bytes: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable entry_paths);
                     let canonical: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable canonical_paths);
-                    let ok: bool8 = match root.length < entry_bytes.length && 10u64 <= entry_bytes.length - root.length {
-                        false -> false,
+                    let ok: i32 = match root.length < entry_bytes.length && 10u64 <= entry_bytes.length - root.length {
+                        false -> audit_error("invalid audit path", verbose),
                         true -> {
                             copy_bytes_at(entry_bytes, 0u64, root, 0u64);
                             copy_bytes_at(entry_bytes, root.length, "/build.omg", 0u64);
-                            let end: u64 = root.length + 10u64;
-                            let entry: @[u8] = @entry_bytes[..end];
+                            let entry_end: u64 = root.length + 10u64;
+                            let entry: @[u8] = @entry_bytes[..entry_end];
                             let parts: |entry_path|::StagedEntry = |entry_path|::staged_entry(entry, windows);
                             let prepared: |staged|::Preparation = blocks? |staged|::prepare(parts, entry, windows, canonical);
                             let result: |selected_inputs|::Admission = blocks? |selected_inputs|::admit(
@@ -1914,7 +1990,29 @@ machine admit_audit_inventory(
                                 canonical,
                                 |selected_inputs|::Mode::Build
                             );
-                            (result in |selected_inputs|::Admission::Selected) && (prepared in |staged|::Preparation::Ready)
+                            match result {
+                                |selected_inputs|::Admission::Selected { entry as selected } ->
+                                    match selected {
+                                        |staged|::Preparation::Ready { root_end, name_start, end } ->
+                                            match root_end <= name_start && name_start <= end && end <= canonical.length {
+                                                false -> audit_error("invalid canonical Build path", verbose),
+                                                true -> {
+                                                    let selection: |fresh_audit|::Selection = |fresh_audit|::Selection {
+                                                        entry: entry,
+                                                        root: @canonical[..root_end],
+                                                        manifest: @canonical[..end],
+                                                        logical: @canonical[name_start..end],
+                                                        prefix: @canonical[..name_start],
+                                                        inventory: inputs,
+                                                        request: request
+                                                    };
+                                                    blocks? audit_project_in_scratch(selection, directories, profiles, root, include_details, verbose)
+                                                }
+                                            },
+                                        _ -> audit_error("cannot prepare root Build", verbose)
+                                    },
+                                _ -> audit_error("cannot select the requested root Build inputs", verbose)
+                            }
                         }
                     };
                     |dynamic_buffer|::release::<u8>(move canonical_paths);

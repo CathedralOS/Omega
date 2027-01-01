@@ -1,0 +1,252 @@
+use arguments/build_inputs.omg as capture;
+use arguments/directory_inputs.omg;
+use project_build/project_build.omg as build;
+use project_build/inputs/page_slabs.omg;
+use project_build/inputs/build_directory.omg as output;
+use {compiler_source_to_chi}/source_to_chi_envelope.omg as frontend;
+use {application_source_to_native}/application_image.omg as executable;
+use {cli_options}/compile.omg;
+use {backend_target}/target_profile.omg as profile;
+use {pm_review_driver}/fresh.omg;
+use {omega_package_manager}/driver/driver.omg as package_driver;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/process/program_launch.omg;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/pages.omg;
+use {system}/virtual_memory/dynamic_buffer.omg as buffer;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public data Selection<'a> [copy] {
+    entry: @'a [u8];
+    root: @'a [u8];
+    manifest: @'a [u8];
+    logical: @'a [u8];
+    prefix: @'a [u8];
+    inventory: @'a |capture|::Inventory;
+    request: |compile|::ProjectBuildRequest;
+}
+
+data Workspace {
+    project: |build|::Project;
+    directory: |output|::Directory;
+}
+
+public machine collect<'a>(
+    selection: Selection<'a>,
+    source: @[u8],
+    directories: @mutable |directory_inputs|::Scope,
+    ids: @[u64],
+    collection: @mutable |fresh|::Collection
+) -> bool8
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let result: bool8 = match |pages|::allocate_zeroed::<Workspace>(1) {
+        |pages|::ZeroedAllocation::Failed -> false,
+        |pages|::ZeroedAllocation::Ready { storage as owned } -> {
+            mutable storage: |pages|::PageBuffer<Workspace> = move owned;
+            let slots: @mutable [Workspace] = |pages|::as_mut_slice::<Workspace>(@mutable storage);
+            let ok: bool8 = match ids.length != 0 && slots.length == 1 && |fresh|::initialize(collection) && $collection in |fresh|::Collection::Ready {
+                false -> false,
+                true -> blocks? prepare(selection, source, directories, ids, @mutable collection.batch, @mutable slots[0])
+            };
+            |pages|::release_plain::<Workspace>(move storage);
+            ok
+        }
+    };
+    result
+}
+
+machine prepare<'a>(
+    selection: Selection<'a>,
+    source: @[u8],
+    directories: @mutable |directory_inputs|::Scope,
+    ids: @[u64],
+    batch: @mutable |fresh|::Batch,
+    work: @mutable Workspace
+) -> bool8
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let result: bool8 = match |frontend|::stage06_workspace_create() {
+        |frontend|::Stage06WorkspaceCreateOutcome::Failed -> false,
+        |frontend|::Stage06WorkspaceCreateOutcome::Ok { workspace as owned } -> {
+            mutable workspace: |frontend|::Stage06Workspace = move owned;
+            let ready: bool8 = match |buffer|::allocate_zeroed::<u8>(0) {
+                |buffer|::CreateOutcome::Failed -> false,
+                |buffer|::CreateOutcome::Ok { buffer as subject_storage } -> {
+                    mutable subject: |buffer|::DynamicBuffer<u8> = move subject_storage;
+                    let ok: bool8 = match |page_slabs|::allocate_root() {
+                        |page_slabs|::Allocation::Failed -> false,
+                        |page_slabs|::Allocation::Ready { slabs as pages_owned } -> {
+                            mutable root: |page_slabs|::PageStorage = move pages_owned;
+                            work.project.reviewing = true;
+                            let loaded: bool8 = blocks? |build|::load_source(
+                                source,
+                                selection.inventory,
+                                selection.prefix,
+                                selection.manifest,
+                                selection.entry,
+                                selection.request.verbose,
+                                true,
+                                @mutable work.project,
+                                @mutable subject,
+                                @mutable workspace,
+                                @mutable root
+                            );
+                            work.project.loaded = loaded;
+                            match |build|::allocate_batch(move root, @mutable work.project) {
+                                |build|::BatchAllocation::Failed -> false,
+                                |build|::BatchAllocation::Ready { storage as allocated } -> {
+                                    mutable storage: |build|::BatchStorage = move allocated;
+                                    let installed: bool8 = loaded && storage.pages in |build|::BatchPages::Build && blocks? |build|::install_directories(
+                                        @mutable storage.pages.buffers.directories,
+                                        directories
+                                    );
+                                    let checked: bool8 = installed && blocks? compile_selection(
+                                        selection,
+                                        ids,
+                                        batch,
+                                        work,
+                                        @mutable workspace,
+                                        @mutable storage,
+                                        @mutable subject
+                                    );
+                                    |build|::release_batch(move storage);
+                                    checked
+                                }
+                            }
+                        }
+                    };
+                    |buffer|::release::<u8>(move subject);
+                    ok
+                }
+            };
+            |frontend|::stage06_workspace_release(move workspace);
+            ready
+        }
+    };
+    result
+}
+
+machine compile_selection<'a>(
+    selection: Selection<'a>,
+    ids: @[u64],
+    batch: @mutable |fresh|::Batch,
+    work: @mutable Workspace,
+    workspace: @mutable |frontend|::Stage06Workspace,
+    storage: @mutable |build|::BatchStorage,
+    subject: @mutable |buffer|::DynamicBuffer<u8>
+) -> bool8
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let result: bool8 = match |buffer|::allocate_zeroed::<u8>(0) {
+        |buffer|::CreateOutcome::Failed -> false,
+        |buffer|::CreateOutcome::Ok { buffer as library_owned } -> {
+            mutable library: |buffer|::DynamicBuffer<u8> = move library_owned;
+            let checked: bool8 = match |buffer|::allocate_zeroed::<u8>(|executable|::INITIAL_ARTIFACT_BYTES) {
+                |buffer|::CreateOutcome::Failed -> false,
+                |buffer|::CreateOutcome::Ok { buffer as artifact_owned } -> {
+                    mutable artifact: |buffer|::DynamicBuffer<u8> = move artifact_owned;
+                    let ok: bool8 = blocks? targets(
+                        selection,
+                        ids,
+                        batch,
+                        work,
+                        workspace,
+                        storage,
+                        subject,
+                        @mutable library,
+                        |buffer|::as_mut_slice::<u8>(@mutable artifact),
+                        0
+                    );
+                    |buffer|::release::<u8>(move artifact);
+                    ok
+                }
+            };
+            |buffer|::release::<u8>(move library);
+            checked
+        }
+    };
+    result
+}
+
+machine targets<'a>(
+    selection: Selection<'a>,
+    ids: @[u64],
+    batch: @mutable |fresh|::Batch,
+    work: @mutable Workspace,
+    workspace: @mutable |frontend|::Stage06Workspace,
+    storage: @mutable |build|::BatchStorage,
+    subject: @mutable |buffer|::DynamicBuffer<u8>,
+    library: @mutable |buffer|::DynamicBuffer<u8>,
+    artifact: @mutable [u8],
+    index: u64
+) -> bool8
+    requires index <= ids.length
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let checked: bool8 = match index < ids.length {
+        false -> false,
+        true -> {
+            let target: u8 = compiler_profile(ids[index], 1u8);
+            work.directory.target = target;
+            work.directory.destination = |output|::Destination::Check { selected_files: selection.inventory.count };
+            mutable retained: [u8; 0] = [];
+            ids[index] <= 4294967295u64 && target != |profile|::PROFILE_NONE && blocks? |build|::plan_target(
+                @mutable work.project,
+                subject,
+                library,
+                workspace,
+                artifact,
+                @mutable retained[..],
+                storage,
+                ids.length > 1,
+                selection.entry,
+                selection.root,
+                selection.manifest,
+                selection.logical,
+                selection.prefix,
+                selection.inventory,
+                @mutable work.directory,
+                selection.request
+            ) && |build|::collect_review(@work.project, storage, selection.entry, ids[index] as u32, target, batch)
+        }
+    };
+    transition {
+        index == ids.length -> true,
+        checked && index < ids.length -> blocks? targets(selection, ids, batch, work, workspace, storage, subject, library, artifact, index + 1),
+        _ -> false
+    }
+}
+
+// Compiler profiles and evidence tags are different enumerations. Join
+// through the same canonical identity used to select the lock target.
+machine compiler_profile(
+    id: u64,
+    profile_code: u8
+) -> u8
+    terminates by 255u8 - profile_code
+{
+    let candidate: u64 = |package_driver|::parse_target_profile_id(|profile|::profile_identity(profile_code));
+    transition {
+        id == 0 || profile_code == 255u8 -> |profile|::PROFILE_NONE,
+        candidate == id -> profile_code,
+        _ -> compiler_profile(id, profile_code + 1u8)
+    }
+}

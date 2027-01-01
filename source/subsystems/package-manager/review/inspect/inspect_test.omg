@@ -1268,7 +1268,7 @@ public machine test_render_package_inspection_report_and_refusals(
         ..
     };
     let accepted_occurrences: [|package_report_render|::AcceptedOccurrenceRow; 2] = [accepted_occurrence, accepted_occurrence];
-    let historical_rows: [|package_report_render|::AcceptedHistoricalRow; 1] = [|package_report_render|::AcceptedHistoricalRow { kind_name: span_row_kind, canonical_text: span_row_text }];
+    let historical_rows: [|package_report_render|::AcceptedHistoricalRow; 1] = [|package_report_render|::AcceptedHistoricalRow { kind_name: span_row_kind, canonical_text: span_row_text,.. }];
     let reach_entries: [|package_report_render|::PreparationReachEntry; 1] = [|package_report_render|::PreparationReachEntry { requirement: span_requirement, upper_bound: span_upper_bound }];
     buffers.settled[0u64] = span_settled_file;
     buffers.sealed[0u64] = |package_report|::SealedOutputEntry {
@@ -3402,6 +3402,7 @@ machine service_review(
     let encoded: |service_row|::ServiceRow = |service_row|::encode(
         @package_digest[..],
         "omega.target-profile.v1:linux_arm64",
+        false,
         true,
         @source_digest[..],
         "Declassification",
@@ -3541,6 +3542,7 @@ public machine test_registered_service_wire(
     let encoded: |service_row|::ServiceRow = |service_row|::encode(
         @package_digest[..],
         "omega.target-profile.v1:linux_x86_64",
+        false,
         true,
         @source_digest[..],
         "Declassification",
@@ -3558,6 +3560,7 @@ public machine test_registered_service_wire(
     let truncated: |service_row|::ServiceRow = |service_row|::encode(
         @package_digest[..],
         "omega.target-profile.v1:linux_x86_64",
+        false,
         true,
         @source_digest[..],
         "Declassification",
@@ -3565,4 +3568,41 @@ public machine test_registered_service_wire(
         @mutable pool[..941u64]
     );
     assert_true(!truncated.ok);
+}
+
+// Rust schema 82, checked callable exposing a subscribed toolchain service.
+public machine test_consumer_authority_wire(
+    _buffers: @mutable ReviewInspectTestBufs
+)
+    satisfies ReviewInspectTests::run
+    crashes? Trap
+{
+    let package_digest: [u8; 32] = [
+        122u8, 165u8, 212u8, 211u8, 39u8, 236u8, 51u8, 179u8, 77u8, 20u8, 221u8, 40u8, 183u8, 182u8, 59u8, 85u8, 148u8, 87u8, 218u8, 23u8, 120u8, 24u8, 56u8,
+        248u8, 83u8, 204u8, 106u8, 119u8, 81u8, 172u8, 142u8, 106u8
+    ];
+    let source_digest: [u8; 32] = [
+        93u8, 176u8, 44u8, 239u8, 252u8, 12u8, 212u8, 82u8, 6u8, 225u8, 113u8, 30u8, 45u8, 131u8, 70u8, 230u8, 206u8, 87u8, 34u8, 243u8, 242u8, 203u8, 82u8,
+        62u8, 16u8, 131u8, 101u8, 119u8, 217u8, 71u8, 194u8, 119u8
+    ];
+    let expected_key: [u8; 32] = [
+        94u8, 117u8, 91u8, 216u8, 181u8, 7u8, 111u8, 82u8, 237u8, 130u8, 170u8, 16u8, 53u8, 15u8, 252u8, 99u8, 28u8, 152u8, 132u8, 164u8, 27u8, 159u8, 246u8,
+        247u8, 94u8, 158u8, 222u8, 196u8, 65u8, 57u8, 157u8, 190u8
+    ];
+    let expected: @[u8] = "omega_package_policy_row_text 1\nfield binary_format {\n  fixed \"OMEGA-PACKAGE-POLICY-ROW\\x00\"\n}\nfield row_schema {\n  u16 82\n}\nfield baseline_schema {\n  u16 82\n}\nfield package {\n  digest 7aa5d4d327ec33b34d14dd28b7b63b559457da17781838f853cc6a7751ac8e6a\n}\nfield target {\n  string \"omega.target-profile.v1:linux_x86_64\"\n}\nfield kind {\n  tag dangerous_capability 18\n}\nfield initial_requires_decision {\n  bool true\n}\nfield update_requires_decision {\n  bool true\n}\nfield audit_recommended_when_present {\n  bool true\n}\nfield audit_recommended_on_change {\n  bool true\n}\nfield value {\n  field class {\n    tag consumer_audit 7\n  }\n  field service {\n    field owner {\n      tag toolchain_source 1\n      field source_digest {\n        digest 5db02ceffc0cd45206e1711e2d8346e6ce5722f3f2cb523e10836577d947c277\n      }\n    }\n    field path {\n      string \"StandardOutput\"\n    }\n  }\n}\n";
+    mutable pool: [u8; 1031];
+    let encoded: |service_row|::ServiceRow = |service_row|::encode(
+        @package_digest[..],
+        "omega.target-profile.v1:linux_x86_64",
+        true,
+        true,
+        @source_digest[..],
+        "StandardOutput",
+        0u64,
+        @mutable pool[..]
+    );
+    assert_true(encoded.ok && encoded.key_start == 110u64 && encoded.text_start == 166u64 && encoded.end == pool.length);
+    let digest: [u8; 32] = |blake3|::hash(@pool[110u64..166u64]).bytes;
+    assert_true(matches_oracle(@digest[..], @expected_key[..], 0u64));
+    assert_true(matches_oracle(@pool[166u64..], expected, 0u64));
 }

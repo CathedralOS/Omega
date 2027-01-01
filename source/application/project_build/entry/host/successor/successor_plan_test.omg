@@ -2419,6 +2419,20 @@ public machine test_leaf_package_with_zero_dependencies_closes_and_refuses_malfo
     let root: [u8; 32] = |identity|::package_key_identity_local_project("leaf", "/project");
     check(|views|::view_bytes_equal(@planning.validated.root_package_digest.bytes[..], |views|::FieldSpan { offset: 0, length: 32 }, @root[..]));
 
+    // The same returned Package may subscribe as root but never as a dependency.
+    buffers.host.roots.provider_count = 0;
+    buffers.host.roots.service_audits = 1;
+    check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|paths|::PathSpan>(@mutable buffers.activation_buffers.service_audit_paths, 1));
+    mutable root_requests: |closure|::Closure;
+    |closure|::retain_requests(@mutable root_requests, @buffers.host, @buffers.host_bufs, @buffers.activation_buffers, false);
+    check(!root_requests.requires_admission && root_requests.service_audits == 1);
+    mutable child_requests: |closure|::Closure;
+    |closure|::retain_child_requests(@mutable child_requests, @buffers.host, @buffers.host_bufs, @buffers.activation_buffers, false);
+    check(child_requests.requires_admission && child_requests.admission_reason == |closure|::ADMISSION_CHILD_AUDIT_SERVICE && child_requests.service_audits == 0);
+    |dynamic_buffer|::clear::<|paths|::PathSpan>(@mutable buffers.activation_buffers.service_audit_paths);
+    buffers.host.roots.service_audits = 0;
+    buffers.host.roots.provider_count = 1;
+
     // Negative twin 1: non-zero committed roots still fail closed.
     buffers.host.roots.committed = 1;
     let committed_status: |product_plan|::PlanResult = |product_plan|::plan_test_package(

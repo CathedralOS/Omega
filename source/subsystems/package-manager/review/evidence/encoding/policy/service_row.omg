@@ -18,6 +18,7 @@ public data ServiceRow [copy] {
 machine render(
     package_digest: @[u8],
     target: @[u8],
+    capability: bool8,
     toolchain: bool8,
     owner: @[u8],
     path: @[u8],
@@ -25,8 +26,8 @@ machine render(
     out: @mutable [u8]
 ) -> u64 {
     mutable writer: |text|::PolicyTextWriterSlice = |text|::text_writer_init(mode, out.length, true, out, "");
-    // value -> owner -> digest is the deepest possible plain identity.
-    mutable scopes: [|text|::TextScope; 3];
+    // value -> service -> owner -> digest is the deepest possible plain identity.
+    mutable scopes: [|text|::TextScope; 4];
     |text|::text_writer_scope(@mutable writer, @mutable scopes[..], out, "", |text|::SCOPE_FIELD, "binary_format");
     |text|::text_writer_bytes(@mutable writer, @mutable scopes[..], out, "", "fixed", @MAGIC[..]);
     |text|::text_writer_end(@mutable writer, out, "");
@@ -43,7 +44,10 @@ machine render(
     |text|::text_writer_bytes(@mutable writer, @mutable scopes[..], out, "", "string", target);
     |text|::text_writer_end(@mutable writer, out, "");
     |text|::text_writer_scope(@mutable writer, @mutable scopes[..], out, "", |text|::SCOPE_FIELD, "kind");
-    |text|::text_writer_tag(@mutable writer, @mutable scopes[..], out, "", "service_audit", |policy|::KIND_SERVICE_AUDIT);
+    match capability {
+        true -> |text|::text_writer_tag(@mutable writer, @mutable scopes[..], out, "", "dangerous_capability", |policy|::KIND_DANGEROUS_CAPABILITY),
+        false -> |text|::text_writer_tag(@mutable writer, @mutable scopes[..], out, "", "service_audit", |policy|::KIND_SERVICE_AUDIT)
+    };
     |text|::text_writer_end(@mutable writer, out, "");
     |text|::text_writer_scope(@mutable writer, @mutable scopes[..], out, "", |text|::SCOPE_FIELD, "initial_requires_decision");
     |text|::text_writer_boolean(@mutable writer, @mutable scopes[..], out, "", true);
@@ -58,6 +62,15 @@ machine render(
     |text|::text_writer_boolean(@mutable writer, @mutable scopes[..], out, "", true);
     |text|::text_writer_end(@mutable writer, out, "");
     |text|::text_writer_scope(@mutable writer, @mutable scopes[..], out, "", |text|::SCOPE_FIELD, "value");
+    match capability {
+        true -> {
+            |text|::text_writer_scope(@mutable writer, @mutable scopes[..], out, "", |text|::SCOPE_FIELD, "class");
+            |text|::text_writer_tag(@mutable writer, @mutable scopes[..], out, "", "consumer_audit", 7u8);
+            |text|::text_writer_end(@mutable writer, out, "");
+            |text|::text_writer_scope(@mutable writer, @mutable scopes[..], out, "", |text|::SCOPE_FIELD, "service");
+        },
+        false -> {}
+    };
     |text|::text_writer_scope(@mutable writer, @mutable scopes[..], out, "", |text|::SCOPE_FIELD, "owner");
 
     match toolchain {
@@ -80,6 +93,10 @@ machine render(
     |text|::text_writer_end(@mutable writer, out, "");
     |text|::text_writer_end(@mutable writer, out, "");
 
+    match capability {
+        true -> |text|::text_writer_end(@mutable writer, out, ""),
+        false -> {}
+    };
     let status: u8 = |text|::text_writer_finish(writer, "");
     transition status == |text|::TW_OK {
         true -> writer.position,
@@ -127,6 +144,7 @@ machine length_bytes(
 public machine encode(
     package_digest: @[u8],
     target: @[u8],
+    capability: bool8,
     toolchain: bool8,
     owner: @[u8],
     path: @[u8],
@@ -146,31 +164,43 @@ public machine encode(
         (baseline & 255u16) as u8,
         (baseline >> 8u16) as u8
     ];
-    let flags: [u8; 6] = [|policy|::KIND_SERVICE_AUDIT, 1u8, 1u8, 1u8, 1u8, tag];
+    let kind: u8 = match capability {
+        true -> |policy|::KIND_DANGEROUS_CAPABILITY,
+        false -> |policy|::KIND_SERVICE_AUDIT
+    };
+    let flags: [u8; 5] = [kind, 1u8, 1u8, 1u8, 1u8];
+    let prefix: [u8; 2] = [7u8, tag];
+    let first: u64 = match capability {
+        true -> 0u64,
+        false -> 1u64
+    };
+    let fixed: u64 = 116u64 -| first;
     let target_length: [u8; 8] = length_bytes(target.length);
     let path_length: [u8; 8] = length_bytes(path.length);
     // 25 magic + 4 schema + 32 package + 8 length, then target and 5 flags.
-    let result: ServiceRow = match package_digest.length == 32u64 && owner.length == 32u64 && target.length > 0u64 && path.length > 0u64 && arena.length >= 115u64
-            && target.length <= arena.length - 115u64 && path.length <= arena.length - 115u64 - target.length {
+    let result: ServiceRow = match package_digest.length == 32u64 && owner.length == 32u64 && target.length > 0u64 && path.length > 0u64 && arena.length >= fixed
+            && target.length <= arena.length - fixed && path.length <= arena.length - fixed - target.length {
         false -> rejected,
         true -> {
-            let key: u64 = 74u64 + target.length;
-            let binary: u64 = 115u64 + target.length + path.length;
-            match binary <= arena.length && append(arena, 0u64, @MAGIC[..], 0u64) && append(arena, 25u64, @versions[..], 0u64) && append(
+            let key: u64 = 74u64 +| target.length;
+            let nominal: u64 = key +| (1u64 -| first);
+            let binary: u64 = fixed +| target.length +| path.length;
+            match first <= prefix.length && key <= binary && binary <= arena.length && append(arena, 0u64, @MAGIC[..], 0u64) && append(
                     arena,
-                    29u64,
-                    package_digest,
+                    25u64,
+                    @versions[..],
                     0u64
-                ) && append(arena, 61u64, @target_length[..], 0u64) && append(arena, 69u64, target, 0u64) && append(
+                ) && append(arena, 29u64, package_digest, 0u64) && append(arena, 61u64, @target_length[..], 0u64) && append(arena, 69u64, target, 0u64)
+                    && append(arena, 69u64 +| target.length, @flags[..], 0u64) && append(arena, key, @prefix[first..], 0u64) && append(
                     arena,
-                    69u64 + target.length,
-                    @flags[..],
+                    nominal +| 1u64,
+                    owner,
                     0u64
-                ) && append(arena, key + 1u64, owner, 0u64) && append(arena, key + 33u64, @path_length[..], 0u64) && append(arena, key + 41u64, path, 0u64) {
+                ) && append(arena, nominal +| 33u64, @path_length[..], 0u64) && append(arena, nominal +| 41u64, path, 0u64) {
                 false -> rejected,
                 true -> {
-                    let measured: u64 = render(package_digest, target, toolchain, owner, path, |text|::TW_MODE_MEASURE, @mutable arena[binary..]);
-                    let written: u64 = render(package_digest, target, toolchain, owner, path, |text|::TW_MODE_WRITE, @mutable arena[binary..]);
+                    let measured: u64 = render(package_digest, target, capability, toolchain, owner, path, |text|::TW_MODE_MEASURE, @mutable arena[binary..]);
+                    let written: u64 = render(package_digest, target, capability, toolchain, owner, path, |text|::TW_MODE_WRITE, @mutable arena[binary..]);
                     match measured > 0u64 && measured == written && written <= arena.length - binary {
                         false -> rejected,
                         true ->
@@ -180,7 +210,7 @@ public machine encode(
                                 text_start: binary,
                                 end: binary + written,
                                 value: |policy|::EncodedValue {
-                                    kind: |policy|::KIND_SERVICE_AUDIT,
+                                    kind: kind,
                                     key_id: ordinal,
                                     key_bytes: binary - key,
                                     measured_binary: binary,

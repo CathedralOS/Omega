@@ -837,12 +837,12 @@ public machine test_build_grants_and_closure_admission_twins(
     // Negative twin: ungranted network in retain_reach -> ADMISSION_NON_ORDINARY_DEPENDENCY.
     |adapter|::set_build_grants(@mutable host, false, false);
     mutable cl_deny: |closure|::Closure = |closure|::Closure { .. };
-    |closure|::retain_requests_scoped(@mutable cl_deny, @host, @buffers.session_buffers.host_bufs, @buffers.session_buffers.activation, true, false);
+    |closure|::retain_requests_scoped(@mutable cl_deny, @host, @buffers.session_buffers.host_bufs, @buffers.session_buffers.activation, true, true, false);
     check(cl_deny.requires_admission && cl_deny.admission_reason == |closure|::ADMISSION_NON_ORDINARY_DEPENDENCY);
 
     // Positive twin: granted network in retain_reach -> admitted cleanly.
     |adapter|::set_build_grants(@mutable host, true, false);
     mutable cl_ok: |closure|::Closure = |closure|::Closure { .. };
-    |closure|::retain_requests_scoped(@mutable cl_ok, @host, @buffers.session_buffers.host_bufs, @buffers.session_buffers.activation, true, false);
+    |closure|::retain_requests_scoped(@mutable cl_ok, @host, @buffers.session_buffers.host_bufs, @buffers.session_buffers.activation, true, true, false);
     check(!cl_ok.requires_admission && cl_ok.admission_reason == |closure|::ADMISSION_NONE);
 }

@@ -1,3 +1,6 @@
+use {wire}/hashes/blake3.omg;
+use {review_evidence}/encoding/policy/service_row.omg;
+use fresh.omg;
 use {package_manager_review_inspect}/target_policy.omg;
 // Positive and fail-closed negative twin tests for `pm_review_driver`
 // (`candidate_driver.omg` + `inspect_driver.omg`).
@@ -1860,6 +1863,94 @@ machine test_lock_audit_bridge_positive_and_negative_twins()
             );
             require_true(duplicate.status == |lock_audit_bridge|::LOCK_AUDIT_ERR_BEGIN_INSPECTION && duplicate.detail_code == (|inspect_packages|::INSPECT_ERR_DUPLICATE_TARGET as u64));
 
+            require_true(|fresh|::initialize(@mutable scratch.evidence));
+            match scratch.evidence in |fresh|::Collection::Ready {
+                false -> {
+                    crash Trap;
+                },
+                true -> {
+                    let batch: @mutable |fresh|::Batch = @mutable scratch.evidence.batch;
+                    mutable digest: [u8; 32];
+                    digest[0] = 1u8;
+                    mutable ordinary: |fresh|::Target = |fresh|::begin_target(
+                        batch,
+                        4u32,
+                        "omega.target-profile.v1:linux_x86_64",
+                        "omega.target-profile.v1:linux_x86_64",
+                        digest,
+                        false,
+                        "app",
+                        "/project"
+                    );
+                    let no_services: [u64; 0] = [];
+                    require_true(|fresh|::callable(batch, 1u64, @no_services[..], false, @no_services[..]));
+                    require_true(|fresh|::finish_callables(batch, @mutable ordinary, @no_services[..]) && |fresh|::finish_target(batch, ordinary));
+                    mutable subscribed: |fresh|::Target = |fresh|::begin_target(
+                        batch,
+                        3u32,
+                        "omega.target-profile.v1:linux_arm64",
+                        "omega.target-profile.v1:linux_x86_64",
+                        digest,
+                        false,
+                        "app",
+                        "/project"
+                    );
+                    let services: [u64; 1] = [2u64];
+                    require_true(|fresh|::callable(batch, 1, @services[..], true, @no_services[..]));
+                    require_true(|fresh|::finish_callables(batch, @mutable subscribed, @services[..]));
+                    require_true(subscribed.capabilities == 1 && subscribed.slack_count == 1 && subscribed.policy_rows == 2);
+                    require_true(|fresh|::registration(batch, subscribed, 0, true, @digest[..], "Declassification"));
+                    require_true(|fresh|::registration(batch, subscribed, 1u64, true, @digest[..], "Declassification"));
+                    require_true(|fresh|::finish_target(batch, subscribed));
+                    let profile: @[u8] = "omega.target-profile.v1:macos_arm64";
+                    let execution: @[u8] = "omega.target-profile.v1:linux_x86_64";
+                    let child_digest: [u8; 32] = make_digest32(0x55u8);
+                    mutable root_row: |fresh|::Target = |fresh|::begin_target(batch, 6u32, profile, execution, digest, false, "app", "/project");
+                    root_row.packages = 2;
+                    root_row.edges = 1;
+                    require_true(|fresh|::finish_callables(batch, @mutable root_row, @no_services[..]) && |fresh|::finish_target(batch, root_row));
+                    mutable child: |fresh|::Target = |fresh|::begin_target(batch, 6u32, profile, execution, child_digest, false, "vault", "/project/vault");
+                    child.is_root = false;
+                    child.first_package = root_row.first_package;
+                    child.packages = 2;
+                    child.edges = 1;
+                    require_true(|fresh|::finish_callables(batch, @mutable child, @no_services[..]) && |fresh|::finish_target(batch, child));
+                    require_true(|fresh|::edge(batch, digest, child_digest, "storage"));
+                }
+            };
+            let clean: |lock_audit_bridge|::LockAuditReportOutcome = |lock_audit_bridge|::audit_missing_lock_report(
+                @mutable scratch,
+                @empty_req[..],
+                4,
+                false,
+                |inspect_packages|::INSPECT_MAXIMUM_REPORT_BYTES
+            );
+            require_true(clean.complete && !clean.requires_decision);
+            let review: |lock_audit_bridge|::LockAuditReportOutcome = |lock_audit_bridge|::audit_missing_lock_report(
+                @mutable scratch,
+                @empty_req[..],
+                3,
+                false,
+                |inspect_packages|::INSPECT_MAXIMUM_REPORT_BYTES
+            );
+            require_true(review.complete && review.requires_decision && contains_bytes(
+                |inspect_driver|::inspect_scratch_report_bytes(@scratch),
+                "Declassification"
+            ));
+
+            let graph_result: |lock_audit_bridge|::LockAuditReportOutcome = |lock_audit_bridge|::audit_missing_lock_report(
+                @mutable scratch,
+                @empty_req[..],
+                6,
+                false,
+                |inspect_packages|::INSPECT_MAXIMUM_REPORT_BYTES
+            );
+            require_true(graph_result.complete && !graph_result.requires_decision && contains_bytes(
+                |inspect_driver|::inspect_scratch_report_bytes(@scratch),
+                " -> \"storage\" [dependency 0]"
+            ));
+            check_accepted_subscription(@mutable scratch);
+
             // Negative twin 1: malformed/truncated omega.lock -> LOCK_AUDIT_ERR_INVALID_LOCK.
             let neg_invalid: |lock_audit_bridge|::LockAuditReportOutcome = |lock_audit_bridge|::audit_omega_lock_v4(
                 @mutable scratch,
@@ -1919,4 +2010,120 @@ machine test_lock_audit_bridge_positive_and_negative_twins()
                 && neg_limit_ok);
         }
     };
+}
+
+// One checked occurrence, first without and then with its accepted row.
+// A changed toolchain owner must again require a decision.
+machine check_accepted_subscription(
+    scratch: @mutable |inspect_driver|::InspectDriverScratch
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let profile: @[u8] = "omega.target-profile.v1:linux_x86_64";
+    let key: |source_closure_wire|::WirePackageKey = |source_closure_wire|::WirePackageKey {
+        name: make_test_wire_span(0, 3),
+        lineage: |source_closure_wire|::WireLineage {
+            kind: |source_closure_wire|::LINEAGE_WORKSPACE,
+            digest: make_digest32(0x11u8),
+            ..
+        }
+    };
+    mutable digest: [u8; 32];
+    require_true(|lockfile|::lockfile_derive_package_key_identity("app", @key, @mutable digest));
+    let owner: [u8; 32] = make_digest32(0x35u8);
+    mutable encoded: [u8; 1024];
+    let service: |service_row|::ServiceRow = |service_row|::encode(@digest[..], profile, false, true, @owner[..], "Declassification", 1, @mutable encoded[..]);
+    let meaning: @[u8] = match service.ok && service.key_start < service.text_start && service.text_start < service.end && service.end <= encoded.length {
+        true -> @encoded[service.text_start..service.end],
+        false -> ""
+    };
+    let row_key: [u8; 32] = match service.key_start < service.text_start && service.text_start <= encoded.length {
+        true -> |blake3|::hash(@encoded[service.key_start..service.text_start]).bytes,
+        false -> make_digest32(0u8)
+    };
+    require_true(meaning.length != 0);
+    let rows: [|acceptance_wire|::CanonicalAcceptanceRow; 1] = [|acceptance_wire|::CanonicalAcceptanceRow { kind: |acceptance_wire|::ROW_KIND_SERVICE_AUDIT, key: row_key, meaning_offset: 0, meaning_length: meaning.length }];
+    mutable pool: [u8; 4096];
+    let source: u64 = encode_test_source_closure(|source_closure_wire|::TARGET_LINUX_X86_64, 0x55u8, false, @mutable pool[..]);
+    let payload: |acceptance_wire|::AcceptanceEncodeResult = |lockfile|::lockfile_encode_acceptance_section(
+        @rows[..],
+        1,
+        meaning,
+        |acceptance_wire|::MAXIMUM_ACCEPTANCE_TEXT_BYTES,
+        @mutable pool[source..]
+    );
+    require_true(payload.status == |lock_acceptance_and_budget|::TEXT_OK);
+    mutable used: u64 = source +| payload.written;
+    let compilation: u64 = append_test_pool(@mutable pool[..], @mutable used, "comp\n");
+    let decisions: u64 = append_test_pool(@mutable pool[..], @mutable used, "dec\n");
+    let occurrences: [|lockfile_wire|::LockOccurrenceWireRecord; 1] = [|lockfile_wire|::LockOccurrenceWireRecord { package_index: 0, purpose: |lockfile_wire|::PURPOSE_PRODUCT, execution_target_id: |lockfile_wire|::TARGET_LINUX_X86_64, checked_target_id: |lockfile_wire|::TARGET_LINUX_X86_64, acceptance_offset: source, acceptance_length: payload.written, compilation_offset: compilation, compilation_length: 5 }];
+    let targets: [|lockfile_wire|::LockTargetWireRecord; 1] = [|lockfile_wire|::LockTargetWireRecord { target_id: |lockfile_wire|::TARGET_LINUX_X86_64, source_offset: 0, source_length: source, occurrence_offset: 0, occurrence_count: 1, decisions_offset: decisions, decisions_length: 4 }];
+    mutable lock: [u8; 4096];
+    let written: |lockfile_wire|::LockWireEncodeResult = |lockfile|::lockfile_encode_omega_lock_v4(
+        @targets[..],
+        1,
+        @occurrences[..],
+        @pool[..],
+        |lockfile_wire|::LockWireLimits {
+            maximum_bytes: 4096,
+            maximum_targets: 1,
+            maximum_occurrences_per_target: 1
+        },
+        @mutable lock[..]
+    );
+    require_true(written.status == |lockfile_wire|::LOCK_WIRE_OK);
+    let bytes: @[u8] = @lock[..written.written];
+    let requested: [u64; 1] = [|lockfile_wire|::TARGET_LINUX_X86_64];
+    install(scratch, digest, owner, profile);
+    let pending: |lock_audit_bridge|::LockAuditReportOutcome = |lock_audit_bridge|::audit_missing_lock_report(
+        scratch,
+        @requested[..],
+        4,
+        true,
+        |inspect_packages|::INSPECT_MAXIMUM_REPORT_BYTES
+    );
+    require_true(pending.complete && pending.requires_decision);
+    let accepted: |lock_audit_bridge|::LockAuditReportOutcome = |lock_audit_bridge|::audit_omega_lock_v4(
+        scratch,
+        bytes,
+        @requested[..],
+        true,
+        |inspect_packages|::INSPECT_MAXIMUM_REPORT_BYTES
+    );
+    require_true(accepted.complete && !accepted.requires_decision);
+    install(scratch, digest, make_digest32(0x36u8), profile);
+    let changed: |lock_audit_bridge|::LockAuditReportOutcome = |lock_audit_bridge|::audit_omega_lock_v4(
+        scratch,
+        bytes,
+        @requested[..],
+        true,
+        |inspect_packages|::INSPECT_MAXIMUM_REPORT_BYTES
+    );
+    require_true(changed.complete && changed.requires_decision);
+
+    machine install(
+        scratch: @mutable |inspect_driver|::InspectDriverScratch,
+        digest: [u8; 32],
+        revision: [u8; 32],
+        profile: @[u8]
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        require_true(|fresh|::initialize(@mutable scratch.evidence));
+        match scratch.evidence in |fresh|::Collection::Ready {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                let batch: @mutable |fresh|::Batch = @mutable scratch.evidence.batch;
+                mutable target: |fresh|::Target = |fresh|::begin_target(batch, 4u32, profile, profile, digest, true, "app", "/project");
+                let services: [u64; 1] = [1];
+                require_true(|fresh|::finish_callables(batch, @mutable target, @services[..]));
+                require_true(|fresh|::registration(batch, target, 0, true, @revision[..], "Declassification"));
+                require_true(|fresh|::finish_target(batch, target));
+            }
+        };
+    }
 }

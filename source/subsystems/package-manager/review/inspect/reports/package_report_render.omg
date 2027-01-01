@@ -65,6 +65,8 @@ public data InspectionPathStep [copy] {
 }
 
 public data AcceptedHistoricalRow [copy] {
+    kind: u64;
+    key: [u8; 32];
     kind_name: |rendering|::TextSpan;
     canonical_text: |rendering|::TextSpan;
 }
