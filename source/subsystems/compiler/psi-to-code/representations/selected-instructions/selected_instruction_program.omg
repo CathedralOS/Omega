@@ -192,6 +192,7 @@ public data ParameterCarrier = |arithmetic|::ClosedIntegerDesc;
 public data SelectedFunctionEntry [copy] {
     indirect_result: bool8;
     assembly_verbatim: bool8;
+    has_secret_registers: bool8;
     machine_id: u64;
     entry_block_id: u64;
     parameter_count: u64;
@@ -256,6 +257,7 @@ public data SelectedInstructionEntry [copy] {
     logical_imm_encoded: bool8;
     reads_flags: bool8;
     writes_flags: bool8;
+    defines_secret: bool8;
 }
 
 // Scalar extensions with dedicated instruction forms retain their opcodes.
