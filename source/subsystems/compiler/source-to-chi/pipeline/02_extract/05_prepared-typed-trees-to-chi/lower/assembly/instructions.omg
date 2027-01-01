@@ -295,13 +295,23 @@ machine operation(
             let payload: u16 = contract.shape_payload;
             let discard: bool8 = (payload & |catalog|::UPDATE_DISCARD) != 0;
             let replace: bool8 = contract.target == |registers|::ASM_TARGET_X86_64;
-            let input: u32 = match replace {
+            let compare: bool8 = (payload & 127u16) == |catalog|::UPDATE_COMPARE_EXCHANGE;
+            let input: u32 = match replace || compare {
                 true -> second,
                 false -> first
             };
-            let output: u32 = match discard {
-                true -> 0u32,
-                false -> second
+            // Compare-exchange reads the expectation from the same register
+            // that receives the observation. Only x86 fixes that register.
+            let output: u32 = match {
+                discard -> 0u32,
+                compare && replace ->
+                    match |plan|::read(@program.types.assembly, input) {
+                        |plan|::Row::Register { view } ->
+                            |plan|::append(@mutable program.types.assembly, |plan|::Row::Register { view: |registers|::tag(0u64, view >= 128) }),
+                        _ -> 0u32
+                    },
+                compare -> first,
+                _ -> second
             };
             let place: u32 = match {
                 replace -> first,

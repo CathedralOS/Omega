@@ -181,7 +181,11 @@ machine atomic_update(
     let incoming: |scalar|::Value = |places|::read(program, scope, state, input);
     let x86: bool8 = scope.target == |registers|::ASM_TARGET_X86_64;
     let arm: bool8 = scope.target == |registers|::ASM_TARGET_AARCH64;
+    let compare: bool8 = operation == |catalog|::UPDATE_COMPARE_EXCHANGE;
+    let flags_written: bool8 = x86 && (compare || operation == |catalog|::UPDATE_ADD);
     let valid: bool8 = match {
+        compare && x86 -> ordering == 5 && (destination in |plan|::Row::Register) && |registers|::parent(destination.view) == 0,
+        compare && arm -> ordering >= 1 && ordering <= 4 && output != 0,
         x86 -> ordering == 5 && input == output && (operation == |catalog|::UPDATE_ADD || operation == |catalog|::UPDATE_SWAP),
         arm && output == 0 -> (ordering == 1 || ordering == 3) && operation >= |catalog|::UPDATE_ADD && operation <= |catalog|::UPDATE_SET,
         arm -> ordering >= 1 && ordering <= 4 && operation >= |catalog|::UPDATE_SWAP && operation <= |catalog|::UPDATE_SET,
@@ -194,15 +198,28 @@ machine atomic_update(
             |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
         arm && (scope.available_features & |cpu|::aarch64_feature_bit(|cpu|::AARCH64_FEATURE_LSE)) == 0 -> |verdict|::CHECK_REFUSAL_PRECONDITION,
         incoming.carrier != word -> |verdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL,
+        compare && |places|::read(program, scope, state, output).carrier != word -> |verdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL,
         output == 0 -> |verdict|::CHECK_REFUSAL_NONE,
-        x86 && operation == |catalog|::UPDATE_ADD && |registers|::ASM_ZERO_FLAG_SLOT >= state.length -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
+        flags_written && |registers|::ASM_ZERO_FLAG_SLOT >= state.length -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
         _ -> {
             let prior: |scalar|::Value = |places|::unknown(word);
-            match x86 && operation == |catalog|::UPDATE_ADD && |registers|::ASM_ZERO_FLAG_SLOT < state.length {
+            match flags_written && |registers|::ASM_ZERO_FLAG_SLOT < state.length {
                 true -> {
+                    let kind: |plan|::Arithmetic = match compare {
+                        true -> |plan|::Arithmetic::Subtract,
+                        false -> |plan|::Arithmetic::Add
+                    };
+                    let left: |scalar|::Value = match compare {
+                        true -> |places|::read(program, scope, state, output),
+                        false -> prior
+                    };
+                    let right: |scalar|::Value = match compare {
+                        true -> prior,
+                        false -> incoming
+                    };
                     forget_zero_source(state, state.length);
-                    let sum: |scalar|::Value = |scalar|::calculate(|plan|::Arithmetic::Add, prior, incoming, false);
-                    state[|registers|::ASM_ZERO_FLAG_SLOT] = |scalar|::flags(|plan|::Arithmetic::Add, prior, incoming, sum, false);
+                    let result_word: |scalar|::Value = |scalar|::calculate(kind, left, right, false);
+                    state[|registers|::ASM_ZERO_FLAG_SLOT] = |scalar|::flags(kind, left, right, result_word, false);
                 },
                 false -> {}
             };

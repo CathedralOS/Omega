@@ -82,6 +82,11 @@ fn each_exchange_member_selects_its_exact_outcome_and_attempt() {
     let single = AtomicOrderingPlan::CompareExchangeOnce { success, failure };
     assert!(!AtomicExpressionResultCustody::Scalar.is_valid_for(decisive));
     assert!(!AtomicExpressionResultCustody::Scalar.is_valid_for(single));
+    let observed = AtomicExpressionResultCustody::ObservedWord;
+    assert!(observed.is_valid_for(decisive));
+    assert!(!observed.is_valid_for(single));
+    assert!(!observed.is_valid_for(AtomicOrderingPlan::Swap(success)));
+    assert!(!observed.has_structural_result());
     for (name, outcome, expected, other) in [
         (
             "compare_exchange",

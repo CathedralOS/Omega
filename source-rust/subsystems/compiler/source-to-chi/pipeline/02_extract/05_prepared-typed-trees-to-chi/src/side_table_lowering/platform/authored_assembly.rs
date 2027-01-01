@@ -139,6 +139,14 @@ pub(super) fn lower_authored_assembly(
                         ));
                     }
                 }
+                if let AsmInstructionShape::Atomic(form) = contract.shape
+                    && form.result
+                        == language_core::inline_assembly::AtomicResult::ReplaceAccumulator
+                    && let [_, input] = operands.as_ref()
+                    && let Some(view) = view_of(lowerer, *input)
+                {
+                    register_bank::record_view(&mut implicit, word_product::accumulator(view));
+                }
                 if let AsmInstructionShape::Product(form) = contract.shape {
                     has_product = true;
                     if matches!(form, ProductForm::Split | ProductForm::Accumulator { .. })

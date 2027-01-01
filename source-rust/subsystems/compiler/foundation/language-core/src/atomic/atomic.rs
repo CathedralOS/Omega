@@ -91,6 +91,9 @@ pub enum AtomicObservingCompareExchangeResultShape {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, record_storage::Record)]
 pub enum AtomicExpressionResultCustody {
     Scalar,
+    // A decisive machine instruction writes the prior word directly to
+    // a register. A single-attempt exchange cannot use this representation.
+    ObservedWord,
     Exchange(AtomicCompareExchangeOutcomeIdentity),
 }
 
@@ -351,6 +354,9 @@ impl AtomicCompareExchangeOnceResultCustody {
 impl AtomicExpressionResultCustody {
     pub const fn is_valid_for(self, ordering: AtomicOrderingPlan) -> bool {
         match (self, ordering) {
+            (Self::ObservedWord, plan) => {
+                matches!(plan, AtomicOrderingPlan::CompareExchange { .. })
+            }
             (
                 Self::Scalar,
                 AtomicOrderingPlan::CompareExchange { .. }

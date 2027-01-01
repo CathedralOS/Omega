@@ -629,12 +629,8 @@ fn catalog_names_semantic_refusal_classes() {
         "swpalh",
         "swplb",
         "swplh",
-        "cas",
         "casb",
         "cash",
-        "casa",
-        "casal",
-        "casl",
         "casab",
         "casah",
         "caslb",
@@ -1398,6 +1394,28 @@ fn atomic_ordering_and_result_roles_are_checked_together() {
         ("l", Publish),
         ("al", ReceivePublish),
     ] {
+        let Some(AsmCatalogEntry::Contract(compare)) = asm_catalog_entry(&format!("cas{suffix}"))
+        else {
+            panic!("missing cas{suffix}")
+        };
+        let AsmInstructionShape::Atomic(access) = compare.shape else {
+            panic!("missing compare-exchange")
+        };
+        assert_eq!(access.update, AtomicUpdate::CompareExchange);
+        assert_eq!(access.result, AtomicResult::ReplaceExpected);
+        assert_eq!(access.ordering, ordering);
+        assert_eq!(
+            access.failure_ordering(),
+            if suffix.contains('a') {
+                Receive
+            } else {
+                NoOrdering
+            }
+        );
+        assert_eq!(
+            compare.word_feature(),
+            Some(CpuFeature::Aarch64(Aarch64TargetFeature::Lse))
+        );
         for (name, update) in [
             ("swp", AtomicUpdate::Exchange),
             ("ldadd", AtomicUpdate::Add),
@@ -1425,6 +1443,9 @@ fn atomic_ordering_and_result_roles_are_checked_together() {
     }
     for invalid in [
         "xadd",
+        "ldcas",
+        "stcas",
+        "casla",
         "ldswp",
         "stswp",
         "swpla",
@@ -1449,7 +1470,7 @@ fn catalog_exposure_counts_distinguish_aliases_and_refused_forms() {
     use crate::sealed_intrinsics::PackedIntegerPrimitive;
     use AsmInstructionShape::*;
 
-    let ordinary = "xchg lock.xadd swp swpa swpl swpal ldadd ldadda ldaddl ldaddal ldclr ldclra ldclrl ldclral ldeor ldeora ldeorl ldeoral ldset ldseta ldsetl ldsetal stadd staddl stclr stclrl steor steorl stset stsetl \
+    let ordinary = "lock.cmpxchg cas casa casl casal xchg lock.xadd swp swpa swpl swpal ldadd ldadda ldaddl ldaddal ldclr ldclra ldclrl ldclral ldeor ldeora ldeorl ldeoral ldset ldseta ldsetl ldsetal stadd staddl stclr stclrl steor steorl stset stsetl \
         setz sete setnz setne setb setc setnae setae setnb setnc seto setno sets setns setp setpe setnp setpo setl setnge setge setnl setle setng setg setnle setbe setna seta setnbe \
         ldrb ldurb ldrh ldurh ldrsb ldursb ldrsh ldursh ldrsw ldursw strb sturb strh sturh popcnt lzcnt tzcnt shl sal shr sar rol shlx shrx sarx rorx bswap not rev mvn clz rbit mul udiv sdiv lslv lsrv asrv rorv lsl lsr asr ror cmovz cmove cmovnz cmovne cmovb cmovc cmovnae cmovae cmovnb cmovnc cmovo cmovno cmovs cmovns cmovp cmovpe cmovnp cmovpo cmovl cmovnge cmovge cmovnl cmovle cmovng cmovg cmovnle cmovbe cmovna cmova cmovnbe \
         and or xor orr eor imul mulx umulh adcx adox adcs add sub test adds subs cmp b jz je jnz jne b.eq b.ne jb jc jnae jae jnb jnc b.cs b.hs b.cc b.lo jo jno b.vs b.vc js jns b.mi b.pl jp jpe jnp jpo jl jnge jge jnl b.lt b.ge jle jng jg jnle b.le b.gt jbe jna ja jnbe b.ls b.hi jmp hlt \
@@ -1573,6 +1594,6 @@ fn catalog_exposure_counts_distinguish_aliases_and_refused_forms() {
     }
     assert_eq!(
         (spellings, contracts.len(), counts),
-        (672, 646, [2, 5, 185, 398, 1, 55])
+        (677, 651, [2, 5, 190, 398, 1, 55])
     );
 }

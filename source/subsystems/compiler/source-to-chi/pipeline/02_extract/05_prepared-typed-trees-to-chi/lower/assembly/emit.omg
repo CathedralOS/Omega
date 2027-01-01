@@ -169,7 +169,8 @@ machine reserve(
                 |plan|::Row::Select { test,.. } -> reserve_status(program, frame, |catalog|::condition_inputs(test)),
                 |plan|::Row::Address { .. } -> true,
                 |plan|::Row::AtomicUpdate { operation, ordering,.. } -> {
-                    frame.has_flag_producer = frame.has_flag_producer || (operation == |catalog|::UPDATE_ADD && ordering == 5);
+                    frame.has_flag_producer = frame.has_flag_producer || ((operation == |catalog|::UPDATE_ADD || operation == |catalog|::UPDATE_COMPARE_EXCHANGE)
+                        && ordering == 5);
                     true
                 },
                 |plan|::Row::PairTransfer { .. } -> true,
@@ -345,27 +346,47 @@ machine atomic_update(
     };
     let code: u32 = match operation {
         |catalog|::UPDATE_SWAP -> |ir|::ATOMIC_OP_SWAP,
+        |catalog|::UPDATE_COMPARE_EXCHANGE -> |ir|::ATOMIC_OP_COMPARE_EXCHANGE,
         |catalog|::UPDATE_ADD -> |ir|::ATOMIC_OP_FETCH_ADD,
         |catalog|::UPDATE_CLEAR -> |ir|::ATOMIC_OP_FETCH_AND,
         |catalog|::UPDATE_SET -> |ir|::ATOMIC_OP_FETCH_OR,
         |catalog|::UPDATE_TOGGLE -> |ir|::ATOMIC_OP_FETCH_XOR,
         _ -> 0u32
     };
+    let compare: bool8 = operation == |catalog|::UPDATE_COMPARE_EXCHANGE;
+    let expected: u32 = match compare {
+        true -> |values|::source(program, typed, body, frame, output, word),
+        false -> 0u32
+    };
     let order: u32 = |flags|::constant(program, body.id, |types|::TYPE_U8, ordering as u64);
+    // A mismatch only reads the prior word. Drop release from the failure order.
+    let failure: u32 = match {
+        !compare -> 0u32,
+        ordering == 3 -> |flags|::constant(program, body.id, |types|::TYPE_U8, 1u64),
+        ordering == 4 -> |flags|::constant(program, body.id, |types|::TYPE_U8, 2u64),
+        _ -> order
+    };
+    let count: u64 = match compare {
+        true -> 5u64,
+        false -> 3u64
+    };
     let first: u32 = program.arg_count;
-    let ok: bool8 = match cell != 0 && raw != 0 && operand != 0 && code != 0 && order != 0 && |ir|::append_arg(program, cell) && |ir|::append_arg(
-            program,
-            operand
-        ) && |ir|::append_arg(program, order) {
+    let ok: bool8 = match cell != 0 && raw != 0 && operand != 0 && code != 0 && order != 0 && |ir|::append_arg(program, cell) && (!compare || (expected != 0
+            && |ir|::append_arg(program, expected))) && |ir|::append_arg(program, operand) && |ir|::append_arg(program, order) && (!compare || (failure != 0
+            && |ir|::append_arg(program, failure))) {
         false -> false,
         true -> {
-            let prior: u32 = |ir|::append_inst(program, body.id, |ir|::OP_ATOMIC_OP, word, code, first, 3u64);
-            let status: bool8 = match operation == |catalog|::UPDATE_ADD && ordering == 5 {
-                true -> {
+            let prior: u32 = |ir|::append_inst(program, body.id, |ir|::OP_ATOMIC_OP, word, code, first, count);
+            let status: bool8 = match {
+                compare && ordering == 5 -> {
+                    let difference: u32 = |flags|::word(program, body.id, word, |ir|::OP_SUB, expected, prior);
+                    |flags|::produce(program, body.id, word, frame, |plan|::Arithmetic::Subtract, 0, expected, prior, difference)
+                },
+                operation == |catalog|::UPDATE_ADD && ordering == 5 -> {
                     let sum: u32 = |flags|::word(program, body.id, word, |ir|::OP_ADD, prior, raw);
                     |flags|::produce(program, body.id, word, frame, |plan|::Arithmetic::Add, 0, prior, raw, sum)
                 },
-                false -> true
+                _ -> true
             };
             prior != 0 && status && (output == 0 || |values|::store(program, typed, body, frame, output, word, prior))
         }
