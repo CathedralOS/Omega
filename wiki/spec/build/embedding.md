@@ -171,4 +171,11 @@ Interpreted components run supported checked instruction semantics rather than r
 
 The root selects and the receiving host admits the environment needed by the executable closure. External mechanisms use ordinary scoped bindings and state with no per-block wrapper needed. A modeled device, interrupt mask, or processor is not the host's hardware—live access requires real host authority, and simulation validates behavior under its stated model rather than native timing or real hardware correctness. Keep device mechanisms in environment providers and OS policy in the interpreted application, never in the compiler.
 
+For [checked timing-state operations](../language/assembly.md#checked-timing-state),
+execute the register reads, writes and synchronization against the selected
+target context. Keep state distinct across activations and apply the
+[parking rules](../resources/suspension.md#processor-timing-state) on an
+actual worker handoff. A simulated timing bit establishes no timing
+guarantee for the host instructions executing the interpreter.
+
 The interpreter verifies instruction coverage and environment compatibility before execution and at component installation, rejecting unknown or unsupported effects without native fallback. Halt and external entry follow the target model rather than work-budget pauses, keeping pending effects across pauses without re-executing them on resume. The [assembly contract](../language/assembly.md#interpreted-execution) also governs ordering, state observations, faults, and realization evidence.

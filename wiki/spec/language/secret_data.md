@@ -172,3 +172,86 @@ These obligations apply only to the affected flows. A function may branch
 on a public length while processing secret elements. Its public operations
 remain subject to ordinary optimization. Calling a helper, substituting a
 generic operation or crossing a package boundary cannot erase the guarantee.
+
+## Processor timing state
+
+A target's timing rule for an instruction identifies the affected operands,
+required features, processor state and synchronization. Each use must satisfy
+the rule on **every incoming path**. An instruction with no applicable rule
+for a sensitive operand rejects. Enabling a timing mode never licenses secret
+control flow, secret addresses or instructions outside the admitted subset.
+
+The compiler establishes required protection automatically. The author of an
+ordinary machine needs no guard parameter, service or change to its signature.
+For example, the secret specialization of [`mix`](#one-algorithm-for-both-classifications)
+can require protection for the XOR and wrapping addition. The public
+specialization incurs no such obligation. Protection follows the realized
+operations, including generated argument moves, spills, reloads, result
+handling and cleanup. An explicit secret intrinsic or a particular call
+boundary need not occur.
+
+### Admission and establishment
+
+[Build feature policies](../build/configuration.md#target-cpu-feature-policies)
+govern availability. A feature guarantee or successful probe alone cannot
+establish current processor state. Require checked transitions or evidence
+from the exact admitted platform contract for state outside the program's
+control. An ordinary caller assertion, a target name or selecting a provider
+cannot establish protection.
+
+- **AArch64.** When timing depends on `PSTATE.DIT`, establish access to
+  `FEAT_DIT` in the executing context, save the incoming DIT value, enable
+  DIT and complete the target-required synchronization before the first
+  dependent instruction. An already protected entry can inherit a proved
+  active interval. [Checked assembly](assembly.md#checked-timing-state)
+  and generated instructions use the same rules.
+- **x86-64.** Check the exact processor and instruction model. Where timing
+  depends on `IA32_UARCH_MISC_CTL.DOITM` or additional controls, require
+  evidence that the execution environment establishes and maintains those
+  settings throughout use. Hosted code cannot assume privileged setup.
+  An admitted model with an unconditional guarantee for the affected
+  instruction and operands needs no mode change.
+
+Where support varies, a checked public feature guard must dominate use of
+each optional instruction, including the state accesses and barriers.
+An unsupported path must avoid the protected work or provide an independently
+admitted realization. Refuse any uncovered demand. Neither attempting an
+unsupported instruction nor silently continuing with protection disabled
+satisfies the guarantee.
+
+### Protection and restoration
+
+Establishing protection creates a linear obligation to restore the **exact
+prior state** in the same execution context after the last dependent use.
+Track each outstanding save, its origin and its owner independently of the
+fact that protection is active. A read of the incoming state alone creates
+no restoration obligation. An inherited interval permits protected work
+but leaves restoration with the owner. Nested saves restore in reverse order,
+including when protection was already on. Matching bits from an unrelated
+save cannot discharge an obligation.
+
+Check all entries, joins, loops and exits. A join can rely only on protection
+proved on every predecessor and must retain the matching restoration on
+each path. Discharge owned obligations before returning, tail-transferring
+out of the interval or taking a recoverable exceptional exit. A terminal
+route that destroys the entire execution context owes no restoration to
+a subsequent user of that context.
+
+A callee may rely on inherited protection only where every incoming call
+proves it. Independently reachable entries, including callbacks and exports,
+must also have coverage. When a call lacks a preservation guarantee, the owner must close the
+affected intervals before the call and re-establish protection before
+further dependent use. This includes calls with only public arguments.
+A nested callee cannot release the caller's protection. Reject a transition
+when its preconditions or the required restoration cannot be proved.
+
+Before [parking](../resources/suspension.md#processor-timing-state), restore
+the pre-interval state. Resume under a fresh save of the resuming context.
+For asynchronous preemption, interrupts or migration, require a checked or
+admitted context-preservation contract covering the interval and any resumed
+execution. An interrupt handler cannot infer its own protection from the
+interrupted code.
+
+[Final verification](../build/optimizations.md#timing-state-verification)
+must cover the realized program regardless of the chosen placement of
+transitions.

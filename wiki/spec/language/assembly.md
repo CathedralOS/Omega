@@ -247,6 +247,13 @@ public asm machine padded_increment(value: u32) -> u32
   the call site; when called out-of-line, compiler-owned prologue, epilogue,
   and return code may surround the verbatim body without altering the authored
   instructions inside it.
+- **Timing state:** A `verbatim` sequence that requires active timing
+  protection must establish it with authored instructions before dependent
+  use or enter with protection proved on every incoming edge. A legal
+  surrounding caller or prologue may establish that entry condition.
+  Never insert transitions or barriers inside the authored sequence.
+  Reject missing protection or restoration, including at exact-control
+  entries where a surrounding prologue or epilogue is forbidden.
 - **Exact-control entries:** On an exact-control hardware or naked entry (such
   as an IDT, `SYSCALL`, or interrupt stub carrying an explicit `iretq;`,
   `sysretq;`, or naked `ret;` exit under an exact-control entry plan), no
@@ -387,6 +394,45 @@ every block. Admitting a [native borrow](../resources/native_borrows.md) keeps
 those checks intact.
 
 <a id="cpu-feature-obligations"></a>
+
+### Checked timing state
+
+Assembly shares the [processor timing rules](secret_data.md#processor-timing-state)
+with generated code. Model the following AArch64 forms as reads and writes
+of persistent architectural state. They are available at EL0 where the
+target permits the forms. They confer no authority over privileged registers.
+
+| Form | Checked effect |
+| --- | --- |
+| `mrs Xt, DIT` | Read the architectural DIT register representation into `Xt`. A read alone neither establishes protection nor incurs a restoration obligation. |
+| `msr DIT, #1` | Enable DIT against a live, matching save of the incoming state. Open a restoration obligation. Protected use must wait for the target's synchronization requirements. |
+| `msr DIT, Xt` | Restore from the matching saved register value, consuming the innermost obligation exactly once. Preserve any enclosing protection. |
+| `msr DIT, #0` | Reject inside an active interval, as a substitute for restoring a save, or when it would change the incoming state without a matching restoration. |
+
+Preserve save identity through checked moves and spills. Overwriting the
+last saved copy loses the ability to restore. Copies never duplicate the
+right to restore. Track these effects through all register aliases,
+helpers and control edges. A raw encoding cannot bypass them.
+
+For example, the following instruction sequence assumes admitted DIT and
+`sb` support, sensitive operands already in `w0` and `w1`, and a target
+whose synchronization rule is satisfied by `sb`.
+
+```asm
+mrs x9, DIT;     // Save the incoming state, possibly enabled.
+msr DIT, #1;     // This interval owns restoration.
+sb;              // Protected use can now begin.
+eor w0, w0, w1;
+add w0, w0, #42;
+msr DIT, x9;     // Restore the exact incoming value.
+```
+
+The calling plan must separately cover input and result handling outside
+this sequence. The [feature checks](#cpu-feature-obligations) apply to
+`Feature::Dit` for DIT accesses and independently to `Feature::Sb` for
+`sb`. Where a different synchronization sequence is needed, prove that
+sequence under the same target model. An ordinary guarded `Trap` declaration
+cannot justify executing protected work with missing features.
 
 ### CPU-feature obligations
 

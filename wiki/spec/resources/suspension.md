@@ -1,5 +1,23 @@
 # Resources across suspension
 
+## Processor timing state
+
+A [timing interval](../language/secret_data.md#protection-and-restoration)
+belongs to the executing context. A `suspends?` edge must account for both
+continuing immediately and actually parking. On a park, complete any
+protected work needed to save the continuation, then restore all intervals
+owned by the departing execution in reverse order before yielding the
+worker. If a callee inherited protection, the suspension path must reach
+the owner or split the interval before the call. A parked continuation
+retains the need for protection, never a right to restore the old worker's
+state on another worker.
+
+On resumption, save the receiving context's own state and re-establish
+required protection before any dependent work, including reloads. Apply
+the same rule to cancellation cleanup. Cancelling a parked continuation
+without resuming it does not restore the departing worker a second time.
+Reject a suspension path that cannot satisfy these rules.
+
 ## Borrows across suspension
 
 At every call whose effective contract allows suspension, the checker checks

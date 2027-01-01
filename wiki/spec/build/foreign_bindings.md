@@ -332,6 +332,14 @@ derived from secret contents requires explicit release in that contract
 and [Declassification reach](../language/effects.md#declassification).
 Existing foreign execution reach, trust and authority checks still apply.
 
+Crossing an opaque boundary during a
+[protected timing interval](../language/secret_data.md#protection-and-restoration)
+requires an admitted preservation guarantee for the exact binding or a
+checked exit and fresh establishment around the call. Public arguments alone
+give no preservation guarantee. Account for callbacks, nonlocal returns and
+suspension. A foreign entry that needs active protection must have it proved
+at entry independently of any particular caller's internal call graph.
+
 The satisfied requirement sets public reach, suspension, blocking,
 guarded-crash, and synchronous-entry ceilings. Checked realizations derive their
 behavior; opaque realizations supply admitted facts refining every ceiling.
