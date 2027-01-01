@@ -367,5 +367,6 @@ machine build(
     _ = builder.tests.group::<|native_callback_boundary_test|::NativeCallbackBoundaryTests::run>();
     _ = builder.tests.group::<|stage2_soundness_twins_test|::Stage2SoundnessTwinsTests::run, |retained_program_test|::with_checked_source>();
     _ = builder.tests.group::<|stage2_soundness_twins_test|::BufferConstructionTests::run, |retained_program_test|::with_checked_source>();
+    _ = builder.tests.group::<|stage2_soundness_twins_test|::ColumnContractTests::run, |retained_program_test|::with_checked_source>();
     _ = builder.tests.group::<|stage05_service_finish_test|::Stage05ServiceFinishTests::run>();
 }
