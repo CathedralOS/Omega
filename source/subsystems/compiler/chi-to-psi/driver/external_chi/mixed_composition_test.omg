@@ -1,0 +1,2181 @@
+// Comprehensive positive & negative twin tests for Omega Bidirectional Mixed
+// Source + External Chi Composition (`mixed_composition.omg`).
+//
+// Verifies BOTH Psi interpreter and native `macos_arm64` execution
+// (`omega build --compare-tests`) on:
+// 1. Authored -> Chi & Chi -> Authored + Chi -> Boundary Slot bidirectional
+//    composition with shared `@mutable GuestState` record and masked guest RAM.
+// 2. Cross-origin mutual recursion (`authored_ping` <-> `chi_pong`) positive
+//    twin (decreasing `terminates by`) and negative twins (unranked & stuck).
+// 3. Fail-closed stub signature / crash ceiling / unknown-target / epoch
+//    mismatches refused before publication (`written == 0`).
+// 4. Cross-origin Stage 06 contract checking (authored caller missing Chi
+//    precondition refused; Chi body refusal attributed with exact guest PC).
+
+use chi_to_psi_envelope.omg as env_api;
+use driver/external_chi/lower_types.omg as ext_types;
+use {compiler_chi}/admission/admission.omg as chi_admission;
+use {compiler_chi}/admission/environment.omg as chi_env;
+use {compiler_chi}/builder.omg as chi_builder;
+use {compiler_chi}/ir.omg as chi_ir;
+use {compiler_chi}/vocabulary.omg as chi_vocab;
+use {compiler_chi}/wire/encoder.omg as chi_enc;
+use {compiler_chi}/wire/wire.omg as chi_wire;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {lowered_program_names}/lowered_types.omg;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
+use {lowered_program_names}/publication_facts.omg as publication;
+use {lowered_program_names}/values/values.omg as lp_val;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public trait MixedCompositionTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+const MIXED_TEST_PSI_BYTES: u64 = 131072u64;
+
+machine expect(
+    condition: bool8
+)
+    crashes? Trap
+    reaches none
+    ensures condition
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine alloc_module(
+) -> |chi_ir|::ChiModule
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let allocated: |chi_ir|::ChiModuleOutcome = |chi_ir|::allocate_chi_module();
+    transition allocated {
+        |chi_ir|::ChiModuleOutcome::Ok { module } -> move module,
+        |chi_ir|::ChiModuleOutcome::Failed -> {
+            crash Trap;
+        }
+    }
+}
+
+machine alloc_env(
+    epoch: u64
+) -> |chi_env|::ReceivingEnvironment
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let allocated: |chi_env|::ReceivingEnvironmentOutcome = |chi_env|::allocate_receiving_environment(epoch);
+    transition allocated {
+        |chi_env|::ReceivingEnvironmentOutcome::Ok { environment } -> move environment,
+        |chi_env|::ReceivingEnvironmentOutcome::Failed -> {
+            crash Trap;
+        }
+    }
+}
+
+machine alloc_bindings(
+) -> |env_api|::MixedHostBindings
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let allocated: |env_api|::MixedHostBindingsOutcome = |env_api|::mixed_host_bindings_create();
+    transition allocated {
+        |env_api|::MixedHostBindingsOutcome::Ok { bindings } -> move bindings,
+        |env_api|::MixedHostBindingsOutcome::Failed -> {
+            crash Trap;
+        }
+    }
+}
+
+machine alloc_stubs(
+) -> |env_api|::MixedStubBindingTable
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let allocated: |env_api|::MixedStubBindingTableOutcome = |env_api|::mixed_stub_table_create();
+    transition allocated {
+        |env_api|::MixedStubBindingTableOutcome::Ok { table } -> move table,
+        |env_api|::MixedStubBindingTableOutcome::Failed -> {
+            crash Trap;
+        }
+    }
+}
+
+machine alloc_handoff(
+) -> |env_api|::ExtractedChiHandoff
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let allocated: |env_api|::ExtractedChiHandoffCreateOutcome = |env_api|::extracted_chi_handoff_create();
+    transition allocated {
+        |env_api|::ExtractedChiHandoffCreateOutcome::Ok { handoff } -> move handoff,
+        |env_api|::ExtractedChiHandoffCreateOutcome::Failed -> {
+            crash Trap;
+        }
+    }
+}
+
+machine alloc_type_context(
+) -> |ext_types|::ExternalTypeContext
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let allocated: |ext_types|::ExternalTypeContextOutcome = |ext_types|::type_context_create();
+    transition allocated {
+        |ext_types|::ExternalTypeContextOutcome::Ok { context } -> move context,
+        |ext_types|::ExternalTypeContextOutcome::Failed -> {
+            crash Trap;
+        }
+    }
+}
+
+machine alloc_zeroed_bytes(
+    byte_count: u64
+) -> |dynamic_buffer|::DynamicBuffer<u8>
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: |dynamic_buffer|::DynamicBuffer<u8> = match |dynamic_buffer|::allocate::<u8>(byte_count) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable buf: |dynamic_buffer|::DynamicBuffer<u8> = move buffer;
+            expect(|dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable buf, byte_count));
+            move buf
+        }
+    };
+    outcome
+}
+
+machine admit_must_succeed(
+    module: |chi_ir|::ChiModule,
+    environment: @|chi_env|::ReceivingEnvironment
+) -> |chi_admission|::AdmittedChi
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: |chi_admission|::AdmittedChi = match |chi_admission|::admit_external_chi(move module, environment) {
+        |chi_admission|::ChiAdmissionOutcome::Admitted { chi } -> move chi,
+        |chi_admission|::ChiAdmissionOutcome::Refused { refusal as _, module as returned } -> {
+            |chi_ir|::release_chi_module(move returned);
+            crash Trap;
+        }
+    };
+    move outcome
+}
+
+machine has_psiterm_magic(
+    bytes: @[u8]
+) -> bool8
+    reaches none
+{
+    bytes.length >= 8u64 && bytes[0u64] == 0x50u8 && bytes[1u64] == 0x53u8 && bytes[2u64] == 0x49u8 && bytes[3u64] == 0x54u8 && bytes[4u64] == 0x45u8
+        && bytes[5u64] == 0x52u8 && bytes[6u64] == 0x4du8 && bytes[7u64] == 0x00u8
+}
+
+machine has_psiart_magic(
+    bytes: @[u8]
+) -> bool8
+    reaches none
+{
+    bytes.length >= 8u64 && bytes[0u64] == 0x50u8 && bytes[1u64] == 0x53u8 && bytes[2u64] == 0x49u8 && bytes[3u64] == 0x41u8 && bytes[4u64] == 0x52u8
+        && bytes[5u64] == 0x54u8 && bytes[6u64] == 0x00u8 && bytes[7u64] == 0x00u8
+}
+
+machine empty_range(
+) -> |chi_ir|::ChiRange
+    reaches none
+{
+    |chi_ir|::ChiRange { start: 0u32, count: 0u32 }
+}
+
+machine seal_authored_handoff(
+    handoff: @mutable |env_api|::ExtractedChiHandoff,
+    entry_machine_id: u64
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    handoff.program.total_instructions = handoff.program.inst_count as u64;
+    handoff.program.type_catalog_ready = true;
+    handoff.program.typed_boundary_count = handoff.program.types.boundary_count;
+    handoff.entry_machine_id = entry_machine_id;
+    handoff.receiver_type = 0u32;
+    handoff.loaded_file_count = 1u64;
+    handoff.import_count = 0u64;
+    |env_api|::finish_extracted_lowered_program(@mutable handoff.program);
+    expect(|lowered_program|::is_ok(@handoff.program));
+    expect(|lowered_program|::finish_extracted_waves(@mutable handoff.program));
+    expect(handoff.program.extracted_waves.sealed);
+}
+
+machine add_u64_len_ge_clause(
+    program: @mutable |lowered_program|::LoweredProgram,
+    machine_id: u32,
+    param_sym: u32,
+    min_len: u64
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let u64_int: u32 = |sa|::symbolic_arena_intern_int_type(
+        @mutable program.symbolic_catalog.contract_props,
+        |sa|::IntTypeRow {
+            carrier: |lp_val|::INT_CARRIER_FIXED,
+            sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+            bits: 64u16
+        }
+    );
+    expect(u64_int != |sa|::SYMBOLIC_NONE);
+    let empty_segs: [|sa|::PathSegmentRow; 0] = [];
+    let len_term: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+        @mutable program.symbolic_catalog.contract_props,
+        |st|::SCALAR_KIND_VIEW_EXTENT,
+        0u8,
+        0u8,
+        param_sym as u64,
+        u64_int,
+        @empty_segs[..]
+    );
+    let lit_term: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable program.symbolic_catalog.contract_props, u64_int, min_len, false);
+    let prop_id: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+        @mutable program.symbolic_catalog.contract_props,
+        |sa|::PROP_NODE_LESS_OR_EQUAL,
+        lit_term,
+        len_term
+    );
+    expect(len_term != |sa|::SYMBOLIC_NONE && lit_term != |sa|::SYMBOLIC_NONE && prop_id != |sa|::SYMBOLIC_NONE);
+    let req_start: u64 = program.symbolic_catalog.machine_requires.length;
+    expect(req_start <= 4294967295u64);
+    expect(|sym_tables|::symbolic_catalog_push_machine_requires(
+        @mutable program.symbolic_catalog,
+        |sym_tables|::ContractClauseRow {
+            machine_id: machine_id,
+            clause_index: 0u32,
+            prop_id: prop_id,
+            flags: 0u32
+        }
+    ) != 0u32);
+    expect(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+        @mutable program.symbolic_catalog.machine_spans,
+        |sym_tables|::MachineContractSpan {
+            machine_id: machine_id,
+            requires_start: req_start as u32,
+            requires_len: 1u32,
+            ensures_start: 0u32,
+            ensures_len: 0u32,
+            membership_start: 0u32,
+            membership_len: 0u32,
+            rank_start: 0u32,
+            rank_len: 0u32,
+            has_body_law_contract: false
+        }
+    ));
+}
+
+machine add_u64_idx_lt_len_clause(
+    program: @mutable |lowered_program|::LoweredProgram,
+    machine_id: u32,
+    slice_param_sym: u32,
+    idx_param_sym: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let u64_int: u32 = |sa|::symbolic_arena_intern_int_type(
+        @mutable program.symbolic_catalog.contract_props,
+        |sa|::IntTypeRow {
+            carrier: |lp_val|::INT_CARRIER_FIXED,
+            sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+            bits: 64u16
+        }
+    );
+    let u64_st: u32 = |sa|::symbolic_arena_intern_scalar_type(
+        @mutable program.symbolic_catalog.contract_props,
+        |sa|::ScalarTypeRow {
+            kind: |lp_val|::SCALAR_TYPE_INTEGER,
+            int_carrier: |lp_val|::INT_CARRIER_FIXED,
+            int_sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+            float_format: 0u8,
+            int_bits: 64u16,
+            callable_contract_id: 0u64
+        }
+    );
+    let empty_segs: [|sa|::PathSegmentRow; 0] = [];
+    let len_term: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+        @mutable program.symbolic_catalog.contract_props,
+        |st|::SCALAR_KIND_VIEW_EXTENT,
+        0u8,
+        0u8,
+        slice_param_sym as u64,
+        u64_int,
+        @empty_segs[..]
+    );
+    let idx_term: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable program.symbolic_catalog.contract_props, idx_param_sym, u64_st);
+    let prop_id: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+        @mutable program.symbolic_catalog.contract_props,
+        |sa|::PROP_NODE_LESS_THAN,
+        idx_term,
+        len_term
+    );
+    expect(u64_int != |sa|::SYMBOLIC_NONE && u64_st != |sa|::SYMBOLIC_NONE && prop_id != |sa|::SYMBOLIC_NONE);
+    let req_start: u64 = program.symbolic_catalog.machine_requires.length;
+    expect(req_start <= 4294967295u64);
+    expect(|sym_tables|::symbolic_catalog_push_machine_requires(
+        @mutable program.symbolic_catalog,
+        |sym_tables|::ContractClauseRow {
+            machine_id: machine_id,
+            clause_index: 0u32,
+            prop_id: prop_id,
+            flags: 0u32
+        }
+    ) != 0u32);
+    expect(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+        @mutable program.symbolic_catalog.machine_spans,
+        |sym_tables|::MachineContractSpan {
+            machine_id: machine_id,
+            requires_start: req_start as u32,
+            requires_len: 1u32,
+            ensures_start: 0u32,
+            ensures_len: 0u32,
+            membership_start: 0u32,
+            membership_len: 0u32,
+            rank_start: 0u32,
+            rank_len: 0u32,
+            has_body_law_contract: false
+        }
+    ));
+}
+
+machine add_u32_param_ranking(
+    program: @mutable |lowered_program|::LoweredProgram,
+    machine_slot: u64,
+    param_sym: u32,
+    param_local: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    expect(machine_slot < 4294967295u64);
+    let machine_id: u32 = (machine_slot + 1u64) as u32;
+    let u32_st: u32 = |sa|::symbolic_arena_intern_scalar_type(
+        @mutable program.symbolic_catalog.contract_props,
+        |sa|::ScalarTypeRow {
+            kind: |lp_val|::SCALAR_TYPE_INTEGER,
+            int_carrier: |lp_val|::INT_CARRIER_FIXED,
+            int_sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+            float_format: 0u8,
+            int_bits: 32u16,
+            callable_contract_id: 0u64
+        }
+    );
+    let rank_val: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable program.symbolic_catalog.contract_props, param_sym, u32_st);
+    expect(u32_st != |sa|::SYMBOLIC_NONE && rank_val != |sa|::SYMBOLIC_NONE);
+    let sym_rank_start: u64 = program.symbolic_catalog.machine_ranks.length;
+    expect(sym_rank_start <= 4294967295u64);
+    expect(|sym_tables|::symbolic_catalog_push_machine_rank(
+        @mutable program.symbolic_catalog,
+        |sym_tables|::MachineRankRow {
+            machine_id: machine_id,
+            component_index: 0u32,
+            term_id: rank_val,
+            prop_id: |sa|::SYMBOLIC_NONE,
+            flags: 0u32
+        }
+    ) != 0u32);
+    let comp_start: u32 = program.rank_component_count;
+    expect(|lowered_program|::append_rank_component(program, |lowered_program|::RankingComponent { rank_local: param_local,.. }));
+    expect(|lowered_program|::set_progress(
+        program,
+        machine_slot,
+        |lowered_program|::MachineProgress {
+            may_diverge: false,
+            derive_termination: false,
+            rank_start: comp_start,
+            rank_count: 1u32
+        }
+    ));
+    expect(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+        @mutable program.symbolic_catalog.machine_spans,
+        |sym_tables|::MachineContractSpan {
+            machine_id: machine_id,
+            requires_start: 0u32,
+            requires_len: 0u32,
+            ensures_start: 0u32,
+            ensures_len: 0u32,
+            membership_start: 0u32,
+            membership_len: 0u32,
+            rank_start: sym_rank_start as u32,
+            rank_len: 1u32,
+            has_body_law_contract: false
+        }
+    ));
+}
+
+machine maybe_add_u64_idx_lt_len_clause(
+    program: @mutable |lowered_program|::LoweredProgram,
+    include_clause: bool8,
+    machine_id: u32,
+    slice_param_sym: u32,
+    idx_param_sym: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match include_clause {
+        true -> add_u64_idx_lt_len_clause(program, machine_id, slice_param_sym, idx_param_sym),
+        false -> {}
+    };
+}
+
+machine maybe_add_u32_param_ranking(
+    program: @mutable |lowered_program|::LoweredProgram,
+    include_ranking: bool8,
+    machine_slot: u64,
+    param_sym: u32,
+    param_local: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match include_ranking {
+        true -> add_u32_param_ranking(program, machine_slot, param_sym, param_local),
+        false -> {}
+    };
+}
+
+machine maybe_register_boundary_step_slot(
+    program: @mutable |lowered_program|::LoweredProgram,
+    ctx: @mutable |ext_types|::ExternalTypeContext,
+    use_boundary_stub: bool8,
+    mmio_trait: u32,
+    gs_mut_ty: u32,
+    ram_mut_ty: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: u32 = match !use_boundary_stub {
+        true -> 0u32,
+        false -> {
+            let slot_args_start: u32 = program.types.pool.args_count;
+            expect(|lowered_types|::ensure_type_args_capacity(@mutable program.types.pool, (slot_args_start as u64) + 2u64));
+            let args_mut_2: @mutable [u32] = |lowered_types|::pool_args_mut_slice(@mutable program.types.pool);
+            expect((slot_args_start as u64) + 1u64 < args_mut_2.length);
+            args_mut_2[slot_args_start as u64] = gs_mut_ty;
+            args_mut_2[(slot_args_start as u64) + 1u64] = ram_mut_ty;
+            expect(slot_args_start < 4294967294u32);
+            program.types.pool.args_count = slot_args_start + 2u32;
+            let slot_sig: u32 = |ext_types|::intern_pool_type(
+                @mutable program.types.pool,
+                |lowered_types|::TY_KIND_MACHINE,
+                slot_args_start,
+                2u32,
+                |lowered_types|::TYPE_U32
+            );
+            let slot_sym: u32 = |ext_types|::allocate_symbol(
+                program,
+                ctx,
+                |publication|::KIND_STATE,
+                "slot_chi_step",
+                mmio_trait,
+                |publication|::PUB_FLAG_IS_PUBLIC,
+                0u8,
+                slot_sig
+            );
+            expect(slot_sym != 0u32);
+            expect(|lowered_types|::set_boundary_owner(@mutable program.types, (slot_sym - 1u32) as u64, mmio_trait));
+            expect(|lowered_types|::push_boundary_application(
+                @mutable program.types,
+                |lowered_types|::BoundaryApplication { symbol: slot_sym, receiver: 0u32, signature: slot_sig, .. }
+            ));
+            slot_sym
+        }
+    };
+    outcome
+}
+
+machine emit_step_stub_call(
+    program: @mutable |lowered_program|::LoweredProgram,
+    use_boundary_stub: bool8,
+    blk: u32,
+    arg_base: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: u32 = match !use_boundary_stub {
+        true -> |lowered_program|::append_inst(program, blk, |lowered_program|::OP_CALL, |lowered_types|::TYPE_U32, 11u32, arg_base, 2u64),
+        false -> |lowered_program|::append_inst(program, blk, |lowered_program|::OP_BOUNDARY_CALL, |lowered_types|::TYPE_U32, 2u32, arg_base, 2u64)
+    };
+    outcome
+}
+
+machine maybe_add_pong_rank_term(
+    module: @mutable |chi_ir|::ChiModule,
+    include_ranking: bool8
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u32 = match include_ranking {
+        true -> |chi_builder|::module_add_term(module, |chi_builder|::make_term_param(0u32)).id,
+        false -> 0u32
+    };
+    outcome
+}
+
+machine make_pong_call_arg_expr(
+    module: @mutable |chi_ir|::ChiModule,
+    decrement_argument: bool8,
+    origin: |chi_vocab|::ChiOrigin
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u32 = match decrement_argument {
+        false -> |chi_builder|::module_add_expr(module, |chi_builder|::make_expr_param(0u32, origin)).id,
+        true -> {
+            let e_r2: u32 = |chi_builder|::module_add_expr(module, |chi_builder|::make_expr_param(0u32, origin)).id;
+            let e_one: u32 = |chi_builder|::module_add_expr(
+                module,
+                |chi_builder|::make_expr_const_int(1u64, 0i64, |chi_vocab|::SCALAR_U32, |chi_vocab|::SECRECY_PUBLIC, |chi_vocab|::OVERFLOW_EXACT, origin)
+            ).id;
+            |chi_builder|::module_add_expr(module, |chi_builder|::make_expr_binary(|chi_vocab|::BINOP_SUB, e_r2, e_one, origin)).id
+        }
+    };
+    outcome
+}
+
+machine maybe_add_trap_crash_range(
+    module: @mutable |chi_ir|::ChiModule,
+    declare_trap: bool8
+) -> |chi_ir|::ChiRange
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: |chi_ir|::ChiRange = match !declare_trap {
+        true -> empty_range(),
+        false -> {
+            let crash_arr: [u8; 1] = [|chi_vocab|::CRASH_TRAP];
+            |chi_builder|::module_add_crash_list(module, @crash_arr[..]).range
+        }
+    };
+    outcome
+}
+
+machine maybe_add_read_byte_precondition(
+    module: @mutable |chi_ir|::ChiModule,
+    include_precondition: bool8,
+    origin: |chi_vocab|::ChiOrigin
+) -> |chi_ir|::ChiRange
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: |chi_ir|::ChiRange = match !include_precondition {
+        true -> empty_range(),
+        false -> {
+            let tm_b: u32 = |chi_builder|::module_add_term(module, |chi_builder|::with_term_origin(|chi_builder|::make_term_param(0u32), origin)).id;
+            let tm_len: u32 = |chi_builder|::module_add_term(module, |chi_builder|::with_term_origin(|chi_builder|::make_term_slice_length(tm_b), origin)).id;
+            let tm_i: u32 = |chi_builder|::module_add_term(module, |chi_builder|::with_term_origin(|chi_builder|::make_term_param(1u32), origin)).id;
+            let pr_lt: u32 = |chi_builder|::module_add_prop(
+                module,
+                |chi_builder|::with_prop_origin(|chi_builder|::make_prop_compare(|chi_vocab|::COMPARE_LT, tm_i, tm_len), origin)
+            ).id;
+            let req_arr: [u32; 1] = [pr_lt];
+            |chi_builder|::module_add_prop_list(module, @req_arr[..]).range
+        }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// 1. Bidirectional Authored <-> Chi composition with @mutable GuestState,
+//    masked guest RAM slice, authored helper callback, and boundary slot
+// ---------------------------------------------------------------------------
+
+machine build_authored_guest_state_handoff(
+    use_boundary_stub: bool8
+) -> |env_api|::ExtractedChiHandoff
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable handoff: |env_api|::ExtractedChiHandoff = alloc_handoff();
+    mutable ctx: |ext_types|::ExternalTypeContext = alloc_type_context();
+    expect(|ext_types|::seed_program_for_external_chi(@mutable handoff.program, @mutable ctx));
+    |lowered_program|::begin_extracted_waves(@mutable handoff.program);
+
+    // Record `data GuestState [copy] { gpr0: u32; gpr1: u32; pc: u32; }`
+    let gs_sym: u32 = |ext_types|::allocate_symbol(
+        @mutable handoff.program,
+        @mutable ctx,
+        |publication|::KIND_DATA,
+        "GuestState",
+        |publication|::ROOT_SYMBOL,
+        |publication|::PUB_FLAG_IS_PUBLIC,
+        |semantics|::MULTIPLICITY_UNRESTRICTED,
+        0u32
+    );
+    let gs_ty: u32 = |ext_types|::intern_pool_type(@mutable handoff.program.types.pool, |lowered_types|::TY_KIND_DATA, gs_sym, 0u32, 0u32);
+    expect(gs_sym != 0u32 && gs_ty != 0u32);
+    expect(|lowered_types|::set_sym_type_at(@mutable handoff.program.types, (gs_sym - 1u32) as u64, gs_ty));
+
+    let f_gpr0: u32 = |ext_types|::allocate_symbol(
+        @mutable handoff.program,
+        @mutable ctx,
+        |publication|::KIND_FIELD,
+        "gpr0",
+        gs_sym,
+        |publication|::PUB_FLAG_IS_PUBLIC,
+        0u8,
+        |lowered_types|::TYPE_U32
+    );
+    let f_gpr1: u32 = |ext_types|::allocate_symbol(
+        @mutable handoff.program,
+        @mutable ctx,
+        |publication|::KIND_FIELD,
+        "gpr1",
+        gs_sym,
+        |publication|::PUB_FLAG_IS_PUBLIC,
+        0u8,
+        |lowered_types|::TYPE_U32
+    );
+    let f_pc: u32 = |ext_types|::allocate_symbol(
+        @mutable handoff.program,
+        @mutable ctx,
+        |publication|::KIND_FIELD,
+        "pc",
+        gs_sym,
+        |publication|::PUB_FLAG_IS_PUBLIC,
+        0u8,
+        |lowered_types|::TYPE_U32
+    );
+    expect(handoff.program.field_count <= 4294967295u64);
+    let first_field: u32 = handoff.program.field_count as u32;
+    expect(|lowered_program|::append_field(@mutable handoff.program, |lowered_program|::SourceField { symbol: f_gpr0, type_id: |lowered_types|::TYPE_U32,.. }));
+    expect(|lowered_program|::append_field(@mutable handoff.program, |lowered_program|::SourceField { symbol: f_gpr1, type_id: |lowered_types|::TYPE_U32,.. }));
+    expect(|lowered_program|::append_field(@mutable handoff.program, |lowered_program|::SourceField { symbol: f_pc, type_id: |lowered_types|::TYPE_U32,.. }));
+    |lowered_program|::set_record_at(
+        @mutable handoff.program,
+        (gs_sym - 1u32) as u64,
+        |lowered_program|::SourceRecord::Fields { first: first_field, count: 3u32 }
+    );
+
+    let gs_mut_ty: u32 = |ext_types|::intern_mutable_ref_type(@mutable handoff.program.types.pool, gs_ty);
+    let ram_mut_ty: u32 = |ext_types|::intern_slice_ref_type(@mutable handoff.program.types.pool, |lowered_types|::TYPE_U8, true);
+    expect(gs_mut_ty != 0u32 && ram_mut_ty != 0u32);
+
+    // Boundary slot #1: `mmio_read(addr: u32) -> u32`
+    let mmio_trait: u32 = |ext_types|::allocate_symbol(
+        @mutable handoff.program,
+        @mutable ctx,
+        |publication|::KIND_TRAIT,
+        "MmioBus",
+        |publication|::ROOT_SYMBOL,
+        |publication|::PUB_FLAG_IS_PUBLIC | |publication|::PUB_FLAG_IS_BOUNDARY_TRAIT,
+        0u8,
+        0u32
+    );
+    let mmio_args_start: u32 = handoff.program.types.pool.args_count;
+    expect(|lowered_types|::ensure_type_args_capacity(@mutable handoff.program.types.pool, (mmio_args_start as u64) + 1u64));
+    let args_mut_1: @mutable [u32] = |lowered_types|::pool_args_mut_slice(@mutable handoff.program.types.pool);
+    expect((mmio_args_start as u64) < args_mut_1.length);
+    args_mut_1[mmio_args_start as u64] = |lowered_types|::TYPE_U32;
+    expect(mmio_args_start < 4294967295u32);
+    handoff.program.types.pool.args_count = mmio_args_start + 1u32;
+    let mmio_sig: u32 = |ext_types|::intern_pool_type(
+        @mutable handoff.program.types.pool,
+        |lowered_types|::TY_KIND_MACHINE,
+        mmio_args_start,
+        1u32,
+        |lowered_types|::TYPE_U32
+    );
+    let mmio_member: u32 = |ext_types|::allocate_symbol(
+        @mutable handoff.program,
+        @mutable ctx,
+        |publication|::KIND_STATE,
+        "mmio_read",
+        mmio_trait,
+        |publication|::PUB_FLAG_IS_PUBLIC,
+        0u8,
+        mmio_sig
+    );
+    expect(mmio_member != 0u32);
+    expect(|lowered_types|::set_boundary_owner(@mutable handoff.program.types, (mmio_member - 1u32) as u64, mmio_trait));
+    expect(|lowered_types|::push_boundary_application(
+        @mutable handoff.program.types,
+        |lowered_types|::BoundaryApplication { symbol: mmio_member, receiver: 0u32, signature: mmio_sig, .. }
+    ));
+
+    // Optional Boundary slot #2 (used when `use_boundary_stub == true`):
+    // `slot_chi_step(state: @mutable GuestState, guest_ram: @mutable [u8]) -> u32`
+    let _step_slot_member: u32 = maybe_register_boundary_step_slot(@mutable handoff.program, @mutable ctx, use_boundary_stub, mmio_trait, gs_mut_ty, ram_mut_ty);
+
+    // Authored Machine #1 (spec_id 10): `authored_bump_pc(state: @mutable GuestState, delta: u32) -> u32`
+    let m1_sym: u32 = |ext_types|::allocate_symbol(
+        @mutable handoff.program,
+        @mutable ctx,
+        |publication|::KIND_MACHINE,
+        "authored_bump_pc",
+        |publication|::ROOT_SYMBOL,
+        |publication|::PUB_FLAG_HAS_BODY | |publication|::PUB_FLAG_IS_PUBLIC,
+        0u8,
+        |lowered_types|::TYPE_U32
+    );
+    let m1_lstart: u32 = handoff.program.local_count;
+    let m1_bstart: u32 = handoff.program.block_count;
+    let m1_blk: u32 = |lowered_program|::append_block(@mutable handoff.program);
+    let m1_p0_sym: u32 = |ext_types|::allocate_symbol(
+        @mutable handoff.program,
+        @mutable ctx,
+        |publication|::KIND_PARAMETER,
+        "state",
+        m1_sym,
+        0u8,
+        0u8,
+        gs_mut_ty
+    );
+    let m1_p1_sym: u32 = |ext_types|::allocate_symbol(
+        @mutable handoff.program,
+        @mutable ctx,
+        |publication|::KIND_PARAMETER,
+        "delta",
+        m1_sym,
+        0u8,
+        0u8,
+        |lowered_types|::TYPE_U32
+    );
+    let m1_p0_loc: u32 = |lowered_program|::append_local(@mutable handoff.program, m1_p0_sym, gs_mut_ty, true, false);
+    let m1_p1_loc: u32 = |lowered_program|::append_local(@mutable handoff.program, m1_p1_sym, |lowered_types|::TYPE_U32, true, false);
+    |lowered_program|::begin_block_insts(@mutable handoff.program, m1_blk);
+    let m1_s_ssa: u32 = |lowered_program|::append_inst(@mutable handoff.program, m1_blk, |lowered_program|::OP_PARAM, gs_mut_ty, m1_p0_loc, 0u32, 0u64);
+    let m1_d_ssa: u32 = |lowered_program|::append_inst(
+        @mutable handoff.program,
+        m1_blk,
+        |lowered_program|::OP_PARAM,
+        |lowered_types|::TYPE_U32,
+        m1_p1_loc,
+        0u32,
+        0u64
+    );
+    let m1_pc_val: u32 = |lowered_program|::append_inst(
+        @mutable handoff.program,
+        m1_blk,
+        |lowered_program|::OP_FIELD_READ,
+        |lowered_types|::TYPE_U32,
+        m1_s_ssa,
+        2u32,
+        0u64
+    );
+    let m1_next_pc: u32 = |lowered_program|::append_inst(
+        @mutable handoff.program,
+        m1_blk,
+        |lowered_program|::OP_ADD,
+        |lowered_types|::TYPE_U32,
+        m1_pc_val,
+        m1_d_ssa,
+        1u64
+    );
+    _ = |lowered_program|::append_inst(
+        @mutable handoff.program,
+        m1_blk,
+        |lowered_program|::OP_FIELD_WRITE,
+        |lowered_types|::TYPE_U32,
+        m1_s_ssa,
+        m1_next_pc,
+        2u64
+    );
+    |lowered_program|::set_block_terminator(@mutable handoff.program, m1_blk, |lowered_program|::TERM_RETURN, m1_next_pc, 0u32, 0u32, 0u32);
+    expect(|lowered_program|::append_machine(
+        @mutable handoff.program,
+        |lowered_program|::LoweredMachine {
+            sym_id: m1_sym,
+            spec_id: 10u32,
+            param_start: m1_lstart,
+            param_count: 2u32,
+            return_type: |lowered_types|::TYPE_U32,
+            entry_block: m1_blk,
+            block_start: m1_bstart,
+            block_count: 1u32,
+            local_start: m1_lstart,
+            local_count: 2u32,
+            assembly_verbatim: false
+        }
+    ) == 1u32);
+
+    // Authored Machine #2 (spec_id 11): forward stub `stub_chi_step(state: @mutable GuestState, guest_ram: @mutable [u8]) -> u32`
+    let m2_sym: u32 = |ext_types|::allocate_symbol(
+        @mutable handoff.program,
+        @mutable ctx,
+        |publication|::KIND_MACHINE,
+        "stub_chi_step",
+        |publication|::ROOT_SYMBOL,
+        |publication|::PUB_FLAG_HAS_BODY | |publication|::PUB_FLAG_IS_PUBLIC,
+        0u8,
+        |lowered_types|::TYPE_U32
+    );
+    let m2_lstart: u32 = handoff.program.local_count;
+    let m2_bstart: u32 = handoff.program.block_count;
+    let m2_blk: u32 = |lowered_program|::append_block(@mutable handoff.program);
+    let m2_p0_sym: u32 = |ext_types|::allocate_symbol(
+        @mutable handoff.program,
+        @mutable ctx,
+        |publication|::KIND_PARAMETER,
+        "state",
+        m2_sym,
+        0u8,
+        0u8,
+        gs_mut_ty
+    );
+    let m2_p1_sym: u32 = |ext_types|::allocate_symbol(
+        @mutable handoff.program,
+        @mutable ctx,
+        |publication|::KIND_PARAMETER,
+        "guest_ram",
+        m2_sym,
+        0u8,
+        0u8,
+        ram_mut_ty
+    );
+    let m2_p0_loc: u32 = |lowered_program|::append_local(@mutable handoff.program, m2_p0_sym, gs_mut_ty, true, false);
+    let m2_p1_loc: u32 = |lowered_program|::append_local(@mutable handoff.program, m2_p1_sym, ram_mut_ty, true, false);
+    |lowered_program|::begin_block_insts(@mutable handoff.program, m2_blk);
+    _ = |lowered_program|::append_inst(@mutable handoff.program, m2_blk, |lowered_program|::OP_PARAM, gs_mut_ty, m2_p0_loc, 0u32, 0u64);
+    _ = |lowered_program|::append_inst(@mutable handoff.program, m2_blk, |lowered_program|::OP_PARAM, ram_mut_ty, m2_p1_loc, 0u32, 0u64);
+    let m2_zero: u32 = |lowered_program|::append_inst(
+        @mutable handoff.program,
+        m2_blk,
+        |lowered_program|::OP_CONST_UINT,
+        |lowered_types|::TYPE_U32,
+        0u32,
+        0u32,
+        0u64
+    );
+    |lowered_program|::set_block_terminator(@mutable handoff.program, m2_blk, |lowered_program|::TERM_RETURN, m2_zero, 0u32, 0u32, 0u32);
+    expect(|lowered_program|::append_machine(
+        @mutable handoff.program,
+        |lowered_program|::LoweredMachine {
+            sym_id: m2_sym,
+            spec_id: 11u32,
+            param_start: m2_lstart,
+            param_count: 2u32,
+            return_type: |lowered_types|::TYPE_U32,
+            entry_block: m2_blk,
+            block_start: m2_bstart,
+            block_count: 1u32,
+            local_start: m2_lstart,
+            local_count: 2u32,
+            assembly_verbatim: false
+        }
+    ) == 2u32);
+
+    // Authored Machine #3 (spec_id 12, ENTRY): `authored_run_block(state: @mutable GuestState, guest_ram: @mutable [u8]) -> u32`
+    // `requires guest_ram.length >= 256`
+    let m3_sym: u32 = |ext_types|::allocate_symbol(
+        @mutable handoff.program,
+        @mutable ctx,
+        |publication|::KIND_MACHINE,
+        "authored_run_block",
+        |publication|::ROOT_SYMBOL,
+        |publication|::PUB_FLAG_HAS_BODY | |publication|::PUB_FLAG_IS_PUBLIC,
+        0u8,
+        |lowered_types|::TYPE_U32
+    );
+    let m3_lstart: u32 = handoff.program.local_count;
+    let m3_bstart: u32 = handoff.program.block_count;
+    let m3_blk: u32 = |lowered_program|::append_block(@mutable handoff.program);
+    let m3_p0_sym: u32 = |ext_types|::allocate_symbol(
+        @mutable handoff.program,
+        @mutable ctx,
+        |publication|::KIND_PARAMETER,
+        "state",
+        m3_sym,
+        0u8,
+        0u8,
+        gs_mut_ty
+    );
+    let m3_p1_sym: u32 = |ext_types|::allocate_symbol(
+        @mutable handoff.program,
+        @mutable ctx,
+        |publication|::KIND_PARAMETER,
+        "guest_ram",
+        m3_sym,
+        0u8,
+        0u8,
+        ram_mut_ty
+    );
+    let m3_p0_loc: u32 = |lowered_program|::append_local(@mutable handoff.program, m3_p0_sym, gs_mut_ty, true, false);
+    let m3_p1_loc: u32 = |lowered_program|::append_local(@mutable handoff.program, m3_p1_sym, ram_mut_ty, true, false);
+    |lowered_program|::begin_block_insts(@mutable handoff.program, m3_blk);
+    let m3_s_ssa: u32 = |lowered_program|::append_inst(@mutable handoff.program, m3_blk, |lowered_program|::OP_PARAM, gs_mut_ty, m3_p0_loc, 0u32, 0u64);
+    let m3_r_ssa: u32 = |lowered_program|::append_inst(@mutable handoff.program, m3_blk, |lowered_program|::OP_PARAM, ram_mut_ty, m3_p1_loc, 0u32, 0u64);
+    let m3_arg_base: u32 = handoff.program.arg_count;
+    expect(|lowered_program|::append_arg(@mutable handoff.program, m3_s_ssa));
+    expect(|lowered_program|::append_arg(@mutable handoff.program, m3_r_ssa));
+    let m3_call: u32 = emit_step_stub_call(@mutable handoff.program, use_boundary_stub, m3_blk, m3_arg_base);
+    |lowered_program|::set_block_terminator(@mutable handoff.program, m3_blk, |lowered_program|::TERM_RETURN, m3_call, 0u32, 0u32, 0u32);
+    expect(|lowered_program|::append_machine(
+        @mutable handoff.program,
+        |lowered_program|::LoweredMachine {
+            sym_id: m3_sym,
+            spec_id: 12u32,
+            param_start: m3_lstart,
+            param_count: 2u32,
+            return_type: |lowered_types|::TYPE_U32,
+            entry_block: m3_blk,
+            block_start: m3_bstart,
+            block_count: 1u32,
+            local_start: m3_lstart,
+            local_count: 2u32,
+            assembly_verbatim: false
+        }
+    ) == 3u32);
+    add_u64_len_ge_clause(@mutable handoff.program, 3u32, m3_p1_sym, 256u64);
+
+    |ext_types|::type_context_release(move ctx);
+    seal_authored_handoff(@mutable handoff, 3u64);
+    move handoff
+}
+
+machine build_chi_superblock_module(
+) -> |chi_ir|::ChiModule
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable module: |chi_ir|::ChiModule = alloc_module();
+    let s_pkg: u32 = |chi_builder|::module_intern_string(@mutable module, "dolphin").id;
+    let s_mod: u32 = |chi_builder|::module_intern_string(@mutable module, "cpu/state").id;
+    let s_gs: u32 = |chi_builder|::module_intern_string(@mutable module, "GuestState").id;
+    let s_gpr0: u32 = |chi_builder|::module_intern_string(@mutable module, "gpr0").id;
+    let s_gpr1: u32 = |chi_builder|::module_intern_string(@mutable module, "gpr1").id;
+    let s_state: u32 = |chi_builder|::module_intern_string(@mutable module, "state").id;
+    let s_ram: u32 = |chi_builder|::module_intern_string(@mutable module, "guest_ram").id;
+    let s_delta: u32 = |chi_builder|::module_intern_string(@mutable module, "delta").id;
+    let s_addr: u32 = |chi_builder|::module_intern_string(@mutable module, "addr").id;
+    let s_bump: u32 = |chi_builder|::module_intern_string(@mutable module, "authored_bump_pc").id;
+    let s_mmio: u32 = |chi_builder|::module_intern_string(@mutable module, "mmio_read").id;
+    let s_masked: u32 = |chi_builder|::module_intern_string(@mutable module, "masked_addr").id;
+    let s_byte: u32 = |chi_builder|::module_intern_string(@mutable module, "loaded_byte").id;
+    let s_mval: u32 = |chi_builder|::module_intern_string(@mutable module, "mmio_val").id;
+    let s_fn: u32 = |chi_builder|::module_intern_string(@mutable module, "chi_step_superblock").id;
+    let s_tag: u32 = |chi_builder|::module_intern_string(@mutable module, "ppc_mix").id;
+    let origin: |chi_vocab|::ChiOrigin = |chi_vocab|::origin_generator_location(2147549184u64, 0u32, s_tag);
+
+    let t_u8: u32 = |chi_builder|::module_add_type(
+        @mutable module,
+        |chi_builder|::make_type_scalar(|chi_vocab|::SCALAR_U8, |chi_vocab|::SECRECY_PUBLIC, |chi_vocab|::OVERFLOW_EXACT)
+    ).id;
+    let t_u32: u32 = |chi_builder|::module_add_type(
+        @mutable module,
+        |chi_builder|::make_type_scalar(|chi_vocab|::SCALAR_U32, |chi_vocab|::SECRECY_PUBLIC, |chi_vocab|::OVERFLOW_EXACT)
+    ).id;
+    let t_u64: u32 = |chi_builder|::module_add_type(
+        @mutable module,
+        |chi_builder|::make_type_scalar(|chi_vocab|::SCALAR_U64, |chi_vocab|::SECRECY_PUBLIC, |chi_vocab|::OVERFLOW_EXACT)
+    ).id;
+    let t_ram: u32 = |chi_builder|::module_add_type(@mutable module, |chi_builder|::make_type_mutable_slice(t_u8)).id;
+
+    let imp_gs: u32 = |chi_builder|::module_add_imported_nominal(
+        @mutable module,
+        |chi_ir|::ChiImportedNominal {
+            package_name: s_pkg,
+            module_path: s_mod,
+            declaration_name: s_gs,
+            type_args: empty_range(),
+            origin: origin
+        }
+    ).id;
+    let t_gs: u32 = |chi_builder|::module_add_type(@mutable module, |chi_builder|::make_type_imported_nominal(imp_gs)).id;
+    let t_gs_mut: u32 = |chi_builder|::module_add_type(@mutable module, |chi_builder|::make_type_mutable_ref(t_gs)).id;
+
+    // Import 0: authored helper `authored_bump_pc(state: @mutable GuestState, delta: u32) -> u32`
+    let bump_params: [|chi_ir|::ChiParam; 2] = [
+        |chi_ir|::ChiParam {
+            name: s_state,
+            param_type: t_gs_mut,
+            borrow_mode: |chi_vocab|::BORROW_MUTABLE
+        },
+        |chi_ir|::ChiParam {
+            name: s_delta,
+            param_type: t_u32,
+            borrow_mode: |chi_vocab|::BORROW_OWNED
+        }
+    ];
+    let bump_p_range: |chi_ir|::ChiRange = |chi_builder|::module_add_params(@mutable module, @bump_params[..]).range;
+    let imp_bump: u32 = |chi_builder|::module_add_imported_machine(
+        @mutable module,
+        |chi_ir|::ChiImportedMachine {
+            package_name: s_pkg,
+            module_path: s_mod,
+            declaration_name: s_bump,
+            is_requirement_slot: false,
+            parameters: bump_p_range,
+            return_type: t_u32,
+            declared_reaches: empty_range(),
+            origin: origin
+        }
+    ).id;
+
+    // Import 1: boundary slot `mmio_read(addr: u32) -> u32`
+    let mmio_params: [|chi_ir|::ChiParam; 1] = [|chi_ir|::ChiParam { name: s_addr, param_type: t_u32, borrow_mode: |chi_vocab|::BORROW_OWNED }];
+    let mmio_p_range: |chi_ir|::ChiRange = |chi_builder|::module_add_params(@mutable module, @mmio_params[..]).range;
+    let imp_mmio: u32 = |chi_builder|::module_add_imported_machine(
+        @mutable module,
+        |chi_ir|::ChiImportedMachine {
+            package_name: s_pkg,
+            module_path: s_mod,
+            declaration_name: s_mmio,
+            is_requirement_slot: true,
+            parameters: mmio_p_range,
+            return_type: t_u32,
+            declared_reaches: empty_range(),
+            origin: origin
+        }
+    ).id;
+
+    // Chi machine `chi_step_superblock(state: @mutable GuestState, guest_ram: @mutable [u8]) -> u32`
+    // `requires guest_ram.length >= 256`
+    let fn_params: [|chi_ir|::ChiParam; 2] = [
+        |chi_ir|::ChiParam {
+            name: s_state,
+            param_type: t_gs_mut,
+            borrow_mode: |chi_vocab|::BORROW_MUTABLE
+        },
+        |chi_ir|::ChiParam {
+            name: s_ram,
+            param_type: t_ram,
+            borrow_mode: |chi_vocab|::BORROW_MUTABLE
+        }
+    ];
+    let fn_p_range: |chi_ir|::ChiRange = |chi_builder|::module_add_params(@mutable module, @fn_params[..]).range;
+
+    let tm_ram: u32 = |chi_builder|::module_add_term(@mutable module, |chi_builder|::make_term_param(1u32)).id;
+    let tm_len: u32 = |chi_builder|::module_add_term(@mutable module, |chi_builder|::make_term_slice_length(tm_ram)).id;
+    let tm_256: u32 = |chi_builder|::module_add_term(@mutable module, |chi_builder|::make_term_int(256u64, 0i64)).id;
+    let pr_ge: u32 = |chi_builder|::module_add_prop(@mutable module, |chi_builder|::make_prop_compare(|chi_vocab|::COMPARE_GE, tm_len, tm_256)).id;
+    let req_arr: [u32; 1] = [pr_ge];
+    let req_range: |chi_ir|::ChiRange = |chi_builder|::module_add_prop_list(@mutable module, @req_arr[..]).range;
+
+    // 1. `let masked_addr: u64 = (state.gpr0 & 255u32) as u64;`
+    let e_s1: u32 = |chi_builder|::module_add_expr(@mutable module, |chi_builder|::make_expr_param(0u32, origin)).id;
+    let e_g0: u32 = |chi_builder|::module_add_expr(@mutable module, |chi_builder|::make_expr_field_read(e_s1, s_gpr0, origin)).id;
+    let e_255: u32 = |chi_builder|::module_add_expr(
+        @mutable module,
+        |chi_builder|::make_expr_const_int(255u64, 0i64, |chi_vocab|::SCALAR_U32, |chi_vocab|::SECRECY_PUBLIC, |chi_vocab|::OVERFLOW_EXACT, origin)
+    ).id;
+    let e_and: u32 = |chi_builder|::module_add_expr(@mutable module, |chi_builder|::make_expr_binary(|chi_vocab|::BINOP_BIT_AND, e_g0, e_255, origin)).id;
+    let e_addr: u32 = |chi_builder|::module_add_expr(@mutable module, |chi_builder|::make_expr_cast(e_and, t_u64, origin)).id;
+    let st_addr: u32 = |chi_builder|::module_add_stmt(@mutable module, |chi_builder|::make_stmt_let(0u32, s_masked, t_u64, false, e_addr, origin)).id;
+
+    // 2. `let loaded_byte: u8 = guest_ram[masked_addr]; guest_ram[masked_addr] = loaded_byte ^ 1u8;`
+    let e_ram1: u32 = |chi_builder|::module_add_expr(@mutable module, |chi_builder|::make_expr_param(1u32, origin)).id;
+    let e_a1: u32 = |chi_builder|::module_add_expr(@mutable module, |chi_builder|::make_expr_local(0u32, origin)).id;
+    let e_ld: u32 = |chi_builder|::module_add_expr(@mutable module, |chi_builder|::make_expr_index_load(e_ram1, e_a1, origin)).id;
+    let st_ld: u32 = |chi_builder|::module_add_stmt(@mutable module, |chi_builder|::make_stmt_let(1u32, s_byte, t_u8, false, e_ld, origin)).id;
+
+    let e_ram2: u32 = |chi_builder|::module_add_expr(@mutable module, |chi_builder|::make_expr_param(1u32, origin)).id;
+    let e_a2: u32 = |chi_builder|::module_add_expr(@mutable module, |chi_builder|::make_expr_local(0u32, origin)).id;
+    let e_b1: u32 = |chi_builder|::module_add_expr(@mutable module, |chi_builder|::make_expr_local(1u32, origin)).id;
+    let e_1u8: u32 = |chi_builder|::module_add_expr(
+        @mutable module,
+        |chi_builder|::make_expr_const_int(1u64, 0i64, |chi_vocab|::SCALAR_U8, |chi_vocab|::SECRECY_PUBLIC, |chi_vocab|::OVERFLOW_EXACT, origin)
+    ).id;
+    let e_xor: u32 = |chi_builder|::module_add_expr(@mutable module, |chi_builder|::make_expr_binary(|chi_vocab|::BINOP_BIT_XOR, e_b1, e_1u8, origin)).id;
+    let st_st: u32 = |chi_builder|::module_add_stmt(@mutable module, |chi_builder|::make_stmt_index_store(e_ram2, e_a2, e_xor, origin)).id;
+
+    // 3. `let mmio_val: u32 = mmio_read(state.gpr1); state.gpr0 = mmio_val;`
+    let e_s2: u32 = |chi_builder|::module_add_expr(@mutable module, |chi_builder|::make_expr_param(0u32, origin)).id;
+    let e_g1: u32 = |chi_builder|::module_add_expr(@mutable module, |chi_builder|::make_expr_field_read(e_s2, s_gpr1, origin)).id;
+    let mmio_args_arr: [u32; 1] = [e_g1];
+    let mmio_args_range: |chi_ir|::ChiRange = |chi_builder|::module_add_expr_args(@mutable module, @mmio_args_arr[..]).range;
+    let e_mmio_call: u32 = |chi_builder|::module_add_expr(
+        @mutable module,
+        |chi_builder|::make_expr_call(|chi_vocab|::CALL_TARGET_IMPORTED_MACHINE, imp_mmio, mmio_args_range, origin)
+    ).id;
+    let st_mval: u32 = |chi_builder|::module_add_stmt(@mutable module, |chi_builder|::make_stmt_let(2u32, s_mval, t_u32, false, e_mmio_call, origin)).id;
+
+    let e_s3: u32 = |chi_builder|::module_add_expr(@mutable module, |chi_builder|::make_expr_param(0u32, origin)).id;
+    let e_mv: u32 = |chi_builder|::module_add_expr(@mutable module, |chi_builder|::make_expr_local(2u32, origin)).id;
+    let st_wg0: u32 = |chi_builder|::module_add_stmt(@mutable module, |chi_builder|::make_stmt_assign_field(e_s3, s_gpr0, e_mv, origin)).id;
+
+    // 4. `return authored_bump_pc(state, 4u32);` (Chi -> Authored callback!)
+    let e_s4: u32 = |chi_builder|::module_add_expr(@mutable module, |chi_builder|::make_expr_param(0u32, origin)).id;
+    let e_4: u32 = |chi_builder|::module_add_expr(
+        @mutable module,
+        |chi_builder|::make_expr_const_int(4u64, 0i64, |chi_vocab|::SCALAR_U32, |chi_vocab|::SECRECY_PUBLIC, |chi_vocab|::OVERFLOW_EXACT, origin)
+    ).id;
+    let bump_args_arr: [u32; 2] = [e_s4, e_4];
+    let bump_args_range: |chi_ir|::ChiRange = |chi_builder|::module_add_expr_args(@mutable module, @bump_args_arr[..]).range;
+    let e_bump_call: u32 = |chi_builder|::module_add_expr(
+        @mutable module,
+        |chi_builder|::make_expr_call(|chi_vocab|::CALL_TARGET_IMPORTED_MACHINE, imp_bump, bump_args_range, origin)
+    ).id;
+    let st_ret: u32 = |chi_builder|::module_add_stmt(@mutable module, |chi_builder|::make_stmt_return(e_bump_call, origin)).id;
+
+    let body_arr: [u32; 6] = [st_addr, st_ld, st_st, st_mval, st_wg0, st_ret];
+    let body_range: |chi_ir|::ChiRange = |chi_builder|::module_add_stmt_list(@mutable module, @body_arr[..]).range;
+    let m_res: |chi_builder|::ChiAppendIdResult = |chi_builder|::module_add_machine(
+        @mutable module,
+        |chi_ir|::ChiMachine {
+            name: s_fn,
+            is_public: true,
+            parent_machine: 0u32,
+            parameters: fn_p_range,
+            return_type: t_u32,
+            requires_props: req_range,
+            ensures_props: empty_range(),
+            reaches_services: empty_range(),
+            crashes_causes: empty_range(),
+            ranking_tag: |chi_vocab|::RANKING_NONE,
+            ranking_term: 0u32,
+            ranking_terms: empty_range(),
+            body_stmts: body_range,
+            origin: origin
+        }
+    );
+    expect(m_res.ok && m_res.id < 4294967295u32);
+    |chi_builder|::module_set_entry_machine(@mutable module, m_res.id + 1u32);
+    move module
+}
+
+public machine test_bidirectional_authored_stub_to_chi_psiterm()
+    satisfies MixedCompositionTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable psi_out: |dynamic_buffer|::DynamicBuffer<u8> = alloc_zeroed_bytes(MIXED_TEST_PSI_BYTES);
+    mutable tag_buf: |dynamic_buffer|::DynamicBuffer<u8> = alloc_zeroed_bytes(64u64);
+
+    // Path A: Authored machine stub -> Chi superblock -> Authored helper + Boundary slot (direct AdmittedChi -> PSITERM\0)
+    mutable handoff_a: |env_api|::ExtractedChiHandoff = build_authored_guest_state_handoff(false);
+    mutable env_a: |chi_env|::ReceivingEnvironment = alloc_env(7u64);
+    mutable bindings_a: |env_api|::MixedHostBindings = alloc_bindings();
+    let pop_a: |env_api|::MixedPopulateOutcome = |env_api|::populate_receiving_environment_from_handoff(
+        @handoff_a,
+        "dolphin",
+        "cpu/state",
+        @mutable env_a,
+        @mutable bindings_a
+    );
+    expect(pop_a.ok && pop_a.nominals_added == 1u32 && pop_a.machines_added == 3u32 && pop_a.boundaries_added == 1u32);
+
+    mutable chi_mod_a: |chi_ir|::ChiModule = build_chi_superblock_module();
+    let admitted_a: |chi_admission|::AdmittedChi = admit_must_succeed(move chi_mod_a, @env_a);
+    mutable stubs_a: |env_api|::MixedStubBindingTable = alloc_stubs();
+    expect(|env_api|::mixed_stub_table_bind_authored_machine(@mutable stubs_a, 2u32, "chi_step_superblock"));
+
+    let res_a: |env_api|::ChiCompileOutcome = |env_api|::compile_mixed_handoff_and_chi_to_psi(
+        @mutable handoff_a,
+        @admitted_a,
+        @env_a,
+        @bindings_a,
+        @stubs_a,
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable psi_out),
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable tag_buf)
+    );
+    expect(res_a.status == |env_api|::CHI_COMPILE_OK);
+    expect(res_a.entry_machine_id == 3u64);
+    expect(res_a.written > 8u64 && res_a.written <= psi_out.length);
+    expect(has_psiterm_magic(@|dynamic_buffer|::as_slice::<u8>(@psi_out)[0u64..res_a.written]));
+
+    |env_api|::mixed_stub_table_release(move stubs_a);
+    |chi_admission|::release_admitted_chi(move admitted_a);
+    |env_api|::mixed_host_bindings_release(move bindings_a);
+    |chi_env|::release_receiving_environment(move env_a);
+    |env_api|::extracted_chi_handoff_release(move handoff_a);
+    |dynamic_buffer|::release::<u8>(move tag_buf);
+    |dynamic_buffer|::release::<u8>(move psi_out);
+}
+
+public machine test_bidirectional_boundary_slot_to_chi_wire_psiart()
+    satisfies MixedCompositionTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable psiart_out: |dynamic_buffer|::DynamicBuffer<u8> = alloc_zeroed_bytes(MIXED_TEST_PSI_BYTES);
+    mutable tag_buf: |dynamic_buffer|::DynamicBuffer<u8> = alloc_zeroed_bytes(64u64);
+
+    // Path B: Authored boundary slot stub -> CHI\0 wire bytes -> PSIART\0\0 v5 envelope!
+    mutable handoff_b: |env_api|::ExtractedChiHandoff = build_authored_guest_state_handoff(true);
+    mutable env_b: |chi_env|::ReceivingEnvironment = alloc_env(9u64);
+    mutable bindings_b: |env_api|::MixedHostBindings = alloc_bindings();
+    let pop_b: |env_api|::MixedPopulateOutcome = |env_api|::populate_receiving_environment_from_handoff(
+        @handoff_b,
+        "dolphin",
+        "cpu/state",
+        @mutable env_b,
+        @mutable bindings_b
+    );
+    expect(pop_b.ok && pop_b.nominals_added == 1u32 && pop_b.machines_added == 3u32 && pop_b.boundaries_added == 2u32);
+
+    mutable chi_mod_b: |chi_ir|::ChiModule = build_chi_superblock_module();
+    mutable wire_buf: |dynamic_buffer|::DynamicBuffer<u8> = alloc_zeroed_bytes(0u64);
+    expect(|chi_wire|::wire_encode(@chi_mod_b, @mutable wire_buf).status == |chi_enc|::ENCODE_OK);
+    |chi_ir|::release_chi_module(move chi_mod_b);
+
+    mutable stubs_b: |env_api|::MixedStubBindingTable = alloc_stubs();
+    expect(|env_api|::mixed_stub_table_bind_boundary_slot(@mutable stubs_b, 2u32, "chi_step_superblock"));
+
+    let res_b: |env_api|::ChiCompileOutcome = |env_api|::compile_mixed_handoff_and_chi_bytes_to_psiart(
+        @mutable handoff_b,
+        |dynamic_buffer|::as_slice::<u8>(@wire_buf),
+        @env_b,
+        @bindings_b,
+        @stubs_b,
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable psiart_out),
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable tag_buf)
+    );
+    expect(res_b.status == |env_api|::CHI_COMPILE_OK);
+    expect(res_b.entry_machine_id == 3u64);
+    expect(res_b.written > 43u64 && res_b.written <= psiart_out.length);
+    expect(has_psiart_magic(@|dynamic_buffer|::as_slice::<u8>(@psiart_out)[0u64..res_b.written]));
+
+    |dynamic_buffer|::release::<u8>(move wire_buf);
+    |env_api|::mixed_stub_table_release(move stubs_b);
+    |env_api|::mixed_host_bindings_release(move bindings_b);
+    |chi_env|::release_receiving_environment(move env_b);
+    |env_api|::extracted_chi_handoff_release(move handoff_b);
+    |dynamic_buffer|::release::<u8>(move tag_buf);
+    |dynamic_buffer|::release::<u8>(move psiart_out);
+}
+
+// ---------------------------------------------------------------------------
+// 2. Cross-origin mutual recursion (`authored_ping` <-> `chi_pong`)
+//    Valid twin (decreasing `terminates by`) + Invalid twins (unranked & stuck)
+// ---------------------------------------------------------------------------
+
+machine emit_ping_call_arg(
+    program: @mutable |lowered_program|::LoweredProgram,
+    blk: u32,
+    rem_ssa: u32,
+    decrement_argument: bool8
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u32 = match !decrement_argument {
+        true -> rem_ssa,
+        false -> {
+            let one_ssa: u32 = |lowered_program|::append_inst(program, blk, |lowered_program|::OP_CONST_UINT, |lowered_types|::TYPE_U32, 0u32, 0u32, 1u64);
+            |lowered_program|::append_inst(program, blk, |lowered_program|::OP_SUB, |lowered_types|::TYPE_U32, rem_ssa, one_ssa, 0u64)
+        }
+    };
+    outcome
+}
+
+machine build_authored_ping_handoff(
+    include_ranking: bool8,
+    decrement_argument: bool8
+) -> |env_api|::ExtractedChiHandoff
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable handoff: |env_api|::ExtractedChiHandoff = alloc_handoff();
+    mutable ctx: |ext_types|::ExternalTypeContext = alloc_type_context();
+    expect(|ext_types|::seed_program_for_external_chi(@mutable handoff.program, @mutable ctx));
+    |lowered_program|::begin_extracted_waves(@mutable handoff.program);
+
+    // Machine #1 (spec_id 20): forward stub `stub_chi_pong(remaining: u32) -> u32`
+    let m1_sym: u32 = |ext_types|::allocate_symbol(
+        @mutable handoff.program,
+        @mutable ctx,
+        |publication|::KIND_MACHINE,
+        "stub_chi_pong",
+        |publication|::ROOT_SYMBOL,
+        |publication|::PUB_FLAG_HAS_BODY | |publication|::PUB_FLAG_IS_PUBLIC,
+        0u8,
+        |lowered_types|::TYPE_U32
+    );
+    let m1_lstart: u32 = handoff.program.local_count;
+    let m1_bstart: u32 = handoff.program.block_count;
+    let m1_blk: u32 = |lowered_program|::append_block(@mutable handoff.program);
+    let m1_p0_sym: u32 = |ext_types|::allocate_symbol(
+        @mutable handoff.program,
+        @mutable ctx,
+        |publication|::KIND_PARAMETER,
+        "remaining",
+        m1_sym,
+        0u8,
+        0u8,
+        |lowered_types|::TYPE_U32
+    );
+    let m1_p0_loc: u32 = |lowered_program|::append_local(@mutable handoff.program, m1_p0_sym, |lowered_types|::TYPE_U32, true, false);
+    |lowered_program|::begin_block_insts(@mutable handoff.program, m1_blk);
+    let m1_p0_ssa: u32 = |lowered_program|::append_inst(
+        @mutable handoff.program,
+        m1_blk,
+        |lowered_program|::OP_PARAM,
+        |lowered_types|::TYPE_U32,
+        m1_p0_loc,
+        0u32,
+        0u64
+    );
+    |lowered_program|::set_block_terminator(@mutable handoff.program, m1_blk, |lowered_program|::TERM_RETURN, m1_p0_ssa, 0u32, 0u32, 0u32);
+    expect(|lowered_program|::append_machine(
+        @mutable handoff.program,
+        |lowered_program|::LoweredMachine {
+            sym_id: m1_sym,
+            spec_id: 20u32,
+            param_start: m1_lstart,
+            param_count: 1u32,
+            return_type: |lowered_types|::TYPE_U32,
+            entry_block: m1_blk,
+            block_start: m1_bstart,
+            block_count: 1u32,
+            local_start: m1_lstart,
+            local_count: 1u32,
+            assembly_verbatim: false
+        }
+    ) == 1u32);
+
+    // Machine #2 (spec_id 21, ENTRY): `authored_ping(remaining: u32) -> u32`
+    let m2_sym: u32 = |ext_types|::allocate_symbol(
+        @mutable handoff.program,
+        @mutable ctx,
+        |publication|::KIND_MACHINE,
+        "authored_ping",
+        |publication|::ROOT_SYMBOL,
+        |publication|::PUB_FLAG_HAS_BODY | |publication|::PUB_FLAG_IS_PUBLIC,
+        0u8,
+        |lowered_types|::TYPE_U32
+    );
+    let m2_lstart: u32 = handoff.program.local_count;
+    let m2_bstart: u32 = handoff.program.block_count;
+    let m2_entry: u32 = |lowered_program|::append_block(@mutable handoff.program);
+    let m2_base: u32 = |lowered_program|::append_block(@mutable handoff.program);
+    let m2_step: u32 = |lowered_program|::append_block(@mutable handoff.program);
+    let m2_p0_sym: u32 = |ext_types|::allocate_symbol(
+        @mutable handoff.program,
+        @mutable ctx,
+        |publication|::KIND_PARAMETER,
+        "remaining",
+        m2_sym,
+        0u8,
+        0u8,
+        |lowered_types|::TYPE_U32
+    );
+    let m2_p0_loc: u32 = |lowered_program|::append_local(@mutable handoff.program, m2_p0_sym, |lowered_types|::TYPE_U32, true, false);
+    |lowered_program|::begin_block_insts(@mutable handoff.program, m2_entry);
+    let m2_rem: u32 = |lowered_program|::append_inst(
+        @mutable handoff.program,
+        m2_entry,
+        |lowered_program|::OP_PARAM,
+        |lowered_types|::TYPE_U32,
+        m2_p0_loc,
+        0u32,
+        0u64
+    );
+    let m2_zero: u32 = |lowered_program|::append_inst(
+        @mutable handoff.program,
+        m2_entry,
+        |lowered_program|::OP_CONST_UINT,
+        |lowered_types|::TYPE_U32,
+        0u32,
+        0u32,
+        0u64
+    );
+    let m2_is_zero: u32 = |lowered_program|::append_inst(
+        @mutable handoff.program,
+        m2_entry,
+        |lowered_program|::OP_EQ,
+        |lowered_types|::TYPE_BOOL,
+        m2_rem,
+        m2_zero,
+        0u64
+    );
+    |lowered_program|::set_block_terminator(@mutable handoff.program, m2_entry, |lowered_program|::TERM_BRANCH, m2_is_zero, 0u32, m2_base, m2_step);
+
+    |lowered_program|::begin_block_insts(@mutable handoff.program, m2_base);
+    |lowered_program|::set_block_terminator(@mutable handoff.program, m2_base, |lowered_program|::TERM_RETURN, m2_zero, 0u32, 0u32, 0u32);
+
+    |lowered_program|::begin_block_insts(@mutable handoff.program, m2_step);
+    let m2_next: u32 = emit_ping_call_arg(@mutable handoff.program, m2_step, m2_rem, decrement_argument);
+    let m2_arg_base: u32 = handoff.program.arg_count;
+    expect(|lowered_program|::append_arg(@mutable handoff.program, m2_next));
+    let m2_pong: u32 = |lowered_program|::append_inst(
+        @mutable handoff.program,
+        m2_step,
+        |lowered_program|::OP_CALL,
+        |lowered_types|::TYPE_U32,
+        20u32,
+        m2_arg_base,
+        1u64
+    );
+    |lowered_program|::set_block_terminator(@mutable handoff.program, m2_step, |lowered_program|::TERM_RETURN, m2_pong, 0u32, 0u32, 0u32);
+
+    expect(|lowered_program|::append_machine(
+        @mutable handoff.program,
+        |lowered_program|::LoweredMachine {
+            sym_id: m2_sym,
+            spec_id: 21u32,
+            param_start: m2_lstart,
+            param_count: 1u32,
+            return_type: |lowered_types|::TYPE_U32,
+            entry_block: m2_entry,
+            block_start: m2_bstart,
+            block_count: 3u32,
+            local_start: m2_lstart,
+            local_count: 1u32,
+            assembly_verbatim: false
+        }
+    ) == 2u32);
+    maybe_add_u32_param_ranking(@mutable handoff.program, include_ranking, 1u64, m2_p0_sym, m2_p0_loc);
+
+    |ext_types|::type_context_release(move ctx);
+    seal_authored_handoff(@mutable handoff, 2u64);
+    move handoff
+}
+
+machine build_chi_pong_module(
+    include_ranking: bool8,
+    decrement_argument: bool8
+) -> |chi_ir|::ChiModule
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable module: |chi_ir|::ChiModule = alloc_module();
+    let s_pkg: u32 = |chi_builder|::module_intern_string(@mutable module, "game").id;
+    let s_mod: u32 = |chi_builder|::module_intern_string(@mutable module, "pingpong").id;
+    let s_ping: u32 = |chi_builder|::module_intern_string(@mutable module, "authored_ping").id;
+    let s_pong: u32 = |chi_builder|::module_intern_string(@mutable module, "chi_pong").id;
+    let s_rem: u32 = |chi_builder|::module_intern_string(@mutable module, "remaining").id;
+    let s_tag: u32 = |chi_builder|::module_intern_string(@mutable module, "pong_loop").id;
+    let origin: |chi_vocab|::ChiOrigin = |chi_vocab|::origin_generator_location(2147504128u64, 11u32, s_tag);
+
+    let t_u32: u32 = |chi_builder|::module_add_type(
+        @mutable module,
+        |chi_builder|::make_type_scalar(|chi_vocab|::SCALAR_U32, |chi_vocab|::SECRECY_PUBLIC, |chi_vocab|::OVERFLOW_EXACT)
+    ).id;
+
+    let ping_params: [|chi_ir|::ChiParam; 1] = [|chi_ir|::ChiParam { name: s_rem, param_type: t_u32, borrow_mode: |chi_vocab|::BORROW_OWNED }];
+    let ping_p_range: |chi_ir|::ChiRange = |chi_builder|::module_add_params(@mutable module, @ping_params[..]).range;
+    let imp_ping: u32 = |chi_builder|::module_add_imported_machine(
+        @mutable module,
+        |chi_ir|::ChiImportedMachine {
+            package_name: s_pkg,
+            module_path: s_mod,
+            declaration_name: s_ping,
+            is_requirement_slot: false,
+            parameters: ping_p_range,
+            return_type: t_u32,
+            declared_reaches: empty_range(),
+            origin: origin
+        }
+    ).id;
+
+    let pong_params: [|chi_ir|::ChiParam; 1] = [|chi_ir|::ChiParam { name: s_rem, param_type: t_u32, borrow_mode: |chi_vocab|::BORROW_OWNED }];
+    let pong_p_range: |chi_ir|::ChiRange = |chi_builder|::module_add_params(@mutable module, @pong_params[..]).range;
+    let rank_term: u32 = maybe_add_pong_rank_term(@mutable module, include_ranking);
+    let rank_tag: u8 = match include_ranking {
+        true -> |chi_vocab|::RANKING_TERM,
+        false -> |chi_vocab|::RANKING_NONE
+    };
+
+    let e_rem: u32 = |chi_builder|::module_add_expr(@mutable module, |chi_builder|::make_expr_param(0u32, origin)).id;
+    let e_zero: u32 = |chi_builder|::module_add_expr(
+        @mutable module,
+        |chi_builder|::make_expr_const_int(0u64, 0i64, |chi_vocab|::SCALAR_U32, |chi_vocab|::SECRECY_PUBLIC, |chi_vocab|::OVERFLOW_EXACT, origin)
+    ).id;
+    let e_is_zero: u32 = |chi_builder|::module_add_expr(@mutable module, |chi_builder|::make_expr_binary(|chi_vocab|::BINOP_EQ, e_rem, e_zero, origin)).id;
+
+    let st_ret_zero: u32 = |chi_builder|::module_add_stmt(@mutable module, |chi_builder|::make_stmt_return(e_zero, origin)).id;
+    let base_arr: [u32; 1] = [st_ret_zero];
+    let base_stmts: |chi_ir|::ChiRange = |chi_builder|::module_add_stmt_list(@mutable module, @base_arr[..]).range;
+
+    let e_call_arg: u32 = make_pong_call_arg_expr(@mutable module, decrement_argument, origin);
+    let call_args_arr: [u32; 1] = [e_call_arg];
+    let call_args_range: |chi_ir|::ChiRange = |chi_builder|::module_add_expr_args(@mutable module, @call_args_arr[..]).range;
+    let st_rec: u32 = |chi_builder|::module_add_stmt(
+        @mutable module,
+        |chi_builder|::make_stmt_transition(|chi_vocab|::CALL_TARGET_IMPORTED_MACHINE, imp_ping, call_args_range, origin)
+    ).id;
+    let step_arr: [u32; 1] = [st_rec];
+    let step_stmts: |chi_ir|::ChiRange = |chi_builder|::module_add_stmt_list(@mutable module, @step_arr[..]).range;
+
+    let arms: [|chi_ir|::ChiMatchArm; 2] = [
+        |chi_ir|::ChiMatchArm {
+            pattern_tag: |chi_vocab|::PATTERN_BOOL_LITERAL,
+            bool_value: true,
+            has_binding: false,
+            int_lo: 0u64,
+            int_hi: 0i64,
+            case_name: 0u32,
+            binding_local: 0u32,
+            result_expr: 0u32,
+            body_stmts: base_stmts,
+            origin: origin
+        },
+        |chi_ir|::ChiMatchArm {
+            pattern_tag: |chi_vocab|::PATTERN_BOOL_LITERAL,
+            bool_value: false,
+            has_binding: false,
+            int_lo: 0u64,
+            int_hi: 0i64,
+            case_name: 0u32,
+            binding_local: 0u32,
+            result_expr: 0u32,
+            body_stmts: step_stmts,
+            origin: origin
+        }
+    ];
+    let arms_range: |chi_ir|::ChiRange = |chi_builder|::module_add_match_arms(@mutable module, @arms[..]).range;
+    let st_match: u32 = |chi_builder|::module_add_stmt(@mutable module, |chi_builder|::make_stmt_local_match(e_is_zero, arms_range, origin)).id;
+    let body_arr: [u32; 1] = [st_match];
+    let body_range: |chi_ir|::ChiRange = |chi_builder|::module_add_stmt_list(@mutable module, @body_arr[..]).range;
+
+    let m_res: |chi_builder|::ChiAppendIdResult = |chi_builder|::module_add_machine(
+        @mutable module,
+        |chi_ir|::ChiMachine {
+            name: s_pong,
+            is_public: true,
+            parent_machine: 0u32,
+            parameters: pong_p_range,
+            return_type: t_u32,
+            requires_props: empty_range(),
+            ensures_props: empty_range(),
+            reaches_services: empty_range(),
+            crashes_causes: empty_range(),
+            ranking_tag: rank_tag,
+            ranking_term: rank_term,
+            ranking_terms: empty_range(),
+            body_stmts: body_range,
+            origin: origin
+        }
+    );
+    expect(m_res.ok && m_res.id < 4294967295u32);
+    |chi_builder|::module_set_entry_machine(@mutable module, m_res.id + 1u32);
+    move module
+}
+
+public machine test_cross_origin_mutual_recursion_ranked_passes()
+    satisfies MixedCompositionTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable psi_out: |dynamic_buffer|::DynamicBuffer<u8> = alloc_zeroed_bytes(MIXED_TEST_PSI_BYTES);
+    mutable tag_buf: |dynamic_buffer|::DynamicBuffer<u8> = alloc_zeroed_bytes(64u64);
+
+    // Positive twin: both `authored_ping` and `chi_pong` carry decreasing `terminates by remaining`.
+    mutable pos_handoff: |env_api|::ExtractedChiHandoff = build_authored_ping_handoff(true, true);
+    mutable pos_env: |chi_env|::ReceivingEnvironment = alloc_env(101u64);
+    mutable pos_bindings: |env_api|::MixedHostBindings = alloc_bindings();
+    expect(|env_api|::populate_receiving_environment_from_handoff(@pos_handoff, "game", "pingpong", @mutable pos_env, @mutable pos_bindings).ok);
+    mutable pos_mod: |chi_ir|::ChiModule = build_chi_pong_module(true, true);
+    let pos_adm: |chi_admission|::AdmittedChi = admit_must_succeed(move pos_mod, @pos_env);
+    mutable pos_stubs: |env_api|::MixedStubBindingTable = alloc_stubs();
+    expect(|env_api|::mixed_stub_table_bind_authored_machine(@mutable pos_stubs, 1u32, "chi_pong"));
+    let pos_res: |env_api|::ChiCompileOutcome = |env_api|::compile_mixed_handoff_and_chi_to_psi(
+        @mutable pos_handoff,
+        @pos_adm,
+        @pos_env,
+        @pos_bindings,
+        @pos_stubs,
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable psi_out),
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable tag_buf)
+    );
+    expect(pos_res.status == |env_api|::CHI_COMPILE_OK && pos_res.entry_machine_id == 2u64);
+    expect(pos_res.written > 8u64 && pos_res.written <= psi_out.length);
+    expect(has_psiterm_magic(@|dynamic_buffer|::as_slice::<u8>(@psi_out)[0u64..pos_res.written]));
+    |env_api|::mixed_stub_table_release(move pos_stubs);
+    |chi_admission|::release_admitted_chi(move pos_adm);
+    |env_api|::mixed_host_bindings_release(move pos_bindings);
+    |chi_env|::release_receiving_environment(move pos_env);
+    |env_api|::extracted_chi_handoff_release(move pos_handoff);
+    |dynamic_buffer|::release::<u8>(move tag_buf);
+    |dynamic_buffer|::release::<u8>(move psi_out);
+}
+
+public machine test_cross_origin_mutual_recursion_unranked_and_stuck_refused()
+    satisfies MixedCompositionTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable psi_out: |dynamic_buffer|::DynamicBuffer<u8> = alloc_zeroed_bytes(MIXED_TEST_PSI_BYTES);
+    mutable tag_buf: |dynamic_buffer|::DynamicBuffer<u8> = alloc_zeroed_bytes(64u64);
+
+    // Negative twin A: unranked cross-origin mutual cycle (`chi_pong` omits `terminates by`) -> REFUSED by Stage 06!
+    mutable unranked_handoff: |env_api|::ExtractedChiHandoff = build_authored_ping_handoff(true, true);
+    mutable unranked_env: |chi_env|::ReceivingEnvironment = alloc_env(102u64);
+    mutable unranked_bindings: |env_api|::MixedHostBindings = alloc_bindings();
+    expect(|env_api|::populate_receiving_environment_from_handoff(@unranked_handoff, "game", "pingpong", @mutable unranked_env, @mutable unranked_bindings).ok);
+    mutable unranked_mod: |chi_ir|::ChiModule = build_chi_pong_module(false, true);
+    let unranked_adm: |chi_admission|::AdmittedChi = admit_must_succeed(move unranked_mod, @unranked_env);
+    mutable unranked_stubs: |env_api|::MixedStubBindingTable = alloc_stubs();
+    expect(|env_api|::mixed_stub_table_bind_authored_machine(@mutable unranked_stubs, 1u32, "chi_pong"));
+    let unranked_res: |env_api|::ChiCompileOutcome = |env_api|::compile_mixed_handoff_and_chi_to_psi(
+        @mutable unranked_handoff,
+        @unranked_adm,
+        @unranked_env,
+        @unranked_bindings,
+        @unranked_stubs,
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable psi_out),
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable tag_buf)
+    );
+    expect(unranked_res.status == |env_api|::CHI_COMPILE_ERR_STAGE06_REFUSED && unranked_res.written == 0u64);
+    |env_api|::mixed_stub_table_release(move unranked_stubs);
+    |chi_admission|::release_admitted_chi(move unranked_adm);
+    |env_api|::mixed_host_bindings_release(move unranked_bindings);
+    |chi_env|::release_receiving_environment(move unranked_env);
+    |env_api|::extracted_chi_handoff_release(move unranked_handoff);
+
+    // Negative twin B: ranked but non-decreasing preserving cross-origin cycle -> REFUSED by Stage 06!
+    mutable stuck_handoff: |env_api|::ExtractedChiHandoff = build_authored_ping_handoff(true, false);
+    mutable stuck_env: |chi_env|::ReceivingEnvironment = alloc_env(103u64);
+    mutable stuck_bindings: |env_api|::MixedHostBindings = alloc_bindings();
+    expect(|env_api|::populate_receiving_environment_from_handoff(@stuck_handoff, "game", "pingpong", @mutable stuck_env, @mutable stuck_bindings).ok);
+    mutable stuck_mod: |chi_ir|::ChiModule = build_chi_pong_module(true, false);
+    let stuck_adm: |chi_admission|::AdmittedChi = admit_must_succeed(move stuck_mod, @stuck_env);
+    mutable stuck_stubs: |env_api|::MixedStubBindingTable = alloc_stubs();
+    expect(|env_api|::mixed_stub_table_bind_authored_machine(@mutable stuck_stubs, 1u32, "chi_pong"));
+    let stuck_res: |env_api|::ChiCompileOutcome = |env_api|::compile_mixed_handoff_and_chi_to_psi(
+        @mutable stuck_handoff,
+        @stuck_adm,
+        @stuck_env,
+        @stuck_bindings,
+        @stuck_stubs,
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable psi_out),
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable tag_buf)
+    );
+    expect(stuck_res.status == |env_api|::CHI_COMPILE_ERR_STAGE06_REFUSED && stuck_res.written == 0u64);
+    |env_api|::mixed_stub_table_release(move stuck_stubs);
+    |chi_admission|::release_admitted_chi(move stuck_adm);
+    |env_api|::mixed_host_bindings_release(move stuck_bindings);
+    |chi_env|::release_receiving_environment(move stuck_env);
+    |env_api|::extracted_chi_handoff_release(move stuck_handoff);
+
+    |dynamic_buffer|::release::<u8>(move tag_buf);
+    |dynamic_buffer|::release::<u8>(move psi_out);
+}
+
+// ---------------------------------------------------------------------------
+// 3. Fail-closed stub signature / crash ceiling / unknown-target / epoch checks
+// ---------------------------------------------------------------------------
+
+machine build_simple_chi_scalar_machine(
+    name_bytes: @[u8],
+    param_scalar: u8,
+    ret_scalar: u8,
+    declare_trap: bool8
+) -> |chi_ir|::ChiModule
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable module: |chi_ir|::ChiModule = alloc_module();
+    let s_name: u32 = |chi_builder|::module_intern_string(@mutable module, name_bytes).id;
+    let s_arg: u32 = |chi_builder|::module_intern_string(@mutable module, "value").id;
+    let s_tag: u32 = |chi_builder|::module_intern_string(@mutable module, "stub_chk").id;
+    let origin: |chi_vocab|::ChiOrigin = |chi_vocab|::origin_generator_location(2147508224u64, 2u32, s_tag);
+
+    let t_param: u32 = |chi_builder|::module_add_type(
+        @mutable module,
+        |chi_builder|::make_type_scalar(param_scalar, |chi_vocab|::SECRECY_PUBLIC, |chi_vocab|::OVERFLOW_EXACT)
+    ).id;
+    let t_ret: u32 = |chi_builder|::module_add_type(
+        @mutable module,
+        |chi_builder|::make_type_scalar(ret_scalar, |chi_vocab|::SECRECY_PUBLIC, |chi_vocab|::OVERFLOW_EXACT)
+    ).id;
+    let params: [|chi_ir|::ChiParam; 1] = [|chi_ir|::ChiParam { name: s_arg, param_type: t_param, borrow_mode: |chi_vocab|::BORROW_OWNED }];
+    let p_range: |chi_ir|::ChiRange = |chi_builder|::module_add_params(@mutable module, @params[..]).range;
+    let crashes_range: |chi_ir|::ChiRange = maybe_add_trap_crash_range(@mutable module, declare_trap);
+    let e_zero: u32 = |chi_builder|::module_add_expr(
+        @mutable module,
+        |chi_builder|::make_expr_const_int(0u64, 0i64, ret_scalar, |chi_vocab|::SECRECY_PUBLIC, |chi_vocab|::OVERFLOW_EXACT, origin)
+    ).id;
+    let st_ret: u32 = |chi_builder|::module_add_stmt(@mutable module, |chi_builder|::make_stmt_return(e_zero, origin)).id;
+    let body_arr: [u32; 1] = [st_ret];
+    let body_range: |chi_ir|::ChiRange = |chi_builder|::module_add_stmt_list(@mutable module, @body_arr[..]).range;
+    let m_res: |chi_builder|::ChiAppendIdResult = |chi_builder|::module_add_machine(
+        @mutable module,
+        |chi_ir|::ChiMachine {
+            name: s_name,
+            is_public: true,
+            parent_machine: 0u32,
+            parameters: p_range,
+            return_type: t_ret,
+            requires_props: empty_range(),
+            ensures_props: empty_range(),
+            reaches_services: empty_range(),
+            crashes_causes: crashes_range,
+            ranking_tag: |chi_vocab|::RANKING_NONE,
+            ranking_term: 0u32,
+            ranking_terms: empty_range(),
+            body_stmts: body_range,
+            origin: origin
+        }
+    );
+    expect(m_res.ok && m_res.id < 4294967295u32);
+    |chi_builder|::module_set_entry_machine(@mutable module, m_res.id + 1u32);
+    move module
+}
+
+public machine test_mixed_fail_closed_stub_mismatch_and_epoch_mismatch()
+    satisfies MixedCompositionTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable psi_out: |dynamic_buffer|::DynamicBuffer<u8> = alloc_zeroed_bytes(MIXED_TEST_PSI_BYTES);
+    mutable tag_buf: |dynamic_buffer|::DynamicBuffer<u8> = alloc_zeroed_bytes(64u64);
+
+    // Case A: Environment epoch mismatch fails closed before splicing.
+    mutable h_epoch: |env_api|::ExtractedChiHandoff = build_authored_ping_handoff(false, true);
+    mutable env_one: |chi_env|::ReceivingEnvironment = alloc_env(11u64);
+    mutable env_two: |chi_env|::ReceivingEnvironment = alloc_env(22u64);
+    mutable b_epoch: |env_api|::MixedHostBindings = alloc_bindings();
+    expect(|env_api|::populate_receiving_environment_from_handoff(@h_epoch, "game", "pingpong", @mutable env_two, @mutable b_epoch).ok);
+    mutable mod_ep: |chi_ir|::ChiModule = build_simple_chi_scalar_machine("chi_ok", |chi_vocab|::SCALAR_U32, |chi_vocab|::SCALAR_U32, false);
+    let adm_ep: |chi_admission|::AdmittedChi = admit_must_succeed(move mod_ep, @env_one);
+    mutable stubs_ep: |env_api|::MixedStubBindingTable = alloc_stubs();
+    expect(|env_api|::mixed_stub_table_bind_authored_machine(@mutable stubs_ep, 1u32, "chi_ok"));
+    let res_ep: |env_api|::ChiCompileOutcome = |env_api|::compile_mixed_handoff_and_chi_to_psi(
+        @mutable h_epoch,
+        @adm_ep,
+        @env_two,
+        @b_epoch,
+        @stubs_ep,
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable psi_out),
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable tag_buf)
+    );
+    expect(res_ep.status == |env_api|::CHI_COMPILE_ERR_ENV_MISMATCH && res_ep.written == 0u64);
+    |env_api|::mixed_stub_table_release(move stubs_ep);
+    |chi_admission|::release_admitted_chi(move adm_ep);
+    |env_api|::mixed_host_bindings_release(move b_epoch);
+    |chi_env|::release_receiving_environment(move env_two);
+    |chi_env|::release_receiving_environment(move env_one);
+    |env_api|::extracted_chi_handoff_release(move h_epoch);
+
+    // Case B: Parameter type mismatch (authored stub takes u32, Chi takes u64) -> STUB_MISMATCH!
+    mutable h_param: |env_api|::ExtractedChiHandoff = build_authored_ping_handoff(false, true);
+    mutable env_p: |chi_env|::ReceivingEnvironment = alloc_env(33u64);
+    mutable b_p: |env_api|::MixedHostBindings = alloc_bindings();
+    expect(|env_api|::populate_receiving_environment_from_handoff(@h_param, "game", "pingpong", @mutable env_p, @mutable b_p).ok);
+    mutable mod_p: |chi_ir|::ChiModule = build_simple_chi_scalar_machine("chi_bad_param", |chi_vocab|::SCALAR_U64, |chi_vocab|::SCALAR_U32, false);
+    let adm_p: |chi_admission|::AdmittedChi = admit_must_succeed(move mod_p, @env_p);
+    mutable stubs_p: |env_api|::MixedStubBindingTable = alloc_stubs();
+    expect(|env_api|::mixed_stub_table_bind_authored_machine(@mutable stubs_p, 1u32, "chi_bad_param"));
+    let res_p: |env_api|::ChiCompileOutcome = |env_api|::compile_mixed_handoff_and_chi_to_psi(
+        @mutable h_param,
+        @adm_p,
+        @env_p,
+        @b_p,
+        @stubs_p,
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable psi_out),
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable tag_buf)
+    );
+    expect(res_p.status == |env_api|::CHI_COMPILE_ERR_STUB_MISMATCH && res_p.written == 0u64);
+    expect(res_p.has_origin && res_p.origin.guest_pc == 2147508224u64 && res_p.origin.op_index == 2u32);
+    |env_api|::mixed_stub_table_release(move stubs_p);
+    |chi_admission|::release_admitted_chi(move adm_p);
+    |env_api|::mixed_host_bindings_release(move b_p);
+    |chi_env|::release_receiving_environment(move env_p);
+    |env_api|::extracted_chi_handoff_release(move h_param);
+
+    // Case C: Return type mismatch (authored stub returns u32, Chi returns u64) -> STUB_MISMATCH!
+    mutable h_ret: |env_api|::ExtractedChiHandoff = build_authored_ping_handoff(false, true);
+    mutable env_r: |chi_env|::ReceivingEnvironment = alloc_env(44u64);
+    mutable b_r: |env_api|::MixedHostBindings = alloc_bindings();
+    expect(|env_api|::populate_receiving_environment_from_handoff(@h_ret, "game", "pingpong", @mutable env_r, @mutable b_r).ok);
+    mutable mod_r: |chi_ir|::ChiModule = build_simple_chi_scalar_machine("chi_bad_ret", |chi_vocab|::SCALAR_U32, |chi_vocab|::SCALAR_U64, false);
+    let adm_r: |chi_admission|::AdmittedChi = admit_must_succeed(move mod_r, @env_r);
+    mutable stubs_r: |env_api|::MixedStubBindingTable = alloc_stubs();
+    expect(|env_api|::mixed_stub_table_bind_authored_machine(@mutable stubs_r, 1u32, "chi_bad_ret"));
+    let res_r: |env_api|::ChiCompileOutcome = |env_api|::compile_mixed_handoff_and_chi_to_psi(
+        @mutable h_ret,
+        @adm_r,
+        @env_r,
+        @b_r,
+        @stubs_r,
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable psi_out),
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable tag_buf)
+    );
+    expect(res_r.status == |env_api|::CHI_COMPILE_ERR_STUB_MISMATCH && res_r.written == 0u64);
+    |env_api|::mixed_stub_table_release(move stubs_r);
+    |chi_admission|::release_admitted_chi(move adm_r);
+    |env_api|::mixed_host_bindings_release(move b_r);
+    |chi_env|::release_receiving_environment(move env_r);
+    |env_api|::extracted_chi_handoff_release(move h_ret);
+
+    // Case D: Crash ceiling mismatch (stub has no Trap route, Chi declares `crashes? Trap`) -> STUB_MISMATCH!
+    mutable h_crash: |env_api|::ExtractedChiHandoff = build_authored_ping_handoff(false, true);
+    mutable env_c: |chi_env|::ReceivingEnvironment = alloc_env(55u64);
+    mutable b_c: |env_api|::MixedHostBindings = alloc_bindings();
+    expect(|env_api|::populate_receiving_environment_from_handoff(@h_crash, "game", "pingpong", @mutable env_c, @mutable b_c).ok);
+    mutable mod_c: |chi_ir|::ChiModule = build_simple_chi_scalar_machine("chi_trap_exceeds", |chi_vocab|::SCALAR_U32, |chi_vocab|::SCALAR_U32, true);
+    let adm_c: |chi_admission|::AdmittedChi = admit_must_succeed(move mod_c, @env_c);
+    mutable stubs_c: |env_api|::MixedStubBindingTable = alloc_stubs();
+    expect(|env_api|::mixed_stub_table_bind_authored_machine(@mutable stubs_c, 1u32, "chi_trap_exceeds"));
+    let res_c: |env_api|::ChiCompileOutcome = |env_api|::compile_mixed_handoff_and_chi_to_psi(
+        @mutable h_crash,
+        @adm_c,
+        @env_c,
+        @b_c,
+        @stubs_c,
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable psi_out),
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable tag_buf)
+    );
+    expect(res_c.status == |env_api|::CHI_COMPILE_ERR_STUB_MISMATCH && res_c.written == 0u64);
+    |env_api|::mixed_stub_table_release(move stubs_c);
+    |chi_admission|::release_admitted_chi(move adm_c);
+    |env_api|::mixed_host_bindings_release(move b_c);
+    |chi_env|::release_receiving_environment(move env_c);
+    |env_api|::extracted_chi_handoff_release(move h_crash);
+
+    // Case E: Unknown Chi machine name in stub binding -> STUB_MISMATCH!
+    mutable h_unk: |env_api|::ExtractedChiHandoff = build_authored_ping_handoff(false, true);
+    mutable env_u: |chi_env|::ReceivingEnvironment = alloc_env(66u64);
+    mutable b_u: |env_api|::MixedHostBindings = alloc_bindings();
+    expect(|env_api|::populate_receiving_environment_from_handoff(@h_unk, "game", "pingpong", @mutable env_u, @mutable b_u).ok);
+    mutable mod_u: |chi_ir|::ChiModule = build_simple_chi_scalar_machine("chi_actual_name", |chi_vocab|::SCALAR_U32, |chi_vocab|::SCALAR_U32, false);
+    let adm_u: |chi_admission|::AdmittedChi = admit_must_succeed(move mod_u, @env_u);
+    mutable stubs_u: |env_api|::MixedStubBindingTable = alloc_stubs();
+    expect(|env_api|::mixed_stub_table_bind_authored_machine(@mutable stubs_u, 1u32, "nonexistent_chi_fn"));
+    let res_u: |env_api|::ChiCompileOutcome = |env_api|::compile_mixed_handoff_and_chi_to_psi(
+        @mutable h_unk,
+        @adm_u,
+        @env_u,
+        @b_u,
+        @stubs_u,
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable psi_out),
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable tag_buf)
+    );
+    expect(res_u.status == |env_api|::CHI_COMPILE_ERR_STUB_MISMATCH && res_u.written == 0u64);
+    |env_api|::mixed_stub_table_release(move stubs_u);
+    |chi_admission|::release_admitted_chi(move adm_u);
+    |env_api|::mixed_host_bindings_release(move b_u);
+    |chi_env|::release_receiving_environment(move env_u);
+    |env_api|::extracted_chi_handoff_release(move h_unk);
+
+    |dynamic_buffer|::release::<u8>(move tag_buf);
+    |dynamic_buffer|::release::<u8>(move psi_out);
+}
+
+// ---------------------------------------------------------------------------
+// 4. Cross-origin Stage 06 contract & origin attribution positive/negative twins
+// ---------------------------------------------------------------------------
+
+machine build_authored_slice_caller_handoff(
+    caller_has_precondition: bool8
+) -> |env_api|::ExtractedChiHandoff
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable handoff: |env_api|::ExtractedChiHandoff = alloc_handoff();
+    mutable ctx: |ext_types|::ExternalTypeContext = alloc_type_context();
+    expect(|ext_types|::seed_program_for_external_chi(@mutable handoff.program, @mutable ctx));
+    |lowered_program|::begin_extracted_waves(@mutable handoff.program);
+
+    let slice_u8_ty: u32 = |ext_types|::intern_slice_ref_type(@mutable handoff.program.types.pool, |lowered_types|::TYPE_U8, false);
+    expect(slice_u8_ty != 0u32);
+
+    // Machine #1 (spec_id 30): stub `stub_chi_read(bytes: @[u8], index: u64) -> u8`
+    let m1_sym: u32 = |ext_types|::allocate_symbol(
+        @mutable handoff.program,
+        @mutable ctx,
+        |publication|::KIND_MACHINE,
+        "stub_chi_read",
+        |publication|::ROOT_SYMBOL,
+        |publication|::PUB_FLAG_HAS_BODY | |publication|::PUB_FLAG_IS_PUBLIC,
+        0u8,
+        |lowered_types|::TYPE_U8
+    );
+    let m1_lstart: u32 = handoff.program.local_count;
+    let m1_bstart: u32 = handoff.program.block_count;
+    let m1_blk: u32 = |lowered_program|::append_block(@mutable handoff.program);
+    let m1_p0_sym: u32 = |ext_types|::allocate_symbol(
+        @mutable handoff.program,
+        @mutable ctx,
+        |publication|::KIND_PARAMETER,
+        "bytes",
+        m1_sym,
+        0u8,
+        0u8,
+        slice_u8_ty
+    );
+    let m1_p1_sym: u32 = |ext_types|::allocate_symbol(
+        @mutable handoff.program,
+        @mutable ctx,
+        |publication|::KIND_PARAMETER,
+        "index",
+        m1_sym,
+        0u8,
+        0u8,
+        |lowered_types|::TYPE_U64
+    );
+    let m1_p0_loc: u32 = |lowered_program|::append_local(@mutable handoff.program, m1_p0_sym, slice_u8_ty, true, false);
+    let m1_p1_loc: u32 = |lowered_program|::append_local(@mutable handoff.program, m1_p1_sym, |lowered_types|::TYPE_U64, true, false);
+    |lowered_program|::begin_block_insts(@mutable handoff.program, m1_blk);
+    _ = |lowered_program|::append_inst(@mutable handoff.program, m1_blk, |lowered_program|::OP_PARAM, slice_u8_ty, m1_p0_loc, 0u32, 0u64);
+    _ = |lowered_program|::append_inst(@mutable handoff.program, m1_blk, |lowered_program|::OP_PARAM, |lowered_types|::TYPE_U64, m1_p1_loc, 0u32, 0u64);
+    let m1_zero: u32 = |lowered_program|::append_inst(
+        @mutable handoff.program,
+        m1_blk,
+        |lowered_program|::OP_CONST_UINT,
+        |lowered_types|::TYPE_U8,
+        0u32,
+        0u32,
+        0u64
+    );
+    |lowered_program|::set_block_terminator(@mutable handoff.program, m1_blk, |lowered_program|::TERM_RETURN, m1_zero, 0u32, 0u32, 0u32);
+    expect(|lowered_program|::append_machine(
+        @mutable handoff.program,
+        |lowered_program|::LoweredMachine {
+            sym_id: m1_sym,
+            spec_id: 30u32,
+            param_start: m1_lstart,
+            param_count: 2u32,
+            return_type: |lowered_types|::TYPE_U8,
+            entry_block: m1_blk,
+            block_start: m1_bstart,
+            block_count: 1u32,
+            local_start: m1_lstart,
+            local_count: 2u32,
+            assembly_verbatim: false
+        }
+    ) == 1u32);
+
+    // Machine #2 (spec_id 31, ENTRY): `authored_caller(bytes: @[u8], index: u64) -> u8`
+    let m2_sym: u32 = |ext_types|::allocate_symbol(
+        @mutable handoff.program,
+        @mutable ctx,
+        |publication|::KIND_MACHINE,
+        "authored_caller",
+        |publication|::ROOT_SYMBOL,
+        |publication|::PUB_FLAG_HAS_BODY | |publication|::PUB_FLAG_IS_PUBLIC,
+        0u8,
+        |lowered_types|::TYPE_U8
+    );
+    let m2_lstart: u32 = handoff.program.local_count;
+    let m2_bstart: u32 = handoff.program.block_count;
+    let m2_blk: u32 = |lowered_program|::append_block(@mutable handoff.program);
+    let m2_p0_sym: u32 = |ext_types|::allocate_symbol(
+        @mutable handoff.program,
+        @mutable ctx,
+        |publication|::KIND_PARAMETER,
+        "bytes",
+        m2_sym,
+        0u8,
+        0u8,
+        slice_u8_ty
+    );
+    let m2_p1_sym: u32 = |ext_types|::allocate_symbol(
+        @mutable handoff.program,
+        @mutable ctx,
+        |publication|::KIND_PARAMETER,
+        "index",
+        m2_sym,
+        0u8,
+        0u8,
+        |lowered_types|::TYPE_U64
+    );
+    let m2_p0_loc: u32 = |lowered_program|::append_local(@mutable handoff.program, m2_p0_sym, slice_u8_ty, true, false);
+    let m2_p1_loc: u32 = |lowered_program|::append_local(@mutable handoff.program, m2_p1_sym, |lowered_types|::TYPE_U64, true, false);
+    |lowered_program|::begin_block_insts(@mutable handoff.program, m2_blk);
+    let m2_b_ssa: u32 = |lowered_program|::append_inst(@mutable handoff.program, m2_blk, |lowered_program|::OP_PARAM, slice_u8_ty, m2_p0_loc, 0u32, 0u64);
+    let m2_i_ssa: u32 = |lowered_program|::append_inst(
+        @mutable handoff.program,
+        m2_blk,
+        |lowered_program|::OP_PARAM,
+        |lowered_types|::TYPE_U64,
+        m2_p1_loc,
+        0u32,
+        0u64
+    );
+    let m2_arg_base: u32 = handoff.program.arg_count;
+    expect(|lowered_program|::append_arg(@mutable handoff.program, m2_b_ssa));
+    expect(|lowered_program|::append_arg(@mutable handoff.program, m2_i_ssa));
+    let m2_call: u32 = |lowered_program|::append_inst(
+        @mutable handoff.program,
+        m2_blk,
+        |lowered_program|::OP_CALL,
+        |lowered_types|::TYPE_U8,
+        30u32,
+        m2_arg_base,
+        2u64
+    );
+    |lowered_program|::set_block_terminator(@mutable handoff.program, m2_blk, |lowered_program|::TERM_RETURN, m2_call, 0u32, 0u32, 0u32);
+    expect(|lowered_program|::append_machine(
+        @mutable handoff.program,
+        |lowered_program|::LoweredMachine {
+            sym_id: m2_sym,
+            spec_id: 31u32,
+            param_start: m2_lstart,
+            param_count: 2u32,
+            return_type: |lowered_types|::TYPE_U8,
+            entry_block: m2_blk,
+            block_start: m2_bstart,
+            block_count: 1u32,
+            local_start: m2_lstart,
+            local_count: 2u32,
+            assembly_verbatim: false
+        }
+    ) == 2u32);
+    maybe_add_u64_idx_lt_len_clause(@mutable handoff.program, caller_has_precondition, 2u32, m2_p0_sym, m2_p1_sym);
+
+    |ext_types|::type_context_release(move ctx);
+    seal_authored_handoff(@mutable handoff, 2u64);
+    move handoff
+}
+
+machine build_chi_read_byte_u64(
+    include_precondition: bool8
+) -> |chi_ir|::ChiModule
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable module: |chi_ir|::ChiModule = alloc_module();
+    let s_tag: u32 = |chi_builder|::module_intern_string(@mutable module, "lbz").id;
+    let s_bytes: u32 = |chi_builder|::module_intern_string(@mutable module, "bytes").id;
+    let s_index: u32 = |chi_builder|::module_intern_string(@mutable module, "index").id;
+    let s_fn: u32 = |chi_builder|::module_intern_string(@mutable module, "chi_read_checked").id;
+    let origin: |chi_vocab|::ChiOrigin = |chi_vocab|::origin_generator_location(2147520512u64, 4u32, s_tag);
+
+    let t_u8: u32 = |chi_builder|::module_add_type(
+        @mutable module,
+        |chi_builder|::make_type_scalar(|chi_vocab|::SCALAR_U8, |chi_vocab|::SECRECY_PUBLIC, |chi_vocab|::OVERFLOW_EXACT)
+    ).id;
+    let t_u64: u32 = |chi_builder|::module_add_type(
+        @mutable module,
+        |chi_builder|::make_type_scalar(|chi_vocab|::SCALAR_U64, |chi_vocab|::SECRECY_PUBLIC, |chi_vocab|::OVERFLOW_EXACT)
+    ).id;
+    let t_slice: u32 = |chi_builder|::module_add_type(@mutable module, |chi_builder|::make_type_shared_slice(t_u8)).id;
+    let params: [|chi_ir|::ChiParam; 2] = [
+        |chi_ir|::ChiParam {
+            name: s_bytes,
+            param_type: t_slice,
+            borrow_mode: |chi_vocab|::BORROW_SHARED
+        },
+        |chi_ir|::ChiParam {
+            name: s_index,
+            param_type: t_u64,
+            borrow_mode: |chi_vocab|::BORROW_OWNED
+        }
+    ];
+    let p_range: |chi_ir|::ChiRange = |chi_builder|::module_add_params(@mutable module, @params[..]).range;
+    let req_range: |chi_ir|::ChiRange = maybe_add_read_byte_precondition(@mutable module, include_precondition, origin);
+    let e_b: u32 = |chi_builder|::module_add_expr(@mutable module, |chi_builder|::make_expr_param(0u32, origin)).id;
+    let e_i: u32 = |chi_builder|::module_add_expr(@mutable module, |chi_builder|::make_expr_param(1u32, origin)).id;
+    let e_ld: u32 = |chi_builder|::module_add_expr(@mutable module, |chi_builder|::make_expr_index_load(e_b, e_i, origin)).id;
+    let st_ret: u32 = |chi_builder|::module_add_stmt(@mutable module, |chi_builder|::make_stmt_return(e_ld, origin)).id;
+    let body_arr: [u32; 1] = [st_ret];
+    let body_range: |chi_ir|::ChiRange = |chi_builder|::module_add_stmt_list(@mutable module, @body_arr[..]).range;
+    let m_res: |chi_builder|::ChiAppendIdResult = |chi_builder|::module_add_machine(
+        @mutable module,
+        |chi_ir|::ChiMachine {
+            name: s_fn,
+            is_public: true,
+            parent_machine: 0u32,
+            parameters: p_range,
+            return_type: t_u8,
+            requires_props: req_range,
+            ensures_props: empty_range(),
+            reaches_services: empty_range(),
+            crashes_causes: empty_range(),
+            ranking_tag: |chi_vocab|::RANKING_NONE,
+            ranking_term: 0u32,
+            ranking_terms: empty_range(),
+            body_stmts: body_range,
+            origin: origin
+        }
+    );
+    expect(m_res.ok && m_res.id < 4294967295u32);
+    |chi_builder|::module_set_entry_machine(@mutable module, m_res.id + 1u32);
+    move module
+}
+
+public machine test_cross_origin_stage06_contract_and_origin_refusals()
+    satisfies MixedCompositionTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable psi_out: |dynamic_buffer|::DynamicBuffer<u8> = alloc_zeroed_bytes(MIXED_TEST_PSI_BYTES);
+    mutable tag_buf: |dynamic_buffer|::DynamicBuffer<u8> = alloc_zeroed_bytes(64u64);
+
+    // Positive twin: authored caller establishes `index < bytes.length` required by Chi callee -> PASS!
+    mutable h_ok: |env_api|::ExtractedChiHandoff = build_authored_slice_caller_handoff(true);
+    mutable env_ok: |chi_env|::ReceivingEnvironment = alloc_env(201u64);
+    mutable b_ok: |env_api|::MixedHostBindings = alloc_bindings();
+    expect(|env_api|::populate_receiving_environment_from_handoff(@h_ok, "mem", "slice", @mutable env_ok, @mutable b_ok).ok);
+    mutable mod_ok: |chi_ir|::ChiModule = build_chi_read_byte_u64(true);
+    let adm_ok: |chi_admission|::AdmittedChi = admit_must_succeed(move mod_ok, @env_ok);
+    mutable stubs_ok: |env_api|::MixedStubBindingTable = alloc_stubs();
+    expect(|env_api|::mixed_stub_table_bind_authored_machine(@mutable stubs_ok, 1u32, "chi_read_checked"));
+    let res_ok: |env_api|::ChiCompileOutcome = |env_api|::compile_mixed_handoff_and_chi_to_psi(
+        @mutable h_ok,
+        @adm_ok,
+        @env_ok,
+        @b_ok,
+        @stubs_ok,
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable psi_out),
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable tag_buf)
+    );
+    expect(res_ok.status == |env_api|::CHI_COMPILE_OK && res_ok.entry_machine_id == 2u64);
+    expect(res_ok.written > 8u64 && res_ok.written <= psi_out.length);
+    expect(has_psiterm_magic(@|dynamic_buffer|::as_slice::<u8>(@psi_out)[0u64..res_ok.written]));
+    |env_api|::mixed_stub_table_release(move stubs_ok);
+    |chi_admission|::release_admitted_chi(move adm_ok);
+    |env_api|::mixed_host_bindings_release(move b_ok);
+    |chi_env|::release_receiving_environment(move env_ok);
+    |env_api|::extracted_chi_handoff_release(move h_ok);
+
+    // Negative twin A: authored caller MISSING precondition required by Chi callee -> Stage 06 REFUSED!
+    mutable h_miss: |env_api|::ExtractedChiHandoff = build_authored_slice_caller_handoff(false);
+    mutable env_miss: |chi_env|::ReceivingEnvironment = alloc_env(202u64);
+    mutable b_miss: |env_api|::MixedHostBindings = alloc_bindings();
+    expect(|env_api|::populate_receiving_environment_from_handoff(@h_miss, "mem", "slice", @mutable env_miss, @mutable b_miss).ok);
+    mutable mod_miss: |chi_ir|::ChiModule = build_chi_read_byte_u64(true);
+    let adm_miss: |chi_admission|::AdmittedChi = admit_must_succeed(move mod_miss, @env_miss);
+    mutable stubs_miss: |env_api|::MixedStubBindingTable = alloc_stubs();
+    expect(|env_api|::mixed_stub_table_bind_authored_machine(@mutable stubs_miss, 1u32, "chi_read_checked"));
+    let res_miss: |env_api|::ChiCompileOutcome = |env_api|::compile_mixed_handoff_and_chi_to_psi(
+        @mutable h_miss,
+        @adm_miss,
+        @env_miss,
+        @b_miss,
+        @stubs_miss,
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable psi_out),
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable tag_buf)
+    );
+    expect(res_miss.status == |env_api|::CHI_COMPILE_ERR_STAGE06_REFUSED && res_miss.written == 0u64);
+    |env_api|::mixed_stub_table_release(move stubs_miss);
+    |chi_admission|::release_admitted_chi(move adm_miss);
+    |env_api|::mixed_host_bindings_release(move b_miss);
+    |chi_env|::release_receiving_environment(move env_miss);
+    |env_api|::extracted_chi_handoff_release(move h_miss);
+
+    // Negative twin B: spliced Chi machine body has unguarded IndexLoad -> Stage 06 REFUSED with exact guest PC & `"lbz"` tag!
+    mutable h_body: |env_api|::ExtractedChiHandoff = build_authored_slice_caller_handoff(true);
+    mutable env_body: |chi_env|::ReceivingEnvironment = alloc_env(203u64);
+    mutable b_body: |env_api|::MixedHostBindings = alloc_bindings();
+    expect(|env_api|::populate_receiving_environment_from_handoff(@h_body, "mem", "slice", @mutable env_body, @mutable b_body).ok);
+    mutable mod_body: |chi_ir|::ChiModule = build_chi_read_byte_u64(false);
+    let adm_body: |chi_admission|::AdmittedChi = admit_must_succeed(move mod_body, @env_body);
+    mutable stubs_body: |env_api|::MixedStubBindingTable = alloc_stubs();
+    expect(|env_api|::mixed_stub_table_bind_authored_machine(@mutable stubs_body, 1u32, "chi_read_checked"));
+    let res_body: |env_api|::ChiCompileOutcome = |env_api|::compile_mixed_handoff_and_chi_to_psi(
+        @mutable h_body,
+        @adm_body,
+        @env_body,
+        @b_body,
+        @stubs_body,
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable psi_out),
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable tag_buf)
+    );
+    expect(res_body.status == |env_api|::CHI_COMPILE_ERR_STAGE06_REFUSED && res_body.written == 0u64);
+    expect(res_body.has_origin && res_body.origin.kind == |chi_vocab|::ORIGIN_GENERATOR_LOCATION);
+    expect(res_body.origin.guest_pc == 2147520512u64 && res_body.origin.op_index == 4u32);
+    expect(res_body.tag_len == 3u64 && tag_buf.length >= 3u64 && |chi_ir|::bytes_equal(@|dynamic_buffer|::as_slice::<u8>(@tag_buf)[0u64..3u64], "lbz"));
+    |env_api|::mixed_stub_table_release(move stubs_body);
+    |chi_admission|::release_admitted_chi(move adm_body);
+    |env_api|::mixed_host_bindings_release(move b_body);
+    |chi_env|::release_receiving_environment(move env_body);
+    |env_api|::extracted_chi_handoff_release(move h_body);
+
+    |dynamic_buffer|::release::<u8>(move tag_buf);
+    |dynamic_buffer|::release::<u8>(move psi_out);
+}

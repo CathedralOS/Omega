@@ -28,6 +28,7 @@ public const LOWER_ERR_CAPACITY: u8 = 2u8;
 public const LOWER_ERR_INVALID_IR: u8 = 3u8;
 public const LOWER_ERR_SECRET_CONTROL_FLOW: u8 = 4u8;
 public const LOWER_ERR_UNSUPPORTED: u8 = 5u8;
+public const LOWER_ERR_STUB_MISMATCH: u8 = 6u8;
 
 const LOWER_STEP_BUDGET: u64 = 1048576u64;
 
@@ -1888,13 +1889,14 @@ machine combine_call_expr(
     {
         let machs: @[|chi_ir|::ChiMachine] = |chi_ir|::machines_view(chi_mod);
         let idx: u64 = target_index as u64;
-        let result: LoweredValue = match idx >= machs.length || idx >= 4294967294u64 {
+        let spec_u64: u64 = (tctx.chi_spec_id_base as u64) +| idx;
+        let result: LoweredValue = match idx >= machs.length || spec_u64 == 0u64 || spec_u64 >= 4294967295u64 {
             true -> failed_value(LOWER_ERR_INVALID_IR, origin),
             false -> {
                 let target_decl: |chi_ir|::ChiMachine = machs[idx];
                 let ret_ty: u32 = |ext_types|::lowered_type_for_chi_id(tctx, target_decl.return_type);
                 let ret_chi: |chi_ir|::ChiType = |ext_types|::chi_type_for_id(chi_mod, target_decl.return_type);
-                let callee_spec_id: u32 = (idx + 1u64) as u32;
+                let callee_spec_id: u32 = spec_u64 as u32;
                 let ssa: u32 = match ret_ty == 0u32 {
                     true -> 0u32,
                     false -> emit_inst_with_origin(prog, orig, chi_mod, blk, |lowered_program|::OP_CALL, ret_ty, callee_spec_id, arg_start, arg_count, origin)
@@ -1927,19 +1929,38 @@ machine combine_call_expr(
             true -> failed_value(LOWER_ERR_INVALID_IR, origin),
             false -> {
                 let meta: |ext_types|::ImportedMachineMeta = imp_metas[idx];
-                let ssa: u32 = emit_inst_with_selection_and_origin(
-                    prog,
-                    orig,
-                    chi_mod,
-                    blk,
-                    |lowered_program|::OP_BOUNDARY_CALL,
-                    meta.return_type_id,
-                    meta.boundary_app_id,
-                    arg_start,
-                    arg_count,
-                    meta.member_symbol,
-                    origin
-                );
+                let ssa: u32 = match meta.is_direct_host_machine {
+                    true ->
+                        match meta.host_spec_id == 0u32 {
+                            true -> 0u32,
+                            false ->
+                                emit_inst_with_origin(
+                                    prog,
+                                    orig,
+                                    chi_mod,
+                                    blk,
+                                    |lowered_program|::OP_CALL,
+                                    meta.return_type_id,
+                                    meta.host_spec_id,
+                                    arg_start,
+                                    arg_count,
+                                    origin
+                                )
+                        },
+                    false ->
+                        emit_inst_with_origin(
+                            prog,
+                            orig,
+                            chi_mod,
+                            blk,
+                            |lowered_program|::OP_BOUNDARY_CALL,
+                            meta.return_type_id,
+                            meta.boundary_app_id,
+                            arg_start,
+                            arg_count,
+                            origin
+                        )
+                };
                 match ssa == 0u32 {
                     true -> failed_value(LOWER_ERR_CAPACITY, origin),
                     false -> ok_value(ssa, meta.return_type_id, meta.return_chi_type)
@@ -3232,8 +3253,9 @@ machine lower_transition_leaf(
                         },
                         false ->
                             match stmt.call_target_kind {
-                                1u8 ->
-                                    match stmt.first_id >= 4294967295u32 {
+                                1u8 -> {
+                                    let target_spec_u64: u64 = (type_ctx.chi_spec_id_base as u64) +| (stmt.first_id as u64);
+                                    match target_spec_u64 == 0u64 || target_spec_u64 >= 4294967295u64 {
                                         true -> {
                                             fail_state(state, LOWER_ERR_INVALID_IR, stmt.origin);
                                             false
@@ -3246,7 +3268,7 @@ machine lower_transition_leaf(
                                                 state.current_block,
                                                 |lowered_program|::OP_CALL,
                                                 state.return_type_id,
-                                                stmt.first_id + 1u32,
+                                                target_spec_u64 as u32,
                                                 arg_base,
                                                 arg_count,
                                                 stmt.origin
@@ -3278,9 +3300,11 @@ machine lower_transition_leaf(
                                                 }
                                             }
                                         }
-                                    },
-                                3u8 ->
-                                    match stmt.first_id >= 4294967295u32 {
+                                    }
+                                },
+                                3u8 -> {
+                                    let target_spec_u64: u64 = (type_ctx.chi_spec_id_base as u64) +| (stmt.first_id as u64);
+                                    match target_spec_u64 == 0u64 || target_spec_u64 >= 4294967295u64 {
                                         true -> {
                                             fail_state(state, LOWER_ERR_INVALID_IR, stmt.origin);
                                             false
@@ -3293,7 +3317,7 @@ machine lower_transition_leaf(
                                                 state.current_block,
                                                 |lowered_program|::OP_CALL,
                                                 state.return_type_id,
-                                                stmt.first_id + 1u32,
+                                                target_spec_u64 as u32,
                                                 arg_base,
                                                 arg_count,
                                                 stmt.origin
@@ -3325,7 +3349,8 @@ machine lower_transition_leaf(
                                                 }
                                             }
                                         }
-                                    },
+                                    }
+                                },
                                 2u8 -> {
                                     let imp_metas: @[|ext_types|::ImportedMachineMeta] = |dynamic_buffer|::as_slice::<|ext_types|::ImportedMachineMeta>(@type_ctx.imported_machine_meta);
                                     let idx: u64 = stmt.first_id as u64;
@@ -3336,19 +3361,38 @@ machine lower_transition_leaf(
                                         },
                                         false -> {
                                             let meta: |ext_types|::ImportedMachineMeta = imp_metas[idx];
-                                            let call_ssa: u32 = emit_inst_with_selection_and_origin(
-                                                program,
-                                                origins,
-                                                module,
-                                                state.current_block,
-                                                |lowered_program|::OP_BOUNDARY_CALL,
-                                                meta.return_type_id,
-                                                meta.boundary_app_id,
-                                                arg_base,
-                                                arg_count,
-                                                meta.member_symbol,
-                                                stmt.origin
-                                            );
+                                            let call_ssa: u32 = match meta.is_direct_host_machine {
+                                                true ->
+                                                    match meta.host_spec_id == 0u32 {
+                                                        true -> 0u32,
+                                                        false ->
+                                                            emit_inst_with_origin(
+                                                                program,
+                                                                origins,
+                                                                module,
+                                                                state.current_block,
+                                                                |lowered_program|::OP_CALL,
+                                                                meta.return_type_id,
+                                                                meta.host_spec_id,
+                                                                arg_base,
+                                                                arg_count,
+                                                                stmt.origin
+                                                            )
+                                                    },
+                                                false ->
+                                                    emit_inst_with_origin(
+                                                        program,
+                                                        origins,
+                                                        module,
+                                                        state.current_block,
+                                                        |lowered_program|::OP_BOUNDARY_CALL,
+                                                        meta.return_type_id,
+                                                        meta.boundary_app_id,
+                                                        arg_base,
+                                                        arg_count,
+                                                        stmt.origin
+                                                    )
+                                            };
                                             match call_ssa == 0u32 {
                                                 true -> {
                                                     fail_state(state, LOWER_ERR_CAPACITY, stmt.origin);
@@ -4013,21 +4057,24 @@ machine lower_single_machine(
     type_ctx: @mutable |ext_types|::ExternalTypeContext,
     origins: @mutable |ext_origins|::ChiOriginTable,
     module: @|chi_ir|::ChiModule,
-    machine_slot: u64,
+    chi_machine_index: u64,
     decl: |chi_ir|::ChiMachine
 ) -> LowerAdmittedOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: LowerAdmittedOutcome = match machine_slot >= 4294967294u64 {
+    let program_machine_slot: u64 = type_ctx.chi_machine_slot_base +| chi_machine_index;
+    let program_spec_u64: u64 = (type_ctx.chi_spec_id_base as u64) +| chi_machine_index;
+    let outcome: LowerAdmittedOutcome = match chi_machine_index >= 4294967294u64 || program_machine_slot >= 4294967294u64 || program_spec_u64 == 0u64
+            || program_spec_u64 >= 4294967295u64 {
         true -> outcome_error(LOWER_ERR_CAPACITY, decl.origin, origins, module),
         false -> {
-            let machine_sym: u32 = |ext_types|::machine_symbol_at(@$type_ctx, machine_slot as u32);
+            let machine_sym: u32 = |ext_types|::machine_symbol_at(@$type_ctx, chi_machine_index as u32);
             let ret_ty: u32 = |ext_types|::lowered_type_for_chi_id(@$type_ctx, decl.return_type);
             let ret_chi: |chi_ir|::ChiType = |ext_types|::chi_type_for_id(module, decl.return_type);
             match machine_sym == 0u32 || ret_ty == 0u32 {
                 true -> outcome_error(LOWER_ERR_INVALID_IR, decl.origin, origins, module),
                 false ->
-                    match machine_state_create(machine_slot, machine_sym, decl, ret_ty, ret_chi) {
+                    match machine_state_create(program_machine_slot, machine_sym, decl, ret_ty, ret_chi) {
                         MachineLowerStateOutcome::Failed -> outcome_error(LOWER_ERR_CAPACITY, decl.origin, origins, module),
                         MachineLowerStateOutcome::Ok { state as created } -> {
                             mutable state: MachineLowerState = move created;
@@ -4081,7 +4128,7 @@ machine lower_single_machine(
                                 program,
                                 |lowered_program|::LoweredMachine {
                                     sym_id: machine_sym,
-                                    spec_id: (machine_slot + 1u64) as u32,
+                                    spec_id: program_spec_u64 as u32,
                                     param_start: local_start,
                                     param_count: decl.parameters.count,
                                     return_type: ret_ty,
@@ -4096,7 +4143,7 @@ machine lower_single_machine(
                             let mach_orig_slot: u32 = |ext_origins|::origin_table_intern(origins, decl.origin, module);
                             match mach_orig_slot != 0u32 {
                                 true -> {
-                                    _ = |ext_origins|::origin_table_record_machine(origins, machine_slot, mach_orig_slot);
+                                    _ = |ext_origins|::origin_table_record_machine(origins, program_machine_slot, mach_orig_slot);
                                 },
                                 false -> {}
                             };
@@ -4104,7 +4151,7 @@ machine lower_single_machine(
                                 program,
                                 module,
                                 @$type_ctx,
-                                machine_slot,
+                                program_machine_slot,
                                 machine_sym,
                                 decl,
                                 |dynamic_buffer|::as_slice::<u32>(@state.param_sym_ids),
@@ -4230,6 +4277,49 @@ machine lower_single_machine(
     }
 }
 
+public machine lower_all_chi_machines_into_program(
+    program: @mutable |lowered_program|::LoweredProgram,
+    type_ctx: @mutable |ext_types|::ExternalTypeContext,
+    origins: @mutable |ext_origins|::ChiOriginTable,
+    module: @|chi_ir|::ChiModule
+) -> LowerAdmittedOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let machines: @[|chi_ir|::ChiMachine] = |chi_ir|::machines_view(module);
+    lower_loop(program, type_ctx, origins, module, machines, 0u64)
+
+    machine lower_loop(
+        prog: @mutable |lowered_program|::LoweredProgram,
+        tctx: @mutable |ext_types|::ExternalTypeContext,
+        orig: @mutable |ext_origins|::ChiOriginTable,
+        chi_mod: @|chi_ir|::ChiModule,
+        all_machs: @[|chi_ir|::ChiMachine],
+        cursor: u64
+    ) -> LowerAdmittedOutcome
+        requires cursor <= all_machs.length
+        terminates by all_machs.length - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let done: LowerAdmittedOutcome = match cursor == all_machs.length {
+            true -> LowerAdmittedOutcome {
+                    ok: true,
+                    error_code: LOWER_OK,
+                    origin: |chi_vocab|::origin_none(),
+                    tag_offset: 0u32,
+                    tag_len: 0u32
+                },
+            false -> {
+                let step: LowerAdmittedOutcome = lower_single_machine(prog, tctx, orig, chi_mod, cursor, all_machs[cursor]);
+                match !step.ok {
+                    true -> step,
+                    false -> lower_loop(prog, tctx, orig, chi_mod, all_machs, cursor + 1u64)
+                }
+            }
+        };
+        done
+    }
+}
+
 public machine lower_admitted_chi_to_handoff(
     admitted: @|chi_admission|::AdmittedChi,
     environment: @|chi_env|::ReceivingEnvironment,
@@ -4262,7 +4352,7 @@ public machine lower_admitted_chi_to_handoff(
                         true -> outcome_error(LOWER_ERR_INVALID_IR, |chi_vocab|::origin_none(), origins, module),
                         false -> {
                             |lowered_program|::begin_extracted_waves(@mutable handoff.program);
-                            let all_ok: LowerAdmittedOutcome = lower_all_machines(@mutable handoff.program, @mutable type_ctx, origins, module, machines, 0u64);
+                            let all_ok: LowerAdmittedOutcome = lower_all_chi_machines_into_program(@mutable handoff.program, @mutable type_ctx, origins, module);
                             match !all_ok.ok {
                                 true -> all_ok,
                                 false -> {
@@ -4296,35 +4386,4 @@ public machine lower_admitted_chi_to_handoff(
             }
     };
     outcome
-
-    machine lower_all_machines(
-        prog: @mutable |lowered_program|::LoweredProgram,
-        tctx: @mutable |ext_types|::ExternalTypeContext,
-        orig: @mutable |ext_origins|::ChiOriginTable,
-        chi_mod: @|chi_ir|::ChiModule,
-        all_machs: @[|chi_ir|::ChiMachine],
-        cursor: u64
-    ) -> LowerAdmittedOutcome
-        requires cursor <= all_machs.length
-        terminates by all_machs.length - cursor
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let done: LowerAdmittedOutcome = match cursor == all_machs.length {
-            true -> LowerAdmittedOutcome {
-                    ok: true,
-                    error_code: LOWER_OK,
-                    origin: |chi_vocab|::origin_none(),
-                    tag_offset: 0u32,
-                    tag_len: 0u32
-                },
-            false -> {
-                let step: LowerAdmittedOutcome = lower_single_machine(prog, tctx, orig, chi_mod, cursor, all_machs[cursor]);
-                match !step.ok {
-                    true -> step,
-                    false -> lower_all_machines(prog, tctx, orig, chi_mod, all_machs, cursor + 1u64)
-                }
-            }
-        };
-        done
-    }
 }

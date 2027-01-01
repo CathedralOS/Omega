@@ -3,6 +3,8 @@
 
 use driver/complexity.omg;
 use driver/external_chi/compile_chi.omg as ext_compile;
+use driver/external_chi/mixed_composition.omg as ext_mixed;
+use driver/external_chi/origins.omg as ext_origins;
 use driver/extracted_handoff.omg;
 use driver/handoff_publication.omg;
 use driver/program_waves.omg;
@@ -22,8 +24,22 @@ public const CHI_COMPILE_ERR_STAGE06_REFUSED: u8 = |ext_compile|::CHI_COMPILE_ER
 public const CHI_COMPILE_ERR_STAGE07_PUBLISH: u8 = |ext_compile|::CHI_COMPILE_ERR_STAGE07_PUBLISH;
 public const CHI_COMPILE_ERR_CAPACITY: u8 = |ext_compile|::CHI_COMPILE_ERR_CAPACITY;
 public const CHI_COMPILE_ERR_OUTPUT_TOO_SMALL: u8 = |ext_compile|::CHI_COMPILE_ERR_OUTPUT_TOO_SMALL;
+public const CHI_COMPILE_ERR_STUB_MISMATCH: u8 = |ext_compile|::CHI_COMPILE_ERR_STUB_MISMATCH;
+public const MIXED_STUB_KIND_AUTHORED_MACHINE: u8 = |ext_mixed|::MIXED_STUB_KIND_AUTHORED_MACHINE;
+public const MIXED_STUB_KIND_BOUNDARY_SLOT: u8 = |ext_mixed|::MIXED_STUB_KIND_BOUNDARY_SLOT;
 
 public data ChiCompileOutcome = |ext_compile|::ChiCompileOutcome;
+public data ChiOriginTable = |ext_origins|::ChiOriginTable;
+public data ChiOriginTableOutcome = |ext_origins|::ChiOriginTableOutcome;
+public data BoundHostNominal = |ext_mixed|::BoundHostNominal;
+public data BoundHostMachine = |ext_mixed|::BoundHostMachine;
+public data MixedHostBindings = |ext_mixed|::MixedHostBindings;
+public data MixedHostBindingsOutcome = |ext_mixed|::MixedHostBindingsOutcome;
+public data MixedStubBinding = |ext_mixed|::MixedStubBinding;
+public data MixedStubBindingTable = |ext_mixed|::MixedStubBindingTable;
+public data MixedStubBindingTableOutcome = |ext_mixed|::MixedStubBindingTableOutcome;
+public data MixedPopulateOutcome = |ext_mixed|::MixedPopulateOutcome;
+public data MixedSpliceOutcome = |ext_mixed|::MixedSpliceOutcome;
 public data ExtractedChiHandoff = |extracted_handoff|::ExtractedChiHandoff;
 public data ExtractedChiHandoffCreateOutcome = |extracted_handoff|::ExtractedChiHandoffCreateOutcome;
 public data HandoffPublishResult = |handoff_publication|::HandoffPublishResult;
@@ -107,4 +123,135 @@ public machine compile_chi_bytes_to_psiart(
     reaches |virtual_memory|::OsPageMemory
 {
     |ext_compile|::compile_chi_bytes_to_psiart(chi_bytes, environment, psiart_output, tag_output)
+}
+
+public machine mixed_host_bindings_create(
+) -> MixedHostBindingsOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    |ext_mixed|::mixed_host_bindings_create()
+}
+
+public machine mixed_host_bindings_release(
+    bindings: MixedHostBindings
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |ext_mixed|::mixed_host_bindings_release(move bindings);
+}
+
+public machine mixed_stub_table_create(
+) -> MixedStubBindingTableOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    |ext_mixed|::mixed_stub_table_create()
+}
+
+public machine mixed_stub_table_release(
+    table: MixedStubBindingTable
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |ext_mixed|::mixed_stub_table_release(move table);
+}
+
+public machine mixed_stub_table_bind_authored_machine(
+    table: @mutable MixedStubBindingTable,
+    authored_machine_id: u32,
+    chi_machine_name: @[u8]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |ext_mixed|::mixed_stub_table_bind_authored_machine(table, authored_machine_id, chi_machine_name)
+}
+
+public machine mixed_stub_table_bind_boundary_slot(
+    table: @mutable MixedStubBindingTable,
+    boundary_app_id: u32,
+    chi_machine_name: @[u8]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |ext_mixed|::mixed_stub_table_bind_boundary_slot(table, boundary_app_id, chi_machine_name)
+}
+
+public machine populate_receiving_environment_from_handoff(
+    handoff: @ExtractedChiHandoff,
+    package_name: @[u8],
+    module_path: @[u8],
+    environment: @mutable |chi_env|::ReceivingEnvironment,
+    bindings: @mutable MixedHostBindings
+) -> MixedPopulateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    |ext_mixed|::populate_receiving_environment_from_handoff(handoff, package_name, module_path, environment, bindings)
+}
+
+public machine splice_admitted_chi_into_handoff(
+    handoff: @mutable ExtractedChiHandoff,
+    admitted: @|chi_admission|::AdmittedChi,
+    environment: @|chi_env|::ReceivingEnvironment,
+    bindings: @MixedHostBindings,
+    stub_bindings: @MixedStubBindingTable,
+    origins: @mutable ChiOriginTable
+) -> MixedSpliceOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    |ext_mixed|::splice_admitted_chi_into_handoff(handoff, admitted, environment, bindings, stub_bindings, origins)
+}
+
+public machine compile_mixed_handoff_and_chi_to_psi(
+    handoff: @mutable ExtractedChiHandoff,
+    admitted: @|chi_admission|::AdmittedChi,
+    environment: @|chi_env|::ReceivingEnvironment,
+    bindings: @MixedHostBindings,
+    stub_bindings: @MixedStubBindingTable,
+    psi_output: @mutable [u8],
+    tag_output: @mutable [u8]
+) -> ChiCompileOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    |ext_mixed|::compile_mixed_handoff_and_chi_to_psi(handoff, admitted, environment, bindings, stub_bindings, psi_output, tag_output)
+}
+
+public machine compile_mixed_handoff_and_chi_to_psiart(
+    handoff: @mutable ExtractedChiHandoff,
+    admitted: @|chi_admission|::AdmittedChi,
+    environment: @|chi_env|::ReceivingEnvironment,
+    bindings: @MixedHostBindings,
+    stub_bindings: @MixedStubBindingTable,
+    psiart_output: @mutable [u8],
+    tag_output: @mutable [u8]
+) -> ChiCompileOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    |ext_mixed|::compile_mixed_handoff_and_chi_to_psiart(handoff, admitted, environment, bindings, stub_bindings, psiart_output, tag_output)
+}
+
+public machine compile_mixed_handoff_and_chi_bytes_to_psi(
+    handoff: @mutable ExtractedChiHandoff,
+    chi_bytes: @[u8],
+    environment: @|chi_env|::ReceivingEnvironment,
+    bindings: @MixedHostBindings,
+    stub_bindings: @MixedStubBindingTable,
+    psi_output: @mutable [u8],
+    tag_output: @mutable [u8]
+) -> ChiCompileOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    |ext_mixed|::compile_mixed_handoff_and_chi_bytes_to_psi(handoff, chi_bytes, environment, bindings, stub_bindings, psi_output, tag_output)
+}
+
+public machine compile_mixed_handoff_and_chi_bytes_to_psiart(
+    handoff: @mutable ExtractedChiHandoff,
+    chi_bytes: @[u8],
+    environment: @|chi_env|::ReceivingEnvironment,
+    bindings: @MixedHostBindings,
+    stub_bindings: @MixedStubBindingTable,
+    psiart_output: @mutable [u8],
+    tag_output: @mutable [u8]
+) -> ChiCompileOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    |ext_mixed|::compile_mixed_handoff_and_chi_bytes_to_psiart(handoff, chi_bytes, environment, bindings, stub_bindings, psiart_output, tag_output)
 }

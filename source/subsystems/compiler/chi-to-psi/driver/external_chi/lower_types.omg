@@ -36,6 +36,8 @@ public data NominalMemberMeta [copy] {
 }
 
 public data ImportedMachineMeta [copy] {
+    is_direct_host_machine: bool8;
+    host_spec_id: u32;
     trait_symbol: u32;
     member_symbol: u32;
     boundary_app_id: u32;
@@ -54,6 +56,8 @@ public data ImportedParamMeta [copy] {
 
 public data ExternalTypeContext [linear] {
     next_symbol: u32;
+    chi_machine_slot_base: u64;
+    chi_spec_id_base: u32;
     chi_type_to_lowered: |dynamic_buffer|::DynamicBuffer<u32>;
     local_nominal_meta: |dynamic_buffer|::DynamicBuffer<NominalLoweringMeta>;
     imported_nominal_meta: |dynamic_buffer|::DynamicBuffer<NominalLoweringMeta>;
@@ -230,6 +234,8 @@ public machine type_context_create(
                     ExternalTypeContextOutcome::Ok {
                         context: ExternalTypeContext {
                             next_symbol: 2u32,
+                            chi_machine_slot_base: 0u64,
+                            chi_spec_id_base: 1u32,
                             chi_type_to_lowered: move chi_type_to_lowered,
                             local_nominal_meta: move local_nominal_meta,
                             imported_nominal_meta: move imported_nominal_meta,
@@ -253,6 +259,8 @@ public machine type_context_release(
 {
     let {
         next_symbol as _,
+        chi_machine_slot_base as _,
+        chi_spec_id_base as _,
         chi_type_to_lowered,
         local_nominal_meta,
         imported_nominal_meta,
@@ -978,7 +986,7 @@ machine find_host_machine_index(
     outcome
 }
 
-machine append_member_name(
+public machine append_member_name(
     context: @mutable ExternalTypeContext,
     name_bytes: @[u8]
 ) -> u64
@@ -1907,7 +1915,7 @@ public machine register_all_declarations_and_types(
                                         allocate_symbol(
                                             prog,
                                             ctx,
-                                            |publication|::KIND_MACHINE,
+                                            |publication|::KIND_STATE,
                                             decl_name,
                                             trait_sym,
                                             |publication|::PUB_FLAG_IS_PUBLIC,
@@ -1916,7 +1924,11 @@ public machine register_all_declarations_and_types(
                                         )
                                 };
                                 let app_idx: u64 = prog.types.boundary_count;
-                                let app_ok: bool8 = member_sym != 0u32 && app_idx < 4294967294u64 && |lowered_types|::push_boundary_application(
+                                let app_ok: bool8 = member_sym != 0u32 && app_idx < 4294967294u64 && |lowered_types|::set_boundary_owner(
+                                    @mutable prog.types,
+                                    (member_sym - 1u32) as u64,
+                                    trait_sym
+                                ) && |lowered_types|::push_boundary_application(
                                     @mutable prog.types,
                                     |lowered_types|::BoundaryApplication { symbol: member_sym, receiver: 0u32, signature: sig_ty, .. }
                                 );
@@ -1926,6 +1938,8 @@ public machine register_all_declarations_and_types(
                                         let pushed_meta: bool8 = |dynamic_buffer|::push_in_place::<ImportedMachineMeta>(
                                             @mutable ctx.imported_machine_meta,
                                             ImportedMachineMeta {
+                                                is_direct_host_machine: false,
+                                                host_spec_id: 0u32,
                                                 trait_symbol: trait_sym,
                                                 member_symbol: member_sym,
                                                 boundary_app_id: (app_idx + 1u64) as u32,
