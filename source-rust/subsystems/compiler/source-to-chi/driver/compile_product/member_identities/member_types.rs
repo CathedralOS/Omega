@@ -1053,6 +1053,26 @@ impl Encoder<'_> {
                     ],
                 ));
             }
+            if row.kind == TypeKind::ClassifiedScalar
+                && row.data_second == typed_trees::side_table::SECRECY_MODALITY_SECRET
+            {
+                let scalar_carrier =
+                    TypeId::new(row.data_first).ok_or("member type lost classified carrier")?;
+                let nominal = match self.qualification {
+                    Qualification::Ordinary => "Secret".to_owned(),
+                    Qualification::PackageQualified => compound(
+                        application_identity::type_identity::vocabulary::NameForm::CompilerType,
+                        [atom(Label::Atom, "Secret")],
+                    ),
+                };
+                return Ok(compound(
+                    TypeForm::Generic,
+                    [
+                        atom(Label::Name, &nominal),
+                        self.closed(scalar_carrier, false, depth + 1)?,
+                    ],
+                ));
+            }
             let primitive = match carrier {
                 _ if row.kind == TypeKind::Bool => pool.scalar_name(carrier),
                 TypeId::ADDRESS => Some("address".to_owned()),
