@@ -79,61 +79,131 @@ machine prepare<'a>(
         |frontend|::Stage06WorkspaceCreateOutcome::Failed -> false,
         |frontend|::Stage06WorkspaceCreateOutcome::Ok { workspace as owned } -> {
             mutable workspace: |frontend|::Stage06Workspace = move owned;
-            let ready: bool8 = match |buffer|::allocate_zeroed::<u8>(0) {
-                |buffer|::CreateOutcome::Failed -> false,
-                |buffer|::CreateOutcome::Ok { buffer as subject_storage } -> {
-                    mutable subject: |buffer|::DynamicBuffer<u8> = move subject_storage;
-                    let ok: bool8 = match |page_slabs|::allocate_root() {
-                        |page_slabs|::Allocation::Failed -> false,
-                        |page_slabs|::Allocation::Ready { slabs as pages_owned } -> {
-                            mutable root: |page_slabs|::PageStorage = move pages_owned;
-                            work.project.reviewing = true;
-                            let loaded: bool8 = blocks? |build|::load_source(
-                                source,
-                                selection.inventory,
-                                selection.prefix,
-                                selection.manifest,
-                                selection.entry,
-                                selection.request.verbose,
-                                true,
-                                @mutable work.project,
-                                @mutable subject,
-                                @mutable workspace,
-                                @mutable root
-                            );
-                            work.project.loaded = loaded;
-                            match |build|::allocate_batch(move root, @mutable work.project) {
-                                |build|::BatchAllocation::Failed -> false,
-                                |build|::BatchAllocation::Ready { storage as allocated } -> {
-                                    mutable storage: |build|::BatchStorage = move allocated;
-                                    let installed: bool8 = loaded && storage.pages in |build|::BatchPages::Build && blocks? |build|::install_directories(
-                                        @mutable storage.pages.buffers.directories,
-                                        directories
-                                    );
-                                    let checked: bool8 = installed && blocks? compile_selection(
-                                        selection,
-                                        ids,
-                                        batch,
-                                        work,
-                                        @mutable workspace,
-                                        @mutable storage,
-                                        @mutable subject
-                                    );
-                                    |build|::release_batch(move storage);
-                                    checked
-                                }
-                            }
-                        }
-                    };
-                    |buffer|::release::<u8>(move subject);
-                    ok
-                }
-            };
+            let ready: bool8 = blocks? allocate_subject(selection, source, directories, ids, batch, work, @mutable workspace);
             |frontend|::stage06_workspace_release(move workspace);
             ready
         }
     };
     result
+}
+
+machine allocate_subject<'a>(
+    selection: Selection<'a>,
+    source: @[u8],
+    directories: @mutable |directory_inputs|::Scope,
+    ids: @[u64],
+    batch: @mutable |fresh|::Batch,
+    work: @mutable Workspace,
+    workspace: @mutable |frontend|::Stage06Workspace
+) -> bool8
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let result: bool8 = match |buffer|::allocate_zeroed::<u8>(0) {
+        |buffer|::CreateOutcome::Failed -> false,
+        |buffer|::CreateOutcome::Ok { buffer as owned } -> {
+            mutable subject: |buffer|::DynamicBuffer<u8> = move owned;
+            let ok: bool8 = blocks? load_manifest(selection, source, directories, ids, batch, work, workspace, @mutable subject);
+            |buffer|::release::<u8>(move subject);
+            ok
+        }
+    };
+    result
+}
+
+machine load_manifest<'a>(
+    selection: Selection<'a>,
+    source: @[u8],
+    directories: @mutable |directory_inputs|::Scope,
+    ids: @[u64],
+    batch: @mutable |fresh|::Batch,
+    work: @mutable Workspace,
+    workspace: @mutable |frontend|::Stage06Workspace,
+    subject: @mutable |buffer|::DynamicBuffer<u8>
+) -> bool8
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let result: bool8 = match |page_slabs|::allocate_root() {
+        |page_slabs|::Allocation::Failed -> false,
+        |page_slabs|::Allocation::Ready { slabs as pages_owned } -> {
+            mutable root: |page_slabs|::PageStorage = move pages_owned;
+            work.project.reviewing = true;
+            let loaded: bool8 = blocks? |build|::load_source(
+                source,
+                selection.inventory,
+                selection.prefix,
+                selection.manifest,
+                selection.entry,
+                selection.request.verbose,
+                true,
+                @mutable work.project,
+                subject,
+                workspace,
+                @mutable root
+            );
+            work.project.loaded = loaded;
+            blocks? plan_selection(selection, directories, ids, batch, work, workspace, subject, move root)
+        }
+    };
+    result
+}
+
+machine plan_selection<'a>(
+    selection: Selection<'a>,
+    directories: @mutable |directory_inputs|::Scope,
+    ids: @[u64],
+    batch: @mutable |fresh|::Batch,
+    work: @mutable Workspace,
+    workspace: @mutable |frontend|::Stage06Workspace,
+    subject: @mutable |buffer|::DynamicBuffer<u8>,
+    root: |page_slabs|::PageStorage
+) -> bool8
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let result: bool8 = match |build|::allocate_batch(move root, @mutable work.project) {
+        |build|::BatchAllocation::Failed -> false,
+        |build|::BatchAllocation::Ready { storage as allocated } -> {
+            mutable storage: |build|::BatchStorage = move allocated;
+            let checked: bool8 = blocks? install_selection(selection, directories, ids, batch, work, workspace, subject, @mutable storage);
+            |build|::release_batch(move storage);
+            checked
+        }
+    };
+    result
+}
+
+machine install_selection<'a>(
+    selection: Selection<'a>,
+    directories: @mutable |directory_inputs|::Scope,
+    ids: @[u64],
+    batch: @mutable |fresh|::Batch,
+    work: @mutable Workspace,
+    workspace: @mutable |frontend|::Stage06Workspace,
+    subject: @mutable |buffer|::DynamicBuffer<u8>,
+    storage: @mutable |build|::BatchStorage
+) -> bool8
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let installed: bool8 = work.project.loaded && storage.pages in |build|::BatchPages::Build && blocks? |build|::install_directories(
+        @mutable storage.pages.buffers.directories,
+        directories
+    );
+    installed && blocks? compile_selection(selection, ids, batch, work, workspace, storage, subject)
 }
 
 machine compile_selection<'a>(
