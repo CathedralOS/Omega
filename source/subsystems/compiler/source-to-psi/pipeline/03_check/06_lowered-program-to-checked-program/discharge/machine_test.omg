@@ -6020,3 +6020,280 @@ public machine test_decl_app_live_wave_lookup_and_bloom_twins()
         }
     };
 }
+
+// Positive + fail-closed negative twins for `OP_FIELD_READ` data-invariant
+// interval propagation (`S3-BYTE-VIEW-PARAMS` â€” e.g. `byte_view_parameters`
+// and `windows_x64_scalar_signature` copying `signature.parameter_count` from
+// `@BoundarySignature` (`requires parameter_count <= 32`) into `CallPlan`
+// (`requires parameter_count <= 32`)).
+machine test_field_read_data_invariant_interval_restoration_twins()
+    satisfies SymbolicMachineCoordinatorTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // Case 1 (Positive): direct `@Sig` (`requires parameter_count <= 32`) -> `@mutable Plan` (`requires parameter_count <= 32`) ADMITS.
+    run_field_read_inv_case(32u64, false, false, false, true, true, |cverdict|::CHECK_REFUSAL_NONE);
+    // Case 2 (Positive): immutable `let count = sig.parameter_count; plan.parameter_count = count;` ADMITS.
+    run_field_read_inv_case(32u64, true, false, false, true, true, |cverdict|::CHECK_REFUSAL_NONE);
+    // Case 3 (Negative): wider `@WideSig` (`requires parameter_count <= 64`) -> `Plan` (`<= 32`) REFUSES DOMAIN_RESTORATION.
+    run_field_read_inv_case(64u64, false, false, false, true, false, |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+    // Case 4 (Negative): unconstrained `@RawSig` (no data invariant) -> `Plan` (`<= 32`) REFUSES DOMAIN_RESTORATION.
+    run_field_read_inv_case(32u64, false, false, false, false, false, |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+    // Case 5 (Negative): mutated `@mutable Sig` (`sig.parameter_count = 99; plan.parameter_count = sig.parameter_count;`) REFUSES (no self-justification!).
+    run_field_read_inv_case(32u64, false, true, false, true, false, |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+    // Case 6 (Negative): shared reborrow of mutated `@mutable Sig` (`sig.parameter_count = 99; let c = @$sig; plan.parameter_count = c.parameter_count;`) REFUSES!
+    run_field_read_inv_case(32u64, false, true, true, true, false, |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+
+    machine run_field_read_inv_case(
+        src_upper_bound: u64,
+        via_immutable_local: bool8,
+        mutate_src_first: bool8,
+        via_shared_reborrow: bool8,
+        src_has_invariant: bool8,
+        expect_admitted: bool8,
+        expected_refusal: u8
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        match |lp_ir|::lowered_program_create() {
+            |lp_ir|::LoweredProgramCreateOutcome::Failed -> assert_coord(false),
+            |lp_ir|::LoweredProgramCreateOutcome::Ok { program as prog_init } -> {
+                mutable program: |lp_ir|::LoweredProgram = move prog_init;
+                run_field_read_inv_body(
+                    src_upper_bound,
+                    via_immutable_local,
+                    mutate_src_first,
+                    via_shared_reborrow,
+                    src_has_invariant,
+                    expect_admitted,
+                    expected_refusal,
+                    @mutable program
+                );
+                |lp_ir|::lowered_program_release(move program);
+            }
+        };
+    }
+
+    machine run_field_read_inv_body(
+        src_upper_bound: u64,
+        via_immutable_local: bool8,
+        mutate_src_first: bool8,
+        via_shared_reborrow: bool8,
+        src_has_invariant: bool8,
+        expect_admitted: bool8,
+        expected_refusal: u8,
+        program: @mutable |lp_ir|::LoweredProgram
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        |lp_ir|::init_lowered_program(program);
+
+        // Seed type pool:
+        // 16: data Src (sym 1)
+        // 17: data Dst (sym 2)
+        // 18: @Src (shared ref to 16)
+        // 19: @mutable Src (mut ref to 16)
+        // 20: @mutable Dst (mut ref to 17)
+        assert_coord(|lp_ty|::ensure_type_pool_capacity(@mutable program.types.pool, 24u64));
+        seed_record_types(@mutable program.types.pool);
+
+        // Field 0 (for Src, sym 1): field symbol 101, type u64 (`TYPE_U64`).
+        // Field 1 (for Dst, sym 2): field symbol 201, type u64 (`TYPE_U64`).
+        _ = |lp_ir|::set_fields_at(program, 0u64, |lp_ir|::SourceField { symbol: 101u32, type_id: |lp_ty|::TYPE_U64,.. });
+        _ = |lp_ir|::set_fields_at(program, 1u64, |lp_ir|::SourceField { symbol: 201u32, type_id: |lp_ty|::TYPE_U64,.. });
+        program.field_count = 2u64;
+        |lp_ir|::set_record_at(program, 0u64, |lp_ir|::SourceRecord::Fields { first: 0u32, count: 1u32 });
+        |lp_ir|::set_record_at(program, 1u64, |lp_ir|::SourceRecord::Fields { first: 1u32, count: 1u32 });
+
+        // Build `data_invariants` in `program.symbolic_catalog.contract_props`:
+        let int_u64_id: u32 = intern_u64_ity(@mutable program.symbolic_catalog.contract_props);
+        assert_coord(int_u64_id != |sa|::SYMBOLIC_NONE);
+        let u64_stype_id: u32 = |sa|::symbolic_arena_intern_scalar_type(
+            @mutable program.symbolic_catalog.contract_props,
+            |sa|::ScalarTypeRow {
+                kind: |scalars|::SCALAR_TYPE_INTEGER,
+                int_carrier: |scalars|::INT_CARRIER_FIXED,
+                int_sign: 0u8,
+                float_format: 0u8,
+                int_bits: 64u16,
+                callable_contract_id: 0u64
+            }
+        );
+        assert_coord(u64_stype_id != |sa|::SYMBOLIC_NONE);
+
+        // Dst invariant (always): `field 201 <= 32`
+        let dst_step: [|sa|::ReadStepRow; 1] = [|sa|::ReadStepRow { proj_kind: 0u8, path_seg_kind: |st|::PATH_SEG_FIELD, payload: 201u64, index_term_id: |sa|::SYMBOLIC_NONE }];
+        let dst_fld_term: u32 = |sa|::symbolic_arena_intern_scalar_structural_read(
+            @mutable program.symbolic_catalog.contract_props,
+            |st|::PLACE_VERSION_CURRENT,
+            0u64,
+            u64_stype_id,
+            @dst_step[..]
+        );
+        let lit_32: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable program.symbolic_catalog.contract_props, int_u64_id, 32u64, false);
+        let dst_prop: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+            @mutable program.symbolic_catalog.contract_props,
+            |sa|::PROP_NODE_LESS_OR_EQUAL,
+            dst_fld_term,
+            lit_32
+        );
+        assert_coord(dst_prop != |sa|::SYMBOLIC_NONE);
+        assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::DataInvariantRow>(
+            @mutable program.symbolic_catalog.data_invariants,
+            |sym_tables|::DataInvariantRow { type_id: 2u32, prop_id: dst_prop, flags: 0u32, .. }
+        ));
+
+        // Src invariant (optional): `field 101 <= src_upper_bound` (using SCALAR_KIND_INTEGER_FIELD too!)
+        match src_has_invariant {
+            true -> {
+                let src_seg: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: 101u64 }];
+                let src_fld_term: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                    @mutable program.symbolic_catalog.contract_props,
+                    |st|::SCALAR_KIND_INTEGER_FIELD,
+                    |st|::PLACE_VERSION_CURRENT,
+                    0u8,
+                    0u64,
+                    int_u64_id,
+                    @src_seg[..]
+                );
+                let lit_src: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable program.symbolic_catalog.contract_props, int_u64_id, src_upper_bound, false);
+                let src_prop: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                    @mutable program.symbolic_catalog.contract_props,
+                    |sa|::PROP_NODE_LESS_OR_EQUAL,
+                    src_fld_term,
+                    lit_src
+                );
+                assert_coord(src_prop != |sa|::SYMBOLIC_NONE);
+                assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::DataInvariantRow>(
+                    @mutable program.symbolic_catalog.data_invariants,
+                    |sym_tables|::DataInvariantRow { type_id: 1u32, prop_id: src_prop, flags: 0u32, .. }
+                ));
+            },
+            false -> {}
+        };
+
+        // Direct check of `extract_field_invariant_interval` contract:
+        let direct_eval: |sf|::ScalarEvalResult = |sf|::extract_field_invariant_interval(@$program, 18u32, 0u64, |lp_ty|::TYPE_U64);
+        match src_has_invariant {
+            true -> {
+                assert_coord(direct_eval.known && direct_eval.min_val == 0i128 && direct_eval.max_val == (src_upper_bound as i128));
+            },
+            false -> {
+                assert_coord(!direct_eval.known);
+            }
+        };
+
+        // Locals:
+        // l_sig (param): `sig` (`@Src` = 18, or `@mutable Src` = 19 when `mutate_src_first`)
+        // l_plan (param): `plan` (`@mutable Dst` = 20)
+        // l_cnt (temp immutable u64): `count` (used when `via_immutable_local`)
+        // l_reb (temp immutable `@Src`): `reborrow` (used when `via_shared_reborrow`)
+        let sig_ty: u32 = match mutate_src_first {
+            true -> 19u32,
+            false -> 18u32
+        };
+        let l_sig: u32 = |lp_ir|::append_local(program, 1u32, sig_ty, true, false);
+        let l_plan: u32 = |lp_ir|::append_local(program, 2u32, 20u32, true, false);
+        let l_cnt: u32 = |lp_ir|::append_local(program, 3u32, |lp_ty|::TYPE_U64, false, false);
+        let l_reb: u32 = |lp_ir|::append_local(program, 4u32, 18u32, false, false);
+
+        let b1: u32 = |lp_ir|::append_block(program);
+        |lp_ir|::begin_block_insts(program, b1);
+        let v_sig: u32 = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_LOAD_LOCAL, sig_ty, l_sig, 0u32, 0u64);
+        let read_recv_val: u32 = match mutate_src_first {
+            true -> {
+                let v_99: u32 = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_CONST_UINT, |lp_ty|::TYPE_U64, 0u32, 0u32, 99u64);
+                _ = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_FIELD_WRITE, |lp_ty|::TYPE_UNIT, v_sig, v_99, 0u64);
+                match via_shared_reborrow {
+                    true -> {
+                        let v_bor: u32 = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_BORROW, 18u32, v_sig, |lp_ty|::REF_ACCESS_SHARED as u32, 0u64);
+                        _ = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_STORE_LOCAL, 18u32, l_reb, v_bor, 0u64);
+                        |lp_ir|::append_inst(program, b1, |lp_ir|::OP_LOAD_LOCAL, 18u32, l_reb, 0u32, 0u64)
+                    },
+                    false -> v_sig
+                }
+            },
+            false -> v_sig
+        };
+        let fread_val: u32 = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_FIELD_READ, |lp_ty|::TYPE_U64, read_recv_val, 0u32, 0u64);
+        let write_rhs_val: u32 = match via_immutable_local {
+            true -> {
+                _ = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_STORE_LOCAL, |lp_ty|::TYPE_U64, l_cnt, fread_val, 0u64);
+                |lp_ir|::append_inst(program, b1, |lp_ir|::OP_LOAD_LOCAL, |lp_ty|::TYPE_U64, l_cnt, 0u32, 0u64)
+            },
+            false -> fread_val
+        };
+        let v_plan: u32 = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_LOAD_LOCAL, 20u32, l_plan, 0u32, 0u64);
+        _ = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_FIELD_WRITE, |lp_ty|::TYPE_UNIT, v_plan, write_rhs_val, 0u64);
+        // When testing mutated `sig`, restore `sig.field0 = 0` before return so `sig` itself satisfies
+        // its invariant and ONLY `plan`'s unproved restoration catches self-justification!
+        match mutate_src_first {
+            true -> {
+                let v_0: u32 = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_CONST_UINT, |lp_ty|::TYPE_U64, 0u32, 0u32, 0u64);
+                _ = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_FIELD_WRITE, |lp_ty|::TYPE_UNIT, v_sig, v_0, 0u64);
+            },
+            false -> {}
+        };
+        |lp_ir|::set_block_terminator(program, b1, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+
+        _ = |lp_ir|::append_machine(
+            program,
+            |lp_ir|::LoweredMachine {
+                sym_id: 910u32,
+                spec_id: 910u32,
+                param_start: 0u32,
+                param_count: 2u32,
+                return_type: |lp_ty|::TYPE_UNIT,
+                entry_block: b1,
+                block_start: 0u32,
+                block_count: 1u32,
+                local_start: 0u32,
+                local_count: 4u32,
+                assembly_verbatim: false
+            }
+        );
+        assert_coord(push_return_edge(@mutable program.wave_tables, b1) != 0u32);
+        assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+            @mutable program.symbolic_catalog.machine_spans,
+            |prep|::empty_machine_contract_span(1u32)
+        ));
+        assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineWaveSpan>(
+            @mutable program.wave_tables.machine_spans,
+            |sym_tables|::MachineWaveSpan { machine_id: 1u32, edge_start: 0u32, edge_len: 1u32, .. }
+        ));
+        program.wave_start = 0u32;
+        program.wave_end = 1u32;
+
+        run_single_wave_expect(@$program, expect_admitted, expected_refusal);
+    }
+
+    machine seed_record_types(
+        pool: @mutable |lp_ty|::TypePool
+    )
+        reaches none
+        crashes? Trap
+    {
+        let kinds: @mutable [u8] = |lp_ty|::pool_kind_mut_slice(pool);
+        assert_coord(kinds.length >= 24u64);
+        kinds[15u64] = |lp_ty|::TY_KIND_DATA;
+        kinds[16u64] = |lp_ty|::TY_KIND_DATA;
+        kinds[17u64] = |lp_ty|::TY_KIND_REFERENCE;
+        kinds[18u64] = |lp_ty|::TY_KIND_REFERENCE;
+        kinds[19u64] = |lp_ty|::TY_KIND_REFERENCE;
+        let data_a: @mutable [u32] = |lp_ty|::pool_data_a_mut_slice(pool);
+        assert_coord(data_a.length >= 24u64);
+        data_a[15u64] = 1u32;
+        data_a[16u64] = 2u32;
+        data_a[17u64] = 16u32;
+        data_a[18u64] = 16u32;
+        data_a[19u64] = 17u32;
+        let data_b: @mutable [u32] = |lp_ty|::pool_data_b_mut_slice(pool);
+        assert_coord(data_b.length >= 24u64);
+        data_b[17u64] = |lp_ty|::REF_ACCESS_SHARED as u32;
+        data_b[18u64] = |lp_ty|::REF_ACCESS_MUTABLE as u32;
+        data_b[19u64] = |lp_ty|::REF_ACCESS_MUTABLE as u32;
+        pool.count = 20u32;
+    }
+}

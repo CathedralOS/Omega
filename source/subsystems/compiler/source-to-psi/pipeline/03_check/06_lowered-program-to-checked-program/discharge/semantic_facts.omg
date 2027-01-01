@@ -1375,9 +1375,50 @@ machine unwrap_value_preserving_scalar(
     outcome
 }
 
+const INTERVAL_TARGET_CALL_RESULT: u8 = 0u8;
+const INTERVAL_TARGET_FIELD_SYM: u8 = 1u8;
+
+machine scalar_matches_direct_field_symbol(
+    arena: @|sa|::SymbolicPropArena,
+    node: |sa|::ScalarTermNode,
+    target_field_sym: u32
+) -> bool8
+    reaches none
+{
+    let is_field_kind: bool8 = node.kind == |st|::SCALAR_KIND_STRUCTURAL_READ || node.kind == |st|::SCALAR_KIND_INTEGER_FIELD || node.kind == |st|::SCALAR_KIND_BOOLEAN_FIELD;
+    let outcome: bool8 = match !is_field_kind || target_field_sym == 0u32 {
+        true -> false,
+        false -> {
+            let cold_lk: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, node.a);
+            match !cold_lk.found || cold_lk.row.span_len != 1u32 {
+                true -> false,
+                false ->
+                    match cold_lk.row.kind == |st|::SCALAR_KIND_STRUCTURAL_READ {
+                        true -> {
+                            let step_lk: |sa|::ReadStepLookup = |sa|::symbolic_arena_read_step_at(arena, cold_lk.row, 0u32);
+                            step_lk.found && step_lk.row.path_seg_kind == |st|::PATH_SEG_FIELD && step_lk.row.payload == (target_field_sym as u64)
+                        },
+                        false -> {
+                            let seg_lk: |sa|::PathSegmentLookup = |sa|::symbolic_arena_path_segment_at(
+                                arena,
+                                cold_lk.row.span_start,
+                                cold_lk.row.span_len,
+                                0u32
+                            );
+                            seg_lk.found && seg_lk.row.kind == |st|::PATH_SEG_FIELD && seg_lk.row.payload == (target_field_sym as u64)
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
 machine decode_scalar_result_endpoint(
     arena: @|sa|::SymbolicPropArena,
-    scalar_id: u32
+    scalar_id: u32,
+    target_kind: u8,
+    target_field_sym: u32
 ) -> ResultEndpoint
     reaches none
 {
@@ -1389,7 +1430,10 @@ machine decode_scalar_result_endpoint(
         false -> {
             let node: |sa|::ScalarTermNode = lk.node;
             match {
-                node.kind == |st|::SCALAR_KIND_VALUE && node.a == CALL_RESULT_PLACE_ID -> ResultEndpoint { kind: RESULT_EP_RESULT, literal_val: 0i128 },
+                target_kind == INTERVAL_TARGET_CALL_RESULT && node.kind == |st|::SCALAR_KIND_VALUE && node.a == CALL_RESULT_PLACE_ID ->
+                    ResultEndpoint { kind: RESULT_EP_RESULT, literal_val: 0i128 },
+                target_kind == INTERVAL_TARGET_FIELD_SYM && scalar_matches_direct_field_symbol(arena, node, target_field_sym) ->
+                    ResultEndpoint { kind: RESULT_EP_RESULT, literal_val: 0i128 },
                 node.kind == |st|::SCALAR_KIND_INTEGER -> {
                     let mag: u64 = (node.b as u64) | ((node.aux as u64) << 32u64);
                     let signed_v: i128 = match node.flags != 0u16 {
@@ -1414,7 +1458,9 @@ machine decode_scalar_result_endpoint(
 
 machine decode_math_result_endpoint(
     arena: @|sa|::SymbolicPropArena,
-    math_id: u32
+    math_id: u32,
+    target_kind: u8,
+    target_field_sym: u32
 ) -> ResultEndpoint
     reaches none
 {
@@ -1425,7 +1471,8 @@ machine decode_math_result_endpoint(
         false -> {
             let node: |sa|::MathTermNode = lk.node;
             match {
-                node.kind == |st|::MATH_KIND_VALUE && node.a == CALL_RESULT_PLACE_ID -> ResultEndpoint { kind: RESULT_EP_RESULT, literal_val: 0i128 },
+                target_kind == INTERVAL_TARGET_CALL_RESULT && node.kind == |st|::MATH_KIND_VALUE && node.a == CALL_RESULT_PLACE_ID ->
+                    ResultEndpoint { kind: RESULT_EP_RESULT, literal_val: 0i128 },
                 node.kind == |st|::MATH_KIND_LITERAL && node.flags == |sa|::MATH_LIT_INLINE -> {
                     let mag: u64 = (node.a as u64) | ((node.b as u64) << 32u64);
                     let signed_v: i128 = match node.sign_flag != 0u8 {
@@ -1434,7 +1481,7 @@ machine decode_math_result_endpoint(
                     };
                     ResultEndpoint { kind: RESULT_EP_LITERAL, literal_val: signed_v }
                 },
-                node.kind == |st|::MATH_KIND_EMBED -> decode_scalar_result_endpoint(arena, node.a),
+                node.kind == |st|::MATH_KIND_EMBED -> decode_scalar_result_endpoint(arena, node.a, target_kind, target_field_sym),
                 _ -> none_ep
             }
         }
@@ -1498,7 +1545,9 @@ machine interval_from_comparison_endpoints(
 
 machine extract_prop_result_leaf(
     arena: @|sa|::SymbolicPropArena,
-    prop_id: u32
+    prop_id: u32,
+    target_kind: u8,
+    target_field_sym: u32
 ) -> ResultIntervalAcc
     reaches none
 {
@@ -1515,7 +1564,11 @@ machine extract_prop_result_leaf(
                         node.kind == |sa|::PROP_NODE_LESS_THAN -> 1u8,
                         _ -> 2u8
                     };
-                    interval_from_comparison_endpoints(ck, decode_scalar_result_endpoint(arena, node.a), decode_scalar_result_endpoint(arena, node.b))
+                    interval_from_comparison_endpoints(
+                        ck,
+                        decode_scalar_result_endpoint(arena, node.a, target_kind, target_field_sym),
+                        decode_scalar_result_endpoint(arena, node.b, target_kind, target_field_sym)
+                    )
                 },
                 node.kind == |sa|::PROP_NODE_MATH_EQUAL || node.kind == |sa|::PROP_NODE_MATH_LESS_THAN || node.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL -> {
                     let ck: u8 = match {
@@ -1523,7 +1576,11 @@ machine extract_prop_result_leaf(
                         node.kind == |sa|::PROP_NODE_MATH_LESS_THAN -> 1u8,
                         _ -> 2u8
                     };
-                    interval_from_comparison_endpoints(ck, decode_math_result_endpoint(arena, node.a), decode_math_result_endpoint(arena, node.b))
+                    interval_from_comparison_endpoints(
+                        ck,
+                        decode_math_result_endpoint(arena, node.a, target_kind, target_field_sym),
+                        decode_math_result_endpoint(arena, node.b, target_kind, target_field_sym)
+                    )
                 },
                 _ -> unc
             }
@@ -1534,7 +1591,9 @@ machine extract_prop_result_leaf(
 
 machine extract_prop_result_inner(
     arena: @|sa|::SymbolicPropArena,
-    prop_id: u32
+    prop_id: u32,
+    target_kind: u8,
+    target_field_sym: u32
 ) -> ResultIntervalAcc
     reaches none
 {
@@ -1545,9 +1604,9 @@ machine extract_prop_result_inner(
         false -> {
             let node: |sa|::PropositionNode = lk.node;
             match {
-                node.kind == |sa|::PROP_NODE_CONJUNCTION -> fold_conj_leaf(arena, node, 0u32, unc),
-                node.kind == |sa|::PROP_NODE_DISJUNCTION && node.b > 0u32 -> fold_disj_leaf(arena, node, 0u32, false, unc),
-                _ -> extract_prop_result_leaf(arena, prop_id)
+                node.kind == |sa|::PROP_NODE_CONJUNCTION -> fold_conj_leaf(arena, node, target_kind, target_field_sym, 0u32, unc),
+                node.kind == |sa|::PROP_NODE_DISJUNCTION && node.b > 0u32 -> fold_disj_leaf(arena, node, target_kind, target_field_sym, 0u32, false, unc),
+                _ -> extract_prop_result_leaf(arena, prop_id, target_kind, target_field_sym)
             }
         }
     };
@@ -1556,6 +1615,8 @@ machine extract_prop_result_inner(
     machine fold_conj_leaf(
         arena: @|sa|::SymbolicPropArena,
         node: |sa|::PropositionNode,
+        target_kind: u8,
+        target_field_sym: u32,
         cursor: u32,
         acc: ResultIntervalAcc
     ) -> ResultIntervalAcc
@@ -1568,10 +1629,10 @@ machine extract_prop_result_inner(
             false -> {
                 let m_lk: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, node, cursor);
                 let next_acc: ResultIntervalAcc = match m_lk.found {
-                    true -> result_interval_intersect(acc, extract_prop_result_leaf(arena, m_lk.handle)),
+                    true -> result_interval_intersect(acc, extract_prop_result_leaf(arena, m_lk.handle, target_kind, target_field_sym)),
                     false -> acc
                 };
-                fold_conj_leaf(arena, node, cursor + 1u32, next_acc)
+                fold_conj_leaf(arena, node, target_kind, target_field_sym, cursor + 1u32, next_acc)
             }
         };
         out
@@ -1580,6 +1641,8 @@ machine extract_prop_result_inner(
     machine fold_disj_leaf(
         arena: @|sa|::SymbolicPropArena,
         node: |sa|::PropositionNode,
+        target_kind: u8,
+        target_field_sym: u32,
         cursor: u32,
         has_seed: bool8,
         acc: ResultIntervalAcc
@@ -1597,14 +1660,14 @@ machine extract_prop_result_inner(
             false -> {
                 let m_lk: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, node, cursor);
                 let sub: ResultIntervalAcc = match m_lk.found {
-                    true -> extract_prop_result_leaf(arena, m_lk.handle),
+                    true -> extract_prop_result_leaf(arena, m_lk.handle, target_kind, target_field_sym),
                     false -> result_interval_unconstrained()
                 };
                 let next_acc: ResultIntervalAcc = match has_seed {
                     true -> result_interval_hull(acc, sub),
                     false -> sub
                 };
-                fold_disj_leaf(arena, node, cursor + 1u32, true, next_acc)
+                fold_disj_leaf(arena, node, target_kind, target_field_sym, cursor + 1u32, true, next_acc)
             }
         };
         out
@@ -1613,7 +1676,9 @@ machine extract_prop_result_inner(
 
 machine extract_prop_result_outer(
     arena: @|sa|::SymbolicPropArena,
-    prop_id: u32
+    prop_id: u32,
+    target_kind: u8,
+    target_field_sym: u32
 ) -> ResultIntervalAcc
     reaches none
 {
@@ -1624,9 +1689,9 @@ machine extract_prop_result_outer(
         false -> {
             let node: |sa|::PropositionNode = lk.node;
             match {
-                node.kind == |sa|::PROP_NODE_CONJUNCTION -> fold_conj_inner(arena, node, 0u32, unc),
-                node.kind == |sa|::PROP_NODE_DISJUNCTION && node.b > 0u32 -> fold_disj_inner(arena, node, 0u32, false, unc),
-                _ -> extract_prop_result_inner(arena, prop_id)
+                node.kind == |sa|::PROP_NODE_CONJUNCTION -> fold_conj_inner(arena, node, target_kind, target_field_sym, 0u32, unc),
+                node.kind == |sa|::PROP_NODE_DISJUNCTION && node.b > 0u32 -> fold_disj_inner(arena, node, target_kind, target_field_sym, 0u32, false, unc),
+                _ -> extract_prop_result_inner(arena, prop_id, target_kind, target_field_sym)
             }
         }
     };
@@ -1635,6 +1700,8 @@ machine extract_prop_result_outer(
     machine fold_conj_inner(
         arena: @|sa|::SymbolicPropArena,
         node: |sa|::PropositionNode,
+        target_kind: u8,
+        target_field_sym: u32,
         cursor: u32,
         acc: ResultIntervalAcc
     ) -> ResultIntervalAcc
@@ -1647,10 +1714,10 @@ machine extract_prop_result_outer(
             false -> {
                 let m_lk: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, node, cursor);
                 let next_acc: ResultIntervalAcc = match m_lk.found {
-                    true -> result_interval_intersect(acc, extract_prop_result_inner(arena, m_lk.handle)),
+                    true -> result_interval_intersect(acc, extract_prop_result_inner(arena, m_lk.handle, target_kind, target_field_sym)),
                     false -> acc
                 };
-                fold_conj_inner(arena, node, cursor + 1u32, next_acc)
+                fold_conj_inner(arena, node, target_kind, target_field_sym, cursor + 1u32, next_acc)
             }
         };
         out
@@ -1659,6 +1726,8 @@ machine extract_prop_result_outer(
     machine fold_disj_inner(
         arena: @|sa|::SymbolicPropArena,
         node: |sa|::PropositionNode,
+        target_kind: u8,
+        target_field_sym: u32,
         cursor: u32,
         has_seed: bool8,
         acc: ResultIntervalAcc
@@ -1676,14 +1745,14 @@ machine extract_prop_result_outer(
             false -> {
                 let m_lk: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, node, cursor);
                 let sub: ResultIntervalAcc = match m_lk.found {
-                    true -> extract_prop_result_inner(arena, m_lk.handle),
+                    true -> extract_prop_result_inner(arena, m_lk.handle, target_kind, target_field_sym),
                     false -> result_interval_unconstrained()
                 };
                 let next_acc: ResultIntervalAcc = match has_seed {
                     true -> result_interval_hull(acc, sub),
                     false -> sub
                 };
-                fold_disj_inner(arena, node, cursor + 1u32, true, next_acc)
+                fold_disj_inner(arena, node, target_kind, target_field_sym, cursor + 1u32, true, next_acc)
             }
         };
         out
@@ -1750,8 +1819,115 @@ public machine extract_call_result_interval(
             true -> acc,
             false -> {
                 let row: |sym_tables|::ContractClauseRow = rows[start + offset];
-                let clause_bound: ResultIntervalAcc = extract_prop_result_outer(arena, row.prop_id);
+                let clause_bound: ResultIntervalAcc = extract_prop_result_outer(arena, row.prop_id, INTERVAL_TARGET_CALL_RESULT, 0u32);
                 fold_ensures(arena, rows, start, count, offset + 1u64, result_interval_intersect(acc, clause_bound))
+            }
+        };
+        out
+    }
+}
+
+// Extracts a sound closed interval `[min_val, max_val]` on a direct field of an
+// intact nominal `data` record from `symbolic_catalog.data_invariants`, clamped
+// by `carrier_bounds_interval(field_type_id)` when at least one invariant bound
+// constrains that field (so one-sided unsigned bounds like `requires count <= 32`
+// yield exact `[0, 32]`, while unconstrained or contradictory fields fail closed).
+public machine extract_field_invariant_interval(
+    program: @|lp_ir|::LoweredProgram,
+    record_type_id: u32,
+    field_offset: u64,
+    field_type_id: u32
+) -> ScalarEvalResult
+    reaches none
+{
+    let unknown: ScalarEvalResult = ScalarEvalResult { known: false, min_val: 0i128, max_val: 0i128 };
+    let inner_ty: u32 = match |lowered_types|::type_kind(@program.types.pool, record_type_id) == |lowered_types|::TY_KIND_REFERENCE {
+        true -> |lowered_types|::type_data_a(@program.types.pool, record_type_id),
+        false -> record_type_id
+    };
+    let inner_kind: u8 = |lowered_types|::type_kind(@program.types.pool, inner_ty);
+    let data_sym: u32 = match inner_kind == |lowered_types|::TY_KIND_DATA || inner_kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE {
+        true -> |lowered_types|::type_data_a(@program.types.pool, inner_ty),
+        false -> 0u32
+    };
+    let outcome: ScalarEvalResult = match data_sym == 0u32 {
+        true -> unknown,
+        false ->
+            match |lp_ir|::record_at(program, (data_sym - 1u32) as u64) {
+                |lp_ir|::SourceRecord::Fields { first, count } ->
+                    match field_offset >= (count as u64) {
+                        true -> unknown,
+                        false -> {
+                            let field_sym: u32 = |lp_ir|::fields_at(program, (first as u64) +| field_offset).symbol;
+                            let inv_rows: @[|sym_tables|::DataInvariantRow] = |dynamic_buffer|::as_slice::<|sym_tables|::DataInvariantRow>(@program.symbolic_catalog.data_invariants);
+                            match field_sym == 0u32 || inv_rows.length == 0u64 {
+                                true -> unknown,
+                                false -> {
+                                    let folded: ResultIntervalAcc = fold_data_invariants(
+                                        @program.symbolic_catalog.contract_props,
+                                        inv_rows,
+                                        data_sym,
+                                        field_sym,
+                                        0u64,
+                                        result_interval_unconstrained()
+                                    );
+                                    match !folded.has_min && !folded.has_max {
+                                        true -> unknown,
+                                        false -> {
+                                            let carrier: |cverdict|::Interval = carrier_bounds_interval(field_type_id);
+                                            let bounded: ResultIntervalAcc = match carrier.known {
+                                                true ->
+                                                    result_interval_intersect(
+                                                        folded,
+                                                        ResultIntervalAcc {
+                                                            has_min: true,
+                                                            has_max: true,
+                                                            min_val: carrier.minimum,
+                                                            max_val: carrier.maximum
+                                                        }
+                                                    ),
+                                                false -> folded
+                                            };
+                                            match bounded.has_min && bounded.has_max && bounded.min_val <= bounded.max_val {
+                                                true -> ScalarEvalResult {
+                                                        known: true,
+                                                        min_val: bounded.min_val,
+                                                        max_val: bounded.max_val
+                                                    },
+                                                false -> unknown
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                _ -> unknown
+            }
+    };
+    outcome
+
+    machine fold_data_invariants(
+        arena: @|sa|::SymbolicPropArena,
+        rows: @[|sym_tables|::DataInvariantRow],
+        data_sym: u32,
+        field_sym: u32,
+        cursor: u64,
+        acc: ResultIntervalAcc
+    ) -> ResultIntervalAcc
+        requires cursor <= rows.length
+        terminates by rows.length - cursor
+        reaches none
+    {
+        let out: ResultIntervalAcc = match cursor == rows.length {
+            true -> acc,
+            false -> {
+                let row: |sym_tables|::DataInvariantRow = rows[cursor];
+                let next_acc: ResultIntervalAcc = match row.type_id == data_sym {
+                    true -> result_interval_intersect(acc, extract_prop_result_outer(arena, row.prop_id, INTERVAL_TARGET_FIELD_SYM, field_sym)),
+                    false -> acc
+                };
+                fold_data_invariants(arena, rows, data_sym, field_sym, cursor + 1u64, next_acc)
             }
         };
         out
