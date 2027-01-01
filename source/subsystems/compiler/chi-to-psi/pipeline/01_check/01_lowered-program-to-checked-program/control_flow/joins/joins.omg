@@ -5040,6 +5040,194 @@ data ExpandArrivalWorkOutcome {
     case Failed;
 }
 
+// Matches Rust `control_flow/joins/description.rs:743-753`: when an arrival
+// binds a scalar value to an acyclic storage field term (`field == v`),
+// carry renamed copies of facts naming `v` in terms of that field so nested
+// joins retain field invariants even after `v` leaves scope at an outer join.
+machine join_is_acyclic_storage_field_term(
+    arena: @|sa|::SymbolicPropArena,
+    term_id: u32
+) -> bool8
+    reaches none
+{
+    let sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term_id);
+    let outcome: bool8 = match !sl.found {
+        true -> false,
+        false ->
+            match {
+                sl.node.kind == |st|::SCALAR_KIND_INTEGER_FIELD || sl.node.kind == |st|::SCALAR_KIND_BOOLEAN_FIELD || sl.node.kind == |st|::SCALAR_KIND_IEEE_FLOAT_FIELD || sl.node.kind == |st|::SCALAR_KIND_VIEW_EXTENT ->
+                    true,
+                sl.node.kind == |st|::SCALAR_KIND_STRUCTURAL_READ -> {
+                    let cl: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, sl.node.a);
+                    cl.found && count_structural_read_index_steps(arena, cl.row, 0u32, 0u64) == 0u64
+                },
+                _ -> false
+            }
+    };
+    outcome
+}
+
+// Scans `facts` in reverse so destination field bindings (emitted last on an
+// arrival edge) take precedence over earlier temporary record fields.
+machine join_collect_storage_field_renamings(
+    arena: @|sa|::SymbolicPropArena,
+    facts: @[u32],
+    remaining: u64,
+    out_substs: @mutable |dynamic_buffer|::DynamicBuffer<ParamSubstitutionRow>
+) -> bool8
+    requires remaining <= facts.length
+    terminates by remaining
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match remaining == 0u64 {
+        true -> true,
+        false -> {
+            let idx: u64 = remaining - 1u64;
+            let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, facts[idx]);
+            let pushed: bool8 = match pl.found && pl.node.kind == |sa|::PROP_NODE_EQUAL {
+                false -> true,
+                true -> {
+                    let sl_a: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, pl.node.a);
+                    let sl_b: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, pl.node.b);
+                    let a_val: bool8 = sl_a.found && sl_a.node.kind == |st|::SCALAR_KIND_VALUE;
+                    let b_val: bool8 = sl_b.found && sl_b.node.kind == |st|::SCALAR_KIND_VALUE;
+                    let a_field: bool8 = !a_val && join_is_acyclic_storage_field_term(arena, pl.node.a);
+                    let b_field: bool8 = !b_val && join_is_acyclic_storage_field_term(arena, pl.node.b);
+                    let existing: @[ParamSubstitutionRow] = |dynamic_buffer|::as_slice::<ParamSubstitutionRow>(@$out_substs);
+                    match {
+                        a_val && b_field && lookup_substitution(existing, sl_a.node.a, 0u64) == |sa|::SYMBOLIC_NONE ->
+                            |dynamic_buffer|::push_in_place::<ParamSubstitutionRow>(
+                                out_substs,
+                                ParamSubstitutionRow { formal_value_id: sl_a.node.a, actual_term_id: pl.node.b }
+                            ),
+                        b_val && a_field && lookup_substitution(existing, sl_b.node.a, 0u64) == |sa|::SYMBOLIC_NONE ->
+                            |dynamic_buffer|::push_in_place::<ParamSubstitutionRow>(
+                                out_substs,
+                                ParamSubstitutionRow { formal_value_id: sl_b.node.a, actual_term_id: pl.node.a }
+                            ),
+                        _ -> true
+                    }
+                }
+            };
+            match pushed {
+                false -> false,
+                true -> join_collect_storage_field_renamings(arena, facts, idx, out_substs)
+            }
+        }
+    };
+    outcome
+}
+
+machine join_append_storage_field_renamings_step(
+    arena: @mutable |sa|::SymbolicPropArena,
+    substs: @[ParamSubstitutionRow],
+    cursor: u64,
+    orig_len: u64,
+    facts: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+) -> bool8
+    requires cursor <= orig_len
+    terminates by orig_len - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match cursor >= orig_len {
+        true -> true,
+        false -> {
+            let ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@$facts);
+            match cursor >= ro.length {
+                true -> true,
+                false -> {
+                    let prop_id: u32 = ro[cursor];
+                    let rewritten: u32 = arrival_goal(arena, prop_id, substs);
+                    let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@$arena, rewritten);
+                    let is_trivial_refl: bool8 = pl.found && (pl.node.kind == |sa|::PROP_NODE_EQUAL || pl.node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL
+                        || pl.node.kind == |sa|::PROP_NODE_MATH_EQUAL || pl.node.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL) && pl.node.a == pl.node.b;
+                    let pushed: bool8 = match rewritten == |sa|::SYMBOLIC_NONE || rewritten == prop_id || is_trivial_refl {
+                        true -> true,
+                        false -> join_push_unique_u32(facts, rewritten)
+                    };
+                    match pushed {
+                        false -> false,
+                        true -> join_append_storage_field_renamings_step(arena, substs, cursor + 1u64, orig_len, facts)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine join_enrich_with_storage_field_renamings(
+    arena: @mutable |sa|::SymbolicPropArena,
+    facts: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    scratch_substs: @mutable |dynamic_buffer|::DynamicBuffer<ParamSubstitutionRow>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<ParamSubstitutionRow>(scratch_substs);
+    let ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@$facts);
+    let collect_ok: bool8 = join_collect_storage_field_renamings(@$arena, ro, ro.length, scratch_substs);
+    let outcome: bool8 = match !collect_ok {
+        true -> false,
+        false ->
+            match scratch_substs.length == 0u64 {
+                true -> true,
+                false -> {
+                    let orig_len: u64 = facts.length;
+                    let appended_ok: bool8 = join_append_storage_field_renamings_step(
+                        arena,
+                        |dynamic_buffer|::as_slice::<ParamSubstitutionRow>(@$scratch_substs),
+                        0u64,
+                        orig_len,
+                        facts
+                    );
+                    let new_len: u64 = facts.length;
+                    match appended_ok && orig_len <= new_len {
+                        false -> false,
+                        true -> join_decode_rewritten_bool_comparisons(arena, facts, orig_len, new_len)
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+machine join_finalize_expanded_arrival(
+    arena: @mutable |sa|::SymbolicPropArena,
+    work: @mutable ExpandArrivalWork
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u32 = match work.rev_substs.length == 0u64 {
+        true ->
+            match join_enrich_with_storage_field_renamings(arena, @mutable work.flat_facts, @mutable work.rev_substs) {
+                false -> |sa|::SYMBOLIC_NONE,
+                true -> join_intern_conjunction(arena, |dynamic_buffer|::as_slice::<u32>(@work.flat_facts))
+            },
+        false ->
+            match join_apply_reverse_substs_step(
+                    arena,
+                    |dynamic_buffer|::as_slice::<u32>(@work.flat_facts),
+                    |dynamic_buffer|::as_slice::<ParamSubstitutionRow>(@work.rev_substs),
+                    0u64,
+                    @mutable work.rewritten
+                ) {
+                false -> |sa|::SYMBOLIC_NONE,
+                true -> {
+                    let rw_len: u64 = work.rewritten.length;
+                    match join_decode_rewritten_bool_comparisons(arena, @mutable work.rewritten, 0u64, rw_len) && join_enrich_with_storage_field_renamings(
+                            arena,
+                            @mutable work.rewritten,
+                            @mutable work.rev_substs
+                        ) {
+                        false -> |sa|::SYMBOLIC_NONE,
+                        true -> join_intern_conjunction(arena, |dynamic_buffer|::as_slice::<u32>(@work.rewritten))
+                    }
+                }
+            }
+    };
+    outcome
+}
+
 machine expand_arrival_work_create(
 ) -> ExpandArrivalWorkOutcome
     reaches |virtual_memory|::OsPageMemory
@@ -5154,27 +5342,7 @@ machine run_expand_arrival_work(
     };
     let outcome: u32 = match expanded {
         false -> |sa|::SYMBOLIC_NONE,
-        true ->
-            match work.rev_substs.length == 0u64 {
-                true -> join_intern_conjunction(arena, |dynamic_buffer|::as_slice::<u32>(@work.flat_facts)),
-                false ->
-                    match join_apply_reverse_substs_step(
-                            arena,
-                            |dynamic_buffer|::as_slice::<u32>(@work.flat_facts),
-                            |dynamic_buffer|::as_slice::<ParamSubstitutionRow>(@work.rev_substs),
-                            0u64,
-                            @mutable work.rewritten
-                        ) {
-                        false -> |sa|::SYMBOLIC_NONE,
-                        true -> {
-                            let rw_len: u64 = work.rewritten.length;
-                            match join_decode_rewritten_bool_comparisons(arena, @mutable work.rewritten, 0u64, rw_len) {
-                                false -> |sa|::SYMBOLIC_NONE,
-                                true -> join_intern_conjunction(arena, |dynamic_buffer|::as_slice::<u32>(@work.rewritten))
-                            }
-                        }
-                    }
-            }
+        true -> join_finalize_expanded_arrival(arena, work)
     };
     outcome
 }
@@ -12797,27 +12965,7 @@ machine run_expand_arrival_work_with_storage(
     );
     let outcome: u32 = match expanded {
         false -> |sa|::SYMBOLIC_NONE,
-        true ->
-            match work.rev_substs.length == 0u64 {
-                true -> join_intern_conjunction(arena, |dynamic_buffer|::as_slice::<u32>(@work.flat_facts)),
-                false ->
-                    match join_apply_reverse_substs_step(
-                            arena,
-                            |dynamic_buffer|::as_slice::<u32>(@work.flat_facts),
-                            |dynamic_buffer|::as_slice::<ParamSubstitutionRow>(@work.rev_substs),
-                            0u64,
-                            @mutable work.rewritten
-                        ) {
-                        false -> |sa|::SYMBOLIC_NONE,
-                        true -> {
-                            let rw_len: u64 = work.rewritten.length;
-                            match join_decode_rewritten_bool_comparisons(arena, @mutable work.rewritten, 0u64, rw_len) {
-                                false -> |sa|::SYMBOLIC_NONE,
-                                true -> join_intern_conjunction(arena, |dynamic_buffer|::as_slice::<u32>(@work.rewritten))
-                            }
-                        }
-                    }
-            }
+        true -> join_finalize_expanded_arrival(arena, work)
     };
     outcome
 }
