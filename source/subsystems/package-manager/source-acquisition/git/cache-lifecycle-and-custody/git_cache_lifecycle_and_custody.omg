@@ -288,3 +288,141 @@ public machine verify_quarantine_promotion(
         _ -> QUARANTINE_OK
     }
 }
+
+// ---------------------------------------------------------------------------
+// Retained directory custody, snapshot publication checks, capability-relative
+// invalidation, and incomplete-entry discard state machine, ported 1:1 from:
+//   source-rust/subsystems/package-manager/source-acquisition/git/cache/custody.rs
+//   source-rust/subsystems/package-manager/source-acquisition/git/cache/snapshots.rs
+//   source-rust/subsystems/package-manager/source-acquisition/git/cache/invalidation.rs
+//   source-rust/subsystems/package-manager/source-acquisition/git/cache/retry.rs
+// ---------------------------------------------------------------------------
+
+public const ERR_NOT_CONCRETE_DIR: u64 = 20u64;
+public const ERR_IDENTITY_CHANGED: u64 = 21u64;
+public const ERR_INVALID_CHILD_NAME: u64 = 22u64;
+public const ERR_METADATA_REMOVE_FAILED: u64 = 23u64;
+public const ERR_METADATA_INSPECT_FAILED: u64 = 24u64;
+public const ERR_CUSTODY_FAILED: u64 = 25u64;
+
+public const REMOVE_OK: u64 = 0u64;
+public const REMOVE_NOT_FOUND: u64 = 1u64;
+public const REMOVE_IO_ERROR: u64 = 2u64;
+
+public const META_PRESENT: u64 = 0u64;
+public const META_ABSENT: u64 = 1u64;
+public const META_IO_ERROR: u64 = 2u64;
+
+public data CapabilityFileIdentity [copy] {
+    is_dir: bool8;
+    is_symlink: bool8;
+    device_id: u64;
+    inode_id: u64;
+}
+
+public data SnapshotPublicationOutcome [copy] {
+    status: u64;
+    exists: bool8;
+}
+
+public data InvalidationOutcome [copy] {
+    status: u64;
+    sync_parent_required: bool8;
+}
+
+public data DiscardIncompleteOutcome [copy] {
+    status: u64;
+    discarded: bool8;
+    sync_parent_required: bool8;
+}
+
+// Mirrors `custody.rs::verify_retained_git_directory_identity`.
+public machine verify_retained_directory_identity(
+    expected: CapabilityFileIdentity,
+    actual: CapabilityFileIdentity
+) -> u64 {
+    transition {
+        actual.is_symlink -> ERR_SYMLINK_FORBIDDEN,
+        !actual.is_dir -> ERR_NOT_CONCRETE_DIR,
+        !expected.is_dir || expected.is_symlink -> ERR_NOT_CONCRETE_DIR,
+        expected.device_id != actual.device_id || expected.inode_id != actual.inode_id -> ERR_IDENTITY_CHANGED,
+        _ -> STATUS_OK
+    }
+}
+
+// Mirrors `snapshots.rs::RetainedGitSnapshots::publication_exists`.
+public machine evaluate_snapshot_publication(
+    retained_expected: CapabilityFileIdentity,
+    retained_actual: CapabilityFileIdentity,
+    child_name_valid: bool8,
+    child_node_kind: u64
+) -> SnapshotPublicationOutcome {
+    let identity_status: u64 = verify_retained_directory_identity(retained_expected, retained_actual);
+    transition {
+        identity_status != STATUS_OK -> SnapshotPublicationOutcome { status: identity_status, exists: false },
+        !child_name_valid -> SnapshotPublicationOutcome { status: ERR_INVALID_CHILD_NAME, exists: false },
+        child_node_kind == NODE_ABSENT -> SnapshotPublicationOutcome { status: STATUS_OK, exists: false },
+        child_node_kind == NODE_DIR -> SnapshotPublicationOutcome { status: STATUS_OK, exists: true },
+        child_node_kind == NODE_SYMLINK -> SnapshotPublicationOutcome { status: ERR_SYMLINK_FORBIDDEN, exists: false },
+        _ -> SnapshotPublicationOutcome { status: ERR_NOT_CONCRETE_DIR, exists: false }
+    }
+}
+
+// Mirrors `invalidation.rs::invalidate_git_cache_entry_from_open_parent`.
+public machine plan_cache_entry_invalidation(
+    classified: CapabilityFileIdentity,
+    opened: CapabilityFileIdentity,
+    metadata_remove_outcome: u64
+) -> InvalidationOutcome {
+    let identity_status: u64 = verify_retained_directory_identity(classified, opened);
+    transition {
+        identity_status != STATUS_OK -> InvalidationOutcome { status: identity_status, sync_parent_required: false },
+        metadata_remove_outcome == REMOVE_OK || metadata_remove_outcome == REMOVE_NOT_FOUND ->
+            InvalidationOutcome { status: STATUS_OK, sync_parent_required: true },
+        _ -> InvalidationOutcome {
+                status: ERR_METADATA_REMOVE_FAILED,
+                sync_parent_required: false
+            }
+    }
+}
+
+// Mirrors `retry.rs::discard_incomplete_entry`.
+public machine evaluate_discard_incomplete_entry(
+    opened_is_concrete_dir: bool8,
+    metadata_state: u64,
+    custody_ok: bool8,
+    identity_unchanged: bool8
+) -> DiscardIncompleteOutcome {
+    transition {
+        !opened_is_concrete_dir -> DiscardIncompleteOutcome {
+                status: ERR_NOT_CONCRETE_DIR,
+                discarded: false,
+                sync_parent_required: false
+            },
+        metadata_state == META_PRESENT -> DiscardIncompleteOutcome {
+                status: STATUS_OK,
+                discarded: false,
+                sync_parent_required: false
+            },
+        metadata_state != META_ABSENT -> DiscardIncompleteOutcome {
+                status: ERR_METADATA_INSPECT_FAILED,
+                discarded: false,
+                sync_parent_required: false
+            },
+        !custody_ok -> DiscardIncompleteOutcome {
+                status: ERR_CUSTODY_FAILED,
+                discarded: false,
+                sync_parent_required: false
+            },
+        !identity_unchanged -> DiscardIncompleteOutcome {
+                status: ERR_IDENTITY_CHANGED,
+                discarded: false,
+                sync_parent_required: false
+            },
+        _ -> DiscardIncompleteOutcome {
+                status: STATUS_OK,
+                discarded: true,
+                sync_parent_required: true
+            }
+    }
+}

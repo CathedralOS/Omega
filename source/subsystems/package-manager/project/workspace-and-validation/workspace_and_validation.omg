@@ -1,0 +1,547 @@
+// Project workspace check discovery, dependency supplier validation,
+// registration/grant matching, sorted prepared-request lookup, and unique
+// successor alias detection, ported 1:1 from:
+//   source-rust/subsystems/package-manager/project/workspace_check.rs
+//   source-rust/subsystems/package-manager/project/validation.rs
+//   source-rust/subsystems/package-manager/project/dependency_executions.rs
+//   source-rust/subsystems/package-manager/project/services.rs
+//   source-rust/subsystems/package-manager/project/successor_inputs.rs
+
+public const STATUS_OK: u64 = 0u64;
+
+// Workspace root discovery probes (`workspace_check.rs::discover_check_root`).
+public const PROBE_ABSENT: u64 = 0u64;
+public const PROBE_REGULAR_OR_SYMLINK: u64 = 1u64;
+public const PROBE_NON_REGULAR: u64 = 2u64;
+public const PROBE_IO_ERROR: u64 = 3u64;
+
+public const ERR_NO_ENCLOSING_BUILD: u64 = 1u64;
+public const ERR_NOT_REGULAR_ENTRY: u64 = 2u64;
+public const ERR_INSPECT_FAILED: u64 = 3u64;
+public const ERR_AMBIGUOUS_ENCLOSING_ROOT: u64 = 4u64;
+
+// Dependency validation outcomes (`validation.rs::validate_dependencies`).
+public const PURPOSE_BUILD: u64 = 1u64;
+public const PURPOSE_PRODUCT: u64 = 2u64;
+
+public const ERR_PROJECT_CONFIG_INVALID: u64 = 10u64;
+public const ERR_DEPENDENCY_CHECK_FAILED: u64 = 11u64;
+public const ERR_SETTLEMENT_RECHECK_FAILED: u64 = 12u64;
+public const ERR_PRODUCT_CHECK_FAILED: u64 = 13u64;
+public const ERR_INVALID_PURPOSE: u64 = 14u64;
+
+// Dependency execution grants & services (`dependency_executions.rs`, `services.rs`).
+public const ERR_MISSING_PROGRAM_GRANT: u64 = 20u64;
+public const ERR_ISOLATED_QUERY_OUTSTANDING_REGISTRATIONS: u64 = 21u64;
+
+// Successor alias uniqueness (`successor_inputs.rs::UniqueAliasSet`).
+public const ALIAS_EXPLICIT: u64 = 1u64;
+public const ALIAS_SETTLED: u64 = 2u64;
+
+public const ERR_INVALID_ALIAS_KIND: u64 = 30u64;
+public const ERR_EMPTY_ALIAS: u64 = 31u64;
+public const ERR_SETTLED_INDEX_OOB: u64 = 32u64;
+public const ERR_DUPLICATE_DEPENDENCY_ALIAS: u64 = 33u64;
+
+public const NONE_INDEX: u64 = 18446744073709551615u64;
+
+public data AncestorBuildProbe [copy] {
+    probe_kind: u64;
+}
+
+public data CheckRootOutcome [copy] {
+    status: u64;
+    selected_index: u64;
+    outer_conflict_index: u64;
+}
+
+public data DependencyValidationSubject [copy] {
+    configuration_id: u64;
+    inputs_id: u64;
+    purpose: u64;
+}
+
+public data SettledBuildSupplier [copy] {
+    configuration_id: u64;
+    inputs_id: u64;
+    deployment_target_id: u64;
+    full_package_ok: bool8;
+    recheck_settled_ok: bool8;
+    product_ok: bool8;
+}
+
+public data DependencyValidationOutcome [copy] {
+    status: u64;
+    validated_count: u64;
+    failed_subject_index: u64;
+    last_deployment_target_id: u64;
+}
+
+public data SettledRegistrationRecord [copy] {
+    has_network: bool8;
+    network_grant_id: u64;
+    granted_programs_mask: u64;
+    directories_digest: u64;
+    has_delegated_filesystem: bool8;
+    delegated_filesystem_id: u64;
+}
+
+public data DependencyBackingRecord [copy] {
+    has_network: bool8;
+    network_grant_id: u64;
+    programs_mask: u64;
+    directories_digest: u64;
+    has_delegated_filesystem: bool8;
+    delegated_filesystem_id: u64;
+}
+
+public data SettledSourceKey [copy] {
+    source_hash: u64;
+    source_kind: u64;
+    source_id: u64;
+}
+
+public data SettledLookupResult [copy] {
+    found: bool8;
+    settled_index: u64;
+}
+
+public data PreparedRequestKey [copy] {
+    purpose: u64;
+    ordinal: u64;
+}
+
+public data PreparedLookupResult [copy] {
+    found: bool8;
+    index: u64;
+}
+
+public data DependencyAliasEntry [copy] {
+    alias_kind: u64;
+    explicit_name_hash: u64;
+    settled_index: u64;
+}
+
+public data AliasCheckOutcome [copy] {
+    status: u64;
+    checked_count: u64;
+    first_index: u64;
+    duplicate_index: u64;
+}
+
+// ---------------------------------------------------------------------------
+// 1. Workspace check root discovery (`workspace_check.rs::discover_check_root`)
+// ---------------------------------------------------------------------------
+
+machine discover_check_root_loop(
+    ancestors: @[AncestorBuildProbe],
+    cursor: u64,
+    has_selected: bool8,
+    selected_index: u64
+) -> CheckRootOutcome
+    requires cursor <= ancestors.length
+    terminates by ancestors.length - cursor
+{
+    let outcome: CheckRootOutcome = match {
+        cursor >= ancestors.length ->
+            match {
+                has_selected -> CheckRootOutcome {
+                        status: STATUS_OK,
+                        selected_index: selected_index,
+                        outer_conflict_index: NONE_INDEX
+                    },
+                _ -> CheckRootOutcome {
+                        status: ERR_NO_ENCLOSING_BUILD,
+                        selected_index: NONE_INDEX,
+                        outer_conflict_index: NONE_INDEX
+                    }
+            },
+        _ -> {
+            let probe_kind: u64 = ancestors[cursor].probe_kind;
+            match {
+                probe_kind == PROBE_ABSENT -> discover_check_root_loop(ancestors, cursor + 1u64, has_selected, selected_index),
+                probe_kind == PROBE_IO_ERROR -> CheckRootOutcome {
+                        status: ERR_INSPECT_FAILED,
+                        selected_index: cursor,
+                        outer_conflict_index: NONE_INDEX
+                    },
+                probe_kind == PROBE_NON_REGULAR -> CheckRootOutcome {
+                        status: ERR_NOT_REGULAR_ENTRY,
+                        selected_index: cursor,
+                        outer_conflict_index: NONE_INDEX
+                    },
+                probe_kind == PROBE_REGULAR_OR_SYMLINK ->
+                    match {
+                        has_selected -> CheckRootOutcome {
+                                status: ERR_AMBIGUOUS_ENCLOSING_ROOT,
+                                selected_index: selected_index,
+                                outer_conflict_index: cursor
+                            },
+                        _ -> discover_check_root_loop(ancestors, cursor + 1u64, true, cursor)
+                    },
+                _ -> CheckRootOutcome {
+                        status: ERR_INSPECT_FAILED,
+                        selected_index: cursor,
+                        outer_conflict_index: NONE_INDEX
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+public machine discover_enclosing_build_root(
+    ancestors: @[AncestorBuildProbe]
+) -> CheckRootOutcome {
+    discover_check_root_loop(ancestors, 0u64, false, NONE_INDEX)
+}
+
+// ---------------------------------------------------------------------------
+// 2. Dependency validation (`validation.rs::validate_dependencies`)
+// ---------------------------------------------------------------------------
+
+machine find_settled_supplier_loop(
+    settled: @[SettledBuildSupplier],
+    configuration_id: u64,
+    inputs_id: u64,
+    cursor: u64
+) -> u64
+    requires cursor <= settled.length
+    terminates by settled.length - cursor
+{
+    transition {
+        cursor >= settled.length -> NONE_INDEX,
+        settled[cursor].configuration_id == configuration_id && settled[cursor].inputs_id == inputs_id -> cursor,
+        _ -> find_settled_supplier_loop(settled, configuration_id, inputs_id, cursor + 1u64)
+    }
+}
+
+machine validate_dependencies_loop(
+    subjects: @[DependencyValidationSubject],
+    settled: @[SettledBuildSupplier],
+    target_profile_id: u64,
+    host_profile_id: u64,
+    cursor: u64,
+    last_deployment_target_id: u64
+) -> DependencyValidationOutcome
+    requires cursor <= subjects.length
+    terminates by subjects.length - cursor
+{
+    let outcome: DependencyValidationOutcome = match {
+        cursor >= subjects.length ->
+            DependencyValidationOutcome {
+                status: STATUS_OK,
+                validated_count: subjects.length,
+                failed_subject_index: NONE_INDEX,
+                last_deployment_target_id: last_deployment_target_id
+            },
+        _ -> {
+            let subject: DependencyValidationSubject = subjects[cursor];
+            let valid_purpose: bool8 = subject.purpose == PURPOSE_PRODUCT || subject.purpose == PURPOSE_BUILD;
+            match {
+                !valid_purpose ->
+                    DependencyValidationOutcome {
+                        status: ERR_INVALID_PURPOSE,
+                        validated_count: cursor,
+                        failed_subject_index: cursor,
+                        last_deployment_target_id: last_deployment_target_id
+                    },
+                _ -> {
+                    let supplier_index: u64 = find_settled_supplier_loop(settled, subject.configuration_id, subject.inputs_id, 0u64);
+                    match {
+                        supplier_index == NONE_INDEX || supplier_index >= settled.length ->
+                            DependencyValidationOutcome {
+                                status: ERR_PROJECT_CONFIG_INVALID,
+                                validated_count: cursor,
+                                failed_subject_index: cursor,
+                                last_deployment_target_id: last_deployment_target_id
+                            },
+                        _ -> {
+                            let deployment_target_id: u64 = match {
+                                subject.purpose == PURPOSE_PRODUCT -> target_profile_id,
+                                _ -> host_profile_id
+                            };
+                            let supplier: SettledBuildSupplier = settled[supplier_index];
+                            match {
+                                supplier.deployment_target_id != deployment_target_id || !supplier.full_package_ok ->
+                                    DependencyValidationOutcome {
+                                        status: ERR_DEPENDENCY_CHECK_FAILED,
+                                        validated_count: cursor,
+                                        failed_subject_index: cursor,
+                                        last_deployment_target_id: deployment_target_id
+                                    },
+                                !supplier.recheck_settled_ok ->
+                                    DependencyValidationOutcome {
+                                        status: ERR_SETTLEMENT_RECHECK_FAILED,
+                                        validated_count: cursor,
+                                        failed_subject_index: cursor,
+                                        last_deployment_target_id: deployment_target_id
+                                    },
+                                !supplier.product_ok ->
+                                    DependencyValidationOutcome {
+                                        status: ERR_PRODUCT_CHECK_FAILED,
+                                        validated_count: cursor,
+                                        failed_subject_index: cursor,
+                                        last_deployment_target_id: deployment_target_id
+                                    },
+                                _ -> validate_dependencies_loop(subjects, settled, target_profile_id, host_profile_id, cursor + 1u64, deployment_target_id)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine validate_dependency_subjects(
+    subjects: @[DependencyValidationSubject],
+    settled: @[SettledBuildSupplier],
+    target_profile_id: u64,
+    host_profile_id: u64
+) -> DependencyValidationOutcome {
+    validate_dependencies_loop(subjects, settled, target_profile_id, host_profile_id, 0u64, 0u64)
+}
+
+// ---------------------------------------------------------------------------
+// 3. Dependency execution registration & grants (`dependency_executions.rs`)
+// ---------------------------------------------------------------------------
+
+public machine registration_matches_backing(
+    registration: SettledRegistrationRecord,
+    backing: DependencyBackingRecord
+) -> bool8 {
+    let same_network: bool8 = match {
+        registration.has_network && backing.has_network -> registration.network_grant_id == backing.network_grant_id,
+        !registration.has_network && !backing.has_network -> true,
+        _ -> false
+    };
+    let same_delegated: bool8 = match {
+        registration.has_delegated_filesystem && backing.has_delegated_filesystem -> registration.delegated_filesystem_id == backing.delegated_filesystem_id,
+        !registration.has_delegated_filesystem && !backing.has_delegated_filesystem -> true,
+        _ -> false
+    };
+    same_network && registration.granted_programs_mask == backing.programs_mask && registration.directories_digest == backing.directories_digest
+        && same_delegated
+}
+
+public machine require_program_grants(
+    used_programs_mask: u64,
+    granted_programs_mask: u64
+) -> u64 {
+    let missing_mask: u64 = used_programs_mask & (18446744073709551615u64 ^ granted_programs_mask);
+    transition {
+        missing_mask == 0u64 -> STATUS_OK,
+        _ -> ERR_MISSING_PROGRAM_GRANT
+    }
+}
+
+machine find_settled_source_loop(
+    entries: @[SettledSourceKey],
+    target: SettledSourceKey,
+    cursor: u64
+) -> SettledLookupResult
+    requires cursor <= entries.length
+    terminates by entries.length - cursor
+{
+    transition {
+        cursor >= entries.length -> SettledLookupResult { found: false, settled_index: NONE_INDEX },
+        entries[cursor].source_hash == target.source_hash && entries[cursor].source_kind == target.source_kind && entries[cursor].source_id == target.source_id ->
+            SettledLookupResult { found: true, settled_index: cursor },
+        _ -> find_settled_source_loop(entries, target, cursor + 1u64)
+    }
+}
+
+public machine find_settled_source(
+    entries: @[SettledSourceKey],
+    target: SettledSourceKey
+) -> SettledLookupResult {
+    find_settled_source_loop(entries, target, 0u64)
+}
+
+// ---------------------------------------------------------------------------
+// 4. Planning services & sorted prepared-request lookup (`services.rs`)
+// ---------------------------------------------------------------------------
+
+public machine check_captured_query_isolation(
+    outstanding_request_count: u64
+) -> u64 {
+    transition {
+        outstanding_request_count == 0u64 -> STATUS_OK,
+        _ -> ERR_ISOLATED_QUERY_OUTSTANDING_REGISTRATIONS
+    }
+}
+
+machine compare_prepared_key(
+    left: PreparedRequestKey,
+    right_purpose: u64,
+    right_ordinal: u64
+) -> i64 {
+    transition {
+        left.purpose < right_purpose -> -1i64,
+        left.purpose > right_purpose -> 1i64,
+        left.ordinal < right_ordinal -> -1i64,
+        left.ordinal > right_ordinal -> 1i64,
+        _ -> 0i64
+    }
+}
+
+machine binary_search_prepared_loop(
+    keys: @[PreparedRequestKey],
+    purpose: u64,
+    ordinal: u64,
+    low: u64,
+    high: u64
+) -> PreparedLookupResult
+    requires low <= high
+    requires high <= keys.length
+    terminates by high - low
+{
+    let outcome: PreparedLookupResult = match {
+        low >= high -> PreparedLookupResult { found: false, index: low },
+        _ -> {
+            let mid: u64 = low + ((high - low) / 2u64);
+            let ordering: i64 = compare_prepared_key(keys[mid], purpose, ordinal);
+            match {
+                ordering == 0i64 -> PreparedLookupResult { found: true, index: mid },
+                ordering < 0i64 -> binary_search_prepared_loop(keys, purpose, ordinal, mid + 1u64, high),
+                _ -> binary_search_prepared_loop(keys, purpose, ordinal, low, mid)
+            }
+        }
+    };
+    outcome
+}
+
+public machine lookup_prepared_request_sorted(
+    keys: @[PreparedRequestKey],
+    purpose: u64,
+    ordinal: u64
+) -> PreparedLookupResult {
+    let outcome: PreparedLookupResult = match {
+        keys.length == 0u64 -> PreparedLookupResult { found: false, index: 0u64 },
+        _ -> {
+            let first_cmp: i64 = compare_prepared_key(keys[0u64], purpose, ordinal);
+            match {
+                first_cmp == 0i64 -> PreparedLookupResult { found: true, index: 0u64 },
+                first_cmp > 0i64 -> PreparedLookupResult { found: false, index: 0u64 },
+                keys.length == 1u64 -> PreparedLookupResult { found: false, index: 1u64 },
+                _ -> {
+                    let last_index: u64 = keys.length - 1u64;
+                    let last_cmp: i64 = compare_prepared_key(keys[last_index], purpose, ordinal);
+                    match {
+                        last_cmp == 0i64 -> PreparedLookupResult { found: true, index: last_index },
+                        last_cmp < 0i64 -> PreparedLookupResult { found: false, index: keys.length },
+                        last_index == 1u64 -> PreparedLookupResult { found: false, index: 1u64 },
+                        _ -> binary_search_prepared_loop(keys, purpose, ordinal, 1u64, last_index)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// 5. Successor dependency alias uniqueness (`successor_inputs.rs`)
+// ---------------------------------------------------------------------------
+
+machine resolve_alias_hash(
+    entry: DependencyAliasEntry,
+    settled_package_hashes: @[u64]
+) -> u64 {
+    transition {
+        entry.alias_kind == ALIAS_EXPLICIT -> entry.explicit_name_hash,
+        entry.alias_kind == ALIAS_SETTLED && entry.settled_index < settled_package_hashes.length -> settled_package_hashes[entry.settled_index],
+        _ -> 0u64
+    }
+}
+
+machine find_duplicate_prior_alias_loop(
+    aliases: @[DependencyAliasEntry],
+    settled_package_hashes: @[u64],
+    limit: u64,
+    target_hash: u64,
+    scan_index: u64
+) -> u64
+    requires limit <= aliases.length
+    requires scan_index <= limit
+    terminates by limit - scan_index
+{
+    let found_index: u64 = match {
+        scan_index >= limit -> NONE_INDEX,
+        resolve_alias_hash(aliases[scan_index], settled_package_hashes) == target_hash -> scan_index,
+        _ -> find_duplicate_prior_alias_loop(aliases, settled_package_hashes, limit, target_hash, scan_index + 1u64)
+    };
+    found_index
+}
+
+machine check_unique_aliases_loop(
+    aliases: @[DependencyAliasEntry],
+    settled_package_hashes: @[u64],
+    cursor: u64
+) -> AliasCheckOutcome
+    requires cursor <= aliases.length
+    terminates by aliases.length - cursor
+{
+    let outcome: AliasCheckOutcome = match {
+        cursor >= aliases.length -> AliasCheckOutcome {
+                status: STATUS_OK,
+                checked_count: aliases.length,
+                first_index: NONE_INDEX,
+                duplicate_index: NONE_INDEX
+            },
+        _ -> {
+            let entry: DependencyAliasEntry = aliases[cursor];
+            match {
+                entry.alias_kind != ALIAS_EXPLICIT && entry.alias_kind != ALIAS_SETTLED ->
+                    AliasCheckOutcome {
+                        status: ERR_INVALID_ALIAS_KIND,
+                        checked_count: cursor,
+                        first_index: NONE_INDEX,
+                        duplicate_index: cursor
+                    },
+                entry.alias_kind == ALIAS_SETTLED && entry.settled_index >= settled_package_hashes.length ->
+                    AliasCheckOutcome {
+                        status: ERR_SETTLED_INDEX_OOB,
+                        checked_count: cursor,
+                        first_index: NONE_INDEX,
+                        duplicate_index: cursor
+                    },
+                _ -> {
+                    let current_hash: u64 = resolve_alias_hash(entry, settled_package_hashes);
+                    match {
+                        current_hash == 0u64 ->
+                            AliasCheckOutcome {
+                                status: ERR_EMPTY_ALIAS,
+                                checked_count: cursor,
+                                first_index: NONE_INDEX,
+                                duplicate_index: cursor
+                            },
+                        _ -> {
+                            let prior_index: u64 = find_duplicate_prior_alias_loop(aliases, settled_package_hashes, cursor, current_hash, 0u64);
+                            match {
+                                prior_index != NONE_INDEX ->
+                                    AliasCheckOutcome {
+                                        status: ERR_DUPLICATE_DEPENDENCY_ALIAS,
+                                        checked_count: cursor,
+                                        first_index: prior_index,
+                                        duplicate_index: cursor
+                                    },
+                                _ -> check_unique_aliases_loop(aliases, settled_package_hashes, cursor + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine check_unique_dependency_aliases(
+    aliases: @[DependencyAliasEntry],
+    settled_package_hashes: @[u64]
+) -> AliasCheckOutcome {
+    check_unique_aliases_loop(aliases, settled_package_hashes, 0u64)
+}

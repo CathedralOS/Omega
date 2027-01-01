@@ -1,0 +1,8 @@
+use workspace_and_validation_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "pm_project_workspace_and_validation" };
+    _ = builder.tests.group::<|test|::ProjectWorkspaceAndValidationTests::run>();
+}
