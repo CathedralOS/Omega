@@ -5,6 +5,8 @@ use reach.omg;
 use splitting.omg;
 use structural.omg;
 use translation.omg;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sym_arena;
+use {stage06_proof_known}/terms.omg as sym_terms;
 
 public trait SearchTests {
     machine run()
@@ -1719,4 +1721,92 @@ public machine test_carrier_order_checked_and_counterexample_policy_twins()
     assert_true(|fact_tables|::select_counterexample_precheck(false, 64u64, false, true, false, false, 5u64) == |fact_tables|::COUNTEREXAMPLE_NONE);
     // Suppressed inside exhausted branch (`in_branch && remaining == 0`).
     assert_true(|fact_tables|::select_counterexample_precheck(true, 0u64, true, false, false, false, 10u64) == |fact_tables|::COUNTEREXAMPLE_NONE);
+}
+
+public machine test_p1_s06b_search_split_parity_twins()
+    satisfies SearchTests::run
+    crashes? Trap
+{
+    let u8_type: |sym_arena|::IntTypeRow = |sym_arena|::IntTypeRow {
+        carrier: |sym_terms|::FIXED,
+        sign: |sym_terms|::UNSIGNED,
+        bits: 8u16
+    };
+    let i8_type: |sym_arena|::IntTypeRow = |sym_arena|::IntTypeRow {
+        carrier: |sym_terms|::FIXED,
+        sign: |sym_terms|::SIGNED,
+        bits: 8u16
+    };
+
+    // 1. Non-singleton shift count validity twins:
+    // Positive: shift count in [1, 7] is valid for u8 (bits = 8).
+    let shift_ok: |translation|::IntegerAffineBound = |translation|::IntegerAffineBound {
+        lower: |sym_terms|::Literal { valid: true, negative: false, magnitude: 1u64, .. },
+        upper: |sym_terms|::Literal { valid: true, negative: false, magnitude: 7u64, .. },
+        ..
+    };
+    assert_true(|translation|::shift_count_valid(u8_type, shift_ok));
+
+    // Negative (fail closed): shift count upper == 8 (== bits) MUST be rejected.
+    let shift_oob: |translation|::IntegerAffineBound = |translation|::IntegerAffineBound {
+        lower: |sym_terms|::Literal { valid: true, negative: false, magnitude: 1u64, .. },
+        upper: |sym_terms|::Literal { valid: true, negative: false, magnitude: 8u64, .. },
+        ..
+    };
+    assert_true(!|translation|::shift_count_valid(u8_type, shift_oob));
+
+    // Negative (fail closed): negative shift count MUST be rejected.
+    let shift_neg: |translation|::IntegerAffineBound = |translation|::IntegerAffineBound {
+        lower: |sym_terms|::Literal { valid: true, negative: true, magnitude: 1u64, .. },
+        upper: |sym_terms|::Literal { valid: true, negative: false, magnitude: 3u64, .. },
+        ..
+    };
+    assert_true(!|translation|::shift_count_valid(u8_type, shift_neg));
+
+    // 2. BITWISE_XOR prefix bound twins:
+    // Positive: [0x10, 0x13] ^ [0x20, 0x20] => exact prefix [0x30, 0x33].
+    let xor_b: |translation|::IntegerAffineBound = |translation|::bitwise_prefix_xor_bound(u8_type, 16u64, 19u64, 32u64, 32u64);
+    assert_true(xor_b.lower.valid && !xor_b.lower.negative && xor_b.lower.magnitude == 48u64);
+    assert_true(xor_b.upper.valid && !xor_b.upper.negative && xor_b.upper.magnitude == 51u64);
+    assert_true(xor_b.within_carrier);
+
+    // Negative (fail closed): XOR upper never under-approximates (51 must not be <= 50).
+    assert_true(xor_b.upper.magnitude > 50u64);
+
+    // 3. BITWISE_NOT bound twins:
+    // Positive: ~[10, 20] on u8 => [255 - 20, 255 - 10] = [235, 245].
+    let not_in: |translation|::IntegerAffineBound = |translation|::IntegerAffineBound {
+        lower: |sym_terms|::Literal { valid: true, negative: false, magnitude: 10u64, .. },
+        upper: |sym_terms|::Literal { valid: true, negative: false, magnitude: 20u64, .. },
+        ..
+    };
+    let not_b: |translation|::IntegerAffineBound = |translation|::bitwise_not_bound(u8_type, not_in);
+    assert_true(not_b.lower.valid && !not_b.lower.negative && not_b.lower.magnitude == 235u64);
+    assert_true(not_b.upper.valid && !not_b.upper.negative && not_b.upper.magnitude == 245u64);
+    assert_true(not_b.within_carrier);
+
+    // Negative (fail closed): signed i8 falls back to full carrier [-128, 127] (never bogus unsigned inversion).
+    let not_signed: |translation|::IntegerAffineBound = |translation|::bitwise_not_bound(i8_type, not_in);
+    assert_true(not_signed.lower.valid && not_signed.lower.negative && not_signed.lower.magnitude == 128u64);
+    assert_true(not_signed.upper.valid && !not_signed.upper.negative && not_signed.upper.magnitude == 127u64);
+
+    // 4. Quotient/remainder dividend/divisor sign twins:
+    let b_zero: |translation|::IntegerAffineBound = |translation|::IntegerAffineBound {
+        lower: |sym_terms|::Literal { valid: true, negative: false, magnitude: 0u64, .. },
+        upper: |sym_terms|::Literal { valid: true, negative: false, magnitude: 10u64, .. },
+        ..
+    };
+    let b_pos: |translation|::IntegerAffineBound = |translation|::IntegerAffineBound {
+        lower: |sym_terms|::Literal { valid: true, negative: false, magnitude: 1u64, .. },
+        upper: |sym_terms|::Literal { valid: true, negative: false, magnitude: 10u64, .. },
+        ..
+    };
+    let b_neg: |translation|::IntegerAffineBound = |translation|::IntegerAffineBound {
+        lower: |sym_terms|::Literal { valid: true, negative: true, magnitude: 1u64, .. },
+        upper: |sym_terms|::Literal { valid: true, negative: false, magnitude: 10u64, .. },
+        ..
+    };
+    assert_true(|translation|::math_bound_nonneg(b_zero) && !|translation|::math_bound_positive(b_zero));
+    assert_true(|translation|::math_bound_nonneg(b_pos) && |translation|::math_bound_positive(b_pos));
+    assert_true(!|translation|::math_bound_nonneg(b_neg) && !|translation|::math_bound_positive(b_neg));
 }

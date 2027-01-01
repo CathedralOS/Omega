@@ -387,8 +387,12 @@ machine scalar_expression_with_nowrap(
     let key: u64 = atom_key(|facts|::SCALAR, handle, |arena|::IntTypeRow { .. });
     let cast: bool8 = kind == |kinds|::SCALAR_KIND_INTEGER_WIDEN || kind == |kinds|::SCALAR_KIND_INTEGER_EXACT_CAST;
     let exact: bool8 = kind >= |kinds|::SCALAR_KIND_EXACT_ADD && kind <= |kinds|::SCALAR_KIND_EXACT_REMAINDER;
-    let nowrap_add: bool8 = kind == |kinds|::SCALAR_KIND_WRAPPING_ADD && (handle as u64) < nowrap_scalars.length && nowrap_scalars[handle as u64] != 0u8
-        && |terms|::same(carrier, |terms|::carrier(storage, node.a)) && |terms|::same(carrier, |terms|::carrier(storage, node.b));
+    let is_policy_arith: bool8 = kind == |kinds|::SCALAR_KIND_WRAPPING_ADD || kind == |kinds|::SCALAR_KIND_WRAPPING_SUBTRACT || kind == |kinds|::SCALAR_KIND_WRAPPING_MULTIPLY
+        || kind == |kinds|::SCALAR_KIND_SATURATING_ADD || kind == |kinds|::SCALAR_KIND_SATURATING_SUBTRACT || kind == |kinds|::SCALAR_KIND_SATURATING_MULTIPLY;
+    let nowrap_binary: bool8 = is_policy_arith && (handle as u64) < nowrap_scalars.length && nowrap_scalars[handle as u64] != 0u8 && |terms|::same(
+        carrier,
+        |terms|::carrier(storage, node.a)
+    ) && |terms|::same(carrier, |terms|::carrier(storage, node.b));
     let outcome: Expression = match {
         !lookup.found || !carrier.valid || carrier.kind != |terms|::INTEGER -> Expression { .. },
         kind == |kinds|::SCALAR_KIND_VALUE && node.a != 0u32 -> Expression {
@@ -411,11 +415,14 @@ machine scalar_expression_with_nowrap(
                 false -> Expression { .. }
             }
         },
-        carrier.integer.carrier == |terms|::ADDRESS && (exact || nowrap_add) -> Expression { .. },
+        carrier.integer.carrier == |terms|::ADDRESS && (exact || nowrap_binary) -> Expression { .. },
         exact && (!|terms|::same(carrier, |terms|::carrier(storage, node.a)) || !|terms|::same(carrier, |terms|::carrier(storage, node.b))) -> Expression { .. },
-        kind == |kinds|::SCALAR_KIND_EXACT_ADD || nowrap_add -> binary_expression(ADD, |facts|::SCALAR, node.a, node.b, key),
-        kind == |kinds|::SCALAR_KIND_EXACT_SUBTRACT -> binary_expression(SUBTRACT, |facts|::SCALAR, node.a, node.b, key),
-        kind == |kinds|::SCALAR_KIND_EXACT_MULTIPLY -> binary_expression(MULTIPLY, |facts|::SCALAR, node.a, node.b, key),
+        kind == |kinds|::SCALAR_KIND_EXACT_ADD || (nowrap_binary && (kind == |kinds|::SCALAR_KIND_WRAPPING_ADD || kind == |kinds|::SCALAR_KIND_SATURATING_ADD)) ->
+            binary_expression(ADD, |facts|::SCALAR, node.a, node.b, key),
+        kind == |kinds|::SCALAR_KIND_EXACT_SUBTRACT || (nowrap_binary && (kind == |kinds|::SCALAR_KIND_WRAPPING_SUBTRACT || kind == |kinds|::SCALAR_KIND_SATURATING_SUBTRACT)) ->
+            binary_expression(SUBTRACT, |facts|::SCALAR, node.a, node.b, key),
+        kind == |kinds|::SCALAR_KIND_EXACT_MULTIPLY || (nowrap_binary && (kind == |kinds|::SCALAR_KIND_WRAPPING_MULTIPLY || kind == |kinds|::SCALAR_KIND_SATURATING_MULTIPLY)) ->
+            binary_expression(MULTIPLY, |facts|::SCALAR, node.a, node.b, key),
         kind == |kinds|::SCALAR_KIND_EXACT_DIVIDE -> binary_expression(DIVIDE, |facts|::SCALAR, node.a, node.b, key),
         kind == |kinds|::SCALAR_KIND_EXACT_REMAINDER -> binary_expression(REMAINDER, |facts|::SCALAR, node.a, node.b, key),
         kind == |kinds|::SCALAR_KIND_EXACT_SHIFT_LEFT ->
