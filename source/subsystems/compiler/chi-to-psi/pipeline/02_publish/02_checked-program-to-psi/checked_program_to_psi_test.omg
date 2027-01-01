@@ -5706,23 +5706,29 @@ public machine test_stage07_wave3_stored_mutable_ref_field_owned_vs_shared_twins
                                             ..
                                         }
                                     );
-                                    let owned_ref_res: |pub_block_state|::MachineBlockState = |pub_places|::emit_projection(
+                                    let owned_ref_res: |pub_block_state|::MachineBlockState = |pub_places|::emit_place(
                                         @program.types.publication,
-                                        @verdict,
                                         @program.types,
+                                        @verdict,
                                         @program,
                                         1u64,
+                                        0,
+                                        0,
+                                        0,
                                         initial_state,
                                         @mutable ws,
                                         @mutable arenas
                                     );
                                     require_ok(owned_ref_res.error_code == |publisher|::CANONICAL_PUB_OK);
-                                    let owned_slice_res: |pub_block_state|::MachineBlockState = |pub_places|::emit_projection(
+                                    let owned_slice_res: |pub_block_state|::MachineBlockState = |pub_places|::emit_place(
                                         @program.types.publication,
-                                        @verdict,
                                         @program.types,
+                                        @verdict,
                                         @program,
                                         2u64,
+                                        0,
+                                        0,
+                                        0,
                                         owned_ref_res,
                                         @mutable ws,
                                         @mutable arenas
@@ -5740,23 +5746,29 @@ public machine test_stage07_wave3_stored_mutable_ref_field_owned_vs_shared_twins
                                             ..
                                         }
                                     );
-                                    let shared_ref_res: |pub_block_state|::MachineBlockState = |pub_places|::emit_projection(
+                                    let shared_ref_res: |pub_block_state|::MachineBlockState = |pub_places|::emit_place(
                                         @program.types.publication,
-                                        @verdict,
                                         @program.types,
+                                        @verdict,
                                         @program,
                                         1u64,
+                                        0,
+                                        0,
+                                        0,
                                         initial_state,
                                         @mutable ws,
                                         @mutable arenas
                                     );
                                     require_ok(shared_ref_res.error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
-                                    let shared_slice_res: |pub_block_state|::MachineBlockState = |pub_places|::emit_projection(
+                                    let shared_slice_res: |pub_block_state|::MachineBlockState = |pub_places|::emit_place(
                                         @program.types.publication,
-                                        @verdict,
                                         @program.types,
+                                        @verdict,
                                         @program,
                                         2u64,
+                                        0,
+                                        0,
+                                        0,
                                         initial_state,
                                         @mutable ws,
                                         @mutable arenas

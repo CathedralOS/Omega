@@ -8,6 +8,8 @@
 use extended_opcodes_test.omg as fixture;
 use production/publication/staging_test.omg as staging;
 use production/publication/places/indexed_access.omg;
+use production/publication/structure/instructions.omg;
+use production/publication/structure/block_state.omg;
 use production/publication/translation_arenas.omg as translation;
 use production/publication/values/value_bindings.omg as bindings;
 use production/values/collection_views.omg;
@@ -963,6 +965,63 @@ public machine fixed_array_slice_and_deferred_index_projections()
         @mutable arenas
     );
     |fixture|::check(neg_unguarded.handled && neg_unguarded.state.error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+    // A fieldless pattern on row.status reads the field through its parent.
+    let row: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_PARAM, 32, 5, 0, 0);
+    let status: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_FIELD_READ, 31, row, 1, 0);
+    let active: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_CASE_INIT, 31, 0, 0, 50);
+    let equal: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_EQ, |types|::TYPE_BOOL, status, active, 0);
+    let unequal: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_NE, |types|::TYPE_BOOL, active, status, 0);
+    |fixture|::check(row == 17 && equal == 20 && unequal == 21);
+    |checked|::init_checked_verdict_for_values(@mutable verdict, 21);
+    workspace.value_places_dirty = true;
+    |translation|::set_value_places(@mutable arenas, 16, |projection|::Place { id: 3, storage: 8, access: |tags|::ACCESS_SHARED_BORROW,.. });
+    let comparison: |lowered|::LoweredInst = |lowered|::insts_at(@program, 19);
+    mutable state: |block_state|::MachineBlockState = |fixture|::fresh_state();
+    let first: u64 = workspace.input.struct_op_count;
+    |instructions|::emit_comparison_op(
+        @program.types.publication,
+        @verdict,
+        @program.types,
+        @program,
+        comparison,
+        19,
+        @mutable state,
+        @mutable workspace,
+        @mutable arenas
+    );
+    |fixture|::check(state.error_code == 0 && workspace.input.struct_op_count == first +| 1 && first < workspace.input.struct_ops.length);
+    let membership: |codec|::PublishedStructOp = workspace.input.struct_ops[first];
+    |fixture|::check(membership.op_tag == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP && membership.id_a == 3 && membership.id_b == 1 && membership.count_a == 1);
+    |fixture|::check((membership.first_a as u64) < workspace.input.path_segs.length);
+    |fixture|::check(workspace.input.path_segs[membership.first_a as u64].u64_a == 2);
+    let before: u64 = workspace.input.op_count;
+    |instructions|::emit_comparison_op(
+        @program.types.publication,
+        @verdict,
+        @program.types,
+        @program,
+        |lowered|::insts_at(@program, 20),
+        20,
+        @mutable state,
+        @mutable workspace,
+        @mutable arenas
+    );
+    |fixture|::check(state.error_code == 0 && workspace.input.op_count == before +| 2 && workspace.input.ops.length >= 2 && before <= workspace.input.ops.length - 2
+        && workspace.input.ops[before + 1].kind == |scalar_body|::BOOLEAN_NOT && workspace.input.ops[before + 1].left == workspace.input.ops[before].result.id);
+    |translation|::set_value_places(@mutable arenas, 16, |projection|::Place { id: 3, storage: 8, access: |tags|::ACCESS_WRITE_ONLY_BORROW,.. });
+    |instructions|::emit_comparison_op(
+        @program.types.publication,
+        @verdict,
+        @program.types,
+        @program,
+        comparison,
+        19,
+        @mutable state,
+        @mutable workspace,
+        @mutable arenas
+    );
+    |fixture|::check(state.error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND && workspace.input.op_count == before +| 2);
 
     |publisher|::release_arena(move arena);
     |translation|::release(move arenas);

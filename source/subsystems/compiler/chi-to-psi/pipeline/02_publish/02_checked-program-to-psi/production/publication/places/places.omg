@@ -36,13 +36,13 @@ machine emit_projection(
     typed: @|typed_table|::LoweredTypes,
     program: @|lowered_ir|::LoweredProgram,
     slot: u64,
+    instruction: |lowered_ir|::LoweredInst,
     state: |block_state|::MachineBlockState,
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
     arenas: @mutable |arenas_mod|::Stage07TranslationArenas
 ) -> |block_state|::MachineBlockState
     requires slot <= 2147483647u64
 {
-    let instruction: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, slot);
     let write: bool8 = instruction.op == |lowered_ir|::OP_FIELD_WRITE;
     let invalid: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND);
     mutable path: |projection|::Projection;
@@ -1323,7 +1323,7 @@ machine emit_place(
                 }
             }
         },
-        |place_uses|::projects_place(instruction.op) -> emit_projection(resolved, verdict, typed, program, slot, state, workspace, arenas),
+        |place_uses|::projects_place(instruction.op) -> emit_projection(resolved, verdict, typed, program, slot, instruction, state, workspace, arenas),
         instruction.op == |lowered_ir|::OP_BORROW -> {
             let loan: |projection|::Place = |projection|::lend(
                 typed,
