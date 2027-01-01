@@ -2037,3 +2037,108 @@ public machine test_arena_window()
     check_borrowed_call_window(false);
     check_borrowed_call_window(true);
 }
+
+// Mutable parameter modified in a block exiting via `DEST_BLOCK` (jump) or
+// `DEST_TAIL_CALL` is restored when Stage 05 emits `OBL_EXECUTABLE_MEMBERSHIP`
+// with `aux_tag == OP_PARAM` on that outgoing edge; wrong `aux_tag` (`OP_LOAD_LOCAL`)
+// or a `DEST_CRASH` edge must still be refused with `CHECK_REFUSAL_DOMAIN_RESTORATION`.
+machine check_dirty_mut_param_edge_restoration(
+    dest_kind: u8,
+    obl_tag: u8,
+    expect_ok: bool8
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lpir|::LoweredProgram = make_program();
+    |lpir|::init_lowered_program(@mutable program);
+    |fixture_types|::seed(@mutable program.types);
+    let record_sym: u32 = 10u32;
+    let record_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, record_sym, 0u32, 0u32);
+    let mut_record_ty: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, record_ty);
+    |lpir|::set_record_at(@mutable program, 9u64, |lpir|::SourceRecord::Fields { first: 0u32, count: 2u32 });
+    _ = |lpir|::set_fields_at(@mutable program, 0u64, |lpir|::SourceField { symbol: 12u32, type_id: |types|::TYPE_U64,.. });
+    _ = |lpir|::set_fields_at(@mutable program, 1u64, |lpir|::SourceField { symbol: 13u32, type_id: |types|::TYPE_U64,.. });
+    program.field_count = 2u64;
+
+    let param_local: u32 = |lpir|::append_local(@mutable program, 4u32, mut_record_ty, true, false);
+    let requested_local: u32 = |lpir|::append_local(@mutable program, 5u32, |types|::TYPE_U64, true, false);
+    let entry_block: u32 = |lpir|::append_block(@mutable program);
+    let join_block: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, entry_block);
+    let param_val: u32 = |lpir|::append_inst(@mutable program, entry_block, |lpir|::OP_PARAM, mut_record_ty, param_local, 0u32, 0u64);
+    let req_val: u32 = |lpir|::append_inst(@mutable program, entry_block, |lpir|::OP_PARAM, |types|::TYPE_U64, requested_local, 0u32, 0u64);
+    _ = |lpir|::append_inst(@mutable program, entry_block, |lpir|::OP_FIELD_WRITE, |types|::TYPE_U64, param_val, req_val, 0u64);
+    |lpir|::set_block_terminator(@mutable program, entry_block, |lpir|::TERM_JUMP, 0u32, join_block, 0u32, 0u32);
+
+    |lpir|::begin_block_insts(@mutable program, join_block);
+    let zero_ret: u32 = |lpir|::append_inst(@mutable program, join_block, |lpir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |lpir|::set_block_terminator(@mutable program, join_block, |lpir|::TERM_RETURN, zero_ret, 0u32, 0u32, 0u32);
+
+    require_ok(|lpir|::append_machine(
+        @mutable program,
+        |fixture|::row(1u32, |types|::TYPE_U64, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, entry_block, 2u32))
+    ) != 0u32);
+    let inv_prop: u32 = observation_goal(@mutable program.symbolic_catalog.contract_props, |arena_work|::CATALOG_PLACE_ID_SELF_BASE);
+    require_ok(inv_prop != 0u32);
+    require_ok(|dynamic_buffer|::push_in_place::<|sym_tables|::DataInvariantRow>(
+        @mutable program.symbolic_catalog.data_invariants,
+        |sym_tables|::DataInvariantRow { type_id: record_sym, prop_id: inv_prop, flags: 0u32, .. }
+    ));
+    let inv_goal: u32 = observation_goal(@mutable program.wave_tables.body_props, param_local);
+    require_ok(inv_goal != 0u32);
+    let empty_disps: [|edges|::Disposition; 0] = [];
+    let edge_id: u32 = |edges|::edge_table_push(
+        @mutable program.wave_tables.edges,
+        entry_block,
+        |edges|::Destination {
+            kind: dest_kind,
+            block_id: match dest_kind == |edges|::DEST_BLOCK {
+                true -> join_block as u64,
+                false -> 0u64
+            }
+        },
+        @empty_disps[..],
+        0u32
+    );
+    require_ok(edge_id != 0u32);
+    require_ok(|obligations|::obligation_table_push(
+        @mutable program.wave_tables.obligations,
+        |obligations|::ObligationRow {
+            kind: |obligations|::OBL_EXECUTABLE_MEMBERSHIP,
+            primary_id: edge_id as u64,
+            secondary_id: record_sym as u64,
+            aux_tag: obl_tag,
+            aux_id: inv_goal as u64,
+            created_at: |obligations|::ProgramPoint {
+                kind: |obligations|::PT_EDGE,
+                primary_id: edge_id as u64,
+                action_ordinal: 0u32
+            }
+        }
+    ) != 0u32);
+    require_ok(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineWaveSpan>(
+        @mutable program.wave_tables.machine_spans,
+        |sym_tables|::MachineWaveSpan {
+            machine_id: 1u32,
+            obligation_start: 0u32,
+            obligation_len: 1u32,
+            ..
+        }
+    ));
+    run_loan_phase_expect(@program, expect_ok, |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+    |lpir|::lowered_program_release(move program);
+}
+
+public machine test_dirty_mut_param_jump_and_tail_call_exit_twins()
+    satisfies FrameLoanTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory
+{
+    // Positive twins: DEST_BLOCK (jump) and DEST_TAIL_CALL with OP_PARAM membership obligation.
+    check_dirty_mut_param_edge_restoration(|edges|::DEST_BLOCK, |lpir|::OP_PARAM, true);
+    check_dirty_mut_param_edge_restoration(|edges|::DEST_RETURN, |lpir|::OP_PARAM, true);
+    // Fail-closed negative twins: wrong aux_tag (OP_LOAD_LOCAL) or DEST_CRASH edge.
+    check_dirty_mut_param_edge_restoration(|edges|::DEST_BLOCK, |lpir|::OP_LOAD_LOCAL, false);
+    check_dirty_mut_param_edge_restoration(|edges|::DEST_NO_NORMAL, |lpir|::OP_PARAM, false);
+}
