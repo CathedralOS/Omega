@@ -1092,11 +1092,13 @@ impl<'a> Remapper<'a> {
                 result,
                 source,
                 package_storage_type,
+                reclassify_storage,
             } => AbstractOperation::MoveStructuralValue {
                 psi_operation: self.map_op(*psi_operation),
                 result: self.map_op_result(result),
                 source: self.map_structural_arg(source),
                 package_storage_type: *package_storage_type,
+                reclassify_storage: *reclassify_storage,
             },
             AbstractOperation::DecomposeStructuralValue {
                 psi_operation,

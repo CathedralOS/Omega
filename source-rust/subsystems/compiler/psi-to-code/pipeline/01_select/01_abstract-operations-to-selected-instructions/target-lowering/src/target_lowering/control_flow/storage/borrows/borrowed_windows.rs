@@ -105,6 +105,7 @@ pub(crate) fn move_field<'a>(
         &path.into(),
         source.structural_type(),
         None,
+        false,
         site,
     )?;
     super::references::relocate_leaves(site.live, Some(result.place), relocations, moved_leaves);

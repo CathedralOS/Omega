@@ -65,6 +65,15 @@ pub(crate) fn validate_function_fragment_frame_application(
         selections.contains(optimization_core::Optimization::PostAllocPeephole);
     let run_ipra =
         selections.contains(optimization_core::Optimization::InterproceduralRegisterAllocation);
+    let mut secret_machines: Vec<semantic_vocabulary::MachineId> = program
+        .source
+        .selected
+        .functions
+        .iter()
+        .filter(|function| function.payloads.has_secret_registers())
+        .map(|function| function.machine)
+        .collect();
+    secret_machines.sort_unstable();
     // Use the replayed rows for installed branch checks too. Post-allocation
     // can change both the physical destination and the width of a jump.
     let branches = validate_frame_protocol_application(
@@ -74,6 +83,7 @@ pub(crate) fn validate_function_fragment_frame_application(
         FrameProtocolValidationOptions {
             frame_plan: Some(&program.frame),
             contracts: Some(&program.context.contracts),
+            secret_machines: &secret_machines,
             run_pgo_layout,
             run_post_alloc_peephole,
             run_ipra,

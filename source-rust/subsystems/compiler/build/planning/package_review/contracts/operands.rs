@@ -1063,13 +1063,33 @@ pub(super) fn comparison_scalar(
         reference = *base_type;
     }
     // The checked signature retains the carrier width. The comparison
-    // observes truth for both decimal and applied Boolean spellings.
+    // observes truth for both decimal and applied Boolean spellings,
+    // and peels `Classified<T, S>` / `Secret<T>` to its scalar carrier.
     let pool = &syntax.typed.type_pool;
-    let carrier = syntax.type_reference_type(reference);
+    let raw_carrier = syntax.type_reference_type(reference);
+    let is_classified = raw_carrier.is_some_and(|ty| pool.classified_scalar_parts(ty).is_some());
+    let carrier = raw_carrier.map(|ty| {
+        pool.classified_scalar_parts(ty)
+            .map(|(inner, _)| inner)
+            .unwrap_or(ty)
+    });
     if let Some(row) = carrier.and_then(|ty| pool.row(ty))
         && (row.is_truth_only_boolean() || row.boolean_width().is_some())
     {
         return Ok(OperandType::Boolean);
+    }
+    if is_classified {
+        let Some(carrier) = carrier else {
+            return Err(unavailable("a classified comparison carrier"));
+        };
+        return match pool.scalar_name(carrier).as_deref() {
+            Some("f32") => Ok(OperandType::Float(numeric_literals::FloatFormat::F32)),
+            Some("f64") => Ok(OperandType::Float(numeric_literals::FloatFormat::F64)),
+            Some(name) => LandedIntegerType::from_name(name)
+                .map(OperandType::Integer)
+                .ok_or_else(|| unavailable("a built-in comparison carrier")),
+            None => Err(unavailable("a built-in comparison carrier")),
+        };
     }
     let TypeReferenceNode::Named(identifier) = ast.type_references.type_reference(reference) else {
         return Err(unavailable("a scalar comparison carrier"));

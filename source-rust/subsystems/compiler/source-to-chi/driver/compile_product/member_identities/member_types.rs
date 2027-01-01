@@ -561,6 +561,58 @@ impl Encoder<'_> {
                     .resolved
                     .type_symbol(&program.dense_index, reference)
                 {
+                    if program.resolved.intrinsic(symbol.raw())
+                        == Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::Classified)
+                    {
+                        let [scalar_arg, secrecy_arg] = types.type_reference_handles(*arguments)
+                        else {
+                            return Err("member type lost Classified constructor arguments".into());
+                        };
+                        if !lifetime_arguments.is_empty() {
+                            return Err(
+                                "member type Classified constructor does not accept lifetimes"
+                                    .into(),
+                            );
+                        }
+                        let row = program
+                            .typed
+                            .type_pool
+                            .row(carrier)
+                            .ok_or("member type lost Classified carrier")?;
+                        if row.kind != TypeKind::ClassifiedScalar {
+                            // `Classified<T, Secrecy::Public>` normalizes directly to `T`.
+                            return self.reference(*scalar_arg, depth + 1);
+                        }
+                        let classified_nominal = self.classified_nominal()?;
+                        let scalar_encoded = self.reference(*scalar_arg, depth + 1)?;
+                        let secrecy_encoded = match row.data_second {
+                            typed_trees::side_table::SECRECY_MODALITY_SECRET => {
+                                self.secrecy_secret_index()?
+                            }
+                            typed_trees::side_table::SECRECY_MODALITY_PARAM => {
+                                if let TypeReferenceNode::Named(param_name) =
+                                    types.type_reference(*secrecy_arg)
+                                {
+                                    atom(IndexForm::ConstName, param_name.as_str(&program.ast))
+                                } else {
+                                    return Err(
+                                        "member type lost Classified secrecy parameter name".into(),
+                                    );
+                                }
+                            }
+                            _ => {
+                                return Err("member type lost Classified secrecy modality".into());
+                            }
+                        };
+                        return Ok(compound(
+                            TypeForm::Generic,
+                            [
+                                atom(Label::Name, &classified_nominal),
+                                scalar_encoded,
+                                secrecy_encoded,
+                            ],
+                        ));
+                    }
                     if let Some(builtin_name) = match program.resolved.intrinsic(symbol.raw()) {
                         Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::Atomic) => {
                             Some("Atomic")
@@ -1031,6 +1083,38 @@ impl Encoder<'_> {
                 self.in_callable.set(previous);
                 return result;
             }
+            if row.kind == TypeKind::ClassifiedScalar {
+                let scalar = TypeId::new(row.data_first)
+                    .ok_or("member type lost classified scalar carrier")?;
+                let classified_nominal = self.classified_nominal()?;
+                let secrecy_encoded = match row.data_second {
+                    typed_trees::side_table::SECRECY_MODALITY_SECRET => {
+                        self.secrecy_secret_index()?
+                    }
+                    typed_trees::side_table::SECRECY_MODALITY_PARAM => {
+                        let param_symbol = SymbolId::new(row.data_third)
+                            .ok_or("member type lost secrecy parameter symbol")?;
+                        let param_span = self
+                            .program
+                            .resolved
+                            .parameter_symbols
+                            .iter()
+                            .find_map(|&(span, sym)| (sym == param_symbol).then_some(span))
+                            .ok_or("member type lost secrecy parameter span")?;
+                        let param_name = self.files.text_at(param_span);
+                        atom(IndexForm::ConstName, param_name)
+                    }
+                    _ => return Err("member type lost classified scalar secrecy modality".into()),
+                };
+                return Ok(compound(
+                    TypeForm::Generic,
+                    [
+                        atom(Label::Name, &classified_nominal),
+                        self.closed(scalar, false, depth + 1)?,
+                        secrecy_encoded,
+                    ],
+                ));
+            }
             if row.kind == TypeKind::Slice {
                 let element =
                     TypeId::new(row.data_first).ok_or("member type lost slice element")?;
@@ -1053,27 +1137,8 @@ impl Encoder<'_> {
                     ],
                 ));
             }
-            if row.kind == TypeKind::ClassifiedScalar
-                && row.data_second == typed_trees::side_table::SECRECY_MODALITY_SECRET
-            {
-                let scalar_carrier =
-                    TypeId::new(row.data_first).ok_or("member type lost classified carrier")?;
-                let nominal = match self.qualification {
-                    Qualification::Ordinary => "Secret".to_owned(),
-                    Qualification::PackageQualified => compound(
-                        application_identity::type_identity::vocabulary::NameForm::CompilerType,
-                        [atom(Label::Atom, "Secret")],
-                    ),
-                };
-                return Ok(compound(
-                    TypeForm::Generic,
-                    [
-                        atom(Label::Name, &nominal),
-                        self.closed(scalar_carrier, false, depth + 1)?,
-                    ],
-                ));
-            }
             let primitive = match carrier {
+                TypeId::BOOL => Some("bool".to_owned()),
                 _ if row.kind == TypeKind::Bool => pool.scalar_name(carrier),
                 TypeId::ADDRESS => Some("address".to_owned()),
                 TypeId::F32 => Some("f32".to_owned()),
@@ -1285,6 +1350,46 @@ impl Encoder<'_> {
             compound(TypeForm::Named, parts)
         } else {
             compound(TypeForm::Generic, parts)
+        })
+    }
+
+    fn classified_nominal(&self) -> Result<String, String> {
+        let symbol = self
+            .program
+            .resolved
+            .unique_intrinsic(symbol_resolved_trees::side_table::IntrinsicDeclaration::Classified)
+            .ok_or("member type lost Classified declaration")?;
+        let Item::Data(data) = self.declaration(symbol)? else {
+            return Err("member type lost Classified data declaration".into());
+        };
+        super::nominal_name(
+            self.files,
+            data.name.source_span(),
+            data.name.as_str(&self.program.ast),
+            self.exact_toolchain,
+        )
+    }
+
+    fn secrecy_secret_index(&self) -> Result<String, String> {
+        let symbol = self
+            .program
+            .resolved
+            .unique_intrinsic(symbol_resolved_trees::side_table::IntrinsicDeclaration::Secrecy)
+            .ok_or("member type lost Secrecy declaration")?;
+        let Item::Data(data) = self.declaration(symbol)? else {
+            return Err("member type lost Secrecy data declaration".into());
+        };
+        let local = format!("{}::Secret", data.name.as_str(&self.program.ast));
+        let nominal = super::nominal_name(
+            self.files,
+            data.name.source_span(),
+            &local,
+            self.exact_toolchain,
+        )?;
+        Ok(if self.qualification == Qualification::PackageQualified {
+            atom(IndexForm::ConstName, &nominal)
+        } else {
+            compound(TypeForm::Named, [atom(Label::Name, &nominal)])
         })
     }
 

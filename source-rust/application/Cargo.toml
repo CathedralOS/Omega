@@ -712,3 +712,7 @@ path = "tests/native/packed_endian_torture.rs"
 [[test]]
 name = "chi_end_to_end"
 path = "tests/chi_end_to_end.rs"
+
+[[test]]
+name = "secret_end_to_end"
+path = "tests/native/secret_end_to_end.rs"

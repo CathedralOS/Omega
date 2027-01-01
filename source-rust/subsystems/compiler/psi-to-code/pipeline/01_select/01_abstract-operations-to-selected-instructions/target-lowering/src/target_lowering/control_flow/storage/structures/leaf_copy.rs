@@ -23,55 +23,60 @@ pub(crate) fn transport<'a>(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over full 100+ variant operation catalog"
     )]
-    let (psi_operation, result, source, path, package_storage_type, transfer) = match operation {
-        AbstractOperation::StructuralLeafCopy {
-            psi_operation,
-            result,
-            source,
-            path,
-            package_storage_type,
-        } => (
-            *psi_operation,
-            result,
-            *source,
-            path,
-            *package_storage_type,
-            None,
-        ),
-        AbstractOperation::MoveStructuralValue {
-            psi_operation,
-            result,
-            source,
-            package_storage_type,
-        } => {
-            owned_path = source.path.to_vec().into();
-            (
+    let (psi_operation, result, source, path, package_storage_type, transfer, reclassify_storage) =
+        match operation {
+            AbstractOperation::StructuralLeafCopy {
+                psi_operation,
+                result,
+                source,
+                path,
+                package_storage_type,
+            } => (
                 *psi_operation,
                 result,
-                source.place,
-                &owned_path,
+                *source,
+                path,
                 *package_storage_type,
-                Some(source),
-            )
-        }
-        AbstractOperation::TransformContent {
-            psi_operation,
-            result,
-            source,
-            ..
-        } => {
-            owned_path = source.path.to_vec().into();
-            (
-                *psi_operation,
-                result,
-                source.place,
-                &owned_path,
                 None,
-                Some(source),
-            )
-        }
-        _ => return Err(LoweringError::unsupported_control_flow(function.machine)),
-    };
+                false,
+            ),
+            AbstractOperation::MoveStructuralValue {
+                psi_operation,
+                result,
+                source,
+                package_storage_type,
+                reclassify_storage,
+            } => {
+                owned_path = source.path.to_vec().into();
+                (
+                    *psi_operation,
+                    result,
+                    source.place,
+                    &owned_path,
+                    *package_storage_type,
+                    Some(source),
+                    *reclassify_storage,
+                )
+            }
+            AbstractOperation::TransformContent {
+                psi_operation,
+                result,
+                source,
+                ..
+            } => {
+                owned_path = source.path.to_vec().into();
+                (
+                    *psi_operation,
+                    result,
+                    source.place,
+                    &owned_path,
+                    None,
+                    Some(source),
+                    false,
+                )
+            }
+            _ => return Err(LoweringError::unsupported_control_flow(function.machine)),
+        };
     let root_type = site
         .live
         .structural_observation_type(function, source)
@@ -150,6 +155,7 @@ pub(crate) fn transport<'a>(
         path,
         root_type,
         package_field,
+        reclassify_storage,
         site,
     )?;
     site.live.references.extend(copied);
@@ -164,6 +170,7 @@ pub(crate) fn copy_extent<'a>(
     path: &abstract_operations::StructuralCopyPath,
     root_type: StructuralTypeId,
     package_storage_type: Option<StructuralTypeId>,
+    reclassify_storage: bool,
     site: &mut RowSite<'_, 'a>,
 ) -> Result<(), LoweringError> {
     let (function, types, live, operations, provenance) = site.parts();
@@ -242,7 +249,11 @@ pub(crate) fn copy_extent<'a>(
                 result,
                 function.operations(),
             );
+        let storage_reclassification = reclassify_storage
+            && matches!(path, abstract_operations::StructuralCopyPath::Ordinary(path) if path.is_empty())
+            && storage_reclassification_shape_matches(types, endpoint, result.structural_type);
         if !quotient
+            && !storage_reclassification
             && !terminal_semantics::descriptor_copy_matches(
                 types.declarations(),
                 endpoint,
@@ -274,6 +285,63 @@ pub(crate) fn copy_extent<'a>(
     });
     provenance.operations.push(psi_operation);
     Ok(())
+}
+
+fn storage_reclassification_shape_matches(
+    types: &StructuralTypeLookup<'_>,
+    source: StructuralTypeId,
+    destination: StructuralTypeId,
+) -> bool {
+    let (Some(src), Some(dst)) = (types.get(source), types.get(destination)) else {
+        return false;
+    };
+    let same_primitive = |a: StructuralTypeId, b: StructuralTypeId| {
+        matches!(
+            (
+                types.get(a).map(|d| &d.shape),
+                types.get(b).map(|d| &d.shape),
+            ),
+            (
+                Some(StructuralTypeShape::PrimitiveScalar(sa)),
+                Some(StructuralTypeShape::PrimitiveScalar(sb)),
+            ) if sa == sb
+        )
+    };
+    match (&src.shape, &dst.shape) {
+        (
+            StructuralTypeShape::ElementView {
+                element: src_elem,
+                access: None | Some(terminal_psi::StructuralAccess::SharedBorrow),
+            },
+            StructuralTypeShape::ElementView {
+                element: dst_elem,
+                access: None | Some(terminal_psi::StructuralAccess::SharedBorrow),
+            },
+        ) => same_primitive(*src_elem, *dst_elem),
+        (
+            StructuralTypeShape::ByteSequence(carrier),
+            StructuralTypeShape::ElementView {
+                element: dst_elem,
+                access: None | Some(terminal_psi::StructuralAccess::SharedBorrow),
+            },
+        ) if carrier.is_shared_readable_view() => {
+            let u8_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
+            types
+                .get(*dst_elem)
+                .is_some_and(|decl| decl.shape == StructuralTypeShape::PrimitiveScalar(u8_type))
+        }
+        (
+            StructuralTypeShape::FixedArray {
+                element: src_elem,
+                length: src_len,
+            },
+            StructuralTypeShape::FixedArray {
+                element: dst_elem,
+                length: dst_len,
+            },
+        ) => src_len == dst_len && same_primitive(*src_elem, *dst_elem),
+        _ => false,
+    }
 }
 
 fn byte_carrier_leaf_copy(
