@@ -1,5 +1,14 @@
+use {checked_program}/checked_program_verdict.omg as verdict;
+use {checked_program_to_psi}/production/build_requests.omg;
+use {checked_program_to_psi}/publish_canonical_psiart.omg as stage07;
+use {lowered_program_to_checked_program}/check_lowered.omg as checking;
+use driver/source_batch/extracted_handoff.omg;
+use driver/source_batch/program_waves.omg;
+use driver/source_batch/stages/lower_source_batch.omg as lower_batch;
+use driver/source_batch/stages/prepare_source_batch.omg as prepare_batch;
 use driver/source_batch/tests/envelope_test_helpers.omg as fixtures;
 use driver/source_batch/tests/test_helpers.omg as checks;
+use source-syntax/scalar_syntax.omg as syntax;
 use source_to_psi_envelope.omg as frontend;
 
 public trait WavePublicationTests {
@@ -412,4 +421,138 @@ public machine test_cross_wave_ranked_call_graph_and_mutual_recursion_twins(
     };
 
     |frontend|::stage06_workspace_release(move workspace);
+}
+
+// Verifies Stage 05 frontend detachment end-to-end:
+// 1. Runs Stages 00-05 single-pass extraction into `ExtractedChiHandoff`.
+// 2. Releases the entire `Stage06Workspace` (syntax tree + Stage 02-04 side-tables)
+//    BEFORE Stage 06 checking and Stage 07 publication begin.
+// 3. Publishes solely from `ExtractedChiHandoff` via `program_waves::publish_handoff`.
+// 4. Verifies fail-closed rejection on out-of-range wave index and unsealed handoff.
+public trait ExtractedHandoffTests {
+    machine run(
+        publication: @mutable |frontend|::CanonicalPsiartWorkspace
+    )
+        crashes? Trap;
+}
+
+public machine test_extracted_handoff_frontend_free_publication_and_fail_closed_twins(
+    publication: @mutable |frontend|::CanonicalPsiartWorkspace
+)
+    satisfies ExtractedHandoffTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "public machine helper(value: u64) -> u64 requires value < 1000u64 { value + 1u64 } public machine main() -> u64 { helper(41u64) }";
+    match |extracted_handoff|::extracted_chi_handoff_create() {
+        |extracted_handoff|::ExtractedChiHandoffCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |extracted_handoff|::ExtractedChiHandoffCreateOutcome::Ok { handoff as created_handoff } -> {
+            mutable handoff: |extracted_handoff|::ExtractedChiHandoff = move created_handoff;
+            // Phase 1: frontend extraction inside a short-lived Stage06Workspace.
+            mutable frontend_workspace: |frontend|::Stage06Workspace = |fixtures|::open_stage06_workspace();
+            let parsed: |syntax|::ParseResult = |syntax|::parse_scalar_text(source, @mutable frontend_workspace.parsed);
+            |checks|::require_true(parsed in |syntax|::ParseResult::Complete);
+            |frontend|::resolve_parsed_file(source, @frontend_workspace.parsed.roots, @mutable frontend_workspace.resolved);
+            |frontend|::type_resolved_file(source, @frontend_workspace.parsed.roots, @frontend_workspace.resolved, @mutable frontend_workspace.typed);
+            |prepare_batch|::prepare_typed_file(
+                @frontend_workspace.parsed.roots,
+                @frontend_workspace.resolved,
+                @mutable frontend_workspace.typed,
+                @mutable frontend_workspace.prepared
+            );
+            |lower_batch|::extract_prepared_file(
+                source,
+                @frontend_workspace.parsed,
+                @frontend_workspace.resolved,
+                @frontend_workspace.typed,
+                @frontend_workspace.prepared,
+                @mutable handoff.program
+            );
+            |checks|::require_true(handoff.program.extracted_waves.sealed);
+            |checks|::require_true(|extracted_handoff|::extracted_chi_handoff_wave_count(@handoff) == 1u64);
+            |checks|::require_true(|extracted_handoff|::extracted_chi_handoff_machine_count(@handoff) == 2u32);
+            handoff.entry_machine_id = |stage07|::select_entry(@handoff.program, "main");
+            handoff.receiver_type = 0u32;
+            handoff.loaded_file_count = 1u64;
+            handoff.import_count = 0u64;
+            |checks|::require_true(handoff.entry_machine_id != 0u64);
+            // Release all frontend syntax and Stage 02-04 side-table storage BEFORE Stage 06/07.
+            |frontend|::stage06_workspace_release(move frontend_workspace);
+
+            // Phase 2: frontend-free Stage 06 checking and Stage 07 publication.
+            mutable output: [u8; 65536];
+            match |checking|::machine_check_scratch_create() {
+                |checking|::MachineCheckScratchCreateOutcome::Failed -> {
+                    |extracted_handoff|::extracted_chi_handoff_release(move handoff);
+                    crash Trap;
+                },
+                |checking|::MachineCheckScratchCreateOutcome::Ok { scratch as initial_checker } -> {
+                    mutable checker: |checking|::MachineCheckScratch = move initial_checker;
+                    match |verdict|::verdict_create() {
+                        |verdict|::VerdictCreateOutcome::Failed -> {
+                            |checking|::machine_check_scratch_release(move checker);
+                            |extracted_handoff|::extracted_chi_handoff_release(move handoff);
+                            crash Trap;
+                        },
+                        |verdict|::VerdictCreateOutcome::Ok { verdict as initial_checked } -> {
+                            mutable checked: |verdict|::CheckedProgramVerdict = move initial_checked;
+                            match |build_requests|::companion_name_pools_create() {
+                                |build_requests|::CompanionNamePoolsOutcome::Failed -> {
+                                    |verdict|::verdict_release(move checked);
+                                    |checking|::machine_check_scratch_release(move checker);
+                                    |extracted_handoff|::extracted_chi_handoff_release(move handoff);
+                                    crash Trap;
+                                },
+                                |build_requests|::CompanionNamePoolsOutcome::Ok { pools as initial_names } -> {
+                                    mutable names: |build_requests|::CompanionNamePools = move initial_names;
+                                    let ownership: |stage07|::CanonicalPublicationCustody = |stage07|::default_portable_publication_custody();
+                                    let published: |program_waves|::Outcome = |program_waves|::publish_handoff(
+                                        @mutable handoff,
+                                        @mutable checker,
+                                        @mutable checked,
+                                        @ownership,
+                                        publication,
+                                        @mutable names,
+                                        @mutable output[..]
+                                    );
+                                    let positive_ok: bool8 = match published {
+                                        |program_waves|::Outcome::Published { artifact } ->
+                                            artifact.result.ok && artifact.result.written > 0u64 && artifact.result.machine_count == 2u64,
+                                        |program_waves|::Outcome::Lowering { .. } -> false,
+                                        |program_waves|::Outcome::VerificationFailed -> false,
+                                        |program_waves|::Outcome::Refused { .. } -> false
+                                    };
+                                    |checks|::require_true(positive_ok && |checking|::is_admitted(@checked));
+
+                                    // Fail-closed negative twin 1: out-of-range wave index must fail closed.
+                                    |checks|::require_true(!|extracted_handoff|::load_wave_for_checking(@mutable handoff.program, 1u64));
+
+                                    // Fail-closed negative twin 2: unsealed handoff must fail closed in both
+                                    // `load_wave_for_checking` and `program_waves::publish_handoff`.
+                                    handoff.program.extracted_waves.sealed = false;
+                                    |checks|::require_true(!|extracted_handoff|::load_wave_for_checking(@mutable handoff.program, 0u64));
+                                    let refused: |program_waves|::Outcome = |program_waves|::publish_handoff(
+                                        @mutable handoff,
+                                        @mutable checker,
+                                        @mutable checked,
+                                        @ownership,
+                                        publication,
+                                        @mutable names,
+                                        @mutable output[..]
+                                    );
+                                    |checks|::require_true(refused in |program_waves|::Outcome::Refused);
+
+                                    |build_requests|::companion_name_pools_release(move names);
+                                }
+                            };
+                            |verdict|::verdict_release(move checked);
+                        }
+                    };
+                    |checking|::machine_check_scratch_release(move checker);
+                }
+            };
+            |extracted_handoff|::extracted_chi_handoff_release(move handoff);
+        }
+    };
 }

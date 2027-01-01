@@ -1,6 +1,7 @@
 use driver/source_batch/wave_publication.omg;
 use driver/source_batch/program_waves.omg;
 use driver/source_batch/complexity.omg;
+use driver/source_batch/extracted_handoff.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use driver/source_batch/support/packed_syntax.omg as packed;
 use {compiler_foundation}/native_bindings.omg as build_bindings;
@@ -3133,33 +3134,50 @@ public machine stage_product_waves(
                                         |build_requests|::CompanionNamePoolsOutcome::Failed -> false,
                                         |build_requests|::CompanionNamePoolsOutcome::Ok { pools } -> {
                                             mutable names: CompanionNamePools = move pools;
-                                            let submitted: |program_waves|::Submission = |program_waves|::submit_waves(
-                                                source,
-                                                @workspace.parsed,
-                                                entry,
-                                                bytes,
-                                                additional,
-                                                bindings,
-                                                typed_pages,
-                                                prepared_pages,
-                                                @mutable workspace.resolved,
-                                                @mutable workspace.typed,
-                                                @mutable workspace.prepared,
-                                                @mutable workspace.lowered,
-                                                prior,
-                                                prior_facts,
-                                                parsed_scratch,
-                                                @mutable scratch.checker,
-                                                @mutable workspace.verdict,
-                                                @ownership,
-                                                @mutable product_arena,
-                                                @mutable names,
-                                                @mutable active,
-                                                @mutable workspace.analysis,
-                                                terms,
-                                                0,
-                                                total
-                                            );
+                                            let submitted: |program_waves|::Submission = match workspace.lowered.extracted_waves.sealed {
+                                                true ->
+                                                    |program_waves|::submit_extracted_waves(
+                                                        @mutable workspace.lowered,
+                                                        @mutable scratch.checker,
+                                                        @mutable workspace.verdict,
+                                                        @ownership,
+                                                        @mutable product_arena,
+                                                        @mutable names,
+                                                        @mutable active,
+                                                        @mutable workspace.analysis,
+                                                        terms,
+                                                        0u64,
+                                                        |lowered_program|::extracted_wave_count(@workspace.lowered)
+                                                    ),
+                                                false ->
+                                                    |program_waves|::submit_waves(
+                                                        source,
+                                                        @workspace.parsed,
+                                                        entry,
+                                                        bytes,
+                                                        additional,
+                                                        bindings,
+                                                        typed_pages,
+                                                        prepared_pages,
+                                                        @mutable workspace.resolved,
+                                                        @mutable workspace.typed,
+                                                        @mutable workspace.prepared,
+                                                        @mutable workspace.lowered,
+                                                        prior,
+                                                        prior_facts,
+                                                        parsed_scratch,
+                                                        @mutable scratch.checker,
+                                                        @mutable workspace.verdict,
+                                                        @ownership,
+                                                        @mutable product_arena,
+                                                        @mutable names,
+                                                        @mutable active,
+                                                        @mutable workspace.analysis,
+                                                        terms,
+                                                        0,
+                                                        total
+                                                    )
+                                            };
                                             |build_requests|::companion_name_pools_release(move names);
                                             submitted in |program_waves|::Submission::Complete
                                         }
@@ -3269,6 +3287,47 @@ public machine check_parsed_text(
                 !|lowered_program|::is_ok(@workspace.lowered) -> ParseThroughCheckResult::LowerRefused { refusal: workspace.lowered.refusal },
                 check_workspace_lowered(workspace) -> ParseThroughCheckResult::Complete,
                 _ -> ParseThroughCheckResult::CheckRefused { refusal: workspace.verdict.refusal }
+            }
+        }
+    };
+    outcome
+}
+
+machine extract_parsed_text(
+    source: @[u8],
+    workspace: @mutable Stage06Workspace
+) -> ParseThroughCheckResult
+    crashes? Trap
+{
+    workspace.product_ready = false;
+    workspace.verdict.admitted = false;
+    resolve_parsed_file(source, @workspace.parsed.roots, @mutable workspace.resolved);
+    let outcome: ParseThroughCheckResult = match |resolved_syntax_side_table|::is_ok(@workspace.resolved) {
+        false -> ParseThroughCheckResult::ResolveRefused { refusal: workspace.resolved.refusal },
+        true -> {
+            type_resolved_file(source, @workspace.parsed.roots, @workspace.resolved, @mutable workspace.typed);
+            match |typed_syntax_side_table|::is_ok(@workspace.typed) {
+                false -> ParseThroughCheckResult::TypeRefused { refusal: workspace.typed.refusal },
+                true -> {
+                    |prepare_batch|::prepare_typed_file(@workspace.parsed.roots, @workspace.resolved, @mutable workspace.typed, @mutable workspace.prepared);
+                    match |prepared_syntax_side_table|::is_ok(@workspace.prepared) {
+                        false -> ParseThroughCheckResult::PrepareRefused { refusal: workspace.prepared.refusal },
+                        true -> {
+                            |lower_batch|::extract_prepared_file(
+                                source,
+                                @workspace.parsed,
+                                @workspace.resolved,
+                                @workspace.typed,
+                                @workspace.prepared,
+                                @mutable workspace.lowered
+                            );
+                            match |lowered_program|::is_ok(@workspace.lowered) && workspace.lowered.extracted_waves.sealed {
+                                false -> ParseThroughCheckResult::LowerRefused { refusal: workspace.lowered.refusal },
+                                true -> ParseThroughCheckResult::Complete
+                            }
+                        }
+                    }
+                }
             }
         }
     };
@@ -3392,8 +3451,9 @@ public machine compile_source_to_canonical_psiart_v4(
     workspace.verdict.admitted = false;
     let outcome: CanonicalPsiartResult = match |syntax|::parse_scalar_text(source, @mutable workspace.parsed) {
         |syntax|::ParseResult::Complete ->
-            match summarize_parsed_text(source, workspace) {
-                ParseThroughCheckResult::Complete -> compile_catalog(workspace, publish_workspace, output),
+            match extract_parsed_text(source, workspace) {
+                ParseThroughCheckResult::Complete ->
+                    compile_extracted_catalog(@mutable workspace.lowered, @mutable workspace.verdict, publish_workspace, output),
                 _ -> CanonicalPsiartResult {
                         error_code: |stage07_canonical|::CANONICAL_PUB_NOT_ADMITTED,
                         ..
@@ -3407,8 +3467,11 @@ public machine compile_source_to_canonical_psiart_v4(
     outcome
 }
 
-machine compile_catalog(
-    workspace: @mutable Stage06Workspace,
+// Frontend-free Stage 06/07 checking and publication over sealed extracted
+// waves. Takes zero `Stage06Workspace`, syntax trees, or Stage 02-04 side-tables.
+machine compile_extracted_catalog(
+    lowered: @mutable |lowered_program|::LoweredProgram,
+    checked: @mutable |cverdict|::CheckedProgramVerdict,
     publication: @mutable CanonicalPsiartWorkspace,
     output: @mutable [u8]
 ) -> CanonicalPsiartResult
@@ -3423,7 +3486,7 @@ machine compile_catalog(
                 |build_requests|::CompanionNamePoolsOutcome::Failed -> capacity,
                 |build_requests|::CompanionNamePoolsOutcome::Ok { pools } -> {
                     mutable names: CompanionNamePools = move pools;
-                    let compiled: CanonicalPsiartResult = publish_file_waves(workspace, @mutable checker, @mutable names, publication, output);
+                    let compiled: CanonicalPsiartResult = publish_extracted_file_waves(lowered, checked, @mutable checker, @mutable names, publication, output);
                     |build_requests|::companion_name_pools_release(move names);
                     compiled
                 }
@@ -3435,8 +3498,9 @@ machine compile_catalog(
     outcome
 }
 
-machine publish_file_waves(
-    workspace: @mutable Stage06Workspace,
+machine publish_extracted_file_waves(
+    lowered: @mutable |lowered_program|::LoweredProgram,
+    checked: @mutable |cverdict|::CheckedProgramVerdict,
     checker: @mutable |stage06_check|::MachineCheckScratch,
     names: @mutable CompanionNamePools,
     publication: @mutable CanonicalPsiartWorkspace,
@@ -3445,94 +3509,92 @@ machine publish_file_waves(
     reaches |vmem|::OsPageMemory
 {
     let ownership: |stage07_canonical|::CanonicalPublicationCustody = |stage07_canonical|::default_portable_publication_custody();
-    let selected: u64 = |stage07_canonical|::select_entry(@workspace.lowered, "");
+    let selected: u64 = |stage07_canonical|::select_entry(@$lowered, "");
     let purpose: |stage07_canonical|::CallablePurpose = |stage07_canonical|::CallablePurpose::Module;
-    let outcome: CanonicalPsiartResult = match |stage07_canonical|::begin_waves(
-            @workspace.lowered,
-            @ownership,
-            selected,
-            |typed_syntax_side_table|::TYPE_NONE,
-            purpose,
-            publication
-        ) {
-        |stage07_canonical|::WaveStart::Refused { status } -> CanonicalPsiartResult { error_code: status, .. },
-        |stage07_canonical|::WaveStart::Ready { stream } -> {
-            mutable active: |stage07_canonical|::WaveStream = move stream;
-            let count: u32 = workspace.lowered.machine_count;
-            let status: u8 = submit_file_waves(workspace, checker, names, @ownership, publication, @mutable active, 0, count);
-            match status == |stage07_canonical|::CANONICAL_PUB_OK {
-                false -> {
-                    |stage07_canonical|::release_waves(move active);
-                    CanonicalPsiartResult { error_code: status, .. }
-                },
-                true -> {
-                    let staged: |stage07_canonical|::CanonicalPsiPublishResult = |stage07_canonical|::finish_waves(
-                        @workspace.lowered,
-                        @workspace.verdict,
-                        @ownership,
-                        publication,
-                        move active
-                    );
-                    match staged.ok {
-                        false -> CanonicalPsiartResult { error_code: staged.error_code, .. },
+    let outcome: CanonicalPsiartResult = match !lowered.extracted_waves.sealed {
+        true -> CanonicalPsiartResult {
+                error_code: |stage07_canonical|::CANONICAL_PUB_INVALID_CFG,
+                ..
+            },
+        false ->
+            match |stage07_canonical|::begin_waves(@$lowered, @ownership, selected, |typed_syntax_side_table|::TYPE_NONE, purpose, publication) {
+                |stage07_canonical|::WaveStart::Refused { status } -> CanonicalPsiartResult { error_code: status, .. },
+                |stage07_canonical|::WaveStart::Ready { stream } -> {
+                    mutable active: |stage07_canonical|::WaveStream = move stream;
+                    let wave_count: u64 = |lowered_program|::extracted_wave_count(@$lowered);
+                    let status: u8 = submit_extracted_file_waves(lowered, checked, checker, names, @ownership, publication, @mutable active, 0u64, wave_count);
+                    match status == |stage07_canonical|::CANONICAL_PUB_OK {
+                        false -> {
+                            |stage07_canonical|::release_waves(move active);
+                            CanonicalPsiartResult { error_code: status, .. }
+                        },
                         true -> {
-                            let sealed: |stage07_canonical|::CanonicalPsiCustodyPublishResult = |stage07_canonical|::seal_publication(
+                            let staged: |stage07_canonical|::CanonicalPsiPublishResult = |stage07_canonical|::finish_waves(
+                                @$lowered,
+                                @$checked,
                                 @ownership,
-                                purpose,
-                                staged.entry_machine_id,
-                                staged.machine_count,
                                 publication,
-                                output
+                                move active
                             );
-                            CanonicalPsiartResult {
-                                ok: sealed.result.ok,
-                                error_code: sealed.result.error_code,
-                                written: sealed.result.written,
-                                entry_machine_id: sealed.result.entry_machine_id,
-                                machine_count: sealed.result.machine_count
+                            match staged.ok {
+                                false -> CanonicalPsiartResult { error_code: staged.error_code, .. },
+                                true -> {
+                                    let sealed: |stage07_canonical|::CanonicalPsiCustodyPublishResult = |stage07_canonical|::seal_publication(
+                                        @ownership,
+                                        purpose,
+                                        staged.entry_machine_id,
+                                        staged.machine_count,
+                                        publication,
+                                        output
+                                    );
+                                    CanonicalPsiartResult {
+                                        ok: sealed.result.ok,
+                                        error_code: sealed.result.error_code,
+                                        written: sealed.result.written,
+                                        entry_machine_id: sealed.result.entry_machine_id,
+                                        machine_count: sealed.result.machine_count
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
-        }
     };
     outcome
 }
 
-machine submit_file_waves(
-    workspace: @mutable Stage06Workspace,
+machine submit_extracted_file_waves(
+    lowered: @mutable |lowered_program|::LoweredProgram,
+    checked: @mutable |cverdict|::CheckedProgramVerdict,
     checker: @mutable |stage06_check|::MachineCheckScratch,
     names: @mutable CompanionNamePools,
     ownership: @|stage07_canonical|::CanonicalPublicationCustody,
     publication: @mutable CanonicalPsiartWorkspace,
     stream: @mutable |stage07_canonical|::WaveStream,
-    first: u32,
-    count: u32
+    wave_index: u64,
+    wave_count: u64
 ) -> u8
-    requires first <= count
+    requires wave_index <= wave_count
     reaches |vmem|::OsPageMemory
-    terminates by count - first
+    terminates by wave_count - wave_index
 {
-    let end: u32 = |wave_publication|::next_limit(first, count);
-    let outcome: u8 = match {
-        first == count -> {
-            |stage06_check|::finish_waves(@workspace.lowered, checker, @mutable workspace.verdict);
-            match |stage06_check|::is_admitted(@workspace.verdict) {
+    let outcome: u8 = match wave_index == wave_count {
+        true -> {
+            |stage06_check|::finish_waves(@$lowered, checker, checked);
+            match |stage06_check|::is_admitted(@$checked) {
                 true -> |stage07_canonical|::CANONICAL_PUB_OK,
                 false -> |stage07_canonical|::CANONICAL_PUB_NOT_ADMITTED
             }
         },
-        end <= first || end > count -> |stage07_canonical|::CANONICAL_PUB_INVALID_CFG,
-        _ -> {
-            |lower_batch|::lower_file_wave(@workspace.parsed, @workspace.resolved, @workspace.typed, @workspace.prepared, @mutable workspace.lowered, end);
-            match |lowered_program|::is_ok(@workspace.lowered) {
-                false -> |stage07_canonical|::CANONICAL_PUB_LOWERING_REFUSED,
-                true -> {
+        false ->
+            match !|extracted_handoff|::load_wave_for_checking(lowered, wave_index) {
+                true -> |stage07_canonical|::CANONICAL_PUB_LOWERING_REFUSED,
+                false -> {
                     let status: u8 = |wave_publication|::check_and_append(
-                        @workspace.lowered,
+                        @$lowered,
                         checker,
-                        @mutable workspace.verdict,
+                        checked,
                         ownership,
                         publication,
                         stream,
@@ -3541,11 +3603,10 @@ machine submit_file_waves(
                     );
                     match status == |stage07_canonical|::CANONICAL_PUB_OK {
                         false -> status,
-                        true -> submit_file_waves(workspace, checker, names, ownership, publication, stream, end, count)
+                        true -> submit_extracted_file_waves(lowered, checked, checker, names, ownership, publication, stream, wave_index + 1u64, wave_count)
                     }
                 }
             }
-        }
     };
     outcome
 }
@@ -6953,7 +7014,7 @@ public machine publish_selected_build_in(
     crashes? Trap
 {
     |stage07_canonical|::clear_application_request(@mutable publication.publication);
-    let summary: |lower_batch|::ModuleResult = |lower_batch|::summarize_with_scratch(
+    let summary: |lower_batch|::ModuleResult = |lower_batch|::extract_with_scratch(
         source,
         @workspace.parsed,
         entry,
@@ -7002,22 +7063,8 @@ public machine publish_selected_build_in(
                                     mutable custody: |stage07_canonical|::CanonicalPublicationCustody = |stage07_canonical|::default_portable_publication_custody();
                                     custody.requested_target_id = host as u32;
                                     custody.selection_target_id = host as u32;
-                                    let result: |program_waves|::Outcome = |program_waves|::publish(
-                                        source,
-                                        @workspace.parsed,
-                                        entry,
-                                        bytes,
-                                        additional,
-                                        bindings,
-                                        typed_pages,
-                                        prepared_pages,
-                                        @mutable workspace.resolved,
-                                        @mutable workspace.typed,
-                                        @mutable workspace.prepared,
+                                    let result: |program_waves|::Outcome = |program_waves|::publish_extracted(
                                         @mutable workspace.lowered,
-                                        prior,
-                                        prior_facts,
-                                        parsed_scratch,
                                         @mutable scratch.checker,
                                         @mutable workspace.verdict,
                                         @custody,

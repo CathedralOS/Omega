@@ -364,7 +364,7 @@ public machine test_complexity_extraction_reuses_only_the_current_program(
         crashes? Trap
     {
         |test_helpers|::require_true(|frontend|::parse_through_check_text(source, work) in |frontend|::ParseThroughCheckResult::Complete);
-        |test_helpers|::require_true(|complexity|::collect_wave(@work.lowered, @work.resolved, @mutable work.analysis));
+        |test_helpers|::require_true(|complexity|::collect_wave(@work.lowered, @mutable work.analysis));
         match work.analysis.state {
             |complexity|::Extraction::Ready { count } -> {
                 |test_helpers|::require_true(count > 0 && count == work.lowered.machine_count as u64);

@@ -10,6 +10,8 @@ use {stage05_publication}/reach.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {lowered_program_names}/lowered_types.omg as frozen;
+use {lowered_program_names}/publication_facts.omg as publication;
+use lower/boundary_calls.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {syntax_trees_text}/storage/relocation.omg;
@@ -538,46 +540,45 @@ data UnsafeAtomSymbols [copy] {
 const NEED_RAW_READ: u8 = 1u8;
 const NEED_RAW_WRITE: u8 = 2u8;
 const NEED_UPGRADE: u8 = 4u8;
+const EXTRACTED_WAVE_MACHINES: u64 = 256u64;
 
-machine load_unsafe_atom_symbols(
-    resolved: @|symbols|::ResolvedSyntaxSideTable
+machine load_unsafe_atom_symbols_from_publication(
+    facts: @|publication|::Publication
 ) -> UnsafeAtomSymbols {
-    let limit: u64 = match (resolved.symbol_count as u64) <= resolved.core_vocabulary.length {
-        true -> resolved.symbol_count as u64,
-        false -> resolved.core_vocabulary.length
-    };
-    scan(resolved, 0u64, limit, UnsafeAtomSymbols { loaded: true, raw_read: 0u64, raw_write: 0u64, upgrade: 0u64 })
+    let limit: u64 = facts.symbol_count as u64;
+    scan(facts, 0u64, limit, UnsafeAtomSymbols { loaded: true, raw_read: 0u64, raw_write: 0u64, upgrade: 0u64 })
 
     machine scan(
-        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        facts: @|publication|::Publication,
         slot: u64,
         limit: u64,
-        acc: UnsafeAtomSymbols
+        accumulator: UnsafeAtomSymbols
     ) -> UnsafeAtomSymbols
-        requires slot <= limit && limit <= resolved.core_vocabulary.length
+        requires slot <= limit && limit <= 4294967295u64
         terminates by limit - slot
     {
         let outcome: UnsafeAtomSymbols = match slot == limit {
-            true -> acc,
+            true -> accumulator,
             false -> {
-                let entry: |vocabulary|::CoreVocabularyResult = |symbols|::core_vocabulary_get(resolved, slot);
-                mutable next: UnsafeAtomSymbols = acc;
+                let symbol_id: u32 = (slot + 1u64) as u32;
+                let entry: |vocabulary|::CoreVocabularyResult = |publication|::symbol_vocabulary(facts, symbol_id);
+                mutable next: UnsafeAtomSymbols = accumulator;
                 match entry.found && entry.vocab.tag == |vocabulary|::CV_UNSAFE_ATOM {
                     true -> {
-                        let sym: u64 = slot + 1u64;
+                        let symbol_u64: u64 = symbol_id as u64;
                         match entry.vocab.sub == |vocabulary|::UNSAFE_RAW_MEMORY_READ && next.raw_read == 0u64 {
                             true -> {
-                                next.raw_read = sym;
+                                next.raw_read = symbol_u64;
                             },
                             false -> {
                                 match entry.vocab.sub == |vocabulary|::UNSAFE_RAW_MEMORY_WRITE && next.raw_write == 0u64 {
                                     true -> {
-                                        next.raw_write = sym;
+                                        next.raw_write = symbol_u64;
                                     },
                                     false -> {
                                         match entry.vocab.sub == |vocabulary|::UNSAFE_BORROW_MUTABILITY_UPGRADE && next.upgrade == 0u64 {
                                             true -> {
-                                                next.upgrade = sym;
+                                                next.upgrade = symbol_u64;
                                             },
                                             false -> {}
                                         };
@@ -588,7 +589,7 @@ machine load_unsafe_atom_symbols(
                     },
                     false -> {}
                 };
-                scan(resolved, slot + 1u64, limit, next)
+                scan(facts, slot + 1u64, limit, next)
             }
         };
         outcome
@@ -598,47 +599,43 @@ machine load_unsafe_atom_symbols(
 // Seed required native-borrow reach symbols onto unauthored machines before
 // service parent closure and fixed-point reach propagation. Authored ceilings
 // (including `reaches none`) are never modified so Stage 06 enforces them.
-machine seed_native_borrow_reach(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
+machine seed_native_borrow_reach_extracted(
     program: @mutable |lowered_program|::LoweredProgram,
-    n: u64
+    machine_count: u64
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
     mutable atoms: UnsafeAtomSymbols = UnsafeAtomSymbols { .. };
-    seed_machines(resolved, typed, program, @mutable atoms, 0u64, n)
+    seed_machines(program, @mutable atoms, 0u64, machine_count)
 
     machine seed_machines(
-        resolved: @|symbols|::ResolvedSyntaxSideTable,
-        typed: @|types|::TypedSyntaxSideTable,
         program: @mutable |lowered_program|::LoweredProgram,
         atoms: @mutable UnsafeAtomSymbols,
         slot: u64,
-        n: u64
+        machine_count: u64
     ) -> bool8
         reaches |virtual_memory|::OsPageMemory
-        requires slot <= n
-        terminates by n - slot
+        requires slot <= machine_count
+        terminates by machine_count - slot
     {
         let outcome: bool8 = match {
-            slot == n -> true,
+            slot == machine_count -> true,
             slot >= program.machines.length -> false,
-            |lowered_program|::service_row_authored(@program.reach, slot) -> seed_machines(resolved, typed, program, atoms, slot + 1u64, n),
+            |lowered_program|::service_row_authored(@program.reach, slot) -> seed_machines(program, atoms, slot + 1u64, machine_count),
             _ -> {
                 let mask: u8 = |lowered_program|::machine_meta_at(program, slot).body.native_borrows;
                 match mask == 0u8 {
-                    true -> seed_machines(resolved, typed, program, atoms, slot + 1u64, n),
+                    true -> seed_machines(program, atoms, slot + 1u64, machine_count),
                     false -> {
                         match !atoms.loaded {
                             true -> {
-                                $atoms = load_unsafe_atom_symbols(resolved);
+                                $atoms = load_unsafe_atom_symbols_from_publication(@program.types.publication);
                             },
                             false -> {}
                         };
                         let ok: bool8 = append_atoms(@mutable program.reach, slot, $atoms, mask);
                         match ok {
-                            true -> seed_machines(resolved, typed, program, atoms, slot + 1u64, n),
+                            true -> seed_machines(program, atoms, slot + 1u64, machine_count),
                             false -> false
                         }
                     }
@@ -850,10 +847,9 @@ machine seed_hardware_op_reach(
 
 // Check failure, service closure, and whether any graph work is needed BEFORE
 // allocating Calls or propagation scratch so pure/empty modules pay 0 B of frame.
-public machine finish(
+// Frontend-free post-extraction finalization reading only frozen `program.types`.
+public machine finish_extracted(
     roots: |service_parents|::ServiceRoots,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
     program: @mutable |lowered_program|::LoweredProgram
 )
     reaches |virtual_memory|::OsPageMemory
@@ -862,28 +858,42 @@ public machine finish(
     let derive: bool8 = |private_progress|::needed(|lowered_program|::machine_meta_slice(program), machine_count);
     match {
         !|lowered_program|::is_ok(program) -> {},
-        !program.summarizing && !collect_services(typed, program, 0, machine_count, 0) ->
+        !program.type_catalog_ready -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+        !program.summarizing && !collect_services_from_frozen(program, 0, machine_count, 0) ->
             |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
-        !seed_native_borrow_reach(resolved, typed, program, machine_count) ->
+        !seed_native_borrow_reach_extracted(program, machine_count) ->
             |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         !program.summarizing && !seed_hardware_op_reach(program, 0u64, machine_count) ->
             |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
-        !|service_parents|::close(roots, resolved, typed, program) ->
+        !|service_parents|::close_extracted(roots, program) ->
             |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         !derive && program.requirement_count == 0 && !has_services(@program.reach, machine_count) && !has_services(@program.entries, machine_count) -> {},
-        machine_count <= 4294967294u64 -> finish_sized(typed, program, machine_count, derive),
+        machine_count <= 4294967294u64 -> finish_sized(program, machine_count, derive),
         _ -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0)
     };
 }
 
-machine finish_sized(
+public machine finish(
+    roots: |service_parents|::ServiceRoots,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
+    program: @mutable |lowered_program|::LoweredProgram
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    match |lowered_program|::is_ok(program) && !|boundary_calls|::freeze_catalog(resolved, typed, program) {
+        true -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
+        false -> finish_extracted(roots, program)
+    };
+}
+
+machine finish_sized(
     program: @mutable |lowered_program|::LoweredProgram,
-    n: u64,
+    machine_count: u64,
     derive: bool8
 )
     reaches |virtual_memory|::OsPageMemory
-    requires n <= 4294967294u64
+    requires machine_count <= 4294967294u64
 {
     let boundary: u64 = program.service_boundary_count;
     let direct: u64 = program.service_edges.length -| boundary;
@@ -891,21 +901,20 @@ machine finish_sized(
     transition {
         boundary > program.service_edges.length || requirement > 4294967294u64 || direct > 4294967294u64 || boundary > 4294967294u64 ->
             |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
-        _ -> finish_dynamic(typed, program, n, requirement, direct, boundary, derive)
+        _ -> finish_dynamic(program, machine_count, requirement, direct, boundary, derive)
     }
 }
 
 machine finish_dynamic(
-    typed: @|types|::TypedSyntaxSideTable,
     program: @mutable |lowered_program|::LoweredProgram,
-    n: u64,
-    req_n: u64,
-    direct_n: u64,
-    boundary_n: u64,
+    machine_count: u64,
+    requirement_count: u64,
+    direct_count: u64,
+    boundary_count: u64,
     derive: bool8
 )
     reaches |virtual_memory|::OsPageMemory
-    requires n <= 4294967294u64 && req_n <= 4294967294u64 && direct_n <= 4294967294u64 && boundary_n <= 4294967294u64
+    requires machine_count <= 4294967294u64 && requirement_count <= 4294967294u64 && direct_count <= 4294967294u64 && boundary_count <= 4294967294u64
 {
     // A machine can inherit the union of every distinct service in
     // the graph, even when each authored row contains only one service.
@@ -917,45 +926,52 @@ machine finish_dynamic(
         |dynamic_buffer|::CreateOutcome::Failed -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
         |dynamic_buffer|::CreateOutcome::Ok { buffer as created } -> {
             mutable scratch: |dynamic_buffer|::DynamicBuffer<u64> = move created;
-            finish_allocated(typed, program, n, req_n, direct_n, boundary_n, derive, |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch));
+            finish_allocated(
+                program,
+                machine_count,
+                requirement_count,
+                direct_count,
+                boundary_count,
+                derive,
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch)
+            );
             |dynamic_buffer|::release::<u64>(move scratch);
         }
     };
 }
 
 machine finish_allocated(
-    typed: @|types|::TypedSyntaxSideTable,
     program: @mutable |lowered_program|::LoweredProgram,
-    n: u64,
-    req_n: u64,
-    direct_n: u64,
-    boundary_n: u64,
+    machine_count: u64,
+    requirement_count: u64,
+    direct_count: u64,
+    boundary_count: u64,
     derive: bool8,
     scratch: @mutable [u64]
 )
     reaches |virtual_memory|::OsPageMemory
-    requires n <= 4294967294u64 && req_n <= 4294967294u64 && direct_n <= 4294967294u64 && boundary_n <= 4294967294u64
+    requires machine_count <= 4294967294u64 && requirement_count <= 4294967294u64 && direct_count <= 4294967294u64 && boundary_count <= 4294967294u64
 {
     // A saturated length cannot be allocated for u64 cells. Allocation
     // failure is reported before any reach row is changed.
-    let dense_cells: u64 = n *| scratch.length;
-    match dynamic_calls_part_a_create(n, req_n, direct_n, boundary_n) {
+    let dense_cells: u64 = machine_count *| scratch.length;
+    match dynamic_calls_part_a_create(machine_count, requirement_count, direct_count, boundary_count) {
         DynamicCallsPartACreate::Failed -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
         DynamicCallsPartACreate::Ok { part as created_a } -> {
             mutable part_a: DynamicCallsPartA = move created_a;
-            match dynamic_calls_part_b_create(n, direct_n, dense_cells) {
+            match dynamic_calls_part_b_create(machine_count, direct_count, dense_cells) {
                 DynamicCallsPartBCreate::Failed -> {
                     dynamic_calls_part_a_release(move part_a);
                     |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0);
                 },
                 DynamicCallsPartBCreate::Ok { part as created_b } -> {
                     mutable part_b: DynamicCallsPartB = move created_b;
-                    match part_a.targets.length <= 4294967294u64 && n <= part_b.slots.length && n <= part_b.dense_counts.length && part_a.targets.length <= part_b.links.length {
+                    match part_a.targets.length <= 4294967294u64 && machine_count <= part_b.slots.length && machine_count <= part_b.dense_counts.length
+                            && part_a.targets.length <= part_b.links.length {
                         true -> {
                             finish_with_buffers(
-                                typed,
                                 program,
-                                n,
+                                machine_count,
                                 derive,
                                 |dynamic_buffer|::as_mut_slice::<|reach|::MachineReachInput>(@mutable part_a.machines),
                                 |dynamic_buffer|::as_mut_slice::<u32>(@mutable part_a.offsets),
@@ -994,9 +1010,10 @@ public machine summarize_body(
     reaches |virtual_memory|::OsPageMemory
 {
     let end: u64 = program.machine_count as u64;
+    let delta_instructions: u64 = (program.inst_count -| program.extracted_waves.active_inst_base) as u64;
     match {
         !|lowered_program|::is_ok(program) -> {},
-        slot >= end || slot + 1 != end || program.total_instructions > 18446744073709551615u64 - (program.inst_count as u64) ->
+        slot >= end || slot + 1 != end || program.total_instructions > 18446744073709551615u64 - delta_instructions ->
             |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         !collect_services(typed, program, slot, end, first_literal) ->
             |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
@@ -1021,8 +1038,22 @@ public machine summarize_body(
                 ) {
                 false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
                 true -> {
-                    program.total_instructions = program.total_instructions +| (program.inst_count as u64);
-                    |lowered_program|::clear_wave(program);
+                    program.total_instructions = program.total_instructions +| delta_instructions;
+                    match program.extracted_waves.enabled {
+                        false -> |lowered_program|::clear_wave(program),
+                        true -> {
+                            program.extracted_waves.active_inst_base = program.inst_count;
+                            program.extracted_waves.active_arg_base = program.arg_count;
+                            match end -| (program.extracted_waves.active_wave_start as u64) >= EXTRACTED_WAVE_MACHINES {
+                                false -> {},
+                                true ->
+                                    match |lowered_program|::flush_extracted_wave(program, end as u32) {
+                                        true -> {},
+                                        false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0)
+                                    }
+                            };
+                        }
+                    };
                 }
             };
         }
@@ -1083,8 +1114,8 @@ public machine collect_services(
                 first_edge: first,
                 first_literal: first_literal,
                 literal_limit: program.literal_count,
-                instructions: program.inst_count,
-                arguments: program.arg_count,
+                instructions: program.inst_count -| program.extracted_waves.active_inst_base,
+                arguments: program.arg_count -| program.extracted_waves.active_arg_base,
                 ..
             };
             mutable calls: CallKinds;
@@ -1221,6 +1252,164 @@ public machine collect_services(
     }
 }
 
+// Frontend-free service edge collection using frozen `program.types.pool`.
+machine collect_services_from_frozen(
+    program: @mutable |lowered_program|::LoweredProgram,
+    slot: u64,
+    end: u64,
+    first_literal: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    requires slot <= end
+    terminates by end - slot
+{
+    let outcome: bool8 = match {
+        slot == end -> true,
+        slot >= program.machines.length || slot >= program.machine_meta.length -> false,
+        _ -> {
+            let row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, slot);
+            let first: u64 = program.service_edges.length;
+            mutable summary: |lowered_program|::BodySummary = |lowered_program|::BodySummary {
+                location: program.location,
+                first_edge: first,
+                first_literal: first_literal,
+                literal_limit: program.literal_count,
+                instructions: program.inst_count -| program.extracted_waves.active_inst_base,
+                arguments: program.arg_count -| program.extracted_waves.active_arg_base,
+                ..
+            };
+            mutable calls: CallKinds;
+            match collect_blocks_frozen(program, @mutable summary, @mutable calls, row.block_start as u64, row.block_count as u64) && retain_origins(
+                    program,
+                    row,
+                    slot,
+                    calls.callbacks
+                ) {
+                false -> false,
+                true -> {
+                    summary.edge_count = program.service_edges.length -| first;
+                    let contracts: @mutable [|lowered_program|::MachineContractRow] = |lowered_program|::machine_meta_mut_slice(program);
+                    match slot < contracts.length {
+                        false -> false,
+                        true -> {
+                            contracts[slot].body = summary;
+                            collect_services_from_frozen(program, slot + 1u64, end, first_literal)
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine collect_blocks_frozen(
+        program: @mutable |lowered_program|::LoweredProgram,
+        summary: @mutable |lowered_program|::BodySummary,
+        calls: @mutable CallKinds,
+        at: u64,
+        remaining: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
+            remaining == 0u64 -> true,
+            at >= program.blocks.length || at >= program.block_count as u64 -> false,
+            _ -> {
+                let block: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, at);
+                let start: u64 = block.inst_start as u64;
+                let first: u64 = program.service_edges.length;
+                calls.opaque = false;
+                match collect_instructions_frozen(program, summary, calls, start, start, block.inst_count as u64) {
+                    false -> false,
+                    true -> {
+                        let count: u64 = program.service_edges.length -| first;
+                        let rows: @mutable [|lowered_program|::LoweredBlock] = |lowered_program|::blocks_mut_slice(program);
+                        match at < rows.length && count <= 4294967295u64 {
+                            false -> false,
+                            true -> {
+                                rows[at].first_edge = first;
+                                rows[at].edge_count = count as u32;
+                                rows[at].opaque_call = calls.opaque;
+                                collect_blocks_frozen(program, summary, calls, at + 1u64, remaining - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine collect_instructions_frozen(
+        program: @mutable |lowered_program|::LoweredProgram,
+        summary: @mutable |lowered_program|::BodySummary,
+        calls: @mutable CallKinds,
+        start: u64,
+        at: u64,
+        remaining: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
+            remaining == 0u64 -> true,
+            at >= program.insts.length || at >= program.inst_count as u64 -> false,
+            _ -> {
+                let inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, at);
+                calls.callbacks = calls.callbacks || inst.op == |lowered_program|::OP_MACHINE_VALUE || inst.op == |lowered_program|::OP_CALL;
+                calls.opaque = calls.opaque || inst.op == |lowered_program|::OP_INDIRECT_CALL || inst.op == |lowered_program|::OP_BOUNDARY_CALL
+                    || (inst.op == |lowered_program|::OP_CALL && inst.selection != 0u32);
+                let recorded: bool8 = match {
+                    inst.op == |lowered_program|::OP_REGISTER_ACCESS || inst.op == |lowered_program|::OP_DESCRIPTOR_OP -> {
+                        calls.opaque = true;
+                        true
+                    },
+                    inst.op == |lowered_program|::OP_BORROW_AT -> {
+                        let added: u8 = match |frozen|::type_kind(@program.types.pool, inst.type_id) == |frozen|::TY_KIND_REFERENCE && |frozen|::type_data_b(
+                                @program.types.pool,
+                                inst.type_id
+                            ) == |frozen|::REF_ACCESS_MUTABLE {
+                            true -> NEED_RAW_READ | NEED_RAW_WRITE,
+                            false -> NEED_RAW_READ
+                        };
+                        summary.native_borrows = summary.native_borrows | added;
+                        true
+                    },
+                    inst.op == |lowered_program|::OP_UPGRADE_MUTABILITY -> {
+                        summary.native_borrows = summary.native_borrows | NEED_UPGRADE;
+                        true
+                    },
+                    inst.op == |lowered_program|::OP_BOUNDARY_CALL -> {
+                        let application: u32 = inst.arg_a;
+                        program.service_boundary_count = program.service_boundary_count +| 1u64;
+                        application != 0u32 && |dynamic_buffer|::push_in_place::<|lowered_program|::ServiceEdge>(
+                            @mutable program.service_edges,
+                            |lowered_program|::ServiceEdge { application: application, selection: inst.selection, .. }
+                        )
+                    },
+                    inst.op == |lowered_program|::OP_CALL || inst.op == |lowered_program|::OP_INDIRECT_CALL -> {
+                        let spec: u32 = match inst.op == |lowered_program|::OP_CALL {
+                            true -> inst.arg_a,
+                            false -> |lowered_program|::stored_callee(program, start, at)
+                        };
+                        (inst.op == |lowered_program|::OP_INDIRECT_CALL && spec == |lowered_program|::MACHINE_NONE) || |dynamic_buffer|::push_in_place::<|lowered_program|::ServiceEdge>(
+                            @mutable program.service_edges,
+                            |lowered_program|::ServiceEdge { spec_id: spec, .. }
+                        )
+                    },
+                    _ -> inst.op >= |lowered_program|::OP_CONST_UINT && inst.op <= |lowered_program|::OP_ATOMIC_FENCE
+                };
+                match recorded {
+                    false -> false,
+                    true -> collect_instructions_frozen(program, summary, calls, start, at + 1u64, remaining - 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
 machine settle_machine_meta(
     program: @mutable |lowered_program|::LoweredProgram,
     n: u64,
@@ -1235,9 +1424,8 @@ machine settle_machine_meta(
 }
 
 machine finish_with_buffers(
-    typed: @|types|::TypedSyntaxSideTable,
     program: @mutable |lowered_program|::LoweredProgram,
-    n: u64,
+    machine_count: u64,
     derive: bool8,
     machines: @mutable [|reach|::MachineReachInput],
     offsets: @mutable [u32],
@@ -1251,7 +1439,11 @@ machine finish_with_buffers(
     scratch: @mutable [u64]
 )
     reaches |virtual_memory|::OsPageMemory
-    requires n <= 4294967294u64 && targets.length <= 4294967294u64 && n <= slots.length && n <= dense_counts.length && targets.length <= links.length
+    requires machine_count <= 4294967294u64
+        && targets.length <= 4294967294u64
+        && machine_count <= slots.length
+        && machine_count <= dense_counts.length
+        && targets.length <= links.length
 {
     mutable metadata: CallsMeta = CallsMeta {
         boundary_used: 0u64,
@@ -1265,19 +1457,19 @@ machine finish_with_buffers(
         false -> {
             offsets[0] = 0u32;
             match {
-                program.requirement_count > 4294967294u64 || !index_requirements(@program.requirement_reach, requirements, program.requirement_count) || n > machines.length ->
+                program.requirement_count > 4294967294u64 || !index_requirements(@program.requirement_reach, requirements, program.requirement_count) || machine_count > machines.length ->
                     |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
-                !index_calls(program, typed, machines, offsets, targets, boundary_calls, @mutable metadata, n, 0) ->
+                !index_calls(program, machines, offsets, targets, boundary_calls, @mutable metadata, machine_count, 0) ->
                     |lowered_program|::record_refusal(program, metadata.failed_kind, metadata.failed_spec, 0, metadata.failed_symbol),
                 _ -> {
                     let used: u64 = metadata.used;
                     let b_used: u64 = metadata.boundary_used;
                     let req_n: u64 = program.requirement_count;
-                    match (n > program.machine_meta.length || n >= offsets.length || used > targets.length || n > machines.length || req_n > requirements.length
-                            || b_used > boundary_calls.length) {
+                    match (machine_count > program.machine_meta.length || machine_count >= offsets.length || used > targets.length || machine_count > machines.length
+                            || req_n > requirements.length || b_used > boundary_calls.length) {
                         true -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
                         false -> {
-                            match (derive && !settle_machine_meta(program, n, @offsets[..n + 1], @targets[..used])) {
+                            match (derive && !settle_machine_meta(program, machine_count, @offsets[..machine_count + 1], @targets[..used])) {
                                 true -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNRESOLVED_CALL, 0, 0, 0),
                                 false -> {
                                     match (!propagate(
@@ -1288,7 +1480,7 @@ machine finish_with_buffers(
                                             requirements,
                                             used,
                                             b_used,
-                                            n,
+                                            machine_count,
                                             @mutable program.reach,
                                             |lowered_program|::service_row_symbols_slice(@program.requirement_reach),
                                             req_n,
@@ -1305,7 +1497,7 @@ machine finish_with_buffers(
                                             requirements,
                                             used,
                                             b_used,
-                                            n,
+                                            machine_count,
                                             @mutable program.entries,
                                             |lowered_program|::service_row_symbols_slice(@program.types.requirement_entries),
                                             req_n,
@@ -1500,27 +1692,25 @@ machine has_services(
 
 machine index_calls(
     program: @|lowered_program|::LoweredProgram,
-    typed: @|types|::TypedSyntaxSideTable,
     machines: @mutable [|reach|::MachineReachInput],
     offsets: @mutable [u32],
     targets: @mutable [u32],
     boundary_calls: @mutable [u64],
     meta: @mutable CallsMeta,
-    n: u64,
+    machine_count: u64,
     slot: u64
 ) -> bool8
-    requires slot <= n && targets.length <= 4294967294u64
-    terminates by n - slot
+    requires slot <= machine_count && targets.length <= 4294967294u64
+    terminates by machine_count - slot
 {
     let outcome: bool8 = match {
-        slot == n -> true,
+        slot == machine_count -> true,
         slot >= program.machines.length || slot >= machines.length -> false,
         _ -> {
             let machine_row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, slot);
             let boundary: u64 = meta.boundary_used;
             let summary: |lowered_program|::BodySummary = |lowered_program|::machine_meta_at(program, slot).body;
-            match !index_edges(program, typed, targets, boundary_calls, meta, summary.first_edge, summary.edge_count) || meta.used > targets.length
-                    || slot + 1 >= offsets.length {
+            match !index_edges(program, targets, boundary_calls, meta, summary.first_edge, summary.edge_count) || meta.used > targets.length || slot + 1 >= offsets.length {
                 true -> {
                     match meta.failed_symbol == 0u32 {
                         true -> {
@@ -1537,7 +1727,7 @@ machine index_calls(
                         boundary_start: boundary,
                         boundary_count: meta.boundary_used -| boundary
                     };
-                    index_calls(program, typed, machines, offsets, targets, boundary_calls, meta, n, slot + 1)
+                    index_calls(program, machines, offsets, targets, boundary_calls, meta, machine_count, slot + 1)
                 }
             }
         }
@@ -1547,7 +1737,6 @@ machine index_calls(
 
 machine index_edges(
     program: @|lowered_program|::LoweredProgram,
-    typed: @|types|::TypedSyntaxSideTable,
     targets: @mutable [u32],
     boundary_calls: @mutable [u64],
     meta: @mutable CallsMeta,
@@ -1561,9 +1750,9 @@ machine index_edges(
         remaining == 0 -> true,
         at >= edges.length -> false,
         edges[at].application != 0 ->
-            match record_boundary(program, typed, edges[at].application as u64, boundary_calls, meta) {
+            match record_boundary(program, edges[at].application as u64, boundary_calls, meta) {
                 false -> false,
-                true -> index_edges(program, typed, targets, boundary_calls, meta, at + 1, remaining - 1)
+                true -> index_edges(program, targets, boundary_calls, meta, at + 1, remaining - 1)
             },
         _ -> {
             let spec: u32 = edges[at].spec_id;
@@ -1582,7 +1771,7 @@ machine index_edges(
                 _ -> {
                     targets[slot] = machine_id - 1;
                     meta.used = slot + 1;
-                    index_edges(program, typed, targets, boundary_calls, meta, at + 1, remaining - 1)
+                    index_edges(program, targets, boundary_calls, meta, at + 1, remaining - 1)
                 }
             }
         }
@@ -1625,7 +1814,6 @@ machine index_requirements(
 
 machine record_boundary(
     program: @|lowered_program|::LoweredProgram,
-    typed: @|types|::TypedSyntaxSideTable,
     application: u64,
     boundary_calls: @mutable [u64],
     meta: @mutable CallsMeta
@@ -1639,7 +1827,7 @@ machine record_boundary(
             let member: u32 = |frozen|::boundary_application_at(@program.types, index).symbol;
             let entry_id: u64 = |lowered_program|::requirement_id(program, member);
             match {
-                application > typed.boundary_count && |frozen|::applied_boundary_signature(@program.types, application as u32) == 0 -> false,
+                application > program.typed_boundary_count && |frozen|::applied_boundary_signature(@program.types, application as u32) == 0 -> false,
                 entry_id == 0 -> true,
                 entry_id > program.requirement_count || entry_position >= boundary_calls.length -> {
                     meta.failed_kind = |lowered_program|::LOWER_REFUSAL_CAPACITY;

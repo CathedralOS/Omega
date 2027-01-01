@@ -7,6 +7,7 @@ use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 public const ROOT_SYMBOL: u32 = 1u32;
+public const NO_ROOT_DECLARATION: u32 = 4294967295u32;
 public const KIND_ROOT: u8 = 0u8;
 public const KIND_MODULE: u8 = 1u8;
 public const KIND_MACHINE: u8 = 2u8;
@@ -32,6 +33,11 @@ public data ModuleFile [copy] {
     scope: u32;
     filename: u32;
     owner: FileOwner;
+}
+
+public data BoundaryParent [copy] {
+    child: u32;
+    parent: u32;
 }
 
 public data Range [copy] {
@@ -1690,6 +1696,8 @@ public data Publication [linear] {
     product_package: |provenance|::PackageKeyIdentity;
     imported_files: |dynamic_buffer|::DynamicBuffer<ModuleFile>;
     imported_file_count: u64;
+    boundary_parents: |dynamic_buffer|::DynamicBuffer<BoundaryParent>;
+    boundary_parent_count: u64;
     first_member: |dynamic_buffer|::DynamicBuffer<u32>;
     next_member: |dynamic_buffer|::DynamicBuffer<u32>;
     parameter_count: |dynamic_buffer|::DynamicBuffer<u32>;
@@ -1830,6 +1838,7 @@ data PubDensePartB [linear] {
     symbol_decl_index: |dynamic_buffer|::DynamicBuffer<u32>;
     module_filename: |dynamic_buffer|::DynamicBuffer<u32>;
     multiplicity: |dynamic_buffer|::DynamicBuffer<u8>;
+    boundary_parents: |dynamic_buffer|::DynamicBuffer<BoundaryParent>;
 }
 
 data PubDensePartBCreate {
@@ -1861,14 +1870,26 @@ machine pub_dense_b_step2(
                     PubDensePartBCreate::Failed
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as multiplicity } ->
-                    PubDensePartBCreate::Ok {
-                        part: PubDensePartB {
-                            symbol_name: move symbol_name,
-                            symbol_parent: move symbol_parent,
-                            symbol_decl_index: move symbol_decl_index,
-                            module_filename: move module_filename,
-                            multiplicity: move multiplicity
-                        }
+                    match |dynamic_buffer|::allocate::<BoundaryParent>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u8>(move multiplicity);
+                            |dynamic_buffer|::release::<u32>(move module_filename);
+                            |dynamic_buffer|::release::<u32>(move symbol_decl_index);
+                            |dynamic_buffer|::release::<u32>(move symbol_parent);
+                            |dynamic_buffer|::release::<u32>(move symbol_name);
+                            PubDensePartBCreate::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as boundary_parents } ->
+                            PubDensePartBCreate::Ok {
+                                part: PubDensePartB {
+                                    symbol_name: move symbol_name,
+                                    symbol_parent: move symbol_parent,
+                                    symbol_decl_index: move symbol_decl_index,
+                                    module_filename: move module_filename,
+                                    multiplicity: move multiplicity,
+                                    boundary_parents: move boundary_parents
+                                }
+                            }
                     }
             }
     };
@@ -1912,8 +1933,10 @@ machine pub_dense_b_release(
         symbol_parent,
         symbol_decl_index,
         module_filename,
-        multiplicity
+        multiplicity,
+        boundary_parents
     } = move part;
+    |dynamic_buffer|::release::<BoundaryParent>(move boundary_parents);
     |dynamic_buffer|::release::<u8>(move multiplicity);
     |dynamic_buffer|::release::<u32>(move module_filename);
     |dynamic_buffer|::release::<u32>(move symbol_decl_index);
@@ -2020,7 +2043,8 @@ public machine publication_create(
                                         symbol_parent,
                                         symbol_decl_index,
                                         module_filename,
-                                        multiplicity
+                                        multiplicity,
+                                        boundary_parents
                                     } = move dense_b;
                                     let { sparse_scalars, prefix, machine_origin, core_vocabulary } = move sparse;
                                     PublicationCreateOutcome::Ok {
@@ -2037,6 +2061,8 @@ public machine publication_create(
                                             product_package: |provenance|::PackageKeyIdentity { .. },
                                             imported_files: move imported_files,
                                             imported_file_count: 0u64,
+                                            boundary_parents: move boundary_parents,
+                                            boundary_parent_count: 0u64,
                                             first_member: move first_member,
                                             next_member: move next_member,
                                             parameter_count: move parameter_count,
@@ -2082,6 +2108,8 @@ public machine publication_release(
         product_package as _,
         imported_files,
         imported_file_count as _,
+        boundary_parents,
+        boundary_parent_count as _,
         first_member,
         next_member,
         parameter_count,
@@ -2111,6 +2139,7 @@ public machine publication_release(
     |dynamic_buffer|::release::<u32>(move parameter_count);
     |dynamic_buffer|::release::<u32>(move next_member);
     |dynamic_buffer|::release::<u32>(move first_member);
+    |dynamic_buffer|::release::<BoundaryParent>(move boundary_parents);
     |dynamic_buffer|::release::<ModuleFile>(move imported_files);
     name_pool_release(move names);
 }
@@ -2143,6 +2172,8 @@ public machine publication_clear(
     facts.product_package = |provenance|::PackageKeyIdentity { .. };
     |dynamic_buffer|::clear::<ModuleFile>(@mutable facts.imported_files);
     facts.imported_file_count = 0u64;
+    |dynamic_buffer|::clear::<BoundaryParent>(@mutable facts.boundary_parents);
+    facts.boundary_parent_count = 0u64;
     |dynamic_buffer|::clear::<u32>(@mutable facts.first_member);
     |dynamic_buffer|::clear::<u32>(@mutable facts.next_member);
     |dynamic_buffer|::clear::<u32>(@mutable facts.parameter_count);
@@ -2214,6 +2245,39 @@ public machine push_imported_file(
                     let slice: @mutable [ModuleFile] = |dynamic_buffer|::as_mut_slice::<ModuleFile>(@mutable facts.imported_files);
                     slice[slot] = file;
                     facts.imported_file_count = slot + 1u64;
+                    true
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine boundary_parents_slice(
+    facts: @Publication
+) -> @[BoundaryParent]
+    reaches none
+    ensures result.length == facts.boundary_parents.length
+{
+    |dynamic_buffer|::as_slice::<BoundaryParent>(@facts.boundary_parents)
+}
+
+public machine push_boundary_parent(
+    facts: @mutable Publication,
+    entry: BoundaryParent
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let slot: u64 = facts.boundary_parent_count;
+    let outcome: bool8 = match slot == 18446744073709551615u64 {
+        true -> false,
+        false -> {
+            match |dynamic_buffer|::ensure_len_zeroed_in_place::<BoundaryParent>(@mutable facts.boundary_parents, slot + 1u64) {
+                false -> false,
+                true -> {
+                    let slice: @mutable [BoundaryParent] = |dynamic_buffer|::as_mut_slice::<BoundaryParent>(@mutable facts.boundary_parents);
+                    slice[slot] = entry;
+                    facts.boundary_parent_count = slot + 1u64;
                     true
                 }
             }

@@ -2575,6 +2575,131 @@ public machine record_plans_copy_from(
     }
 }
 
+public data ExtractedWaveSpan [copy] {
+    wave_start: u32;
+    wave_end: u32;
+    inst_start: u64;
+    inst_count: u32;
+    arg_start: u64;
+    arg_count: u32;
+    static_arg_start: u64;
+    static_arg_count: u64;
+    suspension_word_start: u64;
+    suspension_word_count: u64;
+    initializer_start: u64;
+    initializer_count: u64;
+}
+
+public data ExtractedWaveBodies [linear] {
+    enabled: bool8;
+    sealed: bool8;
+    active_wave_start: u32;
+    active_inst_base: u32;
+    active_arg_base: u32;
+    waves: |dynamic_buffer|::DynamicBuffer<ExtractedWaveSpan>;
+    insts: |dynamic_buffer|::DynamicBuffer<LoweredInst>;
+    origins: |dynamic_buffer|::DynamicBuffer<OperationOrigin>;
+    origin_suspension_bits: |dynamic_buffer|::DynamicBuffer<u64>;
+    origin_initializers: |dynamic_buffer|::DynamicBuffer<u32>;
+    args: |dynamic_buffer|::DynamicBuffer<u32>;
+    boundary_call_static_args: |dynamic_buffer|::DynamicBuffer<BoundaryCallStaticArg>;
+}
+
+data ExtractedWaveBodiesCreateOutcome {
+    case Ok(store: ExtractedWaveBodies);
+    case Failed;
+}
+
+machine extracted_wave_bodies_create(
+) -> ExtractedWaveBodiesCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ExtractedWaveBodiesCreateOutcome = match allocate_buffer_quad::<ExtractedWaveSpan, LoweredInst, OperationOrigin, u64>() {
+        BufferQuadOutcome::Failed -> ExtractedWaveBodiesCreateOutcome::Failed,
+        BufferQuadOutcome::Ok { quad as first_group } ->
+            match allocate_buffer_triple::<u32,
+        u32, BoundaryCallStaticArg>() {
+            BufferTripleOutcome::Failed -> {
+                release_buffer_quad::<ExtractedWaveSpan, LoweredInst, OperationOrigin, u64>(move first_group);
+                ExtractedWaveBodiesCreateOutcome::Failed
+            },
+            BufferTripleOutcome::Ok { triple as second_group } -> {
+                let {
+                    first as waves,
+                    second as insts,
+                    third as origins,
+                    fourth as origin_suspension_bits
+                } = move first_group;
+                let {
+                    first as origin_initializers,
+                    second as args,
+                    third as boundary_call_static_args
+                } = move second_group;
+                ExtractedWaveBodiesCreateOutcome::Ok {
+                    store: ExtractedWaveBodies {
+                        enabled: false,
+                        sealed: false,
+                        active_wave_start: 0u32,
+                        active_inst_base: 0u32,
+                        active_arg_base: 0u32,
+                        waves: move waves,
+                        insts: move insts,
+                        origins: move origins,
+                        origin_suspension_bits: move origin_suspension_bits,
+                        origin_initializers: move origin_initializers,
+                        args: move args,
+                        boundary_call_static_args: move boundary_call_static_args
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine extracted_wave_bodies_release(
+    store: ExtractedWaveBodies
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        waves,
+        insts,
+        origins,
+        origin_suspension_bits,
+        origin_initializers,
+        args,
+        boundary_call_static_args,
+        ..
+    } = move store;
+    |dynamic_buffer|::release::<BoundaryCallStaticArg>(move boundary_call_static_args);
+    |dynamic_buffer|::release::<u32>(move args);
+    |dynamic_buffer|::release::<u32>(move origin_initializers);
+    |dynamic_buffer|::release::<u64>(move origin_suspension_bits);
+    |dynamic_buffer|::release::<OperationOrigin>(move origins);
+    |dynamic_buffer|::release::<LoweredInst>(move insts);
+    |dynamic_buffer|::release::<ExtractedWaveSpan>(move waves);
+}
+
+public machine extracted_wave_bodies_clear(
+    store: @mutable ExtractedWaveBodies
+)
+    reaches none
+{
+    |dynamic_buffer|::clear::<ExtractedWaveSpan>(@mutable store.waves);
+    |dynamic_buffer|::clear::<LoweredInst>(@mutable store.insts);
+    |dynamic_buffer|::clear::<OperationOrigin>(@mutable store.origins);
+    |dynamic_buffer|::clear::<u64>(@mutable store.origin_suspension_bits);
+    |dynamic_buffer|::clear::<u32>(@mutable store.origin_initializers);
+    |dynamic_buffer|::clear::<u32>(@mutable store.args);
+    |dynamic_buffer|::clear::<BoundaryCallStaticArg>(@mutable store.boundary_call_static_args);
+    store.enabled = false;
+    store.sealed = false;
+    store.active_wave_start = 0u32;
+    store.active_inst_base = 0u32;
+    store.active_arg_base = 0u32;
+}
+
 public data LoweredProgram [linear] {
     local_stores_indexed: bool8;
     types: |lowered_types|::LoweredTypes;
@@ -2738,6 +2863,7 @@ public data LoweredProgram [linear] {
     field_effects: |dynamic_buffer|::DynamicBuffer<FieldEffect>;
     symbolic_catalog: |symbolic_tables|::SymbolicCatalog;
     wave_tables: |symbolic_tables|::WaveCheckTables;
+    extracted_waves: ExtractedWaveBodies;
     service_boundary_count: u64;
     type_catalog_ready: bool8;
     typed_boundary_count: u64;
@@ -3708,225 +3834,241 @@ public machine lowered_program_create(
                                                                             |lowered_types|::lowered_types_release(move types);
                                                                             LoweredProgramCreateOutcome::Failed
                                                                         },
-                                                                        RecordPlansCreateOutcome::Ok { plans as record_plans } -> {
-                                                                            let {
-                                                                                sparse_u64,
-                                                                                sparse_ranges,
-                                                                                callable_bounds,
-                                                                                domain_bounds,
-                                                                                records,
-                                                                                deref_ensures,
-                                                                                requirement_reach,
-                                                                                requirement_invoked_params,
-                                                                                reach,
-                                                                                entries,
-                                                                                field_bound_index,
-                                                                                param_field_bound_index,
-                                                                                boundary_requires_index,
-                                                                                boundary_crash_index,
-                                                                                crash_route_index,
-                                                                                guard_index,
-                                                                                comparison_index,
-                                                                                boundary_result_range_index
-                                                                            } = move indices;
-                                                                            let { quad0 as a_q0, quad1 as a_q1, quad2 as a_q2, quad3 as a_q3 } = move buffers_a;
-                                                                            let {
-                                                                                first as service_closures,
-                                                                                second as requirement_members,
-                                                                                third as machine_meta,
-                                                                                fourth as result_field_identities
-                                                                            } = move a_q0;
-                                                                            let {
-                                                                                first as cases,
-                                                                                second as fields,
-                                                                                third as field_bounds,
-                                                                                fourth as param_field_bounds
-                                                                            } = move a_q1;
-                                                                            let {
-                                                                                first as boundary_requires,
-                                                                                second as literal_bytes,
-                                                                                third as const_string_literals,
-                                                                                fourth as crash_routes
-                                                                            } = move a_q2;
-                                                                            let {
-                                                                                first as crash_conditions,
-                                                                                second as boundary_crashes,
-                                                                                third as requirement_crash_ceilings,
-                                                                                fourth as case_type_equations
-                                                                            } = move a_q3;
-                                                                            let { quad0 as b_q0, quad1 as b_q1, quad2 as b_q2, quad3 as b_q3 } = move buffers_b;
-                                                                            let {
-                                                                                first as boundary_provider_selections,
-                                                                                second as native_bindings,
-                                                                                third as native_binding_bytes,
-                                                                                fourth as callback_delegations
-                                                                            } = move b_q0;
-                                                                            let {
-                                                                                first as kernel_assumptions,
-                                                                                second as assumption_closure,
-                                                                                third as guards,
-                                                                                fourth as comparisons
-                                                                            } = move b_q1;
-                                                                            let {
-                                                                                first as ensures_comparisons,
-                                                                                second as ensures_guards,
-                                                                                third as embed_equations,
-                                                                                fourth as domain_element_bounds
-                                                                            } = move b_q2;
-                                                                            let {
-                                                                                first as ensures_field_bounds,
-                                                                                second as result_excluded_variants,
-                                                                                third as result_case_disjunctions,
-                                                                                fourth as cpu_guards
-                                                                            } = move b_q3;
-                                                                            let {
-                                                                                quad0 as c_q0,
-                                                                                quad1 as c_q1,
-                                                                                quad2 as c_q2,
-                                                                                clauses,
-                                                                                payloads
-                                                                            } = move buffers_c;
-                                                                            let { first as trait_crash_templates, second as order_arms } = move clauses;
-                                                                            let {
-                                                                                first as service_closure_symbols,
-                                                                                second as result_case_variants,
-                                                                                third as embed_terms,
-                                                                                fourth as pending_embed_terms
-                                                                            } = move payloads;
-                                                                            let {
-                                                                                first as predicate_summaries,
-                                                                                second as predicate_conjuncts,
-                                                                                third as result_upper_bounds,
-                                                                                fourth as result_sum_bounds
-                                                                            } = move c_q0;
-                                                                            let {
-                                                                                first as result_bool_guards,
-                                                                                second as result_lower_bounds,
-                                                                                third as boundary_result_ranges,
-                                                                                fourth as rank_components
-                                                                            } = move c_q1;
-                                                                            let {
-                                                                                first as field_prefixes,
-                                                                                second as record_candidates,
-                                                                                third as machines,
-                                                                                fourth as machine_spec_buckets
-                                                                            } = move c_q2;
-                                                                            let {
-                                                                                locals,
-                                                                                blocks,
-                                                                                insts,
-                                                                                origins,
-                                                                                origin_suspension_bits,
-                                                                                origin_initializers,
-                                                                                args,
-                                                                                param_element_comparisons,
-                                                                                param_bitwise_guards,
-                                                                                param_negated_conjunctions,
-                                                                                result_guarded_equalities,
-                                                                                service_edges,
-                                                                                borrow_effects,
-                                                                                field_effects,
-                                                                                callback_edges,
-                                                                                boundary_embed_equations,
-                                                                                boundary_call_static_args
-                                                                            } = move buffers_d;
-                                                                            LoweredProgramCreateOutcome::Ok {
-                                                                                program: LoweredProgram {
-                                                                                    service_edges: move service_edges,
-                                                                                    borrow_effects: move borrow_effects,
-                                                                                    field_effects: move field_effects,
-                                                                                    callback_edges: move callback_edges,
-                                                                                    types: move types,
-                                                                                    sparse_u64: move sparse_u64,
-                                                                                    sparse_ranges: move sparse_ranges,
-                                                                                    callable_bounds: move callable_bounds,
-                                                                                    domain_bounds: move domain_bounds,
-                                                                                    records: move records,
-                                                                                    deref_ensures: move deref_ensures,
-                                                                                    requirement_reach: move requirement_reach,
-                                                                                    requirement_invoked_params: move requirement_invoked_params,
-                                                                                    reach: move reach,
-                                                                                    entries: move entries,
-                                                                                    field_bound_index: move field_bound_index,
-                                                                                    param_field_bound_index: move param_field_bound_index,
-                                                                                    boundary_requires_index: move boundary_requires_index,
-                                                                                    boundary_crash_index: move boundary_crash_index,
-                                                                                    crash_route_index: move crash_route_index,
-                                                                                    guard_index: move guard_index,
-                                                                                    comparison_index: move comparison_index,
-                                                                                    boundary_result_range_index: move boundary_result_range_index,
-                                                                                    service_closures: move service_closures,
-                                                                                    service_closure_symbols: move service_closure_symbols,
-                                                                                    requirement_members: move requirement_members,
-                                                                                    machine_meta: move machine_meta,
-                                                                                    result_field_identities: move result_field_identities,
-                                                                                    record_plans: move record_plans,
-                                                                                    cases: move cases,
-                                                                                    fields: move fields,
-                                                                                    field_bounds: move field_bounds,
-                                                                                    param_field_bounds: move param_field_bounds,
-                                                                                    boundary_requires: move boundary_requires,
-                                                                                    literal_bytes: move literal_bytes,
-                                                                                    const_string_literals: move const_string_literals,
-                                                                                    crash_routes: move crash_routes,
-                                                                                    crash_conditions: move crash_conditions,
-                                                                                    boundary_crashes: move boundary_crashes,
-                                                                                    requirement_crash_ceilings: move requirement_crash_ceilings,
-                                                                                    trait_crash_templates: move trait_crash_templates,
-                                                                                    order_arms: move order_arms,
-                                                                                    case_type_equations: move case_type_equations,
-                                                                                    boundary_provider_selections: move boundary_provider_selections,
-                                                                                    native_bindings: move native_bindings,
-                                                                                    native_binding_bytes: move native_binding_bytes,
-                                                                                    callback_delegations: move callback_delegations,
-                                                                                    kernel_assumptions: move kernel_assumptions,
-                                                                                    assumption_closure: move assumption_closure,
-                                                                                    guards: move guards,
-                                                                                    comparisons: move comparisons,
-                                                                                    ensures_comparisons: move ensures_comparisons,
-                                                                                    ensures_guards: move ensures_guards,
-                                                                                    embed_equations: move embed_equations,
-                                                                                    boundary_embed_equations: move boundary_embed_equations,
-                                                                                    pending_embed_terms: move pending_embed_terms,
-                                                                                    embed_terms: move embed_terms,
-                                                                                    domain_element_bounds: move domain_element_bounds,
-                                                                                    ensures_field_bounds: move ensures_field_bounds,
-                                                                                    result_excluded_variants: move result_excluded_variants,
-                                                                                    result_case_disjunctions: move result_case_disjunctions,
-                                                                                    result_case_variants: move result_case_variants,
-                                                                                    cpu_guards: move cpu_guards,
-                                                                                    predicate_summaries: move predicate_summaries,
-                                                                                    predicate_conjuncts: move predicate_conjuncts,
-                                                                                    param_element_comparisons: move param_element_comparisons,
-                                                                                    param_bitwise_guards: move param_bitwise_guards,
-                                                                                    param_negated_conjunctions: move param_negated_conjunctions,
-                                                                                    result_upper_bounds: move result_upper_bounds,
-                                                                                    result_sum_bounds: move result_sum_bounds,
-                                                                                    result_bool_guards: move result_bool_guards,
-                                                                                    result_lower_bounds: move result_lower_bounds,
-                                                                                    result_guarded_equalities: move result_guarded_equalities,
-                                                                                    boundary_result_ranges: move boundary_result_ranges,
-                                                                                    rank_components: move rank_components,
-                                                                                    field_prefixes: move field_prefixes,
-                                                                                    record_candidates: move record_candidates,
-                                                                                    machines: move machines,
-                                                                                    machine_spec_buckets: move machine_spec_buckets,
-                                                                                    locals: move locals,
-                                                                                    blocks: move blocks,
-                                                                                    insts: move insts,
-                                                                                    origins: move origins,
-                                                                                    origin_suspension_bits: move origin_suspension_bits,
-                                                                                    origin_initializers: move origin_initializers,
-                                                                                    args: move args,
-                                                                                    boundary_call_static_args: move boundary_call_static_args,
-                                                                                    symbolic_catalog: move symbolic_catalog,
-                                                                                    wave_tables: move wave_tables,
-                                                                                    crash_route_all_valid_causes: true,
-                                                                                    crash_route_all_unconditional: true,
-                                                                                    ..
+                                                                        RecordPlansCreateOutcome::Ok { plans as record_plans } ->
+                                                                            match extracted_wave_bodies_create() {
+                                                                                ExtractedWaveBodiesCreateOutcome::Failed -> {
+                                                                                    record_plans_release(move record_plans);
+                                                                                    |symbolic_tables|::wave_check_tables_release(move wave_tables);
+                                                                                    |symbolic_tables|::symbolic_catalog_release(move symbolic_catalog);
+                                                                                    release_lowered_buffers_d(move buffers_d);
+                                                                                    release_lowered_buffers_c(move buffers_c);
+                                                                                    release_lowered_buffers_b(move buffers_b);
+                                                                                    release_lowered_buffers_a(move buffers_a);
+                                                                                    release_lowered_indices(move indices);
+                                                                                    |lowered_types|::lowered_types_release(move types);
+                                                                                    LoweredProgramCreateOutcome::Failed
+                                                                                },
+                                                                                ExtractedWaveBodiesCreateOutcome::Ok { store as extracted_waves } -> {
+                                                                                    let {
+                                                                                        sparse_u64,
+                                                                                        sparse_ranges,
+                                                                                        callable_bounds,
+                                                                                        domain_bounds,
+                                                                                        records,
+                                                                                        deref_ensures,
+                                                                                        requirement_reach,
+                                                                                        requirement_invoked_params,
+                                                                                        reach,
+                                                                                        entries,
+                                                                                        field_bound_index,
+                                                                                        param_field_bound_index,
+                                                                                        boundary_requires_index,
+                                                                                        boundary_crash_index,
+                                                                                        crash_route_index,
+                                                                                        guard_index,
+                                                                                        comparison_index,
+                                                                                        boundary_result_range_index
+                                                                                    } = move indices;
+                                                                                    let { quad0 as a_q0, quad1 as a_q1, quad2 as a_q2, quad3 as a_q3 } = move buffers_a;
+                                                                                    let {
+                                                                                        first as service_closures,
+                                                                                        second as requirement_members,
+                                                                                        third as machine_meta,
+                                                                                        fourth as result_field_identities
+                                                                                    } = move a_q0;
+                                                                                    let {
+                                                                                        first as cases,
+                                                                                        second as fields,
+                                                                                        third as field_bounds,
+                                                                                        fourth as param_field_bounds
+                                                                                    } = move a_q1;
+                                                                                    let {
+                                                                                        first as boundary_requires,
+                                                                                        second as literal_bytes,
+                                                                                        third as const_string_literals,
+                                                                                        fourth as crash_routes
+                                                                                    } = move a_q2;
+                                                                                    let {
+                                                                                        first as crash_conditions,
+                                                                                        second as boundary_crashes,
+                                                                                        third as requirement_crash_ceilings,
+                                                                                        fourth as case_type_equations
+                                                                                    } = move a_q3;
+                                                                                    let { quad0 as b_q0, quad1 as b_q1, quad2 as b_q2, quad3 as b_q3 } = move buffers_b;
+                                                                                    let {
+                                                                                        first as boundary_provider_selections,
+                                                                                        second as native_bindings,
+                                                                                        third as native_binding_bytes,
+                                                                                        fourth as callback_delegations
+                                                                                    } = move b_q0;
+                                                                                    let {
+                                                                                        first as kernel_assumptions,
+                                                                                        second as assumption_closure,
+                                                                                        third as guards,
+                                                                                        fourth as comparisons
+                                                                                    } = move b_q1;
+                                                                                    let {
+                                                                                        first as ensures_comparisons,
+                                                                                        second as ensures_guards,
+                                                                                        third as embed_equations,
+                                                                                        fourth as domain_element_bounds
+                                                                                    } = move b_q2;
+                                                                                    let {
+                                                                                        first as ensures_field_bounds,
+                                                                                        second as result_excluded_variants,
+                                                                                        third as result_case_disjunctions,
+                                                                                        fourth as cpu_guards
+                                                                                    } = move b_q3;
+                                                                                    let {
+                                                                                        quad0 as c_q0,
+                                                                                        quad1 as c_q1,
+                                                                                        quad2 as c_q2,
+                                                                                        clauses,
+                                                                                        payloads
+                                                                                    } = move buffers_c;
+                                                                                    let { first as trait_crash_templates, second as order_arms } = move clauses;
+                                                                                    let {
+                                                                                        first as service_closure_symbols,
+                                                                                        second as result_case_variants,
+                                                                                        third as embed_terms,
+                                                                                        fourth as pending_embed_terms
+                                                                                    } = move payloads;
+                                                                                    let {
+                                                                                        first as predicate_summaries,
+                                                                                        second as predicate_conjuncts,
+                                                                                        third as result_upper_bounds,
+                                                                                        fourth as result_sum_bounds
+                                                                                    } = move c_q0;
+                                                                                    let {
+                                                                                        first as result_bool_guards,
+                                                                                        second as result_lower_bounds,
+                                                                                        third as boundary_result_ranges,
+                                                                                        fourth as rank_components
+                                                                                    } = move c_q1;
+                                                                                    let {
+                                                                                        first as field_prefixes,
+                                                                                        second as record_candidates,
+                                                                                        third as machines,
+                                                                                        fourth as machine_spec_buckets
+                                                                                    } = move c_q2;
+                                                                                    let {
+                                                                                        locals,
+                                                                                        blocks,
+                                                                                        insts,
+                                                                                        origins,
+                                                                                        origin_suspension_bits,
+                                                                                        origin_initializers,
+                                                                                        args,
+                                                                                        param_element_comparisons,
+                                                                                        param_bitwise_guards,
+                                                                                        param_negated_conjunctions,
+                                                                                        result_guarded_equalities,
+                                                                                        service_edges,
+                                                                                        borrow_effects,
+                                                                                        field_effects,
+                                                                                        callback_edges,
+                                                                                        boundary_embed_equations,
+                                                                                        boundary_call_static_args
+                                                                                    } = move buffers_d;
+                                                                                    LoweredProgramCreateOutcome::Ok {
+                                                                                        program: LoweredProgram {
+                                                                                            service_edges: move service_edges,
+                                                                                            borrow_effects: move borrow_effects,
+                                                                                            field_effects: move field_effects,
+                                                                                            callback_edges: move callback_edges,
+                                                                                            types: move types,
+                                                                                            sparse_u64: move sparse_u64,
+                                                                                            sparse_ranges: move sparse_ranges,
+                                                                                            callable_bounds: move callable_bounds,
+                                                                                            domain_bounds: move domain_bounds,
+                                                                                            records: move records,
+                                                                                            deref_ensures: move deref_ensures,
+                                                                                            requirement_reach: move requirement_reach,
+                                                                                            requirement_invoked_params: move requirement_invoked_params,
+                                                                                            reach: move reach,
+                                                                                            entries: move entries,
+                                                                                            field_bound_index: move field_bound_index,
+                                                                                            param_field_bound_index: move param_field_bound_index,
+                                                                                            boundary_requires_index: move boundary_requires_index,
+                                                                                            boundary_crash_index: move boundary_crash_index,
+                                                                                            crash_route_index: move crash_route_index,
+                                                                                            guard_index: move guard_index,
+                                                                                            comparison_index: move comparison_index,
+                                                                                            boundary_result_range_index: move boundary_result_range_index,
+                                                                                            service_closures: move service_closures,
+                                                                                            service_closure_symbols: move service_closure_symbols,
+                                                                                            requirement_members: move requirement_members,
+                                                                                            machine_meta: move machine_meta,
+                                                                                            result_field_identities: move result_field_identities,
+                                                                                            record_plans: move record_plans,
+                                                                                            cases: move cases,
+                                                                                            fields: move fields,
+                                                                                            field_bounds: move field_bounds,
+                                                                                            param_field_bounds: move param_field_bounds,
+                                                                                            boundary_requires: move boundary_requires,
+                                                                                            literal_bytes: move literal_bytes,
+                                                                                            const_string_literals: move const_string_literals,
+                                                                                            crash_routes: move crash_routes,
+                                                                                            crash_conditions: move crash_conditions,
+                                                                                            boundary_crashes: move boundary_crashes,
+                                                                                            requirement_crash_ceilings: move requirement_crash_ceilings,
+                                                                                            trait_crash_templates: move trait_crash_templates,
+                                                                                            order_arms: move order_arms,
+                                                                                            case_type_equations: move case_type_equations,
+                                                                                            boundary_provider_selections: move boundary_provider_selections,
+                                                                                            native_bindings: move native_bindings,
+                                                                                            native_binding_bytes: move native_binding_bytes,
+                                                                                            callback_delegations: move callback_delegations,
+                                                                                            kernel_assumptions: move kernel_assumptions,
+                                                                                            assumption_closure: move assumption_closure,
+                                                                                            guards: move guards,
+                                                                                            comparisons: move comparisons,
+                                                                                            ensures_comparisons: move ensures_comparisons,
+                                                                                            ensures_guards: move ensures_guards,
+                                                                                            embed_equations: move embed_equations,
+                                                                                            boundary_embed_equations: move boundary_embed_equations,
+                                                                                            pending_embed_terms: move pending_embed_terms,
+                                                                                            embed_terms: move embed_terms,
+                                                                                            domain_element_bounds: move domain_element_bounds,
+                                                                                            ensures_field_bounds: move ensures_field_bounds,
+                                                                                            result_excluded_variants: move result_excluded_variants,
+                                                                                            result_case_disjunctions: move result_case_disjunctions,
+                                                                                            result_case_variants: move result_case_variants,
+                                                                                            cpu_guards: move cpu_guards,
+                                                                                            predicate_summaries: move predicate_summaries,
+                                                                                            predicate_conjuncts: move predicate_conjuncts,
+                                                                                            param_element_comparisons: move param_element_comparisons,
+                                                                                            param_bitwise_guards: move param_bitwise_guards,
+                                                                                            param_negated_conjunctions: move param_negated_conjunctions,
+                                                                                            result_upper_bounds: move result_upper_bounds,
+                                                                                            result_sum_bounds: move result_sum_bounds,
+                                                                                            result_bool_guards: move result_bool_guards,
+                                                                                            result_lower_bounds: move result_lower_bounds,
+                                                                                            result_guarded_equalities: move result_guarded_equalities,
+                                                                                            boundary_result_ranges: move boundary_result_ranges,
+                                                                                            rank_components: move rank_components,
+                                                                                            field_prefixes: move field_prefixes,
+                                                                                            record_candidates: move record_candidates,
+                                                                                            machines: move machines,
+                                                                                            machine_spec_buckets: move machine_spec_buckets,
+                                                                                            locals: move locals,
+                                                                                            blocks: move blocks,
+                                                                                            insts: move insts,
+                                                                                            origins: move origins,
+                                                                                            origin_suspension_bits: move origin_suspension_bits,
+                                                                                            origin_initializers: move origin_initializers,
+                                                                                            args: move args,
+                                                                                            boundary_call_static_args: move boundary_call_static_args,
+                                                                                            symbolic_catalog: move symbolic_catalog,
+                                                                                            wave_tables: move wave_tables,
+                                                                                            extracted_waves: move extracted_waves,
+                                                                                            crash_route_all_valid_causes: true,
+                                                                                            crash_route_all_unconditional: true,
+                                                                                            ..
+                                                                                        }
+                                                                                    }
                                                                                 }
                                                                             }
-                                                                        }
                                                                     }
                                                             }
                                                     }
@@ -4034,8 +4176,10 @@ public machine lowered_program_release(
         callback_edges,
         symbolic_catalog,
         wave_tables,
+        extracted_waves,
         ..
     } = move program;
+    extracted_wave_bodies_release(move extracted_waves);
     |symbolic_tables|::wave_check_tables_release(move wave_tables);
     |symbolic_tables|::symbolic_catalog_release(move symbolic_catalog);
     record_plans_release(move record_plans);
@@ -6514,6 +6658,7 @@ machine init_lowered_program_with_extents(
     |dynamic_buffer|::clear::<CallbackEdge>(@mutable program.callback_edges);
     |symbolic_tables|::symbolic_catalog_clear(@mutable program.symbolic_catalog);
     |symbolic_tables|::wave_check_tables_clear(@mutable program.wave_tables);
+    extracted_wave_bodies_clear(@mutable program.extracted_waves);
     program.type_catalog_ready = false;
     program.typed_boundary_count = 0;
     program.summarizing = false;
@@ -8146,6 +8291,234 @@ public machine clear_wave(
     program.boundary_call_static_arg_count = 0;
     program.local_stores_indexed = false;
     |symbolic_tables|::wave_check_tables_clear(@mutable program.wave_tables);
+}
+
+machine append_buffer_to_extracted<T>(
+    source: @|dynamic_buffer|::DynamicBuffer<T>,
+    destination: @mutable |dynamic_buffer|::DynamicBuffer<T>,
+    count: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let source_slice: @[T] = |dynamic_buffer|::as_slice::<T>(source);
+    let outcome: bool8 = match count <= source_slice.length {
+        false -> false,
+        true -> |dynamic_buffer|::extend_from_slice_in_place::<T>(destination, @source_slice[..count])
+    };
+    outcome
+}
+
+machine replace_buffer_from_extracted<T>(
+    source: @|dynamic_buffer|::DynamicBuffer<T>,
+    destination: @mutable |dynamic_buffer|::DynamicBuffer<T>,
+    start: u64,
+    count: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let source_slice: @[T] = |dynamic_buffer|::as_slice::<T>(source);
+    let outcome: bool8 = match start <= source_slice.length && count <= source_slice.length - start {
+        false -> false,
+        true -> {
+            |dynamic_buffer|::clear::<T>(destination);
+            |dynamic_buffer|::extend_from_slice_in_place::<T>(destination, @source_slice[start..start + count])
+        }
+    };
+    outcome
+}
+
+public machine begin_extracted_waves(
+    program: @mutable LoweredProgram
+)
+    reaches none
+{
+    extracted_wave_bodies_clear(@mutable program.extracted_waves);
+    program.extracted_waves.enabled = true;
+}
+
+public machine flush_extracted_wave(
+    program: @mutable LoweredProgram,
+    wave_end: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let wave_start: u32 = program.extracted_waves.active_wave_start;
+    let inst_count: u64 = program.inst_count as u64;
+    let arg_count: u64 = program.arg_count as u64;
+    let static_arg_count: u64 = program.boundary_call_static_arg_count;
+    let suspension_word_count: u64 = program.origin_suspension_words_used;
+    let initializer_count: u64 = program.origin_initializers_dirty_end;
+    let inst_start: u64 = program.extracted_waves.insts.length;
+    let arg_start: u64 = program.extracted_waves.args.length;
+    let static_arg_start: u64 = program.extracted_waves.boundary_call_static_args.length;
+    let suspension_word_start: u64 = program.extracted_waves.origin_suspension_bits.length;
+    let initializer_start: u64 = program.extracted_waves.origin_initializers.length;
+    let outcome: bool8 = match !program.extracted_waves.enabled || wave_start >= wave_end || wave_end > program.machine_count {
+        true -> false,
+        false -> {
+            let copied: bool8 = append_buffer_to_extracted::<LoweredInst>(@program.insts, @mutable program.extracted_waves.insts, inst_count)
+                && append_buffer_to_extracted::<OperationOrigin>(@program.origins, @mutable program.extracted_waves.origins, inst_count) && append_buffer_to_extracted::<u64>(
+                @program.origin_suspension_bits,
+                @mutable program.extracted_waves.origin_suspension_bits,
+                suspension_word_count
+            ) && append_buffer_to_extracted::<u32>(@program.origin_initializers, @mutable program.extracted_waves.origin_initializers, initializer_count)
+                && append_buffer_to_extracted::<u32>(@program.args, @mutable program.extracted_waves.args, arg_count) && append_buffer_to_extracted::<BoundaryCallStaticArg>(
+                @program.boundary_call_static_args,
+                @mutable program.extracted_waves.boundary_call_static_args,
+                static_arg_count
+            );
+            let pushed: bool8 = match copied {
+                false -> false,
+                true ->
+                    |dynamic_buffer|::push_in_place::<ExtractedWaveSpan>(
+                        @mutable program.extracted_waves.waves,
+                        ExtractedWaveSpan {
+                            wave_start: wave_start,
+                            wave_end: wave_end,
+                            inst_start: inst_start,
+                            inst_count: program.inst_count,
+                            arg_start: arg_start,
+                            arg_count: program.arg_count,
+                            static_arg_start: static_arg_start,
+                            static_arg_count: static_arg_count,
+                            suspension_word_start: suspension_word_start,
+                            suspension_word_count: suspension_word_count,
+                            initializer_start: initializer_start,
+                            initializer_count: initializer_count
+                        }
+                    )
+            };
+            match pushed {
+                false -> false,
+                true -> {
+                    clear_wave(program);
+                    program.extracted_waves.active_wave_start = wave_end;
+                    program.extracted_waves.active_inst_base = 0u32;
+                    program.extracted_waves.active_arg_base = 0u32;
+                    true
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine finish_extracted_waves(
+    program: @mutable LoweredProgram
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match !program.extracted_waves.enabled {
+        true -> false,
+        false -> {
+            let flushed: bool8 = match program.extracted_waves.active_wave_start < program.machine_count {
+                true -> flush_extracted_wave(program, program.machine_count),
+                false -> program.extracted_waves.active_wave_start == program.machine_count
+            };
+            program.extracted_waves.enabled = false;
+            program.extracted_waves.sealed = flushed;
+            flushed
+        }
+    };
+    outcome
+}
+
+public machine extracted_wave_count(
+    program: @LoweredProgram
+) -> u64
+    reaches none
+{
+    transition program.extracted_waves.sealed {
+        true -> program.extracted_waves.waves.length,
+        false -> 0u64
+    }
+}
+
+public machine extracted_wave_span_at(
+    program: @LoweredProgram,
+    wave_index: u64
+) -> ExtractedWaveSpan
+    reaches none
+{
+    let spans: @[ExtractedWaveSpan] = |dynamic_buffer|::as_slice::<ExtractedWaveSpan>(@program.extracted_waves.waves);
+    transition wave_index < spans.length {
+        true -> spans[wave_index],
+        false -> ExtractedWaveSpan { .. }
+    }
+}
+
+public machine load_extracted_wave(
+    program: @mutable LoweredProgram,
+    wave_index: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let wave_count: u64 = extracted_wave_count(@$program);
+    let outcome: bool8 = match !is_ok(@$program) || program.summarizing || wave_index >= wave_count {
+        true -> false,
+        false -> {
+            let span: ExtractedWaveSpan = extracted_wave_span_at(@$program, wave_index);
+            let expected_start: u32 = match wave_index == 0u64 {
+                true -> 0u32,
+                false -> program.wave_end
+            };
+            match span.wave_start >= span.wave_end || span.wave_end > program.machine_count || span.wave_start != expected_start {
+                true -> false,
+                false -> {
+                    clear_wave(program);
+                    let inst_count: u64 = span.inst_count as u64;
+                    let arg_count: u64 = span.arg_count as u64;
+                    let copied: bool8 = replace_buffer_from_extracted::<LoweredInst>(
+                        @program.extracted_waves.insts,
+                        @mutable program.insts,
+                        span.inst_start,
+                        inst_count
+                    ) && replace_buffer_from_extracted::<OperationOrigin>(
+                        @program.extracted_waves.origins,
+                        @mutable program.origins,
+                        span.inst_start,
+                        inst_count
+                    ) && replace_buffer_from_extracted::<u64>(
+                        @program.extracted_waves.origin_suspension_bits,
+                        @mutable program.origin_suspension_bits,
+                        span.suspension_word_start,
+                        span.suspension_word_count
+                    ) && replace_buffer_from_extracted::<u32>(
+                        @program.extracted_waves.origin_initializers,
+                        @mutable program.origin_initializers,
+                        span.initializer_start,
+                        span.initializer_count
+                    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable program.origin_initializers, inst_count) && replace_buffer_from_extracted::<u32>(
+                        @program.extracted_waves.args,
+                        @mutable program.args,
+                        span.arg_start,
+                        arg_count
+                    ) && replace_buffer_from_extracted::<BoundaryCallStaticArg>(
+                        @program.extracted_waves.boundary_call_static_args,
+                        @mutable program.boundary_call_static_args,
+                        span.static_arg_start,
+                        span.static_arg_count
+                    );
+                    match copied {
+                        false -> false,
+                        true -> {
+                            program.inst_count = span.inst_count;
+                            program.arg_count = span.arg_count;
+                            program.boundary_call_static_arg_count = span.static_arg_count;
+                            program.origin_suspension_words_used = span.suspension_word_count;
+                            program.origin_initializers_dirty_end = span.initializer_count;
+                            program.wave_start = span.wave_start;
+                            program.wave_end = span.wave_end;
+                            program.wave_cursor = span.wave_end;
+                            index_local_stores_for(program, span.wave_start as u64, span.wave_end as u64);
+                            program.local_stores_indexed
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
 }
 
 // Freeze the unique defining store for each local after lowering has

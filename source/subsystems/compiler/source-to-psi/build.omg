@@ -323,6 +323,7 @@ machine build(
     _ = builder.tests.group::<|multi_file_lower_test|::MultiFileLowerTests::run>();
     _ = builder.tests.group::<|stream_source_batch_test|::StreamSourceBatchTests::run>();
     _ = builder.tests.group::<|wave_publication_test|::WavePublicationTests::run, |direct_call_overloads_test|::with_publication>();
+    _ = builder.tests.group::<|wave_publication_test|::ExtractedHandoffTests::run, |direct_call_overloads_test|::with_publication>();
     _ = builder.tests.group::<|foundation_import_test|::FoundationImportTests::run>();
     _ = builder.tests.group::<|foundation_import_test|::DependentArrowMathTests::run>();
     _ = builder.tests.group::<|foundation_import_test|::IdentitySignatureTests::run>();
