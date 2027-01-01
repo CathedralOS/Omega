@@ -485,6 +485,7 @@ data ScalarEvalSlot [copy] {
 const MATH_WORK_VISIT: u8 = 0u8;
 const MATH_WORK_BINARY: u8 = 1u8;
 const MATH_WORK_POP_OLD: u8 = 2u8;
+const MATH_WORK_ADD_ONE: u8 = 3u8;
 
 data MathWorkItem [copy] {
     kind: u8;
@@ -2000,7 +2001,7 @@ public machine lower_scalar_term(
                                         }
                                     },
                                     |exprs|::ExpressionNode::Block { value as block_expr } -> {
-                                        match block_expr.tail.arena_index == 0u32 {
+                                        match block_expr.statements.count != 0u32 || block_expr.tail.arena_index == 0u32 {
                                             true -> scalar_err(|sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR),
                                             false -> {
                                                 let ok_v: bool8 = |dynamic_buffer|::push_in_place::<ScalarWorkItem>(
@@ -2666,6 +2667,26 @@ public machine lower_integer_math_term(
                         scope.in_old_version = item.saved_flag;
                         run_math_worklist(tables, resolved, typed, prepared, scope, scratch, arena, work_stack, eval_stack, fuel - 1u64)
                     },
+                    item.kind == MATH_WORK_ADD_ONE -> {
+                        let vlen: u64 = eval_stack.length;
+                        match vlen < 1u64 {
+                            true -> math_err(|sc|::SYM_LOWER_ERR_INVALID_CLAUSE),
+                            false -> {
+                                let vals: @[u32] = |dynamic_buffer|::as_slice::<u32>(@$eval_stack);
+                                let inner_mid: u32 = vals[vlen - 1u64];
+                                |dynamic_buffer|::truncate::<u32>(eval_stack, vlen - 1u64);
+                                let one_mid: u32 = |sa|::symbolic_arena_intern_math_literal_inline(arena, 1u64, false);
+                                let built: u32 = match one_mid == |sa|::SYMBOLIC_NONE {
+                                    true -> |sa|::SYMBOLIC_NONE,
+                                    false -> |sa|::symbolic_arena_intern_math_binary(arena, |st|::MATH_KIND_ADD, inner_mid, one_mid)
+                                };
+                                match built == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, built) {
+                                    true -> math_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+                                    false -> run_math_worklist(tables, resolved, typed, prepared, scope, scratch, arena, work_stack, eval_stack, fuel - 1u64)
+                                }
+                            }
+                        }
+                    },
                     item.kind == MATH_WORK_BINARY -> {
                         let vlen: u64 = eval_stack.length;
                         match vlen < 2u64 {
@@ -3165,7 +3186,7 @@ public machine lower_integer_math_term(
                                         }
                                     },
                                     |exprs|::ExpressionNode::Block { value as block_expr } ->
-                                        match block_expr.tail.arena_index == 0u32 {
+                                        match block_expr.statements.count != 0u32 || block_expr.tail.arena_index == 0u32 {
                                             true -> math_err(|sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR),
                                             false -> {
                                                 let ok_v: bool8 = |dynamic_buffer|::push_in_place::<MathWorkItem>(
@@ -3202,7 +3223,94 @@ public machine lower_integer_math_term(
                                     |exprs|::ExpressionNode::TypeExpression { .. } -> math_err(|sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR),
                                     |exprs|::ExpressionNode::Match { .. } -> math_err(|sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR),
                                     |exprs|::ExpressionNode::SavedSubject { .. } -> math_err(|sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR),
-                                    |exprs|::ExpressionNode::StructLiteral { .. } -> math_err(|sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR),
+                                    |exprs|::ExpressionNode::StructLiteral { slot as struct_slot } -> {
+                                        let lit_sym: u32 = |sc|::expr_symbol_at(resolved, slot);
+                                        let lit_sym_slot: u64 = (lit_sym as u64) -| 1u64;
+                                        let parent_sym: u32 = match lit_sym != |resolved_side|::SYMBOL_NONE && lit_sym_slot < resolved.symbol_kind.length
+                                                && |resolved_side|::symbol_kind_get(resolved, lit_sym_slot) == |resolved_side|::KIND_VARIANT && lit_sym_slot < resolved.symbol_parent.length {
+                                            true -> |resolved_side|::symbol_parent_get(resolved, lit_sym_slot),
+                                            false -> |resolved_side|::SYMBOL_NONE
+                                        };
+                                        let parent_slot: u64 = (parent_sym as u64) -| 1u64;
+                                        let is_nat_variant: bool8 = parent_sym != |resolved_side|::SYMBOL_NONE && parent_slot < resolved.symbol_kind.length
+                                            && |resolved_side|::symbol_kind_get(resolved, parent_slot) == |resolved_side|::KIND_DATA && |sc|::name_equals_text(
+                                            resolved,
+                                            parent_sym,
+                                            "Nat"
+                                        );
+                                        let lit_node: |exprs|::TableStructLiteral = |exprs|::struct_literal_at(@tables.expressions, struct_slot);
+                                        match {
+                                            !is_nat_variant -> math_err(|sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR),
+                                            |sc|::name_equals_text(resolved, lit_sym, "Zero") && lit_node.fields.count == 0u32 -> {
+                                                let zero_mid: u32 = |sa|::symbolic_arena_intern_math_literal_inline(arena, 0u64, false);
+                                                match zero_mid == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, zero_mid) {
+                                                    true -> math_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+                                                    false ->
+                                                        run_math_worklist(
+                                                            tables,
+                                                            resolved,
+                                                            typed,
+                                                            prepared,
+                                                            scope,
+                                                            scratch,
+                                                            arena,
+                                                            work_stack,
+                                                            eval_stack,
+                                                            fuel - 1u64
+                                                        )
+                                                }
+                                            },
+                                            |sc|::name_equals_text(resolved, lit_sym, "Succ") && lit_node.fields.count == 1u32 && lit_node.fields.start.arena_index > 0u32 -> {
+                                                let f_slot: u64 = (lit_node.fields.start.arena_index - 1u32) as u64;
+                                                match f_slot >= tables.expressions.fields.length {
+                                                    true -> math_err(|sc|::SYM_LOWER_ERR_INVALID_HANDLE),
+                                                    false -> {
+                                                        let field_row: |exprs|::TableStructLiteralField = |exprs|::expr_fields_get(@tables.expressions, f_slot);
+                                                        match !|sc|::identifier_matches_text(tables, field_row.name, "prev") {
+                                                            true -> math_err(|sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR),
+                                                            false -> {
+                                                                let ok_a: bool8 = |dynamic_buffer|::push_in_place::<MathWorkItem>(
+                                                                    work_stack,
+                                                                    MathWorkItem {
+                                                                        kind: MATH_WORK_ADD_ONE,
+                                                                        expr_handle: item.expr_handle,
+                                                                        math_op: 0u8,
+                                                                        saved_flag: false
+                                                                    }
+                                                                );
+                                                                let ok_v: bool8 = ok_a && |dynamic_buffer|::push_in_place::<MathWorkItem>(
+                                                                    work_stack,
+                                                                    MathWorkItem {
+                                                                        kind: MATH_WORK_VISIT,
+                                                                        expr_handle: field_row.value,
+                                                                        math_op: 0u8,
+                                                                        saved_flag: false
+                                                                    }
+                                                                );
+                                                                match !ok_v {
+                                                                    true -> math_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+                                                                    false ->
+                                                                        run_math_worklist(
+                                                                            tables,
+                                                                            resolved,
+                                                                            typed,
+                                                                            prepared,
+                                                                            scope,
+                                                                            scratch,
+                                                                            arena,
+                                                                            work_stack,
+                                                                            eval_stack,
+                                                                            fuel - 1u64
+                                                                        )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            _ -> math_err(|sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR)
+                                        }
+                                    },
                                     |exprs|::ExpressionNode::ArrayLiteral { .. } -> math_err(|sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR),
                                     |exprs|::ExpressionNode::Range { .. } -> math_err(|sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR),
                                     |exprs|::ExpressionNode::RequirementBinding { .. } -> math_err(|sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR),
