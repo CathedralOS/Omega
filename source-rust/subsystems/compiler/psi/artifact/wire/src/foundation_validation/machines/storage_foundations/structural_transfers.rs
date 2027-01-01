@@ -338,6 +338,49 @@ mod tests {
     }
 
     #[test]
+    fn compact_fallthrough_retains_only_existing_membership_before_a_move() {
+        let domain = StructuralDomainId::new(1).unwrap();
+        for (held, expected) in [(vec![domain], true), (Vec::new(), false)] {
+            let mut module = routed_move(held);
+            module.machines[0].blocks[0].operations.insert(
+                0,
+                Operation::unsuspended(
+                    OperationId::new(2).unwrap(),
+                    OperationResult::Scalar(plain_value(
+                        1,
+                        semantic_vocabulary::ScalarType::BooleanBits(
+                            semantic_vocabulary::BooleanWidth::BYTE,
+                        ),
+                    )),
+                    OperationKind::BooleanConstant { value: true },
+                ),
+            );
+            let analyses = terminal_semantics::ModuleAnalyses::new(&module).unwrap();
+            let machine = &module.machines[0];
+            let place = analyses
+                .types()
+                .descriptor_location(
+                    PlaceId::new(1).unwrap(),
+                    StructuralTypeId::new(1).unwrap(),
+                    &[],
+                    None,
+                )
+                .unwrap();
+            let queries = [0, 1].map(|ordinal| terminal_semantics::MembershipTest {
+                position: (machine.entry, ordinal),
+                subject: terminal_semantics::TestedMembership::Structural {
+                    place: place.clone(),
+                    domain,
+                },
+            });
+            assert_eq!(
+                terminal_semantics::test_memberships_in(&analyses, machine.id, &queries).unwrap(),
+                [expected, expected]
+            );
+        }
+    }
+
+    #[test]
     fn inline_scalar_store_retires_a_whole_owner_grant() {
         use semantic_vocabulary::{ScalarType, StructuralFieldId, ValueId};
         use terminal_psi::StructuralFieldType;

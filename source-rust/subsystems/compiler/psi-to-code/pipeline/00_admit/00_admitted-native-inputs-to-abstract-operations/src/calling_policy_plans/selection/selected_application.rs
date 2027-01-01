@@ -85,7 +85,17 @@ pub(crate) fn callback_inbound_calling_application(
         return Ok(row.clone());
     }
     if has_selected_calling_policy_for_owner(module, key.declaring_application.as_ref(), owner)? {
-        return Err("callback inbound entry lost its selected custom calling application".into());
+        let matching_owner = settled
+            .iter()
+            .filter(|row| {
+                row.calling_owner_application.as_deref() == Some(owner)
+                    && row.target == profile.native_target()
+            })
+            .count();
+        return Err(format!(
+            "callback inbound entry for {owner} lost its selected custom calling application for {} ({} candidates for this owner on {profile:?})",
+            key.declaring_application, matching_owner
+        ));
     }
     if !default_abi_eligible(declaration) {
         return Err("callback inbound entry needs an explicitly selected calling policy".into());

@@ -1125,6 +1125,7 @@ public machine test_assembly_linear_disposals_and_combined_tail_catalogs()
     |support|::require_true(empty_combined.status == |codec|::CODEC_OK && empty_combined.next == 32 && empty_combined_proof == 36);
     |support|::require_true(empty_combined.boundary_demand_count == 0u64 && empty_combined.callback_application_count == 0u64);
     |support|::require_true(empty_combined.installed_interrupt_count == 0u64 && empty_combined.boundary_candidate_count == 0u64);
+    |support|::require_true(empty_combined.single_installation_machine == 0u64 && empty_combined.single_installation_operation == 0u64);
     |support|::require_true(empty_combined.task_activation_demand_count == 0u64 && empty_combined.package_schema_count == 0u64);
     |support|::require_true(empty_combined.package_opening_count == 0u64 && empty_combined.package_site_count == 0u64);
     |support|::require_true(empty_combined.assembly_linear_disposal_count == 0u64);
@@ -1225,6 +1226,7 @@ public machine test_assembly_linear_disposals_and_combined_tail_catalogs()
     |support|::require_true(full_result.status == |codec|::CODEC_OK && full_result.next == disposal_section_offset && full_result_proof == combined_end);
     |support|::require_true(full_result.boundary_demand_count == 1u64 && full_result.callback_application_count == 1u64);
     |support|::require_true(full_result.installed_interrupt_count == 1u64 && full_result.boundary_candidate_count == 1u64);
+    |support|::require_true(full_result.single_installation_machine == 1u64 && full_result.single_installation_operation == 2u64);
     |support|::require_true(full_result.task_activation_demand_count == 1u64 && full_result.package_schema_count == 1u64);
     |support|::require_true(full_result.package_opening_count == 0u64 && full_result.package_site_count == 1u64);
     |support|::require_true(full_result.assembly_linear_disposal_count == 2u64);

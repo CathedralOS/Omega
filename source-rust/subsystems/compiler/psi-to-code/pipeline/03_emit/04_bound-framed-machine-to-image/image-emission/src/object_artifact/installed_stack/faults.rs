@@ -96,12 +96,9 @@ pub(super) fn derive(body: &ObjectArtifact) -> Result<Option<InstalledBodyFaultP
     let execution = body.installed_entry_execution().ok_or(Error::Mismatch(
         "installed body stack demand has no exact execution domain",
     ))?;
-    if execution.scope().fatal_entries().is_empty() {
-        return Ok(None);
-    }
     if execution.scope().interrupt_delivery_assumption().is_none() {
         return Err(Error::Mismatch(
-            "installed fatal closure lacks its delivery condition",
+            "installed handler closure lacks its delivery condition",
         ));
     }
     if !body.foreign_calls.is_empty() || !body.private_functions.is_empty() {

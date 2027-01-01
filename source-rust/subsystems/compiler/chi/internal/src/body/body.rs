@@ -26,8 +26,8 @@ pub use content_contracts::{ContentEquation, ProjectedContent};
 pub use expressions::CompletedValueCapture;
 pub use expressions::{
     AtomicAccess, AtomicOperation, BorrowWindow, CallTarget, CaseSelector, CollectionContract,
-    DesignatedOperands, Expression, ExpressionKind, MatchOperand, PackedIntegerOperation,
-    ProofSupply, ResidentEstablishment, Selector, ValueIndexExpectation,
+    DescriptorControlOperation, DesignatedOperands, Expression, ExpressionKind, MatchOperand,
+    PackedIntegerOperation, ProofSupply, ResidentEstablishment, Selector, ValueIndexExpectation,
 };
 pub use signatures::{
     Axis, Borrowed, BorrowedReferent, OperationalCeilings, RankRange, Ranking, RuntimeMembership,

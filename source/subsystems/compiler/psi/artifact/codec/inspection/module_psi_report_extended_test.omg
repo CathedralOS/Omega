@@ -8,6 +8,7 @@
 // - multi-row/non-leaf proposition tables including tags 7, 8, 10, 14, 24-27, 30
 // - fail-closed rejection on retired/unknown operation, proposition, and terminator tags
 
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use inspection/module_psi_report/format_primitives.omg;
 use inspection/module_psi_report/term_and_prop_writers.omg as term_w;
 use inspection/module_psi_report/extended_operation_writers.omg;
@@ -698,4 +699,33 @@ public machine test_terminators_and_propositions()
     b = WireBuilder { length: 0u64 };
     push_u8(@mutable b, @mutable buf[..], 22u8);
     check_term_rejected(@buf[0u64..b.length]);
+}
+
+public machine test_module_report_installation_coordinates()
+    satisfies ExtendedModuleReportTests::run
+    crashes? Trap
+{
+    mutable report: [u8; 168];
+    let digest: [u8; 32] = [
+        171u8, 171u8, 171u8, 171u8, 171u8, 171u8, 171u8, 171u8, 171u8, 171u8, 171u8, 171u8, 171u8, 171u8, 171u8, 171u8, 171u8, 171u8, 171u8, 171u8, 171u8,
+        171u8, 171u8, 171u8, 171u8, 171u8, 171u8, 171u8, 171u8, 171u8, 171u8, 171u8
+    ];
+    let entry: |semantic_prefix|::CallableEntry = |semantic_prefix|::CallableEntry::Machine { id: 12u64 };
+    mutable cursor: |format_primitives|::ReportCursor = |format_primitives|::ReportCursor { pos: 0u64, ok: true };
+    |format_primitives|::write_installation(@mutable cursor, @mutable report[..], entry, 0, 34, 56, 143, @digest);
+    require_true(cursor.ok && cursor.pos == 0);
+    |format_primitives|::write_installation(@mutable cursor, @mutable report[..], entry, 1, 34, 56, 143, @digest);
+    require_true(cursor.ok && cursor.pos == 168);
+    require_true(slices_equal(
+        @report[0..168],
+        "psi interrupt_installation count=1 entry=machine:12 machine=34 operation=56 vocabulary=143 fingerprint=abababababababababababababababababababababababababababababababab\n",
+        0u64
+    ));
+    cursor.pos = 0;
+    |format_primitives|::write_installation(@mutable cursor, @mutable report[..], entry, 2, 34, 56, 143, @digest);
+    require_true(cursor.ok && cursor.pos == 35);
+    require_true(slices_equal(@report[0..35], "psi interrupt_installation count=2\n", 0u64));
+    cursor.pos = 0;
+    |format_primitives|::write_installation(@mutable cursor, @mutable report[0..167], entry, 1, 34, 56, 143, @digest);
+    require_true(!cursor.ok);
 }

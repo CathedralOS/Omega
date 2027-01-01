@@ -178,6 +178,7 @@ fn forwarded_inputs_into(
             ExpressionKind::CpuSupports(_)
             | ExpressionKind::Atomic(_)
             | ExpressionKind::RegisterAccess { .. }
+            | ExpressionKind::DescriptorControl(_)
             | ExpressionKind::TheoremApplication { .. }
             | ExpressionKind::SavedSubject(_)
             | ExpressionKind::TestMembership { .. }

@@ -130,11 +130,37 @@ fn require_helper_associations(
     {
         Vec::new()
     } else {
+        // A handler can reach a checked provider which the registering
+        // executable never calls itself. Inspect the complete Build selection
+        // for this artifact and target, while retaining the smaller local
+        // installation for executable settlements.
+        let selected = target_provider_admission::admit_selected_checked_providers_with_analyses(
+            artifact.view(),
+            request.profile.target_name(),
+            request.selected_provider_plans,
+            analyses,
+        )
+        .map_err(|reason| crate::realization_error("installed arrival providers", reason))?;
+        if let Some(local) = installation
+            && input
+                .module()
+                .interfaces
+                .provider_candidates
+                .iter()
+                .any(|candidate| {
+                    local.contains_candidate(candidate) && !selected.contains_candidate(candidate)
+                })
+        {
+            return Err(crate::realization_error(
+                "installed arrival providers",
+                "local selection differs from the program selection",
+            ));
+        }
         let calls = crate::selected_synchronous_call_graph(
             artifact.view(),
             analyses,
             input.target_context(),
-            installation,
+            Some(&selected),
             request.profile,
         )
         .map_err(|reason| crate::realization_error("installed arrival call graph", reason))?;

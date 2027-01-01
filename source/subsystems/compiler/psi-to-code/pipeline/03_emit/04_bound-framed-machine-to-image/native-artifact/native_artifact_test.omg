@@ -1,6 +1,7 @@
 use {wire}/codec_bytes.omg;
 use {wire}/hashes/digest_encoder.omg;
 use layout_and_identity/artifact_identity_v20.omg;
+use layout_and_identity/installation_requirements.omg as source;
 use layout_and_identity/component_description.omg;
 use layout_and_identity/evidence.omg;
 use layout_and_identity/runtime_layout.omg;
@@ -77,6 +78,59 @@ machine put_u64_le(
     buffer[offset + 5u64] = bytes[5u64];
     buffer[offset + 6u64] = bytes[6u64];
     buffer[offset + 7u64] = bytes[7u64];
+}
+
+public machine test_source_conditions_bind_exact_root_grant_and_interval(
+    _bufs: @mutable NaTestBufs
+)
+    satisfies NativeArtifactTests::run
+    crashes? Trap
+{
+    let site: |source|::Installation = |source|::Installation {
+        root_product: "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr",
+        owner: 2u64,
+        boundary: 9u64,
+        selected_plans: "ssssssssssssssssssssssssssssssss",
+        slot: "gggggggggggggggggggggggggggggggg"
+    };
+    let grant: |source|::CheckedGrant = |source|::CheckedGrant { issuing_product: site.root_product, plan: 7u64 };
+    let child: |source|::CheckedGrant = |source|::CheckedGrant {
+        issuing_product: "dddddddddddddddddddddddddddddddd",
+        plan: 7u64
+    };
+    let grants: [|source|::CheckedGrant; 3] = [grant, grant, child];
+    mutable selected: [|source|::CheckedSelection; 1] = [|source|::CheckedSelection { boundary: 9u64, machine: 2u64, plan: 7u64 }];
+    let profile: u8 = |target_profile|::PROFILE_UEFI_X64;
+    let bytes: @[u8] = |target_profile|::profile_identity(profile);
+    mutable row: |artifact_identity_v20|::InstallAssumptionRow = |artifact_identity_v20|::InstallAssumptionRow {
+        entry_id: 1u64,
+        installation_id: 3u64,
+        psi_fingerprint: "pppppppppppppppppppppppppppppppp",
+        condition_tag: |artifact_identity_v20|::ASSUMP_BOOTSTRAP,
+        profile_identity: |artifact_identity_v20|::ByteSliceSpan { start: 0u64, len: bytes.length },
+        ..
+    };
+    require_ok(!|source|::bind_requirement(@site, @selected[..], @grants[0..0], profile, bytes, @mutable row));
+    require_ok(!|source|::bind_requirement(@site, @selected[..], @grants[2..3], profile, bytes, @mutable row));
+    require_ok(|source|::bind_requirement(@site, @selected[..], @grants[1..3], profile, bytes, @mutable row));
+    require_ok(!|source|::bind_requirement(@site, @selected[..], @grants[..], profile, bytes, @mutable row));
+    require_ok(|source|::bind_requirement(@site, @selected[..], @grants[0..1], profile, bytes, @mutable row));
+    let expected: [u8; 32] = [
+        0x49u8, 0x9bu8, 0xdeu8, 0x01u8, 0xd1u8, 0x92u8, 0x7eu8, 0xe1u8, 0xc8u8, 0xa3u8, 0xb6u8, 0x74u8, 0x3bu8, 0x1bu8, 0x77u8, 0x86u8, 0x67u8, 0x69u8, 0x6fu8,
+        0xa0u8, 0x66u8, 0xa6u8, 0x9fu8, 0x2bu8, 0xcdu8, 0x7fu8, 0xb2u8, 0x41u8, 0xd9u8, 0xe0u8, 0x88u8, 0x63u8
+    ];
+    require_ok(|target_profile|::bytes_eq(@row.env_description_sha256[..], @expected[..]));
+    row.condition_tag = |artifact_identity_v20|::ASSUMP_INTERRUPT_DELIVERY;
+    require_ok(!|source|::bind_requirement(@site, @selected[..], @grants[0..1], profile, bytes, @mutable row));
+    row.is_interrupt_delivery = true;
+    require_ok(!|source|::bind_requirement(@site, @selected[..], @grants[0..1], |target_profile|::PROFILE_LINUX_X64, bytes, @mutable row));
+    require_ok(|source|::bind_requirement(@site, @selected[..], @grants[0..1], profile, bytes, @mutable row));
+    require_ok(!|target_profile|::bytes_eq(@row.env_description_sha256[..], @expected[..]));
+    selected[0].
+
+    machine = 4u64;
+
+    require_ok(!|source|::bind_requirement(@site, @selected[..], @grants[0..1], profile, bytes, @mutable row));
 }
 
 public machine test_publication_digests_and_occurrence_identities(

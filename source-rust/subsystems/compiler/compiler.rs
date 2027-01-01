@@ -57,6 +57,7 @@
 
 mod request_outcome;
 mod runtime_consent;
+pub use native_compiler::installed_completion_contract;
 pub use provider_correspondence::trust::selected_provider_grants;
 pub use request_outcome::CompilerRequestOutcome;
 pub use runtime_consent::{
@@ -898,7 +899,26 @@ impl Program<'_> {
                     policy,
                     &semantic_bindings,
                     &runtime_declarations,
+                )?;
+                let module = policy.semantic_module();
+                if module
+                    .interfaces
+                    .installed_interrupt_registrations
+                    .is_empty()
+                {
+                    return Ok(Vec::new());
+                }
+                let proposal = policy.native_realization_proposal();
+                let grants = runtime_declarations.installation_provider_grants(subject);
+                selected_provider_grants(
+                    &proposal.providers().selection,
+                    &grants,
+                    proposal.target_profile(),
+                    module,
+                    || Ok(proposal.providers().native_bindings.inputs()),
                 )
+                .map(|selected| selected.into_iter().map(|(position, _)| position).collect())
+                .map_err(|error| vec![error])
             },
         )
     }

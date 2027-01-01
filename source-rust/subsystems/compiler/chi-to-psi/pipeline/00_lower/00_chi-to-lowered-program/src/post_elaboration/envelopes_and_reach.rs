@@ -683,6 +683,40 @@ pub(super) fn publish_envelopes_and_reach(
         }
     }
     let mut updated_boundary_reach = false;
+    // The closed installer executes these exact helpers. Substitute their
+    // published rows before checking the registrar and its callers. A
+    // masked Work must never inherit an enabling sibling's authority.
+    let mut helper_reach = Vec::new();
+    for application in &pre.interrupts.selections {
+        // BeginCompletion binds the selected controller's identity to the
+        // permit. The controller runs at a separate call site. Only the
+        // installation itself needs the service rows of its callbacks.
+        if elaboration
+            .module
+            .boundary_machine(application.boundary)
+            .and_then(|row| row.declaration.as_ref())
+            .is_some_and(|decl| {
+                matches!(
+                    decl.execution,
+                    terminal_psi::CheckedBoundaryExecution::StaticInterruptBeginCompletion
+                )
+            })
+        {
+            continue;
+        }
+        for selection in &application.helpers {
+            if let Some(helper) = elaboration.module.machine(selection.selected) {
+                helper_reach.extend(
+                    helper
+                        .published_service_ceiling
+                        .iter()
+                        .map(|&service| (application.boundary, service)),
+                );
+            }
+        }
+    }
+    helper_reach.sort_unstable();
+    helper_reach.dedup();
     for (boundary_id, boundary_source) in detached.boundaries.rows.iter() {
         // A sealed step executes exactly its specialization's worker. Publish
         // those effects on the step, never on the non-executing preparation.
@@ -694,11 +728,16 @@ pub(super) fn publish_envelopes_and_reach(
             (crate::body::Ceiling::Authored(services), None) => services.as_slice(),
             (crate::body::Ceiling::Inferred, None) => &[],
         };
-        if !reaches.is_empty()
+        let first = helper_reach.partition_point(|row| row.0 < boundary_id);
+        let count = helper_reach[first..].partition_point(|row| row.0 == boundary_id);
+        if (!reaches.is_empty() || count != 0)
             && let Some(&bm_slot) = boundary_machine_slot.get(boundary_id.get())
         {
             let published = &mut elaboration.module.interfaces.boundary_machines[bm_slot];
-            for &service_id in reaches {
+            for &service_id in reaches
+                .iter()
+                .chain(helper_reach[first..first + count].iter().map(|row| &row.1))
+            {
                 if !published.service_reach_is_installation_bound
                     && !published.fixed_service_reach.contains(&service_id)
                 {

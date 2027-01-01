@@ -254,7 +254,7 @@ impl<'a> Lowering<'a> {
             ExpressionKind::Atomic(crate::body::AtomicOperation::Fence(_)) => {
                 Err(self.internal("an atomic fence has no result"))
             }
-            ExpressionKind::RegisterAccess { .. } => {
+            ExpressionKind::RegisterAccess { .. } | ExpressionKind::DescriptorControl(_) => {
                 Err(self.internal("a scalar hardware control operation is used as storage"))
             }
             ExpressionKind::ReleaseActivationClaim { .. } => {

@@ -337,6 +337,8 @@ pub(crate) fn publish_write_frames(
             if let Some(committed) =
                 lookup(callback.body.semantic_declaration, callback.body.contract)
             {
+                // Keep the original header in published_contract. A receiver
+                // binds the inferred frame to that header exactly once.
                 callback.body.contract = committed;
             }
         }

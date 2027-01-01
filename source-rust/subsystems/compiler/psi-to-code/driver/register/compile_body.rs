@@ -552,7 +552,7 @@ pub(crate) fn stream_physical_body(
     let check_installed_branches = selection_session
         .installations()
         .installed_entry_execution()
-        .is_some_and(|execution| !execution.scope().fatal_entries().is_empty());
+        .is_some();
     let has_installed_interrupts = !selection_session
         .installations()
         .installed_interrupts()

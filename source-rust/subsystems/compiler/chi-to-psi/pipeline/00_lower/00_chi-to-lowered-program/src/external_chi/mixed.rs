@@ -1440,6 +1440,34 @@ fn rewrite_expression_boundaries(
         | ExpressionKind::NativeCodeLayout { .. }
         | ExpressionKind::MachineAddress { .. } => Ok(()),
 
+        ExpressionKind::DescriptorControl(operation) => {
+            use crate::body::DescriptorControlOperation::*;
+            match operation {
+                ReadTaskRegister { .. } | ReadSegmentSelector { .. } => Ok(()),
+                ReloadSegmentDescriptors {
+                    gdt,
+                    selector,
+                    scratch,
+                    ..
+                } => {
+                    rewrite_expression_boundaries(Arc::make_mut(gdt), remap)?;
+                    rewrite_expression_boundaries(Arc::make_mut(selector), remap)?;
+                    rewrite_expression_boundaries(Arc::make_mut(scratch), remap)
+                }
+                ActivateTaskRegister {
+                    gdt,
+                    task_state,
+                    selector,
+                    scratch,
+                    ..
+                } => {
+                    rewrite_expression_boundaries(Arc::make_mut(gdt), remap)?;
+                    rewrite_expression_boundaries(Arc::make_mut(task_state), remap)?;
+                    rewrite_expression_boundaries(Arc::make_mut(selector), remap)?;
+                    rewrite_expression_boundaries(Arc::make_mut(scratch), remap)
+                }
+            }
+        }
         ExpressionKind::ScalarSelect {
             condition,
             when_true,

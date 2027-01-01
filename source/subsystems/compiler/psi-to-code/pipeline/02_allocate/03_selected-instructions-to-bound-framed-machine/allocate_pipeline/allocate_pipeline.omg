@@ -6727,12 +6727,15 @@ machine try_allocate_single_block_linear(
             let ret_ok: bool8 = (terminator.terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE || terminator.terminator_kind == |selected_ir|::SEL_TERM_RETURN_UNIT)
                 && terminator.high_result_vreg == 0u64 && terminator.condition_vreg < LINEAR_INLINE_VREGS;
             let parameter_count: u64 = function.parameter_count;
-            let span_ok: bool8 = function.blocks_start == 0u64 && function.blocks_len == 1u64 && function.entry_block_id == block.block_id && !function.indirect_result
-                && parameter_count <= 8u64 && ret_ok && istart <= selected.instruction_count && ilen <= selected.instruction_count - istart && istart <= selected_instructions.length
-                && ilen <= selected_instructions.length - istart && ilen <= 65534u64;
-            match !span_ok || parameter_count > 8u64 {
-                true -> false,
-                false -> {
+            match {
+                function.blocks_start != 0u64 || function.blocks_len != 1u64 || function.entry_block_id != block.block_id || function.indirect_result -> false,
+                parameter_count > 8u64 || !ret_ok -> false,
+                istart > selected.instruction_count || ilen > selected.instruction_count - istart -> false,
+                istart > selected_instructions.length -> false,
+                ilen > selected_instructions.length - istart -> false,
+                // The return occupies the last use position immediately after the block.
+                ilen > 65534u64 -> false,
+                _ -> {
                     mutable incoming_rows: [|bound_ir|::ScalarInput; 8];
                     let parameters_ok: bool8 = register_inputs(
                         carriers,

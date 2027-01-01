@@ -100,10 +100,20 @@ pub fn boundary_call_reach(
 // Bind each admitted entry to its exact call site, not to every use of the
 // boundary declaration. Several callback slots can share one registrar.
 pub fn callback_roots(module: &TerminalModule) -> Result<CallableInvocationRoots, String> {
+    // Installed entries have a separate roster. Their provider demand begins
+    // at the reached installation, just as for an ordinary registrar. Keep
+    // the owning machine and operation together when grouping the arrivals.
     let mut callbacks: Vec<_> = module
         .interfaces
         .callback_applications
         .iter()
+        .chain(
+            module
+                .interfaces
+                .installed_interrupt_registrations
+                .iter()
+                .flat_map(|registration| &registration.callbacks),
+        )
         .filter(|callback| callback.entry_admitted && callback.boundary.is_some())
         .collect();
     callbacks.sort_unstable_by_key(|callback| (callback.registrar_machine, callback.registrar));

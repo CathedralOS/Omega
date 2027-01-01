@@ -7,8 +7,9 @@ use calling_conventions::{
 use installation_admission::cpu::{
     BodyCpuEffects, Error, Footprint, callable_cpu_targets, check_mask_operation, is_call,
 };
+use installation_admission::selected::cpu_origins::terminal_privilege_exit;
 use register_model::RegisterUnitKind;
-use selected_instructions::MachineAlternativeFamily;
+use selected_instructions::{MachineAlternativeFamily, SelectedInstructionKind};
 use semantic_vocabulary::MachineId;
 
 // Architectural side effects of a direct `call`/`bl` instruction itself:
@@ -338,6 +339,7 @@ impl<'a> StreamedCpuAcc<'a> {
         }
         if let selected_instructions::SelectedInstructionKind::RegisterAccess { operation } =
             instruction.kind
+            && !(is_terminator && terminal_privilege_exit(self.selected, instruction))
         {
             match check_mask_operation(Preemption::Masked, operation) {
                 Ok(()) => (),
@@ -619,6 +621,7 @@ pub(crate) fn measure_streamed_function(
                         if let selected_instructions::SelectedInstructionKind::RegisterAccess {
                             operation,
                         } = inst.kind
+                            && !terminal_privilege_exit(selected, inst)
                         {
                             match check_mask_operation(Preemption::Masked, operation) {
                                 Ok(()) => (),
@@ -803,9 +806,9 @@ pub(crate) fn measure_streamed_function(
                         edge_order.push((true, site_index));
                     }
                 }
-                if let selected_instructions::SelectedInstructionKind::RegisterAccess {
-                    operation,
-                } = instruction.kind
+                if let selected_instructions::SelectedInstructionKind::RegisterAccess { operation } =
+                    instruction.kind
+                    && !terminal_privilege_exit(selected, instruction)
                 {
                     match check_mask_operation(Preemption::Masked, operation) {
                         Ok(()) => (),
@@ -1017,18 +1020,18 @@ fn collect(
                     } else {
                         match selected_cursor.next() {
                             Some(inst) if inst.id == row.instruction => {
-                                if let selected_instructions::SelectedInstructionKind::RegisterAccess {
-                            operation,
-                        } = inst.kind
-                        {
-                            match check_mask_operation(Preemption::Masked, operation) {
-                                Ok(()) => (),
-                                Err(Error::Unsupported(reason)) => {
-                                    masked_refusal.get_or_insert(reason);
+                                if let SelectedInstructionKind::RegisterAccess { operation } =
+                                    inst.kind
+                                    && !terminal_privilege_exit(selected, inst)
+                                {
+                                    match check_mask_operation(Preemption::Masked, operation) {
+                                        Ok(()) => (),
+                                        Err(Error::Unsupported(reason)) => {
+                                            masked_refusal.get_or_insert(reason);
+                                        }
+                                        Err(error) => return Err(error),
+                                    }
                                 }
-                                Err(error) => return Err(error),
-                            }
-                        }
                                 inst
                             }
                             _ => {
@@ -1227,6 +1230,7 @@ fn collect(
                         if let selected_instructions::SelectedInstructionKind::RegisterAccess {
                             operation,
                         } = instruction.kind
+                            && !terminal_privilege_exit(selected, instruction)
                         {
                             match check_mask_operation(Preemption::Masked, operation) {
                                 Ok(()) => (),

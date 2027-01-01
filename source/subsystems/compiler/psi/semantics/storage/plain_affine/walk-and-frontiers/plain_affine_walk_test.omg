@@ -1,4 +1,5 @@
 use plain_affine_walk.omg;
+use completion_effects.omg as effects;
 
 public trait PlainAffineWalkTests {
     machine run()
@@ -135,6 +136,96 @@ public machine test_successor_access_and_straight_line()
     assert_true(!|plain_affine_walk|::is_straight_line_cfg_slice(true, true, @jumps_ok[..], @no_succs[..]));
     assert_true(!|plain_affine_walk|::is_straight_line_cfg_slice(true, false, @no_succs[..], @no_succs[..]));
     assert_true(!|plain_affine_walk|::is_straight_line_cfg_slice(true, false, @empty_bools[..], @empty_bools[..]));
+}
+
+public machine test_only_the_checked_selected_control_body_preserves_the_lease()
+    satisfies PlainAffineWalkTests::run
+    crashes? Trap
+{
+    let calls: [u64; 2] = [1, 2];
+    mutable selected: [u64; 3] = [0, 2, 1];
+    let preserving: [bool8; 3] = [false, false, true];
+    assert_true(|effects|::checked_control_calls(@calls[0..1], @selected[..], @preserving[..]));
+    assert_true(!|effects|::checked_control_calls(@calls[..], @selected[..], @preserving[..]));
+    selected[1] = 0;
+    assert_true(!|effects|::checked_control_calls(@calls[0..1], @selected[..], @preserving[..]));
+    selected[1] = 3;
+    assert_true(!|effects|::checked_control_calls(@calls[0..1], @selected[..], @preserving[..]));
+}
+
+public machine test_control_register_overlap()
+    satisfies PlainAffineWalkTests::run
+    crashes? Trap
+{
+    let protected: [u16; 2] = [10u16, 40u16];
+    assert_true(|effects|::separate_port_write(11u64, 36u64, 4u64, @protected[..]));
+    assert_true(!|effects|::separate_port_write(11u64, 37u64, 4u64, @protected[..]));
+    assert_true(!|effects|::separate_port_write(0u64, 9u64, 2u64, @protected[..]));
+    assert_true(!|effects|::separate_port_write(41u64, 65535u64, 2u64, @protected[..]));
+}
+
+public machine test_no_device_action_is_an_installed_case()
+    satisfies PlainAffineWalkTests::run
+    crashes? Trap
+{
+    let arrival: |effects|::Arrival = |effects|::Arrival {
+        machine_id: 1u64,
+        operation_id: 10u64,
+        application: 3u32,
+        completion_hash: 80u64
+    };
+    mutable policy: |effects|::EntryPolicy = |effects|::EntryPolicy { arrival: arrival, no_device_action: true };
+    let writes: [|effects|::Write; 0] = [];
+    let blocks: [|effects|::Block; 1] = [|effects|::Block { incoming: 0u64, first_write: 0u64, end_write: 0u64, first_edge: 0u64, end_edge: 0u64, consumes: true }];
+    let edges: [u64; 0] = [];
+    assert_true(|effects|::verify_entry(arrival, policy, @writes[..], @writes[..], @blocks[..], @edges[..], 0u64));
+    policy.no_device_action = false;
+    assert_true(!|effects|::verify_entry(arrival, policy, @writes[..], @writes[..], @blocks[..], @edges[..], 0u64));
+    policy.no_device_action = true;
+    policy.arrival.application = 4u32;
+    assert_true(!|effects|::verify_entry(arrival, policy, @writes[..], @writes[..], @blocks[..], @edges[..], 0u64));
+}
+
+public machine test_exact_completion_effects()
+    satisfies PlainAffineWalkTests::run
+    crashes? Trap
+{
+    let command: |effects|::Write = |effects|::Write {
+        address_space: 1u8,
+        location: 17u64,
+        width: 8u8,
+        value: 99u64
+    };
+    let required: [|effects|::Write; 1] = [command];
+    mutable writes: [|effects|::Write; 2] = [command, command];
+    mutable blocks: [|effects|::Block; 2] = [
+        |effects|::Block {
+            incoming: 0u64,
+            first_write: 0u64,
+            end_write: 1u64,
+            first_edge: 0u64,
+            end_edge: 1u64,
+            consumes: false
+        },
+        |effects|::Block {
+            incoming: 1u64,
+            first_write: 1u64,
+            end_write: 1u64,
+            first_edge: 1u64,
+            end_edge: 1u64,
+            consumes: true
+        }
+    ];
+    mutable targets: [u64; 1] = [1u64];
+    assert_true(|effects|::verify(@required[..], @writes[0..1], @blocks[..], @targets[..], 0u64));
+    writes[0].location = 18u64;
+    assert_true(!|effects|::verify(@required[..], @writes[0..1], @blocks[..], @targets[..], 0u64));
+    writes[0] = command;
+    targets[0] = 0u64;
+    assert_true(!|effects|::verify(@required[..], @writes[0..1], @blocks[..], @targets[..], 0u64));
+    targets[0] = 1u64;
+    blocks[1].end_write = 2u64;
+    assert_true(!|effects|::verify(@required[..], @writes[..], @blocks[..], @targets[..], 0u64));
 }
 
 public machine test_must_execute_completion_effect()

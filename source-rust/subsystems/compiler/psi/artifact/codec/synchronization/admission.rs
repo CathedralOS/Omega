@@ -292,7 +292,8 @@ pub fn admit_psi_preparation(module: &TerminalModule) -> Result<(), String> {
 
 fn admit_program(module: &TerminalModule, admission: Admission) -> Result<(), String> {
     let root = preparation_root(module);
-    admission_result(first_unreviewed_hardware_row(module, root, admission))
+    let rejection = first_unreviewed_hardware_row(module, root, admission);
+    admission_result(rejection, registration_failure(module, rejection))
 }
 
 pub(super) fn preparation_root(module: &TerminalModule) -> Option<TargetMachineCallable> {
@@ -304,11 +305,35 @@ pub(super) fn preparation_root(module: &TerminalModule) -> Option<TargetMachineC
     })
 }
 
-pub(super) fn admission_result(rejection: Option<(u64, u8)>) -> Result<(), String> {
+// Tag 152 also covers ordinary callback inventories. Attach a reason only
+// when the installed-interrupt validator can identify a specific violation.
+pub(super) fn registration_failure(
+    module: &TerminalModule,
+    rejection: Option<(u64, u8)>,
+) -> Option<&'static str> {
+    if matches!(rejection, Some((_, 152 | 153)))
+        && let Err(crate::CodecError::MalformedStructuralFoundation(reason)) =
+            terminal_wire::sealing::validate_installed_interrupts(module)
+    {
+        return Some(reason);
+    }
+    None
+}
+
+pub(super) fn admission_result(
+    rejection: Option<(u64, u8)>,
+    detail: Option<&str>,
+) -> Result<(), String> {
     if let Some((machine, tag)) = rejection {
-        return Err(format!(
-            "Psi synchronization admission refused machine {machine}, tag {tag}"
-        ));
+        let mut message =
+            format!("Psi synchronization admission refused machine {machine}, tag {tag}");
+        if matches!(tag, 152 | 153)
+            && let Some(reason) = detail
+        {
+            message.push_str(": ");
+            message.push_str(reason);
+        }
+        return Err(message);
     }
     Ok(())
 }

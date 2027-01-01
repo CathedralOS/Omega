@@ -8346,6 +8346,40 @@ machine main() -> bool8 {
 }
 
 #[test]
+fn shared_context_cannot_carry_a_view_into_exclusive_work_state() {
+    let source = r#"
+data Shared<'loan> {
+    view: @'loan [u8];
+}
+
+machine work(context: @Shared, state: @mutable [u8; 4]) {
+    state[0] = 5u8;
+}
+
+public machine main() {
+    mutable storage: [u8; 4];
+    mutable other: [u8; 4];
+    let context: Shared = Shared { view: @storage[..] };
+    work(@context, @mutable storage);
+}
+"#;
+    let disjoint = source.replace("@mutable storage", "@mutable other");
+    if let Err(errors) = check_additive_pipeline(&disjoint) {
+        panic!("disjoint work storage refused: {errors:?}");
+    }
+    let Err(errors) = check_additive_pipeline(source) else {
+        panic!("shared context exposed a slice into mutable work storage");
+    };
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("conflicting reference")
+                || error.message.contains("both mutable and read-only")),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn conflicting_call_loan_reports_exact_lender_expression_and_active_borrow() {
     let invalid_twice_exclusive = r#"
 machine receive(line: @mutable [u8; 4]) {

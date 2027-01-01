@@ -5,6 +5,43 @@ use semantic_vocabulary::StructuralTypeId;
 use terminal_psi::ByteSequenceCarrier;
 use terminal_psi::{StructuralFieldType, StructuralTypeShape};
 
+pub(super) fn immutable_shared_owner(
+    module: &terminal_psi::TerminalModule,
+    types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    owner: StructuralTypeId,
+) -> bool {
+    let Some(nominal) = types.unique(owner) else {
+        return false;
+    };
+    // Received programs hide the physical fields of opaque values. The
+    // validated representation still determines whether a shared loan
+    // can mutate storage. Never use it for projection or to change the
+    // nominal identity, multiplicity or domain of the owner.
+    let observed = if matches!(nominal.shape, StructuralTypeShape::Opaque) {
+        let mut matching = module
+            .types
+            .opaque_representations
+            .iter()
+            .filter(|row| row.opaque == owner);
+        let Some(row) = matching.next() else {
+            return false;
+        };
+        if matching.next().is_some()
+            || row.opaque_storage_identity != nominal.identity
+            || !types
+                .unique(row.carrier)
+                .is_some_and(|ty| ty.identity == row.carrier_storage_identity)
+            || !plain_owned_shape_indexed(types, row.carrier)
+        {
+            return false;
+        }
+        row.carrier
+    } else {
+        owner
+    };
+    crate::shared_mutation_indexed(types, observed, &[]) == crate::SharedMutation::None
+}
+
 pub(crate) fn plain_owned_shape<'a>(
     types: impl crate::StructuralDeclarations<'a>,
     root: StructuralTypeId,
@@ -503,6 +540,79 @@ mod tests {
             scalar_restriction: None,
             shape,
         }
+    }
+
+    #[test]
+    fn hidden_owner_needs_one_exact_immutable_carrier() {
+        use application_identity::opaque_representations::*;
+        let mut module = terminal_psi::TerminalModule::declarations();
+        let mut owner = decl(3, StructuralTypeShape::Opaque);
+        owner.multiplicity = StructuralMultiplicity::Linear;
+        module.types.structural_types = vec![
+            decl(
+                2,
+                StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                )),
+            ),
+            owner,
+        ];
+        let immutable = |module: &terminal_psi::TerminalModule| {
+            super::immutable_shared_owner(
+                module,
+                &crate::descriptor_lifetimes::StructuralTypeIndex::new(
+                    &module.types.structural_types,
+                ),
+                id(3),
+            )
+        };
+        assert!(!immutable(&module));
+        let encoding = b"checked shared loan".to_vec();
+        let (report, conformance) =
+            application_identity::conformance_identity::source_identity_commitments(&encoding);
+        let lifecycle = OpaqueRepresentationLifecycleDisposition::Inert;
+        let copy = OpaqueRepresentationCopyDisposition::PlacementOnly;
+        let origin = OpaqueRepresentationApplicationOrigin::NamedConformance;
+        module
+            .types
+            .opaque_representations
+            .push(terminal_psi::TerminalOpaqueRepresentation {
+                opaque: id(3),
+                carrier: id(2),
+                opaque_storage_identity: TerminalIdentityIndex(3),
+                carrier_storage_identity: TerminalIdentityIndex(2),
+                application: SelectedOpaqueApplication {
+                    opaque_identity: "Opaque".into(),
+                    carrier_identity: "Plain".into(),
+                    conformance_identity: "Selected".into(),
+                    application_report_fingerprint: report,
+                    conformance_application_commitment: conformance,
+                    identity_encoding: encoding,
+                    schema_version: OPAQUE_REPRESENTATION_APPLICATION_SCHEMA_VERSION,
+                    origin,
+                    lifecycle,
+                    copy_disposition: copy,
+                    selected_application_commitment: selected_application_commitment(
+                        conformance,
+                        lifecycle,
+                        copy,
+                        origin,
+                    ),
+                },
+            });
+        assert!(immutable(&module));
+        module
+            .types
+            .opaque_representations
+            .push(module.types.opaque_representations[0].clone());
+        assert!(!immutable(&module));
+        module.types.opaque_representations.pop();
+        module.types.opaque_representations[0].carrier_storage_identity = TerminalIdentityIndex(4);
+        assert!(!immutable(&module));
+        module.types.opaque_representations[0].carrier_storage_identity = TerminalIdentityIndex(2);
+        module.types.structural_types[0].shape =
+            StructuralTypeShape::AtomicCell(semantic_vocabulary::AtomicCellType::Boolean);
+        assert!(!immutable(&module));
     }
 
     fn structural_field(number: u32, member: u64) -> StructuralFieldDeclaration {

@@ -34,6 +34,10 @@ mod admission_source;
 mod authority;
 mod bindings;
 mod entries;
+mod installation_conditions_for_source;
+pub use installation_conditions_for_source::{
+    installation_conditions_for_source, installed_completion_contract,
+};
 mod installation;
 mod model;
 

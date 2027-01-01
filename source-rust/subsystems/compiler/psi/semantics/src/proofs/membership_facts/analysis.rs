@@ -1215,7 +1215,7 @@ fn analyze_observations_in_storage(
                 );
             }
             if let Some(step) = flow.get(&cut) {
-                entries.extend(step.successors.iter().map(|edge| edge.target.0));
+                step.for_each_successor_target(|target| entries.push(target.0));
             }
             if collect_facts {
                 for edge in block.terminator.edges() {
@@ -1498,14 +1498,25 @@ fn analyze_observations_in_storage(
                     goals.iter().all(|goal| after.proves(module, goal)),
                 );
             }
-            for (edge_ordinal, edge) in step.successors.iter().enumerate() {
+            // A compact fallthrough carries the same post-operation facts as
+            // a materialized plain edge, including invalidations and receipts.
+            let count = step.successor_count();
+            for edge_ordinal in 0..count {
+                let target = step
+                    .successor_target(edge_ordinal)
+                    .expect("counted successor");
+                let edge = step.successors.get(edge_ordinal);
                 transfers.clear();
-                transfers.extend(edge.derivations().filter_map(|(source, destination)| {
-                    Some((
-                        storage.location(machine.id, position, source)?,
-                        storage.location(machine.id, edge.target, destination)?,
-                    ))
-                }));
+                transfers.extend(
+                    edge.into_iter()
+                        .flat_map(|edge| edge.derivations())
+                        .filter_map(|(source, destination)| {
+                            Some((
+                                storage.location(machine.id, position, source)?,
+                                storage.location(machine.id, target, destination)?,
+                            ))
+                        }),
+                );
                 let transported = if transfers.is_empty() {
                     Vec::new()
                 } else {
@@ -1515,27 +1526,31 @@ fn analyze_observations_in_storage(
                     .payload_scalar_bindings
                     .get(&(position, edge_ordinal))
                     .map(|bindings| transport_scalar_bindings(&after, bindings));
-                let mut next = if edge_ordinal + 1 == step.successors.len() {
+                let mut next = if edge_ordinal + 1 == count {
                     std::mem::take(&mut after)
                 } else {
                     after.clone()
                 };
-                let defined: Cow<'_, [DescriptorLocation]> = if edge.parameters.is_empty() {
-                    Cow::Borrowed(&edge.definitions)
-                } else if edge.definitions.is_empty() {
-                    Cow::Borrowed(&edge.parameters)
+                let defined: Cow<'_, [DescriptorLocation]> = if let Some(edge) = edge {
+                    if edge.parameters.is_empty() {
+                        Cow::Borrowed(&edge.definitions)
+                    } else if edge.definitions.is_empty() {
+                        Cow::Borrowed(&edge.parameters)
+                    } else {
+                        let mut combined =
+                            Vec::with_capacity(edge.definitions.len() + edge.parameters.len());
+                        combined.extend(edge.definitions.iter().cloned());
+                        combined.extend(edge.parameters.iter().cloned());
+                        Cow::Owned(combined)
+                    }
                 } else {
-                    let mut combined =
-                        Vec::with_capacity(edge.definitions.len() + edge.parameters.len());
-                    combined.extend(edge.definitions.iter().cloned());
-                    combined.extend(edge.parameters.iter().cloned());
-                    Cow::Owned(combined)
+                    Cow::Borrowed(&[])
                 };
                 if !defined.is_empty() {
                     next.invalidate(&defined);
                 }
-                if let Some(parameters) = (edge.target.1 == 0)
-                    .then(|| graph.payload_scalar_parameters.get(&edge.target.0))
+                if let Some(parameters) = (target.1 == 0)
+                    .then(|| graph.payload_scalar_parameters.get(&target.0))
                     .flatten()
                 {
                     next.0.retain(|(fact, _)| !matches!(fact.subject, Subject::Value(value) if parameters.contains(&value)));
@@ -1553,26 +1568,26 @@ fn analyze_observations_in_storage(
                         module,
                         machine,
                         storage,
-                        edge.target,
+                        target,
                         event.declared.iter().chain(&event.produced).cloned(),
                         &mut next,
                     );
                 }
                 // Within a block only the preceding operation can reach the
                 // next cut. Keep its state in hand until the terminator.
-                if edge.target.1 != 0 && step.successors.len() == 1 {
-                    straight_line = Some((edge.target, next));
+                if target.1 != 0 && count == 1 {
+                    straight_line = Some((target, next));
                     continue;
                 }
-                let changed = match before.get_mut(&edge.target) {
+                let changed = match before.get_mut(&target) {
                     Some(previous) => previous.intersect(&next),
                     None => {
-                        before.insert(edge.target, next);
+                        before.insert(target, next);
                         true
                     }
                 };
                 if changed {
-                    pending.insert(edge.target);
+                    pending.insert(target);
                 }
             }
         }

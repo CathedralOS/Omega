@@ -1551,6 +1551,26 @@ pub(crate) fn finish_side_table_storage(
     program: &mut Elaboration,
     options: FinishSideTableStorageOptions<'_>,
 ) -> Checked<Option<crate::handoff::FrozenTailElaboration>> {
+    // Infer storage facts against the same nominal types as the checker and
+    // wire reader. A carrier made of plain fields does not prove that a
+    // shared borrow of the opaque type excludes interior mutation. Hide the
+    // fields before building or reusing descriptor rows, including callees.
+    let physical = program
+        .module
+        .take_opaque_storage_shapes()
+        .map_err(|detail| foreign(diagnostic, detail))?;
+    let result = finish_guest_storage(diagnostic, program, options);
+    physical
+        .restore(&mut program.module)
+        .map_err(|detail| foreign(diagnostic, detail))?;
+    result
+}
+
+fn finish_guest_storage(
+    diagnostic: MachineId,
+    program: &mut Elaboration,
+    options: FinishSideTableStorageOptions<'_>,
+) -> Checked<Option<crate::handoff::FrozenTailElaboration>> {
     let FinishSideTableStorageOptions {
         sources,
         prelude_ledger,

@@ -1859,7 +1859,12 @@ pub(super) fn register_specialized_generic_boundary_methods(
                         requirement: requirement.key(),
                         boundary: id,
                     });
-                ensure_native_callback_inbound_boundaries(context, bootstrap_machine, sig_handle);
+                ensure_callback_inbound_boundaries(
+                    context,
+                    bootstrap_machine,
+                    sig_handle,
+                    CallbackDestination::NativeParameter,
+                );
                 context.specialized_boundary_methods.push(
                     super::super::context::SpecializedBoundaryMethod {
                         requirement,
@@ -1887,16 +1892,105 @@ pub(super) fn register_specialized_generic_boundary_methods(
     }
 }
 
-/// Ensure every inbound callback boundary referenced by a registrar's
-/// `native callback ... from <Binder>` parameter is lowered into
-/// `context.boundaries` even when no Omega body calls it directly.
-fn ensure_native_callback_inbound_boundaries(
+pub(super) enum CallbackDestination {
+    NativeParameter,
+    InstalledField,
+}
+
+/// Declare inbound requirements even when no Omega body calls them directly.
+/// An installed handler occupies a layout field, not a runtime parameter.
+/// Declaring a boundary here does not authorize hardware entry.
+pub(super) fn ensure_callback_inbound_boundaries(
     context: &mut SideTableContext<'_>,
     bootstrap_machine: MachineId,
     registrar_signature: syntax_trees::item::StateSignatureHandle,
+    destination: CallbackDestination,
 ) {
     let state_signature = context.syntax.items.state_signature(registrar_signature);
-    if state_signature.native_callback_parameters.is_empty() {
+    let direct = matches!(destination, CallbackDestination::NativeParameter);
+    if !direct {
+        // Each inheriting receiver has its own entry plan. The shared
+        // declaration alone cannot identify the installed ABI.
+        let parameters = context
+            .syntax
+            .items
+            .type_parameters(state_signature.type_parameters);
+        for parameter in parameters {
+            let syntax_trees::item::TypeParameterKind::Const { type_reference } = parameter.kind
+            else {
+                continue;
+            };
+            let Some(mut requirement) = context.callback_requirement(type_reference) else {
+                continue;
+            };
+            if let Some(receiver) =
+                context
+                    .resolved
+                    .inherited_receiver(type_reference)
+                    .or_else(|| {
+                        context
+                            .resolved
+                            .type_symbol(context.dense_index, type_reference)
+                            .filter(|&symbol| context.trait_definition(symbol).is_some())
+                    })
+            {
+                requirement.owner = receiver;
+            }
+            if context
+                .lowered_requirements
+                .iter()
+                .any(|row| row.requirement == requirement.key())
+            {
+                continue;
+            }
+            let Some(definition) = context.trait_definition(requirement.owner) else {
+                continue;
+            };
+            let Some(handle) = context.item_for_symbol(requirement.owner.raw()) else {
+                continue;
+            };
+            let name = context
+                .syntax
+                .items
+                .state_signature(requirement.signature)
+                .name
+                .as_str(context.syntax);
+            let Some(boundary) = register_boundary_trait_method(
+                context,
+                bootstrap_machine,
+                definition.name.as_str(context.syntax),
+                name,
+                requirement.signature,
+                BoundaryTraitMethodOptions {
+                    owner_trait: Some(BoundaryTraitMethodOwner {
+                        handle,
+                        has_overloads: false,
+                        installed_protocol: None,
+                    }),
+                    ..Default::default()
+                },
+            ) else {
+                continue;
+            };
+            let service = context.intern_service_key(
+                super::super::context::ServiceKey::Declaration(requirement.owner),
+            );
+            if let Some(row) = context.boundaries.rows.get_mut(boundary) {
+                row.owning_service = Some(service);
+            }
+            context
+                .lowered_requirements
+                .push(super::super::LoweredRequirement {
+                    constants: Vec::new(),
+                    callbacks: Vec::new(),
+                    service,
+                    requirement: requirement.key(),
+                    boundary,
+                });
+        }
+        return;
+    }
+    if direct && state_signature.native_callback_parameters.is_empty() {
         return;
     }
     let callback_binders: Vec<String> = state_signature
@@ -1911,7 +2005,7 @@ fn ensure_native_callback_inbound_boundaries(
         .iter()
         .filter_map(|parameter| {
             let binder_name = parameter.name.as_str(context.syntax);
-            if !callback_binders.iter().any(|name| name == binder_name) {
+            if direct && !callback_binders.iter().any(|name| name == binder_name) {
                 return None;
             }
             match parameter.kind {

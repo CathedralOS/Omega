@@ -391,6 +391,60 @@ fn literal_boolean_width(
         .ok_or(invalid)
 }
 
+// Preserve the receiver while the lexical scope and import aliases are
+// available. An inherited member itself only identifies its declaring trait.
+fn record_inherited_receiver(
+    sink: &mut ResolveSink<'_>,
+    symbols: &mut SideTableSymbolIndex,
+    scope: SymbolId,
+    source_id: SourceId,
+    reference: TypeReferenceHandle,
+    member: SymbolId,
+    path: &[&str],
+) {
+    if let Some(receiver) = inherited_receiver(sink, symbols, scope, source_id, member, path) {
+        sink.side_table
+            .inherited_receivers
+            .push((reference, receiver));
+    }
+}
+
+pub(super) fn inherited_receiver(
+    sink: &mut ResolveSink<'_>,
+    symbols: &mut SideTableSymbolIndex,
+    scope: SymbolId,
+    source_id: SourceId,
+    member: SymbolId,
+    path: &[&str],
+) -> Option<SymbolId> {
+    let [receiver @ .., _] = path else {
+        return None;
+    };
+    if receiver.is_empty() {
+        return None;
+    }
+    let declaring = symbols
+        .record(member)
+        .filter(|row| row.kind == SideTableSymbolKind::State)
+        .and_then(|row| row.parent())
+        .filter(|&owner| {
+            symbols
+                .record(owner)
+                .is_some_and(|row| row.kind == SideTableSymbolKind::Trait)
+        })?;
+    if let QualifiedNameLookup::Resolved { symbol, .. } =
+        symbols.resolve_qualified_path(sink.read_side_table(), scope, source_id, receiver, NS_TYPE)
+        && symbol != declaring
+        && symbols
+            .record(symbol)
+            .is_some_and(|row| row.kind == SideTableSymbolKind::Trait)
+    {
+        Some(symbol)
+    } else {
+        None
+    }
+}
+
 fn resolve_named_or_generic_base(
     ast: &SyntaxTrees,
     sink: &mut ResolveSink<'_>,
@@ -465,6 +519,11 @@ fn resolve_named_or_generic_base(
     match result {
         Ok(symbol) => {
             sink.bind_type_symbol(handle, symbol);
+            if contains_double_colon(text) {
+                with_str_path_segments(text, |path| {
+                    record_inherited_receiver(sink, symbols, scope, source_id, handle, symbol, path)
+                });
+            }
             validate_package_type_application(
                 ast,
                 sink,
@@ -523,6 +582,9 @@ fn resolve_reference_inner(
             );
             if let Some(symbol) = resolved {
                 sink.bind_type_symbol(handle, symbol);
+                with_identifier_path_segments(ast, &argument.path, |path| {
+                    record_inherited_receiver(sink, symbols, scope, source_id, handle, symbol, path)
+                });
             }
             resolved
         }

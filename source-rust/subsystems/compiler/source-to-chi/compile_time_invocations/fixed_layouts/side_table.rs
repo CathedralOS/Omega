@@ -1568,6 +1568,53 @@ fn validate_to_prepared_entry(
     })
 }
 
+// LayoutPlan deliberately has no visible entry for a private slot. Preserve
+// the complete literal placement separately for later layout admission.
+fn private_placement(
+    syntax: &SyntaxTrees,
+    argument: syntax_trees::expression::ExpressionHandle,
+    whole: bool,
+) -> Option<LayoutPlacementReport> {
+    use syntax_trees::expression::ExpressionNode;
+    let integer = |expr| match syntax.expressions.expression(expr) {
+        ExpressionNode::Integer(literal) => literal.value_u64(),
+        _ => None,
+    };
+    if whole {
+        return Some(LayoutPlacementReport::At {
+            offset: integer(argument)?,
+        });
+    }
+    let ExpressionNode::StructLiteral(handle) = syntax.expressions.expression(argument) else {
+        return None;
+    };
+    let literal = syntax.expressions.struct_literal(*handle);
+    let fields = syntax.expressions.struct_fields(literal.fields);
+    // Syntax preserves the qualified constructor. The evaluated FieldPlan
+    // decoder takes the case name alone.
+    let mut path = literal.constructor_name.as_str(syntax).rsplit("::");
+    let case = path.next()?;
+    if path.next().is_some_and(|owner| owner != "FieldPlan") {
+        return None;
+    }
+    let value = BuildTimeValue::Case {
+        variant: case.into(),
+        payload: fields
+            .iter()
+            .map(|field| {
+                Some((
+                    field.name.as_str(syntax).into(),
+                    BuildTimeValue::Int(integer(field.value)? as i64),
+                ))
+            })
+            .collect::<Option<_>>()?,
+    };
+    match placements::field_plan(&value).ok()? {
+        FieldPlan::Place(placement) => Some(placement),
+        FieldPlan::CaseTag { .. } | FieldPlan::Overlay { .. } => None,
+    }
+}
+
 fn collect_private_fields_in_expression(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,
@@ -1620,68 +1667,20 @@ fn collect_private_fields_in_expression(
                 && arguments.len() == 2
             {
                 let slot_argument = &explicit_static_arguments[0];
-                let slot_symbol_id = if slot_argument.type_reference.is_valid() {
-                    resolved
-                        .type_symbol(dense_index, slot_argument.type_reference)
-                        .map(|sym| sym.raw())
-                } else {
-                    None
-                }
-                .or_else(|| {
-                    let slot_name = slot_argument
-                        .path
-                        .last()
-                        .map(|id| id.as_str(syntax))
-                        .or_else(|| {
-                            slot_argument.type_reference.is_valid().then(|| {
-                                syntax
-                                    .type_references
-                                    .type_reference(slot_argument.type_reference)
-                                    .as_named()
-                                    .map(|id| id.as_str(syntax))
-                            })?
-                        })?;
-                    syntax.roots.items.iter().copied().find_map(|item_handle| {
-                        let Item::Conformance(conformance) = syntax.items.item(item_handle) else {
-                            return None;
-                        };
-                        let alias = conformance.alias.as_ref()?;
-                        if alias.as_str(syntax) != slot_name {
-                            return None;
-                        }
-                        resolved
-                            .item_symbol(dense_index, item_handle)
-                            .map(|sym| sym.raw())
-                    })
-                });
-                let offset = if bare_target_name == "layout_plan_place_private" {
-                    match syntax.expressions.expression(arguments[1]) {
-                        ExpressionNode::Integer(lit) => lit.value_u64(),
-                        _ => None,
-                    }
-                } else {
-                    match syntax.expressions.expression(arguments[1]) {
-                        ExpressionNode::StructLiteral(lit_handle) => syntax
-                            .expressions
-                            .struct_fields(syntax.expressions.struct_literal(*lit_handle).fields)
-                            .iter()
-                            .find(|field| field.name.as_str(syntax) == "offset")
-                            .and_then(|field| match syntax.expressions.expression(field.value) {
-                                ExpressionNode::Integer(int_lit) => int_lit.value_u64(),
-                                _ => None,
-                            }),
-                        _ => None,
-                    }
-                };
-                if let (Some(slot_symbol_id), Some(byte_offset)) = (slot_symbol_id, offset)
-                    && !out.iter().any(|existing| {
-                        existing.slot_symbol_id == slot_symbol_id
-                            && existing.byte_offset == byte_offset
-                    })
-                {
+                let slot_symbol_id = resolved
+                    .static_argument_symbol(dense_index, slot_argument)
+                    .filter(|slot| resolved.conformance_trait(*slot).is_some())
+                    .map(|symbol| symbol.raw());
+                let placement = private_placement(
+                    syntax,
+                    arguments[1],
+                    bare_target_name == "layout_plan_place_private",
+                );
+                if let (Some(slot_symbol_id), Some(placement)) = (slot_symbol_id, placement) {
                     out.push(prepared_source::side_table::PreparedPrivateFieldStorage {
                         slot_symbol_id,
-                        byte_offset,
+                        selection: None,
+                        placement,
                     });
                 }
             }
@@ -1789,16 +1788,160 @@ fn collect_private_fields_in_statements(
     }
 }
 
+// A private placement cannot cover a public field, another slot, or a
+// second copy of its own bits. Geometry is independent of entry admission.
+fn validate_private_fields(entry: &PreparedFixedLayoutEntry) -> Result<(), String> {
+    if entry.private_fields.is_empty() {
+        return Ok(());
+    }
+    let mut occupied = Vec::new();
+    for (field, schema) in entry.field_storages.iter().zip(&entry.schema_fields) {
+        occupied.extend(
+            field
+                .storage
+                .occupied_bits(schema.byte_size, entry.little_endian)?,
+        );
+    }
+    let mut placements = entry.private_fields.clone();
+    placements.sort_unstable_by_key(|field| field.slot_symbol_id);
+    let mut private = Vec::new();
+    for group in placements.chunk_by(|a, b| a.slot_symbol_id == b.slot_symbol_id) {
+        let slot: Vec<_> = group.iter().map(|field| field.placement).collect();
+        let ranges = layout_plans::validate_private_callback_placements(
+            &slot,
+            entry.pointer_size,
+            entry.pointer_alignment,
+            entry.byte_size,
+            entry.byte_alignment,
+        )?;
+        if ranges.iter().any(|&(start, end)| {
+            occupied
+                .iter()
+                .any(|&(lo, hi)| lo < u128::from(end) && u128::from(start) < hi)
+        }) {
+            return Err("private callback overlaps a public layout field".into());
+        }
+        private.extend(ranges);
+    }
+    private.sort_unstable();
+    if private.windows(2).any(|pair| pair[0].1 > pair[1].0) {
+        return Err("private callback slots overlap in destination storage".into());
+    }
+    Ok(())
+}
+
+// Only an unconditional top-level call on the single path that returned
+// this plan can supply installation evidence. A syntax walk through a
+// match or a second state cannot establish that the placement ran.
+fn direct_selection(
+    context: &LayoutSettlementContext<'_>,
+    expr: syntax_trees::expression::ExpressionHandle,
+    slot: u32,
+) -> Option<prepared_source::side_table::PreparedPrivateSelection> {
+    use syntax_trees::expression::ExpressionNode;
+    use syntax_trees::types::TypeReferenceNode;
+    let LayoutSettlementContext {
+        syntax,
+        dense_index,
+        resolved,
+        root_items_by_symbol,
+        ..
+    } = *context;
+    if !expr.is_valid() || !matches!(syntax.expressions.expression(expr), ExpressionNode::Call(_)) {
+        return None;
+    }
+    let placement_machine = resolved.expression_symbol(dense_index, expr)?;
+    let index = root_items_by_symbol
+        .binary_search_by_key(&slot, |row| row.0)
+        .ok()?;
+    let Item::Conformance(decl) = syntax.items.item(root_items_by_symbol[index].1) else {
+        return None;
+    };
+    let &[_, _, requirement] = syntax
+        .type_references
+        .type_reference_handles(decl.trait_arguments)
+    else {
+        return None;
+    };
+    let TypeReferenceNode::ConstExpression(reflection) =
+        syntax.type_references.type_reference(requirement)
+    else {
+        return None;
+    };
+    let ExpressionNode::Call(call) = syntax.expressions.expression(*reflection) else {
+        return None;
+    };
+    let reflection_machine = resolved.expression_symbol(dense_index, *reflection)?;
+    let &[operand] = syntax.expressions.expression_handles(call.arguments) else {
+        return None;
+    };
+    let member = resolved.expression_symbol(dense_index, operand)?;
+    let (owner, _) = resolved.trait_method(member)?;
+    let receiver = resolved
+        .inherited_expression_receivers
+        .iter()
+        .find_map(|&(handle, receiver)| (handle == operand).then_some(receiver))
+        .unwrap_or(owner);
+    Some(prepared_source::side_table::PreparedPrivateSelection {
+        placement_machine: placement_machine.raw(),
+        reflection_machine: reflection_machine.raw(),
+        receiver: receiver.raw(),
+        member: member.raw(),
+    })
+}
+
 fn collect_private_fields_in_machine(
-    syntax: &SyntaxTrees,
-    dense_index: &DenseSyntaxIndex,
-    resolved: &ResolvedSideTable,
+    context: &LayoutSettlementContext<'_>,
     machine: &syntax_trees::item::Machine,
     out: &mut Vec<prepared_source::side_table::PreparedPrivateFieldStorage>,
 ) {
-    for &state_handle in syntax.items.state_handles(machine.states) {
+    use syntax_trees::statement::{StatementNode, TransitionTargetNode};
+    let LayoutSettlementContext {
+        syntax,
+        dense_index,
+        resolved,
+        ..
+    } = *context;
+    let states = syntax.items.state_handles(machine.states);
+    for &state_handle in states {
         let state = syntax.items.state(state_handle);
-        collect_private_fields_in_statements(syntax, dense_index, resolved, state.statements, out);
+        let statements = syntax.items.statements(state.statements);
+        let mut linear = states.len() == 1;
+        for &statement in statements {
+            let expr = match syntax.statements.statement(statement) {
+                StatementNode::LocalData(handle) => {
+                    syntax.statements.local_data(*handle).initial_value
+                }
+                StatementNode::Assignment(assign) => assign.value,
+                StatementNode::Expression(expr) => *expr,
+                StatementNode::Transition(handle) => {
+                    let transition = syntax.statements.transition(*handle);
+                    linear &= statements.last() == Some(&statement);
+                    let TransitionTargetNode::Value(expr) =
+                        syntax.statements.transition_target(transition.target)
+                    else {
+                        linear = false;
+                        continue;
+                    };
+                    *expr
+                }
+                StatementNode::Dispatch(_)
+                | StatementNode::Assembly(_)
+                | StatementNode::AuthoredAssembly(_)
+                | StatementNode::RootBinding(_)
+                | StatementNode::AssemblyFact(_)
+                | StatementNode::Call(_)
+                | StatementNode::ProofOutputBindingStatement(_) => {
+                    linear = false;
+                    continue;
+                }
+            };
+            let start = out.len();
+            collect_private_fields_in_expression(syntax, dense_index, resolved, expr, out);
+            if linear && let [field] = &mut out[start..] {
+                field.selection = direct_selection(context, expr, field.slot_symbol_id);
+            }
+        }
     }
 }
 
@@ -2957,6 +3100,7 @@ fn evaluate_layout(
         plan_member_index,
         ..
     } = job;
+    let settlement = context;
     let context = SideTableContext {
         syntax,
         dense_index,
@@ -3010,15 +3154,75 @@ fn evaluate_layout(
             .conformance_members(conformance.members)
             .get(plan_member_index)
     {
-        collect_private_fields_in_machine(
-            syntax,
-            dense_index,
-            resolved,
-            plan_machine,
-            &mut entry.private_fields,
-        );
+        collect_private_fields_in_machine(settlement, plan_machine, &mut entry.private_fields);
+        validate_private_fields(&entry).map_err(|reason| {
+            vec![
+                Diagnostic::error(format!(
+                    "layout policy for `{data_name}` on `{}`: {reason}",
+                    target.profile
+                ))
+                .with_refusal_kind(DriverRefusalKind::FixedLayoutScopeInvalid),
+            ]
+        })?;
     }
     Ok(entry)
+}
+
+#[test]
+fn private_gate_fragments_retain_source_and_destination_bits() {
+    use source_text::SourceId;
+    use syntax_trees::statement::StatementNode;
+    let source = r#"machine gate() {
+        let lo: FieldPlan = FieldPlan::Bits { container: 0, container_width: 16, destination_lsb: 0, source_lsb: 0, width: 16 };
+        let mid: FieldPlan = |layout|::FieldPlan::Bits { width: 16, container: 6, container_width: 16, destination_lsb: 0, source_lsb: 16 };
+        let hi: FieldPlan = FieldPlan::Bits { container: 8, container_width: 32, destination_lsb: 0, source_lsb: 32, width: 32 };
+        let word: FieldPlan = FieldPlan::At { offset: 24 };
+    }"#;
+    let tokens = crate::test_support::frontend_fixture::Lexer::new(source)
+        .tokenize()
+        .unwrap();
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+    source_parser::parse_with_shared_source(
+        &mut syntax,
+        SourceId(1),
+        source_admission::SlabStr::from(source),
+        &tokens,
+    )
+    .unwrap();
+    let Item::Machine(machine) = syntax.items.item(syntax.roots.items[0]) else {
+        panic!("expected gate fixture");
+    };
+    let state = syntax
+        .items
+        .state(syntax.items.state_handles(machine.states)[0]);
+    let actual = syntax
+        .items
+        .statements(state.statements)
+        .iter()
+        .filter_map(|&statement| {
+            let StatementNode::LocalData(local) = syntax.statements.statement(statement) else {
+                return None;
+            };
+            let value = syntax.statements.local_data(*local).initial_value;
+            Some(private_placement(&syntax, value, false).unwrap())
+        })
+        .collect::<Vec<_>>();
+    let bits = |container, width, source_lsb| LayoutPlacementReport::Bits {
+        container,
+        container_width: width,
+        destination_lsb: 0,
+        source_lsb,
+        width,
+    };
+    assert_eq!(
+        actual,
+        [
+            bits(0, 16, 0),
+            bits(6, 16, 16),
+            bits(8, 32, 32),
+            LayoutPlacementReport::At { offset: 24 }
+        ]
+    );
 }
 
 #[test]

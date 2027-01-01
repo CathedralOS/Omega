@@ -100,9 +100,7 @@ pub struct BoundBodyContracts {
 
 impl BoundBodyContracts {
     pub fn needs_installed_branch_checks(&self) -> bool {
-        self.installations
-            .installed_entry_execution()
-            .is_some_and(|execution| !execution.scope().fatal_entries().is_empty())
+        self.installations.installed_entry_execution().is_some()
     }
 
     /// Settle installation and semantic agreement while the binding stage owns both.

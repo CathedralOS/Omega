@@ -117,6 +117,8 @@ pub(super) fn apply_post_storage(
     elaboration: &mut Elaboration,
 
     post_storage: PreExtractedPostStorage,
+    roots: &SideTableLoweredRoots,
+    sources: Option<&SourceOriginMap>,
 ) -> Checked<()> {
     let unsupported = |reason| Unserved::Declaration(reason).at_machine(entry);
     let PreExtractedPostStorage {
@@ -132,11 +134,6 @@ pub(super) fn apply_post_storage(
         boundary_slot_specs,
     } = post_storage;
 
-    attach_owned_provider_policies(elaboration, &policy_selections, &native_boundaries)
-        .map_err(unsupported)?;
-    wasm_attach::attach(elaboration, &provider_selections, &wasm_members).map_err(unsupported)?;
-    queue_pre_extracted_native_callback_conformances(elaboration, &native_callbacks)?;
-    apply_pre_extracted_static_callback_bounds(elaboration, &static_callback_bounds);
     let mut identities = std::mem::take(&mut elaboration.module.identities).into_builder();
     apply_pre_extracted_closed_reach_applications(
         callback_plans,
@@ -151,6 +148,130 @@ pub(super) fn apply_post_storage(
         &mut identities,
     );
     elaboration.module.identities = identities.build();
+    // Proof scope snapshots the exact declarations, including specialization
+    // commitments. Finish both kinds of closed application before a calling
+    // policy obtains a declaration ID from that scope.
+    if !roots.policy_machines.is_empty() {
+        populate_side_table_proof_scope(
+            elaboration,
+            semantic_vocabulary::compiler_evaluation::DeclarationCustody::Missing,
+            sources.map(|files| (roots, files)),
+        );
+    }
+    attach_owned_provider_policies(elaboration, &policy_selections, &native_boundaries)
+        .map_err(unsupported)?;
+    attach_installed_binders(&mut elaboration.module, &native_callbacks).map_err(unsupported)?;
+    wasm_attach::attach(elaboration, &provider_selections, &wasm_members).map_err(unsupported)?;
+    queue_pre_extracted_native_callback_conformances(elaboration, &native_callbacks)?;
+    apply_pre_extracted_static_callback_bounds(elaboration, &static_callback_bounds);
+    Ok(())
+}
+
+// An installation materializes static binders into private storage. Only
+// the registrar's own calling policy may decide their physical placement.
+fn attach_installed_binders(
+    module: &mut terminal_psi::TerminalModule,
+    callbacks: &[PreExtractedNativeCallback],
+) -> Result<(), &'static str> {
+    for entry in callbacks {
+        let callback = &entry.callback;
+        if callback.native_ordinal.is_some() {
+            continue;
+        }
+        let signature = |boundary| {
+            module
+                .interfaces
+                .calling_signatures
+                .iter()
+                .find(|row| row.boundary == boundary)
+                .and_then(|row| row.application.as_ref().ok().copied())
+                .ok_or("interrupt selection lost its calling application")
+        };
+        let registrar = signature(callback.registrar_boundary)?;
+        let inbound = signature(callback.inbound_boundary)?;
+        let inbound = module
+            .interfaces
+            .calling_abi_signatures
+            .iter()
+            .find(|row| row.id == inbound)
+            .ok_or("missing installed handler ABI")?;
+        let requirement_identity = module
+            .boundary_machine(callback.inbound_boundary)
+            .ok_or("missing installed handler requirement")?
+            .identity;
+        let requirement = module
+            .identities
+            .text(requirement_identity)
+            .ok_or("missing installed handler identity")?;
+        if module.identities.text(inbound.requirement_identity) != Some(requirement)
+            || inbound.default_eligible
+        {
+            return Err("installed handler requires its own checked calling policy");
+        }
+        let inbound_owner = inbound.declaring_application;
+        let abi = module
+            .interfaces
+            .calling_abi_signatures
+            .iter_mut()
+            .find(|row| row.id == registrar)
+            .ok_or("missing interrupt registrar ABI")?;
+        if abi.default_eligible {
+            return Err("interrupt registrar requires an explicit calling policy");
+        }
+        let formal = semantic_vocabulary::CallingGenericFormal {
+            ordinal: callback.generic_formal_ordinal,
+            kind: semantic_vocabulary::CallingOperandKind::Machine,
+            callback: Some(callback.binder_id),
+        };
+        let binder = terminal_psi::CallingCallbackBinder {
+            binder: callback.binder_id,
+            requirement: semantic_vocabulary::callback_requirement_id(requirement),
+            requirement_identity,
+            static_machine_ordinal: callback.static_machine_ordinal,
+            invokes_synchronously: false,
+        };
+        let telescope = &mut abi
+            .storage
+            .as_mut()
+            .map_err(|_| "missing registrar storage")?
+            .telescope;
+        if let Some(existing) = abi.formals.iter().find(|row| row.ordinal == formal.ordinal) {
+            if existing != &formal || !telescope.binders.contains(&binder) {
+                return Err("inconsistent registrar callback binder");
+            }
+        } else {
+            if telescope.binders.iter().any(|row| {
+                row.binder == binder.binder
+                    || row.static_machine_ordinal == binder.static_machine_ordinal
+            }) {
+                return Err("duplicate registrar callback binder");
+            }
+            abi.formals.push(formal);
+            telescope.binders.push(binder);
+        }
+        for registration in &mut module.interfaces.installed_interrupt_registrations {
+            if registration.registrar_boundary != callback.registrar_boundary {
+                continue;
+            }
+            let owner = module
+                .identities
+                .text(abi.declaring_application)
+                .ok_or("missing registrar application")?;
+            registration.registrar_application = owner.into();
+            registration.registrar_declaring_application = owner.into();
+            let handler = registration
+                .callbacks
+                .get_mut(callback.static_machine_ordinal as usize)
+                .filter(|row| row.boundary == Some(callback.inbound_boundary))
+                .ok_or("installed handler changed boundary")?;
+            handler.calling_owner_application = module
+                .identities
+                .text(inbound_owner)
+                .ok_or("missing handler application")?
+                .into();
+            handler.entry_admitted = true;
+        }
+    }
     Ok(())
 }
 

@@ -1457,6 +1457,25 @@ impl<'a> SideTableContext<'a> {
             .is_some_and(|owner| self.trait_satisfies(owner, required))
     }
 
+    /// Connect a lowered body to the exact requirement selected by typing.
+    /// The receiver owning the calling policy may inherit this declaration.
+    pub(in super::super) fn conformance_requirement(
+        &self,
+        source: MachineSource,
+    ) -> Option<(SymbolId, Option<super::super::BoundaryRequirement>)> {
+        let item = source.conformance()?;
+        let symbol = self.resolved.item_symbol(self.dense_index, item)?;
+        let name = self.machine_decl(source)?.name.as_str(self.syntax);
+        let requirement = match source {
+            MachineSource::ConformanceMember { member_index, .. } => {
+                self.boundary_requirement_for_member(item, symbol.raw(), member_index, name)
+            }
+            MachineSource::TraitDefault { .. } => self.boundary_requirement(item, name),
+            MachineSource::Item(_) => return None,
+        };
+        Some((symbol, requirement))
+    }
+
     pub(in super::super) fn boundary_requirement_for_member(
         &self,
         conformance_item: ItemHandle,
@@ -2346,6 +2365,48 @@ impl<'a> SideTableContext<'a> {
             .and_then(|member| self.resolved.selected_machine(member))
             .map_or(symbol, SymbolId::raw);
         self.machine_source_for_symbol(target)
+    }
+
+    // A bare Trait::method resolves to the member itself. With
+    // Trait<Args>::method the resolved symbol is the applied trait and
+    // the member stays on the static argument's application.
+    pub(in super::super) fn callback_requirement(
+        &self,
+        reference: TypeReferenceHandle,
+    ) -> Option<super::super::BoundaryRequirement> {
+        let symbol = self.resolved.type_symbol(self.dense_index, reference)?;
+        if let Some((owner, ordinal)) = self.resolved.trait_method(symbol) {
+            let definition = self.trait_definition(owner)?;
+            let signature = *self
+                .syntax
+                .items
+                .state_signatures(definition.machines)
+                .get(ordinal as usize)?;
+            return Some(super::super::BoundaryRequirement { owner, signature });
+        }
+        let syntax_trees::types::TypeReferenceNode::StaticSelection(selection) =
+            self.syntax.type_references.type_reference(reference)
+        else {
+            return None;
+        };
+        let member = self
+            .syntax
+            .expressions
+            .static_member(selection.application.as_ref()?.member)?;
+        let [name] = member.path.as_ref() else {
+            return None;
+        };
+        if member.application.is_some() {
+            return None;
+        }
+        let mut found = None;
+        self.find_boundary_requirement_in_trait(
+            symbol,
+            name.as_str(self.syntax),
+            &mut Vec::new(),
+            &mut found,
+        )?;
+        found
     }
 
     pub(in super::super) fn trait_definition(

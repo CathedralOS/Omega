@@ -30,6 +30,8 @@ mod coercion;
 mod collections;
 #[path = "control/coverage.rs"]
 mod coverage;
+#[path = "invocations/descriptor_control.rs"]
+mod descriptor_control;
 #[path = "values/domain_indices.rs"]
 mod domain_indices;
 #[path = "control/expressions.rs"]
@@ -1545,6 +1547,7 @@ macro_rules! call_walk {
                     ExpressionKind::CpuSupports(_)
                     | ExpressionKind::Atomic(_)
                     | ExpressionKind::RegisterAccess { .. }
+                    | ExpressionKind::DescriptorControl(_)
                     | ExpressionKind::TheoremApplication { .. }
                     | ExpressionKind::SavedSubject(_)
                     | ExpressionKind::TestMembership { .. }
@@ -2688,6 +2691,7 @@ fn transferred_owners(
             ExpressionKind::CpuSupports(_)
             | ExpressionKind::Atomic(_)
             | ExpressionKind::RegisterAccess { .. }
+            | ExpressionKind::DescriptorControl(_)
             | ExpressionKind::TheoremApplication { .. }
             | ExpressionKind::SavedSubject(_)
             | ExpressionKind::TestMembership { .. }
@@ -2932,6 +2936,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             ExpressionKind::CpuSupports(_)
             | ExpressionKind::Atomic(_)
             | ExpressionKind::RegisterAccess { .. }
+            | ExpressionKind::DescriptorControl(_)
             | ExpressionKind::TheoremApplication { .. }
             | ExpressionKind::TestMembership { .. }
             | ExpressionKind::Integer(_)

@@ -1,0 +1,113 @@
+// Convert only authenticated core operations. Preserve the original arguments
+// and places for loan checking and hardware publication.
+use {system}/virtual_memory/virtual_memory.omg;
+use {syntax_trees_text}/storage/relocation.omg;
+use {syntax_trees_text}/types/types.omg as references;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {compiler_foundation}/language-core/core_vocabulary.omg as core;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use lower/authored_assembly_lower.omg as assembly;
+
+// Wire tags shared with publication/machines/encoding/packed_and_descriptor_encoding.omg.
+const ACTIVATE_TASK: u8 = 134;
+const READ_TASK: u8 = 135;
+const RELOAD_SEGMENTS: u8 = 136;
+const READ_SEGMENT: u8 = 137;
+
+machine lower_call(
+    program: @mutable |ir|::LoweredProgram,
+    type_refs: @|references|::TypeReferenceTable,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    services: |relocation|::PageHandleSpan,
+    inst_id: u32,
+    application: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let index: u64 = application as u64;
+    let id: u64 = inst_id as u64;
+    match index > 0 && index <= typed.boundary_count && index <= typed.boundary_applications.length && id > 0 && id <= program.insts.length {
+        true -> {
+            let symbol: u32 = |types|::boundary_applications_get(typed, index - 1).symbol;
+            let found: |core|::CoreVocabularyResult = |symbols|::symbol_vocabulary(resolved, symbol);
+            match found.found && (found.vocab.tag == |core|::CV_SEGMENT_SELECTOR || found.vocab.tag == |core|::CV_TASK_REGISTER) {
+                false -> {},
+                true -> {
+                    let service: u32 = |assembly|::find_reached_service(type_refs, resolved, services, |core|::CV_MACHINE_CONTROL_SERVICE);
+                    let signature: u32 = |types|::applied_boundary_signature(typed, application);
+                    let inst: |ir|::LoweredInst = |ir|::insts_slice(program)[id - 1];
+                    let meta: u32 = descriptor_meta(@typed.pool, signature, found.vocab, inst.type_id, inst.imm_u64);
+                    match service == 0 || meta == 0 || inst.op != |ir|::OP_BOUNDARY_CALL || inst.arg_a != application {
+                        true -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_UNRESOLVED_CALL, 0, 0, symbol),
+                        false -> {
+                            let rows: @mutable [|ir|::LoweredInst] = |ir|::insts_mut_slice(program);
+                            rows[id - 1].op = |ir|::OP_DESCRIPTOR_OP;
+                            rows[id - 1].arg_a = meta;
+                            rows[id - 1].selection = service;
+                        }
+                    };
+                }
+            };
+        },
+        false -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_UNRESOLVED_CALL, 0, 0, application)
+    };
+}
+
+machine descriptor_meta(
+    pool: @|types|::TypePool,
+    signature: u32,
+    op: |core|::CoreVocabulary,
+    result_type: u32,
+    count: u64
+) -> u32 {
+    let first: u64 = |types|::type_data_a(pool, signature) as u64;
+    let task: bool8 = op.tag == |core|::CV_TASK_REGISTER;
+    let segment: bool8 = op.tag == |core|::CV_SEGMENT_SELECTOR;
+    let meta: u32 = match {
+        |types|::type_kind(pool, signature) != |types|::TY_KIND_MACHINE || (|types|::type_data_b(pool, signature) as u64) != count -> 0,
+        count == 0 && result_type == |types|::TYPE_U16 ->
+            match {
+                task && op.sub == |core|::TASK_REG_READ -> |ir|::pack_descriptor_op_meta(READ_TASK, 0, 0),
+                segment && op.sub == |core|::SEG_SEL_READ_CODE -> |ir|::pack_descriptor_op_meta(READ_SEGMENT, 0, 0),
+                segment && op.sub >= |core|::SEG_SEL_READ_DATA && op.sub <= |core|::SEG_SEL_READ_GS ->
+                    |ir|::pack_descriptor_op_meta(READ_SEGMENT, op.sub - 2, 0),
+                _ -> 0
+            },
+        result_type != |types|::TYPE_U8 || first > pool.args.length || count > pool.args.length - first -> 0,
+        (task && op.sub == |core|::TASK_REG_ACTIVATE && count == 4) || (segment && (op.sub == |core|::SEG_SEL_RELOAD_CODE || op.sub == |core|::SEG_SEL_RELOAD_DATA) && count == 3) -> {
+            let entries: u64 = array_count(pool, |types|::pool_args_get(pool, first), |types|::REF_ACCESS_MUTABLE, |types|::TYPE_U64);
+            let selector: u32 = |types|::pool_args_get(pool, first + count - 2);
+            let scratch: u64 = array_count(pool, |types|::pool_args_get(pool, first + count - 1), |types|::REF_ACCESS_MUTABLE, |types|::TYPE_U8);
+            match {
+                entries == 0 || entries > 8192 || selector != |types|::TYPE_U16 || scratch != 10 -> 0,
+                task && (entries < 2 || array_count(pool, |types|::pool_args_get(pool, first + 1), |types|::REF_ACCESS_SHARED, |types|::TYPE_U8) != 104) -> 0,
+                task -> |ir|::pack_descriptor_op_meta(ACTIVATE_TASK, 0, entries as u16),
+                op.sub == |core|::SEG_SEL_RELOAD_CODE -> |ir|::pack_descriptor_op_meta(RELOAD_SEGMENTS, 0, entries as u16),
+                _ -> |ir|::pack_descriptor_op_meta(RELOAD_SEGMENTS, 1, entries as u16)
+            }
+        },
+        _ -> 0
+    };
+    meta
+}
+
+machine array_count(
+    pool: @|types|::TypePool,
+    reference: u32,
+    access: u32,
+    element: u32
+) -> u64 {
+    let array: u32 = |types|::type_data_a(pool, reference);
+    let count: u64 = match |types|::type_kind(pool, reference) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(pool, reference) == access
+            && |types|::type_data_a(pool, array) == element {
+        true ->
+            match |types|::array_length(pool, array) {
+                |types|::FixedArrayLength::Literal { value } -> value,
+                _ -> 0
+            },
+        false -> 0
+    };
+    count
+}

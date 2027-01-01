@@ -316,8 +316,11 @@ impl AdmittedInstalledEntryExecution {
             || entry.machine != scope.machine()
             || entry.operation != scope.operation()
             || entry.entry().target().architecture != target::Architecture::X86_64
-            || (!scope.fatal_entries().is_empty()
-                && scope.interrupt_delivery_assumption().is_none())
+            || scope
+                .interrupt_delivery_assumption()
+                .is_none_or(|assumption| {
+                    assumption.psi != current.psi() || assumption.installation != scope.operation()
+                })
             || scope.bootstrap_assumption().is_none_or(|assumption| {
                 assumption.psi != current.psi() || assumption.installation != scope.operation()
             })

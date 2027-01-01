@@ -101,7 +101,13 @@ pub(super) fn plan_machine_states(
             if let Some(requirement) = member_requirement {
                 let state_signature = context.syntax.items.state_signature(requirement.signature);
                 let reaches_span = state_signature.service_reaches;
-                if !reaches_span.is_empty() {
+                // An installation-bound row is an upper bound. The
+                // implementation's explicit selection, including reaches
+                // none, supplies the actual effects replayed at settlement.
+                if !reaches_span.is_empty()
+                    && !(state_signature.service_reach_is_installation_bound
+                        && !machine_decl.service_reach_keyword_source_spans.is_empty())
+                {
                     let mut trait_param_names: Vec<&str> = Vec::new();
                     if let Some(trait_item) = context.item_for_symbol(requirement.owner.raw())
                         && let Item::Trait(trait_def) = context.syntax.items.item(trait_item)

@@ -1228,9 +1228,21 @@ pub(super) fn walk_with_publication_body(
                     "assembly linear disposal parameter has no structural type",
                 ));
             };
+            // Selecting a physical representation replaces the opaque shape
+            // with its carrier fields. Only the opaque side of the verified
+            // representation relation still owns this token, never the carrier.
+            let representations = &module.types.opaque_representations;
+            let represented_opaque = representations
+                .binary_search_by_key(&declaration.id, |binding| binding.opaque)
+                .ok()
+                .is_some_and(|i| {
+                    let binding = &representations[i];
+                    binding.opaque_storage_identity == declaration.identity
+                        && binding.carrier != declaration.id
+                });
             if param.access != StructuralAccess::Owned
                 || param.multiplicity != terminal_psi::StructuralMultiplicity::Linear
-                || !matches!(declaration.shape, StructuralTypeShape::Opaque)
+                || !(matches!(declaration.shape, StructuralTypeShape::Opaque) || represented_opaque)
                 || !declaration.owns_linear_claim
             {
                 return Err(Error::malformed(
@@ -1262,7 +1274,29 @@ pub(super) fn walk_with_publication_body(
     let must_effect_out = if !has_assembly_disposed {
         Vec::new()
     } else {
-        compute_must_execute_completion_effect(body, first)?
+        // Empty completion belongs only to the installed Pending protocol.
+        // Publication authenticates the core consumer. Replay also requires
+        // the same opaque type and domain as the permit-issuing operation.
+        // Installation admission proves the entire path before settlement.
+        let installed = module.is_some_and(|module| {
+            use language_core::static_interrupts::StaticInterruptOperation;
+            let [owned] = machine.structural_parameters.as_slice() else {
+                return false;
+            };
+            machine.declared_service_reach.as_deref() == Some(&[])
+                && !owned.qualifications.is_empty()
+                && module.interfaces.boundary_machines.iter().any(|boundary| {
+                    boundary
+                        .declaration
+                        .as_ref()
+                        .and_then(|decl| decl.execution.static_interrupt_operation())
+                        == Some(StaticInterruptOperation::BeginCompletion)
+                        && matches!(boundary.structural_parameters.as_slice(), [borrowed]
+                            if owned.structural_type == borrowed.structural_type
+                            && owned.qualifications == borrowed.qualifications)
+                })
+        });
+        compute_must_execute_completion_effect(machine, body, first, installed)?
     };
     arena.borrowed_roots.clear();
     arena.lent_window_roots.clear();
@@ -1794,134 +1828,68 @@ fn validate_successor_body(
     Ok(())
 }
 
-/// Forward must-execute analysis: `out[b]` is true iff every path from `entry` through `b`
-/// runs at least one hardware completion write (`PortWrite` or `ModelSpecificWrite`).
-fn compute_must_execute_completion_effect(
+/// At a join every incoming path must have performed the same prefix of
+/// the promised actions. This also detects a second iteration of a write
+/// loop, even when the first iteration dominated the exit.
+pub(super) fn compute_must_execute_completion_effect(
+    machine: &terminal_psi::TerminalMachine,
     body: BodyView<'_>,
     entry: usize,
+    installed: bool,
 ) -> Result<Vec<bool>, Error> {
+    use crate::plain_affine::completion_effects::{observed_in, required};
     use terminal_psi::machines::body_slab::OpTag;
+    let promised = required(machine).map_err(Error::malformed)?;
     let count = body.block_count();
-    let mut has_effect = Vec::with_capacity(count);
-    let mut any_effect = false;
-    for block_slot in 0..count {
-        let mut block_has_effect = false;
-        for op_index in 0..body.block_op_count(block_slot) {
-            if let Some((_, row)) = body.slab_op_row(block_slot, op_index) {
-                let Some(tag) = row.op_tag() else {
-                    return Err(Error::malformed("corrupt wave slab operation tag"));
-                };
-                if tag == OpTag::PortWrite {
-                    block_has_effect = true;
-                    break;
-                }
-                if tag != OpTag::RegisterAccess {
+    let mut completed = vec![false; count];
+    if promised.is_empty() && !installed {
+        return Ok(completed);
+    }
+    let mut incoming = vec![None; count];
+    incoming[entry] = Some(0usize);
+    let mut pending = vec![entry];
+    while let Some(slot) = pending.pop() {
+        let mut next = incoming[slot].expect("queued completion prefix");
+        for index in 0..body.block_op_count(slot) {
+            if let Some((_, row)) = body.slab_op_row(slot, index) {
+                let tag = row
+                    .op_tag()
+                    .ok_or(Error::malformed("corrupt wave slab operation tag"))?;
+                if !matches!(tag, OpTag::PortWrite | OpTag::RegisterAccess) {
                     continue;
                 }
             }
-            let operation = body.op_ref_at(block_slot, op_index)?;
-            if matches!(
-                operation.kind,
-                terminal_psi::OperationKind::PortWrite { .. }
-                    | terminal_psi::OperationKind::RegisterAccess {
-                        event: terminal_psi::RegisterAccessEvent::PortWrite { .. }
-                            | terminal_psi::RegisterAccessEvent::PortWrite16 { .. }
-                            | terminal_psi::RegisterAccessEvent::PortWrite32 { .. }
-                            | terminal_psi::RegisterAccessEvent::ModelSpecificWrite { .. },
-                        ..
-                    }
-            ) {
-                block_has_effect = true;
-                break;
+            let op = body.op_ref_at(slot, index)?;
+            if let Some(write) = observed_in(body, &op.kind, None).map_err(Error::malformed)? {
+                if promised.get(next) != Some(&write) {
+                    return Err(Error::malformed(
+                        "unexpected, repeated or out-of-order completion write",
+                    ));
+                }
+                next += 1;
             }
         }
-        any_effect |= block_has_effect;
-        has_effect.push(block_has_effect);
-    }
-    if !any_effect {
-        for block_slot in 0..count {
-            let mut outcome = Ok(());
-            body.visit_successor_targets_at(block_slot, |target| {
-                if outcome.is_err() {
-                    return;
+        completed[slot] = next == promised.len();
+        for successor in body.term_ref_at(slot)?.successor_target_iter() {
+            let target = body
+                .block_slot(successor)
+                .ok_or(Error::malformed("completion successor outside the machine"))?;
+            let state = incoming
+                .get_mut(target)
+                .ok_or(Error::malformed("completion successor outside the machine"))?;
+            match *state {
+                None => {
+                    *state = Some(next);
+                    pending.push(target);
                 }
-                match index(target.get()) {
-                    Ok(target_idx) if target_idx < count => {}
-                    Ok(_) => {
-                        outcome = Err(Error::malformed("successor block is outside the machine"));
-                    }
-                    Err(error) => outcome = Err(error),
+                Some(prior) if prior != next => {
+                    return Err(Error::malformed(
+                        "completion paths disagree on the performed effects",
+                    ));
                 }
-            })?;
-            outcome?;
-        }
-        return Ok(has_effect);
-    }
-    let mut succ_offsets: Vec<usize> = Vec::with_capacity(count + 1);
-    let mut succ_targets: Vec<usize> = Vec::new();
-    succ_offsets.push(0);
-    for block_slot in 0..count {
-        let row_start = succ_targets.len();
-        let mut outcome = Ok(());
-        body.visit_successor_targets_at(block_slot, |target| {
-            if outcome.is_err() {
-                return;
-            }
-            match index(target.get()) {
-                Ok(target_idx) if target_idx < count => {
-                    if !succ_targets[row_start..].contains(&target_idx) {
-                        succ_targets.push(target_idx);
-                    }
-                }
-                Ok(_) => {
-                    outcome = Err(Error::malformed("successor block is outside the machine"));
-                }
-                Err(error) => outcome = Err(error),
-            }
-        })?;
-        outcome?;
-        succ_offsets.push(succ_targets.len());
-    }
-    let mut reachable = vec![false; count];
-    let mut worklist = std::collections::VecDeque::new();
-    reachable[entry] = true;
-    worklist.push_back(entry);
-    while let Some(block) = worklist.pop_front() {
-        for &next in &succ_targets[succ_offsets[block]..succ_offsets[block + 1]] {
-            if !reachable[next] {
-                reachable[next] = true;
-                worklist.push_back(next);
+                Some(_) => {}
             }
         }
     }
-    let mut must_in = vec![true; count];
-    must_in[entry] = false;
-    let mut must_out: Vec<bool> = (0..count)
-        .map(|block_index| {
-            reachable[block_index] && (must_in[block_index] || has_effect[block_index])
-        })
-        .collect();
-    worklist.clear();
-    for block_index in 0..count {
-        if reachable[block_index] && !must_out[block_index] {
-            worklist.push_back(block_index);
-        }
-    }
-    while let Some(block_index) = worklist.pop_front() {
-        for &successor_index in
-            &succ_targets[succ_offsets[block_index]..succ_offsets[block_index + 1]]
-        {
-            if must_in[successor_index] {
-                must_in[successor_index] = false;
-                let next_out = has_effect[successor_index];
-                if must_out[successor_index] != next_out {
-                    must_out[successor_index] = next_out;
-                    if !next_out {
-                        worklist.push_back(successor_index);
-                    }
-                }
-            }
-        }
-    }
-    Ok(must_out)
+    Ok(completed)
 }

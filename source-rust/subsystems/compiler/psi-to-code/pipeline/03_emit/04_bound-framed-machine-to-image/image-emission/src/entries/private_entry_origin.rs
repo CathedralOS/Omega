@@ -308,10 +308,9 @@ fn collect<'a>(body: &'a ObjectArtifact, entries: &mut Vec<EntryOrigin<'a>>) -> 
                     ));
                 }
             }
-            if !scope.fatal_entries().is_empty() && scope.interrupt_delivery_assumption().is_none()
-            {
+            if scope.interrupt_delivery_assumption().is_none() {
                 return Err(Error::Mismatch(
-                    "fatal private entry lost its installed delivery condition",
+                    "interrupt entry lost its installed delivery condition",
                 ));
             }
             let anchor = scope.context_anchor().ok_or(Error::Mismatch(

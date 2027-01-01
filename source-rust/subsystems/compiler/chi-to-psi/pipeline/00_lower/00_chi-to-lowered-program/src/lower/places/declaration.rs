@@ -1287,6 +1287,11 @@ fn expression_homes<'b>(
                 expression_homes(input, slots, homes);
             }
         }
+        ExpressionKind::DescriptorControl(operation) => {
+            for (input, _) in operation.inputs() {
+                expression_homes(input, slots, homes);
+            }
+        }
         ExpressionKind::SavedSubject(_)
         | ExpressionKind::Integer(_)
         | ExpressionKind::WideInteger(_)

@@ -1,4 +1,4 @@
-// Role: settles `NativeCallbackPlacement`s for installed interrupt registrations and verifies the unique timer destination slot commitment.
+// Role: settles `NativeCallbackPlacement`s for installed interrupt registrations and verifies the unique context recovery destination slot commitment.
 
 use application_identity::callback_declarations::PrivateCallbackSlotSelection;
 use calling_conventions::{BoundaryCallingApplication, NativePlace};
@@ -24,7 +24,7 @@ pub fn settle_installed_callback_placements(
         if registrar.target != target_profile.native_target() {
             return Err("installed registrar calling plan belongs to another target".into());
         }
-        let mut timer_destinations = 0usize;
+        let mut recovery_destinations = 0usize;
         for callback in &registration.callbacks {
             if callback.registrar_machine != registration.machine
                 || callback.registrar != registration.operation
@@ -71,27 +71,35 @@ pub fn settle_installed_callback_placements(
                     layout,
                 )?;
                 if slot.application_commitment == registration.slot_commitment {
-                    require_timer_slot(registration, slot)?;
-                    timer_destinations += 1;
+                    require_recovery_slot(module, registration, slot)?;
+                    recovery_destinations += 1;
                 }
             }
             placements.push(placement);
         }
-        if timer_destinations != 1 {
+        if recovery_destinations != 1 {
             return Err(format!(
-                "installation timer slot resolves to {timer_destinations} callback destinations; exactly one is required"
+                "installation context recovery slot resolves to {recovery_destinations} callback destinations; exactly one is required"
             ));
         }
     }
     Ok(placements)
 }
 
-fn require_timer_slot(
+fn require_recovery_slot(
+    module: &TerminalModule,
     registration: &TerminalInstalledInterruptRegistration,
     slot: &PrivateCallbackSlotSelection,
 ) -> Result<(), String> {
-    if slot.application_encoding.as_ref() != registration.slot_encoding.as_slice() {
-        return Err("installed timer destination changed its exact slot application".into());
+    if module
+        .identities
+        .text(registration.slot_declaration.identity())
+        != Some(slot.declaration_identity.as_ref())
+        || slot.application_encoding.as_ref() != registration.slot_encoding.as_slice()
+    {
+        return Err(
+            "installed context recovery destination changed its exact slot application".into(),
+        );
     }
     Ok(())
 }

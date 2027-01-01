@@ -2154,7 +2154,7 @@ fn emit_register_clobbers(
     }
 }
 
-fn resolve_single_asm_service(
+pub(super) fn resolve_single_asm_service(
     lowerer: &mut BodyLowerer<'_, '_>,
     service: super::context::IntrinsicService,
     source: SourceOrigin,

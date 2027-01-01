@@ -509,6 +509,7 @@ pub fn attach_native_services(
             .declaration
             .as_mut()
             .ok_or("missing native declaration")?;
+        let provisional = declaration.source.clone();
         declaration.service_declaration = service.commitment();
         if declaration.source.specialization.is_none()
             && let Some(operands) = roots.specialized_boundary_operands(boundary_id)
@@ -663,6 +664,42 @@ pub fn attach_native_services(
             .declaration
             .as_ref()
             .ok_or("missing native declaration")?;
+        if declaration.source != provisional {
+            let scope = &mut module.scalars.scalar_applications.proof_scope;
+            if let Some(id) = scope
+                .callable_declaration(terminal_psi::TargetMachineCallable::Boundary(boundary_id))
+            {
+                let index =
+                    id.0.checked_sub(1)
+                        .ok_or("invalid native proof declaration ID")? as usize;
+                let handle = scope
+                    .declarations
+                    .iter()
+                    .nth(index)
+                    .map(|(handle, _)| handle)
+                    .ok_or("missing native proof declaration")?;
+                let terminal_psi::ProofScopeDeclaration::Callable(previous) =
+                    scope.declarations.get_mut(handle)
+                else {
+                    return Err("native proof declaration is not callable");
+                };
+                if previous != &provisional {
+                    return Err("native proof scope did not describe the original requirement");
+                }
+                let key = scope
+                    .callable_headers
+                    .iter()
+                    .find(|(_, header)| header.declaration == id)
+                    .map(|(key, _)| key)
+                    .ok_or("missing native proof header")?;
+                let header = scope.callable_headers.get_mut(key);
+                if header.callable.as_ref() != Ok(&provisional.callable) {
+                    return Err("native proof header did not describe the original requirement");
+                }
+                header.callable = Ok(declaration.source.callable);
+                *previous = declaration.source.clone();
+            }
+        }
         let schema_key = (owner_declaration.0, service_identity.0);
         if let Some(position) = schemas.get(schema_key).copied().flatten() {
             let existing = &module.interfaces.service_schemas[position];
@@ -852,14 +889,17 @@ pub fn attach_native_services(
                         invokes_synchronously: false,
                     });
                 }
+                let native_ordinal = callback
+                    .native_ordinal
+                    .ok_or("installed binder cannot occupy a native parameter")?;
                 abi_direct_callbacks.push(terminal_psi::CallingDirectCallback {
-                    identity: NativeParameterId::new((callback.native_ordinal as u64) + 1)
+                    identity: NativeParameterId::new((native_ordinal as u64) + 1)
                         .expect("nonzero native callback parameter id"),
-                    native_ordinal: callback.native_ordinal,
+                    native_ordinal,
                     binder: callback.binder_id,
                     requirement: inbound_req_id,
                 });
-                occupied_callback_ordinals.push(callback.native_ordinal);
+                occupied_callback_ordinals.push(native_ordinal);
             }
             abi_binders.sort_unstable_by_key(|row| row.static_machine_ordinal);
             abi_direct_callbacks.sort_unstable_by_key(|row| row.native_ordinal);

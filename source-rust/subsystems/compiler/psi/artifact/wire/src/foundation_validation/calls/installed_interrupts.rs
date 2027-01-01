@@ -44,18 +44,10 @@ pub fn validate(module: &TerminalModule) -> Result<(), CodecError> {
         return Ok(());
     }
     if !calls_sorted_unique {
-        // Stable sort preserves last-seen boundary when duplicate (machine, operation) keys exist.
-        calls.sort_by_key(|&(key, _, _)| key);
-        let mut write = 0usize;
-        for read in 0..calls.len() {
-            if write > 0 && calls[write - 1].0 == calls[read].0 {
-                calls[write - 1].1 = calls[read].1;
-            } else {
-                calls[write] = calls[read];
-                write += 1;
-            }
+        calls.sort_unstable_by_key(|&(key, _, _)| key);
+        if calls.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return malformed("interrupt installation has no unique exact core operation");
         }
-        calls.truncate(write);
     }
     let mut previous = None;
     let mut call_cursor = 0usize;
@@ -134,9 +126,13 @@ pub fn validate(module: &TerminalModule) -> Result<(), CodecError> {
             return malformed("interrupt installation has no checked callback selection");
         }
         let mut previous_callback = None;
-        for callback in &registration.callbacks {
+        for (ordinal, callback) in registration.callbacks.iter().enumerate() {
             if callback.registrar_machine != registration.machine
                 || callback.registrar != registration.operation
+                || callback.static_machine_ordinal as usize != ordinal
+                || callback.boundary.is_none()
+                || callback.calling_owner_application.is_empty()
+                || callback.requirement.is_empty()
                 || !callback.entry_admitted
                 || previous_callback.is_some_and(|previous| previous >= callback.application_index)
             {

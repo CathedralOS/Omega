@@ -975,3 +975,95 @@ public machine test_reach_heapsort_union_unsorted_closure_and_policy_sig_compact
         outcome
     }
 }
+
+public machine test_install_work_only_extends_its_own_installer()
+    satisfies Stage05PublicationTests::run
+    crashes? Trap
+{
+    // Both specializations publish service 4. Only the first selects
+    // a Work requiring interrupt enablement (service 9).
+    let machines: [|reach|::MachineReachInput; 4] = [
+        reach_input(false, 0, 1),
+        reach_input(false, 1, 1),
+        reach_input(true, 0, 0),
+        reach_input(true, 0, 0)
+    ];
+    let offsets: [u32; 5] = [0, 0, 0, 0, 0];
+    let calls: [u64; 2] = [10, 11];
+    let boundaries: [|reach|::BoundaryReachInput; 2] = [
+        |reach|::BoundaryReachInput {
+            boundary_id: 10,
+            ceiling_start: 0,
+            ceiling_count: 1,
+            has_install_work: true,
+            install_work_machine: 2
+        },
+        |reach|::BoundaryReachInput {
+            boundary_id: 11,
+            ceiling_start: 0,
+            ceiling_count: 1,
+            has_install_work: true,
+            install_work_machine: 3
+        }
+    ];
+    let fixed: [u64; 1] = [4];
+    mutable rows: [u64; 8] = [0, 0, 0, 0, 9, 0, 0, 0];
+    mutable counts: [u64; 4] = [0, 0, 1, 0];
+    mutable slots: [|reach|::ReachSlot; 4];
+    mutable links: [|reach|::ReachLink; 2];
+    mutable scratch: [u64; 2];
+    let status: u64 = |reach|::propagate_service_reach(
+        @machines[..],
+        @offsets[..],
+        @offsets[0..0],
+        @calls[..],
+        @boundaries[..],
+        @fixed[..],
+        @mutable rows[..],
+        @mutable counts[..],
+        2,
+        @mutable slots[..],
+        @mutable links[..],
+        @mutable scratch[..]
+    );
+    fail_if(status != |reach|::REACH_OK);
+    fail_if(counts[0] != 2 || rows[0] != 4 || rows[1] != 9);
+    fail_if(counts[1] != 1 || rows[2] != 4);
+}
+
+public machine test_permit_binds_controller_without_invoking_it()
+    satisfies Stage05PublicationTests::run
+    crashes? Trap
+{
+    // Binding a controller in BeginCompletion publishes no invocation edge.
+    // Its actual call in the second machine still requires the controller row.
+    let machines: [|reach|::MachineReachInput; 3] = [
+        reach_input(false, 0, 1),
+        reach_input(false, 1, 0),
+        reach_input(true, 0, 0)
+    ];
+    let offsets: [u32; 4] = [0, 0, 1, 1];
+    let callees: [u32; 1] = [2];
+    let calls: [u64; 1] = [10];
+    let boundaries: [|reach|::BoundaryReachInput; 1] = [|reach|::BoundaryReachInput { boundary_id: 10, ceiling_start: 0, ceiling_count: 0, has_install_work: false, install_work_machine: 2 }];
+    mutable rows: [u64; 6] = [0, 0, 0, 0, 4, 9];
+    mutable counts: [u64; 3] = [0, 0, 2];
+    mutable slots: [|reach|::ReachSlot; 3];
+    mutable links: [|reach|::ReachLink; 1];
+    mutable scratch: [u64; 2];
+    let status: u64 = |reach|::propagate_service_reach(
+        @machines[..],
+        @offsets[..],
+        @callees[..],
+        @calls[..],
+        @boundaries[..],
+        @calls[0..0],
+        @mutable rows[..],
+        @mutable counts[..],
+        2,
+        @mutable slots[..],
+        @mutable links[..],
+        @mutable scratch[..]
+    );
+    fail_if(status != |reach|::REACH_OK || counts[0] != 0 || counts[1] != 2 || rows[2] != 4 || rows[3] != 9);
+}

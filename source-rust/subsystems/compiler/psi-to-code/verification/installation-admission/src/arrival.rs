@@ -157,28 +157,20 @@ pub fn compose(
     requirements: &mut [InstalledInterruptStackRequirement],
     physical_entry: Option<InstalledPhysicalStackRoot>,
 ) -> Result<(), Error> {
-    if scope.fatal_entries().is_empty() {
-        if requirements.iter().any(|row| row.arrival.is_some()) {
-            return Err(Error::Mismatch(
-                "single timer demand has an unrelated arrival composition",
-            ));
-        }
-        return Ok(());
-    }
     let delivery = scope
         .interrupt_delivery_assumption()
         .ok_or(Error::Mismatch(
-            "fatal arrival composition lacks its explicit delivery condition",
+            "arrival composition lacks its explicit delivery condition",
         ))?;
     if entries.len() != scope.fatal_entries().len() + scope.acknowledgement_entries().len()
         || requirements.len() != entries.len()
     {
         return Err(Error::Mismatch(
-            "fatal arrival composition lost part of its entry roster",
+            "arrival composition lost part of its entry roster",
         ));
     }
     let _anchor = scope.context_anchor().ok_or(Error::Mismatch(
-        "arrival composition has no exact timer anchor",
+        "arrival composition has no exact context recovery gate",
     ))?;
     let req_index =
         if requirements.len() > 1 && !requirements.is_sorted_by_key(|row| row.placement_index) {
@@ -308,13 +300,13 @@ pub fn compose(
     }
     if arch_mask != u32::MAX {
         return Err(Error::Mismatch(
-            "fatal installation does not cover every architectural exception destination",
+            "installed delivery profile does not cover every architectural exception destination",
         ));
     }
     let physical_entry = physical_entry
         .filter(|root| root.semantic_entry == delivery.entry)
         .ok_or(Error::Mismatch(
-            "fatal arrival has no matching physical entry stack provision",
+            "arrival has no matching physical entry stack provision",
         ))?;
     let mut domain_peaks = DomainPeakTable::new();
     let mut history = [0usize; 3];
@@ -607,6 +599,33 @@ mod tests {
 
     fn machine(raw: u64) -> MachineId {
         MachineId::new(raw).unwrap()
+    }
+
+    #[test]
+    fn a_returning_handler_cannot_share_a_reloaded_stack_top_with_a_nested_arrival() {
+        let entry = |vector, domain| Entry {
+            placement: usize::from(vector),
+            vector,
+            domain: Some(domain),
+            bytes: 64,
+            alignment: 16,
+        };
+        let check = |nested_domain| {
+            super::histories(
+                &[entry(32, 1), entry(2, nested_domain)],
+                [Some(1), None],
+                &mut [0; 3],
+                1,
+                &mut DomainPeakTable::new(),
+            )
+        };
+        assert!(check(2).is_ok());
+        assert!(matches!(
+            check(1),
+            Err(ArrivalCompositionError::Mismatch(
+                "simultaneous arrivals reload one dedicated stack top"
+            ))
+        ));
     }
 
     #[test]

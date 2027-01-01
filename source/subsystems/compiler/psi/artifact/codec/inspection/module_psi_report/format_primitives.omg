@@ -302,6 +302,61 @@ machine write_attachment_identity(
 // Section 1: Header line
 // ============================================================================
 
+// A unique installation can be reviewed directly. Never choose one of
+// several operations for the caller.
+machine write_entry(
+    cursor: @mutable ReportCursor,
+    output_bytes: @mutable [u8],
+    entry: |prefix|::CallableEntry
+) {
+    match entry {
+        |prefix|::CallableEntry::None -> write_slice(cursor, output_bytes, "none"),
+        |prefix|::CallableEntry::Machine { id } -> {
+            write_slice(cursor, output_bytes, "machine:");
+            write_u64(cursor, output_bytes, id);
+        },
+        |prefix|::CallableEntry::Boundary { id } -> {
+            write_slice(cursor, output_bytes, "boundary:");
+            write_u64(cursor, output_bytes, id);
+        }
+    };
+}
+
+machine write_installation(
+    cursor: @mutable ReportCursor,
+    output_bytes: @mutable [u8],
+    entry: |prefix|::CallableEntry,
+    count: u64,
+    owner: u64,
+    operation: u64,
+    vocab: u64,
+    fingerprint: @[u8; 32]
+) {
+    match count > 0 {
+        true -> {
+            write_slice(cursor, output_bytes, "psi interrupt_installation count=");
+            write_u64(cursor, output_bytes, count);
+            match count == 1 {
+                true -> {
+                    write_slice(cursor, output_bytes, " entry=");
+                    write_entry(cursor, output_bytes, entry);
+                    write_slice(cursor, output_bytes, " machine=");
+                    write_u64(cursor, output_bytes, owner);
+                    write_slice(cursor, output_bytes, " operation=");
+                    write_u64(cursor, output_bytes, operation);
+                    write_slice(cursor, output_bytes, " vocabulary=");
+                    write_u64(cursor, output_bytes, vocab);
+                    write_slice(cursor, output_bytes, " fingerprint=");
+                    write_hex_fingerprint(cursor, output_bytes, fingerprint);
+                },
+                false -> {}
+            };
+            write_byte(cursor, output_bytes, 10u8);
+        },
+        false -> {}
+    };
+}
+
 machine write_header(
     cursor: @mutable ReportCursor,
     output_bytes: @mutable [u8],
@@ -311,19 +366,8 @@ machine write_header(
     write_slice(cursor, output_bytes, "psi selected_machine=");
     write_slice(cursor, output_bytes, selected);
     write_slice(cursor, output_bytes, " entry=");
-    match entry {
-        |prefix|::CallableEntry::None -> write_slice(cursor, output_bytes, "none\n"),
-        |prefix|::CallableEntry::Machine { id } -> {
-            write_slice(cursor, output_bytes, "machine:");
-            write_u64(cursor, output_bytes, id);
-            write_byte(cursor, output_bytes, 10u8);
-        },
-        |prefix|::CallableEntry::Boundary { id } -> {
-            write_slice(cursor, output_bytes, "boundary:");
-            write_u64(cursor, output_bytes, id);
-            write_byte(cursor, output_bytes, 10u8);
-        }
-    };
+    write_entry(cursor, output_bytes, entry);
+    write_byte(cursor, output_bytes, 10u8);
 }
 
 // ============================================================================
@@ -634,17 +678,23 @@ machine write_fingerprint(
     output_bytes: @mutable [u8],
     fingerprint: @[u8; 32]
 ) {
+    write_slice(cursor, output_bytes, "psi program_fingerprint=");
+    write_hex_fingerprint(cursor, output_bytes, fingerprint);
+    write_byte(cursor, output_bytes, 10u8);
+}
+
+machine write_hex_fingerprint(
+    cursor: @mutable ReportCursor,
+    output_bytes: @mutable [u8],
+    fingerprint: @[u8; 32]
+) {
     mutable hex: [u8; 64];
     let encoded: |digest|::HexEncodeResult = |digest|::hex_encode(@fingerprint[..], @mutable hex[..]);
     match encoded.ok && encoded.out_len == 64u64 {
         false -> {
             cursor.ok = false;
         },
-        true -> {
-            write_slice(cursor, output_bytes, "psi program_fingerprint=");
-            write_slice(cursor, output_bytes, @hex[..]);
-            write_byte(cursor, output_bytes, 10u8);
-        }
+        true -> write_slice(cursor, output_bytes, @hex[..])
     };
 }
 

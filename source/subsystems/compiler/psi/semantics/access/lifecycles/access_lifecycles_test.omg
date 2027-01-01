@@ -255,6 +255,10 @@ public machine view_content_dfs_and_storage_roles_test()
     assert_true(!|access_lifecycles|::validate_storage_roles(|access_lifecycles|::OP_VIEW, 12u32, 100u32, false, 0u32, @domains[..]));
     // BackedRange carrier (has_region_field == true) checks `granted` on region_carrier (200u32).
     assert_true(|access_lifecycles|::validate_storage_roles(|access_lifecycles|::OP_VIEW, 12u32, 100u32, true, 200u32, @domains[..]));
+    // The same view can read two BackedRange specializations. Each keeps
+    // the grant of its own nested region, including when the other is writable.
+    assert_true(|access_lifecycles|::validate_storage_roles(|access_lifecycles|::OP_VIEW, 10u32, 300u32, true, 100u32, @domains[..]));
+    assert_true(!|access_lifecycles|::validate_storage_roles(|access_lifecycles|::OP_VIEW, 12u32, 300u32, true, 100u32, @domains[..]));
     assert_true(!|access_lifecycles|::validate_storage_roles(|access_lifecycles|::OP_VIEW, 10u32, 100u32, true, 200u32, @domains[..]));
     assert_true(!|access_lifecycles|::validate_storage_roles(|access_lifecycles|::OP_VIEW, 12u32, 100u32, true, 0u32, @domains[..]));
     // Retired legacy ops (1, 2, 3) and unknown ops fail closed.

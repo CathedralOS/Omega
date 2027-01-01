@@ -17,6 +17,7 @@ use terminal_semantics::descriptor_results::{
 use terminal_semantics::synchronous_calls::SynchronousCallGraph;
 
 use crate::AdmittedInstalledInterruptHelper;
+mod completion;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Token {
@@ -296,6 +297,7 @@ pub(super) fn validate(
                 "installation completion changed its owned acknowledgement contract".into(),
             );
         }
+        let policy = completion::Policy::new(module, registration)?;
         for callback in &registration.callbacks {
             let occurrence = lookup_occurrence(callback.application_index)
                 .ok_or("installed handler has no retained executable occurrence")?;
@@ -325,7 +327,7 @@ pub(super) fn validate(
                 && body.structural_parameters[0].structural_type == acknowledgement.structural_type;
             let parameters = if callback.application_index == acknowledgement_entry {
                 if !is_ack_handler {
-                    return Err("the selected timer slot does not supply the exact owned acknowledgement contract".into());
+                    return Err("the x86 context recovery slot does not supply the exact owned acknowledgement contract".into());
                 }
                 vec![(0, Token::Acknowledgement)]
             } else if is_ack_handler {
@@ -333,6 +335,9 @@ pub(super) fn validate(
             } else {
                 Vec::new()
             };
+            if is_ack_handler {
+                policy.verify(module, &invocations, body)?;
+            }
             check_closure(
                 module,
                 &graph,
@@ -604,8 +609,11 @@ fn check_closure<'a>(
             parameters.dedup();
             if call.callees.is_empty() && !parameters.is_empty() {
                 return Err(format!(
-                    "arrival invocation {:?} forwards a token without an exact selected body",
+                    "arrival invocation {:?} in {:?} forwards a token without an exact selected body",
                     call.site,
+                    body.declaration
+                        .as_ref()
+                        .and_then(|d| module.identities.text(d.machine.identity())),
                 ));
             }
             for &callee in &call.callees {
@@ -905,6 +913,11 @@ pub(super) fn selected_body(
             "operation {operation:?} selected helper has no unique checked body"
         ));
     };
+    if !terminal_semantics::borrowed_storage::matches_helper_contract(module, selection, body) {
+        return Err(format!(
+            "operation {operation:?} changed the internal helper at ordinal {ordinal}"
+        ));
+    }
     Ok(body.id)
 }
 
@@ -971,19 +984,22 @@ pub(super) fn acknowledgement_entry(
         };
         let slot = crate::callback_destination_slot(module, profile, registrar, layout)?;
         if slot.application_commitment == registration.slot_commitment {
-            if slot.application_encoding.as_ref() != registration.slot_encoding.as_slice() {
+            if module
+                .identities
+                .text(registration.slot_declaration.identity())
+                != Some(slot.declaration_identity.as_ref())
+                || slot.application_encoding.as_ref() != registration.slot_encoding.as_slice()
+            {
                 return Err(
                     "installed acknowledgement slot changed its complete application".into(),
                 );
             }
             if selected.replace(callback.application_index).is_some() {
-                return Err(
-                    "installation names more than one acknowledgement-producing destination".into(),
-                );
+                return Err("installation names more than one context recovery destination".into());
             }
         }
     }
-    selected.ok_or_else(|| "installation has no acknowledgement-producing destination".into())
+    selected.ok_or_else(|| "installation has no context recovery destination".into())
 }
 
 struct Call<'a> {

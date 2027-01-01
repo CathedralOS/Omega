@@ -748,23 +748,8 @@ fn project_root<Publisher>(
         }
     }
     let mut calling_positions_by_commitment: Option<Vec<([u8; 32], usize)>> = None;
-    for callback in artifact
-        .semantic_module()
-        .interfaces
-        .callback_applications
-        .iter()
-        .chain(
-            artifact
-                .semantic_module()
-                .interfaces
-                .installed_interrupt_registrations
-                .iter()
-                .flat_map(|registration| registration.callbacks.iter()),
-        )
-    {
-        if callback.entry_admitted
-            && let Some(boundary) = callback.boundary
-        {
+    for callback in crate::provider_execution_inputs::inbound_entries(artifact.semantic_module()) {
+        if let Some(boundary) = callback.boundary {
             let program = calling_program.get_or_insert_with(|| {
                 crate::calling_policy_plans::CallingProgram::new(Arc::clone(artifact))
             });

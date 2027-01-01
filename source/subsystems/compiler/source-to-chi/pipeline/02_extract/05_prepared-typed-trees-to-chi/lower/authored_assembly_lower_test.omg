@@ -5,6 +5,7 @@
 use {syntax_trees_text}/statements/assembly.omg;
 use {compiler_foundation}/language-core/bundled_files.omg;
 use {compiler_foundation}/language-core/core_vocabulary.omg;
+use lower/descriptor_control.omg;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use {syntax_trees_text}/types/types.omg as type_references;
 use {syntax_trees_text}/expressions/values.omg as expression_values;
@@ -378,6 +379,78 @@ public machine test_assembly_target_and_fence_hint_twins()
     |support|::require_ok(!|syntax_lowerer|::is_ok(@program) && program.refusal.kind == |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
 
     |support|::release_lower_stack(move tables, move resolved, move typed, move prepared, move parameters, move clauses, move program);
+}
+
+public machine test_sealed_descriptor_shapes()
+    satisfies AuthoredAssemblyLoweringTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |support|::create_typed();
+    let read: u32 = |support|::intern_machine_type(@mutable typed, 0, 0, |typed_syntax_side_table|::TYPE_U16);
+    let gs: |core_vocabulary|::CoreVocabulary = |core_vocabulary|::core_vocabulary_new(
+        |core_vocabulary|::CV_SEGMENT_SELECTOR,
+        |core_vocabulary|::SEG_SEL_READ_GS
+    );
+    |support|::require_ok(|descriptor_control|::descriptor_meta(@typed.pool, read, gs, |typed_syntax_side_table|::TYPE_U16, 0) == |lowered_program|::pack_descriptor_op_meta(
+        137,
+        5,
+        0
+    ));
+    |support|::require_ok(|descriptor_control|::descriptor_meta(@typed.pool, read, gs, |typed_syntax_side_table|::TYPE_U8, 0) == 0);
+    let activate: |core_vocabulary|::CoreVocabulary = |core_vocabulary|::core_vocabulary_new(
+        |core_vocabulary|::CV_TASK_REGISTER,
+        |core_vocabulary|::TASK_REG_ACTIVATE
+    );
+    let valid: u32 = task_signature(@mutable typed, 4, |typed_syntax_side_table|::REF_ACCESS_MUTABLE, 104);
+    let shared: u32 = task_signature(@mutable typed, 4, |typed_syntax_side_table|::REF_ACCESS_SHARED, 104);
+    let short: u32 = task_signature(@mutable typed, 1, |typed_syntax_side_table|::REF_ACCESS_MUTABLE, 104);
+    let malformed: u32 = task_signature(@mutable typed, 4, |typed_syntax_side_table|::REF_ACCESS_MUTABLE, 103);
+    |support|::require_ok(|descriptor_control|::descriptor_meta(@typed.pool, valid, activate, |typed_syntax_side_table|::TYPE_U8, 4) == |lowered_program|::pack_descriptor_op_meta(
+        134,
+        0,
+        4
+    ));
+    |support|::require_ok(|descriptor_control|::descriptor_meta(@typed.pool, shared, activate, |typed_syntax_side_table|::TYPE_U8, 4) == 0);
+    |support|::require_ok(|descriptor_control|::descriptor_meta(@typed.pool, short, activate, |typed_syntax_side_table|::TYPE_U8, 4) == 0);
+    |support|::require_ok(|descriptor_control|::descriptor_meta(@typed.pool, malformed, activate, |typed_syntax_side_table|::TYPE_U8, 4) == 0);
+    |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+
+    machine task_signature(
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+        count: u64,
+        access: u32,
+        size: u64
+    ) -> u32
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        let table: u32 = array_ref(typed, |typed_syntax_side_table|::TYPE_U64, count, access);
+        let state: u32 = array_ref(typed, |typed_syntax_side_table|::TYPE_U8, size, |typed_syntax_side_table|::REF_ACCESS_SHARED);
+        let scratch: u32 = array_ref(typed, |typed_syntax_side_table|::TYPE_U8, 10, |typed_syntax_side_table|::REF_ACCESS_MUTABLE);
+        let first: u32 = typed.pool.args_count;
+        |support|::require_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, table));
+        |support|::require_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, state));
+        |support|::require_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, |typed_syntax_side_table|::TYPE_U16));
+        |support|::require_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, scratch));
+        |support|::intern_machine_type(typed, first, 4, |typed_syntax_side_table|::TYPE_U8)
+    }
+
+    machine array_ref(
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+        element: u32,
+        length: u64,
+        access: u32
+    ) -> u32
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let array: u32 = |typed_syntax_side_table|::intern_array(
+            @mutable typed.pool,
+            element,
+            |typed_syntax_side_table|::FixedArrayLength::Literal { value: length }
+        );
+        |support|::intern_type(typed, |typed_syntax_side_table|::TY_KIND_REFERENCE, array, access, 0)
+    }
 }
 
 public machine test_privileged_register_and_descriptor_lowering_twins()

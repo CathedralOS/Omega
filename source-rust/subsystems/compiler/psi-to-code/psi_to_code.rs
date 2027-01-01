@@ -42,7 +42,7 @@ pub use driver::inputs::published_application::{
 pub use host_provider_inputs::{InstalledPackageProviders, TargetProviderInstallation};
 pub const COHORT_ENTRY_ENV_KEY: &str = machine_code::hosted_entry::COHORT_ENTRY_ENV_KEY;
 pub use native_artifact::AdmittedRuntimeProgram;
-pub use provider_admission::ExecutionEngine;
+pub use provider_admission::{ExecutionEngine, installed_completion_contract};
 pub use provider_realization::{
     MissingTargetSupplies, NativeApplicationSettings, SelectedProviderResult,
     TargetPreparationError,

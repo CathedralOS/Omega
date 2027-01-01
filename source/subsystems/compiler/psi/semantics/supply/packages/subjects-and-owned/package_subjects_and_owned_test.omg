@@ -288,7 +288,12 @@ public machine test_owned_origin_chain_and_cycle_rejection()
             a: 5u64,
             b: 90u64
         },
-        reach_link,
+        |package_subjects_and_owned|::ReachLink {
+            source_count: 1u64,
+            src_kind: |package_subjects_and_owned|::WRITE_MOVE,
+            a: 0u64,
+            b: 2u64
+        },
         reach_link,
         reach_link,
         reach_link,
@@ -359,6 +364,16 @@ public machine test_owned_origin_chain_and_cycle_rejection()
         @mutable seen[..]
     );
     assert_true(!r_cyc.found && r_cyc.steps == 2u64);
+    let self_loop: |package_subjects_and_owned|::OwnedOriginResult = |package_subjects_and_owned|::trace_owned_origin_with_scratch(
+        true,
+        @links[..],
+        4u64,
+        4u64,
+        0u64,
+        2u64,
+        @mutable seen[..]
+    );
+    assert_true(!self_loop.found && self_loop.steps == 1u64);
     let r_ambig: |package_subjects_and_owned|::OwnedOriginResult = |package_subjects_and_owned|::trace_owned_origin_with_scratch(
         true,
         @links[..],

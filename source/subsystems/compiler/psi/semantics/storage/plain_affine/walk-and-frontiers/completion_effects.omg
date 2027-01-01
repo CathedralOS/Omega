@@ -1,0 +1,255 @@
+// Verify the ordered instruction effects of a consuming operation.
+// The incoming prefix is a witness. Recheck every local transfer and
+// successor, including back edges, before accepting any normal exit.
+public data Write [copy] {
+    address_space: u8;
+    location: u64;
+    width: u8;
+    value: u64;
+}
+
+public data Block [copy] {
+    incoming: u64;
+    first_write: u64;
+    end_write: u64;
+    first_edge: u64;
+    end_edge: u64;
+    consumes: bool8;
+}
+
+machine writes_match(
+    required: @[Write],
+    actual: @[Write],
+    step: u64,
+    index: u64,
+    end: u64
+) -> bool8
+    requires index <= end && end <= actual.length
+    terminates by end - index
+{
+    let result_ok: bool8 = match index == end {
+        true -> true,
+        false ->
+            match step < required.length {
+                false -> false,
+                true -> {
+                    let want: Write = required[step];
+                    let observed: Write = actual[index];
+                    match want.address_space == observed.address_space && want.location == observed.location && want.width == observed.width && want.value == observed.value {
+                        false -> false,
+                        true -> writes_match(required, actual, step + 1u64, index + 1u64, end)
+                    }
+                }
+            }
+    };
+    result_ok
+}
+
+machine edges_match(
+    blocks: @[Block],
+    targets: @[u64],
+    prefix: u64,
+    index: u64,
+    end: u64
+) -> bool8
+    requires index <= end && end <= targets.length
+    terminates by end - index
+{
+    let ok: bool8 = match index == end {
+        true -> true,
+        false -> {
+            let target: u64 = targets[index];
+            match target < blocks.length && blocks[target].incoming == prefix {
+                false -> false,
+                true -> edges_match(blocks, targets, prefix, index + 1u64, end)
+            }
+        }
+    };
+    ok
+}
+
+machine check_blocks(
+    required: @[Write],
+    actual: @[Write],
+    blocks: @[Block],
+    targets: @[u64],
+    index: u64,
+    write_start: u64,
+    edge_start: u64
+) -> bool8
+    requires index <=
+    blocks.length
+    terminates by
+    blocks.length - index
+{
+    let ok: bool8 = match index == blocks.length {
+        true -> write_start == actual.length && edge_start == targets.length,
+        false -> {
+            let row: Block = blocks[index];
+            match row.first_write == write_start && write_start <= row.end_write && row.end_write <= actual.length && row.first_edge == edge_start
+                    && edge_start <= row.end_edge && row.end_edge <= targets.length && row.incoming <= required.length {
+                false -> false,
+                true -> {
+                    let count: u64 = row.end_write - write_start;
+                    match count <= required.length - row.incoming {
+                        false -> false,
+                        true -> {
+                            let after: u64 = row.incoming + count;
+                            match (row.consumes == (row.end_edge == edge_start)) && (!row.consumes || after == required.length) && writes_match(
+                                    required,
+                                    actual,
+                                    row.incoming,
+                                    write_start,
+                                    row.end_write
+                                ) && edges_match(blocks, targets, after, edge_start, row.end_edge) {
+                                false -> false,
+                                true -> check_blocks(required, actual, blocks, targets, index + 1u64, row.end_write, row.end_edge)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    ok
+}
+
+// Coordinates within one checked program. The registration supplies the
+// policy, independently of the consuming body and its instruction effects.
+public data Arrival [copy] {
+    machine_id: u64;
+    operation_id: u64;
+    application: u32;
+    completion_hash: u64;
+}
+
+public data EntryPolicy [copy] {
+    arrival: Arrival;
+    no_device_action: bool8;
+}
+
+public machine verify_entry(
+    arrival: Arrival,
+    policy: EntryPolicy,
+    required: @[Write],
+    actual: @[Write],
+    blocks: @[Block],
+    targets: @[u64],
+    entry: u64
+) -> bool8 {
+    arrival.machine_id > 0u64 && arrival.operation_id > 0u64 && arrival.machine_id == policy.arrival.machine_id && arrival.operation_id == policy.arrival.operation_id
+        && arrival.application == policy.arrival.application && arrival.completion_hash == policy.arrival.completion_hash && verify_policy(
+        policy.no_device_action,
+        required,
+        actual,
+        blocks,
+        targets,
+        entry
+    )
+}
+
+// A checked interval for the starting port must exclude every protected
+// byte, including the trailing bytes of wide writes. A wrapped range is
+// never evidence of disjointness.
+public machine separate_port_write(
+    first: u64,
+    last: u64,
+    bytes: u64,
+    protected: @[u16]
+) -> bool8 {
+    first <= last && (bytes == 1u64 || bytes == 2u64 || bytes == 4u64) && last <= 65536u64 - bytes && outside(first, last + bytes, protected, 0u64)
+
+    machine outside(
+        start: u64,
+        end: u64,
+        protected: @[u16],
+        index: u64
+    ) -> bool8
+        requires index <= protected.length
+        terminates by protected.length - index
+    {
+        let ok: bool8 = match index == protected.length {
+            true -> true,
+            false -> {
+                let port: u64 = protected[index] as u64;
+                match port < start || end <= port {
+                    true -> outside(start, end, protected, index + 1u64),
+                    false -> false
+                }
+            }
+        };
+        ok
+    }
+}
+
+// Dense rows from the same checked call graph. Slot zero denotes an
+// unresolved target. Only bodies examined under this live installation's
+// configuration lease occur in the preserving set.
+public machine checked_control_calls(
+    reached_boundaries: @[u64],
+    selected_by_boundary: @[u64],
+    preserving_bodies: @[bool8]
+) -> bool8 {
+    check(reached_boundaries, selected_by_boundary, preserving_bodies, 0u64)
+
+    machine check(
+        calls: @[u64],
+        selected: @[u64],
+        preserving: @[bool8],
+        index: u64
+    ) -> bool8
+        requires index <= calls.length
+        terminates by calls.length - index
+    {
+        let ok: bool8 = match index == calls.length {
+            true -> true,
+            false -> {
+                let boundary: u64 = calls[index];
+                match boundary > 0u64 && boundary < selected.length {
+                    false -> false,
+                    true -> {
+                        let body: u64 = selected[boundary];
+                        match body > 0u64 && body < preserving.length && preserving[body] {
+                            true -> check(calls, selected, preserving, index + 1u64),
+                            false -> false
+                        }
+                    }
+                }
+            }
+        };
+        ok
+    }
+}
+
+// Empty policies require separate installed no-action evidence. An empty
+// instruction stream alone cannot justify disposing of a linear parameter.
+public machine verify(
+    required: @[Write],
+    actual: @[Write],
+    blocks: @[Block],
+    targets: @[u64],
+    entry: u64
+) -> bool8 {
+    verify_policy(false, required, actual, blocks, targets, entry)
+}
+
+// For an installed entry the case comes from the checked receiver.
+// Each terminal block in this graph is a settlement of that invocation.
+machine verify_policy(
+    no_device_action: bool8,
+    required: @[Write],
+    actual: @[Write],
+    blocks: @[Block],
+    targets: @[u64],
+    entry: u64
+) -> bool8 {
+    no_device_action == (required.length == 0u64) && entry < blocks.length && blocks[entry].incoming == 0u64 && check_blocks(
+        required,
+        actual,
+        blocks,
+        targets,
+        0u64,
+        0u64,
+        0u64
+    )
+}

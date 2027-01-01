@@ -367,6 +367,54 @@ impl<'program, 'artifact, 'analyses> SelectedPolicies<'program, 'artifact, 'anal
                 }
             }
         }
+        // The registrar can install a handler without ever making an
+        // ordinary outbound service call to it. Only the exact registered
+        // owner and signature may request that policy's evaluation.
+        if retained.is_none() {
+            for registration in &module.interfaces.installed_interrupt_registrations {
+                let registrar = (
+                    registration.registrar_boundary,
+                    &registration.registrar_application,
+                );
+                let handlers = registration.callbacks.iter().map(|handler| {
+                    let boundary = handler
+                        .boundary
+                        .filter(|_| handler.entry_admitted)
+                        .ok_or_else(|| {
+                            refuse("installed callback lacks an admitted boundary".into())
+                        })?;
+                    Ok((boundary, &handler.calling_owner_application))
+                });
+                for entry in std::iter::once(Ok::<_, Vec<Diagnostic>>(registrar)).chain(handlers) {
+                    let (boundary, owner) = entry?;
+                    let abi = module.boundary_calling_abi(boundary).map_err(refuse)?;
+                    let mut selected = None;
+                    for (index, (_, instance)) in self.requests.iter().enumerate() {
+                        if module.identities.text(instance.declaring_application)
+                            != Some(owner.as_ref())
+                        {
+                            continue;
+                        }
+                        let signatures = instance
+                            .signatures
+                            .as_ref()
+                            .map_err(|error| refuse(error.to_string()))?;
+                        if signatures.contains(&abi.id) && selected.replace(index).is_some() {
+                            return Err(refuse(format!(
+                                "competing installed calling policies for {owner}"
+                            )));
+                        }
+                    }
+                    let index = selected.ok_or_else(|| {
+                        refuse(format!(
+                            "installed owner {owner} has no policy for its exact signature {:?}",
+                            abi.id
+                        ))
+                    })?;
+                    pending_evaluations.push((index, abi.id));
+                }
+            }
+        }
         // Group pending (policy_index, signature) pairs by policy so each policy
         // pays `prepare_terminal_calling_policy` once, and execute distinct groups
         // and declarations in stable request order.

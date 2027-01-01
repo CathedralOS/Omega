@@ -34,6 +34,7 @@ mod transferred_inputs;
 pub use transferred_inputs::{transferred_input_at, transferred_input_at_slab};
 
 mod claims;
+pub mod completion_effects;
 pub(crate) use claims::SharedClaimCatalogue;
 pub use claims::{ClaimLocation, ClaimsPlan, publish_callable_claims, publish_contract_claims};
 mod fences;
