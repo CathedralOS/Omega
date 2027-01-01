@@ -2563,6 +2563,99 @@ public machine test_author_of_accepts_nested_machine_bodies_and_refuses_bodyless
     |declarations|::publication_release(move resolved);
 }
 
+machine install_selection_protocol(
+    typed: @mutable |facts|::LoweredTypes
+) -> |facts|::BuildSelection
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    typed.symbol_count = 12u64;
+    typed.publication.symbol_count = 12u32;
+    typed.publication.build_plan = 2u32;
+    typed.publication.selection_protocol = 5u32;
+    typed.publication.selection_receiver = 6u32;
+    s07_set_pub_kind(@mutable typed.publication, 1u64, |declarations|::KIND_DATA);
+    s07_set_pub_parent(@mutable typed.publication, 1u64, |declarations|::ROOT_SYMBOL);
+    _ = |declarations|::set_build_prelude_data(@mutable typed.publication, 1u64, true);
+    _ = |declarations|::set_build_role(@mutable typed.publication, 1u64, |facts|::ROLE_BUILD_PLAN);
+    s07_set_pool_kind(@mutable typed.pool, 18u64, |facts|::TY_KIND_DATA);
+    s07_set_pool_a(@mutable typed.pool, 18u64, 2u32);
+    s07_set_pool_kind(@mutable typed.pool, 29u64, |facts|::TY_KIND_REFERENCE);
+    s07_set_pool_a(@mutable typed.pool, 29u64, 19u32);
+    s07_set_pool_b(@mutable typed.pool, 29u64, |facts|::REF_ACCESS_SHARED);
+    // Member 9 = prepare(b: @BuildPlan) -> u64; Member 10 = select(a: u64) -> (); Member 11 = exclude(a: u64) -> ().
+    s07_set_pub_kind(@mutable typed.publication, 8u64, |declarations|::KIND_STATE);
+    s07_set_pub_parent(@mutable typed.publication, 8u64, 5u32);
+    _ = |declarations|::set_protocol_id(@mutable typed.publication, 8u64, |build_operations|::SEL_PROTO_PREPARE + 1u8);
+    _ = |facts|::set_boundary_owner(typed, 8u64, 5u32);
+    s07_set_pub_kind(@mutable typed.publication, 9u64, |declarations|::KIND_STATE);
+    s07_set_pub_parent(@mutable typed.publication, 9u64, 5u32);
+    _ = |declarations|::set_protocol_id(@mutable typed.publication, 9u64, |build_operations|::SEL_PROTO_SELECT + 1u8);
+    _ = |facts|::set_boundary_owner(typed, 9u64, 5u32);
+    s07_set_pub_kind(@mutable typed.publication, 10u64, |declarations|::KIND_STATE);
+    s07_set_pub_parent(@mutable typed.publication, 10u64, 5u32);
+    _ = |declarations|::set_protocol_id(@mutable typed.publication, 10u64, |build_operations|::SEL_PROTO_EXCLUDE + 1u8);
+    _ = |facts|::set_boundary_owner(typed, 10u64, 5u32);
+    s07_set_pool_arg(@mutable typed.pool, 0u64, 30u32);
+    s07_set_pool_arg(@mutable typed.pool, 1u64, |facts|::TYPE_U64);
+    typed.pool.args_count = 2;
+    s07_set_pool_kind(@mutable typed.pool, 39u64, |facts|::TY_KIND_MACHINE);
+    s07_set_pool_a(@mutable typed.pool, 39u64, 0u32);
+    s07_set_pool_b(@mutable typed.pool, 39u64, 1u32);
+    s07_set_pool_c(@mutable typed.pool, 39u64, |facts|::TYPE_U64);
+    s07_set_pool_kind(@mutable typed.pool, 40u64, |facts|::TY_KIND_MACHINE);
+    s07_set_pool_a(@mutable typed.pool, 40u64, 1u32);
+    s07_set_pool_b(@mutable typed.pool, 40u64, 1u32);
+    s07_set_pool_c(@mutable typed.pool, 40u64, |facts|::TYPE_UNIT);
+    typed.pool.count = 41;
+    typed.boundary_count = 3u64;
+    _ = |facts|::set_sym_type(typed, 8u64, 40u32);
+    _ = |facts|::set_sym_type(typed, 9u64, 41u32);
+    _ = |facts|::set_sym_type(typed, 10u64, 41u32);
+    _ = |facts|::set_boundary_application_at(typed, 0u64, |facts|::BoundaryApplication { symbol: 9u32, signature: 40u32,.. });
+    _ = |facts|::set_boundary_application_at(typed, 1u64, |facts|::BoundaryApplication { symbol: 10u32, signature: 41u32,.. });
+    _ = |facts|::set_boundary_application_at(typed, 2u64, |facts|::BoundaryApplication { symbol: 11u32, signature: 41u32,.. });
+    let excl_row: |facts|::BuildSelection = |facts|::BuildSelection {
+        route: |facts|::CallRoute {
+            kind: |declarations|::CALL_PRODUCT,
+            operation: |build_operations|::BUILD_OP_SERVICE_EXCLUSION
+        },
+        receiver: |facts|::SelectionReceiver::Helper { symbol: 6u32 },
+        protocol: |build_operations|::SEL_PROTO_SELECT,
+        name_count: 1u32,
+        prepare: 1u32,
+        commit: 2u32,
+        ..
+    };
+    excl_row
+}
+
+public machine test_wire_selection_requires_authenticated_operands()
+    satisfies CheckedProgramToPsiTests::boundary_providers
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable typed: |facts|::LoweredTypes = s07_make_types();
+    typed.selection_count = 1;
+    let excl_row: |facts|::BuildSelection = install_selection_protocol(@mutable typed);
+    _ = |facts|::set_selection_at(@mutable typed, 0u64, excl_row);
+    require_ok(|requests|::selected_requirement(@typed.publication, @typed, 1u32, 2u32) in |requests|::Requirement::ServiceExclusion);
+    // A valid wire arity alone cannot authenticate missing operands.
+    mutable wire_request: |facts|::BuildSelection = excl_row;
+    wire_request.route.operation = |build_operations|::BUILD_OP_WIRE_COMPATIBILITY_REQUEST;
+    wire_request.name_count = 5;
+    require_ok(!|build_operations|::build_op_product_operand_count_valid(wire_request.route.operation, 4));
+    require_ok(|build_operations|::build_op_product_operand_count_valid(wire_request.route.operation, 5));
+    require_ok(|build_operations|::build_op_product_operand_count_valid(wire_request.route.operation, 9));
+    _ = |facts|::set_selection_at(@mutable typed, 0u64, wire_request);
+    require_ok(|requests|::selected_requirement(@typed.publication, @typed, 1u32, 1u32) in |requests|::Requirement::Invalid);
+    require_ok(|requests|::selected_requirement(@typed.publication, @typed, 1u32, 2u32) in |requests|::Requirement::Invalid);
+    wire_request.route.operation = |build_operations|::BUILD_OP_SERVICE_EXCLUSION;
+    _ = |facts|::set_selection_at(@mutable typed, 0u64, wire_request);
+    require_ok(|requests|::selected_requirement(@typed.publication, @typed, 1u32, 2u32) in |requests|::Requirement::Invalid);
+    |facts|::lowered_types_release(move typed);
+}
+
 public machine test_service_audit_and_exclusion_requests_twins()
     satisfies CheckedProgramToPsiTests::run
     reaches |virtual_memory|::OsPageMemory
@@ -2616,64 +2709,7 @@ public machine test_service_audit_and_exclusion_requests_twins()
 
             // Positive & negative twins for selected_requirement(BUILD_OP_SERVICE_EXCLUSION):
             // BUILD_OP_SERVICE_EXCLUSION uses SEL_PROTO_SELECT (1-arg select), never SEL_PROTO_EXCLUDE.
-            typed.symbol_count = 12u64;
-            typed.publication.symbol_count = 12u32;
-            typed.publication.build_plan = 2u32;
-            typed.publication.selection_protocol = 5u32;
-            typed.publication.selection_receiver = 6u32;
-            s07_set_pub_kind(@mutable typed.publication, 1u64, |declarations|::KIND_DATA);
-            s07_set_pub_parent(@mutable typed.publication, 1u64, |declarations|::ROOT_SYMBOL);
-            _ = |declarations|::set_build_prelude_data(@mutable typed.publication, 1u64, true);
-            _ = |declarations|::set_build_role(@mutable typed.publication, 1u64, |facts|::ROLE_BUILD_PLAN);
-            s07_set_pool_kind(@mutable typed.pool, 18u64, |facts|::TY_KIND_DATA);
-            s07_set_pool_a(@mutable typed.pool, 18u64, 2u32);
-            s07_set_pool_kind(@mutable typed.pool, 29u64, |facts|::TY_KIND_REFERENCE);
-            s07_set_pool_a(@mutable typed.pool, 29u64, 19u32);
-            s07_set_pool_b(@mutable typed.pool, 29u64, |facts|::REF_ACCESS_SHARED);
-            // Member 9 = prepare(b: @BuildPlan) -> u64; Member 10 = select(a: u64) -> (); Member 11 = exclude(a: u64) -> ().
-            s07_set_pub_kind(@mutable typed.publication, 8u64, |declarations|::KIND_STATE);
-            s07_set_pub_parent(@mutable typed.publication, 8u64, 5u32);
-            _ = |declarations|::set_protocol_id(@mutable typed.publication, 8u64, |build_operations|::SEL_PROTO_PREPARE + 1u8);
-            _ = |facts|::set_boundary_owner(@mutable typed, 8u64, 5u32);
-            s07_set_pub_kind(@mutable typed.publication, 9u64, |declarations|::KIND_STATE);
-            s07_set_pub_parent(@mutable typed.publication, 9u64, 5u32);
-            _ = |declarations|::set_protocol_id(@mutable typed.publication, 9u64, |build_operations|::SEL_PROTO_SELECT + 1u8);
-            _ = |facts|::set_boundary_owner(@mutable typed, 9u64, 5u32);
-            s07_set_pub_kind(@mutable typed.publication, 10u64, |declarations|::KIND_STATE);
-            s07_set_pub_parent(@mutable typed.publication, 10u64, 5u32);
-            _ = |declarations|::set_protocol_id(@mutable typed.publication, 10u64, |build_operations|::SEL_PROTO_EXCLUDE + 1u8);
-            _ = |facts|::set_boundary_owner(@mutable typed, 10u64, 5u32);
-            s07_set_pool_arg(@mutable typed.pool, 0u64, 30u32);
-            s07_set_pool_arg(@mutable typed.pool, 1u64, |facts|::TYPE_U64);
-            typed.pool.args_count = 2;
-            s07_set_pool_kind(@mutable typed.pool, 39u64, |facts|::TY_KIND_MACHINE);
-            s07_set_pool_a(@mutable typed.pool, 39u64, 0u32);
-            s07_set_pool_b(@mutable typed.pool, 39u64, 1u32);
-            s07_set_pool_c(@mutable typed.pool, 39u64, |facts|::TYPE_U64);
-            s07_set_pool_kind(@mutable typed.pool, 40u64, |facts|::TY_KIND_MACHINE);
-            s07_set_pool_a(@mutable typed.pool, 40u64, 1u32);
-            s07_set_pool_b(@mutable typed.pool, 40u64, 1u32);
-            s07_set_pool_c(@mutable typed.pool, 40u64, |facts|::TYPE_UNIT);
-            typed.pool.count = 41;
-            typed.boundary_count = 3u64;
-            _ = |facts|::set_sym_type(@mutable typed, 8u64, 40u32);
-            _ = |facts|::set_sym_type(@mutable typed, 9u64, 41u32);
-            _ = |facts|::set_sym_type(@mutable typed, 10u64, 41u32);
-            _ = |facts|::set_boundary_application_at(@mutable typed, 0u64, |facts|::BoundaryApplication { symbol: 9u32, signature: 40u32,.. });
-            _ = |facts|::set_boundary_application_at(@mutable typed, 1u64, |facts|::BoundaryApplication { symbol: 10u32, signature: 41u32,.. });
-            _ = |facts|::set_boundary_application_at(@mutable typed, 2u64, |facts|::BoundaryApplication { symbol: 11u32, signature: 41u32,.. });
-            mutable excl_row: |facts|::BuildSelection = |facts|::BuildSelection {
-                route: |facts|::CallRoute {
-                    kind: |declarations|::CALL_PRODUCT,
-                    operation: |build_operations|::BUILD_OP_SERVICE_EXCLUSION
-                },
-                receiver: |facts|::SelectionReceiver::Helper { symbol: 6u32 },
-                protocol: |build_operations|::SEL_PROTO_SELECT,
-                name_count: 1u32,
-                prepare: 1u32,
-                commit: 2u32,
-                ..
-            };
+            mutable excl_row: |facts|::BuildSelection = install_selection_protocol(@mutable typed);
             _ = |facts|::set_selection_at(@mutable typed, 0u64, excl_row);
             require_ok(|requests|::selected_requirement(@typed.publication, @typed, 1u32, 1u32) in |requests|::Requirement::ServiceExclusion);
             require_ok(|requests|::selected_requirement(@typed.publication, @typed, 1u32, 2u32) in |requests|::Requirement::ServiceExclusion);

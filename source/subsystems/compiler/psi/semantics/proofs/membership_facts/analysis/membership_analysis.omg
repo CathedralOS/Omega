@@ -27,26 +27,27 @@ public data ReturnDep [copy] {
     dep_in_source: bool8;
 }
 
+// Mask fields are word offsets into the shared mask slab. Bit indices are absolute.
 public data FlowNode [copy] {
     is_block_entry: bool8;
     is_return: bool8;
-    required_mask: u64;
+    required_start: u64;
     required_site: u64;
-    premise_mask: u64;
+    premise_start: u64;
     premise_site: u64;
-    invalidate_mask: u64;
+    invalidate_start: u64;
     transfer_src_bit: u64;
     transfer_dst_bit: u64;
     has_transfer: bool8;
-    produced_mask: u64;
+    produced_start: u64;
     succ_start: u64;
     succ_len: u64;
 }
 
 public data FlowEdge [copy] {
     target: u64;
-    kill_mask: u64;
-    gen_mask: u64;
+    kill_start: u64;
+    gen_start: u64;
 }
 
 public data DataflowResult [copy] {
@@ -145,18 +146,16 @@ public data MembershipPosition [copy] {
 
 machine reset_positions(
     positions: @mutable [MembershipPosition],
-    before: @mutable [u64],
     count: u64,
     index: u64
 )
-    requires count <= positions.length && count <= before.length && index <= count
+    requires count <= positions.length && index <= count
     terminates by count - index
 {
     match index < count {
         true -> {
             positions[index] = zero_value::<MembershipPosition>();
-            before[index] = 0u64;
-            reset_positions(positions, before, count, index + 1u64)
+            reset_positions(positions, count, index + 1u64)
         },
         false -> {}
     };
@@ -165,6 +164,7 @@ machine reset_positions(
 // Count each use of a successor range, including shared ranges. Unreferenced
 // storage is not a predecessor. Only zero, one and multiple arrivals differ.
 machine count_successors(
+    last_mask: u64,
     edges: @[FlowEdge],
     positions: @mutable [MembershipPosition],
     count: u64,
@@ -179,7 +179,7 @@ machine count_successors(
         start >= edges.length -> false,
         _ -> {
             let target: u64 = edges[start].target;
-            match target < count {
+            match target < count && edges[start].kill_start <= last_mask && edges[start].gen_start <= last_mask {
                 false -> false,
                 true -> {
                     let arrivals: u8 = positions[target].arrivals;
@@ -187,7 +187,7 @@ machine count_successors(
                         true -> 1u8,
                         false -> 2u8
                     };
-                    count_successors(edges, positions, count, start + 1u64, remaining - 1u64)
+                    count_successors(last_mask, edges, positions, count, start + 1u64, remaining - 1u64)
                 }
             }
         }
@@ -196,6 +196,8 @@ machine count_successors(
 }
 
 machine prepare_positions(
+    width: u64,
+    last_mask: u64,
     nodes: @[FlowNode],
     edges: @[FlowEdge],
     positions: @mutable [MembershipPosition],
@@ -209,10 +211,12 @@ machine prepare_positions(
         false -> {
             let node: FlowNode = nodes[index];
             match {
-                node.has_transfer && (node.transfer_src_bit >= 64u64 || node.transfer_dst_bit >= 64u64) -> false,
+                node.has_transfer && (node.transfer_src_bit / 64u64 >= width || node.transfer_dst_bit / 64u64 >= width) -> false,
+                node.required_start > last_mask || node.premise_start > last_mask || node.invalidate_start > last_mask || node.produced_start > last_mask ->
+                    false,
                 node.succ_start > edges.length || node.succ_len > edges.length - node.succ_start -> false,
-                !count_successors(edges, positions, nodes.length, node.succ_start, node.succ_len) -> false,
-                _ -> prepare_positions(nodes, edges, positions, index + 1u64)
+                !count_successors(last_mask, edges, positions, nodes.length, node.succ_start, node.succ_len) -> false,
+                _ -> prepare_positions(width, last_mask, nodes, edges, positions, index + 1u64)
             }
         }
     };
@@ -231,40 +235,61 @@ machine invalid_flow(
     }
 }
 
+// The scratch row sets the word width. Each active point owns one row
+// in final_before. Snapshot the outgoing row before visiting self edges.
 public machine run_membership_dataflow_into(
+    masks: @[u64],
+    after: @mutable [u64],
     nodes: @[FlowNode],
     edges: @[FlowEdge],
     entry_node: u64,
-    entry_facts: u64,
-    return_promise_mask: u64,
+    entry_start: u64,
+    return_promise_start: u64,
     terminates: bool8,
     final_before: @mutable [u64],
     positions: @mutable [MembershipPosition]
 ) -> DataflowResult {
     let count: u64 = nodes.length;
-    let outcome: DataflowResult = match count == 0u64 || entry_node >= count || final_before.length < count || positions.length < count {
+    let width: u64 = after.length;
+    let last_mask: u64 = masks.length -| width;
+    let size: u64 = count *| width;
+    let outcome: DataflowResult = match width == 0 || masks.length < width || entry_start > last_mask || return_promise_start > last_mask || size > final_before.length
+            || count == 0u64 || entry_node >= count || final_before.length < count || positions.length < count {
         true -> invalid_flow(0u64, 0u64),
         false -> {
-            reset_positions(positions, final_before, count, 0u64);
+            reset_positions(positions, count, 0u64);
             positions[entry_node].arrivals = 1u8;
-            match prepare_positions(nodes, edges, positions, 0u64) {
+            match prepare_positions(width, last_mask, nodes, edges, positions, 0u64) {
                 false -> invalid_flow(0u64, 0u64),
                 true -> {
                     positions[entry_node].visited = true;
                     positions[entry_node].queued = true;
                     positions[0u64].pending_node = entry_node;
-                    final_before[entry_node] = entry_facts;
-                    // Each queued point initializes once and can lose at most
-                    // 64 bits. A carried point has one predecessor, so each
-                    // visit charges one of that predecessor's visits.
+                    zero_u64_prefix(final_before, size, 0);
+                    let seeded: bool8 = seed(masks, entry_start, final_before, entry_node *| width, width);
+                    // One initialization and at most one loss per bit per point.
                     let work: StepCarry = StepCarry {
-                        valid: true,
+                        valid: seeded,
                         has_carry: false,
                         next_node: 0u64,
-                        next_facts: 0u64,
                         pending_count: 1u64
                     };
-                    fixpoint_loop(nodes, edges, return_promise_mask, terminates, positions, final_before, work, false, 0u64, 0u64, 0u64, count *| 65u64)
+                    fixpoint_loop(
+                        masks,
+                        after,
+                        nodes,
+                        edges,
+                        return_promise_start,
+                        terminates,
+                        positions,
+                        final_before,
+                        work,
+                        false,
+                        0u64,
+                        0u64,
+                        0u64,
+                        count *| (1u64 +| (64u64 *| width))
+                    )
                 }
             }
         }
@@ -276,7 +301,6 @@ data StepCarry [copy] {
     valid: bool8;
     has_carry: bool8;
     next_node: u64;
-    next_facts: u64;
     pending_count: u64;
 }
 
@@ -359,10 +383,82 @@ machine pop_pending(
     next
 }
 
+machine seed(
+    masks: @[u64],
+    source: u64,
+    before: @mutable [u64],
+    destination: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let outcome: bool8 = match {
+        remaining == 0 -> true,
+        source >= masks.length || destination >= before.length -> false,
+        _ -> {
+            before[destination] = masks[source];
+            seed(masks, source + 1, before, destination + 1, remaining - 1)
+        }
+    };
+    outcome
+}
+
+data Checks [copy] {
+    invalid: bool8;
+    call_missing: bool8;
+    premise_missing: bool8;
+    return_missing: bool8;
+}
+
+machine apply_node(
+    node: FlowNode,
+    masks: @[u64],
+    promise: u64,
+    before: @[u64],
+    start: u64,
+    after: @mutable [u64],
+    word: u64,
+    checks: Checks
+) -> Checks
+    requires word <= after.length
+    terminates by after.length - word
+{
+    let incoming_index: u64 = start +| word;
+    let source: u64 = start +| (node.transfer_src_bit / 64u64);
+    let required_index: u64 = node.required_start +| word;
+    let premise_index: u64 = node.premise_start +| word;
+    let invalidated: u64 = node.invalidate_start +| word;
+    let promised: u64 = promise +| word;
+    let outcome: Checks = match {
+        word == after.length -> checks,
+        incoming_index >= before.length || (node.has_transfer && source >= before.length) || required_index >= masks.length || premise_index >= masks.length || invalidated >= masks.length || promised >= masks.length ->
+            Checks { invalid: true, .. },
+        _ -> {
+            let incoming: u64 = before[incoming_index];
+            let transferred: u64 = match node.has_transfer && node.transfer_dst_bit / 64u64 == word && source < before.length && (before[source] & (1u64 << (node.transfer_src_bit % 64u64))) != 0 {
+                true -> 1u64 << (node.transfer_dst_bit % 64u64),
+                false -> 0u64
+            };
+            let outgoing: u64 = (incoming ^ (incoming & masks[invalidated])) | transferred;
+            after[word] = outgoing;
+            let next: Checks = Checks {
+                invalid: false,
+                call_missing: checks.call_missing || (incoming & masks[required_index]) != masks[required_index],
+                premise_missing: checks.premise_missing || (incoming & masks[premise_index]) != masks[premise_index],
+                return_missing: checks.return_missing || (node.is_return && (outgoing & masks[promised]) != masks[promised])
+            };
+            apply_node(node, masks, promise, before, start, after, word + 1, next)
+        }
+    };
+    outcome
+}
+
 machine fixpoint_loop(
+    masks: @[u64],
+    after: @mutable [u64],
     nodes: @[FlowNode],
     edges: @[FlowEdge],
-    return_promise_mask: u64,
+    return_promise_start: u64,
     terminates: bool8,
     positions: @mutable [MembershipPosition],
     before: @mutable [u64],
@@ -382,10 +478,9 @@ machine fixpoint_loop(
             finalize_result(@positions[..], nodes.length, has_uncovered, uncovered_site, iterations, straight_steps, 0u64, false),
         remaining == 0u64 -> invalid_flow(iterations, straight_steps),
         _ -> {
-            let next_position: u64 = match {
-                work.has_carry -> work.next_node,
-                work.pending_count > 0u64 && work.pending_count <= positions.length -> pop_pending(positions, work.pending_count),
-                _ -> nodes.length
+            let next_position: u64 = match work.has_carry {
+                true -> work.next_node,
+                false -> pop_pending(positions, work.pending_count)
             };
             match next_position < nodes.length {
                 false -> invalid_flow(iterations, straight_steps),
@@ -394,74 +489,59 @@ machine fixpoint_loop(
                         true -> work.pending_count - 1u64,
                         false -> work.pending_count
                     };
-                    let incoming: u64 = match work.has_carry {
-                        true -> work.next_facts,
-                        false -> before[next_position]
-                    };
                     positions[next_position].queued = false;
                     positions[next_position].visited = true;
-                    before[next_position] = incoming;
                     let node: FlowNode = nodes[next_position];
-                    // Check required input memberships at this position
-                    match node.required_mask != 0u64 {
-                        true -> {
-                            let missing: bool8 = (incoming & node.required_mask) != node.required_mask;
-                            positions[next_position].call_failed = missing;
-                            positions[next_position].failed_site = match missing {
-                                true -> node.required_site,
-                                false -> 0u64
-                            };
-                        },
-                        false -> {}
+                    let checks: Checks = apply_node(
+                        node,
+                        masks,
+                        return_promise_start,
+                        @before[..],
+                        next_position *| after.length,
+                        after,
+                        0,
+                        zero_value::<Checks>()
+                    );
+                    positions[next_position].call_failed = checks.call_missing;
+                    positions[next_position].failed_site = match checks.call_missing {
+                        true -> node.required_site,
+                        false -> 0u64
                     };
-
-                    // Check termination premises if the machine promises termination
-                    let premise_missing: bool8 = terminates && !has_uncovered && node.premise_mask != 0u64 && (incoming & node.premise_mask) != node.premise_mask;
+                    positions[next_position].return_failed = checks.return_missing;
+                    let premise_missing: bool8 = terminates && !has_uncovered && checks.premise_missing;
                     let next_has_uncovered: bool8 = has_uncovered || premise_missing;
                     let next_uncovered: u64 = match premise_missing {
                         true -> node.premise_site,
                         false -> uncovered_site
                     };
 
-                    // Compute transfers from incoming state, then apply invalidation + transfers
-                    let transferred_bit: u64 = match node.has_transfer && node.transfer_src_bit < 64u64 && node.transfer_dst_bit < 64u64 {
-                        true ->
-                            match (incoming & (1u64 << node.transfer_src_bit)) != 0u64 {
-                                true -> 1u64 << node.transfer_dst_bit,
-                                false -> 0u64
-                            },
-                        false -> 0u64
+                    let carry: StepCarry = match checks.invalid {
+                        true -> zero_value::<StepCarry>(),
+                        false ->
+                            propagate_edges(
+                                masks,
+                                nodes,
+                                edges,
+                                node.succ_start,
+                                node.succ_len,
+                                node.produced_start,
+                                @after[..],
+                                positions,
+                                before,
+                                0u64,
+                                pending_count
+                            )
                     };
-                    let after: u64 = (incoming ^ (incoming & node.invalidate_mask)) | transferred_bit;
-
-                    // Check return promises after write invalidation + transfers
-                    match node.is_return && return_promise_mask != 0u64 {
-                        true -> {
-                            positions[next_position].return_failed = (after & return_promise_mask) != return_promise_mask;
-                        },
-                        false -> {}
-                    };
-
-                    let carry: StepCarry = propagate_edges(
-                        nodes,
-                        edges,
-                        node.succ_start,
-                        node.succ_len,
-                        node.produced_mask,
-                        after,
-                        positions,
-                        before,
-                        0u64,
-                        pending_count
-                    );
                     let next_straight: u64 = match carry.has_carry {
                         true -> straight_steps +| 1u64,
                         false -> straight_steps
                     };
                     fixpoint_loop(
+                        masks,
+                        after,
                         nodes,
                         edges,
-                        return_promise_mask,
+                        return_promise_start,
                         terminates,
                         positions,
                         before,
@@ -479,13 +559,53 @@ machine fixpoint_loop(
     outcome
 }
 
+data Merge [copy] {
+    valid: bool8;
+    changed: bool8;
+}
+
+machine merge_row(
+    masks: @[u64],
+    edge: FlowEdge,
+    produced: u64,
+    after: @[u64],
+    before: @mutable [u64],
+    visited: bool8,
+    word: u64,
+    changed: bool8
+) -> Merge
+    requires word <= after.length
+    terminates by after.length - word
+{
+    let destination: u64 = (edge.target *| after.length) +| word;
+    let killed: u64 = edge.kill_start +| word;
+    let generated: u64 = edge.gen_start +| word;
+    let introduced: u64 = produced +| word;
+    let outcome: Merge = match {
+        word == after.length -> Merge { valid: true, changed: changed },
+        destination >= before.length || killed >= masks.length || generated >= masks.length || introduced >= masks.length -> zero_value::<Merge>(),
+        _ -> {
+            let facts: u64 = (after[word] ^ (after[word] & masks[killed])) | masks[generated] | masks[introduced];
+            let previous: u64 = before[destination];
+            let merged: u64 = match visited {
+                true -> previous & facts,
+                false -> facts
+            };
+            before[destination] = merged;
+            merge_row(masks, edge, produced, after, before, visited, word + 1, changed || previous != merged)
+        }
+    };
+    outcome
+}
+
 machine propagate_edges(
+    masks: @[u64],
     nodes: @[FlowNode],
     edges: @[FlowEdge],
     start: u64,
     count: u64,
-    produced_mask: u64,
-    after: u64,
+    produced_start: u64,
+    after: @[u64],
     positions: @mutable [MembershipPosition],
     before: @mutable [u64],
     offset: u64,
@@ -499,7 +619,6 @@ machine propagate_edges(
                 valid: true,
                 has_carry: false,
                 next_node: 0u64,
-                next_facts: 0u64,
                 pending_count: pending_count
             },
         start > edges.length || offset >= edges.length - start -> zero_value::<StepCarry>(),
@@ -509,33 +628,40 @@ machine propagate_edges(
             match target < nodes.length {
                 false -> zero_value::<StepCarry>(),
                 true -> {
-                    let facts: u64 = (after ^ (after & edge.kill_mask)) | edge.gen_mask | produced_mask;
-                    match count == 1u64 && !nodes[target].is_block_entry && positions[target].arrivals == 1u8 {
-                        true -> StepCarry {
+                    let visited: bool8 = positions[target].visited;
+                    let merged: Merge = merge_row(masks, edge, produced_start, after, before, visited, 0, false);
+                    match {
+                        !merged.valid -> zero_value::<StepCarry>(),
+                        count == 1u64 && !nodes[target].is_block_entry && positions[target].arrivals == 1u8 ->
+                            StepCarry {
                                 valid: true,
                                 has_carry: true,
                                 next_node: target,
-                                next_facts: facts,
                                 pending_count: pending_count
                             },
-                        false -> {
-                            let visited: bool8 = positions[target].visited;
-                            let previous: u64 = before[target];
-                            let merged: u64 = match visited {
-                                true -> previous & facts,
-                                false -> facts
-                            };
-                            before[target] = merged;
+                        _ -> {
                             positions[target].visited = true;
                             match {
-                                positions[target].queued || (visited && merged == previous) ->
-                                    propagate_edges(nodes, edges, start, count, produced_mask, after, positions, before, offset + 1u64, pending_count),
+                                positions[target].queued || (visited && !merged.changed) ->
+                                    propagate_edges(masks, nodes, edges, start, count, produced_start, after, positions, before, offset + 1u64, pending_count),
                                 pending_count >= nodes.length || pending_count >= positions.length -> zero_value::<StepCarry>(),
                                 _ -> {
                                     positions[target].queued = true;
                                     positions[pending_count].pending_node = target;
                                     sift_pending_up(positions, pending_count);
-                                    propagate_edges(nodes, edges, start, count, produced_mask, after, positions, before, offset + 1u64, pending_count + 1u64)
+                                    propagate_edges(
+                                        masks,
+                                        nodes,
+                                        edges,
+                                        start,
+                                        count,
+                                        produced_start,
+                                        after,
+                                        positions,
+                                        before,
+                                        offset + 1u64,
+                                        pending_count + 1u64
+                                    )
                                 }
                             }
                         }

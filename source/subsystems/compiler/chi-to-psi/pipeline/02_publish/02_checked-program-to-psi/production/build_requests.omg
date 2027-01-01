@@ -259,7 +259,7 @@ public machine selected_requirement(
             let representation: bool8 = row.route.operation == |build_operations|::BUILD_OP_REPRESENTATION_SELECTION && row.protocol == |build_operations|::SEL_PROTO_SELECT;
             match {
                 !installed || row.route.kind != |symbols|::CALL_PRODUCT || row.target != 0 || row.value_count != 0 -> Requirement::Invalid,
-                (!representation && row.name_count != 1) || (representation && row.name_count != 2) -> Requirement::Invalid,
+                !|build_operations|::build_op_product_operand_count_valid(row.route.operation, row.name_count as u64) -> Requirement::Invalid,
                 application != row.prepare && application != row.commit -> Requirement::Invalid,
                 !selection_member(resolved, typed, row.prepare, |build_operations|::SEL_PROTO_PREPARE) || !selection_member(resolved, typed, row.commit, row.protocol) ->
                     Requirement::Invalid,

@@ -142,8 +142,9 @@ public machine test_carrier_rewrites_and_dependency_transport()
     let dep_pool: [|membership_state|::DepItem; 1] = [|membership_state|::DepItem { kind: |membership_state|::DEP_REFERENT, loc: referent, is_private: false }];
     let w_carrier: [|membership_state|::LocPath; 1] = [carrier_write];
     let w_pointee: [|membership_state|::LocPath; 1] = [pointee_write];
-    require_true(|membership_state|::accept_transfer_survives(destination, true, 1u64, @dep_pool[..], true, @w_carrier[..]));
-    require_true(!|membership_state|::accept_transfer_survives(destination, true, 1u64, @dep_pool[..], true, @w_pointee[..]));
+    let selected: [u64; 1] = [1u64];
+    require_true(|membership_state|::accept_transfer_survives(destination, true, @selected[..], @dep_pool[..], true, @w_carrier[..]));
+    require_true(!|membership_state|::accept_transfer_survives(destination, true, @selected[..], @dep_pool[..], true, @w_pointee[..]));
 }
 
 public machine test_fact_meet_invalidation_and_domain_supply()
@@ -151,37 +152,55 @@ public machine test_fact_meet_invalidation_and_domain_supply()
     crashes? Trap
 {
     // combine_dependencies: known union + unknown absorption.
-    let expanded_dependencies: |membership_state|::CombinedDeps = |membership_state|::combine_dependencies(true, 1u64, true, 2u64);
-    require_true(expanded_dependencies.known && expanded_dependencies.mask == 3u64 && expanded_dependencies.changed);
-    let unchanged_dependencies: |membership_state|::CombinedDeps = |membership_state|::combine_dependencies(true, 3u64, true, 1u64);
-    require_true(unchanged_dependencies.known && unchanged_dependencies.mask == 3u64 && !unchanged_dependencies.changed);
-    let unknown_incoming_dependencies: |membership_state|::CombinedDeps = |membership_state|::combine_dependencies(true, 3u64, false, 0u64);
+    mutable dependencies: [u64; 1] = [1u64];
+    let first: [u64; 1] = [1u64];
+    let second: [u64; 1] = [2u64];
+    let expanded_dependencies: |membership_state|::CombinedDeps = |membership_state|::combine_dependencies(true, @mutable dependencies[..], true, @second[..]);
+    require_true(expanded_dependencies.known && dependencies[0] == 3u64 && expanded_dependencies.changed);
+    let unchanged_dependencies: |membership_state|::CombinedDeps = |membership_state|::combine_dependencies(true, @mutable dependencies[..], true, @first[..]);
+    require_true(unchanged_dependencies.known && dependencies[0] == 3u64 && !unchanged_dependencies.changed);
+    let unknown_incoming_dependencies: |membership_state|::CombinedDeps = |membership_state|::combine_dependencies(
+        true,
+        @mutable dependencies[..],
+        false,
+        @first[..]
+    );
     require_true(!unknown_incoming_dependencies.known && unknown_incoming_dependencies.changed);
-    let already_unknown_dependencies: |membership_state|::CombinedDeps = |membership_state|::combine_dependencies(false, 0u64, true, 1u64);
+    let already_unknown_dependencies: |membership_state|::CombinedDeps = |membership_state|::combine_dependencies(
+        false,
+        @mutable dependencies[..],
+        true,
+        @first[..]
+    );
     require_true(!already_unknown_dependencies.known && !already_unknown_dependencies.changed);
 
     // intersect_fact_sets: drops fact 2 (only in left), widens deps on fact 1.
-    let left_facts: [|membership_state|::FactEntry; 2] = [
+    mutable left_facts: [|membership_state|::FactEntry; 2] = [
         |membership_state|::FactEntry {
             subj_kind: |membership_state|::SUBJ_STORAGE_CURRENT,
             subj_id: 1u32,
             domain_kind: |membership_state|::DOM_SCALAR,
             domain_id: 1u32,
-            deps_known: true,
-            deps_mask: 1u64
+            deps_known: true
         },
         |membership_state|::FactEntry {
             subj_kind: |membership_state|::SUBJ_STORAGE_CURRENT,
             subj_id: 2u32,
             domain_kind: |membership_state|::DOM_SCALAR,
             domain_id: 1u32,
-            deps_known: true,
-            deps_mask: 1u64
+            deps_known: true
         }
     ];
-    let right_facts: [|membership_state|::FactEntry; 1] = [|membership_state|::FactEntry { subj_kind: |membership_state|::SUBJ_STORAGE_CURRENT, subj_id: 1u32, domain_kind: |membership_state|::DOM_SCALAR, domain_id: 1u32, deps_known: true, deps_mask: 2u64 }];
-    let inter: |membership_state|::IntersectSummary = |membership_state|::intersect_fact_sets(@left_facts[..], @right_facts[..]);
-    require_true(inter.kept_count == 1u64 && inter.changed);
+    let right_facts: [|membership_state|::FactEntry; 1] = [|membership_state|::FactEntry { subj_kind: |membership_state|::SUBJ_STORAGE_CURRENT, subj_id: 1u32, domain_kind: |membership_state|::DOM_SCALAR, domain_id: 1u32, deps_known: true }];
+    mutable rows: [u64; 2] = [1u64, 1u64];
+    let inter: |membership_state|::IntersectSummary = |membership_state|::intersect_fact_sets(
+        @mutable left_facts[..],
+        @mutable rows[..],
+        @right_facts[..],
+        @second[..],
+        1
+    );
+    require_true(inter.valid && rows[0] == 3 && inter.kept_count == 1u64 && inter.changed);
 
     // Invalidation: Entry & Value facts always survive; Current private ValueImage survives unknown writes;
     // Current referent-dependent fact is killed by unknown writes.
@@ -205,29 +224,26 @@ public machine test_fact_meet_invalidation_and_domain_supply()
         subj_id: 1u32,
         domain_kind: |membership_state|::DOM_SCALAR,
         domain_id: 1u32,
-        deps_known: true,
-        deps_mask: 1u64
+        deps_known: true
     };
     let current_reference: |membership_state|::FactEntry = |membership_state|::FactEntry {
         subj_kind: |membership_state|::SUBJ_STORAGE_CURRENT,
         subj_id: 1u32,
         domain_kind: |membership_state|::DOM_SCALAR,
         domain_id: 2u32,
-        deps_known: true,
-        deps_mask: 3u64
+        deps_known: true
     };
     let entry_fact: |membership_state|::FactEntry = |membership_state|::FactEntry {
         subj_kind: |membership_state|::SUBJ_STORAGE_ENTRY,
         subj_id: 1u32,
         domain_kind: |membership_state|::DOM_SCALAR,
         domain_id: 1u32,
-        deps_known: false,
-        deps_mask: 0u64
+        deps_known: false
     };
-    require_true(|membership_state|::fact_survives_invalidation(current_priv, @dep_pool[..], true, @empty_writes[..]));
-    require_true(!|membership_state|::fact_survives_invalidation(current_reference, @dep_pool[..], true, @empty_writes[..]));
-    require_true(|membership_state|::fact_survives_invalidation(entry_fact, @dep_pool[..], true, @empty_writes[..]));
-    require_true(!|membership_state|::fact_survives_invalidation(current_priv, @dep_pool[..], false, @w_p1[..]));
+    require_true(|membership_state|::fact_survives_invalidation(current_priv, @first[..], @dep_pool[..], true, @empty_writes[..]));
+    require_true(!|membership_state|::fact_survives_invalidation(current_reference, @dependencies[..], @dep_pool[..], true, @empty_writes[..]));
+    require_true(|membership_state|::fact_survives_invalidation(entry_fact, @first[..], @dep_pool[..], true, @empty_writes[..]));
+    require_true(!|membership_state|::fact_survives_invalidation(current_priv, @first[..], @dep_pool[..], false, @w_p1[..]));
 
     // domain_supplies: transitive Scalar 1 -> 2 -> 3 succeeds; cross-kind Scalar 1 -> Structural 2 fails.
     let edges: [|membership_state|::DomainEdge; 2] = [
@@ -525,4 +541,79 @@ public machine test_domain_supplies_with_scratch_twins()
             }
         };
     }
+}
+
+public machine test_wide_dependency_meet()
+    satisfies MembershipStateTests::run
+    crashes? Trap
+{
+    let earlier: |membership_state|::FactEntry = |membership_state|::FactEntry {
+        subj_kind: |membership_state|::SUBJ_STORAGE_CURRENT,
+        subj_id: 1,
+        domain_kind: |membership_state|::DOM_STRUCTURAL,
+        domain_id: 65,
+        deps_known: true
+    };
+    mutable retained: |membership_state|::FactEntry = earlier;
+    retained.subj_id = 3;
+    mutable middle: |membership_state|::FactEntry = earlier;
+    middle.subj_id = 2;
+    mutable left: [|membership_state|::FactEntry; 2] = [earlier, retained];
+    let right: [|membership_state|::FactEntry; 2] = [middle, retained];
+    mutable words: [u64; 6] = [1, 0, 0, 9223372036854775808u64, 1, 0];
+    let incoming: [u64; 6] = [0, 0, 0, 0, 0, 1];
+    let meet: |membership_state|::IntersectSummary = |membership_state|::intersect_fact_sets(
+        @mutable left[..],
+        @mutable words[..],
+        @right[..],
+        @incoming[..],
+        3
+    );
+    require_true(meet.valid && meet.changed && meet.kept_count == 1 && left[0].subj_id == 3);
+    require_true(words[0] == 9223372036854775808u64 && words[1] == 1 && words[2] == 1);
+    let stable: |membership_state|::IntersectSummary = |membership_state|::intersect_fact_sets(
+        @mutable left[0..1],
+        @mutable words[..],
+        @right[..],
+        @incoming[..],
+        3
+    );
+    require_true(stable.valid && !stable.changed && stable.kept_count == 1);
+    require_true(!|membership_state|::intersect_fact_sets(@mutable left[0..1], @mutable words[0..2], @right[..], @incoming[..], 3).valid);
+    require_true(!|membership_state|::combine_dependencies(true, @mutable words[0..3], true, @incoming[0..2]).valid);
+    // Compaction leaves the old trailing slot outside the active prefix.
+    // Including it would repeat the retained key.
+    require_true(!|membership_state|::intersect_fact_sets(@mutable left[..], @mutable words[..], @right[..], @incoming[..], 3).valid);
+    let unknown: |membership_state|::CombinedDeps = |membership_state|::combine_dependencies(true, @mutable words[0..3], false, @incoming[0..3]);
+    require_true(unknown.valid && !unknown.known && unknown.changed);
+}
+
+public machine test_wide_write_invalidation()
+    satisfies MembershipStateTests::run
+    crashes? Trap
+{
+    mutable pool: [|membership_state|::DepItem; 65] = zero_value::<[|membership_state|::DepItem; 65]>();
+    pool[64] = |membership_state|::DepItem {
+        kind: |membership_state|::DEP_REFERENT,
+        loc: loc0(2),
+        is_private: false
+    };
+    let current: |membership_state|::FactEntry = |membership_state|::FactEntry {
+        subj_kind: |membership_state|::SUBJ_STORAGE_CURRENT,
+        subj_id: 3,
+        domain_kind: |membership_state|::DOM_STRUCTURAL,
+        domain_id: 129,
+        deps_known: true
+    };
+    let selected: [u64; 2] = [0, 1];
+    let invalid: [u64; 2] = [0, 2];
+    let writes: [|membership_state|::LocPath; 2] = [loc0(1), loc0(2)];
+    require_true(|membership_state|::fact_survives_invalidation(current, @selected[..], @pool[..], false, @writes[0..1]));
+    require_true(!|membership_state|::fact_survives_invalidation(current, @selected[..], @pool[..], false, @writes[1..2]));
+    require_true(!|membership_state|::fact_survives_invalidation(current, @selected[..], @pool[..], true, @writes[0..0]));
+    require_true(!|membership_state|::fact_survives_invalidation(current, @selected[0..1], @pool[..], false, @writes[0..1]));
+    require_true(!|membership_state|::fact_survives_invalidation(current, @invalid[..], @pool[..], false, @writes[0..1]));
+    require_true(|membership_state|::accept_transfer_survives(loc0(3), true, @selected[..], @pool[..], true, @writes[0..1]));
+    require_true(!|membership_state|::accept_transfer_survives(loc0(3), true, @selected[..], @pool[..], true, @writes[1..2]));
+    require_true(!|membership_state|::accept_transfer_survives(loc0(3), true, @selected[0..1], @pool[..], true, @writes[0..1]));
 }

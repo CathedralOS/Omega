@@ -47,7 +47,7 @@ public data DepItem [copy] {
 
 public data CombinedDeps [copy] {
     known: bool8;
-    mask: u64;
+    valid: bool8;
     changed: bool8;
 }
 
@@ -57,7 +57,6 @@ public data FactEntry [copy] {
     domain_kind: u8;
     domain_id: u32;
     deps_known: bool8;
-    deps_mask: u64;
 }
 
 public data DomainEdge [copy] {
@@ -67,6 +66,7 @@ public data DomainEdge [copy] {
 }
 
 public data IntersectSummary [copy] {
+    valid: bool8;
     kept_count: u64;
     changed: bool8;
 }
@@ -304,8 +304,8 @@ public machine dep_span_transported_into(
     outcome
 }
 
-/// Unbounded slice variant of `accept_transfer_survives` lifting both the
-/// 4-segment `LocPath` cap and the 64-dependency bitmask cap. Fails closed
+/// Unbounded slice variant of `accept_transfer_survives` using segment spans
+/// and explicit dependency indices. Fails closed
 /// (`false`) if any dependency index is out of bounds.
 public machine accept_transfer_survives_slice(
     segments: @[PathSeg],
@@ -384,8 +384,8 @@ public machine accept_transfer_survives_slice(
     }
 }
 
-/// Unbounded slice variant of `fact_survives_invalidation` lifting both the
-/// 4-segment `LocPath` cap and the 64-dependency bitmask cap. Fails closed
+/// Unbounded slice variant of `fact_survives_invalidation` using segment spans
+/// and explicit dependency indices. Fails closed
 /// (`false`) if any dependency index is out of bounds.
 public machine fact_survives_invalidation_slice(
     segments: @[PathSeg],
@@ -462,15 +462,6 @@ public machine fact_survives_invalidation_slice(
             }
         };
         outcome
-    }
-}
-
-public machine bit_u64(
-    index: u64
-) -> u64 {
-    transition index < 64u64 {
-        true -> 1u64 << index,
-        _ -> 0u64
     }
 }
 
@@ -748,20 +739,50 @@ public machine dep_transported(
 /// 1:1 port of `state::combine_dependencies`.
 public machine combine_dependencies(
     left_known: bool8,
-    left_mask: u64,
+    left: @mutable [u64],
     right_known: bool8,
-    right_mask: u64
+    right: @[u64]
 ) -> CombinedDeps {
-    let outcome: CombinedDeps = match left_known && right_known {
-        true -> {
-            let merged: u64 = left_mask | right_mask;
-            CombinedDeps { known: true, mask: merged, changed: merged != left_mask }
-        },
-        _ ->
-            match left_known && !right_known {
-                true -> CombinedDeps { known: false, mask: 0u64, changed: true },
-                _ -> CombinedDeps { known: false, mask: 0u64, changed: false }
+    let outcome: CombinedDeps = match {
+        !left_known || !right_known -> CombinedDeps { valid: true, known: false, changed: left_known },
+        left.length != right.length -> zero_value::<CombinedDeps>(),
+        _ -> union_words(left, right, 0, false)
+    };
+    outcome
+
+    machine union_words(
+        left: @mutable [u64],
+        right: @[u64],
+        word: u64,
+        changed: bool8
+    ) -> CombinedDeps
+        requires left.length == right.length && word <= left.length
+        terminates by left.length - word
+    {
+        let result: CombinedDeps = match word < left.length {
+            false -> CombinedDeps { valid: true, known: true, changed: changed },
+            true -> {
+                let previous: u64 = left[word];
+                let merged: u64 = previous | right[word];
+                left[word] = merged;
+                union_words(left, right, word + 1, changed || previous != merged)
             }
+        };
+        result
+    }
+}
+
+// Require a complete row and reject bits without a dependency record.
+machine valid_dependencies(
+    words: @[u64],
+    count: u64
+) -> bool8 {
+    let full: u64 = count / 64u64;
+    let tail: u64 = count % 64u64;
+    let outcome: bool8 = match {
+        tail == 0 -> words.length == full,
+        full >= words.length -> false,
+        _ -> words.length - full == 1 && (words[full] >> tail) == 0
     };
     outcome
 }
@@ -770,13 +791,14 @@ public machine combine_dependencies(
 public machine accept_transfer_survives(
     destination: LocPath,
     deps_known: bool8,
-    deps_mask: u64,
+    deps_mask: @[u64],
     dep_pool: @[DepItem],
     has_known_writes: bool8,
     writes: @[LocPath]
 ) -> bool8 {
-    let outcome: bool8 = match has_known_writes && writes.length == 0u64 {
-        true -> true,
+    let outcome: bool8 = match {
+        deps_known && !valid_dependencies(deps_mask, dep_pool.length) -> false,
+        has_known_writes && writes.length == 0u64 -> true,
         _ ->
             match !deps_known || !has_known_writes {
                 true -> false,
@@ -809,7 +831,7 @@ public machine accept_transfer_survives(
 
     machine check_deps(
         destination: LocPath,
-        deps_mask: u64,
+        deps_mask: @[u64],
         dep_pool: @[DepItem],
         writes: @[LocPath],
         di: u64
@@ -820,8 +842,9 @@ public machine accept_transfer_survives(
         let outcome: bool8 = match di < dep_pool.length {
             false -> true,
             true ->
-                match (deps_mask & bit_u64(di)) == 0u64 {
-                    true -> check_deps(destination, deps_mask, dep_pool, writes, di + 1u64),
+                match {
+                    di / 64u64 >= deps_mask.length -> false,
+                    (deps_mask[di / 64u64] & (1u64 << (di % 64u64))) == 0u64 -> check_deps(destination, deps_mask, dep_pool, writes, di + 1u64),
                     _ -> {
                         let depth: DepItem = dep_pool[di];
                         match depth.kind == DEP_VALUE_IMAGE {
@@ -842,19 +865,21 @@ public machine accept_transfer_survives(
 /// 1:1 port of `Facts::invalidate` and `Facts::invalidate_unknown_writes` retention predicates.
 public machine fact_survives_invalidation(
     fact: FactEntry,
+    deps_mask: @[u64],
     dep_pool: @[DepItem],
     unknown_writes: bool8,
     writes: @[LocPath]
 ) -> bool8 {
-    let outcome: bool8 = match fact.subj_kind != SUBJ_STORAGE_CURRENT {
-        true -> true,
+    let outcome: bool8 = match {
+        fact.deps_known && !valid_dependencies(deps_mask, dep_pool.length) -> false,
+        fact.subj_kind != SUBJ_STORAGE_CURRENT -> true,
         _ ->
             match !unknown_writes && writes.length == 0u64 {
                 true -> true,
                 _ ->
                     match !fact.deps_known {
                         true -> false,
-                        _ -> check_pool(fact.deps_mask, dep_pool, unknown_writes, writes, 0u64)
+                        _ -> check_pool(deps_mask, dep_pool, unknown_writes, writes, 0u64)
                     }
             }
     };
@@ -880,7 +905,7 @@ public machine fact_survives_invalidation(
     }
 
     machine check_pool(
-        deps_mask: u64,
+        deps_mask: @[u64],
         dep_pool: @[DepItem],
         unknown_writes: bool8,
         writes: @[LocPath],
@@ -892,8 +917,9 @@ public machine fact_survives_invalidation(
         let outcome: bool8 = match di < dep_pool.length {
             false -> true,
             true ->
-                match (deps_mask & bit_u64(di)) == 0u64 {
-                    true -> check_pool(deps_mask, dep_pool, unknown_writes, writes, di + 1u64),
+                match {
+                    di / 64u64 >= deps_mask.length -> false,
+                    (deps_mask[di / 64u64] & (1u64 << (di % 64u64))) == 0u64 -> check_pool(deps_mask, dep_pool, unknown_writes, writes, di + 1u64),
                     _ -> {
                         let depth: DepItem = dep_pool[di];
                         let ok: bool8 = match unknown_writes {
@@ -911,62 +937,113 @@ public machine fact_survives_invalidation(
     }
 }
 
-/// 1:1 port of `Facts::intersect` over two fact slices.
-public machine intersect_fact_sets(
-    left: @[FactEntry],
-    right: @[FactEntry]
-) -> IntersectSummary {
-    scan(left, right, 0u64, 0u64, false)
+// Merge strictly ordered fact keys and compact the surviving rows in place.
+// Dependency words are parallel to the fact table, with one common stride.
+machine precedes(
+    left: FactEntry,
+    right: FactEntry
+) -> bool8 {
+    let outcome: bool8 = match {
+        left.subj_kind != right.subj_kind -> left.subj_kind < right.subj_kind,
+        left.subj_id != right.subj_id -> left.subj_id < right.subj_id,
+        left.domain_kind != right.domain_kind -> left.domain_kind < right.domain_kind,
+        _ -> left.domain_id < right.domain_id
+    };
+    outcome
+}
 
-    machine find_match(
-        right: @[FactEntry],
-        target: FactEntry,
-        ri: u64
-    ) -> u64
-        requires ri <= right.length
-        terminates by right.length - ri
-    {
-        let outcome: u64 = match ri < right.length {
-            false -> right.length,
-            true -> {
-                let range_value: FactEntry = right[ri];
-                match range_value.subj_kind == target.subj_kind && range_value.subj_id == target.subj_id && range_value.domain_kind == target.domain_kind
-                        && range_value.domain_id == target.domain_id {
-                    true -> ri,
-                    _ -> find_match(right, target, ri + 1u64)
-                }
-            }
-        };
-        outcome
-    }
+machine ordered(
+    facts: @[FactEntry],
+    index: u64
+) -> bool8
+    requires index <= facts.length
+    terminates by facts.length - index
+{
+    let result: bool8 = match {
+        index == facts.length -> true,
+        index > 0 && !precedes(facts[index - 1], facts[index]) -> false,
+        _ -> ordered(facts, index + 1)
+    };
+    result
+}
+
+machine compact(
+    words: @mutable [u64],
+    source: u64,
+    destination: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let outcome: bool8 = match {
+        remaining == 0 || source == destination -> true,
+        source >= words.length || destination >= words.length -> false,
+        _ -> {
+            words[destination] = words[source];
+            compact(words, source + 1, destination + 1, remaining - 1)
+        }
+    };
+    outcome
+}
+
+public machine intersect_fact_sets(
+    left: @mutable [FactEntry],
+    left_words: @mutable [u64],
+    right: @[FactEntry],
+    right_words: @[u64],
+    width: u64
+) -> IntersectSummary {
+    let result: IntersectSummary = match {
+        (left.length *| width) > left_words.length || (right.length *| width) > right_words.length -> zero_value::<IntersectSummary>(),
+        !ordered(@left[..], 0) || !ordered(right, 0) -> zero_value::<IntersectSummary>(),
+        _ -> scan(left, left_words, right, right_words, width, 0, 0, 0, false)
+    };
+    result
 
     machine scan(
-        left: @[FactEntry],
+        left: @mutable [FactEntry],
+        left_words: @mutable [u64],
         right: @[FactEntry],
-        li: u64,
+        right_words: @[u64],
+        width: u64,
+        current: u64,
+        incoming: u64,
         kept: u64,
         changed: bool8
     ) -> IntersectSummary
-        requires li <= left.length
-        requires kept <= li
-        terminates by left.length - li
+        requires kept <= current && current <= left.length && incoming <= right.length
+        terminates by (left.length - current, right.length - incoming)
     {
-        let outcome: IntersectSummary = match li < left.length {
-            false -> IntersectSummary { kept_count: kept, changed: changed },
-            true -> {
-                let left_bound: FactEntry = left[li];
-                let index: u64 = find_match(right, left_bound, 0u64);
-                match index >= right.length {
-                    true -> scan(left, right, li + 1u64, kept, true),
+        let outcome: IntersectSummary = match {
+            current == left.length || incoming == right.length -> IntersectSummary {
+                    valid: true,
+                    kept_count: kept,
+                    changed: changed || kept != left.length
+                },
+            precedes(left[current], right[incoming]) -> scan(left, left_words, right, right_words, width, current + 1, incoming, kept, true),
+            precedes(right[incoming], left[current]) -> scan(left, left_words, right, right_words, width, current, incoming + 1, kept, changed),
+            _ -> {
+                let source: u64 = current *| width;
+                let destination: u64 = kept *| width;
+                let other: u64 = incoming *| width;
+                let end: u64 = destination +| width;
+                let other_end: u64 = other +| width;
+                match {
+                    destination > end || end > left_words.length || other > other_end || other_end > right_words.length -> zero_value::<IntersectSummary>(),
+                    !compact(left_words, source, destination, width) -> zero_value::<IntersectSummary>(),
                     _ -> {
-                        let range_value: FactEntry = right[index];
-                        let count: CombinedDeps = combine_dependencies(
-                            left_bound.deps_known,
-                            left_bound.deps_mask,
-                            range_value.deps_known,
-                            range_value.deps_mask
+                        let merged: CombinedDeps = combine_dependencies(
+                            left[current].deps_known,
+                            @mutable left_words[destination..end],
+                            right[incoming].deps_known,
+                            @right_words[other..other_end]
                         );
-                        scan(left, right, li + 1u64, kept + 1u64, changed || count.changed)
+                        left[kept] = left[current];
+                        left[kept].deps_known = merged.known;
+                        match merged.valid {
+                            false -> zero_value::<IntersectSummary>(),
+                            true -> scan(left, left_words, right, right_words, width, current + 1, incoming + 1, kept + 1, changed || merged.changed)
+                        }
                     }
                 }
             }
