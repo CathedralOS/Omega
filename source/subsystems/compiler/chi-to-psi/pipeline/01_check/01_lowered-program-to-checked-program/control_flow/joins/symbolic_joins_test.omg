@@ -3553,3 +3553,198 @@ public machine test_structural_read_index_congruence_twins()
         require_ok(!fp_bad_ver.ok && fp_bad_ver.status == |sj|::JOIN_ERR_UNPROVED_AUTHORED);
     }
 }
+
+// Nested-join storage-field renaming twins (mirrors `find_line_span` / Rust
+// `control_flow/joins/description.rs:743-753`):
+// - Inner join `B6` sees `span_start` and `span_end` in scope (`allowed_vals = [1, 2, 3]`)
+//   and joins `{field.start == span_start, field.end == span_end, span_start <= span_end, span_end <= text_len}`
+//   with `{field.start == span_start, field.end == span_start, span_start <= text_len}`.
+// - Outer join `B7` (`allowed_vals = [1]`) does NOT have `span_start`/`span_end` in scope
+//   and joins `{field.start == 0, field.end == 0}` with `B6`.
+// - Positive twin: `field.start <= field.end && field.end <= text_len` MUST hold at `B7`.
+// - Fail-closed negative twin 1: omitting `span_start <= span_end` on the inner true arm
+//   MUST refuse `field.start <= field.end` at `B7`.
+// - Fail-closed negative twin 2: omitting `span_end <= text_len` on the inner setup block
+//   MUST refuse `field.end <= text_len` at `B7`.
+public machine test_nested_join_storage_field_renaming_twins()
+    satisfies SymbolicJoinsTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    run_nested_field_case(true, true, true);
+    run_nested_field_case(false, true, false);
+    run_nested_field_case(true, false, false);
+
+    machine run_nested_field_case(
+        include_order_guard: bool8,
+        include_upper_bound: bool8,
+        expect_ok: bool8
+    )
+        crashes? Trap
+        reaches |virtual_memory|::OsPageMemory
+    {
+        match |sa|::symbolic_arena_create() {
+            |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+                crash Trap;
+            },
+            |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } -> {
+                mutable arena: |sa|::SymbolicPropArena = move arena_init;
+                match |sj|::dominance_row_index_create() {
+                    |sj|::DominanceRowIndexCreateOutcome::Failed -> {
+                        |sa|::symbolic_arena_release(move arena);
+                        crash Trap;
+                    },
+                    |sj|::DominanceRowIndexCreateOutcome::Ok { index as dom_init } -> {
+                        mutable dom_index: |sj|::DominanceRowIndex = move dom_init;
+                        match |sj|::join_plan_create() {
+                            |sj|::JoinPlanCreateOutcome::Failed -> {
+                                |sj|::dominance_row_index_release(move dom_index);
+                                |sa|::symbolic_arena_release(move arena);
+                                crash Trap;
+                            },
+                            |sj|::JoinPlanCreateOutcome::Ok { plan as plan_init } -> {
+                                mutable plan: |sj|::JoinPlan = move plan_init;
+                                run_nested_field_body(@mutable arena, @mutable dom_index, @mutable plan, include_order_guard, include_upper_bound, expect_ok);
+                                |sj|::join_plan_release(move plan);
+                                |sj|::dominance_row_index_release(move dom_index);
+                                |sa|::symbolic_arena_release(move arena);
+                            }
+                        }
+                    }
+                }
+            }
+        };
+    }
+
+    machine run_nested_field_body(
+        arena: @mutable |sa|::SymbolicPropArena,
+        dom_index: @mutable |sj|::DominanceRowIndex,
+        plan: @mutable |sj|::JoinPlan,
+        include_order_guard: bool8,
+        include_upper_bound: bool8,
+        expect_ok: bool8
+    )
+        crashes? Trap
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let int_u64: u32 = |sa|::symbolic_arena_intern_int_type(
+            arena,
+            |sa|::IntTypeRow {
+                carrier: |lp_val|::INT_CARRIER_FIXED,
+                sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                bits: 64u16
+            }
+        );
+        let st_u64: u32 = |sa|::symbolic_arena_intern_scalar_type(
+            arena,
+            |sa|::ScalarTypeRow {
+                kind: |lp_val|::SCALAR_TYPE_INTEGER,
+                int_carrier: |lp_val|::INT_CARRIER_FIXED,
+                int_sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                float_format: |lp_val|::IEEE_FMT_NONE,
+                int_bits: 64u16,
+                callable_contract_id: 0u64
+            }
+        );
+        let v_text_len: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 1u32, st_u64);
+        let v_span_start: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 2u32, st_u64);
+        let v_span_end: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 3u32, st_u64);
+        let c0: u32 = |sa|::symbolic_arena_intern_scalar_int(arena, int_u64, 0u64, false);
+        let start_path: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: 0u8, payload: 0u64 }];
+        let end_path: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: 0u8, payload: 1u64 }];
+        let field_start: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+            arena,
+            |st|::SCALAR_KIND_INTEGER_FIELD,
+            |st|::PLACE_VERSION_CURRENT,
+            0u8,
+            10u64,
+            int_u64,
+            @start_path[..]
+        );
+        let field_end: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+            arena,
+            |st|::SCALAR_KIND_INTEGER_FIELD,
+            |st|::PLACE_VERSION_CURRENT,
+            0u8,
+            10u64,
+            int_u64,
+            @end_path[..]
+        );
+        require_ok(field_start != |sa|::SYMBOLIC_NONE && field_end != |sa|::SYMBOLIC_NONE);
+        require_ok(|sj|::dominance_row_index_init(dom_index, 7u64));
+
+        // B1 (slot 0): `0 <= text_len`
+        let p_zero_le_len: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, c0, v_text_len);
+        require_ok(|sj|::dominance_row_index_push_block_fact(dom_index, 0u64, p_zero_le_len));
+
+        // B2 (slot 1, outer true arm): `field_start == 0 && field_end == 0`
+        let p_fs_zero: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, field_start, c0);
+        let p_fe_zero: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, field_end, c0);
+        require_ok(|sj|::dominance_row_index_push_block_fact(dom_index, 1u64, p_fs_zero));
+        require_ok(|sj|::dominance_row_index_push_block_fact(dom_index, 1u64, p_fe_zero));
+
+        // B3 (slot 2, outer false setup): `span_start <= text_len` (and optionally `span_end <= text_len`)
+        let p_ss_le_len: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, v_span_start, v_text_len);
+        let p_se_le_len: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, v_span_end, v_text_len);
+        require_ok(|sj|::dominance_row_index_push_block_fact(dom_index, 2u64, p_ss_le_len));
+        match include_upper_bound {
+            true -> {
+                require_ok(|sj|::dominance_row_index_push_block_fact(dom_index, 2u64, p_se_le_len));
+            },
+            false -> {}
+        };
+
+        // B4 (slot 3, inner true arm): `field_start == span_start && field_end == span_end` (and optionally `span_start <= span_end`)
+        let p_fs_ss: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, field_start, v_span_start);
+        let p_fe_se: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, field_end, v_span_end);
+        let p_ss_le_se: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, v_span_start, v_span_end);
+        require_ok(|sj|::dominance_row_index_push_block_fact(dom_index, 3u64, p_fs_ss));
+        require_ok(|sj|::dominance_row_index_push_block_fact(dom_index, 3u64, p_fe_se));
+        match include_order_guard {
+            true -> {
+                require_ok(|sj|::dominance_row_index_push_block_fact(dom_index, 3u64, p_ss_le_se));
+            },
+            false -> {}
+        };
+
+        // B5 (slot 4, inner false arm): `field_start == span_start && field_end == span_start`
+        let p_fe_ss: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, field_end, v_span_start);
+        require_ok(|sj|::dominance_row_index_push_block_fact(dom_index, 4u64, p_fs_ss));
+        require_ok(|sj|::dominance_row_index_push_block_fact(dom_index, 4u64, p_fe_ss));
+        // Ensure dom_index.block_heads covers join blocks B6 (slot 5) and B7 (slot 6).
+        let truth_id: u32 = |sa|::symbolic_arena_intern_truth(arena);
+        require_ok(|sj|::dominance_row_index_push_block_fact(dom_index, 5u64, truth_id));
+        require_ok(|sj|::dominance_row_index_push_block_fact(dom_index, 6u64, truth_id));
+
+        // Goal at outer join B7: `field_start <= field_end && field_end <= text_len`
+        let g_ord: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, field_start, field_end);
+        let g_len: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, field_end, v_text_len);
+        let goal_parts: [u32; 2] = [g_ord, g_len];
+        let g_outer: u32 = |sa|::symbolic_arena_intern_conjunction(arena, @goal_parts[..]);
+
+        // idom: B1(0)->0, B2(1)->0, B3(2)->0, B4(3)->2, B5(4)->2, B6(5)->2, B7(6)->0
+        let idom: [u32; 7] = [0u32, 0u32, 0u32, 2u32, 2u32, 2u32, 0u32];
+        let inner_allowed: [u32; 3] = [1u32, 2u32, 3u32];
+        let outer_allowed: [u32; 1] = [1u32];
+        let empty_substs: [|sj|::ParamSubstitutionRow; 0] = [];
+
+        // B6 (inner join, no authored predicate) then B7 (outer join, checks `g_outer`).
+        require_ok(|sj|::join_plan_add_block(plan, 6u32, false, |sa|::SYMBOLIC_NONE, @inner_allowed[..]));
+        require_ok(|sj|::join_plan_add_block(plan, 7u32, true, g_outer, @outer_allowed[..]));
+        require_ok(|sj|::join_plan_add_arrival(plan, 1u32, 4u32, 6u32, 1u32, @empty_substs[..]));
+        require_ok(|sj|::join_plan_add_arrival(plan, 2u32, 5u32, 6u32, 2u32, @empty_substs[..]));
+        require_ok(|sj|::join_plan_add_arrival(plan, 3u32, 2u32, 7u32, 3u32, @empty_substs[..]));
+        require_ok(|sj|::join_plan_add_arrival(plan, 4u32, 6u32, 7u32, 4u32, @empty_substs[..]));
+        require_ok(|sj|::join_plan_prepare_and_infer(arena, plan, @$dom_index, @idom[..], |sj|::DEFAULT_INFERRED_ATOM_BUDGET) == |sj|::JOIN_OK);
+
+        let fp: |sj|::JoinCheckOutcome = |sj|::check_joins_fixed_point(arena, plan, @$dom_index, @idom[..]);
+        match expect_ok {
+            true -> {
+                require_ok(fp.ok && fp.status == |sj|::JOIN_OK);
+            },
+            false -> {
+                require_ok(!fp.ok && fp.status == |sj|::JOIN_ERR_UNPROVED_AUTHORED);
+            }
+        };
+    }
+}
