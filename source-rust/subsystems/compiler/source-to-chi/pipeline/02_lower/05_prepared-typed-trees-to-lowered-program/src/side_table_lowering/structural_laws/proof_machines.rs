@@ -1364,11 +1364,34 @@ pub(super) fn collect_case_body_from_expr<'syntax>(
                             carrier.term_with_extra(signature, operand, formals_count, extra_fields)
                         })
                         .collect();
-                    citations.push(Citation {
-                        evidence: Evidence::Statement(helper_stmt),
-                        arguments: argument_terms,
-                        descent: None,
-                    });
+                    let target_handle = SymbolHandle::from_parts(target_symbol, 1);
+                    let mut matching_stmts: Vec<(u32, u32)> = signature
+                        .laws
+                        .iter()
+                        .filter(|law| {
+                            law.machine == target_handle
+                                && law.formals.len() == argument_terms.len()
+                                && !is_internal_helper_law(signature, law)
+                        })
+                        .map(|law| (law.clause, law.statement))
+                        .collect();
+                    matching_stmts.sort_by_key(|&(clause, _)| clause);
+                    matching_stmts.dedup_by_key(|entry| entry.0);
+                    if matching_stmts.is_empty() {
+                        citations.push(Citation {
+                            evidence: Evidence::Statement(helper_stmt),
+                            arguments: argument_terms,
+                            descent: None,
+                        });
+                    } else {
+                        for (_, stmt) in matching_stmts {
+                            citations.push(Citation {
+                                evidence: Evidence::Statement(stmt),
+                                arguments: argument_terms.clone(),
+                                descent: None,
+                            });
+                        }
+                    }
                 }
             }
             true

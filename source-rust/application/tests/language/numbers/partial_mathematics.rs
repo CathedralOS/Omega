@@ -6395,3 +6395,155 @@ public let probe_a(a: BadA): |nat|::Nat =
         "mutual negative recursive field must fail closed: {report}"
     );
 }
+
+#[test]
+fn real_constants_and_ring_laws_and_refusals() {
+    const REAL_RING_LAWS_PASS: &str = r#"use {omega}/language/core/math/real.omg as real;
+use {omega}/language/core/proof/foundation.omg as proof;
+
+public machine check_negate_involutive(value: |real|::Real)
+    ensures |proof|::Identity::<|real|::Real>(|real|::negate(|real|::negate(value)), value)
+{
+    |real|::negate_involutive(value);
+}
+
+public machine check_negate_zero()
+    ensures |proof|::Identity::<|real|::Real>(|real|::negate(|real|::zero()), |real|::zero())
+{
+    |real|::negate_zero();
+}
+
+public machine check_negate_add(left: |real|::Real, right: |real|::Real)
+    ensures |proof|::Identity::<|real|::Real>(|real|::negate(|real|::add(left, right)), |real|::add(|real|::negate(left), |real|::negate(right)))
+{
+    |real|::negate_add(left, right);
+}
+
+public machine check_negate_mul_left(left: |real|::Real, right: |real|::Real)
+    ensures |proof|::Identity::<|real|::Real>(|real|::negate(|real|::multiply(left, right)), |real|::multiply(|real|::negate(left), right))
+{
+    |real|::negate_mul_left(left, right);
+}
+
+public machine check_negate_mul_right(left: |real|::Real, right: |real|::Real)
+    ensures |proof|::Identity::<|real|::Real>(|real|::negate(|real|::multiply(left, right)), |real|::multiply(left, |real|::negate(right)))
+{
+    |real|::negate_mul_right(left, right);
+}
+
+public machine check_negate_mul_negate(left: |real|::Real, right: |real|::Real)
+    ensures |proof|::Identity::<|real|::Real>(|real|::multiply(|real|::negate(left), |real|::negate(right)), |real|::multiply(left, right))
+{
+    |real|::negate_mul_negate(left, right);
+}
+
+public machine check_add_neg_right(value: |real|::Real)
+    ensures |proof|::Identity::<|real|::Real>(|real|::add(value, |real|::negate(value)), |real|::zero())
+{
+    |real|::add_neg_right(value);
+}
+
+public machine check_add_neg_left(value: |real|::Real)
+    ensures |proof|::Identity::<|real|::Real>(|real|::add(|real|::negate(value), value), |real|::zero())
+{
+    |real|::add_neg_left(value);
+}
+
+public machine check_sub_self(value: |real|::Real)
+    ensures |proof|::Identity::<|real|::Real>(|real|::subtract(value, value), |real|::zero())
+{
+    |real|::sub_self(value);
+}
+
+public machine check_mul_zero_right(value: |real|::Real)
+    ensures |proof|::Identity::<|real|::Real>(|real|::multiply(value, |real|::zero()), |real|::zero())
+{
+    |real|::mul_zero_right(value);
+}
+
+public machine check_mul_zero_left(value: |real|::Real)
+    ensures |proof|::Identity::<|real|::Real>(|real|::multiply(|real|::zero(), value), |real|::zero())
+{
+    |real|::mul_zero_left(value);
+}
+
+public machine check_add_zero_right(value: |real|::Real)
+    ensures |proof|::Identity::<|real|::Real>(|real|::add(value, |real|::zero()), value)
+{
+    |real|::add_zero_right(value);
+}
+
+public machine check_add_zero_left(value: |real|::Real)
+    ensures |proof|::Identity::<|real|::Real>(|real|::add(|real|::zero(), value), value)
+{
+    |real|::add_zero_left(value);
+}
+
+public machine check_sub_zero_right(value: |real|::Real)
+    ensures |proof|::Identity::<|real|::Real>(|real|::subtract(value, |real|::zero()), value)
+{
+    |real|::sub_zero_right(value);
+}
+
+public machine check_zero_sub(value: |real|::Real)
+    ensures |proof|::Identity::<|real|::Real>(|real|::subtract(|real|::zero(), value), |real|::negate(value))
+{
+    |real|::zero_sub(value);
+}
+
+public machine check_mul_one_right(value: |real|::Real)
+    ensures |proof|::Identity::<|real|::Real>(|real|::multiply(value, |real|::one()), value)
+{
+    |real|::mul_one_right(value);
+}
+
+public machine check_mul_one_left(value: |real|::Real)
+    ensures |proof|::Identity::<|real|::Real>(|real|::multiply(|real|::one(), value), value)
+{
+    |real|::mul_one_left(value);
+}
+
+public machine check_add_assoc(left: |real|::Real, middle: |real|::Real, right: |real|::Real)
+    ensures |proof|::Identity::<|real|::Real>(|real|::add(|real|::add(left, middle), right), |real|::add(left, |real|::add(middle, right)))
+{
+    |real|::add_assoc(left, middle, right);
+}
+"#;
+    let (output, report) = invoke(REAL_RING_LAWS_PASS, &["--check", "--verify"]);
+    assert!(
+        output.status.success(),
+        "Real constants and 18 ring laws must verify: {report}"
+    );
+
+    const BAD_ADD_ONE_EQ_SELF: &str = r#"use {omega}/language/core/math/real.omg as real;
+use {omega}/language/core/proof/foundation.omg as proof;
+
+public machine bad_add_one_right(value: |real|::Real)
+    ensures |proof|::Identity::<|real|::Real>(|real|::add(value, |real|::one()), value)
+{
+    |real|::add_zero_right(value);
+}
+"#;
+    let (output, report) = invoke(BAD_ADD_ONE_EQ_SELF, &["--check", "--verify"]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "false Real identity add(x, one()) == x must fail closed: {report}"
+    );
+
+    const BAD_NEGATE_ONE: &str = r#"use {omega}/language/core/math/real.omg as real;
+use {omega}/language/core/proof/foundation.omg as proof;
+
+public machine bad_negate_one()
+    ensures |proof|::Identity::<|real|::Real>(|real|::negate(|real|::one()), |real|::one())
+{
+    |real|::negate_zero();
+}
+"#;
+    let (output, report) = invoke(BAD_NEGATE_ONE, &["--check", "--verify"]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "false Real identity negate(one()) == one() must fail closed: {report}"
+    );
+}

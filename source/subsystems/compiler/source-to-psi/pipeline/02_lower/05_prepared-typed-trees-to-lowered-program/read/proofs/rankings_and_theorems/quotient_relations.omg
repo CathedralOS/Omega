@@ -515,6 +515,7 @@ public const REP_THEOREM_DIRECT_CHECKED: u8 = 0u8;
 public const REP_THEOREM_ERR_NOT_PURE_BODYFUL: u8 = 1u8;
 public const REP_THEOREM_ERR_CYCLIC_CITATION: u8 = 2u8;
 public const REP_THEOREM_ERR_UNSUPPORTED_STATEMENT: u8 = 3u8;
+public const REP_THEOREM_ERR_INVALID_ENSURES_COUNT: u8 = 4u8;
 
 public data QuotientLawRetentionInput [copy] {
     is_imported_proof_machine: bool8;
@@ -531,6 +532,8 @@ public data QuotientRepTheoremInput [copy] {
     is_bodyless: bool8;
     is_cyclic: bool8;
     has_unsupported_body_statement: bool8;
+    is_quotient_induct_target: bool8;
+    ensures_count: u32;
 }
 
 // Mirrors `declarations.rs`: primary-file quotient laws handled by
@@ -548,18 +551,28 @@ public machine should_retain_quotient_law(
 // Mirrors `quotient_induct.rs::ensure_cited_theorem`: every cited or direct
 // bodyful quotient theorem lowers its body statements into checked direct
 // proof citations (never `LawProof::Assumed`) and fails closed otherwise.
+// Helper and direct theorems may declare multiple `ensures` clauses (`>= 1`),
+// while a `Quotient::induct` target theorem must declare exactly one.
 public machine admit_quotient_representative_theorem(
     input: QuotientRepTheoremInput
 ) -> u8 {
+    let ensures_valid: bool8 = match input.is_quotient_induct_target {
+        true -> input.ensures_count == 1u32,
+        false -> input.ensures_count >= 1u32
+    };
     let outcome: u8 = match !input.is_pure || input.is_boundary || input.is_bodyless {
         true -> REP_THEOREM_ERR_NOT_PURE_BODYFUL,
         false ->
             match input.is_cyclic {
                 true -> REP_THEOREM_ERR_CYCLIC_CITATION,
                 false ->
-                    match input.has_unsupported_body_statement {
-                        true -> REP_THEOREM_ERR_UNSUPPORTED_STATEMENT,
-                        false -> REP_THEOREM_DIRECT_CHECKED
+                    match !ensures_valid {
+                        true -> REP_THEOREM_ERR_INVALID_ENSURES_COUNT,
+                        false ->
+                            match input.has_unsupported_body_statement {
+                                true -> REP_THEOREM_ERR_UNSUPPORTED_STATEMENT,
+                                false -> REP_THEOREM_DIRECT_CHECKED
+                            }
                     }
             }
     };

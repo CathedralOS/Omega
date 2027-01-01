@@ -511,6 +511,7 @@ enum TypeInfo {
     Record {
         decl: u32,
         field_count: usize,
+        strict_conditions: usize,
         has_quotient_field: bool,
     },
     InductiveRecord {
@@ -580,9 +581,11 @@ struct Lowerer<'a, 'syntax> {
     quotients: Vec<(u32, QuotientInfo)>,
     functions: Vec<(u32, u32)>,
     predicates: Vec<(u32, u32)>,
-    theorem_statements: Vec<(u32, u32)>,
+    theorem_statements: Vec<(u32, Vec<u32>)>,
     active_records: Vec<u32>,
     active_theorems: Vec<u32>,
+    licensed_function_count: usize,
+    pending_record_proofs: Vec<TermHandle>,
 }
 
 impl<'a, 'syntax> Lowerer<'a, 'syntax> {
@@ -601,6 +604,8 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
             theorem_statements: Vec::new(),
             active_records: Vec::new(),
             active_theorems: Vec::new(),
+            licensed_function_count: 0,
+            pending_record_proofs: Vec::new(),
         }
     }
 
@@ -783,7 +788,14 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
                 self.quotients.push((sym, info.clone()));
                 return Ok(Some(TypeInfo::Quotient(info)));
             }
-            if let SignatureEntryKind::Record { fields, .. } = &self.signature.entries[pos].kind {
+            if let SignatureEntryKind::Record {
+                fields,
+                strict_conditions,
+                ..
+            } = &self.signature.entries[pos].kind
+            {
+                let field_count = fields.len();
+                let strict_conditions = *strict_conditions;
                 let has_quotient_field = fields.iter().any(|&field_ty| {
                     matches!(
                         self.signature.arena.get(field_ty),
@@ -799,7 +811,8 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
                 });
                 return Ok(Some(TypeInfo::Record {
                     decl,
-                    field_count: fields.len(),
+                    field_count,
+                    strict_conditions,
                     has_quotient_field,
                 }));
             }
@@ -980,6 +993,7 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
             if is_field_record {
                 self.active_records.push(sym);
                 let mut field_tys = Vec::new();
+                let mut field_names: Vec<&str> = Vec::new();
                 let mut has_quotient_field = false;
                 let mut all_fields_ok = true;
                 for member in members {
@@ -1003,6 +1017,7 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
                                 has_quotient_field = true;
                             }
                             field_tys.push(field_info.term(&mut self.signature.arena));
+                            field_names.push(field.name.as_str(self.context.syntax));
                         }
                         None => {
                             all_fields_ok = false;
@@ -1015,27 +1030,100 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
                     && !field_tys.is_empty()
                     && let Some(product_type) = self.signature.arena.product_type(&field_tys)
                 {
-                    let decl = self.signature.declarations.len() as u32;
                     let field_count = field_tys.len();
+                    let req_facts = self.context.syntax.items.proof_facts(def.requires_facts);
+                    let mut boxed_conds: Vec<TermHandle> = Vec::with_capacity(req_facts.len());
+                    if !req_facts.is_empty() {
+                        let fields_var = self.var_term(0);
+                        let mut field_env: Vec<(&str, TermHandle)> =
+                            Vec::with_capacity(field_count);
+                        for (idx, &fname) in field_names.iter().enumerate() {
+                            let proj =
+                                self.signature
+                                    .arena
+                                    .tuple_component(fields_var, idx, field_count);
+                            field_env.push((fname, proj));
+                        }
+                        let mut all_strict = true;
+                        for fact in req_facts {
+                            let ProofFact::Expression(req_expr) = fact else {
+                                all_strict = false;
+                                break;
+                            };
+                            let Some(prop) = self.lower_proposition(*req_expr, &field_env)? else {
+                                all_strict = false;
+                                break;
+                            };
+                            match self.signature.arena.get(prop) {
+                                Term::Squash { .. } => {
+                                    let boxed = self.signature.arena.insert(Term::Box { ty: prop });
+                                    boxed_conds.push(boxed);
+                                }
+                                Term::Box { .. } => {
+                                    boxed_conds.push(prop);
+                                }
+                                Term::Dummy
+                                | Term::Variable(_)
+                                | Term::Sort(_)
+                                | Term::Pi { .. }
+                                | Term::Lambda { .. }
+                                | Term::Apply { .. }
+                                | Term::Sigma { .. }
+                                | Term::Pair { .. }
+                                | Term::Fst { .. }
+                                | Term::Snd { .. }
+                                | Term::Two
+                                | Term::TwoZero
+                                | Term::TwoOne
+                                | Term::CaseTwo { .. }
+                                | Term::Id { .. }
+                                | Term::Refl { .. }
+                                | Term::IdEliminate { .. }
+                                | Term::Empty
+                                | Term::EmptyEliminate { .. }
+                                | Term::SquashIntro { .. }
+                                | Term::SquashEliminate { .. }
+                                | Term::BoxIntro { .. }
+                                | Term::BoxEliminate { .. }
+                                | Term::Constant { .. } => {
+                                    all_strict = false;
+                                    break;
+                                }
+                            }
+                        }
+                        if !all_strict {
+                            boxed_conds.clear();
+                        }
+                    }
+                    let (record_ty, strict_conditions) = if !boxed_conds.is_empty()
+                        && let Some(conds_ty) = self.signature.arena.product_type(&boxed_conds)
+                    {
+                        (
+                            self.signature.arena.insert_sigma(product_type, conds_ty),
+                            boxed_conds.len(),
+                        )
+                    } else {
+                        (product_type, 0)
+                    };
+                    let decl = self.signature.declarations.len() as u32;
                     let type0 = self.type0();
                     let boxed_name: Box<str> = Box::from(name);
                     self.signature.entries.push(SignatureEntry {
                         kind: SignatureEntryKind::Record {
                             declaration: SymbolHandle::from_parts(sym, 1),
                             fields: field_tys,
-                            strict_conditions: 0,
+                            strict_conditions,
                             type_identity: boxed_name.clone(),
                         },
                         name: boxed_name,
                     });
-                    self.signature.declarations.push(Declaration::definition(
-                        0,
-                        type0,
-                        product_type,
-                    ));
+                    self.signature
+                        .declarations
+                        .push(Declaration::definition(0, type0, record_ty));
                     return Ok(Some(TypeInfo::Record {
                         decl,
                         field_count,
+                        strict_conditions,
                         has_quotient_field,
                     }));
                 }
@@ -1682,6 +1770,13 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
                 }
             });
             if let Some(body_expr) = tail_expr {
+                let needs_record_proofs = matches!(
+                    ret_info,
+                    TypeInfo::Record {
+                        strict_conditions,
+                        ..
+                    } if strict_conditions > 0
+                );
                 let count = param_names.len();
                 let mut env: Vec<(&str, TermHandle)> = param_names
                     .iter()
@@ -1689,29 +1784,72 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
                     .map(|(idx, &name)| (name, self.var_term(count - 1 - idx)))
                     .collect();
                 let mut locals_ok = true;
+                let mut leading_proofs: Vec<TermHandle> = Vec::new();
                 for &stmt_h in leading {
-                    if let StatementNode::LocalData(local_h) = syntax.statements.statement(stmt_h) {
-                        let local = syntax.statements.local_data(*local_h);
-                        if !local.initial_value.is_valid() {
-                            locals_ok = false;
-                            break;
-                        }
-                        let local_name = local.name.as_str(syntax);
-                        if local_name != "_" {
-                            if let Some(val) = self.lower_expr(local.initial_value, &env)? {
-                                env.push((local_name, val));
-                            } else {
+                    match syntax.statements.statement(stmt_h) {
+                        StatementNode::LocalData(local_h) => {
+                            let local = syntax.statements.local_data(*local_h);
+                            if !local.initial_value.is_valid() {
                                 locals_ok = false;
                                 break;
                             }
+                            let local_name = local.name.as_str(syntax);
+                            if local_name != "_" {
+                                if let Some(val) = self.lower_expr(local.initial_value, &env)? {
+                                    env.push((local_name, val));
+                                } else {
+                                    locals_ok = false;
+                                    break;
+                                }
+                            }
                         }
+                        StatementNode::Call(call_stmt) if needs_record_proofs => {
+                            if let Some(call) =
+                                syntax.expressions.call_if_present(call_stmt.expression)
+                                && let Some(callee_sym) = call_target_machine_symbol(
+                                    self.context,
+                                    call_stmt.expression,
+                                    call,
+                                )
+                                && let Some(callee_stmts) = self.ensure_cited_theorem(callee_sym)?
+                                && let [stmt_decl] = callee_stmts.as_slice()
+                            {
+                                let call_args =
+                                    syntax.expressions.expression_handles(call.arguments);
+                                let mut arg_terms = Vec::with_capacity(call_args.len());
+                                let mut args_ok = true;
+                                for &arg_h in call_args {
+                                    if let Some(arg_term) = self.lower_expr(arg_h, &env)? {
+                                        arg_terms.push(arg_term);
+                                    } else {
+                                        args_ok = false;
+                                        break;
+                                    }
+                                }
+                                if args_ok {
+                                    let head = self.const_term(*stmt_decl);
+                                    let proof_term =
+                                        self.signature.arena.apply_arguments(head, &arg_terms);
+                                    leading_proofs.push(proof_term);
+                                }
+                            }
+                        }
+                        _ => {}
                     }
                 }
-                if locals_ok && let Some(mut body) = self.lower_expr(body_expr, &env)? {
-                    for &domain in param_domains.iter().rev() {
-                        body = self.signature.arena.insert(Term::Lambda { domain, body });
+                if locals_ok {
+                    let saved_proofs =
+                        std::mem::replace(&mut self.pending_record_proofs, leading_proofs);
+                    let body_result = self.lower_expr(body_expr, &env);
+                    self.pending_record_proofs = saved_proofs;
+                    if let Some(mut body) = body_result? {
+                        for &domain in param_domains.iter().rev() {
+                            body = self.signature.arena.insert(Term::Lambda { domain, body });
+                        }
+                        Some(body)
+                    } else {
+                        None
                     }
-                    Some(body)
                 } else {
                     None
                 }
@@ -3722,7 +3860,12 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
                                 ));
                             }
                         }
-                        TypeInfo::Record { field_count, .. } => {
+                        TypeInfo::Record {
+                            decl,
+                            field_count,
+                            strict_conditions,
+                            ..
+                        } => {
                             let mut field_terms = Vec::with_capacity(field_count);
                             for member in members {
                                 let DataMember::Field(decl_field) = member else {
@@ -3746,7 +3889,77 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
                             if field_terms.len() == field_count
                                 && let Some(tuple_term) = self.signature.arena.tuple(&field_terms)
                             {
-                                return Ok(Some(tuple_term));
+                                if strict_conditions == 0 {
+                                    return Ok(Some(tuple_term));
+                                }
+                                if self.pending_record_proofs.len() == strict_conditions
+                                    && let Some(record_body) = self
+                                        .signature
+                                        .declarations
+                                        .get(decl as usize)
+                                        .and_then(|d| d.body)
+                                    && let Term::Sigma { codomain, .. } =
+                                        self.signature.arena.get(record_body)
+                                {
+                                    let mut cond_tys = Vec::with_capacity(strict_conditions);
+                                    let mut cursor = codomain;
+                                    let dummy = self.signature.arena.insert(Term::Dummy);
+                                    let mut unpacked = true;
+                                    for idx in 0..strict_conditions {
+                                        if idx + 1 < strict_conditions {
+                                            if let Term::Sigma {
+                                                domain,
+                                                codomain: rest,
+                                            } = self.signature.arena.get(cursor)
+                                            {
+                                                cond_tys.push(domain);
+                                                cursor = mathematical_kernel::substitute(
+                                                    &mut self.signature.arena,
+                                                    rest,
+                                                    dummy,
+                                                );
+                                            } else {
+                                                unpacked = false;
+                                                break;
+                                            }
+                                        } else {
+                                            cond_tys.push(cursor);
+                                        }
+                                    }
+                                    if unpacked && cond_tys.len() == strict_conditions {
+                                        let mut wrapped = Vec::with_capacity(strict_conditions);
+                                        for (cond_ty, &proof_term) in
+                                            cond_tys.into_iter().zip(&self.pending_record_proofs)
+                                        {
+                                            let inst_cond = mathematical_kernel::substitute(
+                                                &mut self.signature.arena,
+                                                cond_ty,
+                                                tuple_term,
+                                            );
+                                            let entry_term =
+                                                match self.signature.arena.get(inst_cond) {
+                                                    Term::Box { ty: inner_ty } => self
+                                                        .signature
+                                                        .arena
+                                                        .insert(Term::BoxIntro {
+                                                            ty: inner_ty,
+                                                            value: proof_term,
+                                                        }),
+                                                    _ => proof_term,
+                                                };
+                                            wrapped.push(entry_term);
+                                        }
+                                        if let Some(proofs_tuple) =
+                                            self.signature.arena.tuple(&wrapped)
+                                        {
+                                            return Ok(Some(
+                                                self.signature
+                                                    .arena
+                                                    .insert_pair(tuple_term, proofs_tuple),
+                                            ));
+                                        }
+                                    }
+                                }
                             }
                         }
                         TypeInfo::InductiveRecord { decl, field_types } => {
@@ -3816,14 +4029,23 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
                         non_erased_pos += 1;
                     }
                     match recv_info {
-                        TypeInfo::Record { field_count, .. } => {
+                        TypeInfo::Record {
+                            field_count,
+                            strict_conditions,
+                            ..
+                        } => {
                             if let Some(index) = field_idx
                                 && index < field_count
                                 && let Some(recv_term) =
                                     self.lower_expr(member_expr.receiver, env)?
                             {
+                                let fields_tuple = if strict_conditions > 0 {
+                                    self.signature.arena.insert(Term::Fst { pair: recv_term })
+                                } else {
+                                    recv_term
+                                };
                                 return Ok(Some(self.signature.arena.tuple_component(
-                                    recv_term,
+                                    fields_tuple,
                                     index,
                                     field_count,
                                 )));
@@ -4362,14 +4584,108 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
         }
     }
 
+    /// Registers algebraic conformance licenses (for example `Nat`'s
+    /// `CommutativeSemiring` laws) for every recursive `PlainData` carrier
+    /// already present in `self.signature` whenever new functions have been
+    /// declared, so straight-line helper theorems over `InductiveRecord` values
+    /// (such as `Rat`) receive the same semiring normalization as Pass-1 laws.
+    fn ensure_declared_conformance_licenses(&mut self) {
+        let mut carriers: Vec<u32> = Vec::new();
+        let mut declared_functions: Vec<(u32, u32)> = Vec::new();
+        for (decl_idx, entry) in self.signature.entries.iter().enumerate() {
+            match &entry.kind {
+                SignatureEntryKind::Data { declaration, .. } => {
+                    let sym = declaration.arena_index();
+                    if is_recursive(self.context, sym) && !carriers.contains(&sym) {
+                        carriers.push(sym);
+                    }
+                }
+                SignatureEntryKind::Function { machine, .. } => {
+                    declared_functions.push((machine.arena_index(), decl_idx as u32));
+                }
+                SignatureEntryKind::Quotient { .. }
+                | SignatureEntryKind::Record { .. }
+                | SignatureEntryKind::Boolean
+                | SignatureEntryKind::FunctionType
+                | SignatureEntryKind::GenericData { .. }
+                | SignatureEntryKind::TypeParameter { .. }
+                | SignatureEntryKind::Constructor { .. }
+                | SignatureEntryKind::Encoding { .. }
+                | SignatureEntryKind::Statement { .. }
+                | SignatureEntryKind::BodyGuarantee { .. }
+                | SignatureEntryKind::Proof { .. }
+                | SignatureEntryKind::Assumption { .. }
+                | SignatureEntryKind::Scheme => {}
+            }
+        }
+        if declared_functions.is_empty() || declared_functions.len() == self.licensed_function_count
+        {
+            return;
+        }
+        for carrier_sym in carriers {
+            if let Some(carrier) = Inductive::declare(self.context, carrier_sym, self.signature) {
+                let mut in_progress = Vec::new();
+                let _ = ensure_conformance_licenses(
+                    self.context,
+                    &carrier,
+                    self.signature,
+                    &declared_functions,
+                    &mut in_progress,
+                );
+            }
+        }
+        self.licensed_function_count = self
+            .signature
+            .entries
+            .iter()
+            .filter(|e| matches!(e.kind, SignatureEntryKind::Function { .. }))
+            .count();
+    }
+
+    fn collect_matching_law_statements(
+        &self,
+        theorem_sym: u32,
+        param_count: usize,
+        expected_formals: Option<&[TermHandle]>,
+    ) -> Vec<u32> {
+        let mut matches: Vec<(u32, u32)> = self
+            .signature
+            .laws
+            .iter()
+            .filter_map(|law| {
+                if law.machine != SymbolHandle::from_parts(theorem_sym, 1)
+                    || law.formals.len() != param_count
+                {
+                    return None;
+                }
+                if let Some(expected) = expected_formals
+                    && !law.formals.iter().zip(expected.iter()).all(
+                        |(&existing_ty, &expected_ty)| {
+                            self.signature
+                                .arena
+                                .structurally_equal(existing_ty, expected_ty)
+                        },
+                    )
+                {
+                    return None;
+                }
+                Some((law.clause, law.statement))
+            })
+            .collect();
+        matches.sort_by_key(|&(clause, _)| clause);
+        matches.dedup_by_key(|entry| entry.0);
+        matches.into_iter().map(|(_, stmt)| stmt).collect()
+    }
+
     /// Lowers a single proof-citation call expression inside a representative or
-    /// direct quotient theorem body into a checked `Citation`. Fails closed if
-    /// the callee cannot be verified as a checked theorem in `self.signature`.
+    /// direct quotient theorem body into checked `Citation`s (one per ensures
+    /// clause of the callee). Fails closed if the callee cannot be verified as
+    /// a checked theorem in `self.signature`.
     fn lower_body_citation_call(
         &mut self,
         expr: ExpressionHandle,
         env: &[(&str, TermHandle)],
-    ) -> Checked<Citation> {
+    ) -> Checked<Vec<Citation>> {
         let syntax = self.context.syntax;
         let call = syntax
             .expressions
@@ -4377,7 +4693,7 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
             .ok_or_else(|| self.fail("unsupported statement in quotient theorem body"))?;
         let callee_sym = call_target_machine_symbol(self.context, expr, call)
             .ok_or_else(|| self.fail("unresolved citation in quotient theorem body"))?;
-        let callee_stmt = self
+        let callee_stmts = self
             .ensure_cited_theorem(callee_sym)?
             .ok_or_else(|| self.fail("quotient theorem cites an unverified machine"))?;
         let call_args = syntax.expressions.expression_handles(call.arguments);
@@ -4388,25 +4704,49 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
             })?;
             arguments.push(lowered);
         }
-        Ok(Citation {
-            evidence: Evidence::Statement(callee_stmt),
-            arguments,
-            descent: None,
-        })
+        Ok(callee_stmts
+            .into_iter()
+            .map(|stmt| Citation {
+                evidence: Evidence::Statement(stmt),
+                arguments: arguments.clone(),
+                descent: None,
+            })
+            .collect())
+    }
+
+    fn is_proof_machine_call(&self, expr: ExpressionHandle) -> bool {
+        let syntax = self.context.syntax;
+        let Some(call) = syntax.expressions.call_if_present(expr) else {
+            return false;
+        };
+        let Some(callee_sym) = call_target_machine_symbol(self.context, expr, call) else {
+            return false;
+        };
+        find_existing_law_statement(self.signature, callee_sym).is_some()
+            || self.context.item_for_symbol(callee_sym).is_some_and(|item_h| {
+                matches!(syntax.items.item(item_h), Item::Machine(m)
+                    if entry(syntax, m).and_then(|s| proof_facts(syntax, m, s))
+                        .is_some_and(|facts| facts.iter().any(|(kind, _)| *kind == CapabilityContractKind::Ensures)))
+            })
     }
 
     /// Lowers every statement in `theorem_state`'s body into local value
-    /// bindings and checked theorem citations. Fails closed on unsupported
+    /// bindings, checked theorem citations, and (for non-Unit proof machines)
+    /// the pure returned value expression. Fails closed on unsupported
     /// statements (never fabricating `LawProof::Assumed`).
     fn lower_theorem_body_citations(
         &mut self,
         theorem_state: &'syntax State,
         formal_env: &[(&'syntax str, TermHandle)],
-    ) -> Checked<Vec<Citation>> {
+    ) -> Checked<(Vec<Citation>, Option<TermHandle>)> {
         let syntax = self.context.syntax;
+        let unit_return = returns_unit(syntax, theorem_state);
+        let statements = syntax.items.statements(theorem_state.statements);
         let mut body_env: Vec<(&'syntax str, TermHandle)> = formal_env.to_vec();
         let mut citations = Vec::new();
-        for &stmt_h in syntax.items.statements(theorem_state.statements) {
+        let mut return_value = None;
+        for (stmt_idx, &stmt_h) in statements.iter().enumerate() {
+            let is_last = stmt_idx + 1 == statements.len();
             match syntax.statements.statement(stmt_h) {
                 StatementNode::LocalData(local_h) => {
                     let local = syntax.statements.local_data(*local_h);
@@ -4414,18 +4754,9 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
                         continue;
                     }
                     let local_name = local.name.as_str(syntax);
-                    if let Some(call) = syntax.expressions.call_if_present(local.initial_value)
-                        && let Some(callee_sym) =
-                            call_target_machine_symbol(self.context, local.initial_value, call)
-                        && (find_existing_law_statement(self.signature, callee_sym).is_some()
-                            || self.context.item_for_symbol(callee_sym).is_some_and(|item_h| {
-                                matches!(syntax.items.item(item_h), Item::Machine(m)
-                                    if entry(syntax, m).and_then(|s| proof_facts(syntax, m, s))
-                                        .is_some_and(|facts| facts.iter().any(|(kind, _)| *kind == CapabilityContractKind::Ensures)))
-                            }))
-                    {
+                    if self.is_proof_machine_call(local.initial_value) {
                         citations
-                            .push(self.lower_body_citation_call(local.initial_value, &body_env)?);
+                            .extend(self.lower_body_citation_call(local.initial_value, &body_env)?);
                     }
                     if local_name != "_"
                         && let Some(val) = self.lower_expr(local.initial_value, &body_env)?
@@ -4434,16 +4765,68 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
                     }
                 }
                 StatementNode::Call(call_stmt) => {
-                    citations.push(self.lower_body_citation_call(call_stmt.expression, &body_env)?);
+                    citations
+                        .extend(self.lower_body_citation_call(call_stmt.expression, &body_env)?);
                 }
                 StatementNode::Expression(expr) => {
-                    citations.push(self.lower_body_citation_call(*expr, &body_env)?);
+                    if self.is_proof_machine_call(*expr) {
+                        citations.extend(self.lower_body_citation_call(*expr, &body_env)?);
+                        if !unit_return && is_last {
+                            return_value = self.lower_expr(*expr, &body_env)?;
+                        }
+                    } else if !unit_return && is_last {
+                        let lowered = self.lower_expr(*expr, &body_env)?.ok_or_else(|| {
+                            self.fail("unsupported return expression in quotient theorem body")
+                        })?;
+                        return_value = Some(lowered);
+                    } else {
+                        citations.extend(self.lower_body_citation_call(*expr, &body_env)?);
+                    }
                 }
                 StatementNode::Assignment(assign) => {
-                    citations.push(self.lower_body_citation_call(assign.value, &body_env)?);
+                    citations.extend(self.lower_body_citation_call(assign.value, &body_env)?);
                 }
                 StatementNode::ProofOutputBindingStatement(binding) => {
-                    citations.push(self.lower_body_citation_call(binding.call, &body_env)?);
+                    citations.extend(self.lower_body_citation_call(binding.call, &body_env)?);
+                }
+                StatementNode::Transition(trans_h) if !unit_return && is_last => {
+                    let trans = syntax.statements.transition(*trans_h);
+                    let ret_expr = (matches!(trans.guard, TransitionGuardNode::Always)
+                        && trans.patterns.is_empty())
+                    .then(|| {
+                        syntax
+                            .statements
+                            .transition_target(trans.target)
+                            .expression()
+                    })
+                    .flatten()
+                    .ok_or_else(|| self.fail("unsupported statement in quotient theorem body"))?;
+                    if self.is_proof_machine_call(ret_expr) {
+                        citations.extend(self.lower_body_citation_call(ret_expr, &body_env)?);
+                    }
+                    let lowered = self.lower_expr(ret_expr, &body_env)?.ok_or_else(|| {
+                        self.fail("unsupported return expression in quotient theorem body")
+                    })?;
+                    return_value = Some(lowered);
+                }
+                StatementNode::Dispatch(disp_h) if !unit_return && is_last => {
+                    let disp = syntax.statements.dispatch(*disp_h);
+                    let ret_expr = if disp.subjects.is_empty()
+                        && let [arm] = disp.arms.as_ref()
+                        && matches!(arm.guard, TransitionGuardNode::Always)
+                    {
+                        syntax.statements.transition_target(arm.target).expression()
+                    } else {
+                        None
+                    }
+                    .ok_or_else(|| self.fail("unsupported statement in quotient theorem body"))?;
+                    if self.is_proof_machine_call(ret_expr) {
+                        citations.extend(self.lower_body_citation_call(ret_expr, &body_env)?);
+                    }
+                    let lowered = self.lower_expr(ret_expr, &body_env)?.ok_or_else(|| {
+                        self.fail("unsupported return expression in quotient theorem body")
+                    })?;
+                    return_value = Some(lowered);
                 }
                 StatementNode::Transition(_)
                 | StatementNode::Dispatch(_)
@@ -4455,20 +4838,20 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
                 }
             }
         }
-        Ok(citations)
+        Ok((citations, return_value))
     }
 
     /// Ensures the cited or direct quotient theorem `theorem_sym` is declared
     /// and checked in `self.signature` with its exact formals, `requires`
-    /// premises, `ensures` conclusion, and lowered body citations (never
+    /// premises, `ensures` conclusion(s), and lowered body citations (never
     /// `LawProof::Assumed`).
-    fn ensure_cited_theorem(&mut self, theorem_sym: u32) -> Checked<Option<u32>> {
-        if let Some(&(_, stmt)) = self
+    fn ensure_cited_theorem(&mut self, theorem_sym: u32) -> Checked<Option<Vec<u32>>> {
+        if let Some((_, stmts)) = self
             .theorem_statements
             .iter()
             .find(|(s, _)| *s == theorem_sym)
         {
-            return Ok(Some(stmt));
+            return Ok(Some(stmts.clone()));
         }
         if self.active_theorems.contains(&theorem_sym) {
             return Err(self.fail("recursive theorem citation in quotient proof is not supported"));
@@ -4508,31 +4891,17 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
                 break;
             }
         }
-        let matching_existing_stmt = self.signature.laws.iter().find_map(|law| {
-            if law.machine != SymbolHandle::from_parts(theorem_sym, 1)
-                || law.clause != 0
-                || law.formals.len() != param_handles.len()
-            {
-                return None;
-            }
-            if all_formals_known
-                && !law.formals.iter().zip(expected_formals.iter()).all(
-                    |(&existing_ty, &expected_ty)| {
-                        self.signature
-                            .arena
-                            .structurally_equal(existing_ty, expected_ty)
-                    },
-                )
-            {
-                return None;
-            }
-            Some(law.statement)
-        });
+        let matching_existing_stmts = self.collect_matching_law_statements(
+            theorem_sym,
+            param_handles.len(),
+            all_formals_known.then_some(expected_formals.as_slice()),
+        );
 
-        // If a prior law already verified this machine with matching formal types, reuse it.
-        if let Some(stmt) = matching_existing_stmt {
-            self.theorem_statements.push((theorem_sym, stmt));
-            return Ok(Some(stmt));
+        // If a prior law already verified this machine with matching formal types, reuse all its clauses.
+        if !matching_existing_stmts.is_empty() {
+            self.theorem_statements
+                .push((theorem_sym, matching_existing_stmts.clone()));
+            return Ok(Some(matching_existing_stmts));
         }
         let existing_law_idx = self.signature.laws.iter().position(|law| {
             law.machine == SymbolHandle::from_parts(theorem_sym, 1) && law.clause == 0
@@ -4550,9 +4919,14 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
             );
             self.active_theorems.pop();
             res?;
-            if let Some(stmt) = find_existing_law_statement(self.signature, theorem_sym) {
-                self.theorem_statements.push((theorem_sym, stmt));
-                return Ok(Some(stmt));
+            let stmts = self.collect_matching_law_statements(
+                theorem_sym,
+                param_handles.len(),
+                all_formals_known.then_some(expected_formals.as_slice()),
+            );
+            if !stmts.is_empty() {
+                self.theorem_statements.push((theorem_sym, stmts.clone()));
+                return Ok(Some(stmts));
             }
             return Ok(None);
         }
@@ -4596,7 +4970,7 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
                     && let Some(carrier) =
                         Inductive::declare(self.context, carrier_sym, self.signature)
                 {
-                    let mut in_progress = self.active_theorems.clone();
+                    let mut in_progress = Vec::new();
                     lower_proof_law_machine(
                         self.context,
                         &carrier,
@@ -4610,7 +4984,11 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
                 } else {
                     false
                 };
-                if !lowered_via_proof_machine {
+                let needs_pass1_append = !lowered_via_proof_machine
+                    && (!all_on_carrier
+                        || machine_is_self_recursive(self.context, theorem_sym)
+                        || !theorem_machine.nested_machines.is_empty());
+                if needs_pass1_append {
                     self.active_theorems.push(theorem_sym);
                     let mut cited_helpers = Vec::new();
                     collect_machine_proof_callees(
@@ -4647,11 +5025,15 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
                     res?;
                 }
             }
-            if let Some(stmt) = find_existing_law_statement(self.signature, theorem_sym) {
-                self.theorem_statements.push((theorem_sym, stmt));
-                return Ok(Some(stmt));
+            let stmts = self.collect_matching_law_statements(
+                theorem_sym,
+                param_handles.len(),
+                all_formals_known.then_some(expected_formals.as_slice()),
+            );
+            if !stmts.is_empty() {
+                self.theorem_statements.push((theorem_sym, stmts.clone()));
+                return Ok(Some(stmts));
             }
-            return Ok(None);
         }
         let theorem_name = theorem_machine.name.as_str(syntax);
         let theorem_origin = crate::SourceOrigin::of(theorem_machine.name.source_span());
@@ -4679,30 +5061,29 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
             formal_names.push(Box::from(name));
             env.push((name, self.var_term(n - 1 - idx)));
         }
+
+        // Lower `requires` premises first (they cannot reference `result`),
+        // then lower the body to obtain both citations and any pure `result`
+        // term, and finally lower all `ensures` conclusions with `result` bound.
         let mut premises = Vec::new();
-        let mut goal = None;
-        let mut goal_expr = None;
+        let mut ensures_exprs = Vec::new();
         for &(ref kind, expr) in &facts {
-            let Some(prop) = self.lower_proposition(expr, &env)? else {
-                let text = render_expr_text(syntax, expr);
-                return Err(crate::reject(
-                    self.machine_id,
-                    theorem_origin,
-                    format!(
-                        "quotient theorem `{theorem_name}` has unsupported contract proposition `{text}`"
-                    ),
-                ));
-            };
             match kind {
-                CapabilityContractKind::Requires => premises.push(prop),
-                CapabilityContractKind::Ensures => {
-                    if goal.is_some() {
-                        return Err(self.fail(
-                            "Quotient::induct cited theorem must have one unambiguous ensures goal",
+                CapabilityContractKind::Requires => {
+                    let Some(prop) = self.lower_proposition(expr, &env)? else {
+                        let text = render_expr_text(syntax, expr);
+                        return Err(crate::reject(
+                            self.machine_id,
+                            theorem_origin,
+                            format!(
+                                "quotient theorem `{theorem_name}` has unsupported contract proposition `{text}`"
+                            ),
                         ));
-                    }
-                    goal = Some(prop);
-                    goal_expr = Some(expr);
+                    };
+                    premises.push(prop);
+                }
+                CapabilityContractKind::Ensures => {
+                    ensures_exprs.push(expr);
                 }
                 CapabilityContractKind::EnsuresForResultCase { .. }
                 | CapabilityContractKind::Crashes { .. }
@@ -4713,101 +5094,130 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
                 }
             }
         }
-        let Some(goal) = goal else {
+        if ensures_exprs.is_empty() {
             return Err(self.fail("Quotient::induct cited theorem has no ensures contract"));
-        };
+        }
 
         // Lower every body citation BEFORE emitting `stmt_decl` so every cited
         // helper theorem precedes this theorem in `self.signature`.
         self.active_theorems.push(theorem_sym);
-        let citations_result = self.lower_theorem_body_citations(theorem_state, &env);
+        let body_result = self.lower_theorem_body_citations(theorem_state, &env);
         self.active_theorems.pop();
-        let mut citations = citations_result?;
+        let (base_citations, return_value) = body_result?;
 
-        // Pointwise citation lifting: if a theorem cites a premise-free law at
-        // trailing formal parameter(s) that do not appear in its own premises
-        // or goal (for example `sum_commutes(left, right, index)` citing
-        // `sum_swap_at(left, right, index)` for a `Pointwise` goal), also supply
-        // the partial application `callee(fixed_args...)` so Stage 06 can match
-        // the universally quantified `Pi` goal directly.
-        let mut pointwise_citations = Vec::new();
-        for citation in &citations {
-            let Evidence::Statement(cited_stmt) = citation.evidence else {
-                continue;
-            };
-            let cited_has_premises = self
-                .signature
-                .laws
-                .iter()
-                .find(|law| law.statement == cited_stmt)
-                .is_none_or(|law| !law.premises.is_empty());
-            if cited_has_premises || citation.arguments.is_empty() {
-                continue;
-            }
-            let mut trailing = 0usize;
-            let mut seen_vars = Vec::new();
-            for &arg in citation.arguments.iter().rev() {
-                let Term::Variable(var_idx) = self.signature.arena.get(arg) else {
-                    break;
-                };
-                if (var_idx as usize) >= n
-                    || seen_vars.contains(&var_idx)
-                    || self.signature.arena.contains_free_variable(goal, var_idx)
-                    || premises
-                        .iter()
-                        .any(|&p| self.signature.arena.contains_free_variable(p, var_idx))
-                {
-                    break;
-                }
-                seen_vars.push(var_idx);
-                trailing += 1;
-            }
-            if trailing > 0 {
-                pointwise_citations.push(Citation {
-                    evidence: citation.evidence,
-                    arguments: citation.arguments[..citation.arguments.len() - trailing].to_vec(),
-                    descent: None,
-                });
-            }
+        let mut ensures_env = env;
+        if let Some(ret_term) = return_value {
+            ensures_env.push(("result", ret_term));
         }
-        citations.extend(pointwise_citations);
+        let mut goals: Vec<(TermHandle, ExpressionHandle)> =
+            Vec::with_capacity(ensures_exprs.len());
+        for expr in ensures_exprs {
+            let Some(prop) = self.lower_proposition(expr, &ensures_env)? else {
+                let text = render_expr_text(syntax, expr);
+                return Err(crate::reject(
+                    self.machine_id,
+                    theorem_origin,
+                    format!(
+                        "quotient theorem `{theorem_name}` has unsupported contract proposition `{text}`"
+                    ),
+                ));
+            };
+            goals.push((prop, expr));
+        }
 
-        let stmt_ty = statement(self.signature, &formals, &premises, goal);
-        let stmt_decl = self.signature.declarations.len() as u32;
-        let law_index = self.signature.laws.len() as u32;
+        // Ensure algebraic conformance licenses (e.g. `Nat`'s `CommutativeSemiring`)
+        // precede this theorem in `self.signature` so Stage 06 semiring
+        // normalization works for `InductiveRecord` helper theorems too.
+        self.ensure_declared_conformance_licenses();
+
         let name: Box<str> = Box::from(theorem_machine.name.as_str(syntax));
-        self.signature.entries.push(SignatureEntry {
-            kind: SignatureEntryKind::Statement { law: law_index },
-            name: name.clone(),
-        });
-        self.signature
-            .declarations
-            .push(Declaration::assumption(0, stmt_ty));
+        let mut emitted_stmts = Vec::with_capacity(goals.len());
+        for (clause_idx, (goal, goal_expr)) in goals.into_iter().enumerate() {
+            let mut citations = base_citations.clone();
+            // Pointwise citation lifting: if a theorem cites a premise-free law at
+            // trailing formal parameter(s) that do not appear in its own premises
+            // or goal (for example `sum_commutes(left, right, index)` citing
+            // `sum_swap_at(left, right, index)` for a `Pointwise` goal), also supply
+            // the partial application `callee(fixed_args...)` so Stage 06 can match
+            // the universally quantified `Pi` goal directly.
+            let mut pointwise_citations = Vec::new();
+            for citation in &citations {
+                let Evidence::Statement(cited_stmt) = citation.evidence else {
+                    continue;
+                };
+                let cited_has_premises = self
+                    .signature
+                    .laws
+                    .iter()
+                    .find(|law| law.statement == cited_stmt)
+                    .is_none_or(|law| !law.premises.is_empty());
+                if cited_has_premises || citation.arguments.is_empty() {
+                    continue;
+                }
+                let mut trailing = 0usize;
+                let mut seen_vars = Vec::new();
+                for &arg in citation.arguments.iter().rev() {
+                    let Term::Variable(var_idx) = self.signature.arena.get(arg) else {
+                        break;
+                    };
+                    if (var_idx as usize) >= n
+                        || seen_vars.contains(&var_idx)
+                        || self.signature.arena.contains_free_variable(goal, var_idx)
+                        || premises
+                            .iter()
+                            .any(|&p| self.signature.arena.contains_free_variable(p, var_idx))
+                    {
+                        break;
+                    }
+                    seen_vars.push(var_idx);
+                    trailing += 1;
+                }
+                if trailing > 0 {
+                    pointwise_citations.push(Citation {
+                        evidence: citation.evidence,
+                        arguments: citation.arguments[..citation.arguments.len() - trailing]
+                            .to_vec(),
+                        descent: None,
+                    });
+                }
+            }
+            citations.extend(pointwise_citations);
 
-        self.signature.laws.push(Law {
-            machine: SymbolHandle::from_parts(theorem_sym, 1),
-            clause: 0,
-            statement: stmt_decl,
-            formals,
-            premises,
-            goal,
-            declared: None,
-            proof: LawProof::Direct(LawCase {
-                citations,
-                field_names: Vec::new(),
+            let stmt_ty = statement(self.signature, &formals, &premises, goal);
+            let stmt_decl = self.signature.declarations.len() as u32;
+            let law_index = self.signature.laws.len() as u32;
+            self.signature.entries.push(SignatureEntry {
+                kind: SignatureEntryKind::Statement { law: law_index },
+                name: name.clone(),
+            });
+            self.signature
+                .declarations
+                .push(Declaration::assumption(0, stmt_ty));
+
+            self.signature.laws.push(Law {
+                machine: SymbolHandle::from_parts(theorem_sym, 1),
+                clause: clause_idx as u32,
+                statement: stmt_decl,
+                formals: formals.clone(),
+                premises: premises.clone(),
+                goal,
+                declared: None,
+                proof: LawProof::Direct(LawCase {
+                    citations,
+                    field_names: Vec::new(),
+                    source: Some(theorem_machine.name.source_span()),
+                    split: None,
+                }),
+                formal_names: formal_names.clone(),
+                machine_name: name.clone(),
+                text: render_expr_text(syntax, goal_expr).into_boxed_str(),
                 source: Some(theorem_machine.name.source_span()),
-                split: None,
-            }),
-            formal_names,
-            machine_name: name,
-            text: goal_expr
-                .map(|expr| render_expr_text(syntax, expr))
-                .unwrap_or_else(|| String::from("ensures"))
-                .into_boxed_str(),
-            source: Some(theorem_machine.name.source_span()),
-        });
-        self.theorem_statements.push((theorem_sym, stmt_decl));
-        Ok(Some(stmt_decl))
+            });
+            emitted_stmts.push(stmt_decl);
+        }
+        self.theorem_statements
+            .push((theorem_sym, emitted_stmts.clone()));
+        Ok(Some(emitted_stmts))
     }
 }
 
@@ -5138,9 +5548,15 @@ pub(super) fn append_quotient_induct_law(
     }
 
     // 3. Lower the cited representative theorem.
-    let theorem_stmt = lowerer
+    let theorem_stmts = lowerer
         .ensure_cited_theorem(theorem_sym)?
         .ok_or_else(|| fail("could not lower cited Quotient::induct theorem"))?;
+    let [theorem_stmt] = theorem_stmts.as_slice() else {
+        return Err(fail(
+            "Quotient::induct cited theorem must have one unambiguous ensures goal",
+        ));
+    };
+    let theorem_stmt = *theorem_stmt;
 
     // 4. Lower enclosing machine's `requires` premises and `ensures` goal.
     let n = outer_formals.len();

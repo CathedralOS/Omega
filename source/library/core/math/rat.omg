@@ -111,11 +111,8 @@ machine rat_gap(
     let q_positive: |nat|::Nat = |nat|::mul(q.num.pos, p.den);
     let positive: |nat|::Nat = |nat|::add(p_positive, q_negative);
     let negative: |nat|::Nat = |nat|::add(p_negative, q_positive);
-    let forward: |nat|::Nat = |nat|::saturating_sub(positive, negative);
-    let backward: |nat|::Nat = |nat|::saturating_sub(negative, positive);
-    let gap: |nat|::Nat = |nat|::add(forward, backward);
     transition {
-        _ -> (gap)
+        _ -> (|nat_metric|::nat_gap(positive, negative))
     }
 }
 
@@ -423,6 +420,17 @@ machine rat_add_gap_coordinates(
 {
 }
 
+machine rat_add_gap_rewrite(
+    p: Rat,
+    p2: Rat,
+    q: Rat,
+    q2: Rat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(rat_gap(rat_add(p, q), rat_add(p2, q2)), |nat_metric|::nat_gap(|nat|::add(|nat|::mul(|nat|::add(|nat|::mul(p.num.pos, p2.den), |nat|::mul(p2.num.neg, p.den)), |nat|::mul(q.den, q2.den)), |nat|::mul(|nat|::add(|nat|::mul(q.num.pos, q2.den), |nat|::mul(q2.num.neg, q.den)), |nat|::mul(p.den, p2.den))), |nat|::add(|nat|::mul(|nat|::add(|nat|::mul(p.num.neg, p2.den), |nat|::mul(p2.num.pos, p.den)), |nat|::mul(q.den, q2.den)), |nat|::mul(|nat|::add(|nat|::mul(q.num.neg, q2.den), |nat|::mul(q2.num.pos, q.den)), |nat|::mul(p.den, p2.den)))))
+{
+    rat_add_gap_coordinates(p, p2, q, q2);
+}
+
 // The gap between two sums is at most the summands' gaps, each scaled by
 // the other summands' denominators.
 machine rat_add_gap_bound(
@@ -439,7 +447,7 @@ machine rat_add_gap_bound(
     let q_negative: |nat|::Nat = |nat|::add(|nat|::mul(q.num.neg, q2.den), |nat|::mul(q2.num.pos, q.den));
     let x: |nat|::Nat = |nat|::mul(q.den, q2.den);
     let y: |nat|::Nat = |nat|::mul(p.den, p2.den);
-    rat_add_gap_coordinates(p, p2, q, q2);
+    rat_add_gap_rewrite(p, p2, q, q2);
     |nat_metric|::nat_gap_add_add(|nat|::mul(p_positive, x), |nat|::mul(p_negative, x), |nat|::mul(q_positive, y), |nat|::mul(q_negative, y));
     _ = |nat_metric|::nat_gap_mul_right(p_positive, p_negative, x);
     _ = |nat_metric|::nat_gap_mul_right(q_positive, q_negative, y);
@@ -757,16 +765,13 @@ machine rat_mul_gap_regroup(
 {
 }
 
-// |pq - p2q2| <= |p| |q - q2| + |q2| |p - p2|, cross-multiplied: the gap
-// between two products is at most |p.num| * p2.den * gap(q, q2) plus
-// |q2.num| * q.den * gap(p, p2).
-machine rat_mul_gap_bound(
+machine rat_mul_gap_rewrite(
     p: Rat,
     p2: Rat,
     q: Rat,
     q2: Rat
 )
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(rat_gap(rat_mul(p, q), rat_mul(p2, q2)), |nat|::add(|nat|::mul(|nat|::mul(|nat_metric|::nat_gap(p.num.pos, p.num.neg), p2.den), rat_gap(q, q2)), |nat|::mul(|nat|::mul(|nat_metric|::nat_gap(q2.num.pos, q2.num.neg), q.den), rat_gap(p, p2)))), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(rat_gap(rat_mul(p, q), rat_mul(p2, q2)), |nat_metric|::nat_gap(|nat|::add(|nat|::add(|nat|::mul(|nat|::mul(p.num.pos, p2.den), |nat|::add(|nat|::mul(q.num.pos, q2.den), |nat|::mul(q2.num.neg, q.den))), |nat|::mul(|nat|::mul(p.num.neg, p2.den), |nat|::add(|nat|::mul(q.num.neg, q2.den), |nat|::mul(q2.num.pos, q.den)))), |nat|::add(|nat|::mul(|nat|::mul(q2.num.pos, q.den), |nat|::add(|nat|::mul(p.num.pos, p2.den), |nat|::mul(p2.num.neg, p.den))), |nat|::mul(|nat|::mul(q2.num.neg, q.den), |nat|::add(|nat|::mul(p.num.neg, p2.den), |nat|::mul(p2.num.pos, p.den))))), |nat|::add(|nat|::add(|nat|::mul(|nat|::mul(p.num.pos, p2.den), |nat|::add(|nat|::mul(q.num.neg, q2.den), |nat|::mul(q2.num.pos, q.den))), |nat|::mul(|nat|::mul(p.num.neg, p2.den), |nat|::add(|nat|::mul(q.num.pos, q2.den), |nat|::mul(q2.num.neg, q.den)))), |nat|::add(|nat|::mul(|nat|::mul(q2.num.pos, q.den), |nat|::add(|nat|::mul(p.num.neg, p2.den), |nat|::mul(p2.num.pos, p.den))), |nat|::mul(|nat|::mul(q2.num.neg, q.den), |nat|::add(|nat|::mul(p.num.pos, p2.den), |nat|::mul(p2.num.neg, p.den)))))))
 {
     let scaled_left_positive: |nat|::Nat = |nat|::mul(p.num.pos, p2.den);
     let scaled_left_negative: |nat|::Nat = |nat|::mul(p.num.neg, p2.den);
@@ -807,16 +812,65 @@ machine rat_mul_gap_bound(
         |nat|::add(left_times_right_difference_positive, right_times_left_difference_positive),
         |nat|::add(left_times_right_difference_negative, right_times_left_difference_negative)
     );
+}
+
+machine rat_mul_gap_scaled_cross(
+    a_pos: |nat|::Nat,
+    a_neg: |nat|::Nat,
+    scale: |nat|::Nat,
+    b_pos: |nat|::Nat,
+    b_neg: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat_metric|::nat_gap(|nat|::add(|nat|::mul(|nat|::mul(a_pos, scale), b_pos), |nat|::mul(|nat|::mul(a_neg, scale), b_neg)), |nat|::add(|nat|::mul(|nat|::mul(a_pos, scale), b_neg), |nat|::mul(|nat|::mul(a_neg, scale), b_pos))), |nat|::mul(|nat|::mul(|nat_metric|::nat_gap(a_pos, a_neg), scale), |nat_metric|::nat_gap(b_pos, b_neg)))
+{
+    _ = |nat_metric|::nat_gap_cross_mul(|nat|::mul(a_pos, scale), |nat|::mul(a_neg, scale), b_pos, b_neg);
+    _ = |nat_metric|::nat_gap_mul_right(a_pos, a_neg, scale);
+}
+
+// |pq - p2q2| <= |p| |q - q2| + |q2| |p - p2|, cross-multiplied: the gap
+// between two products is at most |p.num| * p2.den * gap(q, q2) plus
+// |q2.num| * q.den * gap(p, p2).
+machine rat_mul_gap_bound(
+    p: Rat,
+    p2: Rat,
+    q: Rat,
+    q2: Rat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(rat_gap(rat_mul(p, q), rat_mul(p2, q2)), |nat|::add(|nat|::mul(|nat|::mul(|nat_metric|::nat_gap(p.num.pos, p.num.neg), p2.den), rat_gap(q, q2)), |nat|::mul(|nat|::mul(|nat_metric|::nat_gap(q2.num.pos, q2.num.neg), q.den), rat_gap(p, p2)))), |nat|::Nat::Zero)
+{
+    let scaled_left_positive: |nat|::Nat = |nat|::mul(p.num.pos, p2.den);
+    let scaled_left_negative: |nat|::Nat = |nat|::mul(p.num.neg, p2.den);
+    let right_difference_positive: |nat|::Nat = |nat|::add(|nat|::mul(q.num.pos, q2.den), |nat|::mul(q2.num.neg, q.den));
+    let right_difference_negative: |nat|::Nat = |nat|::add(|nat|::mul(q.num.neg, q2.den), |nat|::mul(q2.num.pos, q.den));
+    let scaled_second_right_positive: |nat|::Nat = |nat|::mul(q2.num.pos, q.den);
+    let scaled_second_right_negative: |nat|::Nat = |nat|::mul(q2.num.neg, q.den);
+    let left_difference_positive: |nat|::Nat = |nat|::add(|nat|::mul(p.num.pos, p2.den), |nat|::mul(p2.num.neg, p.den));
+    let left_difference_negative: |nat|::Nat = |nat|::add(|nat|::mul(p.num.neg, p2.den), |nat|::mul(p2.num.pos, p.den));
+    let left_times_right_difference_positive: |nat|::Nat = |nat|::add(
+        |nat|::mul(scaled_left_positive, right_difference_positive),
+        |nat|::mul(scaled_left_negative, right_difference_negative)
+    );
+    let left_times_right_difference_negative: |nat|::Nat = |nat|::add(
+        |nat|::mul(scaled_left_positive, right_difference_negative),
+        |nat|::mul(scaled_left_negative, right_difference_positive)
+    );
+    let right_times_left_difference_positive: |nat|::Nat = |nat|::add(
+        |nat|::mul(scaled_second_right_positive, left_difference_positive),
+        |nat|::mul(scaled_second_right_negative, left_difference_negative)
+    );
+    let right_times_left_difference_negative: |nat|::Nat = |nat|::add(
+        |nat|::mul(scaled_second_right_positive, left_difference_negative),
+        |nat|::mul(scaled_second_right_negative, left_difference_positive)
+    );
+    rat_mul_gap_rewrite(p, p2, q, q2);
     |nat_metric|::nat_gap_add_add(
         left_times_right_difference_positive,
         left_times_right_difference_negative,
         right_times_left_difference_positive,
         right_times_left_difference_negative
     );
-    _ = |nat_metric|::nat_gap_cross_mul(scaled_left_positive, scaled_left_negative, right_difference_positive, right_difference_negative);
-    _ = |nat_metric|::nat_gap_cross_mul(scaled_second_right_positive, scaled_second_right_negative, left_difference_positive, left_difference_negative);
-    _ = |nat_metric|::nat_gap_mul_right(p.num.pos, p.num.neg, p2.den);
-    _ = |nat_metric|::nat_gap_mul_right(q2.num.pos, q2.num.neg, q.den);
+    rat_mul_gap_scaled_cross(p.num.pos, p.num.neg, p2.den, right_difference_positive, right_difference_negative);
+    rat_mul_gap_scaled_cross(q2.num.pos, q2.num.neg, q.den, left_difference_positive, left_difference_negative);
 }
 
 // `rat_bounded(p, bound) == Zero` means |p| <= bound: |p.num| <= bound * p.den.
@@ -1369,4 +1423,183 @@ machine related_mul_at_equations(
     |nat|::add_zero_right(|nat|::mul(bound2, n));
     |nat|::add_zero_right(|nat|::mul(|nat|::add(bound, bound2), n));
     |nat|::add_zero_right(|nat|::add(bound, bound2));
+}
+
+// Canonical zero and unit rationals (0/1 and 1/1) and exact unreduced
+// identity/associativity laws used by `core/math/real.omg`.
+public machine rat_zero(
+) -> Rat {
+    (Rat { num: |int|::zero_int(), den: |nat|::one() })
+}
+
+public machine rat_one(
+) -> Rat {
+    (Rat { num: |int|::one_int(), den: |nat|::one() })
+}
+
+machine rat_add_zero_right(
+    p: Rat
+)
+    ensures |proof|::Identity::<Rat>(rat_add(p, rat_zero()), p)
+{
+    _ = |nat|::mul_one_right(p.num.neg);
+    _ = |nat|::mul_one_right(p.num.pos);
+    _ = |nat|::mul_one_right(p.den);
+    |nat|::add_zero_right(p.num.neg);
+    |nat|::add_zero_right(p.num.pos);
+}
+
+machine rat_mul_one_right(
+    p: Rat
+)
+    ensures |proof|::Identity::<Rat>(rat_mul(p, rat_one()), p)
+{
+    |int|::mul_int_identity(p.num);
+    _ = |nat|::mul_one_right(p.den);
+}
+
+machine rat_add_assoc(
+    p: Rat,
+    q: Rat,
+    r: Rat
+)
+    ensures |proof|::Identity::<Rat>(rat_add(rat_add(p, q), r), rat_add(p, rat_add(q, r)))
+{
+}
+
+// Any rational whose positive and negative numerator coordinates agree has
+// zero gap to 0/1, hence meets every tolerance bound.
+machine rat_within_zero_of_balanced(
+    p: Rat,
+    bound: |nat|::Nat,
+    precision: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(p.num.pos, p.num.neg)
+    ensures |proof|::Identity::<|nat|::Nat>(rat_within(p, rat_zero(), bound, precision), |nat|::Nat::Zero)
+{
+    let coordinate: |nat|::Nat = |nat|::add(|nat|::mul(p.num.pos, |nat|::one()), |nat|::mul(|nat|::zero(), p.den));
+    _ = |nat|::sub_self(coordinate);
+    _ = |nat|::mul_zero_right(precision);
+    _ = |nat|::sub_zero_left(|nat|::mul(bound, |nat|::mul(p.den, |nat|::one())));
+}
+
+// A regular step from a finer index m >= n >= 1 satisfies 1/m + 1/n <= 4/n.
+machine rat_within_finer_sample_factorization(
+    finer: |nat|::Nat,
+    coarser: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(|nat|::four(), finer), |nat|::add(|nat|::add(finer, finer), |nat|::add(finer, finer))), |proof|::Identity::<|nat|::Nat>(|nat|::mul(|nat|::mul(|nat|::four(), finer), coarser), |nat|::mul(|nat|::four(), |nat|::mul(finer, coarser)))
+{
+    |nat|::add_zero_right(finer);
+}
+
+machine rat_within_finer_sample(
+    p: Rat,
+    q: Rat,
+    finer: |nat|::Nat,
+    coarser: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::one(), coarser), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(coarser, finer), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(rat_within(p, q, |nat|::add(finer, coarser), |nat|::mul(finer, coarser)), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(rat_within(p, q, |nat|::four(), coarser), |nat|::Nat::Zero)
+{
+    _ = |nat_metric|::le_trans(|nat|::one(), coarser, finer);
+    |nat_metric|::one_le_mul(finer, coarser);
+    _ = |nat_metric|::add_le_add_right(coarser, finer, finer);
+    |nat|::add_comm(coarser, finer);
+    rat_within_finer_sample_factorization(finer, coarser);
+    _ = |nat_metric|::le_add_right_self(|nat|::add(finer, finer), |nat|::add(finer, finer));
+    _ = |nat_metric|::le_trans(|nat|::add(finer, coarser), |nat|::add(finer, finer), |nat|::mul(|nat|::four(), finer));
+    _ = |nat_metric|::mul_le_mul_right(|nat|::add(finer, coarser), |nat|::mul(|nat|::four(), finer), coarser);
+    rat_within_compare(p, q, |nat|::add(finer, coarser), |nat|::mul(finer, coarser), |nat|::four(), coarser);
+}
+
+machine rat_within_congr_left(
+    p: Rat,
+    p2: Rat,
+    q: Rat,
+    bound: |nat|::Nat,
+    precision: |nat|::Nat
+)
+    requires |proof|::Identity::<Rat>(p, p2), |proof|::Identity::<|nat|::Nat>(rat_within(p2, q, bound, precision), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(rat_within(p, q, bound, precision), |nat|::Nat::Zero)
+{
+}
+
+// Associativity of real addition at one positive index n:
+// ((l_{4n} + m_{4n}) + r_{2n}) and (l_{2n} + (m_{4n} + r_{4n})) differ by
+// at most (1/(4n) + 1/(2n)) + 0 + (1/(2n) + 1/(4n)) = 3/(2n) <= 4/n.
+machine regular_add_assoc_step_le(
+    n: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::one(), n), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::mul(|nat|::add(|nat|::add(|nat|::add(|nat|::mul(|nat|::two(), |nat|::mul(|nat|::two(), n)), |nat|::mul(|nat|::two(), n)), |nat|::Nat::Zero), |nat|::add(|nat|::mul(|nat|::two(), |nat|::mul(|nat|::two(), n)), |nat|::mul(|nat|::two(), n))), n), |nat|::mul(|nat|::four(), |nat|::mul(|nat|::mul(|nat|::two(), |nat|::mul(|nat|::two(), n)), |nat|::mul(|nat|::two(), n)))), |nat|::Nat::Zero)
+{
+    let two_n: |nat|::Nat = |nat|::mul(|nat|::two(), n);
+    let four_n: |nat|::Nat = |nat|::mul(|nat|::two(), two_n);
+    let step: |nat|::Nat = |nat|::add(four_n, two_n);
+    let double_four_n: |nat|::Nat = |nat|::add(four_n, four_n);
+    let quad_four_n: |nat|::Nat = |nat|::add(double_four_n, double_four_n);
+    // 2n <= 4n, so step = 4n + 2n <= 4n + 4n and (step + 0) + step <= 4 * (4n).
+    _ = |nat_metric|::le_add_right_self(two_n, |nat|::add(two_n, |nat|::Nat::Zero));
+    _ = |nat|::sub_self(four_n);
+    |nat_metric|::add_le_add(four_n, four_n, two_n, four_n);
+    |nat|::add_zero_right(step);
+    |nat_metric|::add_le_add(|nat|::add(step, |nat|::Nat::Zero), double_four_n, step, double_four_n);
+    // 4 * (4n) = (4n + 4n) + (4n + 4n), and n <= 2n gives (4 * 4n) * n <= (4 * 4n) * 2n = 4 * (4n * 2n).
+    rat_within_finer_sample_factorization(four_n, two_n);
+    _ = |nat_metric|::mul_le_mul_right(|nat|::add(|nat|::add(step, |nat|::Nat::Zero), step), quad_four_n, n);
+    _ = |nat_metric|::le_add_right_self(n, |nat|::add(n, |nat|::Nat::Zero));
+    _ = |nat_metric|::mul_le_mul_right(n, two_n, |nat|::mul(|nat|::four(), four_n));
+    |nat|::mul_comm(n, |nat|::mul(|nat|::four(), four_n));
+    |nat|::mul_comm(two_n, |nat|::mul(|nat|::four(), four_n));
+    _ = |nat_metric|::le_trans(
+        |nat|::mul(|nat|::add(|nat|::add(step, |nat|::Nat::Zero), step), n),
+        |nat|::mul(|nat|::mul(|nat|::four(), four_n), n),
+        |nat|::mul(|nat|::four(), |nat|::mul(four_n, two_n))
+    );
+}
+
+machine regular_add_assoc_at(
+    left_at_four: Rat,
+    left_at_two: Rat,
+    middle_at_four: Rat,
+    right_at_two: Rat,
+    right_at_four: Rat,
+    n: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::one(), n), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(rat_within(left_at_four, left_at_two, |nat|::add(|nat|::mul(|nat|::two(), |nat|::mul(|nat|::two(), n)), |nat|::mul(|nat|::two(), n)), |nat|::mul(|nat|::mul(|nat|::two(), |nat|::mul(|nat|::two(), n)), |nat|::mul(|nat|::two(), n))), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(rat_within(right_at_two, right_at_four, |nat|::add(|nat|::mul(|nat|::two(), n), |nat|::mul(|nat|::two(), |nat|::mul(|nat|::two(), n))), |nat|::mul(|nat|::mul(|nat|::two(), n), |nat|::mul(|nat|::two(), |nat|::mul(|nat|::two(), n)))), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(rat_within(rat_add(rat_add(left_at_four, middle_at_four), right_at_two), rat_add(left_at_two, rat_add(middle_at_four, right_at_four)), |nat|::four(), n), |nat|::Nat::Zero)
+{
+    let two_n: |nat|::Nat = |nat|::mul(|nat|::two(), n);
+    let four_n: |nat|::Nat = |nat|::mul(|nat|::two(), two_n);
+    let step: |nat|::Nat = |nat|::add(four_n, two_n);
+    let common: |nat|::Nat = |nat|::mul(four_n, two_n);
+    |nat|::add_comm(two_n, four_n);
+    |nat|::mul_comm(two_n, four_n);
+    rat_within_reflexive(middle_at_four, |nat|::Nat::Zero, common);
+    rat_within_add(left_at_four, left_at_two, middle_at_four, middle_at_four, step, |nat|::Nat::Zero, common);
+    rat_within_add(
+        rat_add(left_at_four, middle_at_four),
+        rat_add(left_at_two, middle_at_four),
+        right_at_two,
+        right_at_four,
+        |nat|::add(step, |nat|::Nat::Zero),
+        step,
+        common
+    );
+    rat_add_assoc(left_at_two, middle_at_four, right_at_four);
+    _ = |nat_metric|::le_add_right_self(n, |nat|::add(n, |nat|::Nat::Zero));
+    _ = |nat_metric|::le_trans(|nat|::one(), n, two_n);
+    _ = |nat_metric|::le_add_right_self(two_n, |nat|::add(two_n, |nat|::Nat::Zero));
+    _ = |nat_metric|::le_trans(|nat|::one(), two_n, four_n);
+    |nat_metric|::one_le_mul(four_n, two_n);
+    regular_add_assoc_step_le(n);
+    rat_within_compare(
+        rat_add(rat_add(left_at_four, middle_at_four), right_at_two),
+        rat_add(left_at_two, rat_add(middle_at_four, right_at_four)),
+        |nat|::add(|nat|::add(step, |nat|::Nat::Zero), step),
+        common,
+        |nat|::four(),
+        n
+    );
 }

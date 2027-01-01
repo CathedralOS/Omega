@@ -468,7 +468,7 @@ pub(super) fn recursive_result(context: &SideTableContext<'_>, machine: &Machine
     is_recursive(context, symbol).then_some(symbol)
 }
 
-fn record_carrier(context: &SideTableContext<'_>, symbol: u32) -> Option<u32> {
+fn flat_record_carrier(context: &SideTableContext<'_>, symbol: u32) -> Option<u32> {
     let item_handle = context.item_for_symbol(symbol)?;
     let Item::Data(definition) = context.syntax.items.item(item_handle) else {
         return None;
@@ -496,6 +496,64 @@ fn record_carrier(context: &SideTableContext<'_>, symbol: u32) -> Option<u32> {
             found_carrier = Some(field_sym);
         }
     }
+    found_carrier
+}
+
+fn record_carrier(context: &SideTableContext<'_>, symbol: u32) -> Option<u32> {
+    record_carrier_inner(context, symbol, &mut Vec::new())
+}
+
+fn record_carrier_inner(
+    context: &SideTableContext<'_>,
+    symbol: u32,
+    active: &mut Vec<u32>,
+) -> Option<u32> {
+    if active.contains(&symbol) {
+        return None;
+    }
+    let item_handle = context.item_for_symbol(symbol)?;
+    let Item::Data(definition) = context.syntax.items.item(item_handle) else {
+        return None;
+    };
+    if !definition.type_parameters.is_empty()
+        || definition.quotient.is_some()
+        || !definition.requires_facts.is_empty()
+    {
+        return None;
+    }
+    active.push(symbol);
+    let mut found_carrier: Option<u32> = None;
+    for member in context.syntax.items.data_members(definition.members) {
+        let DataMember::Field(field) = member else {
+            active.pop();
+            return None;
+        };
+        if field.relevance == language_core::BindingRelevance::Erased {
+            continue;
+        }
+        let Some(field_sym) = data_symbol(context, field.type_reference) else {
+            active.pop();
+            return None;
+        };
+        let carrier = if is_recursive(context, field_sym) {
+            field_sym
+        } else {
+            let Some(nested) = record_carrier_inner(context, field_sym, active) else {
+                active.pop();
+                return None;
+            };
+            nested
+        };
+        if let Some(prev) = found_carrier {
+            if prev != carrier {
+                active.pop();
+                return None;
+            }
+        } else {
+            found_carrier = Some(carrier);
+        }
+    }
+    active.pop();
     found_carrier
 }
 
@@ -877,7 +935,8 @@ pub(super) fn law_carrier(context: &SideTableContext<'_>, machine: &Machine) -> 
     }
     let recursive_carrier = recursive_result(context, machine)
         .or_else(|| {
-            data_symbol(context, state.return_type).and_then(|sym| record_carrier(context, sym))
+            data_symbol(context, state.return_type)
+                .and_then(|sym| flat_record_carrier(context, sym))
         })
         .or_else(|| {
             syntax
@@ -890,7 +949,7 @@ pub(super) fn law_carrier(context: &SideTableContext<'_>, machine: &Machine) -> 
                     if is_recursive(context, sym) {
                         Some(sym)
                     } else {
-                        record_carrier(context, sym)
+                        flat_record_carrier(context, sym)
                     }
                 })
         })
@@ -900,7 +959,7 @@ pub(super) fn law_carrier(context: &SideTableContext<'_>, machine: &Machine) -> 
                 if is_recursive(context, sym) {
                     Some(sym)
                 } else {
-                    record_carrier(context, sym)
+                    flat_record_carrier(context, sym)
                         .or_else(|| quotient_recursive_carrier_symbol(context, sym))
                 }
             })
@@ -1246,7 +1305,8 @@ pub(super) fn lower<'syntax>(
                 ranking_formal_index(context.syntax, machine, &parameters).is_some()
             })
             && let Some(symbol) = recursive_result(context, machine).or_else(|| {
-                data_symbol(context, state.return_type).and_then(|sym| record_carrier(context, sym))
+                data_symbol(context, state.return_type)
+                    .and_then(|sym| flat_record_carrier(context, sym))
             })
             && proof_facts(context.syntax, machine, state).is_some_and(|facts| {
                 !facts
@@ -1393,7 +1453,8 @@ pub(super) fn has_mathematical_obligation(
         })
         && recursive_result(context, machine)
             .or_else(|| {
-                data_symbol(context, state.return_type).and_then(|sym| record_carrier(context, sym))
+                data_symbol(context, state.return_type)
+                    .and_then(|sym| flat_record_carrier(context, sym))
             })
             .is_some()
         && proof_facts(context.syntax, machine, state).is_some_and(|facts| {
