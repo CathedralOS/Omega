@@ -1,0 +1,114 @@
+// Whole-referent extraction and restoration use the affine walk's existing
+// restoration.replay. Replacement also checks routed prerequisites on each
+// overwritten projection, including callee postconditions at that path.
+use catalog.omg;
+use structural_qualifications.omg as qualifications;
+use access_policies.omg as access;
+
+public data Effect [copy] {
+    operation: u8;
+    atomic_operation: u32;
+    mutable_borrow: bool8;
+    write_only_borrow: bool8;
+}
+
+public machine operation_writes_default_storage(
+    effect: Effect
+) -> bool8 {
+    effect.mutable_borrow || effect.write_only_borrow || effect.operation == |access|::WRITE || (effect.operation == |access|::ATOMIC_ACCESS && effect.atomic_operation > 0u32
+        && effect.atomic_operation < 11u32)
+}
+
+// The affine closure slab uses one-based domain IDs. Memberships use slots.
+machine delivered_at(
+    delivered: @[|qualifications|::Membership],
+    domains: @[|catalog|::Domain],
+    members: @[u64],
+    path: u64,
+    required: u64,
+    index: u64
+) -> bool8
+    requires index <= delivered.length
+    terminates by delivered.length - index
+{
+    let found: bool8 = match {
+        index == delivered.length -> false,
+        delivered[index].domain >= domains.length -> false,
+        _ -> {
+            let candidate: |qualifications|::Membership = delivered[index];
+            let summary: |catalog|::Summary = |catalog|::closure_summary(domains, members, candidate.domain + 1u64, required);
+            match {
+                !summary.complete -> false,
+                candidate.path == path && summary.implies -> true,
+                _ -> delivered_at(delivered, domains, members, path, required, index + 1u64)
+            }
+        }
+    };
+    found
+}
+
+machine check_members(
+    delivered: @[|qualifications|::Membership],
+    domains: @[|catalog|::Domain],
+    members: @[u64],
+    issuers: @[bool8],
+    path: u64,
+    index: u64,
+    end: u64
+) -> bool8
+    requires index <= end && end <= members.length
+    terminates by end - index
+{
+    let accepted: bool8 = match index == end {
+        true -> true,
+        false -> {
+            let domain: u64 = members[index];
+            match {
+                domain == 0u64 || domain - 1u64 >= domains.length -> false,
+                domains[domain - 1u64].establishment_routes && !(domain - 1u64 < issuers.length && issuers[domain - 1u64]) && !delivered_at(delivered, domains, members, path, domain, 0u64) ->
+                    false,
+                _ -> check_members(delivered, domains, members, issuers, path, index + 1u64, end)
+            }
+        }
+    };
+    accepted
+}
+
+machine check_required(
+    required: @[|qualifications|::Membership],
+    delivered: @[|qualifications|::Membership],
+    domains: @[|catalog|::Domain],
+    members: @[u64],
+    issuers: @[bool8],
+    index: u64
+) -> bool8
+    requires index <= required.length
+    terminates by required.length - index
+{
+    let accepted: bool8 = match {
+        index == required.length -> true,
+        required[index].domain >= domains.length -> false,
+        _ -> {
+            let owner: |qualifications|::Membership = required[index];
+            let row: |catalog|::Domain = domains[owner.domain];
+            let summary: |catalog|::Summary = |catalog|::closure_summary(domains, members, owner.domain + 1u64, owner.domain + 1u64);
+            match {
+                !summary.complete -> false,
+                row.start <= row.end && row.end <= members.length && check_members(delivered, domains, members, issuers, owner.path, row.start, row.end) ->
+                    check_required(required, delivered, domains, members, issuers, index + 1u64),
+                _ -> false
+            }
+        }
+    };
+    accepted
+}
+
+public machine routed_replacement_allowed(
+    required: @[|qualifications|::Membership],
+    delivered: @[|qualifications|::Membership],
+    domains: @[|catalog|::Domain],
+    members: @[u64],
+    issuers: @[bool8]
+) -> bool8 {
+    check_required(required, delivered, domains, members, issuers, 0u64)
+}

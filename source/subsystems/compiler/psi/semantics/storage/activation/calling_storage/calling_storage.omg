@@ -1,0 +1,438 @@
+// One target's borrowed storage graph. Edges use catalog slots, never sparse type IDs.
+// Record fields and target sum common/case fields occupy declaration-order CSR spans.
+// Native and foreign selections are independent, including their failure states.
+use {compiler_foundation}/numerics/slice_ordering.omg;
+
+public const LEAF: u8 = 0u8;
+public const RECORD: u8 = 1u8;
+public const TARGET_SUM: u8 = 2u8;
+public const ARRAY: u8 = 3u8;
+public const OPAQUE: u8 = 4u8;
+public const SUM: u8 = 5u8;
+public const PARAMETER: u8 = 6u8;
+public const CASE_DATA: u8 = 7u8;
+
+public data Storage [copy] {
+    shape: u8;
+    first: u64;
+    count: u64;
+    child: u64;
+    has_extent: bool8;
+    application: u64;
+    target_layout: bool8;
+    // Number of exact foreign layout applications or opaque carriers.
+    // Intrinsic record storage contributes one, placed-only storage zero.
+    matches: u64;
+    native_record: bool8;
+    native_target_rows: u64;
+    target_rows: u64;
+    packed: bool8;
+    case_count: u64;
+    tagged: bool8;
+    tag_offset: u64;
+    tag_size: u64;
+    byte_size: u64;
+    private_callbacks: bool8;
+}
+public data Field [copy] {
+    erased: bool8;
+    structural: bool8;
+    child: u64;
+    matches: u64;
+    stored_scalar: bool8;
+    fragmented: bool8;
+}
+public data Parameter [copy] {
+    owned: bool8;
+    subject: u64;
+    has_backing: bool8;
+    backing: u64;
+}
+public data Signature [copy] {
+    declared: bool8;
+    valid_storage: bool8;
+    has_result: bool8;
+    result_slot: u64;
+}
+public const OK: u8 = 0u8;
+public const CAPACITY: u8 = 1u8;
+public const MISSING: u8 = 2u8;
+public const RECURSIVE: u8 = 3u8;
+public const LAYOUT: u8 = 4u8;
+public const UNCLASSIFIED: u8 = 5u8;
+public const UNSPECIALIZED: u8 = 6u8;
+public const INVALID_SIGNATURE: u8 = 7u8;
+public const CALLBACK_CYCLE: u8 = 8u8;
+public const CALLBACK_LAYOUT: u8 = 9u8;
+public const NO_CARRIER: u8 = 10u8;
+
+public data Answer [copy] {
+    status: u8;
+    count: u64;
+    has_slots: bool8;
+}
+
+machine failure(
+    status: u8
+) -> Answer {
+    Answer { status: status, count: 0u64, has_slots: false }
+}
+
+const ACTIVE: u8 = 1u8;
+const DONE: u8 = 2u8;
+const DEMAND: u8 = 3u8;
+
+// Parent links form the explicit DFS stack. A second color preserves callback
+// answers while extent traversal visits the same rows in a different order.
+public data Visit [copy] {
+    callback: u8;
+    extent: u8;
+    parent: u64;
+    next_field: u64;
+}
+
+machine reset(
+    visits: @mutable [Visit],
+    limit: u64,
+    index: u64
+)
+    requires limit <= visits.length
+    requires index <= limit
+    terminates by limit - index
+{
+    match index < limit {
+        true -> {
+            visits[index] = Visit { callback: 0u8, extent: 0u8, parent: 0u64, next_field: 0u64 };
+        },
+        false -> {}
+    };
+    transition {
+        index == limit -> {},
+        _ -> reset(visits, limit, index + 1u64)
+    }
+}
+
+machine layout_valid(
+    fields: @[Field],
+    sum: bool8,
+    target: bool8,
+    index: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    transition {
+        remaining == 0u64 -> true,
+        index >= fields.length -> false,
+        !fields[index].erased && ((target && fields[index].matches != 1u64) || (sum && fields[index].fragmented)) -> false,
+        _ -> layout_valid(fields, sum, target, index + 1u64, remaining - 1u64)
+    }
+}
+
+machine check_row(
+    types: @[Storage],
+    row: Storage,
+    fields: @[Field],
+    callback: bool8
+) -> u8 {
+    let aggregate: bool8 = row.shape == RECORD || row.shape == TARGET_SUM;
+    let status: u8 = match {
+        row.shape > CASE_DATA -> UNCLASSIFIED,
+        callback && row.shape != RECORD -> OK,
+        callback && (!row.native_record || row.native_target_rows > 1u64 || (row.private_callbacks && row.native_target_rows == 0u64)) -> CALLBACK_LAYOUT,
+        callback && row.private_callbacks -> OK,
+        aggregate && (row.first > fields.length || row.count > fields.length - row.first) -> LAYOUT,
+        callback -> OK,
+        row.shape == PARAMETER -> UNSPECIALIZED,
+        row.shape == CASE_DATA -> UNCLASSIFIED,
+        row.shape == SUM && (row.case_count != 1u64 || !empty_payload(types, fields, row.first, row.count)) -> UNCLASSIFIED,
+        row.shape == TARGET_SUM && (!row.tagged || row.tag_size == 0u64 || row.tag_size > 8u64 || row.tag_offset > row.byte_size || row.tag_size > row.byte_size - row.tag_offset) ->
+            LAYOUT,
+        row.shape == OPAQUE && row.matches != 1u64 -> NO_CARRIER,
+        aggregate && (row.matches != 1u64 || (row.target_layout && row.target_rows != 1u64)) -> LAYOUT,
+        (row.shape == TARGET_SUM || (row.shape == RECORD && row.target_layout)) && !layout_valid(fields, row.shape == TARGET_SUM, row.target_layout, row.first, row.count) ->
+            LAYOUT,
+        aggregate || row.shape == LEAF || row.shape == OPAQUE || row.shape == ARRAY || row.shape == SUM -> OK,
+        _ -> UNCLASSIFIED
+    };
+    status
+}
+
+data Cursor [copy] {
+    slot: u64;
+    parent: u64;
+    entering: bool8;
+    found: bool8;
+    count: u64;
+    status: u8;
+}
+
+machine advance(
+    types: @[Storage],
+    fields: @[Field],
+    visits: @mutable [Visit],
+    applications: @mutable [u64],
+    callback: bool8,
+    cursor: Cursor
+) -> Cursor
+    requires cursor.slot < types.length
+    requires cursor.slot < visits.length
+{
+    let slot: u64 = cursor.slot;
+    let row: Storage = types[slot];
+    let saved: Visit = visits[slot];
+    mutable next: Cursor = cursor;
+    let color: u8 = match callback {
+        true -> saved.callback,
+        false -> saved.extent
+    };
+    match cursor.entering {
+        true -> {
+            match {
+                color == ACTIVE -> {
+                    next.status = match callback {
+                        true -> CALLBACK_CYCLE,
+                        false -> RECURSIVE
+                    };
+                },
+                color == DONE -> {
+                    next.slot = cursor.parent;
+                    next.entering = false;
+                },
+                color == DEMAND -> {
+                    next.slot = cursor.parent;
+                    next.entering = false;
+                    next.found = true;
+                },
+                color == 0u8 -> {
+                    next.status = check_row(types, row, fields, callback);
+                    visits[slot].parent = cursor.parent;
+                    visits[slot].next_field = 0u64;
+                    next.entering = false;
+                    match callback {
+                        true -> {
+                            visits[slot].callback = ACTIVE;
+                            next.found = row.shape == RECORD && row.private_callbacks;
+                        },
+                        false -> {
+                            visits[slot].extent = ACTIVE;
+                            match row.shape == ARRAY && row.has_extent {
+                                true -> {
+                                    match cursor.count < applications.length {
+                                        true -> {
+                                            applications[cursor.count] = row.application;
+                                            next.count = cursor.count + 1u64;
+                                        },
+                                        false -> {
+                                            next.status = CAPACITY;
+                                        }
+                                    };
+                                },
+                                false -> {}
+                            };
+                        }
+                    };
+                },
+                _ -> {
+                    next.status = UNCLASSIFIED;
+                }
+            };
+        },
+        false -> {
+            let aggregate: bool8 = row.shape == RECORD || (!callback && row.shape == TARGET_SUM);
+            match {
+                !cursor.found && aggregate && saved.next_field < row.count -> {
+                    match row.first < fields.length && saved.next_field < fields.length - row.first {
+                        true -> {
+                            let field: Field = fields[row.first + saved.next_field];
+                            visits[slot].next_field = saved.next_field + 1u64;
+                            match !field.erased && field.structural && (callback || !field.stored_scalar) {
+                                true -> {
+                                    next.slot = field.child;
+                                    next.parent = slot;
+                                    next.entering = true;
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {
+                            next.status = LAYOUT;
+                        }
+                    };
+                },
+                !callback && (row.shape == ARRAY || row.shape == OPAQUE) && saved.next_field == 0u64 -> {
+                    visits[slot].next_field = 1u64;
+                    next.slot = row.child;
+                    next.parent = slot;
+                    next.entering = true;
+                },
+                _ -> {
+                    match callback {
+                        true -> {
+                            visits[slot].callback = match cursor.found {
+                                true -> DEMAND,
+                                false -> DONE
+                            };
+                        },
+                        false -> {
+                            visits[slot].extent = DONE;
+                        }
+                    };
+                    next.slot = saved.parent;
+                }
+            };
+        }
+    };
+    next
+}
+
+machine walk(
+    types: @[Storage],
+    fields: @[Field],
+    visits: @mutable [Visit],
+    applications: @mutable [u64],
+    callback: bool8,
+    cursor: Cursor,
+    remaining: u64
+) -> Answer
+    terminates by remaining
+{
+    let step: Cursor = match cursor.slot < types.length && cursor.slot < visits.length && cursor.status == OK && remaining > 0u64 {
+        true -> advance(types, fields, visits, applications, callback, cursor),
+        false -> cursor
+    };
+    transition {
+        cursor.status != OK -> failure(cursor.status),
+        !cursor.entering && cursor.slot == types.length -> Answer { status: OK, count: cursor.count, has_slots: cursor.found },
+        cursor.slot >= types.length -> failure(MISSING),
+        cursor.slot >= visits.length || remaining == 0u64 -> failure(CAPACITY),
+        _ -> walk(types, fields, visits, applications, callback, step, remaining - 1u64)
+    }
+}
+
+machine root(
+    types: @[Storage],
+    fields: @[Field],
+    visits: @mutable [Visit],
+    applications: @mutable [u64],
+    callback: bool8,
+    slot: u64,
+    count: u64
+) -> Answer {
+    let start: Cursor = Cursor {
+        slot: slot,
+        parent: types.length,
+        entering: true,
+        found: false,
+        count: count,
+        status: OK
+    };
+    // Every edge advances a finite cursor. The rank is independent of graph depth.
+    walk(types, fields, visits, applications, callback, start, ~0u64)
+}
+
+public machine callback_storage_has_slots(
+    types: @[Storage],
+    fields: @[Field],
+    visits: @mutable [Visit],
+    record: u64
+) -> Answer {
+    mutable unused: [u64; 1] = [0u64];
+    let answer: Answer = match visits.length < types.length {
+        true -> failure(CAPACITY),
+        false -> {
+            reset(visits, types.length, 0u64);
+            root(types, fields, visits, @mutable unused[..], true, record, 0u64)
+        }
+    };
+    answer
+}
+
+machine parameters_walk(
+    types: @[Storage],
+    fields: @[Field],
+    parameters: @[Parameter],
+    visits: @mutable [Visit],
+    applications: @mutable [u64],
+    callback: bool8,
+    index: u64,
+    previous: Answer
+) -> Answer
+    requires index <= parameters.length
+    terminates by parameters.length - index
+{
+    let answer: Answer = match previous.status != OK || index == parameters.length {
+        true -> previous,
+        false -> {
+            let parameter: Parameter = parameters[index];
+            let owned: Answer = match !callback && parameter.owned {
+                true -> root(types, fields, visits, applications, false, parameter.subject, previous.count),
+                false -> previous
+            };
+            let backing: Answer = match {
+                owned.status != OK || !parameter.has_backing -> owned,
+                parameter.backing >= visits.length -> failure(MISSING),
+                callback || visits[parameter.backing].callback == DEMAND -> root(types, fields, visits, applications, callback, parameter.backing, owned.count),
+                _ -> owned
+            };
+            backing
+        }
+    };
+    transition {
+        index == parameters.length || answer.status != OK -> answer,
+        _ -> parameters_walk(types, fields, parameters, visits, applications, callback, index + 1u64, answer)
+    }
+}
+
+// Reserve one entry per reachable application-sized array before deduplication.
+public machine calling_abi_extent_dependencies(
+    signature: Signature,
+    types: @[Storage],
+    fields: @[Field],
+    parameters: @[Parameter],
+    visits: @mutable [Visit],
+    applications: @mutable [u64]
+) -> Answer {
+    let empty: Answer = Answer { status: OK, count: 0u64, has_slots: false };
+    let answer: Answer = match {
+        !signature.declared || !signature.valid_storage -> failure(INVALID_SIGNATURE),
+        !signature.has_result && parameters.length == 0u64 -> empty,
+        visits.length < types.length -> failure(CAPACITY),
+        _ -> {
+            reset(visits, types.length, 0u64);
+            let checked: Answer = parameters_walk(types, fields, parameters, visits, applications, true, 0u64, empty);
+            let result_storage: Answer = match {
+                checked.status != OK -> checked,
+                signature.has_result -> root(types, fields, visits, applications, false, signature.result_slot, 0u64),
+                _ -> empty
+            };
+            let extents: Answer = parameters_walk(types, fields, parameters, visits, applications, false, 0u64, result_storage);
+            match {
+                extents.status != OK -> extents,
+                extents.count > applications.length -> failure(CAPACITY),
+                _ -> {
+                    let count: u64 = |slice_ordering|::sort_and_dedup_u64_prefix(applications, extents.count);
+                    Answer { status: OK, count: count, has_slots: false }
+                }
+            }
+        }
+    };
+    answer
+}
+
+machine empty_payload(
+    types: @[Storage],
+    fields: @[Field],
+    index: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    transition {
+        remaining == 0u64 -> true,
+        index >= fields.length || !fields[index].structural -> false,
+        fields[index].child >= types.length -> false,
+        types[fields[index].child].shape != RECORD || !types[fields[index].child].packed || types[fields[index].child].count != 0u64 -> false,
+        _ -> empty_payload(types, fields, index + 1u64, remaining - 1u64)
+    }
+}

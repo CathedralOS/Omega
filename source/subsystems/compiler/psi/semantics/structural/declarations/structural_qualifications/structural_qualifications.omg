@@ -1,0 +1,760 @@
+// Canonical membership spans over frozen Psi. Domain slots index the module's
+// declaration table. Path handles are interned relative to each root. The first
+// three paths are the only subjects an explicit cast may change.
+use declarations.omg;
+
+public const WHOLE: u64 = 0u64;
+public const REFERENT: u64 = 1u64;
+public const ELEMENTS: u64 = 2u64;
+
+public data Membership [copy] {
+    path: u64;
+    domain: u64;
+}
+
+public data Formal [copy] {
+    position: u64;
+    first: u64;
+    count: u64;
+}
+
+public data Requirement [copy] {
+    argument: u64;
+    member: Membership;
+}
+
+machine before(
+    left: Membership,
+    right: Membership
+) -> bool8 {
+    left.path < right.path || (left.path == right.path && left.domain < right.domain)
+}
+
+machine equal(
+    left: Membership,
+    right: Membership
+) -> bool8 {
+    left.path == right.path && left.domain == right.domain
+}
+
+machine member_present(
+    rows: @[Membership],
+    member: Membership,
+    first: u64,
+    end: u64
+) -> bool8
+    requires first <= end
+    requires end <= rows.length
+    terminates by end - first
+{
+    let outcome: bool8 = match first == end {
+        true -> false,
+        false -> {
+            let middle: u64 = first + (end - first) / 2u64;
+            match {
+                equal(rows[middle], member) -> true,
+                before(rows[middle], member) -> member_present(rows, member, middle + 1u64, end),
+                _ -> member_present(rows, member, first, middle)
+            }
+        }
+    };
+    outcome
+}
+
+machine covers(
+    formals: @[Formal],
+    rows: @[Membership],
+    needed: @[Requirement],
+    index: u64
+) -> bool8
+    requires index <= needed.length
+    terminates by needed.length - index
+{
+    let outcome: bool8 = match index == needed.length {
+        true -> true,
+        false -> {
+            let demand: Requirement = needed[index];
+            match demand.argument >= formals.length {
+                true -> false,
+                false -> {
+                    let formal: Formal = formals[demand.argument];
+                    match {
+                        formal.position != demand.argument -> false,
+                        formal.first <= rows.length && formal.count <= rows.length - formal.first && member_present(rows, demand.member, formal.first, formal.first + formal.count) ->
+                            covers(formals, rows, needed, index + 1u64),
+                        _ -> false
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine formal_domains_cover_requirements(
+    formals: @[Formal],
+    rows: @[Membership],
+    needed: @[Requirement]
+) -> bool8 {
+    covers(formals, rows, needed, 0u64)
+}
+
+machine exact(
+    actual: @[Membership],
+    expected: @[Membership],
+    index: u64
+) -> bool8
+    requires index <= actual.length
+    terminates by actual.length - index
+{
+    transition {
+        actual.length != expected.length -> false,
+        index == actual.length -> true,
+        actual[index].path != expected[index].path || actual[index].domain != expected[index].domain -> false,
+        _ -> exact(actual, expected, index + 1u64)
+    }
+}
+
+// Calls, successor arguments, stores, copies and returns preserve the full set.
+public machine require_exact(
+    actual: @[Membership],
+    expected: @[Membership]
+) -> bool8 {
+    exact(actual, expected, 0u64)
+}
+
+public const VALID: u8 = 0u8;
+public const SOURCE: u8 = 1u8;
+public const PROJECTED: u8 = 2u8;
+public const ABSENT: u8 = 3u8;
+public const PREREQUISITE: u8 = 4u8;
+public const DIRECTION: u8 = 5u8;
+public const CONSUMER: u8 = 6u8;
+public const ACCESS_VIEW: u8 = 7u8;
+public const PREDICATE: u8 = 8u8;
+public const FRESH_CONTENT: u8 = 9u8;
+public const CONSERVATION: u8 = 10u8;
+public const ISSUER: u8 = 11u8;
+public const MALFORMED: u8 = 12u8;
+
+// Per-domain access and predicate properties not carried by StructuralDomainDecl.
+public data Policy [copy] {
+    needs_view: bool8;
+    access_view: bool8;
+    predicate: bool8;
+    required_bytes: u8;
+    // Mask of the primitive proved equal to true on the unprojected subject.
+    subject_bytes: u8;
+    consumer_groups: u64;
+}
+
+// These columns come from the edge membership, invariant and conservation
+// analyses. They are indexed by destination membership, never by domain alone.
+public data Evidence [copy] {
+    current: bool8;
+    partition: bool8;
+    projection_named: bool8;
+    invariant: bool8;
+    byte_carrier: bool8;
+    carrier: u64;
+    source_resolved: bool8;
+    source_bytes: u8;
+    immediate_bytes: u8;
+    incoming_bytes: u8;
+}
+
+public data Establishment [copy] {
+    domain: u64;
+    route: u64;
+}
+
+// Checked authorization rows are local to the issuing machine.
+public data Authorization [copy] {
+    issuer: bool8;
+    boundary_provider: bool8;
+}
+
+machine established(
+    routes: @[Establishment],
+    domain: u64,
+    index: u64
+) -> u64
+    requires index <= routes.length
+    terminates by routes.length - index
+{
+    transition {
+        index == routes.length -> routes.length,
+        routes[index].domain == domain -> index,
+        _ -> established(routes, domain, index + 1u64)
+    }
+}
+
+machine prerequisites(
+    shown: @[Membership],
+    domains: @[|declarations|::StructuralDomainDecl],
+    required: @[u64],
+    carrier: u64,
+    path: u64,
+    index: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let outcome: bool8 = match {
+        remaining == 0u64 -> true,
+        index >= required.length -> false,
+        _ -> {
+            let slot: u64 = required[index];
+            let member: Membership = Membership { path: path, domain: slot };
+            match {
+                slot >= domains.length || domains[slot].carrier != carrier || !member_present(shown, member, 0u64, shown.length) -> false,
+                remaining > 1u64 && (index + 1u64 >= required.length || required[index + 1u64] >= domains.length || domains[slot].semantic_domain >= domains[required[index + 1u64]].semantic_domain) ->
+                    false,
+                _ -> prerequisites(shown, domains, required, carrier, path, index + 1u64, remaining - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine lookup_authorization(
+    permissions: @[Authorization],
+    start: u64,
+    count: u64,
+    offset: u64
+) -> Authorization {
+    transition {
+        start <= permissions.length && count <= permissions.length - start && offset < count -> permissions[start + offset],
+        _ -> Authorization { issuer: false, boundary_provider: false }
+    }
+}
+
+// ByteSequencePredicateSet has four bits in declaration order. Merge only
+// facts available at this transfer position. ASCII implies valid UTF-8.
+public machine byte_change_judgment(
+    domain: |declarations|::StructuralDomainDecl,
+    policy: Policy,
+    proof: Evidence
+) -> u8 {
+    let required: u8 = policy.required_bytes;
+    let supplied: u8 = proof.source_bytes | proof.immediate_bytes | proof.incoming_bytes;
+    let closed: u8 = supplied | ((supplied & 4u8) >> 2u8);
+    transition {
+        !domain.has_byte_predicate || !domain.complete_predicate_theory || domain.has_content_projection || domain.has_establishment_routes -> MALFORMED,
+        !domain.has_required_memberships || domain.required_len != 0u64 || proof.carrier != domain.carrier -> MALFORMED,
+        policy.predicate && !domain.has_truth_predicate && policy.subject_bytes != required -> MALFORMED,
+        required != 1u8 && required != 2u8 && required != 4u8 && required != 8u8 -> MALFORMED,
+        !proof.byte_carrier || !proof.source_resolved || supplied > 15u8 -> MALFORMED,
+        (closed & required) != required -> PREDICATE,
+        _ -> VALID
+    }
+}
+
+machine addition(
+    member: Membership,
+    domain: |declarations|::StructuralDomainDecl,
+    policy: Policy,
+    proof: Evidence,
+    routes: @[Establishment],
+    permissions: @[Authorization]
+) -> u8 {
+    let byte_status: u8 = match domain.has_byte_predicate {
+        true -> byte_change_judgment(domain, policy, proof),
+        false -> VALID
+    };
+    let current: bool8 = member.path != ELEMENTS && proof.current;
+    let conserved: bool8 = domain.has_content_projection;
+    let forwarded: bool8 = current || (conserved && member.path == WHOLE && proof.partition);
+    let index: u64 = established(routes, member.domain, 0u64);
+    let routed: bool8 = index < routes.length;
+    let authorization: Authorization = match index < routes.length && domain.has_establishment_routes {
+        true -> lookup_authorization(permissions, domain.routes_start, domain.routes_len, routes[index].route),
+        false -> Authorization { issuer: false, boundary_provider: false }
+    };
+    let introduction: bool8 = member.path == WHOLE && !forwarded && !proof.projection_named && authorization.boundary_provider;
+    transition {
+        !current && policy.needs_view && !policy.access_view -> ACCESS_VIEW,
+        byte_status != VALID -> byte_status,
+        !domain.has_byte_predicate && policy.predicate && member.path == ELEMENTS && !domain.has_truth_predicate && !forwarded -> PREDICATE,
+        !domain.has_byte_predicate && policy.predicate && member.path != ELEMENTS && !proof.invariant -> PREDICATE,
+        conserved && !introduction && (routed || !forwarded) && !proof.projection_named -> FRESH_CONTENT,
+        conserved && !introduction && (routed || !forwarded) -> CONSERVATION,
+        routed && !authorization.issuer -> ISSUER,
+        !routed && domain.has_establishment_routes && !forwarded -> ISSUER,
+        _ -> VALID
+    }
+}
+
+machine validate_shown(
+    held: @[Membership],
+    shown: @[Membership],
+    domains: @[|declarations|::StructuralDomainDecl],
+    policies: @[Policy],
+    required: @[u64],
+    proofs: @[Evidence],
+    routes: @[Establishment],
+    permissions: @[Authorization],
+    index: u64
+) -> u8
+    requires index <= shown.length
+    terminates by shown.length - index
+{
+    let outcome: u8 = match index == shown.length {
+        true -> VALID,
+        false -> {
+            let member: Membership = shown[index];
+            let present: bool8 = member_present(held, member, 0u64, held.length);
+
+            let status: u8 = match {
+                member.domain >= domains.length || member.domain >= policies.length || index >= proofs.length -> ABSENT,
+                index > 0u64 && !before(shown[index - 1u64], member) -> MALFORMED,
+                !present && held.length > shown.length -> DIRECTION,
+                member.path > ELEMENTS && !present -> PROJECTED,
+                member.path > ELEMENTS -> VALID,
+                _ -> {
+                    let domain: |declarations|::StructuralDomainDecl = domains[member.domain];
+                    match {
+                        domain.has_required_memberships && !prerequisites(shown, domains, required, domain.carrier, member.path, domain.required_start, domain.required_len) ->
+                            PREREQUISITE,
+                        !domain.has_required_memberships && !present && (member.path == ELEMENTS || !proofs[index].current) -> PREREQUISITE,
+                        present -> VALID,
+                        _ -> addition(member, domain, policies[member.domain], proofs[index], routes, permissions)
+                    }
+                }
+            };
+            match status == VALID {
+                false -> status,
+                true -> validate_shown(held, shown, domains, policies, required, proofs, routes, permissions, index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine validate_held(
+    held: @[Membership],
+    shown: @[Membership],
+    domains: @[|declarations|::StructuralDomainDecl],
+    policies: @[Policy],
+    authorized_groups: @[u64],
+    index: u64
+) -> u8
+    requires index <= held.length
+    terminates by held.length - index
+{
+    let outcome: u8 = match index == held.length {
+        true -> VALID,
+        false -> {
+            let member: Membership = held[index];
+            let removed: bool8 = !member_present(shown, member, 0u64, shown.length);
+            match {
+                member.domain >= domains.length || member.domain >= policies.length -> ABSENT,
+                index > 0u64 && !before(held[index - 1u64], member) -> MALFORMED,
+                removed && member.path > ELEMENTS -> PROJECTED,
+                removed && shown.length >= held.length -> DIRECTION,
+                removed && domains[member.domain].access_policy_has_operation_rules -> CONSUMER,
+                removed && policies[member.domain].consumer_groups > 0u64 && (member.domain >= authorized_groups.length || authorized_groups[member.domain] != policies[member.domain].consumer_groups) ->
+                    CONSUMER,
+                _ -> validate_held(held, shown, domains, policies, authorized_groups, index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine newly_displayed(
+    held: @[Membership],
+    shown: @[Membership],
+    member: Membership
+) -> bool8 {
+    member_present(shown, member, 0u64, shown.length) && !member_present(held, member, 0u64, held.length)
+}
+
+machine used_routes(
+    held: @[Membership],
+    shown: @[Membership],
+    routes: @[Establishment],
+    index: u64
+) -> bool8
+    requires index <= routes.length
+    terminates by routes.length - index
+{
+    let outcome: bool8 = match index == routes.length {
+        true -> true,
+        false -> {
+            let whole: Membership = Membership { path: WHOLE, domain: routes[index].domain };
+            let referent: Membership = Membership { path: REFERENT, domain: routes[index].domain };
+            let elements: Membership = Membership { path: ELEMENTS, domain: routes[index].domain };
+            let added: bool8 = newly_displayed(held, shown, whole) || newly_displayed(held, shown, referent) || newly_displayed(held, shown, elements);
+            match added {
+                true -> used_routes(held, shown, routes, index + 1u64),
+                false -> false
+            }
+        }
+    };
+    outcome
+}
+
+public machine validate_change(
+    source: u64,
+    named_source: u64,
+    source_path: u64,
+    held: @[Membership],
+    shown: @[Membership],
+    domains: @[|declarations|::StructuralDomainDecl],
+    policies: @[Policy],
+    required: @[u64],
+    proofs: @[Evidence],
+    routes: @[Establishment],
+    permissions: @[Authorization],
+    authorized_groups: @[u64],
+    visits: @mutable [|declarations|::Visit]
+) -> u8 {
+    |declarations|::clear(visits, visits.length);
+    let status: u8 = match {
+        source != named_source || source_path != WHOLE -> SOURCE,
+        held.length == shown.length -> DIRECTION,
+        proofs.length != shown.length -> MALFORMED,
+        shown.length < held.length && routes.length != 0u64 -> ISSUER,
+        !used_routes(held, shown, routes, 0u64) -> ISSUER,
+        !well_formed(shown, domains, required, visits, 0u64) -> PREREQUISITE,
+        _ -> validate_held(held, shown, domains, policies, authorized_groups, 0u64)
+    };
+    transition {
+        status != VALID -> status,
+        _ -> validate_shown(held, shown, domains, policies, required, proofs, routes, permissions, 0u64)
+    }
+}
+
+// Interned path rows have a validated tip carrier. A missing tip is an error
+// even for byte and content domains, which have separate carrier judgments.
+public data Path [copy] {
+    first: u64;
+    count: u64;
+    carrier: u64;
+    resolved: bool8;
+    inactive_case: bool8;
+    symbolic_elements: bool8;
+    ends_in_elements: bool8;
+}
+
+machine declared(
+    rows: @[Membership],
+    paths: @[Path],
+    domains: @[|declarations|::StructuralDomainDecl],
+    index: u64
+) -> bool8
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    let accepted: bool8 = match index == rows.length {
+        true -> true,
+        false -> {
+            let member: Membership = rows[index];
+            match {
+                member.domain >= domains.length || member.path >= paths.length -> false,
+                index > 0u64 && !before(rows[index - 1u64], member) -> false,
+                _ -> {
+                    let domain: |declarations|::StructuralDomainDecl = domains[member.domain];
+                    let path: Path = paths[member.path];
+                    match {
+                        !path.resolved -> false,
+                        !domain.has_byte_predicate && !domain.has_content_projection && path.carrier != domain.carrier -> false,
+                        _ -> declared(rows, paths, domains, index + 1u64)
+                    }
+                }
+            }
+        }
+    };
+    accepted
+}
+
+public machine validate_declared(
+    rows: @[Membership],
+    paths: @[Path],
+    domains: @[|declarations|::StructuralDomainDecl]
+) -> bool8 {
+    declared(rows, paths, domains, 0u64)
+}
+
+// A concrete array index also selects wildcard declarations. Leave the
+// suffix in the frozen segment table so callers never copy path segments.
+public data Selection [copy] {
+    valid: bool8;
+    selected: bool8;
+    first: u64;
+    count: u64;
+}
+
+public machine beneath(
+    segments: @[|declarations|::PathSegment],
+    path: Path,
+    prefix: Path
+) -> Selection {
+    let invalid: Selection = Selection { valid: false, selected: false, first: 0u64, count: 0u64 };
+    let selection: Selection = match {
+        !path.resolved || !prefix.resolved -> invalid,
+        path.first > segments.length || path.count > segments.length - path.first -> invalid,
+        prefix.first > segments.length || prefix.count > segments.length - prefix.first -> invalid,
+        prefix.count > path.count || !|declarations|::selects(@segments[path.first..path.first + path.count], @segments[prefix.first..prefix.first + prefix.count], 0u64) ->
+            Selection { valid: true, selected: false, first: 0u64, count: 0u64 },
+        _ -> Selection {
+                valid: true,
+                selected: true,
+                first: path.first + prefix.count,
+                count: path.count - prefix.count
+            }
+    };
+    selection
+}
+
+machine any_issuer(
+    permissions: @[Authorization],
+    index: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    transition {
+        remaining == 0u64 || index >= permissions.length -> false,
+        permissions[index].issuer -> true,
+        _ -> any_issuer(permissions, index + 1u64, remaining - 1u64)
+    }
+}
+
+public const PROVISIONAL: u8 = 13u8;
+
+machine zero_rows(
+    rows: @[Membership],
+    paths: @[Path],
+    domains: @[|declarations|::StructuralDomainDecl],
+    required: @[u64],
+    permissions: @[Authorization],
+    zero_bytes: @[bool8],
+    index: u64,
+    status: u8
+) -> u8
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    let outcome: u8 = match index == rows.length {
+        true -> status,
+        false -> {
+            let member: Membership = rows[index];
+            match {
+                member.domain >= domains.length || member.path >= paths.length -> ABSENT,
+                _ -> {
+                    let domain: |declarations|::StructuralDomainDecl = domains[member.domain];
+                    let path: Path = paths[member.path];
+                    let next: u8 = match {
+                        path.inactive_case -> status,
+                        domain.has_byte_predicate && (index >= zero_bytes.length || !zero_bytes[index]) -> PREDICATE,
+                        domain.has_byte_predicate -> status,
+                        !domain.complete_predicate_theory || (path.symbolic_elements && !domain.has_truth_predicate) -> PREDICATE,
+                        domain.has_content_projection -> FRESH_CONTENT,
+                        domain.has_establishment_routes && (domain.routes_start > permissions.length || domain.routes_len > permissions.length - domain.routes_start || !any_issuer(permissions, domain.routes_start, domain.routes_len)) ->
+                            ISSUER,
+                        !domain.has_required_memberships || !prerequisites(rows, domains, required, domain.carrier, member.path, domain.required_start, domain.required_len) ->
+                            PREREQUISITE,
+                        domain.has_establishment_routes || domain.required_len != 0u64 || ((member.path == WHOLE || path.ends_in_elements) && !domain.has_truth_predicate) ->
+                            PROVISIONAL,
+                        _ -> status
+                    };
+                    match next == VALID || next == PROVISIONAL {
+                        false -> next,
+                        true -> zero_rows(rows, paths, domains, required, permissions, zero_bytes, index + 1u64, next)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// A provisional result still owes the single aggregate-field delivery check.
+public machine zero_provision(
+    rows: @[Membership],
+    paths: @[Path],
+    domains: @[|declarations|::StructuralDomainDecl],
+    required: @[u64],
+    permissions: @[Authorization],
+    zero_bytes: @[bool8]
+) -> u8 {
+    let valid: bool8 = validate_declared(rows, paths, domains);
+    transition {
+        !valid -> MALFORMED,
+        _ -> zero_rows(rows, paths, domains, required, permissions, zero_bytes, 0u64, VALID)
+    }
+}
+
+// Validate transitive prerequisite shape even if every direct requirement
+// is displayed. An incomplete leaf may still use an existing edge fact.
+machine well_formed(
+    shown: @[Membership],
+    domains: @[|declarations|::StructuralDomainDecl],
+    required: @[u64],
+    visits: @mutable [|declarations|::Visit],
+    index: u64
+) -> bool8
+    requires index <= shown.length
+    terminates by shown.length - index
+{
+    let accepted: bool8 = match {
+        index == shown.length -> true,
+        shown[index].domain >= domains.length -> false,
+        _ -> {
+            let member: Membership = shown[index];
+            let domain: |declarations|::StructuralDomainDecl = domains[member.domain];
+            let valid: bool8 = match member.path <= ELEMENTS && domain.has_required_memberships && domain.required_len > 0u64 {
+                false -> true,
+                true -> {
+                    |declarations|::check_closure(domains, required, visits, member.domain, domains.length, ~0u64)
+                }
+            };
+            match valid {
+                false -> false,
+                true -> well_formed(shown, domains, required, visits, index + 1u64)
+            }
+        }
+    };
+    accepted
+}
+
+// Normalize the worker's side-table once before indexing formals or places.
+// Keep full-width handles. Packing a pair into one word would truncate IDs.
+machine sift(
+    rows: @mutable [Membership],
+    count: u64,
+    root: u64
+)
+    requires count <= rows.length && root < count
+    terminates by count - root
+{
+    let tail_count: u64 = count - root;
+    mutable next: u64 = root;
+    match tail_count > root + 1u64 {
+        true -> {
+            let after: u64 = tail_count - (root + 1u64);
+            let left: u64 = count - after;
+            let child: u64 = match after > 1u64 {
+                true -> {
+                    let right: u64 = count - (after - 1u64);
+                    match before(rows[left], rows[right]) {
+                        true -> right,
+                        false -> left
+                    }
+                },
+                false -> left
+            };
+            match before(rows[root], rows[child]) {
+                true -> {
+                    let saved: Membership = rows[root];
+                    rows[root] = rows[child];
+                    rows[child] = saved;
+                    next = child;
+                },
+                false -> {}
+            };
+        },
+        false -> {}
+    };
+    transition next > root && next < count && count - next < count - root {
+        true -> sift(rows, count, next),
+        false -> {}
+    }
+}
+
+machine build_heap(
+    rows: @mutable [Membership],
+    remaining: u64
+)
+    requires remaining <= rows.length
+    terminates by remaining
+{
+    match remaining > 0u64 {
+        true -> {
+            sift(rows, rows.length, remaining - 1u64);
+        },
+        false -> {}
+    };
+    transition {
+        remaining == 0u64 -> {},
+        _ -> build_heap(rows, remaining - 1u64)
+    }
+}
+
+machine drain(
+    rows: @mutable [Membership],
+    count: u64
+)
+    requires count <= rows.length
+    terminates by count
+{
+    match count > 1u64 {
+        true -> {
+            let first: Membership = rows[0u64];
+            rows[0u64] = rows[count - 1u64];
+            rows[count - 1u64] = first;
+            sift(rows, count - 1u64, 0u64);
+        },
+        false -> {}
+    };
+    transition {
+        count <= 1u64 -> {},
+        _ -> drain(rows, count - 1u64)
+    }
+}
+
+machine ordered(
+    rows: @[Membership],
+    count: u64
+) -> bool8
+    requires count <= rows.length
+    terminates by count
+{
+    transition {
+        count <= 1u64 -> true,
+        rows[count - 1u64].path < rows[count - 2u64].path -> false,
+        rows[count - 1u64].path == rows[count - 2u64].path && rows[count - 1u64].domain < rows[count - 2u64].domain -> false,
+        _ -> ordered(rows, count - 1u64)
+    }
+}
+
+machine unique(
+    rows: @mutable [Membership],
+    index: u64,
+    count: u64
+) -> u64
+    requires count <= index && index <= rows.length
+    ensures result <= rows.length
+    terminates by rows.length - index
+{
+    let distinct: bool8 = index < rows.length && (count == 0u64 || !equal(rows[count - 1u64], rows[index]));
+    match distinct && index < rows.length {
+        true -> {
+            let row: Membership = rows[index];
+            rows[count] = row;
+        },
+        false -> {}
+    };
+    transition {
+        index == rows.length -> count,
+        distinct -> unique(rows, index + 1u64, count + 1u64),
+        _ -> unique(rows, index + 1u64, count)
+    }
+}
+
+public machine canonicalize(
+    rows: @mutable [Membership]
+) -> u64
+    ensures result <= rows.length
+{
+    match ordered(@rows[..], rows.length) {
+        true -> {},
+        false -> {
+            build_heap(rows, rows.length / 2u64);
+            drain(rows, rows.length);
+        }
+    };
+    unique(rows, 0u64, 0u64)
+}

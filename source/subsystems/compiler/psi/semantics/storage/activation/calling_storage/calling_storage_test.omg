@@ -1,0 +1,438 @@
+use calling_storage.omg as subject;
+public boundary trait StorageTests {
+    machine run()
+        reaches none
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> fail()
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine storage(
+    shape: u8,
+    first: u64,
+    count: u64,
+    child: u64,
+    application: u64
+) -> |subject|::Storage {
+    |subject|::Storage {
+        shape: shape,
+        first: first,
+        count: count,
+        child: child,
+        has_extent: application != 0u64,
+        application: application,
+        target_layout: true,
+        matches: 1u64,
+        native_record: true,
+        native_target_rows: 1u64,
+        target_rows: 1u64,
+        packed: false,
+        case_count: 1u64,
+        tagged: true,
+        tag_offset: 0u64,
+        tag_size: 1u64,
+        byte_size: 1u64,
+        private_callbacks: false
+    }
+}
+
+machine edge(
+    child: u64
+) -> |subject|::Field {
+    |subject|::Field {
+        erased: false,
+        structural: true,
+        child: child,
+        matches: 1u64,
+        fragmented: false,
+        stored_scalar: false
+    }
+}
+
+machine signature(
+    slot: u64
+) -> |subject|::Signature {
+    |subject|::Signature {
+        declared: true,
+        valid_storage: true,
+        has_result: true,
+        result_slot: slot
+    }
+}
+
+public machine selected_storage_and_error_order()
+    satisfies StorageTests::run
+    crashes? Trap
+{
+    mutable types: [|subject|::Storage; 6] = [
+        storage(|subject|::TARGET_SUM, 0u64, 4u64, 0u64, 0u64),
+        storage(|subject|::OPAQUE, 0u64, 0u64, 2u64, 0u64),
+        storage(|subject|::ARRAY, 0u64, 0u64, 3u64, 90u64),
+        storage(|subject|::ARRAY, 0u64, 0u64, 4u64, 4u64),
+        storage(|subject|::ARRAY, 0u64, 0u64, 5u64, 90u64),
+        storage(|subject|::SUM, 0u64, 0u64, 0u64, 0u64)
+    ];
+    mutable fields: [|subject|::Field; 4] = [edge(1u64), edge(2u64), edge(88u64), edge(99u64)];
+    fields[2].stored_scalar = true;
+    fields[3].erased = true;
+    fields[3].matches = 0u64;
+    let parameters: [|subject|::Parameter; 1] = [|subject|::Parameter { owned: false, subject: 77u64, has_backing: false, backing: 0u64 }];
+    mutable visits: [|subject|::Visit; 6];
+    mutable output: [u64; 3] = [0u64, 0u64, 0u64];
+    let good: |subject|::Answer = |subject|::calling_abi_extent_dependencies(
+        signature(0u64),
+        @types[..],
+        @fields[..],
+        @parameters[..],
+        @mutable visits[..],
+        @mutable output[..]
+    );
+    require_true(good.status == |subject|::OK && good.count == 2u64 && output[0] == 4u64 && output[1] == 90u64);
+    types[1].matches = 0u64;
+    fields[2].matches = 0u64;
+    let layout: |subject|::Answer = |subject|::calling_abi_extent_dependencies(
+        signature(0u64),
+        @types[..],
+        @fields[..],
+        @parameters[..],
+        @mutable visits[..],
+        @mutable output[..]
+    );
+    require_true(layout.status == |subject|::LAYOUT);
+    fields[2].matches = 1u64;
+    let opaque: |subject|::Answer = |subject|::calling_abi_extent_dependencies(
+        signature(0u64),
+        @types[..],
+        @fields[..],
+        @parameters[..],
+        @mutable visits[..],
+        @mutable output[..]
+    );
+    require_true(opaque.status == |subject|::NO_CARRIER);
+    types[1].matches = 1u64;
+    types[4].child = 0u64;
+    let cycle: |subject|::Answer = |subject|::calling_abi_extent_dependencies(
+        signature(0u64),
+        @types[..],
+        @fields[..],
+        @parameters[..],
+        @mutable visits[..],
+        @mutable output[..]
+    );
+    require_true(cycle.status == |subject|::RECURSIVE && cycle.count == 0u64);
+}
+
+public machine callbacks_precede_owned_roots()
+    satisfies StorageTests::run
+    crashes? Trap
+{
+    mutable types: [|subject|::Storage; 4] = [
+        storage(|subject|::RECORD, 0u64, 1u64, 0u64, 0u64),
+        storage(|subject|::RECORD, 1u64, 1u64, 0u64, 0u64),
+        storage(|subject|::ARRAY, 0u64, 0u64, 3u64, 42u64),
+        storage(|subject|::LEAF, 0u64, 0u64, 0u64, 0u64)
+    ];
+    mutable fields: [|subject|::Field; 2] = [edge(1u64), edge(2u64)];
+    let parameter: |subject|::Parameter = |subject|::Parameter {
+        owned: false,
+        subject: 66u64,
+        has_backing: true,
+        backing: 0u64
+    };
+    let parameters: [|subject|::Parameter; 2] = [parameter, parameter];
+    mutable visits: [|subject|::Visit; 4];
+    mutable output: [u64; 1] = [0u64];
+    let plain: |subject|::Answer = |subject|::calling_abi_extent_dependencies(
+        signature(3u64),
+        @types[..],
+        @fields[..],
+        @parameters[..],
+        @mutable visits[..],
+        @mutable output[..]
+    );
+    require_true(plain.status == |subject|::OK && plain.count == 0u64);
+    types[1].private_callbacks = true;
+    let demand: |subject|::Answer = |subject|::callback_storage_has_slots(@types[..], @fields[..], @mutable visits[..], 0u64);
+    require_true(demand.status == |subject|::OK && demand.has_slots);
+    let shared: |subject|::Answer = |subject|::calling_abi_extent_dependencies(
+        signature(3u64),
+        @types[..],
+        @fields[..],
+        @parameters[..],
+        @mutable visits[..],
+        @mutable output[..]
+    );
+    require_true(shared.status == |subject|::OK && shared.count == 1u64 && output[0] == 42u64);
+    types[1].private_callbacks = false;
+    fields[1].child = 0u64;
+    let cycle: |subject|::Answer = |subject|::calling_abi_extent_dependencies(
+        signature(55u64),
+        @types[..],
+        @fields[..],
+        @parameters[..],
+        @mutable visits[..],
+        @mutable output[..]
+    );
+    require_true(cycle.status == |subject|::CALLBACK_CYCLE);
+    types[1].native_target_rows = 2u64;
+    let duplicate: |subject|::Answer = |subject|::callback_storage_has_slots(@types[..], @fields[..], @mutable visits[..], 0u64);
+    require_true(duplicate.status == |subject|::CALLBACK_LAYOUT);
+    types[1].native_target_rows = 1u64;
+    types[1].native_record = false;
+    let missing: |subject|::Answer = |subject|::callback_storage_has_slots(@types[..], @fields[..], @mutable visits[..], 0u64);
+    require_true(missing.status == |subject|::CALLBACK_LAYOUT);
+}
+
+machine chain(
+    types: @mutable [|subject|::Storage],
+    fields: @mutable [|subject|::Field],
+    index: u64
+)
+    requires index <= fields.length
+    requires fields.length < types.length
+    terminates by fields.length - index
+{
+    match index < fields.length {
+        true -> {
+            types[index] = storage(|subject|::RECORD, index, 1u64, 0u64, 0u64);
+            fields[index] = edge(index + 1u64);
+        },
+        false -> {}
+    };
+    transition {
+        index == fields.length -> {},
+        _ -> chain(types, fields, index + 1u64)
+    }
+}
+
+public machine deep_callback_and_extent_walks()
+    satisfies StorageTests::run
+    crashes? Trap
+{
+    mutable types: [|subject|::Storage; 67];
+    mutable fields: [|subject|::Field; 66];
+    mutable visits: [|subject|::Visit; 67];
+    mutable output: [u64; 1] = [0u64];
+    chain(@mutable types[..], @mutable fields[..], 0u64);
+    types[66] = storage(|subject|::RECORD, 0u64, 0u64, 0u64, 0u64);
+    types[66].private_callbacks = true;
+    let deep: |subject|::Answer = |subject|::callback_storage_has_slots(@types[..], @fields[..], @mutable visits[..], 0u64);
+    require_true(deep.status == |subject|::OK && deep.has_slots);
+    fields[65].child = 1u64;
+    let cycle: |subject|::Answer = |subject|::callback_storage_has_slots(@types[..], @fields[..], @mutable visits[..], 0u64);
+    require_true(cycle.status == |subject|::CALLBACK_CYCLE);
+    types[65] = storage(|subject|::ARRAY, 0u64, 0u64, 66u64, 900000001u64);
+    let parameters: [|subject|::Parameter; 1] = [|subject|::Parameter { owned: true, subject: 0u64, has_backing: false, backing: 0u64 }];
+    let answer: |subject|::Answer = |subject|::calling_abi_extent_dependencies(
+        signature(66u64),
+        @types[..],
+        @fields[..],
+        @parameters[..],
+        @mutable visits[..],
+        @mutable output[..]
+    );
+    require_true(answer.status == |subject|::OK && answer.count == 1u64 && output[0] == 900000001u64);
+    let short: |subject|::Answer = |subject|::calling_abi_extent_dependencies(
+        signature(66u64),
+        @types[..],
+        @fields[..],
+        @parameters[..],
+        @mutable visits[..],
+        @mutable output[0u64..0u64]
+    );
+    require_true(short.status == |subject|::CAPACITY && short.count == 0u64);
+}
+
+machine result_status(
+    types: @[|subject|::Storage],
+    fields: @[|subject|::Field]
+) -> u8 {
+    mutable visits: [|subject|::Visit; 2];
+    mutable output: [u64; 1];
+    let parameters: [|subject|::Parameter; 1] = [|subject|::Parameter { owned: false, subject: 0u64, has_backing: false, backing: 0u64 }];
+    let answer: |subject|::Answer = |subject|::calling_abi_extent_dependencies(
+        signature(0u64),
+        types,
+        fields,
+        @parameters[0u64..0u64],
+        @mutable visits[..],
+        @mutable output[..]
+    );
+    answer.status
+}
+
+public machine sum_layout_and_payload_custody()
+    satisfies StorageTests::run
+    crashes? Trap
+{
+    mutable types: [|subject|::Storage; 2] = [
+        storage(|subject|::SUM, 0u64, 1u64, 0u64, 0u64),
+        storage(|subject|::RECORD, 0u64, 0u64, 0u64, 0u64)
+    ];
+    mutable fields: [|subject|::Field; 1] = [edge(1u64)];
+    types[1].packed = true;
+    types[1].target_layout = false;
+    require_true(result_status(@types[..], @fields[..]) == |subject|::OK);
+    types[0].case_count = 2u64;
+    require_true(result_status(@types[..], @fields[..]) == |subject|::UNCLASSIFIED);
+    types[0].case_count = 1u64;
+    types[1].packed = false;
+    require_true(result_status(@types[..], @fields[..]) == |subject|::UNCLASSIFIED);
+    types[0].shape = |subject|::TARGET_SUM;
+    require_true(result_status(@types[..], @fields[..]) == |subject|::OK);
+    types[0].tagged = false;
+    require_true(result_status(@types[..], @fields[..]) == |subject|::LAYOUT);
+    types[0].tagged = true;
+    types[0].tag_offset = 1u64;
+    require_true(result_status(@types[..], @fields[..]) == |subject|::LAYOUT);
+    types[0].tag_offset = 0u64;
+    types[0].target_rows = 2u64;
+    require_true(result_status(@types[..], @fields[..]) == |subject|::LAYOUT);
+    types[0].target_rows = 1u64;
+    fields[0].fragmented = true;
+    require_true(result_status(@types[..], @fields[..]) == |subject|::LAYOUT);
+    fields[0].fragmented = false;
+    fields[0].matches = 2u64;
+    require_true(result_status(@types[..], @fields[..]) == |subject|::LAYOUT);
+    fields[0].matches = 1u64;
+    types[1].shape = |subject|::PARAMETER;
+    require_true(result_status(@types[..], @fields[..]) == |subject|::UNSPECIALIZED);
+    types[1].shape = 255u8;
+    require_true(result_status(@types[..], @fields[..]) == |subject|::UNCLASSIFIED);
+}
+
+public machine signature_and_scratch_fail_closed()
+    satisfies StorageTests::run
+    crashes? Trap
+{
+    mutable declaration: |subject|::Signature = signature(0u64);
+    let types: [|subject|::Storage; 1] = [storage(|subject|::LEAF, 0u64, 0u64, 0u64, 0u64)];
+    mutable fields: [|subject|::Field; 1];
+    mutable parameters: [|subject|::Parameter; 1];
+    mutable visits: [|subject|::Visit; 1];
+    mutable output: [u64; 1];
+    declaration.declared = false;
+
+    let absent: |subject|::Answer = |subject|::calling_abi_extent_dependencies(
+        declaration,
+        @types[..],
+        @fields[0u64..0u64],
+        @parameters[0u64..0u64],
+        @mutable visits[..],
+        @mutable output[..]
+    );
+    require_true(absent.status == |subject|::INVALID_SIGNATURE && absent.count == 0u64);
+    declaration.declared = true;
+    declaration.valid_storage = false;
+    let malformed: |subject|::Answer = |subject|::calling_abi_extent_dependencies(
+        declaration,
+        @types[..],
+        @fields[0u64..0u64],
+        @parameters[0u64..0u64],
+        @mutable visits[..],
+        @mutable output[..]
+    );
+    require_true(malformed.status == |subject|::INVALID_SIGNATURE && malformed.count == 0u64);
+    declaration.valid_storage = true;
+    let short: |subject|::Answer = |subject|::calling_abi_extent_dependencies(
+        declaration,
+        @types[..],
+        @fields[0u64..0u64],
+        @parameters[0u64..0u64],
+        @mutable visits[0u64..0u64],
+        @mutable output[..]
+    );
+    require_true(short.status == |subject|::CAPACITY && short.count == 0u64);
+    declaration.result_slot = 1u64;
+    let missing: |subject|::Answer = |subject|::calling_abi_extent_dependencies(
+        declaration,
+        @types[..],
+        @fields[0u64..0u64],
+        @parameters[0u64..0u64],
+        @mutable visits[..],
+        @mutable output[..]
+    );
+    require_true(missing.status == |subject|::MISSING && missing.count == 0u64);
+    declaration.has_result = false;
+    let empty: |subject|::Answer = |subject|::calling_abi_extent_dependencies(
+        declaration,
+        @types[..],
+        @fields[0u64..0u64],
+        @parameters[0u64..0u64],
+        @mutable visits[..],
+        @mutable output[..]
+    );
+    require_true(empty.status == |subject|::OK && empty.count == 0u64);
+}
+
+machine scalar_fields(
+    fields: @mutable [|subject|::Field],
+    count: u64
+)
+    requires count <= fields.length
+    terminates by count
+{
+    match count > 0u64 {
+        true -> {
+            fields[count - 1u64] = edge(2u64);
+            fields[count - 1u64].stored_scalar = true;
+        },
+        false -> {}
+    };
+    transition {
+        count == 0u64 -> {},
+        _ -> scalar_fields(fields, count - 1u64)
+    }
+}
+
+public machine nested_target_masks_preserve_fields_across_word_boundaries()
+    satisfies StorageTests::run
+    crashes? Trap
+{
+    let types: [|subject|::Storage; 4] = [
+        storage(|subject|::RECORD, 0u64, 65u64, 0u64, 0u64),
+        storage(|subject|::RECORD, 65u64, 1u64, 0u64, 0u64),
+        storage(|subject|::ARRAY, 0u64, 0u64, 3u64, 1u64),
+        storage(|subject|::LEAF, 0u64, 0u64, 0u64, 0u64)
+    ];
+    mutable fields: [|subject|::Field; 66];
+    scalar_fields(@mutable fields[..], 66u64);
+    fields[0] = edge(1u64);
+    mutable parameters: [|subject|::Parameter; 1];
+    mutable visits: [|subject|::Visit; 4];
+    mutable output: [u64; 1];
+    let masked: |subject|::Answer = |subject|::calling_abi_extent_dependencies(
+        signature(0u64),
+        @types[..],
+        @fields[..],
+        @parameters[0u64..0u64],
+        @mutable visits[..],
+        @mutable output[..]
+    );
+    require_true(masked.status == |subject|::OK && masked.count == 0u64);
+    fields[64].stored_scalar = false;
+    let direct: |subject|::Answer = |subject|::calling_abi_extent_dependencies(
+        signature(0u64),
+        @types[..],
+        @fields[..],
+        @parameters[0u64..0u64],
+        @mutable visits[..],
+        @mutable output[..]
+    );
+    require_true(direct.status == |subject|::OK && direct.count == 1u64 && output[0] == 1u64);
+}

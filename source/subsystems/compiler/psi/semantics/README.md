@@ -27,6 +27,13 @@ calls disjoint ranges and reuse the space after the call returns. All
 handles and ranges are local to the current machine. Capacity failures
 refuse the operation. No pass reads a prior build's scratch.
 
+* [Calling storage](storage/activation/calling_storage/calling_storage.omg)
+  checks callback backing before collecting array extents. Both walks share
+  parent cursors and keep separate visit states for each type.
+* [Structural qualifications](structural/declarations/structural_qualifications/structural_qualifications.omg)
+  index memberships by path and domain. Follow [transfers](structural/declarations/structural_qualifications/transfers.omg)
+  for successor changes and [default requirements](structural/declarations/structural_qualifications/default_requirements.omg)
+  for the predicates owed when storage returns to its lender.
 * [Affine frontiers](storage/plain_affine/machine_arena.omg) reset the
   region, arrival, and sparse entering cursors at machine entry. Straight-line
   bodies keep the work slice. Other bodies store and intersect only live places

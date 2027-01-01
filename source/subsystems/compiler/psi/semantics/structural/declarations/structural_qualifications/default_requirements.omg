@@ -1,0 +1,267 @@
+// Select the named clauses owed at a single occurrence. Type clauses are
+// already a contiguous prefix in the carrier declaration. The returned domain
+// prefix follows them, sorted and unique. Neither list establishes truth.
+use {compiler_foundation}/numerics/slice_ordering.omg;
+use declarations.omg;
+use catalog.omg;
+
+public const SNAPSHOT: u8 = 0u8;
+public const RESTORATION: u8 = 1u8;
+public const PARTIAL_WRITE: u8 = 2u8;
+
+public data Demand [copy] {
+    kind: u8;
+    carrier: u64;
+    through_reference: bool8;
+}
+
+public data Predicate [copy] {
+    present: bool8;
+    observes_storage: bool8;
+}
+
+public data Clauses [copy] {
+    valid: bool8;
+    count: u64;
+}
+
+machine invalid(
+) -> Clauses {
+    Clauses { valid: false, count: 0u64 }
+}
+
+machine append(
+    demand: Demand,
+    domain: |declarations|::StructuralDomainDecl,
+    predicate: Predicate,
+    delivered: bool8,
+    output: @mutable [u64],
+    count: u64
+) -> Clauses {
+    let unchanged: Clauses = Clauses { valid: true, count: count };
+    let result_rows: Clauses = match {
+        demand.carrier != domain.carrier -> invalid(),
+        delivered -> unchanged,
+        !domain.complete_predicate_theory -> invalid(),
+        domain.has_content_projection && (demand.kind == RESTORATION || (demand.kind == PARTIAL_WRITE && predicate.observes_storage)) -> invalid(),
+        !domain.has_byte_predicate && !predicate.present -> unchanged,
+        demand.through_reference && !domain.has_byte_predicate && domain.has_truth_predicate -> unchanged,
+        demand.through_reference && demand.kind == SNAPSHOT -> invalid(),
+        count >= output.length -> invalid(),
+        _ -> {
+            output[count] = domain.id;
+            Clauses { valid: true, count: count + 1u64 }
+        }
+    };
+    result_rows
+}
+
+machine collect(
+    demand: Demand,
+    domains: @[|declarations|::StructuralDomainDecl],
+    predicates: @[Predicate],
+    delivered: @[bool8],
+    members: @[u64],
+    index: u64,
+    end: u64,
+    output: @mutable [u64],
+    current: Clauses
+) -> Clauses
+    requires index <= end && end <= members.length
+    terminates by end - index
+{
+    let next: Clauses = match index == end || !current.valid {
+        true -> current,
+        false -> {
+            let identity: u64 = members[index];
+            match {
+                identity == 0u64 || identity - 1u64 >= domains.length || identity - 1u64 >= predicates.length -> invalid(),
+                domains[identity - 1u64].id != identity -> invalid(),
+                _ ->
+                    append(
+                        demand,
+                        domains[identity - 1u64],
+                        predicates[identity - 1u64],
+                        identity - 1u64 < delivered.length && delivered[identity - 1u64],
+                        output,
+                        current.count
+                    )
+            }
+        }
+    };
+    transition {
+        index == end || !next.valid -> next,
+        _ -> collect(demand, domains, predicates, delivered, members, index + 1u64, end, output, next)
+    }
+}
+
+machine named(
+    demand: Demand,
+    domains: @[|declarations|::StructuralDomainDecl],
+    predicates: @[Predicate],
+    delivered: @[bool8],
+    closures: @[|catalog|::Domain],
+    members: @[u64],
+    owners: @[u64],
+    index: u64,
+    output: @mutable [u64],
+    current: Clauses
+) -> Clauses
+    requires index <= owners.length
+    terminates by owners.length - index
+{
+    let next: Clauses = match index == owners.length {
+        true -> current,
+        false -> {
+            let owner: u64 = owners[index];
+            match {
+                owner == 0u64 || owner - 1u64 >= closures.length -> invalid(),
+                _ -> {
+                    let row: |catalog|::Domain = closures[owner - 1u64];
+                    let summary: |catalog|::Summary = |catalog|::closure_summary(closures, members, owner, owner);
+                    match summary.complete && row.start <= row.end && row.end <= members.length {
+                        false -> invalid(),
+                        true -> collect(demand, domains, predicates, delivered, members, row.start, row.end, output, current)
+                    }
+                }
+            }
+        }
+    };
+    transition {
+        index == owners.length || !next.valid -> next,
+        _ -> named(demand, domains, predicates, delivered, closures, members, owners, index + 1u64, output, next)
+    }
+}
+
+public machine domain_clauses(
+    demand: Demand,
+    domains: @[|declarations|::StructuralDomainDecl],
+    predicates: @[Predicate],
+    delivered: @[bool8],
+    closures: @[|catalog|::Domain],
+    members: @[u64],
+    owners: @[u64],
+    output: @mutable [u64]
+) -> Clauses {
+    let initial: Clauses = Clauses { valid: true, count: 0u64 };
+    let rows: Clauses = named(demand, domains, predicates, delivered, closures, members, owners, 0u64, output, initial);
+    let answer: Clauses = match demand.kind <= PARTIAL_WRITE && rows.valid && rows.count <= output.length {
+        false -> invalid(),
+        true -> {
+            let count: u64 = |slice_ordering|::sort_and_dedup_u64_prefix(output, rows.count);
+            Clauses { valid: true, count: count }
+        }
+    };
+    answer
+}
+
+// Handles are relative to the formal's structural type. The caller resolves
+// descriptor paths before interning them. Unresolved paths confer no proof.
+public data Ensure [copy] {
+    structural: bool8;
+    current: bool8;
+    resolved: bool8;
+    root: u64;
+    path: u64;
+    domain: u64;
+}
+
+machine restore(
+    ensures: @[Ensure],
+    root: u64,
+    path: u64,
+    delivered: @mutable [bool8],
+    index: u64
+) -> bool8
+    requires index <=
+    ensures.length
+    terminates by
+    ensures.length - index
+{
+    let valid: bool8 = match index == ensures.length {
+        true -> true,
+        false -> {
+            let row: Ensure = ensures [index];
+            match {
+                !row.structural || !row.current || !row.resolved || row.root != root || row.path != path -> true,
+                row.domain == 0u64 || row.domain - 1u64 >= delivered.length -> false,
+                _ -> {
+                    delivered[row.domain - 1u64] = true;
+                    true
+                }
+            }
+        }
+    };
+    transition {
+        index == ensures.length || !valid -> valid,
+        _ -> restore(ensures, root, path, delivered, index + 1u64)
+    }
+}
+
+// Accumulate into the cleared delivery column for this occurrence only.
+// Discard the column on a malformed domain.
+public machine call_restored_domains_at(
+    mutable_borrow: bool8,
+    write_only: bool8,
+    ensures: @[Ensure],
+    root: u64,
+    path: u64,
+    delivered: @mutable [bool8]
+) -> bool8 {
+    transition {
+        mutable_borrow && write_only -> false,
+        mutable_borrow || write_only -> restore(ensures, root, path, delivered, 0u64),
+        _ -> !mutable_borrow && !write_only
+    }
+}
+
+// Consume the undelivered clauses returned by domain_clauses for the
+// backing's all-elements path. A fixed range stays lazy even for a very
+// large extent. Each index still owes restoration at its concrete path.
+public data Handback [copy] {
+    valid: bool8;
+    index_count: u64;
+}
+
+machine element_range(
+    domains: @[|declarations|::StructuralDomainDecl],
+    clauses: @[u64],
+    literal: bool8,
+    length: u64,
+    index: u64,
+    owed: bool8
+) -> Handback
+    requires index <= clauses.length
+    terminates by clauses.length - index
+{
+    let outcome: Handback = match {
+        index == clauses.length && !owed -> Handback { valid: true, index_count: 0u64 },
+        index == clauses.length && literal -> Handback { valid: true, index_count: length },
+        index == clauses.length -> Handback { valid: false, index_count: 0u64 },
+        _ -> {
+            let identity: u64 = clauses[index];
+            match {
+                identity == 0u64 || identity - 1u64 >= domains.length -> Handback { valid: false, index_count: 0u64 },
+                domains[identity - 1u64].id != identity -> Handback { valid: false, index_count: 0u64 },
+                _ -> {
+                    let row: |declarations|::StructuralDomainDecl = domains[identity - 1u64];
+                    element_range(domains, clauses, literal, length, index + 1u64, owed || row.has_byte_predicate || !row.has_truth_predicate)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine lost_element_domains(
+    domains: @[|declarations|::StructuralDomainDecl],
+    output: @[u64],
+    clauses: Clauses,
+    literal: bool8,
+    length: u64
+) -> Handback {
+    transition {
+        !clauses.valid || clauses.count > output.length -> Handback { valid: false, index_count: 0u64 },
+        _ -> element_range(domains, @output[0u64..clauses.count], literal, length, 0u64, false)
+    }
+}

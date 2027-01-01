@@ -1,0 +1,94 @@
+// Canonical identity handles come from the same intern table. A toolchain
+// source owner carries its source-revision digest handle, never a source path.
+public const PACKAGE: u8 = 0u8;
+public const TOOLCHAIN: u8 = 1u8;
+public const TOOLCHAIN_SOURCE: u8 = 2u8;
+
+public data Nominal [copy] {
+    form: u8;
+    name: u64;
+    has_revision: bool8;
+    revision: u64;
+}
+
+public data Callable [copy] {
+    machine_owner: Nominal;
+    entry_owner: Nominal;
+    declaration: u64;
+    semantic: u64;
+    signature: u64;
+    evidence: u64;
+}
+
+public data Application [copy] {
+    specialized: bool8;
+    has_account: bool8;
+    has_capture: bool8;
+    commitment: u64;
+    account_commitment: u64;
+    template_identity: u64;
+}
+
+public const TYPE_ARGUMENT: u8 = 0u8;
+public const CONST_ARGUMENT: u8 = 1u8;
+
+public data Argument [copy] {
+    kind: u8;
+    identity: u64;
+}
+
+machine nominal_matches(
+    actual: Nominal,
+    declared: Nominal,
+    source_revision: u64
+) -> bool8 {
+    transition {
+        actual.name != declared.name -> false,
+        actual.form == PACKAGE && declared.form == PACKAGE ->
+            actual.has_revision == declared.has_revision && (!actual.has_revision || actual.revision == declared.revision),
+        actual.form != TOOLCHAIN_SOURCE || !actual.has_revision || actual.revision != source_revision -> false,
+        declared.form == TOOLCHAIN -> true,
+        declared.form == TOOLCHAIN_SOURCE -> declared.has_revision && declared.revision == source_revision,
+        _ -> false
+    }
+}
+
+machine arguments_match(
+    actual: @[Argument],
+    expected: @[u64],
+    index: u64
+) -> bool8
+    requires index <= actual.length
+    terminates by actual.length - index
+{
+    transition {
+        index == actual.length -> index == expected.length,
+        index >= expected.length -> false,
+        actual[index].kind != TYPE_ARGUMENT && actual[index].kind != CONST_ARGUMENT -> false,
+        actual[index].identity != expected[index] -> false,
+        _ -> arguments_match(actual, expected, index + 1u64)
+    }
+}
+
+// For a specialization, actual identifies the original template. Evidence
+// identifies the callable signature bound to the specialization commitment.
+public machine caller_matches_machine(
+    actual: Callable,
+    described: Callable,
+    source_revision: u64,
+    application: Application,
+    arguments: @[Argument],
+    described_arguments: @[u64]
+) -> bool8 {
+    let matched: bool8 = match {
+        actual.declaration != described.declaration || actual.semantic != described.semantic -> false,
+        actual.signature != described.signature || actual.evidence != described.evidence -> false,
+        !nominal_matches(actual.machine_owner, described.machine_owner, source_revision) -> false,
+        !nominal_matches(actual.entry_owner, described.entry_owner, source_revision) -> false,
+        !application.specialized -> arguments.length == 0u64 && described_arguments.length == 0u64 && actual.signature == actual.evidence,
+        !application.has_account || application.has_capture -> false,
+        application.template_identity != actual.semantic || application.commitment != application.account_commitment -> false,
+        _ -> arguments_match(arguments, described_arguments, 0u64)
+    };
+    matched
+}
