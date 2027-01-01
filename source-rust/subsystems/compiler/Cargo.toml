@@ -11,7 +11,7 @@ path = "compiler.rs"
 [dependencies]
 artifacts = { path = "foundation/measurements" }
 language-core = { path = "foundation/language-core" }
-source-admission = { path = "source-to-psi/representations/source-files/custody" }
+source-admission = { path = "source-to-chi/representations/source-files/custody" }
 source-provenance = { path = "foundation/source-provenance" }
 symbols = { path = "foundation/declaration-identity" }
 build-providers = { path = "build/providers" }
@@ -24,7 +24,7 @@ native-compiler = { path = "psi-to-code" }
 package-compilation = { path = "build/inputs", default-features = false }
 product-publication = { path = "build/publication" }
 semantic-vocabulary = { path = "foundation/semantic-records" }
-source-compiler = { path = "source-to-psi", default-features = false }
+source-compiler = { path = "source-to-chi", default-features = false }
 target = { path = "psi-to-code/targets/target" }
 terminal-psi = { path = "psi" }
 psi-authorization = { path = "psi/artifact/authorization" }
@@ -33,8 +33,8 @@ worker-budget = { path = "foundation/worker-budget" }
 [dev-dependencies]
 native-compiler = { path = "psi-to-code", features = ["test-support"] }
 register-environment = { path = "psi-to-code/targets/register-environment" }
-source-lexer = { path = "source-to-psi/pipeline/00_ingest/00_source-files-to-tokens" }
-source-parser = { path = "source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees" }
+source-lexer = { path = "source-to-chi/pipeline/00_ingest/00_source-files-to-tokens" }
+source-parser = { path = "source-to-chi/pipeline/00_ingest/01_tokens-to-syntax-trees" }
 selected-instructions = { path = "psi-to-code/representations/selected-instructions" }
 terminal-codec = { path = "psi/artifact/codec" }
 terminal-runtime = { path = "../interpreter/host" }
@@ -60,4 +60,4 @@ selected-rewrites = { package = "selected-instructions-to-selected-instructions"
 register-allocation = { package = "selected-instructions-to-bound-framed-machine", path = "psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine" }
 entry-planning = { path = "psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/entry-planning" }
 placement = { package = "selected-form-encoding-to-resolved-layout", path = "psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout" }
-syntax-trees = { path = "source-to-psi/representations/syntax-trees" }
+syntax-trees = { path = "source-to-chi/representations/syntax-trees" }

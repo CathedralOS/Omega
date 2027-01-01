@@ -209,19 +209,19 @@ public machine test_retired_compat_paths_rejected_on_add()
         "tools/xtask/foundation/bytes.omg",
         "source-rust/subsystems/compiler/build/inputs/build_execution/build_value/build_value.rs",
         "source/subsystems/compiler/build/inputs/build_execution/build-value/build.omg",
-        "source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/source_symbols/mod.rs",
+        "source-rust/subsystems/compiler/source-to-chi/representations/symbol-resolved-trees/symbol-table/source_symbols/mod.rs",
         "source/subsystems/package-manager/review/evidence/membership-and-acceptance/build.omg",
         "source/subsystems/package-manager/review/evidence/rows-and-text/build.omg",
         "source/subsystems/package-manager/review/evidence/validation/baseline-and-external-checks/build.omg",
         "source/subsystems/package-manager/review/evidence/encoding/policy_rows_encoding/build.omg",
         "source-rust/subsystems/compiler/build/inputs/build_execution/build_admission.rs",
-        "source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/declarations/domain_contracts.rs",
-        "source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/declarations/machine_contracts.rs",
-        "source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/owner_rows.rs",
-        "source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/source_tables.rs",
-        "source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/source_tables_tests.rs",
-        "source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/declarations/constant_preparation.rs",
-        "source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/types/preparation.rs",
+        "source-rust/subsystems/compiler/source-to-chi/representations/symbol-resolved-trees/declarations/domain_contracts.rs",
+        "source-rust/subsystems/compiler/source-to-chi/representations/symbol-resolved-trees/declarations/machine_contracts.rs",
+        "source-rust/subsystems/compiler/source-to-chi/representations/symbol-resolved-trees/symbol-table/owner_rows.rs",
+        "source-rust/subsystems/compiler/source-to-chi/representations/symbol-resolved-trees/symbol-table/source_tables.rs",
+        "source-rust/subsystems/compiler/source-to-chi/representations/symbol-resolved-trees/symbol-table/source_tables_tests.rs",
+        "source-rust/subsystems/compiler/source-to-chi/representations/syntax-trees/declarations/constant_preparation.rs",
+        "source-rust/subsystems/compiler/source-to-chi/representations/syntax-trees/types/preparation.rs",
         "source/subsystems/compiler/source-to-psi/representations/syntax-trees/types/type_preparation.omg",
         "source/subsystems/compiler/source-to-psi/representations/syntax-trees/types/type_preparation_index.omg",
         "source/subsystems/compiler/source-to-psi/representations/syntax-trees/types/type_preparation_test.omg",
@@ -248,7 +248,7 @@ public machine test_retired_compat_paths_rejected_on_add()
         "source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/imported_interfaces.omg",
         "source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/prelude/imported_interface_loader.omg",
         "source/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees/types/values/imported_interface_types.omg",
-        "source-rust/subsystems/compiler/source-to-psi/representations/published-source-invocation/Cargo.toml",
+        "source-rust/subsystems/compiler/source-to-chi/representations/published-source-invocation/Cargo.toml",
         "source-rust/subsystems/compiler/psi-to-code/driver/register/tier3_trial.rs",
         "source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/aegraph/bytes/byte_capture.rs",
         "tools/allocation-replay/main.omg"
@@ -263,7 +263,7 @@ public machine test_retired_compat_paths_rejected_on_add()
     |text_list|::text_list_append(@mutable normal_paths, "tools/xtask/foundation_extra/bytes.omg");
     |text_list|::text_list_append(
         @mutable normal_paths,
-        "source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/source_symbols/builtin.rs"
+        "source-rust/subsystems/compiler/source-to-chi/representations/symbol-resolved-trees/symbol-table/source_symbols/builtin.rs"
     );
     mutable violations: |text_list|::TextList = |text_list|::text_list_create();
     |hygiene|::diff_hygiene_violations("AAAAAM", @normal_paths, @mutable violations);
@@ -733,17 +733,17 @@ public machine test_interior_state_scan_reports_an_unreadable_configured_root()
 
     require_true(blocks? write_relative_file(
         root,
-        "source-rust/subsystems/compiler/source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/clean.rs",
+        "source-rust/subsystems/compiler/source-to-chi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/clean.rs",
         "fn a() {}\n"
     ));
     require_true(blocks? write_relative_file(
         root,
-        "source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/clean.rs",
+        "source-rust/subsystems/compiler/source-to-chi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/clean.rs",
         "fn b() {}\n"
     ));
     require_true(blocks? write_relative_file(
         root,
-        "source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/hidden.rs",
+        "source-rust/subsystems/compiler/chi-to-psi/pipeline/01_check/01_lowered-program-to-checked-program/hidden.rs",
         "let cell = RefCell::new(1);\n"
     ));
     |text_list|::text_list_clear(@mutable violations);
@@ -753,7 +753,7 @@ public machine test_interior_state_scan_reports_an_unreadable_configured_root()
 
     require_true(blocks? write_relative_file(
         root,
-        "source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/hidden.rs",
+        "source-rust/subsystems/compiler/chi-to-psi/pipeline/01_check/01_lowered-program-to-checked-program/hidden.rs",
         "fn plain() {}\n"
     ));
     |text_list|::text_list_clear(@mutable violations);

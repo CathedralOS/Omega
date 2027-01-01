@@ -387,6 +387,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "chi-to-psi"
+version = "0.1.0"
+dependencies = [
+ "checked-program",
+ "checked-program-to-psi",
+ "chi",
+ "chi-admission",
+ "chi-wire",
+ "lowered-program-to-checked-program",
+ "lowered-source-publication",
+ "provider-choice-inputs",
+ "terminal-check-tables",
+ "terminal-codec",
+ "terminal-psi",
+]
+
+[[package]]
 name = "chi-wire"
 version = "0.1.0"
 dependencies = [

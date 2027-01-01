@@ -11,15 +11,15 @@ path = "inputs.rs"
 [dependencies]
 build-providers = { path = "../providers" }
 build-model = { path = "../model" }
-retained-product-selections = { path = "../../source-to-psi/representations/retained-product-selections" }
-source-declarations = { path = "../../source-to-psi/representations/symbol-resolved-trees/declarations" }
-source-symbol-table = { path = "../../source-to-psi/representations/symbol-resolved-trees/symbol-table" }
+retained-product-selections = { path = "../../chi-to-psi/representations/retained-product-selections" }
+source-declarations = { path = "../../source-to-chi/representations/symbol-resolved-trees/declarations" }
+source-symbol-table = { path = "../../source-to-chi/representations/symbol-resolved-trees/symbol-table" }
 build-program-launch = { path = "../evaluation/authority/program" }
 build-consent = { path = "../evaluation/authority/consent" }
 language-core = { path = "../../foundation/language-core" }
 declaration-scope = { path = "../../foundation/declaration-scope" }
 source-provenance = { path = "../../foundation/source-provenance" }
-source-admission = { path = "../../source-to-psi/representations/source-files/custody" }
+source-admission = { path = "../../source-to-chi/representations/source-files/custody" }
 source-text = { path = "../../../../foundation/source-text" }
 wire = { path = "../../../../foundation/wire" }
 record-storage = { path = "../../../../foundation/record-storage" }
@@ -28,16 +28,16 @@ compiler-identity = { path = "../../foundation/compiler-identity" }
 optimization-selections = { path = "../../foundation/optimization-selections" }
 arena = { path = "../../../../foundation/arena" }
 symbols = { path = "../../foundation/declaration-identity" }
-source-compiler = { path = "../../source-to-psi", default-features = false }
+source-compiler = { path = "../../source-to-chi", default-features = false }
 terminal-codec = { path = "../../psi/artifact/codec" }
 platform-custody = { path = "../../../../foundation/filesystem" }
 target = { path = "../../psi-to-code/targets/target" }
 semantic-vocabulary = { path = "../../foundation/semantic-records" }
 terminal-psi = { path = "../../psi" }
-syntax-trees = { path = "../../source-to-psi/representations/syntax-trees" }
+syntax-trees = { path = "../../source-to-chi/representations/syntax-trees" }
 diagnostics = { path = "../../../../foundation/diagnostics" }
 
 [dev-dependencies]
-source-compiler = { path = "../../source-to-psi", features = ["test-support"] }
-source-syntax = { path = "../../source-to-psi/source-syntax" }
-symbol-resolved-trees = { path = "../../source-to-psi/representations/symbol-resolved-trees" }
+source-compiler = { path = "../../source-to-chi", features = ["test-support"] }
+source-syntax = { path = "../../source-to-chi/source-syntax" }
+symbol-resolved-trees = { path = "../../source-to-chi/representations/symbol-resolved-trees" }

@@ -5,7 +5,7 @@ license.workspace = true
 version.workspace = true
 
 [lib]
-path = "source_to_psi.rs"
+path = "source_to_chi.rs"
 
 [features]
 test-support = [
@@ -17,7 +17,7 @@ test-support = [
 closed-predicates = { path = "../psi/semantics/closed-predicates" }
 build-time-evaluation = { path = "../build/build-time" }
 build-model = { path = "../build/model" }
-retained-product-selections = { path = "representations/retained-product-selections" }
+retained-product-selections = { path = "../chi-to-psi/representations/retained-product-selections" }
 artifacts = { path = "../foundation/measurements" }
 psi-authorization = { path = "../psi/artifact/authorization" }
 psi-provider-selections = { path = "../psi/execution-inputs/providers" }
@@ -26,19 +26,19 @@ psi-target-layouts = { path = "../psi/execution-inputs/target-layouts" }
 access-admission = { path = "../psi/access/validated-placements" }
 access-vocabulary = { path = "../psi/access/policies" }
 schema-reflection = { path = "../psi/types/reflection" }
-source-completion-accounting = { path = "representations/evaluation-receipts", default-features = false }
+source-completion-accounting = { path = "../chi-to-psi/representations/evaluation-receipts", default-features = false }
 source-provenance = { path = "../foundation/source-provenance" }
 declaration-scope = { path = "../foundation/declaration-scope" }
 source-files = { path = "representations/source-files" }
 bundled-declarations = { path = "representations/source-files/bundled-declarations" }
-checked-program-to-psi = { path = "pipeline/03_check/07_checked-program-to-psi", default-features = false }
-lowered-program-to-checked-program = { path = "pipeline/03_check/06_lowered-program-to-checked-program" }
+checked-program-to-psi = { path = "../chi-to-psi/pipeline/02_publish/02_checked-program-to-psi", default-features = false }
+lowered-program-to-checked-program = { path = "../chi-to-psi/pipeline/01_check/01_lowered-program-to-checked-program" }
 prepared-typed-trees-to-lowered-program = { path = "pipeline/02_lower/05_prepared-typed-trees-to-lowered-program" }
 typed-trees-to-prepared-typed-trees = { path = "pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees" }
 symbol-resolved-trees-to-typed-trees = { path = "pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees" }
 syntax-trees-to-symbol-resolved-trees = { path = "pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees" }
-lowered-source-publication = { path = "representations/lowered-source-publication", default-features = false }
-provider-choice-inputs = { path = "representations/provider-choice-inputs", default-features = false }
+lowered-source-publication = { path = "../chi-to-psi/representations/lowered-source-publication", default-features = false }
+provider-choice-inputs = { path = "../chi-to-psi/representations/provider-choice-inputs", default-features = false }
 source-declarations = { path = "representations/symbol-resolved-trees/declarations" }
 source-symbol-table = { path = "representations/symbol-resolved-trees/symbol-table" }
 symbol-resolved-trees = { path = "representations/symbol-resolved-trees" }
@@ -65,7 +65,7 @@ optimization = { path = "../psi/artifact/optimization-selections" }
 semantic-vocabulary = { path = "../foundation/semantic-records" }
 symbols = { path = "../foundation/declaration-identity" }
 syntax-trees = { path = "representations/syntax-trees" }
-terminal-check-tables = { path = "representations/lowered-program" }
+terminal-check-tables = { path = "../chi-to-psi/representations/lowered-program" }
 terminal-codec = { path = "../psi/artifact/codec" }
 psi-publication-records = { path = "../psi/artifact/publication" }
 terminal-interpreter = { path = "../../interpreter" }
@@ -76,7 +76,7 @@ tokens = { path = "representations/tokens" }
 
 [dev-dependencies]
 proof-admission = { path = "../psi/semantics/proofs/bounded" }
-lowered-program-to-checked-program = { path = "pipeline/03_check/06_lowered-program-to-checked-program", features = ["test-support"] }
+lowered-program-to-checked-program = { path = "../chi-to-psi/pipeline/01_check/01_lowered-program-to-checked-program", features = ["test-support"] }
 prepared-typed-trees-to-lowered-program = { path = "pipeline/02_lower/05_prepared-typed-trees-to-lowered-program", features = ["test-support"] }
 
 [[bench]]

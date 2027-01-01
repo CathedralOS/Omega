@@ -531,13 +531,13 @@ public machine call_rule_allows_file(
         3u64 ->
             |byte_buffer|::bytes_equal(
                 relative,
-                "source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/provider_supply/package_review.rs"
+                "source-rust/subsystems/compiler/chi-to-psi/pipeline/02_publish/02_checked-program-to-psi/src/provider_supply/package_review.rs"
             ),
         4u64 ->
-            |byte_buffer|::bytes_equal(relative, "source-rust/subsystems/compiler/source-to-psi/representations/published-target-providers/publication.rs")
+            |byte_buffer|::bytes_equal(relative, "source-rust/subsystems/compiler/chi-to-psi/representations/published-target-providers/publication.rs")
                 || |byte_buffer|::bytes_equal(
                 relative,
-                "source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/provider_supply/demand.rs"
+                "source-rust/subsystems/compiler/chi-to-psi/pipeline/02_publish/02_checked-program-to-psi/src/provider_supply/demand.rs"
             ),
         5u64 ->
             |byte_buffer|::bytes_equal(
@@ -592,7 +592,7 @@ public machine call_rule_matches_declaration(
         3u64 ->
             |byte_buffer|::bytes_equal(
                 relative,
-                "source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/source/package_review.rs"
+                "source-rust/subsystems/compiler/chi-to-psi/pipeline/02_publish/02_checked-program-to-psi/src/source/package_review.rs"
             ) && |byte_buffer|::bytes_equal(trimmed_line, "pub(crate) fn publish_package_review_numeric_requirements("),
         5u64 -> |byte_buffer|::bytes_equal(relative, body_facts) && |byte_buffer|::bytes_equal(trimmed_line, "pub fn retain_selected_body_facts("),
         6u64 -> |byte_buffer|::bytes_equal(relative, body_facts) && |byte_buffer|::bytes_equal(trimmed_line, "pub fn into_framed_body_facts("),

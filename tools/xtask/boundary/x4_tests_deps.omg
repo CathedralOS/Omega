@@ -236,7 +236,7 @@ public machine run_external_source_reader_test()
     ) == 1u64 && |x4_tests_helpers|::violations_count_matching(@violations, "package-manager -> 01_tokens-to-syntax-trees") == 1u64 && |x4_tests_helpers|::violations_count_matching(
         @violations,
         "neighbor -> source-syntax"
-    ) == 1u64 && |x4_tests_helpers|::violations_count_matching(@violations, "source-syntax -> 06_lowered-program-to-checked-program") == 1u64
+    ) == 1u64 && |x4_tests_helpers|::violations_count_matching(@violations, "source-syntax -> 01_lowered-program-to-checked-program") == 1u64
         && |x4_tests_helpers|::violations_count_matching(@violations, "source-record -> 05_prepared-typed-trees-to-lowered-program") == 1u64;
     |text_list|::text_list_release(move violations);
     |dependencies|::metadata_release(move metadata);
@@ -465,7 +465,7 @@ public machine test_exact_facade_runtime()
     |x4_tests_helpers|::insert_package_with_dependency(
         @mutable metadata,
         "subcrate",
-        "source-rust/subsystems/compiler/source-to-psi",
+        "source-rust/subsystems/compiler/source-to-chi",
         "terminal-interpreter",
         |paths|::interpreter(),
         false,
@@ -494,7 +494,7 @@ public machine test_rejects_source_tree_behind_native()
     reaches |virtual_memory|::OsPageMemory
 {
     let evidence: @[u8] = "source-rust/subsystems/compiler/psi-to-code/representations/operation-evidence";
-    let typed_trees: @[u8] = "source-rust/subsystems/compiler/source-to-psi/representations/typed-trees";
+    let typed_trees: @[u8] = "source-rust/subsystems/compiler/source-to-chi/representations/typed-trees";
     mutable metadata: |dependencies|::CargoMetadata = |x4_tests_helpers|::create_repository_metadata();
     |x4_tests_helpers|::insert_package_with_dependency(@mutable metadata, "native-compiler", |paths|::native_root(), "effects", evidence, false, false);
     |x4_tests_helpers|::insert_package_with_dependency(@mutable metadata, "effects", evidence, "typed-trees", typed_trees, false, false);
@@ -543,6 +543,7 @@ public machine test_neither_pipeline_reenters()
     let native_index: u64 = |x4_tests_helpers|::add_package_checked(@mutable metadata, "native", native_root);
     |x4_tests_helpers|::add_dependency_checked(@mutable metadata, native_index, "shared", "shared/native", false, false);
     |x4_tests_helpers|::add_dependency_checked(@mutable metadata, native_index, "source", source_root, true, false);
+    |x4_tests_helpers|::insert_package(@mutable metadata, "chi", |paths|::chi_root());
     |x4_tests_helpers|::insert_package_with_dependency(@mutable metadata, "from-source", "shared/source", "native", native_root, false, false);
     |x4_tests_helpers|::insert_package_with_dependency(@mutable metadata, "from-psi", "shared/psi", "source", source_root, false, false);
     |x4_tests_helpers|::insert_package_with_dependency(@mutable metadata, "from-native", "shared/native", "source", source_root, false, false);
@@ -555,7 +556,7 @@ public machine test_neither_pipeline_reenters()
     ) == 1u64 && |x4_tests_helpers|::violations_count_matching(@violations, "psi -> from-psi -> source") == 1u64 && |x4_tests_helpers|::violations_count_matching(
         @violations,
         "native -> from-native -> source"
-    ) == 1u64 && |x4_tests_helpers|::violations_count_matching(@violations, "psi -> native: a source or Psi test") == 1u64;
+    ) == 1u64 && |x4_tests_helpers|::violations_count_matching(@violations, "psi -> native: a source, Chi, or Psi test") == 1u64;
     |text_list|::text_list_release(move violations);
     |dependencies|::metadata_release(move metadata);
     |x4_tests_helpers|::require_true(matched);
@@ -570,6 +571,7 @@ public machine test_published_providers()
 {
     mutable metadata: |dependencies|::CargoMetadata = |x4_tests_helpers|::create_repository_metadata();
     |x4_tests_helpers|::insert_package(@mutable metadata, "source", |paths|::source_compiler());
+    |x4_tests_helpers|::insert_package(@mutable metadata, "chi", |paths|::chi_root());
     |x4_tests_helpers|::insert_package(@mutable metadata, "psi", |paths|::psi_records());
     |x4_tests_helpers|::insert_package_with_dependency(
         @mutable metadata,
@@ -646,6 +648,7 @@ public machine test_psi_record_readers()
                 |x4_tests_helpers|::insert_package(@mutable metadata, "facade", |paths|::product_coordinator());
                 |x4_tests_helpers|::insert_package(@mutable metadata, "receipts", "source-rust/subsystems/compiler/build/model");
                 |x4_tests_helpers|::insert_package(@mutable metadata, "source", |paths|::source_compiler());
+                |x4_tests_helpers|::insert_package(@mutable metadata, "chi", |paths|::chi_root());
                 |x4_tests_helpers|::insert_package(@mutable metadata, "native", |native_stages|::driver());
 
                 mutable violations: |text_list|::TextList = |text_list|::text_list_create();
@@ -656,7 +659,7 @@ public machine test_psi_record_readers()
                 ) == 1u64 && |x4_tests_helpers|::violations_count_matching(@violations, "reader -> helper -> receipts") == 1u64 && |x4_tests_helpers|::violations_count_matching(
                     @violations,
                     "reader -> helper -> source"
-                ) == 1u64 && |x4_tests_helpers|::violations_count_matching(@violations, "reader -> native: a source or Psi test") == 1u64;
+                ) == 1u64 && |x4_tests_helpers|::violations_count_matching(@violations, "reader -> native: a source, Chi, or Psi test") == 1u64;
                 |text_list|::text_list_release(move violations);
                 |dependencies|::metadata_release(move metadata);
                 |x4_tests_helpers|::require_true(matched);
@@ -727,6 +730,7 @@ public machine test_psi_program_records()
         |x4_tests_helpers|::add_dependency_checked(@mutable base, entry_index, "codec", codec, false, false);
         |x4_tests_helpers|::insert_package_with_dependency(@mutable base, "helper", "shared/helper", "codec", codec, false, false);
         |x4_tests_helpers|::insert_package(@mutable base, "source", |paths|::source_compiler());
+        |x4_tests_helpers|::insert_package(@mutable base, "chi", |paths|::chi_root());
         |x4_tests_helpers|::insert_package(@mutable base, "native", |native_stages|::driver());
         base
     }
@@ -886,13 +890,13 @@ public machine test_deps_selection_and_frontend_forbidden()
     check_forbidden_case(|paths|::frontend_operation_at(0u64), |paths|::frontend_operation_at(1u64), false, false, false);
     check_forbidden_case(|paths|::frontend_operation_at(1u64), |paths|::frontend_operation_at(0u64), true, false, true);
     check_forbidden_case(
-        "source-rust/subsystems/compiler/source-to-psi/representations/lowered-program",
+        "source-rust/subsystems/compiler/chi-to-psi/representations/lowered-program",
         "source-rust/subsystems/compiler/foundation/semantic-records",
         false,
         false,
         true
     );
-    check_forbidden_case("source-rust/subsystems/compiler/source-to-psi/representations/lowered-program", |paths|::psi_facade(), false, false, false);
+    check_forbidden_case("source-rust/subsystems/compiler/chi-to-psi/representations/lowered-program", |paths|::psi_facade(), false, false, false);
 }
 
 public machine test_deps_runtime_forbidden_cases()
