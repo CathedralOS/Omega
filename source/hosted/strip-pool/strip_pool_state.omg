@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg;
 // Shared state and task contract for the zero-Unsafe, heap-backed strip
 // worker pool (`strip_pool.omg`).
 // Exclusive per-worker strip context passed to each OS thread as
@@ -32,7 +33,7 @@ public boundary trait StripWorkerTask {
     machine run(
         slot: @mutable StripWorkerSlot
     )
-        reaches none
+        reaches |virtual_memory|::OsPageMemory
         terminates?;
 }
 
@@ -40,7 +41,8 @@ public boundary trait StripWorkerTask {
 public machine run_strip_worker(
     slot: @mutable StripWorkerSlot
 )
-    reaches none
-    terminates? {
+    reaches |virtual_memory|::OsPageMemory
+    terminates?
+{
     StripWorkerTask::run(slot);
 }
