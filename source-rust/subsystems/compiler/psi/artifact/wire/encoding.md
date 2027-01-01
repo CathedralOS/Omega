@@ -37,8 +37,9 @@ size and count limits stated for each section bound a term.
 
 Repeated structural rows and proof terms occupy most of a large artifact.
 Format 345 stores six independent tables after the magic and little-endian
-`u16` format and vocabulary markers. It elides successive operation and scalar-result IDs. It uses uniform ID width
-directories to 6 bytes (24 semantic ID families) across every typed ID field
+`u16` format and vocabulary markers. It elides successive operation and
+scalar-result IDs. Six-byte width directories cover 24 semantic ID families
+across all physically present typed ID fields
 in `MACHINES`, `BLOCKS`, and `OPERATIONS`, while retaining `ScalarType` tag `6`
 (`UnsizedBoolean`) so bare `bool` retains its unsized computational identity
 distinct from every explicitly sized `bool<N>` through publication, alongside
@@ -129,7 +130,7 @@ zero, 24 consecutive two-bit entries encode, in order:
 `EvidenceTerm` (42), `ContentDomain` (44), and `ScalarDomain` (46).
 
 Codes 0, 1, 2 and 3 select unsigned little-endian integers of 1, 2, 4 and 8
-bytes respectively. Choose the smallest width that fits every occurrence in
+bytes respectively. Choose the smallest width that fits every explicit occurrence in
 that family within that owner (including nested operation payloads, block
 parameter lists, successor arguments, structural arguments and paths,
 scalar/proof/proposition terms, terminators, assembly exits, and machine

@@ -32,7 +32,7 @@ public machine test_operation_boundaries_and_scalar_result()
     satisfies ObservationOperationTests::run
     crashes? Trap
 {
-    mutable bytes: [u8; 84];
+    mutable bytes: [u8; 85];
     // A port write with an optional trailing identity.
     bytes[0] = 7;
     bytes[11] = 36;
@@ -51,9 +51,11 @@ public machine test_operation_boundaries_and_scalar_result()
     bytes[55] = 9;
     bytes[63] = |places|::SCALAR_IEEE_FLOAT;
     bytes[64] = |places|::FLOAT_BINARY32;
-    bytes[73] = |tags|::OP_FLOAT_RESULT_POLICY;
-    bytes[74] = 1;
-    bytes[75] = 8;
+    // The fixed-width scalar declaration ends in its secrecy byte.
+    bytes[73] = 0;
+    bytes[74] = |tags|::OP_FLOAT_RESULT_POLICY;
+    bytes[75] = 1;
+    bytes[76] = 8;
     mutable reader: |wire|::WireReader;
     let port: |rows|::Operation = |rows|::read_operation(@mutable reader, @bytes[..]);
     require_true(port.identity == 7 && port.scalar.identity == 0 && reader.offset == 32);
@@ -74,20 +76,20 @@ public machine test_operation_boundaries_and_scalar_result()
     reader.offset = 0;
     require_true(|rows|::read_operation(@mutable reader, @bytes[..31]).identity == 0);
     reader.offset = 32;
-    require_true(|rows|::read_operation(@mutable reader, @bytes[..83]).identity == 0);
+    require_true(|rows|::read_operation(@mutable reader, @bytes[..84]).identity == 0);
     reader.offset = 0;
     require_true(|rows|::skip_operations(@mutable reader, @bytes[..], 2) == |codec|::CODEC_OK && reader.offset == bytes.length);
     reader.offset = 0;
-    require_true(|rows|::skip_operations(@mutable reader, @bytes[..83], 2) == |codec|::CODEC_ERR_UNEXPECTED_END);
+    require_true(|rows|::skip_operations(@mutable reader, @bytes[..84], 2) == |codec|::CODEC_ERR_UNEXPECTED_END);
 }
 
 public machine test_literal_index_keeps_machine_local_rows_beyond_2048()
     satisfies ObservationOperationTests::run
     crashes? Trap
 {
-    mutable semantic: [u8; 102450];
+    mutable semantic: [u8; 104499];
     write_constants(@mutable semantic, 0, 0);
-    let starts: [u64; 2] = [0, 102400];
+    let starts: [u64; 2] = [0, 104448];
     let counts: [u64; 2] = [2048, 1];
     mutable storage: [u8; 16396];
     let index: |scalar_literals|::Index = |scalar_literals|::build(@semantic[..], @starts[..], @counts[..], 2049, @mutable storage[..]);
@@ -101,14 +103,14 @@ public machine test_literal_index_keeps_machine_local_rows_beyond_2048()
     require_true(|scalar_literals|::lookup(@semantic[..], @storage[..], fresh, 2049).value == 96);
 
     machine write_constants(
-        semantic: @mutable [u8; 102450],
+        semantic: @mutable [u8; 104499],
         index: u64,
         start: u64
     )
         requires index <= 2049
         terminates by 2049 - index
     {
-        match index == 2049 || start > 102400 {
+        match index == 2049 || start > 104448 {
             true -> {},
             false -> {
                 let identity: u64 = index + 1;
@@ -120,13 +122,13 @@ public machine test_literal_index_keeps_machine_local_rows_beyond_2048()
                 semantic[start + 19] = |places|::SCALAR_INTEGER;
                 semantic[start + 20] = |places|::INT_WIRE_UNSIGNED;
                 semantic[start + 21] = 64;
-                semantic[start + 31] = |scalar|::INTEGER_CONSTANT;
-                semantic[start + 32] = 2;
-                semantic[start + 33] = match index == 2048 {
+                semantic[start + 32] = |scalar|::INTEGER_CONSTANT;
+                semantic[start + 33] = 2;
+                semantic[start + 34] = match index == 2048 {
                     true -> 96,
                     false -> 0
                 };
-                write_constants(semantic, index + 1, start + 50)
+                write_constants(semantic, index + 1, start + 51)
             }
         };
     }
@@ -136,27 +138,27 @@ public machine test_literal_index_rejects_partial_tables_and_bounds_probing()
     satisfies ObservationOperationTests::run
     crashes? Trap
 {
-    mutable semantic: [u8; 66];
+    mutable semantic: [u8; 68];
     semantic[0] = 1;
     semantic[10] = |blocks|::TAG_OP_RESULT_SCALAR;
     semantic[11] = 1;
     semantic[19] = |places|::SCALAR_BOOLEAN_BITS;
     semantic[20] = 8;
-    semantic[30] = |scalar|::BOOLEAN_CONSTANT;
-    semantic[33] = 2;
-    semantic[43] = |blocks|::TAG_OP_RESULT_SCALAR;
-    semantic[44] = 3;
-    semantic[51] = 1;
-    semantic[52] = |places|::SCALAR_BOOLEAN_BITS;
-    semantic[53] = 8;
-    semantic[63] = |scalar|::BOOLEAN_CONSTANT;
-    semantic[64] = 1;
+    semantic[31] = |scalar|::BOOLEAN_CONSTANT;
+    semantic[34] = 2;
+    semantic[44] = |blocks|::TAG_OP_RESULT_SCALAR;
+    semantic[45] = 3;
+    semantic[52] = 1;
+    semantic[53] = |places|::SCALAR_BOOLEAN_BITS;
+    semantic[54] = 8;
+    semantic[65] = |scalar|::BOOLEAN_CONSTANT;
+    semantic[66] = 1;
     let starts: [u64; 1] = [0];
     let counts: [u64; 1] = [2];
     mutable storage: [u8; 8];
     let short: |scalar_literals|::Index = |scalar_literals|::build(@semantic[..], @starts[..], @counts[..], 2, @mutable storage[..4]);
     require_true(short.slots == 0);
-    let truncated: |scalar_literals|::Index = |scalar_literals|::build(@semantic[..65], @starts[..], @counts[..], 2, @mutable storage[..]);
+    let truncated: |scalar_literals|::Index = |scalar_literals|::build(@semantic[..67], @starts[..], @counts[..], 2, @mutable storage[..]);
     require_true(truncated.slots == 0);
     let full: |scalar_literals|::Index = |scalar_literals|::build(@semantic[..], @starts[..], @counts[..], 2, @mutable storage[..]);
     require_true(full.slots == 2);
@@ -170,46 +172,46 @@ public machine test_scalar_literals_require_matching_result_types_and_complete_p
     satisfies ObservationOperationTests::run
     crashes? Trap
 {
-    mutable bytes: [u8; 50];
+    mutable bytes: [u8; 51];
     bytes[0] = 7;
     bytes[10] = |blocks|::TAG_OP_RESULT_SCALAR;
     bytes[11] = 9;
     bytes[19] = |places|::SCALAR_BOOLEAN_BITS;
     bytes[20] = 8;
-    bytes[30] = |scalar|::BOOLEAN_CONSTANT;
+    bytes[31] = |scalar|::BOOLEAN_CONSTANT;
     mutable reader: |wire|::WireReader;
-    mutable operation: |rows|::Operation = |rows|::read_operation(@mutable reader, @bytes[..33]);
-    require_true(operation.scalar.identity == 9 && operation.payload_end == 32 && reader.offset == 33);
+    mutable operation: |rows|::Operation = |rows|::read_operation(@mutable reader, @bytes[..34]);
+    require_true(operation.scalar.identity == 9 && operation.payload_end == 33 && reader.offset == 34);
     let zero: |integer_values|::IntegerValue = |rows|::scalar_literal(operation, @bytes[..]);
     require_true(zero.sign_tag == 2 && zero.low == 0 && zero.high == 0);
-    bytes[31] = 1;
+    bytes[32] = 1;
     let one: |integer_values|::IntegerValue = |rows|::scalar_literal(operation, @bytes[..]);
     require_true(one.sign_tag == 2 && one.low == 1 && one.high == 0);
-    bytes[31] = 2;
+    bytes[32] = 2;
     require_true(|rows|::scalar_literal(operation, @bytes[..]).sign_tag == 0);
-    bytes[31] = 1;
+    bytes[32] = 1;
     operation.scalar.scalar_type.tag = |places|::SCALAR_INTEGER;
     require_true(|rows|::scalar_literal(operation, @bytes[..]).sign_tag == 0);
 
     bytes[19] = |places|::SCALAR_INTEGER;
     bytes[20] = |places|::INT_WIRE_UNSIGNED;
     bytes[21] = 128;
-    bytes[30] = 0;
-    bytes[31] = |scalar|::INTEGER_CONSTANT;
-    bytes[32] = 2;
-    bytes[33] = 7;
-    bytes[41] = 3;
+    bytes[31] = 0;
+    bytes[32] = |scalar|::INTEGER_CONSTANT;
+    bytes[33] = 2;
+    bytes[34] = 7;
+    bytes[42] = 3;
     reader.offset = 0;
     operation = |rows|::read_operation(@mutable reader, @bytes[..]);
-    require_true(operation.scalar.identity == 9 && operation.payload_end == 49 && reader.offset == 50);
+    require_true(operation.scalar.identity == 9 && operation.payload_end == 50 && reader.offset == 51);
     let wide: |integer_values|::IntegerValue = |rows|::scalar_literal(operation, @bytes[..]);
     require_true(wide.sign_tag == 2 && wide.low == 7 && wide.high == 3);
-    require_true(|rows|::scalar_literal(operation, @bytes[..48]).sign_tag == 0);
-    operation.payload_end = 48;
+    require_true(|rows|::scalar_literal(operation, @bytes[..49]).sign_tag == 0);
+    operation.payload_end = 49;
+    require_true(|rows|::scalar_literal(operation, @bytes[..]).sign_tag == 0);
+    operation.payload_end = 51;
     require_true(|rows|::scalar_literal(operation, @bytes[..]).sign_tag == 0);
     operation.payload_end = 50;
-    require_true(|rows|::scalar_literal(operation, @bytes[..]).sign_tag == 0);
-    operation.payload_end = 49;
     operation.scalar.scalar_type.tag = |places|::SCALAR_BOOLEAN_BITS;
     require_true(|rows|::scalar_literal(operation, @bytes[..]).sign_tag == 0);
     operation.scalar.scalar_type.tag = |places|::SCALAR_INTEGER;

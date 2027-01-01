@@ -48,7 +48,7 @@ fn compact_operations_round_trip_secret_scalar_results_and_secret_ops() {
     value.secrecy = ScalarSecrecy::Secret;
     let bytes = encode_module(&module).unwrap();
     let rows = unpack(&bytes, OPERATIONS);
-    assert_eq!(rows[1] & 32, 32);
+    assert_eq!(rows[0], 1 | 32 | 64 | 128);
     assert_eq!(decode_module(&bytes).unwrap(), module);
 
     for (expected_tag, kind) in [
@@ -238,12 +238,12 @@ fn cpu_feature_query_rejects_unknown_isa_and_feature_tags() {
 }
 
 #[test]
-fn invalid_result_and_reserved_flag_bits_reject_before_payload() {
+fn invalid_result_and_scalar_only_flags_reject_before_payload() {
     let (_, bytes, _) = module_with_one_operation();
-    for flags in (0..=u8::MAX)
-        .filter(|flags| *flags >= 64 || flags & 3 == 3 || (flags & 32 != 0 && flags & 3 != 1))
+    for flags in
+        (0..=u8::MAX).filter(|flags| flags & 3 == 3 || (flags & (32 | 128) != 0 && flags & 3 != 1))
     {
-        let changed = replace_table(&bytes, OPERATIONS, |rows| rows[1] = flags);
+        let changed = replace_table(&bytes, OPERATIONS, |rows| rows[0] = flags);
         assert_eq!(
             decode_module(&changed),
             Err(CodecError::InvalidTag("OperationFlags", flags))

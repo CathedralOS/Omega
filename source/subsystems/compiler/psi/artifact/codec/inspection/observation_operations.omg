@@ -97,6 +97,8 @@ machine is_internal_operation(
         (tag >= 112 && tag <= 115) || tag == 117 -> true,
         (tag >= 122 && tag <= 125) || (tag >= 127 && tag <= 130) || tag == 132 -> true,
         (tag >= 138 && tag <= 153) || tag == 155 || tag == 156 || tag == |blocks|::OP_CPU_SUPPORTS || tag == |blocks|::OP_ELEMENT_VIEW_READ -> true,
+        tag == |blocks|::OP_SCALAR_SELECT || tag == |blocks|::OP_SCALAR_CLASSIFY || tag == |blocks|::OP_SCALAR_DECLASSIFY || tag == |blocks|::OP_RECLASSIFY_STORAGE ->
+            true,
         _ -> false
     }
 }
