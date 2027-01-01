@@ -16,12 +16,12 @@ const pro = (s: string) => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>");
 const KW = new Set([
   "use", "data", "case", "machine", "match", "transition", "let", "mutable",
   "public", "boundary", "trait", "reaches", "satisfies", "requires",
-  "ensures", "where", "in", "as", "blocks", "suspends", "crashes", "terminates", "by", "domain", "move",
+  "ensures", "where", "in", "as", "blocks", "suspends", "crashes", "terminates", "by", "domain", "move", "access",
 ]);
 const TY = new Set([
-  "u8", "u16", "u32", "u64", "i32", "i64", "bool", "bool8", "Wrapping", "Saturating",
+  "u8", "u16", "u32", "u64", "i32", "i64", "bool", "bool1", "bool8", "Wrapping", "Saturating",
   "Trapping", "copy", "true", "false", "result", "Console", "StandardInput", "StandardOutput", "ProcessExit",
-  "Build", "BuildPlan", "BuildProduct", "Source", "linear", "ProgramEntry",
+  "Build", "BuildPlan", "BuildProduct", "Source", "linear", "ProgramEntry", "DroppedBy",
 ]);
 
 function syn(raw: string): string {
@@ -333,9 +333,10 @@ ${c.id === "ch-2" ? '    <div id="counter-demo" data-omega-counter-lesson></div>
         ["machine", "A named computation with explicit inputs, an optional result and a contract. A machine can call other machines."],
         ["binding", "A name for a value. A `let` binding stays fixed. A `mutable` local lets you change its stored value."],
         ["state", "The values that describe the program at a particular step, such as a counter’s count and limit."],
-        ["transition", "The final decision in a machine. The selected arm can return a value or pass control to another machine."],
+        ["transition", "The final decision in a machine. Each arm selects one exit—returning a value, making a single terminal call or crashing—with no intermediate calls or statement blocks."],
         ["guard", "A condition that decides whether a branch can run. The compiler can use the condition when checking that branch."],
-        ["match", "An expression that produces a value from the first matching arm. Both `match` and `transition` must cover every possible input."],
+        ["match", "A local expression that produces a value from the first matching arm and rejoins the surrounding code. Both `match` and `transition` must cover every possible input."],
+        ["bool and bool8", "Bare `bool` is a width-independent Boolean for parameters, locals and results. Stored record fields, array elements and foreign layouts use a sized Boolean such as `bool8` or `bool1`."],
         ["data", "A declaration that describes a type’s fields or its alternative cases."],
         ["case and payload", "A case names one alternative of a sum type. Its payload is the data carried by that alternative."],
         ["invariant", "A rule that valid values must satisfy, such as `count <= limit` for a counter."],
@@ -348,7 +349,8 @@ ${c.id === "ch-2" ? '    <div id="counter-demo" data-omega-counter-lesson></div>
         ["stack", "Storage for active calls and their local work. Returning from a call frees its stack space for reuse."],
         ["allocator", "A value that manages a region of memory and hands out blocks from it."],
         ["capacity", "The number of elements that fit in a buffer. Its length counts only the elements in use."],
-        ["cleanup", "Work that ends ownership of a resource. A type can select automatic cleanup with `dropped by` when that work can finish normally without waiting."],
+        ["cleanup", "Work that ends ownership of a resource. A type can select automatic cleanup through its `access` policy (such as `access DroppedBy<...>`) when that work can finish normally without waiting."],
+        ["access policy", "A policy attached with `access` to a `data` or `domain` declaration to control who may construct, read, write or consume values and whether automatic cleanup runs."],
         ["tail call", "A call whose result is the caller’s final answer. The caller has no more calculation to do."],
         ["terminates by", "Names a measure that must decrease as execution goes around a loop."],
         ["blocks?", "The call may occupy a worker while it waits."],

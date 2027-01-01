@@ -100,7 +100,7 @@ machine start() terminates? blocks?
     |process_exit|::ProcessExit::exit_process(status);
 }
 
-machine read(seen: bool8) -> Result terminates? blocks? {
+machine read(seen: bool) -> Result terminates? blocks? {
     mutable buf: [u8; 4];
     let line: |console|::LineReadResult =
         blocks? |console|::Console::read_line(@mutable buf[..]);
@@ -116,21 +116,21 @@ machine read(seen: bool8) -> Result terminates? blocks? {
 }
 
 machine check_chunk(buf: [u8; 4], count: u64) -> Result terminates? blocks? {
-    let valid: bool8 = digits(@buf, count);
+    let valid: bool = digits(@buf, count);
     transition valid {
         true -> blocks? read(true),
         false -> Result::BadDigit
     }
 }
 
-machine complete(buf: @[u8; 4], count: u64, seen: bool8) -> Result {
+machine complete(buf: @[u8; 4], count: u64, seen: bool) -> Result {
     transition count > 0u64 {
         true -> finish(buf, count - 1u64, seen),
         false -> Result::ReadError
     }
 }
 
-machine finish(buf: @[u8; 4], n: u64, seen: bool8) -> Result {
+machine finish(buf: @[u8; 4], n: u64, seen: bool) -> Result {
     let result: Result = match n == 0u64 && !seen {
         true -> Result::Empty,
         false -> match digits(buf, n) {
@@ -141,7 +141,7 @@ machine finish(buf: @[u8; 4], n: u64, seen: bool8) -> Result {
     result
 }
 
-machine digits(buf: @[u8; 4], n: u64) -> bool8
+machine digits(buf: @[u8; 4], n: u64) -> bool
 terminates by n
 {
     transition {
@@ -790,17 +790,19 @@ machine main() {
           code: `machine has_room(
     readings: @[u32],
     used: u64
-) -> bool reaches none {
+) -> bool
+    reaches none
+{
     let slots: u64 = readings.length;
     used < slots
 }`,
-          highlight: [2, 3, 5, 6],
+          highlight: [2, 3, 7, 8],
         },
         notes: [
           { for: 2, text: "Lend the whole array as a slice here, including the unused slots." },
           { for: 3, text: "Pass the number of readings already in this batch separately." },
-          { for: 5, text: "The array has four slots even when this batch is empty." },
-          { for: 6, text: "At three readings the answer is true. At four it is false. After processing and resetting the batch it is true again." },
+          { for: 7, text: "The array has four slots even when this batch is empty." },
+          { for: 8, text: "At three readings the answer is true. At four it is false. After processing and resetting the batch it is true again." },
         ],
       },
       {
@@ -872,7 +874,7 @@ machine main() {
           head: ["Resource", "What ends its use"],
           rows: [
             ["Local work", "A returning call releases its stack space. A borrow must end before the storage it needs disappears."],
-            ["Value with `dropped by`", "On a normal path, the selected machine consumes the value when cleanup is due. The owner can also consume it explicitly."],
+            ["Value with `access DroppedBy<...>`", "On a normal path, the cleanup machine selected by the type’s `access` policy consumes the value when cleanup is due. The owner can also consume it explicitly."],
             ["Block from a bump allocator", "Return the cleaned block to the allocator. Reset can reuse the region once all the issued blocks have been accounted for."],
           ],
         },
