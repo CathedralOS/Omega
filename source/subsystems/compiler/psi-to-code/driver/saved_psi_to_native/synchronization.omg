@@ -72,3 +72,120 @@ public machine admit_synchronization(
             }
     }
 }
+
+public const REFUSAL_EMPTY_COHORT: u8 = 2u8;
+public const REFUSAL_INVALID_COMPONENT_ID: u8 = 3u8;
+public const REFUSAL_DUPLICATE_COMPONENT_ID: u8 = 4u8;
+
+public data CohortComponentRow [copy] {
+    component_id: u64;
+    entry_machine_id: u64;
+    reached_start: u64;
+    reached_len: u64;
+}
+
+public data CohortSettlementResult [copy] {
+    admitted: bool8;
+    refusal_kind: u8;
+    settled_components: u64;
+    failed_component_id: u64;
+}
+
+machine has_duplicate_component_id_loop(
+    components: @[CohortComponentRow],
+    target_id: u64,
+    cursor: u64,
+    end: u64
+) -> bool8
+    requires cursor <= end && end <= components.length
+    terminates by end - cursor
+{
+    transition {
+        cursor >= end -> false,
+        components[cursor].component_id == target_id -> true,
+        _ -> has_duplicate_component_id_loop(components, target_id, cursor + 1u64, end)
+    }
+}
+
+machine validate_cohort_components_loop(
+    components: @[CohortComponentRow],
+    reached_all: @[u64],
+    cursor: u64
+) -> CohortSettlementResult
+    requires cursor <= components.length
+    terminates by components.length - cursor
+{
+    let outcome: CohortSettlementResult = match cursor >= components.length {
+        true -> CohortSettlementResult {
+                admitted: true,
+                refusal_kind: REFUSAL_NONE,
+                settled_components: components.length,
+                failed_component_id: 0u64
+            },
+        false -> {
+            let row: CohortComponentRow = components[cursor];
+            let span_ok: bool8 = row.reached_start <= reached_all.length && row.reached_len <= reached_all.length - row.reached_start;
+            match {
+                row.component_id == 0u64 || (!span_ok) || (row.entry_machine_id == 0u64 && row.reached_len == 0u64) ->
+                    CohortSettlementResult {
+                        admitted: false,
+                        refusal_kind: REFUSAL_INVALID_COMPONENT_ID,
+                        settled_components: cursor,
+                        failed_component_id: row.component_id
+                    },
+                has_duplicate_component_id_loop(components, row.component_id, cursor + 1u64, components.length) ->
+                    CohortSettlementResult {
+                        admitted: false,
+                        refusal_kind: REFUSAL_DUPLICATE_COMPONENT_ID,
+                        settled_components: cursor,
+                        failed_component_id: row.component_id
+                    },
+                _ -> validate_cohort_components_loop(components, reached_all, cursor + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+// Validates multi-component cohort settlement before native emission (Matrix B.15).
+// Fails closed on empty cohorts, zero component IDs, out-of-bounds reach spans,
+// missing roots, or duplicate component IDs.
+public machine settle_cohort_synchronization(
+    summary: @|codec_sync|::SyncModuleSummary,
+    boundaries: @[|codec_sync|::BoundaryDeclRow],
+    machines: @[|codec_sync|::SyncMachineRow],
+    blocks: @[|codec_sync|::SyncBlockRow],
+    ops: @[|codec_sync|::SyncOperationRow],
+    components: @[CohortComponentRow],
+    reached_all: @[u64],
+    engine: u8
+) -> CohortSettlementResult {
+    let outcome: CohortSettlementResult = match components.length == 0u64 {
+        true -> CohortSettlementResult {
+                admitted: false,
+                refusal_kind: REFUSAL_EMPTY_COHORT,
+                settled_components: 0u64,
+                failed_component_id: 0u64
+            },
+        false -> {
+            let structural: CohortSettlementResult = validate_cohort_components_loop(components, reached_all, 0u64);
+            match !structural.admitted {
+                true -> structural,
+                false -> {
+                    let sync_res: DriverSyncAdmissionResult = admit_synchronization(summary, boundaries, machines, blocks, ops, reached_all, engine);
+                    match sync_res.admitted {
+                        true -> structural,
+                        false ->
+                            CohortSettlementResult {
+                                admitted: false,
+                                refusal_kind: REFUSAL_NATIVE_INPUT_ADMISSION_FAILED,
+                                settled_components: 0u64,
+                                failed_component_id: components[0u64].component_id
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}

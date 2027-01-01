@@ -18,6 +18,8 @@ use passes/address_cse_pass.omg as addr_cse_pass;
 use passes/trailing_branches_and_cfg.omg as branch_cfg;
 use passes/dead_store_and_overwrite.omg;
 use {native_selected_instructions}/conditions.omg;
+use aegraph.omg;
+use pressure_order.omg;
 use function_registers.omg as fresh;
 use block_values.omg as values;
 use pack_selected_blocks.omg as packing;
@@ -6281,4 +6283,22 @@ machine run_rewrite_bound_borrowed(
         }
     };
     outcome
+}
+
+public machine run_aegraph_block_pass(
+    target_arch: u8,
+    instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    start: u64,
+    length: u64
+) -> |aegraph|::AegraphBlockSummary {
+    |aegraph|::aegraph_optimize_block(target_arch, instructions, start, length)
+}
+
+public machine run_pressure_order_window_pass(
+    instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    start: u64,
+    length: u64,
+    live_out_vreg: u16
+) -> |pressure_order|::PressureOrderResult {
+    |pressure_order|::pressure_order_pure_window(instructions, start, length, live_out_vreg)
 }

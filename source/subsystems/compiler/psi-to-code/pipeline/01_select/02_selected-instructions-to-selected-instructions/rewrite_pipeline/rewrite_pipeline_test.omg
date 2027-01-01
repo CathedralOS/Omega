@@ -1,3 +1,5 @@
+use aegraph.omg;
+use pressure_order.omg;
 use {native_selected_instructions}/conditions.omg;
 use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
@@ -5393,4 +5395,149 @@ public machine test_memory_observable_store_and_load_survive_dse_and_forwarding(
     assert_rewrite_ok(buffers, optimizations);
     |support|::require_true(buffers.si_blocks[0u64].instructions_len == 1u64);
     |support|::require_true(block_instruction_at(buffers, 0u64, 0u64).source_right_vreg == 3u16);
+}
+
+public machine test_aegraph_known_bits_and_dp_extraction_twins(
+    buffers: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // 1. Positive twin: KnownBits lattice + range proofs + redundant ZEXT / XOR(x,x) / MUL_RI(8) extraction.
+    let kb_byte: |aegraph|::KnownBits = |aegraph|::known_bits_zext(|aegraph|::known_bits_unknown(), 8u8);
+    let range_byte: |aegraph|::UnsignedRange = |aegraph|::range_from_known_bits(kb_byte);
+    |support|::require_true(|aegraph|::known_bits_consistent(kb_byte));
+    |support|::require_true(|aegraph|::range_fits_unsigned_width(range_byte, 8u8));
+    |support|::require_true(!|aegraph|::range_implies_non_zero(range_byte));
+
+    let kb_five: |aegraph|::KnownBits = |aegraph|::known_bits_constant(5u64);
+    let kb_or: |aegraph|::KnownBits = |aegraph|::known_bits_or(|aegraph|::known_bits_unknown(), kb_five);
+    |support|::require_true(|aegraph|::range_implies_non_zero(|aegraph|::range_from_known_bits(kb_or)));
+
+    // Block: v2 = MOV 200; v3 = ZEXT_U8(v2) [redundant -> MOV 200]; v4 = XOR(v1, v1) [-> MOV 0]; v5 = MUL_RI(v1, 8) [-> SHL_RI 3].
+    seed_single_block_with_parameters(buffers, |selected_ir|::SEL_ARCH_X86_64, 1u64, 4u64);
+    buffers.selected_program.vreg_count = 6u64;
+    buffers.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        destination_vreg: 2u16,
+        immediate_value: 200u64,
+        ..
+    };
+    buffers.si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ZEXT_U8,
+        destination_vreg: 3u16,
+        source_left_vreg: 2u16,
+        ..
+    };
+    buffers.si_instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_XOR_RR,
+        destination_vreg: 4u16,
+        source_left_vreg: 1u16,
+        source_right_vreg: 1u16,
+        ..
+    };
+    buffers.si_instructions[3u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MUL_RI,
+        destination_vreg: 5u16,
+        source_left_vreg: 1u16,
+        immediate_value: 8u64,
+        ..
+    };
+    let summary: |aegraph|::AegraphBlockSummary = |aegraph|::aegraph_optimize_block(
+        |selected_ir|::SEL_ARCH_X86_64,
+        @mutable buffers.si_instructions[..],
+        0u64,
+        4u64
+    );
+    |support|::require_true(summary.rewritten_count == 2u64);
+    |support|::require_true(buffers.si_instructions[1u64].opcode == |selected_ir|::SEL_OP_COPY_I64);
+    |support|::require_true(buffers.si_instructions[3u64].opcode == |selected_ir|::SEL_OP_SHL_RI && buffers.si_instructions[3u64].shift_amount == 3u8);
+
+    // 2. Negative twin: flag-writing instruction must NOT be rewritten by AEGraph.
+    buffers.si_instructions[3u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MUL_RI,
+        destination_vreg: 5u16,
+        source_left_vreg: 1u16,
+        immediate_value: 8u64,
+        writes_flags: true,
+        ..
+    };
+    let neg_summary: |aegraph|::AegraphBlockSummary = |aegraph|::aegraph_optimize_block(
+        |selected_ir|::SEL_ARCH_X86_64,
+        @mutable buffers.si_instructions[..],
+        3u64,
+        1u64
+    );
+    |support|::require_true(neg_summary.rewritten_count == 0u64 && buffers.si_instructions[3u64].opcode == |selected_ir|::SEL_OP_MUL_RI);
+}
+
+public machine test_pressure_order_dag_scheduling_twins(
+    buffers: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // 1. Positive twin: bad order materializes v1, v2, v3, v4 up front (peak 4) before combining (v1+v2)+(v3+v4).
+    // Pressure-order schedules (v1, v2, v5=v1+v2) before materializing v3, v4 -> strictly lowers peak register pressure!
+    seed_single_block_with_parameters(buffers, |selected_ir|::SEL_ARCH_AARCH64, 0u64, 7u64);
+    buffers.selected_program.vreg_count = 8u64;
+    buffers.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        destination_vreg: 1u16,
+        immediate_value: 10u64,
+        ..
+    };
+    buffers.si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        destination_vreg: 2u16,
+        immediate_value: 20u64,
+        ..
+    };
+    buffers.si_instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        destination_vreg: 3u16,
+        immediate_value: 30u64,
+        ..
+    };
+    buffers.si_instructions[3u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        destination_vreg: 4u16,
+        immediate_value: 40u64,
+        ..
+    };
+    buffers.si_instructions[4u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        destination_vreg: 5u16,
+        source_left_vreg: 1u16,
+        source_right_vreg: 2u16,
+        ..
+    };
+    buffers.si_instructions[5u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        destination_vreg: 6u16,
+        source_left_vreg: 3u16,
+        source_right_vreg: 4u16,
+        ..
+    };
+    buffers.si_instructions[6u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        destination_vreg: 7u16,
+        source_left_vreg: 5u16,
+        source_right_vreg: 6u16,
+        ..
+    };
+    let res: |pressure_order|::PressureOrderResult = |pressure_order|::pressure_order_pure_window(@mutable buffers.si_instructions[..], 0u64, 7u64, 7u16);
+    |support|::require_true(res.reordered && res.peak_pressure_after < res.peak_pressure_before);
+
+    // 2. Negative twin: memory load barrier inside window refuses reordering (fail-closed, untouched).
+    buffers.si_instructions[2u64] = |support|::load_gpr64(3u16, 1u16, 0u32);
+    let barrier_res: |pressure_order|::PressureOrderResult = |pressure_order|::pressure_order_pure_window(
+        @mutable buffers.si_instructions[..],
+        0u64,
+        7u64,
+        7u16
+    );
+    |support|::require_true(!barrier_res.reordered);
 }
