@@ -116,7 +116,7 @@ fn scalar_column_uses_independent_widths() {
     use super::id_widths::BodyColumns;
     use crate::columns::{BLOCKS, OPERATIONS, Tables};
     let directory = [0x50u8, 0, 0, 0, 0, 0];
-    let encoded = [44, 1, 1, 0, 1, 5, 8, 0, 0, 2, 1];
+    let encoded = [1, 44, 1, 0, 1, 5, 8, 0, 0, 2, 1];
     let mut tables: Tables<_> = std::array::from_fn(|_| Reader::new(&[]));
     tables[BLOCKS] = Reader::new(&directory);
     tables[OPERATIONS] = Reader::new(&encoded);
@@ -136,10 +136,8 @@ fn scalar_column_uses_independent_widths() {
 
 // Shared with the Omega column split/join tests. Decode from fixed bytes so
 // an encoder and a decoder making the same mistake cannot hide wire drift.
-const PROJECTED_RESULT: &[u8] = &[
-    1, 2, 128, 3, 9, 1, 0, 0, 0, 1, 0, 0, 0, 1, 7, 0, 0, 0, 9, 94,
-];
-const REUSED_RESULT: &[u8] = &[2, 2, 129, 3, 137, 94];
+const PROJECTED_RESULT: &[u8] = &[66, 128, 3, 9, 1, 0, 0, 0, 1, 0, 0, 0, 1, 7, 0, 0, 0, 9, 94];
+const REUSED_RESULT: &[u8] = &[2, 5, 129, 3, 137, 94];
 
 fn check_rows(bytes: &[u8]) -> Result<Vec<Operation>, CodecError> {
     use super::id_widths::{BodyColumns, Widths};
@@ -164,7 +162,7 @@ fn check_rows(bytes: &[u8]) -> Result<Vec<Operation>, CodecError> {
 #[test]
 fn structural_column_shares_only_projection_lists_and_resets_at_sixteen_uses() {
     // An unqualified result must not disturb the previous nonempty list.
-    let plain = [3, 2, 1, 3, 1, 94];
+    let plain = [2, 3, 1, 3, 1, 94];
     let mut bytes = [PROJECTED_RESULT, &plain].concat();
     for _ in 0..15 {
         bytes.extend_from_slice(REUSED_RESULT);
@@ -189,13 +187,36 @@ fn structural_column_rejects_invalid_or_noncanonical_reuse() {
     assert!(check_rows(REUSED_RESULT).is_err());
     assert!(check_rows(&[PROJECTED_RESULT, PROJECTED_RESULT].concat()).is_err());
     let mut different = PROJECTED_RESULT.to_vec();
-    different[18] = 11;
+    different[17] = 11;
     check_rows(&[PROJECTED_RESULT, &different, REUSED_RESULT].concat()).unwrap();
     for flags in [0, 5, 9, 17, 33, 65, 129] {
-        let bad = [1, 2, 1, 3, flags, 0, 0, 0, 0, 94];
+        let bad = [66, 1, 3, flags, 0, 0, 0, 0, 94];
         assert!(check_rows(&bad).is_err());
     }
     for end in 1..PROJECTED_RESULT.len() {
         assert!(check_rows(&PROJECTED_RESULT[..end]).is_err());
     }
+}
+
+#[test]
+fn implicit_ids_advance_independently_and_require_canonical_flags() {
+    // scalar 1, unit, scalar 2; the result sequence ignores non-scalars.
+    let first = &[193, 5, 8, 0, 0, 2, 1][..];
+    let unit = &[64, 94][..];
+    let rows = check_rows(&[first, unit, first].concat()).unwrap();
+    assert_eq!(rows[2].id.get(), 3);
+    let OperationResult::Scalar(value) = &rows[2].result else {
+        panic!("expected scalar")
+    };
+    assert_eq!(value.id.get(), 2);
+    assert!(check_rows(&[0, 1, 94]).is_err());
+    assert!(check_rows(&[65, 1, 5, 8, 0, 0, 2, 1]).is_err());
+    assert!(check_rows(&[192, 94]).is_err());
+    let mut sequence = super::id_widths::Successors::default();
+    sequence.advance(u64::MAX);
+    assert!(
+        sequence
+            .read::<OperationId>(&mut Reader::new(&[]), true, "operation")
+            .is_err()
+    );
 }

@@ -554,19 +554,28 @@ public machine test_varint_operations_and_columns(
     require_ok(!|varint|::get("", 0).ok);
 
     // Operations header roundtrip + invalid flags/zero fields.
-    let op_bytes: @[u8] = "\x2c\x01\x1e\0\x01\x7f";
+    let op_bytes: @[u8] = "\x1e\x2c\x01\0\x01\x7f";
     mutable directory: |ids|::Directory = |ids|::Directory { codes: 64, .. };
-    let decoded_op: |operations|::Decoded = |operations|::read(@mutable directory, op_bytes);
+    mutable previous: |operations|::Sequence;
+    let decoded_op: |operations|::Decoded = |operations|::read(@mutable directory, op_bytes, @previous);
     require_ok(decoded_op.ok && decoded_op.next == op_bytes.length && decoded_op.row.identity == 300 && decoded_op.row.has_binding && decoded_op.row.binding == 0
         && decoded_op.row.result_tag == 2 && decoded_op.row.contract == 1 && decoded_op.row.crossing == 127);
     let op_written: u64 = |operations|::write(64, decoded_op.row, @mutable bufs.wire[..]);
     require_ok(op_written == op_bytes.length && bytes_same(op_bytes, @bufs.wire[..], op_written));
     directory.codes = 0;
-    require_ok(!|operations|::read(@mutable directory, "\0\0").ok);
-    require_ok(!|operations|::read(@mutable directory, "\x01\x03").ok);
-    require_ok(!|operations|::read(@mutable directory, "\x01\x20").ok);
-    require_ok(!|operations|::read(@mutable directory, "\x01\x08\0").ok);
-    require_ok(!|operations|::read(@mutable directory, "\x01\x10\0").ok);
+    require_ok(!|operations|::read(@mutable directory, "\0\0", @previous).ok);
+    require_ok(!|operations|::read(@mutable directory, "\x03\x02", @previous).ok);
+    require_ok(!|operations|::read(@mutable directory, "\x20\x02", @previous).ok);
+    require_ok(!|operations|::read(@mutable directory, "\x08\x02\0", @previous).ok);
+    require_ok(!|operations|::read(@mutable directory, "\x10\x02\0", @previous).ok);
+
+    let first: |operations|::Decoded = |operations|::read(@mutable directory, "\xc1", @previous);
+    require_ok(first.ok && first.next == 1 && first.row.identity == 1 && first.row.value_id == 1);
+    require_ok(!|operations|::read(@mutable directory, "\0\x01", @previous).ok);
+    require_ok(!|operations|::read(@mutable directory, "\x41\x01", @previous).ok);
+    require_ok(!|operations|::read(@mutable directory, "\xc0", @previous).ok);
+    previous.operation = 18446744073709551615u64;
+    require_ok(!|operations|::read(@mutable directory, "\x40", @previous).ok);
 
     // Columns framing roundtrip + trailing-byte rejection.
     let col_len: u64 = |columns|::write(

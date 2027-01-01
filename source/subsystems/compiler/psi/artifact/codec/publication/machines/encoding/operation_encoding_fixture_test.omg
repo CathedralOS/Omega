@@ -94,9 +94,10 @@ public machine reset_packed_encoding_input(
     input.struct_arg_count = 4u64;
 }
 
-public machine verify_operation_decode_exact(
+machine verify_operation_decode_exact(
     encoded_bytes: @[u8],
-    encoded_length: u64
+    encoded_length: u64,
+    operation: |canonical_publish|::PublishedStructOp
 ) -> bool8 {
     let outcome: bool8 = match encoded_length <= encoded_bytes.length {
         false -> false,
@@ -110,7 +111,11 @@ public machine verify_operation_decode_exact(
             let keys: [|semantic_prefix|::IdentitySlot; 0] = [];
             mutable sites: |operation_evidence|::SiteMatches = |operation_evidence|::SiteMatches { .. };
             mutable goals: [|operation_evidence|::GoalLink; 0] = [];
-            let result: |machine_body_fields|::OperationResult = |machine_body_fields|::OperationResult { .. };
+            let result: |machine_body_fields|::OperationResult = |machine_body_fields|::OperationResult {
+                tag: operation.result_kind,
+                is_secret: operation.op_tag == |extended_operation_encoding|::OP_SCALAR_CLASSIFY,
+                ..
+            };
             let status: u8 = |operation_decode|::decode_operation_kind(
                 @mutable reader,
                 @encoded_bytes[0u64..encoded_length],
@@ -164,7 +169,7 @@ public machine require_extended_round_trip(
     let truncated_ok: bool8 = short_status == |declaration_error|::CODEC_ERR_UNEXPECTED_END && short_writer.offset == 0u64;
     let expected_wire_tag: u8 = operation.op_tag;
     require_ok(valid && encode_status == |declaration_error|::CODEC_OK && writer.offset == expected_length && artifact[0] == expected_wire_tag
-        && truncated_ok && verify_operation_decode_exact(@artifact[..], expected_length));
+        && truncated_ok && verify_operation_decode_exact(@artifact[..], expected_length, operation));
 }
 
 public machine require_extended_rejected(
