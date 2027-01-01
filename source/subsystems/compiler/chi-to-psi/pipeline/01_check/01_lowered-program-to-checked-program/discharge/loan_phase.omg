@@ -14,6 +14,7 @@ use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
 use {lowered_program_names}/publication_facts.omg as publication;
 use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {lowered_program_names}/control_flow/edges.omg as lp_edges;
 use {lowered_program_names}/lowered_program_ir.omg as lp_ir;
 use {lowered_program_names}/lowered_types.omg;
 use {lowered_program_names}/proofs/obligations.omg as lp_obl;
@@ -5069,6 +5070,8 @@ machine build_provenance_and_loans(
                                         let rl_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@buffers.val_root_local);
                                         let pid_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@buffers.val_path_id);
                                         let acc_ro: @[u8] = |dynamic_buffer|::as_slice::<u8>(@buffers.val_access);
+                                        let ok_ro_w: @[u8] = |dynamic_buffer|::as_slice::<u8>(@buffers.val_origin_kind);
+                                        let ol_ro_w: @[u32] = |dynamic_buffer|::as_slice::<u32>(@buffers.val_origin_local);
                                         let cv_ro: @[u8] = |dynamic_buffer|::as_slice::<u8>(@buffers.val_const_valid);
                                         let cval_ro: @[|sem_facts|::ValueBoundRow] = |dynamic_buffer|::as_slice::<|sem_facts|::ValueBoundRow>(@buffers.val_const_val);
                                         let src_rl: u32 = match src_idx < rl_ro.length {
@@ -5082,6 +5085,14 @@ machine build_provenance_and_loans(
                                         let src_acc: u8 = match src_idx < acc_ro.length {
                                             true -> acc_ro[src_idx],
                                             false -> ACCESS_NONE
+                                        };
+                                        let src_ok_w: u8 = match src_idx < ok_ro_w.length {
+                                            true -> ok_ro_w[src_idx],
+                                            false -> ORIGIN_NONE
+                                        };
+                                        let src_ol_w: u32 = match src_idx < ol_ro_w.length {
+                                            true -> ol_ro_w[src_idx],
+                                            false -> 0u32
                                         };
                                         let win_acc: u8 = match res_access != ACCESS_NONE {
                                             true -> res_access,
@@ -5120,12 +5131,16 @@ machine build_provenance_and_loans(
                                                 pid_mut[idx] = src_pid;
                                                 acc_mut[idx] = win_acc;
                                                 vr_mut[idx] = 1u8;
-                                                match src_rl != 0u32 {
-                                                    true -> {
+                                                match {
+                                                    src_ok_w != ORIGIN_NONE -> {
+                                                        ok_mut[idx] = src_ok_w;
+                                                        ol_mut[idx] = src_ol_w;
+                                                    },
+                                                    src_rl != 0u32 -> {
                                                         ok_mut[idx] = ORIGIN_LOCAL;
                                                         ol_mut[idx] = src_rl;
                                                     },
-                                                    false -> {}
+                                                    _ -> {}
                                                 };
                                             },
                                             false -> {}
@@ -7735,6 +7750,7 @@ machine allocate_dataflow_scratch(
 
 machine verify_ownership_and_restoration(
     program: @|lp_ir|::LoweredProgram,
+    wave_span: |sym_tables|::MachineWaveSpan,
     lowered_machine: |lp_ir|::LoweredMachine,
     blocks: @[|lp_ir|::LoweredBlock],
     insts: @[|lp_ir|::LoweredInst],
@@ -7766,6 +7782,7 @@ machine verify_ownership_and_restoration(
                         DataflowScratchOutcome::Ok { scratch as df_init } ->
                             run_with_owned_dataflow(
                                 program,
+                                wave_span,
                                 locals,
                                 blocks,
                                 insts,
@@ -7787,6 +7804,7 @@ machine verify_ownership_and_restoration(
 
     machine run_with_owned_dataflow(
         program: @|lp_ir|::LoweredProgram,
+        wave_span: |sym_tables|::MachineWaveSpan,
         locals: @[|lp_ir|::LoweredLocal],
         blocks: @[|lp_ir|::LoweredBlock],
         insts: @[|lp_ir|::LoweredInst],
@@ -7808,6 +7826,7 @@ machine verify_ownership_and_restoration(
         mutable df: DataflowScratch = move df_owned;
         let res: PhaseCheckResult = run_dataflow_body(
             program,
+            wave_span,
             locals,
             blocks,
             insts,
@@ -7827,6 +7846,7 @@ machine verify_ownership_and_restoration(
 
     machine run_dataflow_body(
         program: @|lp_ir|::LoweredProgram,
+        wave_span: |sym_tables|::MachineWaveSpan,
         locals: @[|lp_ir|::LoweredLocal],
         blocks: @[|lp_ir|::LoweredBlock],
         insts: @[|lp_ir|::LoweredInst],
@@ -7852,6 +7872,7 @@ machine verify_ownership_and_restoration(
         };
         let _rdf_done: bool8 = run_dataflow_fixpoint(
             program,
+            wave_span,
             locals,
             blocks,
             insts,
@@ -7866,7 +7887,7 @@ machine verify_ownership_and_restoration(
             0u64,
             max_rounds
         );
-        verify_all_blocks(program, locals, blocks, insts, b_start, b_count, l_start, l_count, inst_base, inst_span, buffers, df, 0u64)
+        verify_all_blocks(program, wave_span, locals, blocks, insts, b_start, b_count, l_start, l_count, inst_base, inst_span, buffers, df, 0u64)
     }
 
     machine check_zero_local_decompose_insts(
@@ -8322,8 +8343,181 @@ machine verify_ownership_and_restoration(
         outcome
     }
 
+    // Returns true strictly when Step 3 (`discharge/machine.omg`) already has minted
+    // `OBL_EXECUTABLE_MEMBERSHIP` obligations covering EVERY non-assumption `DataInvariantRow`
+    // of `root_type_id` on an outgoing edge of `site_block`, AND no nested sub-record written
+    // under `local_slot` has its own un-emitted `DataInvariantRow`s.
+    machine symbolic_block_exit_covers_local_invariants(
+        program: @|lp_ir|::LoweredProgram,
+        wave_span: |sym_tables|::MachineWaveSpan,
+        site_block: u32,
+        site_inst: u32,
+        root_type_id: u32,
+        paths: @[PathNodeRow],
+        writes: @[FieldWriteRecord],
+        local_slot: u32
+    ) -> bool8
+        reaches none
+    {
+        let data_sym: u32 = nominal_data_symbol(program, root_type_id);
+        let invariants: @[|sym_tables|::DataInvariantRow] = |dynamic_buffer|::as_slice::<|sym_tables|::DataInvariantRow>(@program.symbolic_catalog.data_invariants);
+        let expected: u64 = match site_inst == 0u32 && data_sym != 0u32 && invariants.length > 0u64 {
+            true -> count_type_invariant_clauses(invariants, data_sym, 0u64, 0u64),
+            false -> 0u64
+        };
+        let outcome: bool8 = match expected == 0u64 {
+            true -> false,
+            false ->
+                match has_nested_subrecord_invariants(program, invariants, paths, root_type_id, data_sym, writes, local_slot, 0u64) {
+                    true -> false,
+                    false -> {
+                        let obls: @[|lp_obl|::ObligationRow] = |dynamic_buffer|::as_slice::<|lp_obl|::ObligationRow>(@program.wave_tables.obligations.rows);
+                        let edges: @[|lp_edges|::EdgeRow] = |dynamic_buffer|::as_slice::<|lp_edges|::EdgeRow>(@program.wave_tables.edges.edges);
+                        let o_start: u64 = wave_span.obligation_start as u64;
+                        let o_len: u64 = wave_span.obligation_len as u64;
+                        match o_start <= obls.length && o_len <= obls.length - o_start {
+                            true -> count_block_exit_membership_obls(obls, edges, o_start, o_len, site_block, data_sym as u64, 0u64, 0u64) >= expected,
+                            false -> false
+                        }
+                    }
+                }
+        };
+        outcome
+
+        machine count_type_invariant_clauses(
+            invariants: @[|sym_tables|::DataInvariantRow],
+            target_sym: u32,
+            cursor: u64,
+            acc: u64
+        ) -> u64
+            requires cursor <= invariants.length
+            terminates by invariants.length - cursor
+            reaches none
+        {
+            let out: u64 = match cursor == invariants.length {
+                true -> acc,
+                false -> {
+                    let row: |sym_tables|::DataInvariantRow = invariants[cursor];
+                    let next_acc: u64 = match row.type_id == target_sym && (row.flags & |sym_tables|::CATALOG_CLAUSE_FLAG_FIELD_DOMAIN_ASSUMPTION) == 0u32 {
+                        true -> acc +| 1u64,
+                        false -> acc
+                    };
+                    count_type_invariant_clauses(invariants, target_sym, cursor + 1u64, next_acc)
+                }
+            };
+            out
+        }
+
+        machine nested_path_has_extra_invariants(
+            program: @|lp_ir|::LoweredProgram,
+            invariants: @[|sym_tables|::DataInvariantRow],
+            paths: @[PathNodeRow],
+            root_sym: u32,
+            cur_ty: u32,
+            path_id: u32,
+            depth: u32,
+            step: u32
+        ) -> bool8
+            requires step <= depth
+            terminates by depth - step
+            reaches none
+        {
+            let out: bool8 = match step == depth {
+                true -> false,
+                false -> {
+                    let anc: u32 = path_ancestor_at_depth(paths, path_id, (depth - 1u32) - step);
+                    match anc == 0u32 || ((anc - 1u32) as u64) >= paths.length {
+                        true -> true,
+                        false -> {
+                            let pn: PathNodeRow = paths[(anc - 1u32) as u64];
+                            let next_ty: u32 = match pn.seg_kind == PATH_SEG_FIELD {
+                                true -> field_type_at_offset(program, cur_ty, pn.field_id),
+                                false -> 0u32
+                            };
+                            let sub_sym: u32 = match next_ty != 0u32 {
+                                true -> nominal_data_symbol(program, next_ty),
+                                false -> 0u32
+                            };
+                            let has_extra: bool8 = sub_sym != 0u32 && sub_sym != root_sym && count_type_invariant_clauses(invariants, sub_sym, 0u64, 0u64) > 0u64;
+                            match has_extra {
+                                true -> true,
+                                false -> nested_path_has_extra_invariants(program, invariants, paths, root_sym, next_ty, path_id, depth, step + 1u32)
+                            }
+                        }
+                    }
+                }
+            };
+            out
+        }
+
+        machine has_nested_subrecord_invariants(
+            program: @|lp_ir|::LoweredProgram,
+            invariants: @[|sym_tables|::DataInvariantRow],
+            paths: @[PathNodeRow],
+            root_type_id: u32,
+            root_sym: u32,
+            writes: @[FieldWriteRecord],
+            local_slot: u32,
+            cursor: u64
+        ) -> bool8
+            requires cursor <= writes.length
+            terminates by writes.length - cursor
+            reaches none
+        {
+            let out: bool8 = match cursor == writes.length {
+                true -> false,
+                false -> {
+                    let wr: FieldWriteRecord = writes[cursor];
+                    let hit: bool8 = match wr.local_slot == local_slot {
+                        false -> false,
+                        true -> {
+                            let wd: u32 = path_depth(paths, wr.path_id, 64u32);
+                            nested_path_has_extra_invariants(program, invariants, paths, root_sym, root_type_id, wr.path_id, wd, 0u32)
+                        }
+                    };
+                    match hit {
+                        true -> true,
+                        false -> has_nested_subrecord_invariants(program, invariants, paths, root_type_id, root_sym, writes, local_slot, cursor + 1u64)
+                    }
+                }
+            };
+            out
+        }
+
+        machine count_block_exit_membership_obls(
+            obls: @[|lp_obl|::ObligationRow],
+            edges: @[|lp_edges|::EdgeRow],
+            start: u64,
+            count: u64,
+            site_block: u32,
+            target_sym: u64,
+            offset: u64,
+            acc: u64
+        ) -> u64
+            requires start <= obls.length && count <= obls.length - start && offset <= count
+            terminates by count - offset
+            reaches none
+        {
+            let out: u64 = match offset == count {
+                true -> acc,
+                false -> {
+                    let row: |lp_obl|::ObligationRow = obls[start + offset];
+                    let edge_ok: bool8 = row.kind == |lp_obl|::OBL_EXECUTABLE_MEMBERSHIP && row.secondary_id == target_sym && row.created_at.kind == |lp_obl|::PT_EDGE
+                        && row.created_at.primary_id > 0u64 && (row.created_at.primary_id - 1u64) < edges.length && edges[row.created_at.primary_id - 1u64].source_block == site_block;
+                    let next_acc: u64 = match edge_ok {
+                        true -> acc +| 1u64,
+                        false -> acc
+                    };
+                    count_block_exit_membership_obls(obls, edges, start, count, site_block, target_sym, offset + 1u64, next_acc)
+                }
+            };
+            out
+        }
+    }
+
     machine flush_dirty_invariants_for_local(
         program: @|lp_ir|::LoweredProgram,
+        wave_span: |sym_tables|::MachineWaveSpan,
         locals: @[|lp_ir|::LoweredLocal],
         l_start: u64,
         l_count: u64,
@@ -8343,13 +8537,18 @@ machine verify_ownership_and_restoration(
             false -> {
                 let loc: |lp_ir|::LoweredLocal = locals[l_start + slot];
                 let zfb: bool8 = slot < czf.length && czf[slot] != 0u8;
-                let ok: bool8 = verify_enclosing_invariants_for_local(
+                let paths_ro: @[PathNodeRow] = |dynamic_buffer|::as_slice::<PathNodeRow>(@buffers.paths);
+                let writes_ro: @[FieldWriteRecord] = |dynamic_buffer|::as_slice::<FieldWriteRecord>(@buffers.field_writes);
+                let lslot_id: u32 = u64_to_u32_clamped(slot +| 1u64);
+                let ok: bool8 = verify_enclosing_invariants_for_local(program, paths_ro, lslot_id, loc.type_id, writes_ro, zfb) || symbolic_block_exit_covers_local_invariants(
                     program,
-                    |dynamic_buffer|::as_slice::<PathNodeRow>(@buffers.paths),
-                    u64_to_u32_clamped(slot +| 1u64),
+                    wave_span,
+                    site_block,
+                    site_inst,
                     loc.type_id,
-                    |dynamic_buffer|::as_slice::<FieldWriteRecord>(@buffers.field_writes),
-                    zfb
+                    paths_ro,
+                    writes_ro,
+                    lslot_id
                 );
                 cdd[slot] = 0u8;
                 match ok {
@@ -8363,6 +8562,7 @@ machine verify_ownership_and_restoration(
 
     machine flush_all_dirty_invariants(
         program: @|lp_ir|::LoweredProgram,
+        wave_span: |sym_tables|::MachineWaveSpan,
         locals: @[|lp_ir|::LoweredLocal],
         l_start: u64,
         l_count: u64,
@@ -8378,10 +8578,21 @@ machine verify_ownership_and_restoration(
         let outcome: PhaseCheckResult = match cursor == l_count {
             true -> phase_ok(),
             false -> {
-                let step: PhaseCheckResult = flush_dirty_invariants_for_local(program, locals, l_start, l_count, buffers, df, cursor, site_block, 0u32);
+                let step: PhaseCheckResult = flush_dirty_invariants_for_local(
+                    program,
+                    wave_span,
+                    locals,
+                    l_start,
+                    l_count,
+                    buffers,
+                    df,
+                    cursor,
+                    site_block,
+                    0u32
+                );
                 match !step.ok {
                     true -> step,
-                    false -> flush_all_dirty_invariants(program, locals, l_start, l_count, buffers, df, site_block, cursor + 1u64)
+                    false -> flush_all_dirty_invariants(program, wave_span, locals, l_start, l_count, buffers, df, site_block, cursor + 1u64)
                 }
             }
         };
@@ -8451,6 +8662,7 @@ machine verify_ownership_and_restoration(
 
     machine step_block_insts(
         program: @|lp_ir|::LoweredProgram,
+        wave_span: |sym_tables|::MachineWaveSpan,
         locals: @[|lp_ir|::LoweredLocal],
         insts: @[|lp_ir|::LoweredInst],
         block_id: u32,
@@ -8490,7 +8702,8 @@ machine verify_ownership_and_restoration(
                                 let rd_ro: @[u8] = |dynamic_buffer|::as_slice::<u8>(@buffers.val_is_read);
                                 let is_obs: bool8 = enforce_errors && self_idx < rd_ro.length && rd_ro[self_idx] != 0u8;
                                 let inv_res: PhaseCheckResult = match is_obs {
-                                    true -> flush_dirty_invariants_for_local(program, locals, l_start, l_count, @$buffers, df, lslot, block_id, inst_id),
+                                    true ->
+                                        flush_dirty_invariants_for_local(program, wave_span, locals, l_start, l_count, @$buffers, df, lslot, block_id, inst_id),
                                     false -> phase_ok()
                                 };
                                 match !inv_res.ok {
@@ -8501,7 +8714,10 @@ machine verify_ownership_and_restoration(
                                             true -> cms[lslot],
                                             false -> LOC_STATE_INIT
                                         };
-                                        match enforce_errors && cur_st == LOC_STATE_UNINIT {
+                                        let loc_ll: |lp_ir|::LoweredLocal = locals[l_start + lslot];
+                                        let is_mut_ref_ll: bool8 = |lowered_types|::type_kind(@program.types.pool, loc_ll.type_id) == |lowered_types|::TY_KIND_REFERENCE
+                                            && |lowered_types|::type_data_b(@program.types.pool, loc_ll.type_id) == |lowered_types|::REF_ACCESS_MUTABLE;
+                                        match enforce_errors && cur_st == LOC_STATE_UNINIT && (!is_mut_ref_ll || is_obs) {
                                             true -> phase_fail(LOAN_PHASE_ERR_STORAGE_PLAN, block_id, inst_id, 0u32),
                                             false -> phase_ok()
                                         }
@@ -8846,6 +9062,7 @@ machine verify_ownership_and_restoration(
                     false ->
                         step_block_insts(
                             program,
+                            wave_span,
                             locals,
                             insts,
                             block_id,
@@ -8988,6 +9205,7 @@ machine verify_ownership_and_restoration(
 
     machine fixpoint_pass_blocks(
         program: @|lp_ir|::LoweredProgram,
+        wave_span: |sym_tables|::MachineWaveSpan,
         locals: @[|lp_ir|::LoweredLocal],
         blocks: @[|lp_ir|::LoweredBlock],
         insts: @[|lp_ir|::LoweredInst],
@@ -9024,6 +9242,7 @@ machine verify_ownership_and_restoration(
                             true -> {
                                 _ = step_block_insts(
                                     program,
+                                    wave_span,
                                     locals,
                                     insts,
                                     block_id,
@@ -9076,6 +9295,7 @@ machine verify_ownership_and_restoration(
                 };
                 fixpoint_pass_blocks(
                     program,
+                    wave_span,
                     locals,
                     blocks,
                     insts,
@@ -9097,6 +9317,7 @@ machine verify_ownership_and_restoration(
 
     machine run_dataflow_fixpoint(
         program: @|lp_ir|::LoweredProgram,
+        wave_span: |sym_tables|::MachineWaveSpan,
         locals: @[|lp_ir|::LoweredLocal],
         blocks: @[|lp_ir|::LoweredBlock],
         insts: @[|lp_ir|::LoweredInst],
@@ -9122,6 +9343,7 @@ machine verify_ownership_and_restoration(
             false -> {
                 let changed: bool8 = fixpoint_pass_blocks(
                     program,
+                    wave_span,
                     locals,
                     blocks,
                     insts,
@@ -9140,6 +9362,7 @@ machine verify_ownership_and_restoration(
                     true ->
                         run_dataflow_fixpoint(
                             program,
+                            wave_span,
                             locals,
                             blocks,
                             insts,
@@ -9163,6 +9386,7 @@ machine verify_ownership_and_restoration(
 
     machine verify_all_blocks(
         program: @|lp_ir|::LoweredProgram,
+        wave_span: |sym_tables|::MachineWaveSpan,
         locals: @[|lp_ir|::LoweredLocal],
         blocks: @[|lp_ir|::LoweredBlock],
         insts: @[|lp_ir|::LoweredInst],
@@ -9198,12 +9422,38 @@ machine verify_ownership_and_restoration(
                         let inst_res: PhaseCheckResult = match is_ <= insts.length && ic_ <= insts.length - is_ {
                             false -> phase_ok(),
                             true ->
-                                step_block_insts(program, locals, insts, block_id, is_, ic_, l_start, l_count, inst_base, inst_span, buffers, df, true, 0u64)
+                                step_block_insts(
+                                    program,
+                                    wave_span,
+                                    locals,
+                                    insts,
+                                    block_id,
+                                    is_,
+                                    ic_,
+                                    l_start,
+                                    l_count,
+                                    inst_base,
+                                    inst_span,
+                                    buffers,
+                                    df,
+                                    true,
+                                    0u64
+                                )
                         };
                         match !inst_res.ok {
                             true -> inst_res,
                             false -> {
-                                let inv_res: PhaseCheckResult = flush_all_dirty_invariants(program, locals, l_start, l_count, @$buffers, df, block_id, 0u64);
+                                let inv_res: PhaseCheckResult = flush_all_dirty_invariants(
+                                    program,
+                                    wave_span,
+                                    locals,
+                                    l_start,
+                                    l_count,
+                                    @$buffers,
+                                    df,
+                                    block_id,
+                                    0u64
+                                );
                                 match !inv_res.ok {
                                     true -> inv_res,
                                     false ->
@@ -9345,7 +9595,22 @@ machine verify_ownership_and_restoration(
                 match !step.ok {
                     true -> step,
                     false ->
-                        verify_all_blocks(program, locals, blocks, insts, b_start, b_count, l_start, l_count, inst_base, inst_span, buffers, df, cursor + 1u64)
+                        verify_all_blocks(
+                            program,
+                            wave_span,
+                            locals,
+                            blocks,
+                            insts,
+                            b_start,
+                            b_count,
+                            l_start,
+                            l_count,
+                            inst_base,
+                            inst_span,
+                            buffers,
+                            df,
+                            cursor + 1u64
+                        )
                 }
             }
         };
@@ -10177,7 +10442,7 @@ public machine run_loan_phase_symbolic_with_cache(
                                 );
                                 match !r_entry.ok {
                                     true -> r_entry,
-                                    false -> verify_ownership_and_restoration(program, lowered_machine, blocks, insts, inst_base, inst_span, buffers)
+                                    false -> verify_ownership_and_restoration(program, wave_span, lowered_machine, blocks, insts, inst_base, inst_span, buffers)
                                 }
                             }
                         }
