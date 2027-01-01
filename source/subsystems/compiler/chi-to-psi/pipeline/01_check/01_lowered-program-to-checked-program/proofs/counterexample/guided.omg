@@ -1,0 +1,1666 @@
+// Guided scalar search over frozen symbolic handles. Hints only propose models.
+// The last pass checks the original roots with no hint or default truth rules.
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as terms;
+use {lowered_program_names}/proofs/symbolic_arena.omg as symbolic;
+use {lowered_program_names}/values/values.omg;
+
+const ALL_BITS: u128 = 340282366920938463463374607431768211455u128;
+const UNKNOWN: u8 = 0u8;
+const HOLDS: u8 = 1u8;
+const FAILS: u8 = 2u8;
+
+// A zero mask denotes an unsupported type. XOR with sign_bit maps signed
+// order to unsigned order without narrowing the minimum signed value.
+public data Domain [copy] {
+    mask: u128;
+    sign_bit: u128;
+    carrier: u8;
+    boolean: bool8;
+}
+
+public data Assignment [copy] {
+    domain: Domain;
+    lower: u128;
+    upper: u128;
+    raw: u128;
+    fixed_bits: u128;
+}
+
+data Atom [copy] {
+    domain: Domain;
+    raw: u128;
+    slot: u64;
+}
+
+public data SearchResult [copy] {
+    found: bool8;
+    trials: u32;
+}
+
+machine invalid_domain(
+) -> Domain {
+    Domain { mask: 0u128, sign_bit: 0u128, carrier: 0u8, boolean: false }
+}
+
+machine boolean_domain(
+) -> Domain {
+    Domain { mask: 1u128, sign_bit: 0u128, carrier: 0u8, boolean: true }
+}
+
+machine integer_domain(
+    carrier: u8,
+    sign: u8,
+    width: u16
+) -> Domain {
+    let supported: bool8 = carrier == |values|::INT_CARRIER_FIXED || (carrier == |values|::INT_CARRIER_ADDRESS && sign == |values|::SYMBOLIC_INT_SIGN_UNSIGNED);
+    let result_domain: Domain = match supported && width > 0u16 && width <= 128u16 && sign <= |values|::SYMBOLIC_INT_SIGN_SIGNED {
+        false -> invalid_domain(),
+        true -> {
+            let mask: u128 = ALL_BITS >>% (128u128 -% (width as u128));
+            let sign_bit: u128 = match sign == |values|::SYMBOLIC_INT_SIGN_SIGNED {
+                true -> mask ^ (mask >> 1u128),
+                false -> 0u128
+            };
+            Domain {
+                mask: mask,
+                sign_bit: sign_bit,
+                carrier: carrier,
+                boolean: false
+            }
+        }
+    };
+    result_domain
+}
+
+machine integer_type(
+    arena: @|symbolic|::SymbolicPropArena,
+    handle: u32
+) -> Domain {
+    let lookup: |symbolic|::IntTypeLookup = |symbolic|::symbolic_arena_get_int_type(arena, handle);
+    let outcome: Domain = match lookup.found {
+        true -> integer_domain(lookup.row.carrier, lookup.row.sign, lookup.row.bits),
+        false -> invalid_domain()
+    };
+    outcome
+}
+
+machine scalar_type(
+    arena: @|symbolic|::SymbolicPropArena,
+    handle: u32
+) -> Domain {
+    let lookup: |symbolic|::ScalarTypeLookup = |symbolic|::symbolic_arena_get_scalar_type(arena, handle);
+    let outcome: Domain = match {
+        lookup.found && lookup.row.kind == |values|::SCALAR_TYPE_BOOLEAN -> boolean_domain(),
+        lookup.found && lookup.row.kind == |values|::SCALAR_TYPE_INTEGER -> integer_domain(lookup.row.int_carrier, lookup.row.int_sign, lookup.row.int_bits),
+        _ -> invalid_domain()
+    };
+    outcome
+}
+
+machine compatible(
+    left: Domain,
+    right: Domain
+) -> bool8 {
+    left.mask != 0u128 && left.mask == right.mask && left.sign_bit == right.sign_bit && left.carrier == right.carrier && left.boolean == right.boolean
+}
+
+machine unknown(
+) -> Atom {
+    Atom { domain: invalid_domain(), raw: 0u128, slot: 0u64 }
+}
+
+machine constant(
+    domain: Domain,
+    raw: u128
+) -> Atom {
+    Atom { domain: domain, raw: raw & domain.mask, slot: 0u64 }
+}
+
+machine boolean_value(
+    flag: bool8
+) -> Atom {
+    let raw: u128 = match flag {
+        true -> 1u128,
+        false -> 0u128
+    };
+    constant(boolean_domain(), raw)
+}
+
+machine negative(
+    value: Atom
+) -> bool8 {
+    (value.raw & value.domain.sign_bit) != 0u128
+}
+
+machine magnitude(
+    value: Atom
+) -> u128 {
+    let minus: bool8 = negative(value);
+    let outcome: u128 = match minus {
+        true -> ((0u128 -% value.raw) & value.domain.mask),
+        false -> value.raw
+    };
+    outcome
+}
+
+machine literal(
+    domain: Domain,
+    absolute: u128,
+    minus: bool8
+) -> Atom {
+    let outcome: Atom = match {
+        minus && absolute <= domain.sign_bit -> constant(domain, 0u128 -% absolute),
+        !minus && absolute <= (domain.mask ^ domain.sign_bit) -> constant(domain, absolute),
+        _ -> unknown()
+    };
+    outcome
+}
+
+machine wide_literal(
+    arena: @|symbolic|::SymbolicPropArena,
+    handle: u32,
+    domain: Domain
+) -> Atom {
+    let wide: |symbolic|::WideIntLookup = |symbolic|::symbolic_arena_get_wide_int(arena, handle);
+    let low: |symbolic|::U64ValueLookup = |symbolic|::symbolic_arena_wide_limb_at(arena, wide.row, 0u32);
+    let high: |symbolic|::U64ValueLookup = |symbolic|::symbolic_arena_wide_limb_at(arena, wide.row, 1u32);
+    let upper: u128 = match wide.row.limb_len == 2u32 {
+        true -> (high.value as u128) <<% 64u128,
+        false -> 0u128
+    };
+    transition wide.found && low.found && (wide.row.limb_len == 1u32 || (wide.row.limb_len == 2u32 && high.found)) {
+        true -> literal(domain, upper | (low.value as u128), wide.row.is_negative),
+        false -> unknown()
+    }
+}
+
+machine assigned(
+    model: @[Assignment],
+    slot: u64,
+    domain: Domain
+) -> Atom {
+    let outcome: Atom = match slot > 0u64 && slot < model.length {
+        false -> unknown(),
+        true ->
+            match compatible(model[slot].domain, domain) {
+                true -> Atom { domain: domain, raw: model[slot].raw, slot: slot },
+                false -> unknown()
+            }
+    };
+    outcome
+}
+
+machine ordered(
+    value: Atom
+) -> u128 {
+    value.raw ^ value.domain.sign_bit
+}
+
+machine arithmetic(
+    kind: u8,
+    left: Atom,
+    right: Atom
+) -> Atom {
+    let domain: Domain = left.domain;
+    let add: bool8 = kind == |terms|::SCALAR_KIND_EXACT_ADD || kind == |terms|::SCALAR_KIND_WRAPPING_ADD || kind == |terms|::SCALAR_KIND_SATURATING_ADD;
+    let subtract: bool8 = kind == |terms|::SCALAR_KIND_EXACT_SUBTRACT || kind == |terms|::SCALAR_KIND_WRAPPING_SUBTRACT || kind == |terms|::SCALAR_KIND_SATURATING_SUBTRACT;
+    let multiply: bool8 = kind == |terms|::SCALAR_KIND_EXACT_MULTIPLY || kind == |terms|::SCALAR_KIND_WRAPPING_MULTIPLY || kind == |terms|::SCALAR_KIND_SATURATING_MULTIPLY;
+    let divide: bool8 = kind == |terms|::SCALAR_KIND_EXACT_DIVIDE || kind == |terms|::SCALAR_KIND_WRAPPING_DIVIDE || kind == |terms|::SCALAR_KIND_SATURATING_DIVIDE;
+    let remainder: bool8 = kind == |terms|::SCALAR_KIND_EXACT_REMAINDER || kind == |terms|::SCALAR_KIND_WRAPPING_REMAINDER || kind == |terms|::SCALAR_KIND_SATURATING_REMAINDER;
+    let wraps: bool8 = kind == |terms|::SCALAR_KIND_WRAPPING_ADD || kind == |terms|::SCALAR_KIND_WRAPPING_SUBTRACT || kind == |terms|::SCALAR_KIND_WRAPPING_MULTIPLY
+        || kind == |terms|::SCALAR_KIND_WRAPPING_DIVIDE || kind == |terms|::SCALAR_KIND_WRAPPING_REMAINDER;
+    let saturates: bool8 = kind == |terms|::SCALAR_KIND_SATURATING_ADD || kind == |terms|::SCALAR_KIND_SATURATING_SUBTRACT || kind == |terms|::SCALAR_KIND_SATURATING_MULTIPLY
+        || kind == |terms|::SCALAR_KIND_SATURATING_DIVIDE || kind == |terms|::SCALAR_KIND_SATURATING_REMAINDER;
+    let first: u128 = magnitude(left);
+    let second: u128 = magnitude(right);
+    let opposite: bool8 = negative(left) != negative(right);
+    let descending: bool8 = negative(right) != subtract;
+    let minus: bool8 = match {
+        add || subtract -> descending,
+        remainder -> negative(left),
+        _ -> opposite
+    };
+    let limit: u128 = match minus {
+        true -> domain.sign_bit,
+        false -> domain.mask ^ domain.sign_bit
+    };
+    let overflow: bool8 = match {
+        (add || subtract) && descending -> second > ordered(left),
+        add || subtract -> second >(domain.mask -% ordered(left)),
+        multiply && second != 0u128 -> first > limit / second,
+        (divide || remainder) && second != 0u128 -> first / second >(domain.mask ^ domain.sign_bit) && !opposite,
+        _ -> false
+    };
+    let raw: u128 = match {
+        add -> left.raw +% right.raw,
+        subtract -> left.raw -% right.raw,
+        multiply -> left.raw *% right.raw,
+        divide && second != 0u128 -> first / second,
+        remainder && second != 0u128 -> first % second,
+        _ -> 0u128
+    };
+    transition {
+        !(add || subtract || multiply || divide || remainder) || ((divide || remainder) && second == 0u128) -> unknown(),
+        overflow && remainder && saturates -> constant(domain, 0u128),
+        overflow && saturates -> literal(domain, limit, minus),
+        overflow && !wraps -> unknown(),
+        (divide || remainder) && minus -> constant(domain, 0u128 -% raw),
+        _ -> constant(domain, raw)
+    }
+}
+
+machine shift(
+    arena: @|symbolic|::SymbolicPropArena,
+    node: |symbolic|::ScalarTermNode,
+    left: Atom,
+    right: Atom
+) -> Atom {
+    let pair: |symbolic|::IntTypePairLookup = |symbolic|::symbolic_arena_get_int_type_pair(arena, node.aux);
+    let value_type: |symbolic|::IntTypeLookup = |symbolic|::symbolic_arena_get_int_type(arena, pair.row.value_type_id);
+    let width: u128 = value_type.row.bits as u128;
+    let exact: bool8 = node.kind == |terms|::SCALAR_KIND_EXACT_SHIFT_LEFT || node.kind == |terms|::SCALAR_KIND_EXACT_SHIFT_RIGHT;
+    let valid: bool8 = pair.found && value_type.found && compatible(left.domain, integer_type(arena, pair.row.value_type_id)) && compatible(
+        right.domain,
+        integer_type(arena, pair.row.count_type_id)
+    );
+    let outcome: Atom = match valid && width > 0u128 && (!exact || (!negative(right) && right.raw < width && left.domain.sign_bit == 0u128)) {
+        false -> unknown(),
+        true -> {
+            let residue: u128 = magnitude(right) % width;
+            let count: u128 = match negative(right) && residue > 0u128 {
+                true -> width -| residue,
+                false -> residue
+            };
+            let shifted: u128 = left.raw <<% count;
+            let fill: u128 = match negative(left) {
+                true -> left.domain.mask ^ (left.domain.mask >>% count),
+                false -> 0u128
+            };
+            match {
+                node.kind == |terms|::SCALAR_KIND_EXACT_SHIFT_LEFT && left.raw >(left.domain.mask >>% count) -> unknown(),
+                node.kind == |terms|::SCALAR_KIND_EXACT_SHIFT_LEFT || node.kind == |terms|::SCALAR_KIND_WRAPPING_SHIFT_LEFT -> constant(left.domain, shifted),
+                node.kind == |terms|::SCALAR_KIND_EXACT_SHIFT_RIGHT || node.kind == |terms|::SCALAR_KIND_WRAPPING_SHIFT_RIGHT ->
+                    constant(left.domain, (left.raw >>% count) | fill),
+                _ -> unknown()
+            }
+        }
+    };
+    outcome
+}
+
+machine operation(
+    arena: @|symbolic|::SymbolicPropArena,
+    node: |symbolic|::ScalarTermNode,
+    left: Atom,
+    right: Atom
+) -> Atom {
+    let kind: u8 = node.kind;
+    let domain: Domain = integer_type(arena, node.aux);
+    let outcome: Atom = match {
+        kind == |terms|::SCALAR_KIND_BOOLEAN_NOT && left.domain.boolean -> boolean_value(left.raw == 0u128),
+        kind == |terms|::SCALAR_KIND_BOOLEAN_EQUAL && left.domain.boolean && right.domain.boolean -> boolean_value(left.raw == right.raw),
+        kind == |terms|::SCALAR_KIND_INTEGER_WIDEN || kind == |terms|::SCALAR_KIND_INTEGER_EXACT_CAST -> convert_integer(arena, node, left, domain),
+        kind >= |terms|::SCALAR_KIND_WRAPPING_SHIFT_LEFT && kind <= |terms|::SCALAR_KIND_EXACT_SHIFT_RIGHT -> shift(arena, node, left, right),
+        !compatible(left.domain, domain) -> unknown(),
+        kind == |terms|::SCALAR_KIND_INTEGER_BITWISE_NOT -> constant(domain, left.raw ^ domain.mask),
+        !compatible(right.domain, domain) -> unknown(),
+        kind == |terms|::SCALAR_KIND_INTEGER_EQUAL -> boolean_value(left.raw == right.raw),
+        kind == |terms|::SCALAR_KIND_INTEGER_LESS_THAN -> boolean_value(ordered(left) < ordered(right)),
+        kind == |terms|::SCALAR_KIND_INTEGER_LESS_OR_EQUAL -> boolean_value(ordered(left) <= ordered(right)),
+        kind == |terms|::SCALAR_KIND_INTEGER_BITWISE_AND -> constant(domain, left.raw & right.raw),
+        kind == |terms|::SCALAR_KIND_INTEGER_BITWISE_OR -> constant(domain, left.raw | right.raw),
+        kind == |terms|::SCALAR_KIND_INTEGER_BITWISE_XOR -> constant(domain, left.raw ^ right.raw),
+        _ -> arithmetic(kind, left, right)
+    };
+    outcome
+}
+
+machine convert_integer(
+    arena: @|symbolic|::SymbolicPropArena,
+    node: |symbolic|::ScalarTermNode,
+    value: Atom,
+    target: Domain
+) -> Atom {
+    let valid: bool8 = compatible(value.domain, integer_type(arena, node.b));
+    let outcome: Atom = match valid {
+        true -> literal(target, magnitude(value), negative(value)),
+        false -> unknown()
+    };
+    outcome
+}
+
+// The oracle bounds expression descent. Keep pending operands on a small
+// explicit stack, so the evaluator itself uses only terminal recursion.
+data Pending [copy] {
+    handle: u32;
+    stage: u8;
+    left: Atom;
+}
+
+machine scalar(
+    arena: @|symbolic|::SymbolicPropArena,
+    model: @[Assignment],
+    read_base: u64,
+    handle: u32,
+    depth: u32
+) -> Atom
+    reaches none
+{
+    mutable stack: [Pending; 12];
+    stack[0u64] = Pending { handle: handle, stage: 0u8, left: unknown() };
+    scalar_step(arena, model, read_base, @mutable stack[..], 1u64, depth as u64, unknown(), 12288u64)
+}
+
+machine scalar_step(
+    arena: @|symbolic|::SymbolicPropArena,
+    model: @[Assignment],
+    read_base: u64,
+    stack: @mutable [Pending],
+    height: u64,
+    limit: u64,
+    last: Atom,
+    fuel: u64
+) -> Atom
+    terminates by fuel
+    reaches none
+{
+    let outcome: Atom = match {
+        height == 0u64 -> last,
+        height > stack.length || fuel == 0u64 || height > limit -> unknown(),
+        _ -> {
+            let index: u64 = height - 1u64;
+            let frame: Pending = stack[index];
+            let handle: u32 = frame.handle;
+            let lookup: |symbolic|::ScalarNodeLookup = |symbolic|::symbolic_arena_get_scalar(arena, handle);
+            let node: |symbolic|::ScalarTermNode = lookup.node;
+            let leaf: Atom = match {
+                !lookup.found -> unknown(),
+                node.kind == |terms|::SCALAR_KIND_BOOLEAN -> boolean_value(node.flags != 0u16),
+                node.kind == |terms|::SCALAR_KIND_INTEGER ->
+                    literal(integer_type(arena, node.a), (node.b as u128) | ((node.aux as u128) <<% 32u128), node.flags != 0u16),
+                node.kind == |terms|::SCALAR_KIND_WIDE_INTEGER -> {
+                    let cold: |symbolic|::ScalarColdLookup = |symbolic|::symbolic_arena_get_scalar_cold(arena, node.a);
+                    match cold.found && cold.row.primary_id < 4294967295u64 {
+                        true -> wide_literal(arena, (cold.row.primary_id + 1u64) as u32, integer_type(arena, cold.row.secondary_id)),
+                        false -> unknown()
+                    }
+                },
+                node.kind == |terms|::SCALAR_KIND_VALUE && (node.a as u64) <= read_base -> assigned(model, node.a as u64, scalar_type(arena, node.b)),
+                node.kind == |terms|::SCALAR_KIND_STRUCTURAL_READ -> {
+                    let cold: |symbolic|::ScalarColdLookup = |symbolic|::symbolic_arena_get_scalar_cold(arena, node.a);
+                    match cold.found && cold.row.kind == node.kind {
+                        true -> assigned(model, read_base +| (handle as u64), scalar_type(arena, cold.row.secondary_id)),
+                        false -> unknown()
+                    }
+                },
+
+                _ -> unknown()
+            };
+            let compound: bool8 = lookup.found && (node.kind >= |terms|::SCALAR_KIND_BOOLEAN_NOT && node.kind <= |terms|::SCALAR_KIND_SATURATING_MULTIPLY
+                && node.kind != |terms|::SCALAR_KIND_INTEGER);
+            let binary: bool8 = node.b != 0u32 && node.kind != |terms|::SCALAR_KIND_INTEGER_EXACT_CAST && node.kind != |terms|::SCALAR_KIND_INTEGER_WIDEN;
+            match {
+                !compound -> scalar_step(arena, model, read_base, stack, index, limit, leaf, fuel - 1u64),
+                frame.stage == 0u8 && height < stack.length -> {
+                    stack[index].stage = 1u8;
+                    stack[height] = Pending { handle: node.a, stage: 0u8, left: unknown() };
+                    scalar_step(arena, model, read_base, stack, height + 1u64, limit, last, fuel - 1u64)
+                },
+                frame.stage == 1u8 && binary && height < stack.length -> {
+                    stack[index].stage = 2u8;
+                    stack[index].left = last;
+                    stack[height] = Pending { handle: node.b, stage: 0u8, left: unknown() };
+                    scalar_step(arena, model, read_base, stack, height + 1u64, limit, last, fuel - 1u64)
+                },
+                frame.stage == 2u8 || (frame.stage == 1u8 && !binary) -> {
+                    let left: Atom = match binary {
+                        true -> frame.left,
+                        false -> last
+                    };
+                    let right: Atom = match binary {
+                        true -> last,
+                        false -> unknown()
+                    };
+                    let computed: Atom = operation(arena, node, left, right);
+                    scalar_step(arena, model, read_base, stack, index, limit, computed, fuel - 1u64)
+                },
+                _ -> unknown()
+            }
+        }
+    };
+    outcome
+}
+
+machine math_value(
+    value: Atom
+) -> Atom {
+    let domain: Domain = integer_domain(|values|::INT_CARRIER_FIXED, |values|::SYMBOLIC_INT_SIGN_SIGNED, 128u16);
+    let converted: Atom = literal(domain, magnitude(value), negative(value));
+    let outcome: Atom = match value.domain.mask != 0u128 && !value.domain.boolean && converted.domain.mask != 0u128 {
+        true -> Atom { domain: domain, raw: converted.raw, slot: value.slot },
+        false -> unknown()
+    };
+    outcome
+}
+
+machine math_binary(
+    kind: u8,
+    left: Atom,
+    right: Atom
+) -> Atom {
+    let outcome: Atom = match {
+        !compatible(left.domain, right.domain) -> unknown(),
+        kind == |terms|::MATH_KIND_ADD -> arithmetic(|terms|::SCALAR_KIND_EXACT_ADD, left, right),
+        kind == |terms|::MATH_KIND_SUBTRACT -> arithmetic(|terms|::SCALAR_KIND_EXACT_SUBTRACT, left, right),
+        kind == |terms|::MATH_KIND_MULTIPLY -> arithmetic(|terms|::SCALAR_KIND_EXACT_MULTIPLY, left, right),
+        _ -> unknown()
+    };
+    outcome
+}
+
+machine math_term(
+    arena: @|symbolic|::SymbolicPropArena,
+    model: @[Assignment],
+    read_base: u64,
+    handle: u32,
+    depth: u32
+) -> Atom
+    reaches none
+{
+    mutable stack: [Pending; 12];
+    stack[0u64] = Pending { handle: handle, stage: 0u8, left: unknown() };
+    math_term_step(arena, model, read_base, @mutable stack[..], 1u64, depth as u64, unknown(), 12288u64)
+}
+
+machine math_term_step(
+    arena: @|symbolic|::SymbolicPropArena,
+    model: @[Assignment],
+    read_base: u64,
+    stack: @mutable [Pending],
+    height: u64,
+    limit: u64,
+    last: Atom,
+    fuel: u64
+) -> Atom
+    terminates by fuel
+    reaches none
+{
+    let outcome: Atom = match {
+        height == 0u64 -> last,
+        height > stack.length || fuel == 0u64 || height > limit -> unknown(),
+        _ -> {
+            let index: u64 = height - 1u64;
+            let frame: Pending = stack[index];
+            let handle: u32 = frame.handle;
+            let lookup: |symbolic|::MathNodeLookup = |symbolic|::symbolic_arena_get_math(arena, handle);
+            let node: |symbolic|::MathTermNode = lookup.node;
+            let domain: Domain = integer_domain(|values|::INT_CARRIER_FIXED, |values|::SYMBOLIC_INT_SIGN_SIGNED, 128u16);
+            let leaf: Atom = match {
+                !lookup.found -> unknown(),
+                node.kind == |terms|::MATH_KIND_LITERAL && node.flags == |symbolic|::MATH_LIT_INLINE ->
+                    literal(domain, (node.a as u128) | ((node.b as u128) <<% 32u128), node.sign_flag != 0u8),
+                node.kind == |terms|::MATH_KIND_LITERAL && node.flags == |symbolic|::MATH_LIT_WIDE -> wide_literal(arena, node.a, domain),
+                node.kind == |terms|::MATH_KIND_VALUE && (node.b as u64) <= read_base -> math_value(assigned(model, node.b as u64, integer_type(arena, node.a))),
+                node.kind == |terms|::MATH_KIND_EMBED -> math_value(scalar(arena, model, read_base, node.a, 12u32)),
+
+                _ -> unknown()
+            };
+            let compound: bool8 = lookup.found && (node.kind == |terms|::MATH_KIND_ADD || node.kind == |terms|::MATH_KIND_SUBTRACT || node.kind == |terms|::MATH_KIND_MULTIPLY);
+            match {
+                !compound -> math_term_step(arena, model, read_base, stack, index, limit, leaf, fuel - 1u64),
+                frame.stage == 0u8 && height < stack.length -> {
+                    stack[index].stage = 1u8;
+                    stack[height] = Pending { handle: node.a, stage: 0u8, left: unknown() };
+                    math_term_step(arena, model, read_base, stack, height + 1u64, limit, last, fuel - 1u64)
+                },
+                frame.stage == 1u8 && height < stack.length -> {
+                    stack[index].stage = 2u8;
+                    stack[index].left = last;
+                    stack[height] = Pending { handle: node.b, stage: 0u8, left: unknown() };
+                    math_term_step(arena, model, read_base, stack, height + 1u64, limit, last, fuel - 1u64)
+                },
+                frame.stage == 2u8 -> {
+                    let computed: Atom = math_binary(node.kind, frame.left, last);
+                    math_term_step(arena, model, read_base, stack, index, limit, computed, fuel - 1u64)
+                },
+                _ -> unknown()
+            }
+        }
+    };
+    outcome
+}
+
+machine operand(
+    arena: @|symbolic|::SymbolicPropArena,
+    model: @[Assignment],
+    read_base: u64,
+    handle: u32,
+    math: bool8
+) -> Atom {
+    let outcome: Atom = match math {
+        true -> math_term(arena, model, read_base, handle, 12u32),
+        false -> scalar(arena, model, read_base, handle, 12u32)
+    };
+    outcome
+}
+
+machine initialize_slot(
+    model: @mutable [Assignment],
+    slot: u64,
+    domain: Domain,
+    upper: bool8
+) {
+    match slot > 0u64 && slot < model.length && domain.mask != 0u128 {
+        true -> {
+            let start: u128 = match upper {
+                true -> domain.mask,
+                false -> 0u128
+            };
+            model[slot] = Assignment {
+                domain: domain,
+                lower: 0u128,
+                upper: domain.mask,
+                raw: start ^ domain.sign_bit,
+                fixed_bits: 0u128
+            };
+        },
+        false -> {}
+    };
+}
+
+machine initialize(
+    arena: @|symbolic|::SymbolicPropArena,
+    model: @mutable [Assignment],
+    read_base: u64,
+    remaining: u64,
+    upper: bool8
+) -> bool8
+    terminates by remaining
+    reaches none
+{
+    let completed: bool8 = match remaining > 0u64 && remaining <= 4294967295u64 {
+        false -> true,
+        true -> {
+            let handle: u32 = remaining as u32;
+            let scalar_node: |symbolic|::ScalarNodeLookup = |symbolic|::symbolic_arena_get_scalar(arena, handle);
+            let math_node: |symbolic|::MathNodeLookup = |symbolic|::symbolic_arena_get_math(arena, handle);
+            match scalar_node.found && scalar_node.node.kind == |terms|::SCALAR_KIND_VALUE && (scalar_node.node.a as u64) <= read_base {
+                true -> initialize_slot(model, scalar_node.node.a as u64, scalar_type(arena, scalar_node.node.b), upper),
+                false -> {}
+            };
+            match scalar_node.found && scalar_node.node.kind == |terms|::SCALAR_KIND_STRUCTURAL_READ {
+                true -> {
+                    let cold: |symbolic|::ScalarColdLookup = |symbolic|::symbolic_arena_get_scalar_cold(arena, scalar_node.node.a);
+                    initialize_slot(model, read_base +| remaining, scalar_type(arena, cold.row.secondary_id), upper);
+                },
+                false -> {}
+            };
+            match math_node.found && math_node.node.kind == |terms|::MATH_KIND_VALUE && (math_node.node.b as u64) <= read_base {
+                true -> initialize_slot(model, math_node.node.b as u64, integer_type(arena, math_node.node.a), upper),
+                false -> {}
+            };
+            initialize(arena, model, read_base, remaining - 1u64, upper)
+        }
+    };
+    completed
+}
+
+// Match projection kinds before payloads. Distinct index terms may denote
+// the same element, so compare their evaluated typed values on every trial.
+machine path_relation(
+    arena: @|symbolic|::SymbolicPropArena,
+    model: @[Assignment],
+    read_base: u64,
+    left: |symbolic|::ScalarColdRow,
+    right: |symbolic|::ScalarColdRow,
+    remaining: u32
+) -> u8
+    terminates by remaining
+    reaches none
+{
+    let outcome: u8 = match remaining == 0u32 {
+        true -> HOLDS,
+        false -> {
+            let offset: u32 = remaining - 1u32;
+            let first: |symbolic|::ReadStepLookup = |symbolic|::symbolic_arena_read_step_at(arena, left, offset);
+            let second: |symbolic|::ReadStepLookup = |symbolic|::symbolic_arena_read_step_at(arena, right, offset);
+            let relation: u8 = match {
+                !first.found || !second.found -> UNKNOWN,
+                first.row.proj_kind != second.row.proj_kind -> FAILS,
+                first.row.proj_kind == |terms|::PROJ_REFERENT -> HOLDS,
+                first.row.proj_kind == |terms|::PROJ_STATIC ->
+                    match first.row.path_seg_kind == second.row.path_seg_kind && first.row.payload == second.row.payload {
+                        true -> HOLDS,
+                        false -> FAILS
+                    },
+                first.row.proj_kind == |terms|::PROJ_INDEX -> {
+                    let first_index: Atom = scalar(arena, model, read_base, first.row.index_term_id, 12u32);
+                    let second_index: Atom = scalar(arena, model, read_base, second.row.index_term_id, 12u32);
+                    match {
+                        first_index.domain.mask == 0u128 || second_index.domain.mask == 0u128 || first_index.domain.boolean || second_index.domain.boolean ->
+                            UNKNOWN,
+                        compatible(first_index.domain, second_index.domain) && first_index.raw == second_index.raw -> HOLDS,
+                        _ -> FAILS
+                    }
+                },
+                _ -> UNKNOWN
+            };
+            match relation == HOLDS {
+                true -> path_relation(arena, model, read_base, left, right, offset),
+                false -> relation
+            }
+        }
+    };
+    outcome
+}
+
+machine consistent_read(
+    arena: @|symbolic|::SymbolicPropArena,
+    model: @mutable [Assignment],
+    read_base: u64,
+    read: |symbolic|::ScalarColdRow,
+    value: Atom,
+    remaining: u32
+) -> bool8
+    terminates by remaining
+    reaches none
+{
+    let outcome: bool8 = match remaining == 0u32 {
+        true -> true,
+        false -> {
+            let lookup: |symbolic|::ScalarNodeLookup = |symbolic|::symbolic_arena_get_scalar(arena, remaining);
+            let consistent: bool8 = match lookup.found && lookup.node.kind == |terms|::SCALAR_KIND_STRUCTURAL_READ {
+                false -> lookup.found,
+                true -> {
+                    let other: |symbolic|::ScalarColdLookup = |symbolic|::symbolic_arena_get_scalar_cold(arena, lookup.node.a);
+                    let candidate: Atom = scalar(arena, @model[..], read_base, remaining, 1u32);
+                    let same_root: bool8 = other.row.primary_id == read.primary_id && other.row.sub_tag == read.sub_tag && other.row.span_len == read.span_len
+                        && compatible(candidate.domain, value.domain);
+                    match same_root {
+                        false -> other.found,
+                        true -> {
+                            let relation: u8 = path_relation(arena, @model[..], read_base, read, other.row, read.span_len);
+                            match relation == HOLDS && candidate.raw != value.raw {
+                                false -> relation == FAILS || relation == HOLDS,
+                                true -> {
+                                    // A repaired assignment must pass another full validation.
+                                    let changed: bool8 = suggest(model, candidate.slot, value.raw, ALL_BITS);
+                                    match changed {
+                                        true -> {},
+                                        false -> {
+                                            _ = suggest(model, value.slot, candidate.raw, ALL_BITS);
+                                        }
+                                    };
+                                    false
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+            match consistent {
+                true -> consistent_read(arena, model, read_base, read, value, remaining - 1u32),
+                false -> false
+            }
+        }
+    };
+    outcome
+}
+
+machine reads_hold(
+    arena: @|symbolic|::SymbolicPropArena,
+    model: @mutable [Assignment],
+    read_base: u64,
+    remaining: u32
+) -> bool8
+    terminates by remaining
+    reaches none
+{
+    let outcome: bool8 = match remaining == 0u32 {
+        true -> true,
+        false -> {
+            let lookup: |symbolic|::ScalarNodeLookup = |symbolic|::symbolic_arena_get_scalar(arena, remaining);
+            let valid: bool8 = match lookup.found && lookup.node.kind == |terms|::SCALAR_KIND_STRUCTURAL_READ {
+                false -> lookup.found,
+                true -> {
+                    let cold: |symbolic|::ScalarColdLookup = |symbolic|::symbolic_arena_get_scalar_cold(arena, lookup.node.a);
+                    let value: Atom = scalar(arena, @model[..], read_base, remaining, 1u32);
+                    cold.found && cold.row.span_len > 0u32 && value.domain.mask != 0u128 && consistent_read(arena, model, read_base, cold.row, value, remaining)
+                }
+            };
+            match valid {
+                true -> reads_hold(arena, model, read_base, remaining - 1u32),
+                false -> false
+            }
+        }
+    };
+    outcome
+}
+
+// Tighten in order space. Inconsistent suggestions leave the previous
+// endpoints intact. Only concrete evaluation may accept a witness.
+machine tighten(
+    model: @mutable [Assignment],
+    slot: u64,
+    lower: u128,
+    upper: u128,
+    prefer_upper: bool8
+) {
+    match slot > 0u64 && slot < model.length {
+        false -> {},
+        true -> {
+            mutable row: Assignment = model[slot];
+            let minimum: u128 = match lower > row.lower {
+                true -> lower,
+                false -> row.lower
+            };
+            let maximum: u128 = match upper < row.upper {
+                true -> upper,
+                false -> row.upper
+            };
+            match minimum <= maximum {
+                false -> {},
+                true -> {
+                    let endpoint: u128 = match prefer_upper {
+                        true -> maximum,
+                        false -> minimum
+                    };
+                    row.lower = minimum;
+                    row.upper = maximum;
+                    row.raw = ((endpoint ^ row.domain.sign_bit) & (ALL_BITS ^ row.fixed_bits)) | (row.raw & row.fixed_bits);
+                    model[slot] = row;
+                }
+            };
+        }
+    };
+}
+
+machine suggest(
+    model: @mutable [Assignment],
+    slot: u64,
+    raw: u128,
+    mask: u128
+) -> bool8 {
+    set_bits(model, slot, raw, mask, true)
+}
+
+// A disequality needs one differing bit. Its particular choice must remain
+// free for a later equality to replace with another satisfying pattern.
+machine set_bits(
+    model: @mutable [Assignment],
+    slot: u64,
+    raw: u128,
+    mask: u128,
+    pin: bool8
+) -> bool8 {
+    let changed: bool8 = match slot > 0u64 && slot < model.length {
+        false -> false,
+        true -> {
+            mutable row: Assignment = model[slot];
+            let selected: u128 = mask & row.domain.mask;
+            let candidate: u128 = (row.raw & (ALL_BITS ^ selected)) | (raw & selected);
+            let rank: u128 = candidate ^ row.domain.sign_bit;
+            match rank >= row.lower && rank <= row.upper && ((row.raw ^ candidate) & row.fixed_bits) == 0u128 {
+                false -> false,
+                true -> {
+                    row.raw = candidate;
+                    match pin {
+                        true -> {
+                            row.fixed_bits = row.fixed_bits | selected;
+                        },
+                        false -> {}
+                    };
+                    model[slot] = row;
+                    true
+                }
+            }
+        }
+    };
+    changed
+}
+
+machine endpoint(
+    model: @[Assignment],
+    value: Atom,
+    upper: bool8
+) -> u128 {
+    let outcome: u128 = match value.slot > 0u64 && value.slot < model.length {
+        false -> ordered(value),
+        true -> {
+            let row: Assignment = model[value.slot];
+            let rank: u128 = match upper {
+                true -> row.upper,
+                false -> row.lower
+            };
+            let bound: Atom = constant(row.domain, rank ^ row.domain.sign_bit);
+            match compatible(row.domain, value.domain) {
+                true -> rank,
+                false -> ordered(math_value(bound))
+            }
+        }
+    };
+    outcome
+}
+
+machine restrict_endpoint(
+    model: @mutable [Assignment],
+    value: Atom,
+    rank: u128,
+    lower: bool8,
+    prefer_upper: bool8
+) {
+    match value.slot > 0u64 && value.slot < model.length {
+        false -> {},
+        true -> {
+            let domain: Domain = model[value.slot].domain;
+            let bound: Atom = constant(value.domain, rank ^ value.domain.sign_bit);
+            let narrowed: Atom = literal(domain, magnitude(bound), negative(bound));
+            match narrowed.domain.mask != 0u128 {
+                false -> {},
+                true ->
+                    match lower {
+                        true -> tighten(model, value.slot, ordered(narrowed), domain.mask, prefer_upper),
+                        false -> tighten(model, value.slot, 0u128, ordered(narrowed), prefer_upper)
+                    }
+            };
+        }
+    };
+}
+
+machine order_hint(
+    model: @mutable [Assignment],
+    left: Atom,
+    right: Atom,
+    gap: u128,
+    upper: bool8
+) {
+    let minimum: u128 = endpoint(@model[..], left, false);
+    let maximum: u128 = endpoint(@model[..], right, true);
+    match maximum >= gap && minimum <= maximum -| gap {
+        true -> {
+            restrict_endpoint(model, right, minimum +| gap, true, upper);
+            restrict_endpoint(model, left, maximum -| gap, false, upper);
+        },
+        false -> {}
+    };
+}
+
+machine truth(
+    flag: bool8
+) -> u8 {
+    let outcome: u8 = match flag {
+        true -> HOLDS,
+        false -> FAILS
+    };
+    outcome
+}
+
+machine compare(
+    kind: u8,
+    left: Atom,
+    right: Atom
+) -> u8 {
+    let outcome: u8 = match {
+        !compatible(left.domain, right.domain) -> UNKNOWN,
+        kind == |symbolic|::PROP_NODE_EQUAL || kind == |symbolic|::PROP_NODE_MATH_EQUAL -> truth(left.raw == right.raw),
+        left.domain.boolean -> UNKNOWN,
+        kind == |symbolic|::PROP_NODE_LESS_THAN || kind == |symbolic|::PROP_NODE_MATH_LESS_THAN -> truth(ordered(left) < ordered(right)),
+        kind == |symbolic|::PROP_NODE_LESS_OR_EQUAL || kind == |symbolic|::PROP_NODE_MATH_LESS_OR_EQUAL -> truth(ordered(left) <= ordered(right)),
+        _ -> UNKNOWN
+    };
+    outcome
+}
+
+// Normalize unsigned base + offset <= end and offset <= end - base
+// to a single directed gap, including strict inequalities.
+machine gap_hint(
+    arena: @|symbolic|::SymbolicPropArena,
+    model: @mutable [Assignment],
+    read_base: u64,
+    node: |symbolic|::PropositionNode,
+    left: Atom,
+    right: Atom,
+    upper: bool8
+) {
+    let first: |symbolic|::ScalarNodeLookup = |symbolic|::symbolic_arena_get_scalar(arena, node.a);
+    let second: |symbolic|::ScalarNodeLookup = |symbolic|::symbolic_arena_get_scalar(arena, node.b);
+    let strict: u128 = match node.kind == |symbolic|::PROP_NODE_LESS_THAN {
+        true -> 1u128,
+        false -> 0u128
+    };
+    match first.found && first.node.kind == |terms|::SCALAR_KIND_EXACT_ADD && is_literal(arena, first.node.b, false) {
+        true -> {
+            let base: Atom = scalar(arena, @model[..], read_base, first.node.a, 12u32);
+            let offset: Atom = scalar(arena, @model[..], read_base, first.node.b, 12u32);
+            match compatible(base.domain, right.domain) && base.domain.sign_bit == 0u128 {
+                true -> order_hint(model, base, right, offset.raw +| strict, upper),
+                false -> {}
+            };
+        },
+        false ->
+            match second.found && second.node.kind == |terms|::SCALAR_KIND_EXACT_SUBTRACT && is_literal(arena, node.a, false) {
+                true -> {
+                    let end_value: Atom = scalar(arena, @model[..], read_base, second.node.a, 12u32);
+                    let base: Atom = scalar(arena, @model[..], read_base, second.node.b, 12u32);
+                    match compatible(base.domain, end_value.domain) && base.domain.sign_bit == 0u128 {
+                        true -> order_hint(model, base, end_value, left.raw +| strict, upper),
+                        false -> {}
+                    };
+                },
+                false -> {}
+            }
+    };
+}
+
+machine relation_hint(
+    model: @mutable [Assignment],
+    kind: u8,
+    left: Atom,
+    right: Atom,
+    wanted: u8,
+    upper: bool8
+) {
+    let equal: bool8 = kind == |symbolic|::PROP_NODE_EQUAL || kind == |symbolic|::PROP_NODE_MATH_EQUAL;
+    let strict: bool8 = kind == |symbolic|::PROP_NODE_LESS_THAN || kind == |symbolic|::PROP_NODE_MATH_LESS_THAN;
+    let gap: u128 = match strict == (wanted == HOLDS) {
+        true -> 1u128,
+        false -> 0u128
+    };
+    match compatible(left.domain, right.domain) && (wanted == HOLDS || wanted == FAILS) {
+        false -> {},
+        true ->
+            match equal {
+                true ->
+                    match wanted == HOLDS {
+                        true -> {
+                            order_hint(model, left, right, 0u128, upper);
+                            order_hint(model, right, left, 0u128, upper);
+                        },
+                        false ->
+                            match left.raw == right.raw {
+                                false -> {},
+                                true -> {
+                                    let neighbor: u128 = match ordered(left) == left.domain.mask || (upper && ordered(left) > 0u128) {
+                                        true -> ordered(left) -| 1u128,
+                                        false -> ordered(left) +| 1u128
+                                    };
+                                    let changed: bool8 = suggest(model, left.slot, neighbor ^ left.domain.sign_bit, ALL_BITS);
+                                    match changed {
+                                        true -> {},
+                                        false -> {
+                                            _ = suggest(model, right.slot, neighbor ^ right.domain.sign_bit, ALL_BITS);
+                                        }
+                                    };
+                                }
+                            }
+                    },
+                false ->
+                    match wanted == HOLDS {
+                        true -> order_hint(model, left, right, gap, upper),
+                        false -> order_hint(model, right, left, gap, upper)
+                    }
+            }
+    };
+}
+
+machine product_hint(
+    model: @mutable [Assignment],
+    left: Atom,
+    right: Atom,
+    target: u128,
+    factor: u128
+) -> bool8
+    terminates by factor
+    reaches none
+{
+    let completed: bool8 = match factor > 0u128 && right.slot > 0u64 && right.slot < model.length && left.slot > 0u64 && left.slot < model.length {
+        false -> false,
+        true -> {
+            let quotient: u128 = target / factor;
+            let fits: bool8 = target % factor == 0u128 && factor >= model[right.slot].lower && factor <= model[right.slot].upper && quotient >= model[left.slot].lower
+                && quotient <= model[left.slot].upper;
+            match fits {
+                true -> {
+                    _ = suggest(model, left.slot, quotient, ALL_BITS);
+                    suggest(model, right.slot, factor, ALL_BITS)
+                },
+                false -> product_hint(model, left, right, target, factor / 2u128)
+            }
+        }
+    };
+    completed
+}
+
+machine expression_hint(
+    arena: @|symbolic|::SymbolicPropArena,
+    model: @mutable [Assignment],
+    read_base: u64,
+    handle: u32,
+    target: Atom,
+    equal: bool8,
+    upper: bool8,
+    depth: u32
+) -> bool8
+    terminates by depth
+    reaches none
+{
+    let lookup: |symbolic|::ScalarNodeLookup = |symbolic|::symbolic_arena_get_scalar(arena, handle);
+    let node: |symbolic|::ScalarTermNode = lookup.node;
+    let completed: bool8 = match lookup.found && depth > 0u32 && target.domain.mask != 0u128 && node.kind >= |terms|::SCALAR_KIND_BOOLEAN_NOT
+            && node.kind <= |terms|::SCALAR_KIND_EXACT_MULTIPLY {
+        false -> false,
+        true -> {
+            let left: Atom = scalar(arena, @model[..], read_base, node.a, 12u32);
+            let right: Atom = scalar(arena, @model[..], read_base, node.b, 12u32);
+            let wanted: u8 = truth((target.raw != 0u128) == equal);
+            match {
+                node.kind == |terms|::SCALAR_KIND_BOOLEAN_NOT -> {
+                    relation_hint(model, |symbolic|::PROP_NODE_EQUAL, left, target, truth(!equal), upper);
+                    expression_hint(arena, model, read_base, node.a, target, !equal, upper, depth - 1u32)
+                },
+                node.kind == |terms|::SCALAR_KIND_BOOLEAN_EQUAL || node.kind == |terms|::SCALAR_KIND_INTEGER_EQUAL -> {
+                    relation_hint(model, |symbolic|::PROP_NODE_EQUAL, left, right, wanted, upper);
+                    expression_hint(arena, model, read_base, node.a, right, wanted == HOLDS, upper, depth - 1u32)
+                },
+                _ -> {
+                    match {
+                        node.kind == |terms|::SCALAR_KIND_INTEGER_LESS_THAN -> relation_hint(model, |symbolic|::PROP_NODE_LESS_THAN, left, right, wanted, upper),
+                        node.kind == |terms|::SCALAR_KIND_INTEGER_LESS_OR_EQUAL ->
+                            relation_hint(model, |symbolic|::PROP_NODE_LESS_OR_EQUAL, left, right, wanted, upper),
+                        node.kind == |terms|::SCALAR_KIND_INTEGER_BITWISE_AND -> {
+                            let mask: u128 = match right.slot != 0u64 && right.raw == 0u128 {
+                                true ->
+                                    match equal {
+                                        true -> target.raw,
+                                        false -> 1u128
+                                    },
+                                false -> right.raw
+                            };
+                            let bits: u128 = match equal {
+                                true -> target.raw,
+                                false -> target.raw ^ (mask & (0u128 -% mask))
+                            };
+                            let source: |symbolic|::ScalarNodeLookup = |symbolic|::symbolic_arena_get_scalar(arena, node.a);
+                            match source.found && (source.node.kind == |terms|::SCALAR_KIND_EXACT_SHIFT_RIGHT || source.node.kind == |terms|::SCALAR_KIND_WRAPPING_SHIFT_RIGHT) {
+                                true -> {
+                                    let base: Atom = scalar(arena, @model[..], read_base, source.node.a, 12u32);
+                                    let count: Atom = scalar(arena, @model[..], read_base, source.node.b, 12u32);
+                                    _ = set_bits(model, base.slot, bits <<% count.raw, mask <<% count.raw, equal);
+                                },
+                                false -> {
+                                    _ = set_bits(model, left.slot, bits, mask, equal);
+                                    _ = set_bits(model, right.slot, bits, bits, equal);
+                                }
+                            };
+                        },
+                        node.kind == |terms|::SCALAR_KIND_EXACT_ADD && equal -> {
+                            let changed: bool8 = suggest(model, left.slot, target.raw -% right.raw, ALL_BITS);
+                            match changed {
+                                true -> {},
+                                false -> {
+                                    _ = suggest(model, right.slot, target.raw -% left.raw, ALL_BITS);
+                                }
+                            };
+                        },
+                        node.kind == |terms|::SCALAR_KIND_EXACT_SUBTRACT && equal -> {
+                            let changed: bool8 = suggest(model, left.slot, target.raw +% right.raw, ALL_BITS);
+                            match changed {
+                                true -> {},
+                                false -> {
+                                    _ = suggest(model, right.slot, left.raw -% target.raw, ALL_BITS);
+                                }
+                            };
+                        },
+                        _ ->
+                            match node.kind == |terms|::SCALAR_KIND_EXACT_MULTIPLY && equal {
+                                false -> {},
+                                true -> {
+                                    let factor: u128 = right.raw;
+                                    let changed: bool8 = match factor > 0u128 {
+                                        true -> suggest(model, left.slot, target.raw / factor, ALL_BITS),
+                                        false -> false
+                                    };
+                                    match changed {
+                                        true -> {},
+                                        false -> {
+                                            _ = product_hint(model, left, right, target.raw, 64u128);
+                                        }
+                                    };
+                                }
+                            }
+                    };
+                    node.kind == |terms|::SCALAR_KIND_INTEGER_LESS_THAN || node.kind == |terms|::SCALAR_KIND_INTEGER_LESS_OR_EQUAL || node.kind == |terms|::SCALAR_KIND_INTEGER_BITWISE_AND
+                        || (equal && (node.kind == |terms|::SCALAR_KIND_EXACT_ADD || node.kind == |terms|::SCALAR_KIND_EXACT_SUBTRACT || node.kind == |terms|::SCALAR_KIND_EXACT_MULTIPLY))
+                }
+            }
+        }
+    };
+    completed
+}
+
+public data Clause [copy] {
+    actual: u8;
+    forced: u8;
+    wanted: u8;
+}
+
+machine observed(
+    clauses: @[Clause],
+    handle: u32,
+    parent: u64
+) -> u8 {
+    let slot: u64 = handle as u64;
+    let outcome: u8 = match slot > 0u64 && slot < parent && slot < clauses.length {
+        true -> clauses[slot].actual,
+        false -> UNKNOWN
+    };
+    outcome
+}
+
+machine members(
+    arena: @|symbolic|::SymbolicPropArena,
+    clauses: @[Clause],
+    node: |symbolic|::PropositionNode,
+    parent: u64,
+    remaining: u32,
+    aggregate: u8,
+    intervals: bool8
+) -> u8
+    terminates by remaining
+    reaches none
+{
+    let decisive: u8 = truth(node.kind == |symbolic|::PROP_NODE_DISJUNCTION);
+    let outcome: u8 = match remaining == 0u32 || aggregate == decisive {
+        true -> aggregate,
+        false -> {
+            let member: |symbolic|::U32HandleLookup = |symbolic|::symbolic_arena_member_at(arena, node, remaining - 1u32);
+            let slot: u64 = member.handle as u64;
+            let actual: u8 = match intervals && slot > 0u64 && slot < parent && slot < clauses.length {
+                true -> clauses[slot].forced,
+                false -> observed(clauses, member.handle, parent)
+            };
+            let next: u8 = match actual == decisive || actual == UNKNOWN {
+                true -> actual,
+                false -> aggregate
+            };
+            members(arena, clauses, node, parent, remaining - 1u32, next, intervals)
+        }
+    };
+    outcome
+}
+
+// Structural subjects are interned by storage version, root and exact path.
+// A case can be observed only when supplied by the path facts.
+machine case_fact(
+    arena: @|symbolic|::SymbolicPropArena,
+    roots: @[u32],
+    node: |symbolic|::PropositionNode,
+    index: u64
+) -> u8
+    requires index <= roots.length
+    terminates by roots.length - index
+    reaches none
+{
+    let outcome: u8 = match index == roots.length {
+        true -> UNKNOWN,
+        false -> {
+            let fact: |symbolic|::PropNodeLookup = |symbolic|::symbolic_arena_get_prop(arena, roots[index]);
+            match fact.found && fact.node.kind == |symbolic|::PROP_NODE_CASE && fact.node.a == node.a {
+                true -> truth(fact.node.b == node.b && fact.node.aux == node.aux),
+                false -> case_fact(arena, roots, node, index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+// Interval facts guide arm selection only. A forced arm still needs
+// a successful concrete evaluation before it can witness a counterexample.
+machine interval_truth(
+    arena: @|symbolic|::SymbolicPropArena,
+    model: @[Assignment],
+    read_base: u64,
+    node: |symbolic|::PropositionNode
+) -> u8 {
+    let left: Atom = scalar(arena, model, read_base, node.a, 12u32);
+    let right: Atom = scalar(arena, model, read_base, node.b, 12u32);
+    let simple: bool8 = (left.slot > 0u64 || is_literal(arena, node.a, false)) && (right.slot > 0u64 || is_literal(arena, node.b, false));
+    let lower_left: u128 = endpoint(model, left, false);
+    let upper_left: u128 = endpoint(model, left, true);
+    let lower_right: u128 = endpoint(model, right, false);
+    let upper_right: u128 = endpoint(model, right, true);
+    let outcome: u8 = match {
+        !simple || !compatible(left.domain, right.domain) -> UNKNOWN,
+        node.kind == |symbolic|::PROP_NODE_EQUAL && (upper_left < lower_right || upper_right < lower_left) -> FAILS,
+        node.kind == |symbolic|::PROP_NODE_EQUAL && lower_left == upper_left && lower_right == upper_right -> truth(lower_left == lower_right),
+        node.kind == |symbolic|::PROP_NODE_LESS_THAN && lower_left >= upper_right -> FAILS,
+        node.kind == |symbolic|::PROP_NODE_LESS_THAN && upper_left < lower_right -> HOLDS,
+        node.kind == |symbolic|::PROP_NODE_LESS_OR_EQUAL && lower_left > upper_right -> FAILS,
+        node.kind == |symbolic|::PROP_NODE_LESS_OR_EQUAL && upper_left <= lower_right -> HOLDS,
+        _ -> UNKNOWN
+    };
+    outcome
+}
+
+machine choose_arm(
+    arena: @|symbolic|::SymbolicPropArena,
+    clauses: @[Clause],
+    node: |symbolic|::PropositionNode,
+    wanted: u8,
+    offset: u32,
+    remaining: u32
+) -> u32
+    terminates by remaining
+    reaches none
+{
+    let outcome: u32 = match remaining > 0u32 && offset < node.b {
+        false -> 0u32,
+        true -> {
+            let member: |symbolic|::U32HandleLookup = |symbolic|::symbolic_arena_member_at(arena, node, offset);
+            let index: u64 = member.handle as u64;
+            match member.found && index > 0u64 && index < clauses.length {
+                false -> 0u32,
+                true ->
+                    match clauses[index].forced == UNKNOWN || clauses[index].forced == wanted {
+                        true -> member.handle,
+                        false -> {
+                            let next: u32 = match offset + 1u32 < node.b {
+                                true -> offset + 1u32,
+                                false -> 0u32
+                            };
+                            choose_arm(arena, clauses, node, wanted, next, remaining - 1u32)
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine evaluate(
+    arena: @|symbolic|::SymbolicPropArena,
+    assumptions: @[u32],
+    axioms: @[u32],
+    model: @[Assignment],
+    read_base: u64,
+    clauses: @mutable [Clause],
+    index: u64,
+    count: u64
+) -> bool8
+    requires index <= count
+    terminates by count - index
+    reaches none
+{
+    let completed: bool8 = match index < count && index < clauses.length && index <= 4294967295u64 {
+        false -> index == count,
+        true -> {
+            let lookup: |symbolic|::PropNodeLookup = |symbolic|::symbolic_arena_get_prop(arena, index as u32);
+            let node: |symbolic|::PropositionNode = lookup.node;
+            let actual: u8 = match {
+                !lookup.found -> UNKNOWN,
+                node.kind == |symbolic|::PROP_NODE_TRUTH -> HOLDS,
+                node.kind == |symbolic|::PROP_NODE_FALSEHOOD -> FAILS,
+                node.kind == |symbolic|::PROP_NODE_CASE -> {
+                    let known: u8 = case_fact(arena, assumptions, node, 0u64);
+                    match known == UNKNOWN {
+                        true -> case_fact(arena, axioms, node, 0u64),
+                        false -> known
+                    }
+                },
+                node.kind >= |symbolic|::PROP_NODE_EQUAL && node.kind <= |symbolic|::PROP_NODE_MATH_LESS_OR_EQUAL -> {
+                    let math: bool8 = node.kind >= |symbolic|::PROP_NODE_MATH_EQUAL;
+                    let left: Atom = operand(arena, model, read_base, node.a, math);
+                    let right: Atom = operand(arena, model, read_base, node.b, math);
+                    compare(node.kind, left, right)
+                },
+                node.kind == |symbolic|::PROP_NODE_CONJUNCTION || node.kind == |symbolic|::PROP_NODE_DISJUNCTION ->
+                    members(arena, @clauses[..], node, index, node.b, truth(node.kind == |symbolic|::PROP_NODE_CONJUNCTION), false),
+                node.kind == |symbolic|::PROP_NODE_IMPLICATION -> {
+                    let premise: u8 = observed(@clauses[..], node.a, index);
+                    let conclusion: u8 = observed(@clauses[..], node.b, index);
+                    match {
+                        premise == FAILS || conclusion == HOLDS -> HOLDS,
+                        premise == HOLDS && conclusion == FAILS -> FAILS,
+                        _ -> UNKNOWN
+                    }
+                },
+                _ -> UNKNOWN
+            };
+            let forced: u8 = match {
+                node.kind == |symbolic|::PROP_NODE_TRUTH || node.kind == |symbolic|::PROP_NODE_FALSEHOOD || node.kind == |symbolic|::PROP_NODE_CASE -> actual,
+                node.kind >= |symbolic|::PROP_NODE_EQUAL && node.kind <= |symbolic|::PROP_NODE_LESS_OR_EQUAL -> interval_truth(arena, model, read_base, node),
+                node.kind == |symbolic|::PROP_NODE_CONJUNCTION || node.kind == |symbolic|::PROP_NODE_DISJUNCTION ->
+                    members(arena, @clauses[..], node, index, node.b, truth(node.kind == |symbolic|::PROP_NODE_CONJUNCTION), true),
+                _ -> UNKNOWN
+            };
+            clauses[index] = Clause { actual: actual, forced: forced, wanted: UNKNOWN };
+            evaluate(arena, assumptions, axioms, model, read_base, clauses, index + 1u64, count)
+        }
+    };
+    completed
+}
+
+machine request(
+    clauses: @mutable [Clause],
+    handle: u32,
+    wanted: u8
+) {
+    let index: u64 = handle as u64;
+    match index > 0u64 && index < clauses.length {
+        true -> {
+            clauses[index].wanted = wanted;
+        },
+        false -> {}
+    };
+}
+
+machine mark_roots(
+    clauses: @mutable [Clause],
+    roots: @[u32],
+    index: u64
+) -> bool8
+    requires index <= roots.length
+    terminates by roots.length - index
+    reaches none
+{
+    let completed: bool8 = match index < roots.length {
+        true -> {
+            request(clauses, roots[index], HOLDS);
+            mark_roots(clauses, roots, index + 1u64)
+        },
+        false -> true
+    };
+    completed
+}
+
+machine mark_members(
+    arena: @|symbolic|::SymbolicPropArena,
+    clauses: @mutable [Clause],
+    node: |symbolic|::PropositionNode,
+    wanted: u8,
+    remaining: u32
+) -> bool8
+    terminates by remaining
+    reaches none
+{
+    let completed: bool8 = match remaining > 0u32 {
+        true -> {
+            let member: |symbolic|::U32HandleLookup = |symbolic|::symbolic_arena_member_at(arena, node, remaining - 1u32);
+            request(clauses, member.handle, wanted);
+            mark_members(arena, clauses, node, wanted, remaining - 1u32)
+        },
+        false -> true
+    };
+    completed
+}
+
+// Traverse parents before children to push required truth values down the DAG.
+// An OR needs just one live arm. Rotate the choice on repair trials.
+machine guide(
+    arena: @|symbolic|::SymbolicPropArena,
+    model: @mutable [Assignment],
+    read_base: u64,
+    clauses: @mutable [Clause],
+    index: u64,
+    trial: u32,
+    repair: bool8
+) -> bool8
+    terminates by index
+    reaches none
+{
+    let completed: bool8 = match index > 0u64 && index < clauses.length && index <= 4294967295u64 {
+        false -> true,
+        true -> {
+            let lookup: |symbolic|::PropNodeLookup = |symbolic|::symbolic_arena_get_prop(arena, index as u32);
+            let node: |symbolic|::PropositionNode = lookup.node;
+            let wanted: u8 = clauses[index].wanted;
+            let upper: bool8 = trial % 2u32 == 1u32;
+            match wanted != UNKNOWN && lookup.found {
+                false -> {},
+                true ->
+                    match {
+                        node.kind == |symbolic|::PROP_NODE_CONJUNCTION || node.kind == |symbolic|::PROP_NODE_DISJUNCTION -> {
+                            let all: bool8 = (node.kind == |symbolic|::PROP_NODE_CONJUNCTION) == (wanted == HOLDS);
+                            let length: u32 = node.b;
+                            match all {
+                                true -> {
+                                    _ = mark_members(arena, clauses, node, wanted, length);
+                                },
+                                false ->
+                                    match length > 0u32 && clauses[index].actual != wanted {
+                                        false -> {},
+                                        true -> {
+                                            let offset: u32 = match upper {
+                                                true -> (length - 1u32) -| ((trial / 2u32) % length),
+                                                false -> (trial / 2u32) % length
+                                            };
+                                            let selected: u32 = choose_arm(arena, @clauses[..], node, wanted, offset, length);
+                                            request(clauses, selected, wanted);
+                                        }
+                                    }
+                            };
+                        },
+                        node.kind == |symbolic|::PROP_NODE_IMPLICATION ->
+                            match wanted == FAILS {
+                                true -> {
+                                    request(clauses, node.a, HOLDS);
+                                    request(clauses, node.b, FAILS);
+                                },
+                                false ->
+                                    match observed(@clauses[..], node.a, index) != FAILS {
+                                        true -> request(clauses, node.b, HOLDS),
+                                        false -> {}
+                                    }
+                            },
+                        node.kind >= |symbolic|::PROP_NODE_EQUAL && node.kind <= |symbolic|::PROP_NODE_MATH_LESS_OR_EQUAL -> {
+                            let math: bool8 = node.kind >= |symbolic|::PROP_NODE_MATH_EQUAL;
+                            let left: Atom = operand(arena, @model[..], read_base, node.a, math);
+                            let right: Atom = operand(arena, @model[..], read_base, node.b, math);
+                            match !math && wanted == HOLDS && (node.kind == |symbolic|::PROP_NODE_LESS_THAN || node.kind == |symbolic|::PROP_NODE_LESS_OR_EQUAL) {
+                                true -> gap_hint(arena, model, read_base, node, left, right, upper),
+                                false -> {}
+                            };
+                            let simple: bool8 = (left.slot > 0u64 || right.slot > 0u64) && (left.slot > 0u64 || is_literal(arena, node.a, math))
+                                && (right.slot > 0u64 || is_literal(arena, node.b, math));
+                            match simple || repair {
+                                true -> relation_hint(model, node.kind, left, right, wanted, upper),
+                                false -> {}
+                            };
+                            match repair && node.kind == |symbolic|::PROP_NODE_EQUAL && compare(node.kind, left, right) != wanted {
+                                true -> {
+                                    _ = expression_hint(arena, model, read_base, node.a, right, wanted == HOLDS, upper, 8u32);
+                                    _ = expression_hint(arena, model, read_base, node.b, left, wanted == HOLDS, upper, 8u32);
+                                },
+                                false -> {}
+                            };
+                        },
+                        _ -> {
+                            clauses[index].wanted = UNKNOWN;
+                        }
+                    }
+            };
+            guide(arena, model, read_base, clauses, index - 1u64, trial, repair)
+        }
+    };
+    completed
+}
+
+machine is_literal(
+    arena: @|symbolic|::SymbolicPropArena,
+    handle: u32,
+    math: bool8
+) -> bool8 {
+    let outcome: bool8 = match math {
+        true -> {
+            let lookup: |symbolic|::MathNodeLookup = |symbolic|::symbolic_arena_get_math(arena, handle);
+            lookup.found && lookup.node.kind == |terms|::MATH_KIND_LITERAL
+        },
+        false -> {
+            let lookup: |symbolic|::ScalarNodeLookup = |symbolic|::symbolic_arena_get_scalar(arena, handle);
+            lookup.found && (lookup.node.kind == |terms|::SCALAR_KIND_BOOLEAN || lookup.node.kind == |terms|::SCALAR_KIND_INTEGER || lookup.node.kind == |terms|::SCALAR_KIND_WIDE_INTEGER)
+        }
+    };
+    outcome
+}
+
+machine all_hold(
+    clauses: @[Clause],
+    roots: @[u32],
+    index: u64,
+    count: u64
+) -> bool8
+    requires index <= roots.length
+    terminates by roots.length - index
+    reaches none
+{
+    let outcome: bool8 = match index == roots.length {
+        true -> true,
+        false ->
+            match observed(clauses, roots[index], count) == HOLDS {
+                true -> all_hold(clauses, roots, index + 1u64, count),
+                false -> false
+            }
+    };
+    outcome
+}
+
+machine try_model(
+    arena: @|symbolic|::SymbolicPropArena,
+    assumptions: @[u32],
+    axioms: @[u32],
+    goal: u32,
+    model: @mutable [Assignment],
+    read_base: u64,
+    clauses: @mutable [Clause],
+    count: u64,
+    trial: u32,
+    remaining: u64
+) -> bool8
+    requires count >= 1u64
+    terminates by remaining
+    reaches none
+{
+    let evaluated: bool8 = evaluate(arena, assumptions, axioms, @model[..], read_base, clauses, 1u64, count);
+    let length: u64 = |symbolic|::symbolic_arena_scalar_len(arena);
+    let valid: bool8 = evaluated && observed(@clauses[..], goal, count) == FAILS && all_hold(@clauses[..], assumptions, 0u64, count) && all_hold(
+        @clauses[..],
+        axioms,
+        0u64,
+        count
+    );
+    let consistent: bool8 = match valid && length <= 4294967295u64 {
+        true -> reads_hold(arena, model, read_base, length as u32),
+        false -> false
+    };
+    let outcome: bool8 = match consistent {
+        true -> true,
+        false ->
+            match remaining > 0u64 {
+                false -> false,
+                true -> {
+                    _ = mark_roots(clauses, assumptions, 0u64);
+                    _ = mark_roots(clauses, axioms, 0u64);
+                    request(clauses, goal, FAILS);
+                    _ = guide(arena, model, read_base, clauses, count - 1u64, trial, remaining <= 2u64);
+                    try_model(arena, assumptions, axioms, goal, model, read_base, clauses, count, trial, remaining - 1u64)
+                }
+            }
+    };
+    outcome
+}
+
+machine search(
+    arena: @|symbolic|::SymbolicPropArena,
+    assumptions: @[u32],
+    axioms: @[u32],
+    goal: u32,
+    model: @mutable [Assignment],
+    read_base: u64,
+    clauses: @mutable [Clause],
+    count: u64,
+    trial: u32,
+    budget: u32,
+    fast: bool8
+) -> SearchResult
+    requires count >= 1u64
+    requires trial <= budget
+    terminates by budget - trial
+    reaches none
+{
+    let outcome: SearchResult = match trial == budget {
+        true -> SearchResult { found: false, trials: trial },
+        false -> {
+            let scalars: u64 = |symbolic|::symbolic_arena_scalar_len(arena);
+            let maths: u64 = |symbolic|::symbolic_arena_math_len(arena);
+            let length: u64 = match scalars > maths {
+                true -> scalars,
+                false -> maths
+            };
+            _ = initialize(arena, model, read_base, length, trial % 2u32 == 1u32);
+            let rounds: u64 = match {
+                fast -> 2u64,
+                count < 6u64 -> 8u64,
+                count > 32u64 -> 34u64,
+                _ -> count + 2u64
+            };
+            let found: bool8 = try_model(arena, assumptions, axioms, goal, model, read_base, clauses, count, trial, rounds);
+            match found {
+                true -> SearchResult { found: true, trials: trial + 1u32 },
+                false -> search(arena, assumptions, axioms, goal, model, read_base, clauses, count, trial + 1u32, budget, fast)
+            }
+        }
+    };
+    outcome
+}
+
+// Bind value IDs directly in 1..=read_base and read terms at read_base + term ID.
+// The caller supplies the complete active context, including SSA equations.
+// Clause scratch uses one-based arena handles. Only a found model is observable.
+public machine find_guided_scalar_counterexample(
+    arena: @|symbolic|::SymbolicPropArena,
+    assumptions: @[u32],
+    axioms: @[u32],
+    goal: u32,
+    speculative: bool8,
+    model: @mutable [Assignment],
+    read_base: u64,
+    clauses: @mutable [Clause]
+) -> SearchResult
+    reaches none
+{
+    let lookup: |symbolic|::PropNodeLookup = |symbolic|::symbolic_arena_get_prop(arena, goal);
+    let count: u64 = |symbolic|::symbolic_arena_prop_len(arena) +| 1u64;
+    let budget: u32 = match {
+        lookup.node.kind == |symbolic|::PROP_NODE_FALSEHOOD -> 6u32,
+        speculative && lookup.node.kind >= |symbolic|::PROP_NODE_EQUAL && lookup.node.kind <= |symbolic|::PROP_NODE_LESS_OR_EQUAL -> 8u32,
+        _ -> 2u32
+    };
+    transition lookup.found && count >= 1u64 && count <= clauses.length && read_base < model.length {
+        true -> search(arena, assumptions, axioms, goal, model, read_base, clauses, count, 0u32, budget, false),
+        false -> SearchResult { found: false, trials: 0u32 }
+    }
+}
+
+// Pre-split probes stop after the two endpoint trials. They share the same
+// validation path and never spend a speculative arm-repair budget.
+public machine has_fast_scalar_counterexample(
+    arena: @|symbolic|::SymbolicPropArena,
+    assumptions: @[u32],
+    axioms: @[u32],
+    goal: u32,
+    model: @mutable [Assignment],
+    read_base: u64,
+    clauses: @mutable [Clause]
+) -> bool8
+    reaches none
+{
+    let count: u64 = |symbolic|::symbolic_arena_prop_len(arena) +| 1u64;
+    let outcome: bool8 = match goal != 0u32 && (goal as u64) < count && count >= 1u64 && count <= clauses.length && read_base < model.length {
+        false -> false,
+        true -> {
+            let witness: SearchResult = search(arena, assumptions, axioms, goal, model, read_base, clauses, count, 0u32, 2u32, true);
+            witness.found
+        }
+    };
+    outcome
+}

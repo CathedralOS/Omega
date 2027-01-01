@@ -1,0 +1,737 @@
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as terms;
+use {lowered_program_names}/proofs/symbolic_arena.omg as symbolic;
+use {lowered_program_names}/values/values.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use guided.omg;
+
+public trait GuidedTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine expect(
+    condition: bool8
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine check_model(
+    arena: @|symbolic|::SymbolicPropArena,
+    assumptions: @[u32],
+    axioms: @[u32],
+    goal: u32,
+    expected: bool8,
+    slot: u64,
+    raw: u128
+)
+    crashes? Trap
+{
+    mutable model: [|guided|::Assignment; 20];
+    mutable clauses: [|guided|::Clause; 32];
+    let outcome: |guided|::SearchResult = |guided|::find_guided_scalar_counterexample(
+        arena,
+        assumptions,
+        axioms,
+        goal,
+        false,
+        @mutable model[..],
+        4u64,
+        @mutable clauses[..]
+    );
+    expect(outcome.found == expected);
+    expect(outcome.trials <= 6u32);
+    match expected && slot > 0u64 && slot < 20u64 {
+        true -> {
+            expect(model[slot].raw == raw);
+            expect(outcome.trials <= 2u32);
+        },
+        false -> {}
+    };
+}
+
+public machine test_guided_bounds_equations_and_axioms()
+    satisfies GuidedTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |symbolic|::symbolic_arena_create() {
+        |symbolic|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |symbolic|::SymbolicPropArenaCreateOutcome::Ok { arena as created } -> {
+            mutable arena: |symbolic|::SymbolicPropArena = move created;
+            let empty: [u32; 0] = [];
+            let integer_type: u32 = |symbolic|::symbolic_arena_intern_int_type(
+                @mutable arena,
+                |symbolic|::IntTypeRow {
+                    carrier: |values|::INT_CARRIER_FIXED,
+                    sign: |values|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    bits: 8u16
+                }
+            );
+            let scalar_type: u32 = |symbolic|::symbolic_arena_intern_scalar_type(
+                @mutable arena,
+                |symbolic|::ScalarTypeRow {
+                    kind: |values|::SCALAR_TYPE_INTEGER,
+                    int_carrier: |values|::INT_CARRIER_FIXED,
+                    int_sign: |values|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    float_format: |values|::IEEE_FMT_NONE,
+                    int_bits: 8u16,
+                    callable_contract_id: 0u64
+                }
+            );
+            let first: u32 = |symbolic|::symbolic_arena_intern_scalar_value(@mutable arena, 1u32, scalar_type);
+            let second: u32 = |symbolic|::symbolic_arena_intern_scalar_value(@mutable arena, 2u32, scalar_type);
+            let seven: u32 = |symbolic|::symbolic_arena_intern_scalar_int(@mutable arena, integer_type, 7u64, false);
+            let eight: u32 = |symbolic|::symbolic_arena_intern_scalar_int(@mutable arena, integer_type, 8u64, false);
+            let one: u32 = |symbolic|::symbolic_arena_intern_scalar_int(@mutable arena, integer_type, 1u64, false);
+            let bound: u32 = |symbolic|::symbolic_arena_intern_scalar_relation(@mutable arena, |symbolic|::PROP_NODE_LESS_OR_EQUAL, seven, first);
+            let sum: u32 = |symbolic|::symbolic_arena_intern_scalar_binary(@mutable arena, |terms|::SCALAR_KIND_EXACT_ADD, first, one, integer_type);
+            let definition: u32 = |symbolic|::symbolic_arena_intern_scalar_relation(@mutable arena, |symbolic|::PROP_NODE_EQUAL, second, sum);
+            let wrong: u32 = |symbolic|::symbolic_arena_intern_scalar_relation(@mutable arena, |symbolic|::PROP_NODE_LESS_THAN, second, eight);
+            let right: u32 = |symbolic|::symbolic_arena_intern_scalar_relation(@mutable arena, |symbolic|::PROP_NODE_LESS_OR_EQUAL, eight, second);
+            let guards: [u32; 1] = [bound];
+            let equations: [u32; 1] = [definition];
+            check_model(@arena, @guards[..], @equations[..], wrong, true, 1u64, 7u128);
+            check_model(@arena, @guards[..], @equations[..], right, false, 0u64, 0u128);
+            let conflict: [u32; 2] = [definition, wrong];
+            check_model(@arena, @guards[..], @conflict[..], right, false, 0u64, 0u128);
+            check_model(@arena, @empty[..], @empty[..], 0u32, false, 0u64, 0u128);
+            |symbolic|::symbolic_arena_release(move arena);
+        }
+    };
+}
+
+public machine test_guided_signed_endpoints_and_overflow()
+    satisfies GuidedTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |symbolic|::symbolic_arena_create() {
+        |symbolic|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |symbolic|::SymbolicPropArenaCreateOutcome::Ok { arena as created } -> {
+            mutable arena: |symbolic|::SymbolicPropArena = move created;
+            let empty: [u32; 0] = [];
+            let integer_type: u32 = |symbolic|::symbolic_arena_intern_int_type(
+                @mutable arena,
+                |symbolic|::IntTypeRow {
+                    carrier: |values|::INT_CARRIER_FIXED,
+                    sign: |values|::SYMBOLIC_INT_SIGN_SIGNED,
+                    bits: 8u16
+                }
+            );
+            let scalar_type: u32 = |symbolic|::symbolic_arena_intern_scalar_type(
+                @mutable arena,
+                |symbolic|::ScalarTypeRow {
+                    kind: |values|::SCALAR_TYPE_INTEGER,
+                    int_carrier: |values|::INT_CARRIER_FIXED,
+                    int_sign: |values|::SYMBOLIC_INT_SIGN_SIGNED,
+                    float_format: |values|::IEEE_FMT_NONE,
+                    int_bits: 8u16,
+                    callable_contract_id: 0u64
+                }
+            );
+            let first: u32 = |symbolic|::symbolic_arena_intern_scalar_value(@mutable arena, 1u32, scalar_type);
+            let minimum: u32 = |symbolic|::symbolic_arena_intern_scalar_int(@mutable arena, integer_type, 128u64, true);
+            let next_value: u32 = |symbolic|::symbolic_arena_intern_scalar_int(@mutable arena, integer_type, 127u64, true);
+            let one: u32 = |symbolic|::symbolic_arena_intern_scalar_int(@mutable arena, integer_type, 1u64, false);
+            let at_minimum: u32 = |symbolic|::symbolic_arena_intern_scalar_relation(@mutable arena, |symbolic|::PROP_NODE_EQUAL, first, minimum);
+            let guards: [u32; 1] = [at_minimum];
+            let less: u32 = |symbolic|::symbolic_arena_intern_scalar_relation(@mutable arena, |symbolic|::PROP_NODE_LESS_THAN, first, next_value);
+            let equal: u32 = |symbolic|::symbolic_arena_intern_scalar_relation(@mutable arena, |symbolic|::PROP_NODE_EQUAL, first, next_value);
+            check_model(@arena, @guards[..], @empty[..], equal, true, 1u64, 128u128);
+            check_model(@arena, @guards[..], @empty[..], less, false, 0u64, 0u128);
+            let overflow: u32 = |symbolic|::symbolic_arena_intern_scalar_binary(@mutable arena, |terms|::SCALAR_KIND_EXACT_SUBTRACT, first, one, integer_type);
+            let invalid: u32 = |symbolic|::symbolic_arena_intern_scalar_relation(@mutable arena, |symbolic|::PROP_NODE_EQUAL, overflow, one);
+            check_model(@arena, @guards[..], @empty[..], invalid, false, 0u64, 0u128);
+            |symbolic|::symbolic_arena_release(move arena);
+        }
+    };
+}
+
+public machine test_guided_masked_bits_and_contradictions()
+    satisfies GuidedTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |symbolic|::symbolic_arena_create() {
+        |symbolic|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |symbolic|::SymbolicPropArenaCreateOutcome::Ok { arena as created } -> {
+            mutable arena: |symbolic|::SymbolicPropArena = move created;
+            let empty: [u32; 0] = [];
+            let integer_type: u32 = |symbolic|::symbolic_arena_intern_int_type(
+                @mutable arena,
+                |symbolic|::IntTypeRow {
+                    carrier: |values|::INT_CARRIER_FIXED,
+                    sign: |values|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    bits: 8u16
+                }
+            );
+            let scalar_type: u32 = |symbolic|::symbolic_arena_intern_scalar_type(
+                @mutable arena,
+                |symbolic|::ScalarTypeRow {
+                    kind: |values|::SCALAR_TYPE_INTEGER,
+                    int_carrier: |values|::INT_CARRIER_FIXED,
+                    int_sign: |values|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    float_format: |values|::IEEE_FMT_NONE,
+                    int_bits: 8u16,
+                    callable_contract_id: 0u64
+                }
+            );
+            let first: u32 = |symbolic|::symbolic_arena_intern_scalar_value(@mutable arena, 1u32, scalar_type);
+            let mask: u32 = |symbolic|::symbolic_arena_intern_scalar_int(@mutable arena, integer_type, 15u64, false);
+            let bits: u32 = |symbolic|::symbolic_arena_intern_scalar_int(@mutable arena, integer_type, 10u64, false);
+            let zero: u32 = |symbolic|::symbolic_arena_intern_scalar_int(@mutable arena, integer_type, 0u64, false);
+            let field: u32 = |symbolic|::symbolic_arena_intern_scalar_binary(
+                @mutable arena,
+                |terms|::SCALAR_KIND_INTEGER_BITWISE_AND,
+                first,
+                mask,
+                integer_type
+            );
+            let required: u32 = |symbolic|::symbolic_arena_intern_scalar_relation(@mutable arena, |symbolic|::PROP_NODE_EQUAL, field, bits);
+            let excluded: u32 = |symbolic|::symbolic_arena_intern_scalar_relation(@mutable arena, |symbolic|::PROP_NODE_EQUAL, field, zero);
+            let premises: [u32; 1] = [required];
+            check_model(@arena, @premises[..], @empty[..], excluded, true, 1u64, 10u128);
+            check_model(@arena, @premises[..], @empty[..], required, false, 0u64, 0u128);
+            let impossible: [u32; 2] = [required, excluded];
+            let bottom: u32 = |symbolic|::symbolic_arena_intern_falsehood(@mutable arena);
+            check_model(@arena, @impossible[..], @empty[..], bottom, false, 0u64, 0u128);
+            |symbolic|::symbolic_arena_release(move arena);
+        }
+    };
+}
+
+public machine test_guided_dynamic_read_congruence()
+    satisfies GuidedTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |symbolic|::symbolic_arena_create() {
+        |symbolic|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |symbolic|::SymbolicPropArenaCreateOutcome::Ok { arena as created } -> {
+            mutable arena: |symbolic|::SymbolicPropArena = move created;
+            let empty: [u32; 0] = [];
+            let integer_type: u32 = |symbolic|::symbolic_arena_intern_int_type(
+                @mutable arena,
+                |symbolic|::IntTypeRow {
+                    carrier: |values|::INT_CARRIER_FIXED,
+                    sign: |values|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    bits: 8u16
+                }
+            );
+            let scalar_type: u32 = |symbolic|::symbolic_arena_intern_scalar_type(
+                @mutable arena,
+                |symbolic|::ScalarTypeRow {
+                    kind: |values|::SCALAR_TYPE_INTEGER,
+                    int_carrier: |values|::INT_CARRIER_FIXED,
+                    int_sign: |values|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    float_format: |values|::IEEE_FMT_NONE,
+                    int_bits: 8u16,
+                    callable_contract_id: 0u64
+                }
+            );
+            let first: u32 = |symbolic|::symbolic_arena_intern_scalar_value(@mutable arena, 1u32, scalar_type);
+            let zero: u32 = |symbolic|::symbolic_arena_intern_scalar_int(@mutable arena, integer_type, 0u64, false);
+            let one: u32 = |symbolic|::symbolic_arena_intern_scalar_int(@mutable arena, integer_type, 1u64, false);
+            let dynamic_read_path: [|symbolic|::ReadStepRow; 1] = [|symbolic|::ReadStepRow { proj_kind: |terms|::PROJ_INDEX, path_seg_kind: 0u8, payload: 0u64, index_term_id: first }];
+            let dynamic_read: u32 = |symbolic|::symbolic_arena_intern_scalar_structural_read(
+                @mutable arena,
+                |terms|::PLACE_VERSION_CURRENT,
+                7u64,
+                scalar_type,
+                @dynamic_read_path[..]
+            );
+            let constant_read_path: [|symbolic|::ReadStepRow; 1] = [|symbolic|::ReadStepRow { proj_kind: |terms|::PROJ_INDEX, path_seg_kind: 0u8, payload: 0u64, index_term_id: zero }];
+            let constant_read: u32 = |symbolic|::symbolic_arena_intern_scalar_structural_read(
+                @mutable arena,
+                |terms|::PLACE_VERSION_CURRENT,
+                7u64,
+                scalar_type,
+                @constant_read_path[..]
+            );
+            let other_read_path: [|symbolic|::ReadStepRow; 1] = [|symbolic|::ReadStepRow { proj_kind: |terms|::PROJ_INDEX, path_seg_kind: 0u8, payload: 0u64, index_term_id: zero }];
+            let other_read: u32 = |symbolic|::symbolic_arena_intern_scalar_structural_read(
+                @mutable arena,
+                |terms|::PLACE_VERSION_CURRENT,
+                8u64,
+                scalar_type,
+                @other_read_path[..]
+            );
+            let fixed: u32 = |symbolic|::symbolic_arena_intern_scalar_relation(@mutable arena, |symbolic|::PROP_NODE_EQUAL, first, zero);
+            let loaded: u32 = |symbolic|::symbolic_arena_intern_scalar_relation(@mutable arena, |symbolic|::PROP_NODE_EQUAL, dynamic_read, one);
+            let alias: u32 = |symbolic|::symbolic_arena_intern_scalar_relation(@mutable arena, |symbolic|::PROP_NODE_EQUAL, constant_read, one);
+            let independent: u32 = |symbolic|::symbolic_arena_intern_scalar_relation(@mutable arena, |symbolic|::PROP_NODE_EQUAL, other_read, one);
+            let guards: [u32; 2] = [fixed, loaded];
+            check_model(@arena, @guards[..], @empty[..], independent, true, 1u64, 0u128);
+            check_model(@arena, @guards[..], @empty[..], alias, false, 0u64, 0u128);
+            let other_index: u32 = |symbolic|::symbolic_arena_intern_scalar_relation(@mutable arena, |symbolic|::PROP_NODE_EQUAL, first, one);
+            let distinct: [u32; 2] = [other_index, loaded];
+            check_model(@arena, @distinct[..], @empty[..], alias, true, 1u64, 1u128);
+            |symbolic|::symbolic_arena_release(move arena);
+        }
+    };
+}
+
+public machine test_guided_math_order_and_unsigned_conversion()
+    satisfies GuidedTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |symbolic|::symbolic_arena_create() {
+        |symbolic|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |symbolic|::SymbolicPropArenaCreateOutcome::Ok { arena as created } -> {
+            mutable arena: |symbolic|::SymbolicPropArena = move created;
+            let empty: [u32; 0] = [];
+            let integer_type: u32 = |symbolic|::symbolic_arena_intern_int_type(
+                @mutable arena,
+                |symbolic|::IntTypeRow {
+                    carrier: |values|::INT_CARRIER_FIXED,
+                    sign: |values|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    bits: 8u16
+                }
+            );
+            let scalar_type: u32 = |symbolic|::symbolic_arena_intern_scalar_type(
+                @mutable arena,
+                |symbolic|::ScalarTypeRow {
+                    kind: |values|::SCALAR_TYPE_INTEGER,
+                    int_carrier: |values|::INT_CARRIER_FIXED,
+                    int_sign: |values|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    float_format: |values|::IEEE_FMT_NONE,
+                    int_bits: 8u16,
+                    callable_contract_id: 0u64
+                }
+            );
+            let first: u32 = |symbolic|::symbolic_arena_intern_scalar_value(@mutable arena, 1u32, scalar_type);
+            let second: u32 = |symbolic|::symbolic_arena_intern_scalar_value(@mutable arena, 2u32, scalar_type);
+            let left: u32 = |symbolic|::symbolic_arena_intern_math_value(@mutable arena, integer_type, 1u32);
+            let right: u32 = |symbolic|::symbolic_arena_intern_math_value(@mutable arena, integer_type, 2u32);
+            let one: u32 = |symbolic|::symbolic_arena_intern_math_literal_inline(@mutable arena, 1u64, false);
+            let two: u32 = |symbolic|::symbolic_arena_intern_math_literal_inline(@mutable arena, 2u64, false);
+            let minus_one: u32 = |symbolic|::symbolic_arena_intern_math_literal_inline(@mutable arena, 1u64, true);
+            let fixed: u32 = |symbolic|::symbolic_arena_intern_math_relation(@mutable arena, |symbolic|::PROP_NODE_MATH_EQUAL, left, one);
+            let ordered: u32 = |symbolic|::symbolic_arena_intern_math_relation(@mutable arena, |symbolic|::PROP_NODE_MATH_LESS_THAN, left, right);
+            let limit: u32 = |symbolic|::symbolic_arena_intern_math_relation(@mutable arena, |symbolic|::PROP_NODE_MATH_LESS_OR_EQUAL, right, two);
+            let negative: u32 = |symbolic|::symbolic_arena_intern_math_relation(@mutable arena, |symbolic|::PROP_NODE_MATH_EQUAL, left, minus_one);
+            let bottom: u32 = |symbolic|::symbolic_arena_intern_falsehood(@mutable arena);
+            let guards: [u32; 3] = [fixed, ordered, limit];
+            let impossible: [u32; 4] = [fixed, ordered, limit, negative];
+            check_model(@arena, @guards[..], @empty[..], bottom, true, 2u64, 2u128);
+            check_model(@arena, @impossible[..], @empty[..], bottom, false, 0u64, 0u128);
+            |symbolic|::symbolic_arena_release(move arena);
+        }
+    };
+}
+
+public machine test_guided_later_disjunction_and_implication()
+    satisfies GuidedTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |symbolic|::symbolic_arena_create() {
+        |symbolic|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |symbolic|::SymbolicPropArenaCreateOutcome::Ok { arena as created } -> {
+            mutable arena: |symbolic|::SymbolicPropArena = move created;
+            let empty: [u32; 0] = [];
+            let integer_type: u32 = |symbolic|::symbolic_arena_intern_int_type(
+                @mutable arena,
+                |symbolic|::IntTypeRow {
+                    carrier: |values|::INT_CARRIER_FIXED,
+                    sign: |values|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    bits: 8u16
+                }
+            );
+            let scalar_type: u32 = |symbolic|::symbolic_arena_intern_scalar_type(
+                @mutable arena,
+                |symbolic|::ScalarTypeRow {
+                    kind: |values|::SCALAR_TYPE_INTEGER,
+                    int_carrier: |values|::INT_CARRIER_FIXED,
+                    int_sign: |values|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    float_format: |values|::IEEE_FMT_NONE,
+                    int_bits: 8u16,
+                    callable_contract_id: 0u64
+                }
+            );
+            let first: u32 = |symbolic|::symbolic_arena_intern_scalar_value(@mutable arena, 1u32, scalar_type);
+            let zero: u32 = |symbolic|::symbolic_arena_intern_scalar_int(@mutable arena, integer_type, 0u64, false);
+            let five: u32 = |symbolic|::symbolic_arena_intern_scalar_int(@mutable arena, integer_type, 5u64, false);
+            let zero_arm: u32 = |symbolic|::symbolic_arena_intern_scalar_relation(@mutable arena, |symbolic|::PROP_NODE_EQUAL, first, zero);
+            let five_arm: u32 = |symbolic|::symbolic_arena_intern_scalar_relation(@mutable arena, |symbolic|::PROP_NODE_EQUAL, first, five);
+            let arms: [u32; 2] = [zero_arm, five_arm];
+            let choice: u32 = |symbolic|::symbolic_arena_intern_disjunction(@mutable arena, @arms[..]);
+            let guards: [u32; 1] = [choice];
+            check_model(@arena, @guards[..], @empty[..], zero_arm, true, 1u64, 5u128);
+            let valid: u32 = |symbolic|::symbolic_arena_intern_implication(@mutable arena, choice, choice);
+            check_model(@arena, @guards[..], @empty[..], valid, false, 0u64, 0u128);
+            let fixed: [u32; 1] = [zero_arm];
+            check_model(@arena, @guards[..], @fixed[..], zero_arm, false, 0u64, 0u128);
+            |symbolic|::symbolic_arena_release(move arena);
+        }
+    };
+}
+
+public machine test_guided_unsigned_gaps_and_byte_guards()
+    satisfies GuidedTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |symbolic|::symbolic_arena_create() {
+        |symbolic|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |symbolic|::SymbolicPropArenaCreateOutcome::Ok { arena as created } -> {
+            mutable arena: |symbolic|::SymbolicPropArena = move created;
+            let empty: [u32; 0] = [];
+            let integer_type: u32 = |symbolic|::symbolic_arena_intern_int_type(
+                @mutable arena,
+                |symbolic|::IntTypeRow {
+                    carrier: |values|::INT_CARRIER_FIXED,
+                    sign: |values|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    bits: 8u16
+                }
+            );
+            let scalar_type: u32 = |symbolic|::symbolic_arena_intern_scalar_type(
+                @mutable arena,
+                |symbolic|::ScalarTypeRow {
+                    kind: |values|::SCALAR_TYPE_INTEGER,
+                    int_carrier: |values|::INT_CARRIER_FIXED,
+                    int_sign: |values|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    float_format: |values|::IEEE_FMT_NONE,
+                    int_bits: 8u16,
+                    callable_contract_id: 0u64
+                }
+            );
+            let first: u32 = |symbolic|::symbolic_arena_intern_scalar_value(@mutable arena, 1u32, scalar_type);
+            let middle: u32 = |symbolic|::symbolic_arena_intern_scalar_value(@mutable arena, 2u32, scalar_type);
+            let end_value: u32 = |symbolic|::symbolic_arena_intern_scalar_value(@mutable arena, 3u32, scalar_type);
+            let one: u32 = |symbolic|::symbolic_arena_intern_scalar_int(@mutable arena, integer_type, 1u64, false);
+            let two: u32 = |symbolic|::symbolic_arena_intern_scalar_int(@mutable arena, integer_type, 2u64, false);
+            let distance: u32 = |symbolic|::symbolic_arena_intern_scalar_binary(
+                @mutable arena,
+                |terms|::SCALAR_KIND_EXACT_SUBTRACT,
+                end_value,
+                first,
+                integer_type
+            );
+            let successor: u32 = |symbolic|::symbolic_arena_intern_scalar_binary(@mutable arena, |terms|::SCALAR_KIND_EXACT_ADD, first, one, integer_type);
+            let minimum: u32 = |symbolic|::symbolic_arena_intern_scalar_relation(@mutable arena, |symbolic|::PROP_NODE_LESS_OR_EQUAL, two, distance);
+            let next_bound: u32 = |symbolic|::symbolic_arena_intern_scalar_relation(@mutable arena, |symbolic|::PROP_NODE_LESS_OR_EQUAL, successor, middle);
+            let interior: u32 = |symbolic|::symbolic_arena_intern_scalar_relation(@mutable arena, |symbolic|::PROP_NODE_LESS_THAN, middle, end_value);
+            let too_short: u32 = |symbolic|::symbolic_arena_intern_scalar_relation(@mutable arena, |symbolic|::PROP_NODE_LESS_OR_EQUAL, end_value, one);
+            let guards: [u32; 3] = [minimum, next_bound, interior];
+            let byte_predicate: u32 = |symbolic|::symbolic_arena_intern_scalar_byte_seq_predicate(@mutable arena, 0u8, 1u64, end_value, @empty[..]);
+            let enabled: u32 = |symbolic|::symbolic_arena_intern_scalar_bool(@mutable arena, true);
+            let condition: u32 = |symbolic|::symbolic_arena_intern_scalar_relation(@mutable arena, |symbolic|::PROP_NODE_EQUAL, byte_predicate, enabled);
+            let nonzero: u32 = |symbolic|::symbolic_arena_intern_scalar_relation(@mutable arena, |symbolic|::PROP_NODE_LESS_OR_EQUAL, one, middle);
+            let guarded: u32 = |symbolic|::symbolic_arena_intern_implication(@mutable arena, condition, nonzero);
+            let axioms: [u32; 1] = [guarded];
+            check_model(@arena, @guards[..], @axioms[..], too_short, true, 3u64, 2u128);
+            check_model(@arena, @guards[..], @axioms[..], nonzero, false, 0u64, 0u128);
+            let contradiction: [u32; 2] = [too_short, guarded];
+            let bottom: u32 = |symbolic|::symbolic_arena_intern_falsehood(@mutable arena);
+            check_model(@arena, @guards[..], @contradiction[..], bottom, false, 0u64, 0u128);
+            let opaque: [u32; 1] = [condition];
+            check_model(@arena, @guards[..], @opaque[..], bottom, false, 0u64, 0u128);
+            |symbolic|::symbolic_arena_release(move arena);
+        }
+    };
+}
+
+public machine test_guided_join_product_and_conflicting_bound()
+    satisfies GuidedTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |symbolic|::symbolic_arena_create() {
+        |symbolic|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |symbolic|::SymbolicPropArenaCreateOutcome::Ok { arena as created } -> {
+            mutable arena: |symbolic|::SymbolicPropArena = move created;
+            let empty: [u32; 0] = [];
+            let integer_type: u32 = |symbolic|::symbolic_arena_intern_int_type(
+                @mutable arena,
+                |symbolic|::IntTypeRow {
+                    carrier: |values|::INT_CARRIER_FIXED,
+                    sign: |values|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    bits: 8u16
+                }
+            );
+            let scalar_type: u32 = |symbolic|::symbolic_arena_intern_scalar_type(
+                @mutable arena,
+                |symbolic|::ScalarTypeRow {
+                    kind: |values|::SCALAR_TYPE_INTEGER,
+                    int_carrier: |values|::INT_CARRIER_FIXED,
+                    int_sign: |values|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    float_format: |values|::IEEE_FMT_NONE,
+                    int_bits: 8u16,
+                    callable_contract_id: 0u64
+                }
+            );
+            let first: u32 = |symbolic|::symbolic_arena_intern_scalar_value(@mutable arena, 1u32, scalar_type);
+            let second: u32 = |symbolic|::symbolic_arena_intern_scalar_value(@mutable arena, 2u32, scalar_type);
+            let third: u32 = |symbolic|::symbolic_arena_intern_scalar_value(@mutable arena, 3u32, scalar_type);
+            let three: u32 = |symbolic|::symbolic_arena_intern_scalar_int(@mutable arena, integer_type, 3u64, false);
+            let four: u32 = |symbolic|::symbolic_arena_intern_scalar_int(@mutable arena, integer_type, 4u64, false);
+            let twelve: u32 = |symbolic|::symbolic_arena_intern_scalar_int(@mutable arena, integer_type, 12u64, false);
+            let zero: u32 = |symbolic|::symbolic_arena_intern_scalar_int(@mutable arena, integer_type, 0u64, false);
+            let product: u32 = |symbolic|::symbolic_arena_intern_scalar_binary(@mutable arena, |terms|::SCALAR_KIND_EXACT_MULTIPLY, first, second, integer_type);
+            let equation: u32 = |symbolic|::symbolic_arena_intern_scalar_relation(@mutable arena, |symbolic|::PROP_NODE_EQUAL, third, product);
+            let zero_case: u32 = |symbolic|::symbolic_arena_intern_scalar_relation(@mutable arena, |symbolic|::PROP_NODE_EQUAL, third, zero);
+            let arms: [u32; 2] = [equation, zero_case];
+            let join: u32 = |symbolic|::symbolic_arena_intern_disjunction(@mutable arena, @arms[..]);
+            let first_limit: u32 = |symbolic|::symbolic_arena_intern_scalar_relation(@mutable arena, |symbolic|::PROP_NODE_LESS_OR_EQUAL, first, three);
+            let second_limit: u32 = |symbolic|::symbolic_arena_intern_scalar_relation(@mutable arena, |symbolic|::PROP_NODE_LESS_OR_EQUAL, second, four);
+            let target: u32 = |symbolic|::symbolic_arena_intern_scalar_relation(@mutable arena, |symbolic|::PROP_NODE_EQUAL, third, twelve);
+            let unreachable: u32 = |symbolic|::symbolic_arena_intern_scalar_relation(@mutable arena, |symbolic|::PROP_NODE_LESS_THAN, first, three);
+            let premises: [u32; 4] = [join, first_limit, second_limit, target];
+            check_model(@arena, @premises[..], @empty[..], unreachable, true, 1u64, 3u128);
+            let impossible: [u32; 1] = [unreachable];
+            let bottom: u32 = |symbolic|::symbolic_arena_intern_falsehood(@mutable arena);
+            check_model(@arena, @premises[..], @impossible[..], bottom, false, 0u64, 0u128);
+            |symbolic|::symbolic_arena_release(move arena);
+        }
+    };
+}
+
+public machine test_guided_boolean_disequality_and_negated_goal()
+    satisfies GuidedTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |symbolic|::symbolic_arena_create() {
+        |symbolic|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |symbolic|::SymbolicPropArenaCreateOutcome::Ok { arena as created } -> {
+            mutable arena: |symbolic|::SymbolicPropArena = move created;
+            let empty: [u32; 0] = [];
+            let integer_type: u32 = |symbolic|::symbolic_arena_intern_int_type(
+                @mutable arena,
+                |symbolic|::IntTypeRow {
+                    carrier: |values|::INT_CARRIER_FIXED,
+                    sign: |values|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    bits: 8u16
+                }
+            );
+            let scalar_type: u32 = |symbolic|::symbolic_arena_intern_scalar_type(
+                @mutable arena,
+                |symbolic|::ScalarTypeRow {
+                    kind: |values|::SCALAR_TYPE_INTEGER,
+                    int_carrier: |values|::INT_CARRIER_FIXED,
+                    int_sign: |values|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    float_format: |values|::IEEE_FMT_NONE,
+                    int_bits: 8u16,
+                    callable_contract_id: 0u64
+                }
+            );
+            let first: u32 = |symbolic|::symbolic_arena_intern_scalar_value(@mutable arena, 1u32, scalar_type);
+            let boolean_type: u32 = |symbolic|::symbolic_arena_intern_scalar_type(
+                @mutable arena,
+                |symbolic|::ScalarTypeRow {
+                    kind: |values|::SCALAR_TYPE_BOOLEAN,
+                    int_carrier: 0u8,
+                    int_sign: 0u8,
+                    float_format: 0u8,
+                    int_bits: 0u16,
+                    callable_contract_id: 0u64
+                }
+            );
+            let flag: u32 = |symbolic|::symbolic_arena_intern_scalar_value(@mutable arena, 2u32, boolean_type);
+            let other_flag: u32 = |symbolic|::symbolic_arena_intern_scalar_value(@mutable arena, 3u32, boolean_type);
+            let disabled: u32 = |symbolic|::symbolic_arena_intern_scalar_bool(@mutable arena, false);
+            let equal_flags: u32 = |symbolic|::symbolic_arena_intern_scalar_binary(@mutable arena, |terms|::SCALAR_KIND_BOOLEAN_EQUAL, flag, other_flag, 0u32);
+            let different: u32 = |symbolic|::symbolic_arena_intern_scalar_relation(@mutable arena, |symbolic|::PROP_NODE_EQUAL, equal_flags, disabled);
+            let same: u32 = |symbolic|::symbolic_arena_intern_scalar_relation(@mutable arena, |symbolic|::PROP_NODE_EQUAL, flag, other_flag);
+            let not_flag: u32 = |symbolic|::symbolic_arena_intern_scalar_unary(@mutable arena, |terms|::SCALAR_KIND_BOOLEAN_NOT, flag, 0u32, 0u32);
+            let opposite: u32 = |symbolic|::symbolic_arena_intern_scalar_relation(@mutable arena, |symbolic|::PROP_NODE_EQUAL, not_flag, other_flag);
+            let premises: [u32; 1] = [different];
+            check_model(@arena, @premises[..], @empty[..], same, true, 0u64, 0u128);
+            check_model(@arena, @premises[..], @empty[..], opposite, false, 0u64, 0u128);
+            let zero: u32 = |symbolic|::symbolic_arena_intern_scalar_int(@mutable arena, integer_type, 0u64, false);
+            let nonnegative: u32 = |symbolic|::symbolic_arena_intern_scalar_relation(@mutable arena, |symbolic|::PROP_NODE_LESS_OR_EQUAL, zero, first);
+            check_model(@arena, @premises[..], @empty[..], nonnegative, false, 0u64, 0u128);
+            |symbolic|::symbolic_arena_release(move arena);
+        }
+    };
+}
+
+public machine test_guided_case_subject_consistency()
+    satisfies GuidedTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |symbolic|::symbolic_arena_create() {
+        |symbolic|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |symbolic|::SymbolicPropArenaCreateOutcome::Ok { arena as created } -> {
+            mutable arena: |symbolic|::SymbolicPropArena = move created;
+            let empty: [u32; 0] = [];
+            let integer_type: u32 = |symbolic|::symbolic_arena_intern_int_type(
+                @mutable arena,
+                |symbolic|::IntTypeRow {
+                    carrier: |values|::INT_CARRIER_FIXED,
+                    sign: |values|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    bits: 8u16
+                }
+            );
+            let scalar_type: u32 = |symbolic|::symbolic_arena_intern_scalar_type(
+                @mutable arena,
+                |symbolic|::ScalarTypeRow {
+                    kind: |values|::SCALAR_TYPE_INTEGER,
+                    int_carrier: |values|::INT_CARRIER_FIXED,
+                    int_sign: |values|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    float_format: |values|::IEEE_FMT_NONE,
+                    int_bits: 8u16,
+                    callable_contract_id: 0u64
+                }
+            );
+            let first: u32 = |symbolic|::symbolic_arena_intern_scalar_value(@mutable arena, 1u32, scalar_type);
+            let path: [|symbolic|::PathSegmentRow; 0] = [];
+            let subject: u32 = |symbolic|::symbolic_arena_intern_case_subject(@mutable arena, 14u64, @path[..]);
+            let left_case: u32 = |symbolic|::symbolic_arena_intern_case_membership(@mutable arena, subject, 1u64);
+            let right_case: u32 = |symbolic|::symbolic_arena_intern_case_membership(@mutable arena, subject, 2u64);
+            let zero: u32 = |symbolic|::symbolic_arena_intern_scalar_int(@mutable arena, integer_type, 0u64, false);
+            let at_zero: u32 = |symbolic|::symbolic_arena_intern_scalar_relation(@mutable arena, |symbolic|::PROP_NODE_EQUAL, first, zero);
+            let guards: [u32; 2] = [at_zero, left_case];
+            let conflict: [u32; 1] = [right_case];
+            check_model(@arena, @guards[..], @empty[..], right_case, true, 1u64, 0u128);
+            check_model(@arena, @guards[..], @empty[..], left_case, false, 0u64, 0u128);
+            let bottom: u32 = |symbolic|::symbolic_arena_intern_falsehood(@mutable arena);
+            check_model(@arena, @guards[..], @conflict[..], bottom, false, 0u64, 0u128);
+            check_model(@arena, @empty[..], @empty[..], right_case, false, 0u64, 0u128);
+            |symbolic|::symbolic_arena_release(move arena);
+        }
+    };
+}
+
+public machine test_guided_fast_wide_bit_and_scratch_bounds()
+    satisfies GuidedTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |symbolic|::symbolic_arena_create() {
+        |symbolic|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |symbolic|::SymbolicPropArenaCreateOutcome::Ok { arena as created } -> {
+            mutable arena: |symbolic|::SymbolicPropArena = move created;
+            let empty: [u32; 0] = [];
+            let integer_type: u32 = |symbolic|::symbolic_arena_intern_int_type(
+                @mutable arena,
+                |symbolic|::IntTypeRow {
+                    carrier: |values|::INT_CARRIER_FIXED,
+                    sign: |values|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    bits: 128u16
+                }
+            );
+            let scalar_type: u32 = |symbolic|::symbolic_arena_intern_scalar_type(
+                @mutable arena,
+                |symbolic|::ScalarTypeRow {
+                    kind: |values|::SCALAR_TYPE_INTEGER,
+                    int_carrier: |values|::INT_CARRIER_FIXED,
+                    int_sign: |values|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    float_format: |values|::IEEE_FMT_NONE,
+                    int_bits: 128u16,
+                    callable_contract_id: 0u64
+                }
+            );
+            let first: u32 = |symbolic|::symbolic_arena_intern_scalar_value(@mutable arena, 1u32, scalar_type);
+            let limbs: [u64; 2] = [0u64, 67108864u64];
+            let mask: u32 = |symbolic|::symbolic_arena_intern_scalar_wide_int(@mutable arena, integer_type, false, @limbs[..]);
+            let zero: u32 = |symbolic|::symbolic_arena_intern_scalar_int(@mutable arena, integer_type, 0u64, false);
+            let masked: u32 = |symbolic|::symbolic_arena_intern_scalar_binary(
+                @mutable arena,
+                |terms|::SCALAR_KIND_INTEGER_BITWISE_AND,
+                first,
+                mask,
+                integer_type
+            );
+            let fixed: u32 = |symbolic|::symbolic_arena_intern_scalar_relation(@mutable arena, |symbolic|::PROP_NODE_EQUAL, masked, mask);
+            let wrong: u32 = |symbolic|::symbolic_arena_intern_scalar_relation(@mutable arena, |symbolic|::PROP_NODE_EQUAL, masked, zero);
+            let premises: [u32; 1] = [fixed];
+            mutable model: [|guided|::Assignment; 3];
+            mutable clauses: [|guided|::Clause; 3];
+            expect(|guided|::has_fast_scalar_counterexample(@arena, @premises[..], @empty[..], wrong, @mutable model[..], 1u64, @mutable clauses[..]));
+            expect((model[1u64].raw & (1u128 << 90u128)) != 0u128);
+            expect(!|guided|::has_fast_scalar_counterexample(@arena, @premises[..], @empty[..], fixed, @mutable model[..], 1u64, @mutable clauses[..]));
+            expect(!|guided|::has_fast_scalar_counterexample(@arena, @premises[..], @empty[..], wrong, @mutable model[..], 1u64, @mutable clauses[0u64..2u64]));
+            expect(!|guided|::has_fast_scalar_counterexample(@arena, @premises[..], @empty[..], wrong, @mutable model[0u64..1u64], 1u64, @mutable clauses[..]));
+            |symbolic|::symbolic_arena_release(move arena);
+        }
+    };
+}
+
+public machine test_guided_shifted_fields()
+    satisfies GuidedTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |symbolic|::symbolic_arena_create() {
+        |symbolic|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |symbolic|::SymbolicPropArenaCreateOutcome::Ok { arena as created } -> {
+            mutable arena: |symbolic|::SymbolicPropArena = move created;
+            let empty: [u32; 0] = [];
+            let integer_type: u32 = |symbolic|::symbolic_arena_intern_int_type(
+                @mutable arena,
+                |symbolic|::IntTypeRow {
+                    carrier: |values|::INT_CARRIER_FIXED,
+                    sign: |values|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    bits: 8u16
+                }
+            );
+            let scalar_type: u32 = |symbolic|::symbolic_arena_intern_scalar_type(
+                @mutable arena,
+                |symbolic|::ScalarTypeRow {
+                    kind: |values|::SCALAR_TYPE_INTEGER,
+                    int_carrier: |values|::INT_CARRIER_FIXED,
+                    int_sign: |values|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    float_format: |values|::IEEE_FMT_NONE,
+                    int_bits: 8u16,
+                    callable_contract_id: 0u64
+                }
+            );
+            let first: u32 = |symbolic|::symbolic_arena_intern_scalar_value(@mutable arena, 1u32, scalar_type);
+            let count: u32 = |symbolic|::symbolic_arena_intern_scalar_int(@mutable arena, integer_type, 4u64, false);
+            let mask: u32 = |symbolic|::symbolic_arena_intern_scalar_int(@mutable arena, integer_type, 3u64, false);
+            let one: u32 = |symbolic|::symbolic_arena_intern_scalar_int(@mutable arena, integer_type, 1u64, false);
+            let two: u32 = |symbolic|::symbolic_arena_intern_scalar_int(@mutable arena, integer_type, 2u64, false);
+            let pair: u32 = |symbolic|::symbolic_arena_intern_int_type_pair(@mutable arena, integer_type, integer_type);
+            let shifted: u32 = |symbolic|::symbolic_arena_intern_scalar_binary(@mutable arena, |terms|::SCALAR_KIND_EXACT_SHIFT_RIGHT, first, count, pair);
+            let field: u32 = |symbolic|::symbolic_arena_intern_scalar_binary(
+                @mutable arena,
+                |terms|::SCALAR_KIND_INTEGER_BITWISE_AND,
+                shifted,
+                mask,
+                integer_type
+            );
+            let required: u32 = |symbolic|::symbolic_arena_intern_scalar_relation(@mutable arena, |symbolic|::PROP_NODE_EQUAL, field, one);
+            let wrong: u32 = |symbolic|::symbolic_arena_intern_scalar_relation(@mutable arena, |symbolic|::PROP_NODE_EQUAL, field, two);
+            let premises: [u32; 1] = [required];
+            check_model(@arena, @premises[..], @empty[..], wrong, true, 1u64, 16u128);
+            check_model(@arena, @premises[..], @empty[..], required, false, 0u64, 0u128);
+            |symbolic|::symbolic_arena_release(move arena);
+        }
+    };
+}
