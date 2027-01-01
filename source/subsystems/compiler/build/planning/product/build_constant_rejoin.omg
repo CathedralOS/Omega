@@ -1,0 +1,588 @@
+// Build constant rejoin settlement, provider-folding provenance verification,
+// and cross-target provider-selection agreement.
+// Mirrors `source-rust/subsystems/compiler/build/evaluation/admission/checking.rs`
+// and `source-rust/subsystems/compiler/build/planning/source/build_recheck.rs`.
+
+public const REJOIN_OK: u8 = 0u8;
+public const REJOIN_ERR_PROVENANCE_MISMATCH: u8 = 1u8;
+public const REJOIN_ERR_MISSING_DECLARATION_OR_VALUE: u8 = 2u8;
+public const REJOIN_ERR_DECLARATION_ABSENT: u8 = 3u8;
+public const REJOIN_ERR_AMBIGUOUS_DECLARATION: u8 = 4u8;
+public const REJOIN_ERR_VALUE_OR_DEMAND_MISMATCH: u8 = 5u8;
+public const REJOIN_ERR_INVALID_SLICE_COUNT: u8 = 6u8;
+public const REJOIN_ERR_CAPACITY_EXHAUSTED: u8 = 7u8;
+public const REJOIN_ERR_TARGET_PROVIDER_DIVERGENCE: u8 = 8u8;
+public const REJOIN_ERR_MISSING_PROVIDER_DIGEST: u8 = 9u8;
+
+public const SUBJECT_VALIDATION_CHECKED: u8 = 0u8;
+public const SUBJECT_VALIDATION_NEEDS_OWNER_CHECK: u8 = 1u8;
+public const SUBJECT_VALIDATION_ENTRY_ONLY: u8 = 2u8;
+
+public const REJOIN_INDEX_CAPACITY: u64 = 32u64;
+
+public data BuildConstantReadRecord [copy] {
+    has_declaration: bool8;
+    declaration_id: u64;
+    is_toolchain_origin: bool8;
+    has_value: bool8;
+    value_digest: u64;
+    folded_under_providers: bool8;
+}
+
+public data EvaluatedBuildConstantsSummary [copy] {
+    folded_under_providers: bool8;
+    read_count: u64;
+}
+
+public data RejoinableConstEntry [copy] {
+    declaration_id: u64;
+    const_ordinal: u64;
+    is_const_symbol: bool8;
+    continues_capture: bool8;
+}
+
+public data RejoinableConstIndex [copy] {
+    entries: [RejoinableConstEntry; 32];
+    entry_count: u64;
+}
+
+public data RejoinLookupOutcome [copy] {
+    status: u8;
+    const_ordinal: u64;
+}
+
+public data RejoinSettlementOutcome [copy] {
+    status: u8;
+    failing_index: u64;
+    failing_declaration_id: u64;
+}
+
+public data TargetConstProviderSelection [copy] {
+    target_profile: u8;
+    is_realized: bool8;
+    has_provider_digest: bool8;
+    provider_digest: u64;
+}
+
+public data MultiTargetProviderAgreementOutcome [copy] {
+    status: u8;
+    baseline_target_index: u64;
+    diverging_target_index: u64;
+    baseline_provider_digest: u64;
+    diverging_provider_digest: u64;
+}
+
+public machine rejoinable_const_index_init(
+) -> RejoinableConstIndex
+    reaches none
+{
+    RejoinableConstIndex { .. }
+}
+
+public machine rejoinable_const_index_push(
+    index: @mutable RejoinableConstIndex,
+    entry: RejoinableConstEntry
+) -> u8
+    reaches none
+{
+    let outcome: u8 = match index.entry_count < index.entries.length {
+        false -> REJOIN_ERR_CAPACITY_EXHAUSTED,
+        true -> {
+            let slot: u64 = index.entry_count;
+            index.entries[slot] = entry;
+            index.entry_count = slot + 1u64;
+            REJOIN_OK
+        }
+    };
+    outcome
+}
+
+// Mirrors `RejoinableConstIndex::rejoin` (`checking.rs:78-103`):
+// requires a `const` symbol continuing the retained capture, fails closed on
+// absent or ambiguous (distinct ordinal) matches.
+public machine rejoinable_const_index_rejoin(
+    index: @RejoinableConstIndex,
+    declaration_id: u64
+) -> RejoinLookupOutcome
+    reaches none
+{
+    let outcome: RejoinLookupOutcome = match index.entry_count <= index.entries.length {
+        false -> RejoinLookupOutcome { status: REJOIN_ERR_INVALID_SLICE_COUNT, const_ordinal: 0u64 },
+        true -> scan_entries(index, declaration_id, 0u64, false, 0u64)
+    };
+    outcome
+
+    machine scan_entries(
+        const_index: @RejoinableConstIndex,
+        target_declaration_id: u64,
+        entry_index: u64,
+        has_selected: bool8,
+        selected_ordinal: u64
+    ) -> RejoinLookupOutcome
+        reaches none
+        requires const_index.entry_count <= const_index.entries.length && entry_index <= const_index.entry_count
+        terminates by const_index.entry_count - entry_index
+    {
+        let result: RejoinLookupOutcome = match entry_index < const_index.entry_count {
+            false ->
+                match has_selected {
+                    true -> RejoinLookupOutcome { status: REJOIN_OK, const_ordinal: selected_ordinal },
+                    false -> RejoinLookupOutcome { status: REJOIN_ERR_DECLARATION_ABSENT, const_ordinal: 0u64 }
+                },
+            true -> {
+                let entry: RejoinableConstEntry = const_index.entries[entry_index];
+                let matches_entry: bool8 = entry.declaration_id == target_declaration_id && entry.is_const_symbol && entry.continues_capture;
+                match matches_entry {
+                    false -> scan_entries(const_index, target_declaration_id, entry_index + 1u64, has_selected, selected_ordinal),
+                    true ->
+                        match has_selected && selected_ordinal != entry.const_ordinal {
+                            true -> RejoinLookupOutcome {
+                                    status: REJOIN_ERR_AMBIGUOUS_DECLARATION,
+                                    const_ordinal: 0u64
+                                },
+                            false -> scan_entries(const_index, target_declaration_id, entry_index + 1u64, true, entry.const_ordinal)
+                        }
+                }
+            }
+        };
+        result
+    }
+}
+
+// Mirrors `BuildRecheck::required` (`build_recheck.rs:48-57`):
+// ALWAYS returns `true` when `folded_under_providers` is `true`, when the Build
+// needs an owner check, when any constant read lacks a toolchain declaration,
+// or when the summary count exceeds the provided slice (fail closed).
+public machine build_recheck_required(
+    subject_validation: u8,
+    summary: EvaluatedBuildConstantsSummary,
+    reads: @[BuildConstantReadRecord]
+) -> bool8
+    reaches none
+{
+    let required: bool8 = match subject_validation == SUBJECT_VALIDATION_NEEDS_OWNER_CHECK || summary.folded_under_providers {
+        true -> true,
+        false ->
+            match summary.read_count > reads.length {
+                true -> true,
+                false -> any_recheck_trigger(reads, summary.read_count, 0u64)
+            }
+    };
+    required
+
+    machine any_recheck_trigger(
+        read_slice: @[BuildConstantReadRecord],
+        read_count: u64,
+        read_index: u64
+    ) -> bool8
+        reaches none
+        requires read_count <= read_slice.length && read_index <= read_count
+        terminates by read_count - read_index
+    {
+        let found: bool8 = match read_index < read_count {
+            false -> false,
+            true -> {
+                let record: BuildConstantReadRecord = read_slice[read_index];
+                match !record.has_declaration || !record.is_toolchain_origin || record.folded_under_providers {
+                    true -> true,
+                    false -> any_recheck_trigger(read_slice, read_count, read_index + 1u64)
+                }
+            }
+        };
+        found
+    }
+}
+
+machine check_reads_well_formed(
+    summary_folded_under_providers: bool8,
+    reads: @[BuildConstantReadRecord],
+    read_count: u64,
+    read_index: u64
+) -> RejoinSettlementOutcome
+    reaches none
+    requires read_count <= reads.length && read_index <= read_count
+    terminates by read_count - read_index
+{
+    let outcome: RejoinSettlementOutcome = match read_index < read_count {
+        false -> RejoinSettlementOutcome {
+                status: REJOIN_OK,
+                failing_index: 0u64,
+                failing_declaration_id: 0u64
+            },
+        true -> {
+            let record: BuildConstantReadRecord = reads[read_index];
+            match !summary_folded_under_providers && record.folded_under_providers {
+                true ->
+                    RejoinSettlementOutcome {
+                        status: REJOIN_ERR_PROVENANCE_MISMATCH,
+                        failing_index: read_index,
+                        failing_declaration_id: record.declaration_id
+                    },
+                false ->
+                    match !record.has_declaration || !record.has_value {
+                        true ->
+                            RejoinSettlementOutcome {
+                                status: REJOIN_ERR_MISSING_DECLARATION_OR_VALUE,
+                                failing_index: read_index,
+                                failing_declaration_id: record.declaration_id
+                            },
+                        false -> check_reads_well_formed(summary_folded_under_providers, reads, read_count, read_index + 1u64)
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine validate_reads_against_index(
+    reads: @[BuildConstantReadRecord],
+    read_count: u64,
+    const_index: @RejoinableConstIndex,
+    read_index: u64
+) -> RejoinSettlementOutcome
+    reaches none
+    requires read_count <= reads.length && read_index <= read_count
+    terminates by read_count - read_index
+{
+    let outcome: RejoinSettlementOutcome = match read_index < read_count {
+        false -> RejoinSettlementOutcome {
+                status: REJOIN_OK,
+                failing_index: 0u64,
+                failing_declaration_id: 0u64
+            },
+        true -> {
+            let record: BuildConstantReadRecord = reads[read_index];
+            match !record.has_declaration || !record.has_value {
+                true ->
+                    RejoinSettlementOutcome {
+                        status: REJOIN_ERR_MISSING_DECLARATION_OR_VALUE,
+                        failing_index: read_index,
+                        failing_declaration_id: record.declaration_id
+                    },
+                false -> {
+                    let lookup: RejoinLookupOutcome = rejoinable_const_index_rejoin(const_index, record.declaration_id);
+                    match lookup.status != REJOIN_OK {
+                        true -> RejoinSettlementOutcome {
+                                status: lookup.status,
+                                failing_index: read_index,
+                                failing_declaration_id: record.declaration_id
+                            },
+                        false -> validate_reads_against_index(reads, read_count, const_index, read_index + 1u64)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine has_conflicting_value_in_same_side(
+    reads: @[BuildConstantReadRecord],
+    read_count: u64,
+    const_index: @RejoinableConstIndex,
+    target_ordinal: u64,
+    expected_value_digest: u64,
+    scan_index: u64
+) -> bool8
+    reaches none
+    requires read_count <= reads.length && scan_index <= read_count
+    terminates by read_count - scan_index
+{
+    let conflict: bool8 = match scan_index < read_count {
+        false -> false,
+        true -> {
+            let record: BuildConstantReadRecord = reads[scan_index];
+            let lookup: RejoinLookupOutcome = rejoinable_const_index_rejoin(const_index, record.declaration_id);
+            match lookup.status == REJOIN_OK && lookup.const_ordinal == target_ordinal && record.value_digest != expected_value_digest {
+                true -> true,
+                false -> has_conflicting_value_in_same_side(reads, read_count, const_index, target_ordinal, expected_value_digest, scan_index + 1u64)
+            }
+        }
+    };
+    conflict
+}
+
+machine contains_resolved_pair(
+    reads: @[BuildConstantReadRecord],
+    read_count: u64,
+    const_index: @RejoinableConstIndex,
+    target_ordinal: u64,
+    target_value_digest: u64,
+    scan_index: u64
+) -> bool8
+    reaches none
+    requires read_count <= reads.length && scan_index <= read_count
+    terminates by read_count - scan_index
+{
+    let found: bool8 = match scan_index < read_count {
+        false -> false,
+        true -> {
+            let record: BuildConstantReadRecord = reads[scan_index];
+            let lookup: RejoinLookupOutcome = rejoinable_const_index_rejoin(const_index, record.declaration_id);
+            match lookup.status == REJOIN_OK && lookup.const_ordinal == target_ordinal && record.value_digest == target_value_digest {
+                true -> true,
+                false -> contains_resolved_pair(reads, read_count, const_index, target_ordinal, target_value_digest, scan_index + 1u64)
+            }
+        }
+    };
+    found
+}
+
+machine check_side_subset_and_consistency(
+    source_reads: @[BuildConstantReadRecord],
+    source_count: u64,
+    peer_reads: @[BuildConstantReadRecord],
+    peer_count: u64,
+    const_index: @RejoinableConstIndex,
+    source_index: u64
+) -> RejoinSettlementOutcome
+    reaches none
+    requires source_count <= source_reads.length && peer_count <= peer_reads.length && source_index <= source_count
+    terminates by source_count - source_index
+{
+    let outcome: RejoinSettlementOutcome = match source_index < source_count {
+        false -> RejoinSettlementOutcome {
+                status: REJOIN_OK,
+                failing_index: 0u64,
+                failing_declaration_id: 0u64
+            },
+        true -> {
+            let record: BuildConstantReadRecord = source_reads[source_index];
+            let lookup: RejoinLookupOutcome = rejoinable_const_index_rejoin(const_index, record.declaration_id);
+            match lookup.status != REJOIN_OK {
+                true -> RejoinSettlementOutcome {
+                        status: lookup.status,
+                        failing_index: source_index,
+                        failing_declaration_id: record.declaration_id
+                    },
+                false ->
+                    match has_conflicting_value_in_same_side(
+                            source_reads,
+                            source_count,
+                            const_index,
+                            lookup.const_ordinal,
+                            record.value_digest,
+                            source_index + 1u64
+                        ) {
+                        true ->
+                            RejoinSettlementOutcome {
+                                status: REJOIN_ERR_VALUE_OR_DEMAND_MISMATCH,
+                                failing_index: source_index,
+                                failing_declaration_id: record.declaration_id
+                            },
+                        false ->
+                            match contains_resolved_pair(peer_reads, peer_count, const_index, lookup.const_ordinal, record.value_digest, 0u64) {
+                                false ->
+                                    RejoinSettlementOutcome {
+                                        status: REJOIN_ERR_VALUE_OR_DEMAND_MISMATCH,
+                                        failing_index: source_index,
+                                        failing_declaration_id: record.declaration_id
+                                    },
+                                true -> check_side_subset_and_consistency(source_reads, source_count, peer_reads, peer_count, const_index, source_index + 1u64)
+                            }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+// Mirrors `compare_rejoined_constants` (`checking.rs:104-149`):
+// verifies that every read on both sides has a valid declaration and evaluated
+// value, rejoins cleanly in `const_index`, has no conflicting duplicate values,
+// and produces identical deduplicated `(const_ordinal, value_digest)` sets.
+public machine compare_rejoined_constants(
+    original_reads: @[BuildConstantReadRecord],
+    original_count: u64,
+    current_reads: @[BuildConstantReadRecord],
+    current_count: u64,
+    const_index: @RejoinableConstIndex
+) -> RejoinSettlementOutcome
+    reaches none
+{
+    let outcome: RejoinSettlementOutcome = match original_count > original_reads.length || current_count > current_reads.length {
+        true -> RejoinSettlementOutcome {
+                status: REJOIN_ERR_INVALID_SLICE_COUNT,
+                failing_index: 0u64,
+                failing_declaration_id: 0u64
+            },
+        false -> {
+            let orig_valid: RejoinSettlementOutcome = validate_reads_against_index(original_reads, original_count, const_index, 0u64);
+            match orig_valid.status != REJOIN_OK {
+                true -> orig_valid,
+                false -> {
+                    let curr_valid: RejoinSettlementOutcome = validate_reads_against_index(current_reads, current_count, const_index, 0u64);
+                    match curr_valid.status != REJOIN_OK {
+                        true -> curr_valid,
+                        false -> {
+                            let orig_in_curr: RejoinSettlementOutcome = check_side_subset_and_consistency(
+                                original_reads,
+                                original_count,
+                                current_reads,
+                                current_count,
+                                const_index,
+                                0u64
+                            );
+                            match orig_in_curr.status != REJOIN_OK {
+                                true -> orig_in_curr,
+                                false -> check_side_subset_and_consistency(current_reads, current_count, original_reads, original_count, const_index, 0u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Mirrors `settle_rejoined_build_slice_from_side_tables` (`checking.rs:14-50`):
+// fails closed on provider-folding provenance drift, missing declaration/value,
+// absent/ambiguous rejoinable declarations, or diverging constant demand/values.
+public machine settle_rejoined_build_constants(
+    original_summary: EvaluatedBuildConstantsSummary,
+    original_reads: @[BuildConstantReadRecord],
+    current_summary: EvaluatedBuildConstantsSummary,
+    current_reads: @[BuildConstantReadRecord],
+    const_index: @RejoinableConstIndex,
+    subject_validation: u8
+) -> RejoinSettlementOutcome
+    reaches none
+{
+    let outcome: RejoinSettlementOutcome = match original_summary.folded_under_providers != current_summary.folded_under_providers {
+        true -> RejoinSettlementOutcome {
+                status: REJOIN_ERR_PROVENANCE_MISMATCH,
+                failing_index: 0u64,
+                failing_declaration_id: 0u64
+            },
+        false ->
+            match original_summary.read_count > original_reads.length || current_summary.read_count > current_reads.length {
+                true -> RejoinSettlementOutcome {
+                        status: REJOIN_ERR_INVALID_SLICE_COUNT,
+                        failing_index: 0u64,
+                        failing_declaration_id: 0u64
+                    },
+                false ->
+                    match original_summary.read_count == 0u64 && current_summary.read_count == 0u64 && subject_validation != SUBJECT_VALIDATION_NEEDS_OWNER_CHECK {
+                        true -> RejoinSettlementOutcome {
+                                status: REJOIN_OK,
+                                failing_index: 0u64,
+                                failing_declaration_id: 0u64
+                            },
+                        false -> {
+                            let orig_well_formed: RejoinSettlementOutcome = check_reads_well_formed(
+                                original_summary.folded_under_providers,
+                                original_reads,
+                                original_summary.read_count,
+                                0u64
+                            );
+                            match orig_well_formed.status != REJOIN_OK {
+                                true -> orig_well_formed,
+                                false -> {
+                                    let curr_well_formed: RejoinSettlementOutcome = check_reads_well_formed(
+                                        current_summary.folded_under_providers,
+                                        current_reads,
+                                        current_summary.read_count,
+                                        0u64
+                                    );
+                                    match curr_well_formed.status != REJOIN_OK {
+                                        true -> curr_well_formed,
+                                        false ->
+                                            compare_rejoined_constants(
+                                                original_reads,
+                                                original_summary.read_count,
+                                                current_reads,
+                                                current_summary.read_count,
+                                                const_index
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    };
+    outcome
+}
+
+// Mirrors `wiki/spec/build/configuration.md:127-130`:
+// A constant folded through a provider belongs to the single checked program
+// and cannot vary across realized targets. Every realized target row must pick
+// the same provider digest; diverging realized targets fail closed naming both
+// the baseline and diverging target indices.
+public machine verify_multi_target_const_provider_agreement(
+    folded_under_providers: bool8,
+    selections: @[TargetConstProviderSelection]
+) -> MultiTargetProviderAgreementOutcome
+    reaches none
+{
+    let outcome: MultiTargetProviderAgreementOutcome = match !folded_under_providers {
+        true ->
+            MultiTargetProviderAgreementOutcome {
+                status: REJOIN_OK,
+                baseline_target_index: 0u64,
+                diverging_target_index: 0u64,
+                baseline_provider_digest: 0u64,
+                diverging_provider_digest: 0u64
+            },
+        false -> scan_targets(selections, 0u64, false, 0u64, 0u64)
+    };
+    outcome
+
+    machine scan_targets(
+        target_selections: @[TargetConstProviderSelection],
+        target_index: u64,
+        has_baseline: bool8,
+        baseline_index: u64,
+        baseline_digest: u64
+    ) -> MultiTargetProviderAgreementOutcome
+        reaches none
+        requires target_index <= target_selections.length
+        terminates by target_selections.length - target_index
+    {
+        let result: MultiTargetProviderAgreementOutcome = match target_index < target_selections.length {
+            false ->
+                MultiTargetProviderAgreementOutcome {
+                    status: REJOIN_OK,
+                    baseline_target_index: baseline_index,
+                    diverging_target_index: 0u64,
+                    baseline_provider_digest: baseline_digest,
+                    diverging_provider_digest: 0u64
+                },
+            true -> {
+                let selection: TargetConstProviderSelection = target_selections[target_index];
+                match !selection.is_realized {
+                    true -> scan_targets(target_selections, target_index + 1u64, has_baseline, baseline_index, baseline_digest),
+                    false ->
+                        match !selection.has_provider_digest {
+                            true ->
+                                MultiTargetProviderAgreementOutcome {
+                                    status: REJOIN_ERR_MISSING_PROVIDER_DIGEST,
+                                    baseline_target_index: baseline_index,
+                                    diverging_target_index: target_index,
+                                    baseline_provider_digest: baseline_digest,
+                                    diverging_provider_digest: 0u64
+                                },
+                            false ->
+                                match !has_baseline {
+                                    true -> scan_targets(target_selections, target_index + 1u64, true, target_index, selection.provider_digest),
+                                    false ->
+                                        match selection.provider_digest != baseline_digest {
+                                            true ->
+                                                MultiTargetProviderAgreementOutcome {
+                                                    status: REJOIN_ERR_TARGET_PROVIDER_DIVERGENCE,
+                                                    baseline_target_index: baseline_index,
+                                                    diverging_target_index: target_index,
+                                                    baseline_provider_digest: baseline_digest,
+                                                    diverging_provider_digest: selection.provider_digest
+                                                },
+                                            false -> scan_targets(target_selections, target_index + 1u64, true, baseline_index, baseline_digest)
+                                        }
+                                }
+                        }
+                }
+            }
+        };
+        result
+    }
+}
