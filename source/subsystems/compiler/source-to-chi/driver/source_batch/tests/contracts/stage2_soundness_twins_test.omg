@@ -1212,3 +1212,61 @@ public machine test_generic_data_layout_invariant_and_align_of_twins(
     let bad_align_src: @[u8] = "data Buf<T> requires self.base != 0, embed(self.stride) == embed(size_of::<T>()), embed(self.byte_length) == embed(self.count) * embed(self.stride), embed(self.base) % embed(align_of::<T>()) == 0 { base: address; count: u64; stride: u64; byte_length: u64; } machine mk_bad_align(base_u64: u64, length: u64) -> u64 requires base_u64 > 0u64 && length >= 8u64 { let base: address = base_u64 as address; let count: u64 = length / 8u64; let out: u64 = match base != 0 && count * 8u64 == length { true -> { let b: Buf<u64> = Buf::<u64> { base: base, count: count, stride: 8u64, byte_length: length }; b.count }, false -> 0u64 }; out }";
     expect_check_refusal(bad_align_src, |verdict|::CHECK_REFUSAL_DOMAIN_RESTORATION, workspace);
 }
+
+public trait BufferConstructionTests {
+    machine run(
+        workspace: @mutable |pipeline|::Stage06Workspace
+    )
+        crashes? Trap;
+}
+
+public machine test_empty_buffer(
+    workspace: @mutable |pipeline|::Stage06Workspace
+)
+    satisfies BufferConstructionTests::run
+    crashes? Trap
+{
+    expect_complete(
+        "data Run { count: u64; } data Allocation { case Failed; case Ready(storage: Run); } data Buffer requires self.length <= self.high_water, self.high_water <= self.run.count { run: Run; length: u64; high_water: u64; } data Outcome { case Failed; case Ok(buffer: Buffer); } machine create(allocated: Allocation, initial_length: u64) -> Outcome ensures result in Outcome::Failed || result.buffer.length == 0u64 { transition allocated { Allocation::Failed -> Outcome::Failed, Allocation::Ready { storage } -> Outcome::Ok { buffer: Buffer { run: move storage, length: 0u64, high_water: 0u64 } } } } machine main() {}",
+        workspace
+    );
+    expect_check_refusal(
+        "data Run { count: u64; } data Allocation { case Failed; case Ready(storage: Run); } data Buffer requires self.length <= self.high_water, self.high_water <= self.run.count { run: Run; length: u64; high_water: u64; } data Outcome { case Failed; case Ok(buffer: Buffer); } machine create(allocated: Allocation, initial_length: u64) -> Outcome ensures result in Outcome::Failed || result.buffer.length != 0u64 { transition allocated { Allocation::Failed -> Outcome::Failed, Allocation::Ready { storage } -> Outcome::Ok { buffer: Buffer { run: move storage, length: 0u64, high_water: 0u64 } } } } machine main() {}",
+        |verdict|::CHECK_REFUSAL_POSTCONDITION,
+        workspace
+    );
+}
+
+public machine test_allocate_buffer(
+    workspace: @mutable |pipeline|::Stage06Workspace
+)
+    satisfies BufferConstructionTests::run
+    crashes? Trap
+{
+    expect_complete(
+        "data Run { count: u64; } data Allocation { case Failed; case Ready(storage: Run); } data Buffer requires self.length <= self.high_water, self.high_water <= self.run.count { run: Run; length: u64; high_water: u64; } data Outcome { case Failed; case Ok(buffer: Buffer); } machine create(allocated: Allocation, initial_length: u64) -> Outcome ensures result in Outcome::Failed || result.buffer.length == initial_length { transition allocated { Allocation::Failed -> Outcome::Failed, Allocation::Ready { storage } if initial_length > storage.count -> Outcome::Failed, Allocation::Ready { storage } -> Outcome::Ok { buffer: Buffer { run: move storage, length: initial_length, high_water: initial_length } } } } machine main() {}",
+        workspace
+    );
+    expect_check_refusal(
+        "data Run { count: u64; } data Allocation { case Failed; case Ready(storage: Run); } data Buffer requires self.length <= self.high_water, self.high_water <= self.run.count { run: Run; length: u64; high_water: u64; } data Outcome { case Failed; case Ok(buffer: Buffer); } machine create(allocated: Allocation, initial_length: u64) -> Outcome ensures result in Outcome::Failed || result.buffer.length != initial_length { transition allocated { Allocation::Failed -> Outcome::Failed, Allocation::Ready { storage } if initial_length > storage.count -> Outcome::Failed, Allocation::Ready { storage } -> Outcome::Ok { buffer: Buffer { run: move storage, length: initial_length, high_water: initial_length } } } } machine main() {}",
+        |verdict|::CHECK_REFUSAL_POSTCONDITION,
+        workspace
+    );
+}
+
+public machine test_release_mapping(
+    workspace: @mutable |pipeline|::Stage06Workspace
+)
+    satisfies BufferConstructionTests::run
+    crashes? Trap
+{
+    expect_complete(
+        "data Mapping [linear] { length: u64; } machine discard(storage: Mapping) requires storage.length == 0u64 { let { length as _ } = move storage; } machine deallocate(storage: Mapping) requires storage.length > 0u64 { let { length as _ } = move storage; } machine release(backing: Mapping) { match backing.length == 0u64 { true -> discard(move backing), false -> deallocate(move backing) }; } machine main() {}",
+        workspace
+    );
+    expect_check_refusal(
+        "data Mapping [linear] { length: u64; } machine discard(storage: Mapping) requires storage.length == 0u64 { let { length as _ } = move storage; } machine deallocate(storage: Mapping) requires storage.length > 0u64 { let { length as _ } = move storage; } machine release(backing: Mapping) { match backing.length == 1u64 { true -> discard(move backing), false -> deallocate(move backing) }; } machine main() {}",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        workspace
+    );
+}
