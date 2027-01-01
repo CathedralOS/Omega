@@ -174,6 +174,124 @@ machine walk(
     }
 }
 
+const INLINE_BLOCK_SCRATCH_LIMIT: u64 = 512u64;
+
+machine enqueue_inline(
+    predecessors: @[u32],
+    seen: @mutable [bool8],
+    queue: @mutable [u32],
+    queue_len: @mutable u64,
+    start: u64,
+    end: u64
+) -> bool8
+    requires start <= end
+    terminates by end - start
+{
+    let added: bool8 = match start < end && start < predecessors.length {
+        true -> {
+            let previous: u32 = predecessors[start];
+            let slot: u64 = previous as u64;
+            match {
+                slot >= seen.length -> false,
+                seen[slot] -> true,
+                _ -> {
+                    let write_index: u64 = $queue_len;
+                    match write_index < queue.length {
+                        true -> {
+                            seen[slot] = true;
+                            queue[write_index] = previous;
+                            $queue_len = write_index + 1u64;
+                            true
+                        },
+                        false -> false
+                    }
+                }
+            }
+        },
+        false -> false
+    };
+    transition {
+        start == end -> end <= predecessors.length,
+        added && start < end -> enqueue_inline(predecessors, seen, queue, queue_len, start + 1u64, end),
+        _ -> false
+    }
+}
+
+machine visit_inline(
+    cfg: @|supply|::ReachingCfg,
+    journal: @|log|::StoreLog,
+    watched: @[|log|::BackingSpan],
+    producer_slot: u64,
+    position: u64,
+    slot: u64,
+    end: u64,
+    seen: @mutable [bool8],
+    queue: @mutable [u32],
+    queue_len: @mutable u64
+) -> bool8 {
+    let stop: bool8 = producer_slot == slot && end >= position;
+    let offsets: @[u32] = |db|::as_slice::<u32>(@cfg.pred_offsets);
+    let nodes: @[u32] = |db|::as_slice::<u32>(@cfg.pred_blocks);
+    let next: u64 = slot +| 1u64;
+    let valid: bool8 = slot < cfg.block_count && next < offsets.length && unchanged(journal, watched, slot, position, end, !stop, 0u64);
+    let keep: bool8 = match {
+        !valid -> false,
+        stop -> true,
+        slot < offsets.length && next < offsets.length -> {
+            let first: u64 = offsets[slot] as u64;
+            let last: u64 = offsets[next] as u64;
+            first <= last && last <= nodes.length && (first != last || (producer_slot == cfg.block_count && slot == cfg.entry_slot)) && enqueue_inline(
+                nodes,
+                seen,
+                queue,
+                queue_len,
+                first,
+                last
+            )
+        },
+        _ -> false
+    };
+    keep
+}
+
+machine walk_inline(
+    cfg: @|supply|::ReachingCfg,
+    journal: @|log|::StoreLog,
+    watched: @[|log|::BackingSpan],
+    producer_slot: u64,
+    position: u64,
+    seen: @mutable [bool8],
+    queue: @mutable [u32],
+    queue_len: @mutable u64,
+    index: u64
+) -> bool8
+    requires index <= seen.length
+    terminates by seen.length - index
+{
+    let length: u64 = $queue_len;
+    let slot: u64 = match index < length && index < queue.length {
+        true -> queue[index] as u64,
+        false -> cfg.block_count
+    };
+    let valid: bool8 = slot < cfg.block_count && visit_inline(
+        cfg,
+        journal,
+        watched,
+        producer_slot,
+        position,
+        slot,
+        18446744073709551615u64,
+        seen,
+        queue,
+        queue_len
+    );
+    transition {
+        index == length -> true,
+        valid && index < seen.length -> walk_inline(cfg, journal, watched, producer_slot, position, seen, queue, queue_len, index + 1u64),
+        _ -> false
+    }
+}
+
 // Check the initial prefix separately. If a loop comes back to the use
 // block, its earlier activation contributes the entire block's writes.
 public machine payloads_unchanged_at(
@@ -195,6 +313,34 @@ public machine payloads_unchanged_at(
         !valid -> false,
         watched.length == 0u64 -> true,
         slot == start -> unchanged(journal, watched, slot, producer.position, used.position, false, 0u64),
+        count <= INLINE_BLOCK_SCRATCH_LIMIT -> {
+            mutable seen_inline: [bool8; 512];
+            mutable queue_inline: [u32; 512];
+            mutable queue_len: u64 = 0u64;
+            let first: bool8 = visit_inline(
+                graph.cfg,
+                journal,
+                watched,
+                start,
+                producer.position,
+                slot,
+                used.position,
+                @mutable seen_inline[..count],
+                @mutable queue_inline[..count],
+                @mutable queue_len
+            );
+            first && walk_inline(
+                graph.cfg,
+                journal,
+                watched,
+                start,
+                producer.position,
+                @mutable seen_inline[..count],
+                @mutable queue_inline[..count],
+                @mutable queue_len,
+                0u64
+            )
+        },
         _ ->
             match |db|::allocate::<bool8>(0u64) {
                 |db|::CreateOutcome::Failed -> false,
