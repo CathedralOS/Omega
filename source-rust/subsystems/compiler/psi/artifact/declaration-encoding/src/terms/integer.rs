@@ -97,7 +97,8 @@ pub fn decode_integer_math_term_in(
     integer_scratch: &mut TermTableScratch<IntegerMathTerm>,
     scalar_scratch: &mut TermTableScratch<semantic_vocabulary::ScalarTerm>,
 ) -> Result<IntegerMathTerm, CodecError> {
-    if let Some(prefix) = reader.peek_chunk::<5>()
+    if !reader.has_id_widths()
+        && let Some(prefix) = reader.peek_chunk::<5>()
         && prefix[..4] == [1, 0, 0, 0]
     {
         match prefix[4] {

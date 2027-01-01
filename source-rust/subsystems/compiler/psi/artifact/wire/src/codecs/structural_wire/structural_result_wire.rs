@@ -143,7 +143,8 @@ pub(crate) fn encode_operation_result(
     writer: &mut Writer,
     result: &StructuralOperationResult,
 ) -> Result<(), CodecError> {
-    if result.qualifications.is_empty()
+    if !writer.has_id_widths()
+        && result.qualifications.is_empty()
         && result.projected_qualifications.is_empty()
         && result.additional_input_qualifications.is_empty()
         && result.qualification_establishments.is_empty()
@@ -167,7 +168,8 @@ pub(crate) fn encode_operation_result(
 pub(crate) fn decode_operation_result(
     reader: &mut Reader<'_>,
 ) -> Result<StructuralOperationResult, CodecError> {
-    if let Some(chunk) = reader.peek_chunk::<37>()
+    if !reader.has_id_widths()
+        && let Some(chunk) = reader.peek_chunk::<37>()
         && chunk[17..37] == [0u8; 20]
     {
         let raw_place = u64::from_le_bytes([
@@ -313,11 +315,9 @@ impl ProjectionWindow {
         &mut self,
         writer: &mut Writer,
         result: &StructuralOperationResult,
-        widths: crate::block_wire::id_widths::Widths,
     ) -> Result<(), CodecError> {
-        use crate::block_wire::id_widths::Family;
-        widths.put(writer, Family::Place, result.place.get());
-        widths.put(writer, Family::StructuralType, result.structural_type.get());
+        writer.id(result.place);
+        writer.id(result.structural_type);
         let mut flags = match result.multiplicity {
             terminal_psi::StructuralMultiplicity::Unrestricted => 1,
             terminal_psi::StructuralMultiplicity::Affine => 2,
@@ -366,17 +366,10 @@ impl ProjectionWindow {
     pub(crate) fn read(
         &mut self,
         reader: &mut Reader<'_>,
-        widths: crate::block_wire::id_widths::Widths,
-        observed: &mut crate::block_wire::id_widths::Widths,
     ) -> Result<StructuralOperationResult, CodecError> {
-        use crate::block_wire::id_widths::Family;
-        use semantic_vocabulary::{PlaceId, StructuralTypeId};
         use terminal_psi::StructuralMultiplicity;
-        let place = PlaceId::new(widths.read(reader, observed, Family::Place)?)
-            .ok_or(CodecError::ZeroIdentity("place"))?;
-        let structural_type =
-            StructuralTypeId::new(widths.read(reader, observed, Family::StructuralType)?)
-                .ok_or(CodecError::ZeroIdentity("structural type"))?;
+        let place = reader.id("place")?;
+        let structural_type = reader.id("structural type")?;
         let flags = reader.u8()?;
         let multiplicity = match flags & 3 {
             1 => StructuralMultiplicity::Unrestricted,

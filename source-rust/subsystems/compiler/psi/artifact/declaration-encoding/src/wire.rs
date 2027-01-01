@@ -2,9 +2,18 @@
 // decoders, and canonical round-trip verification for declaration codecs.
 
 use crate::CodecError;
+use crate::id_widths::{IdFamily, IdWidths};
 use arena::NumericId;
 
 pub const MAX_CONTENT_IDENTITY_BYTES: usize = 1 << 20;
+
+#[derive(Clone, Copy, Default)]
+enum IdWidthMode {
+    #[default]
+    Fixed,
+    Measure(IdWidths),
+    Emit(IdWidths),
+}
 
 #[derive(Clone, Copy, Default)]
 enum EncodingRole {
@@ -71,9 +80,51 @@ pub struct Writer {
     bytes: Vec<u8>,
     role: EncodingRole, // Distinguishes closed artifact publication from internal checking keys.
     closed_types: ClosedTypeSink,
+    id_widths: IdWidthMode,
 }
 
 impl Writer {
+    /// Dry-run writer that records the maximum value of every semantic ID
+    /// family into an [`IdWidths`] directory without allocating output bytes.
+    pub fn measuring() -> Self {
+        Self {
+            bytes: Vec::new(),
+            role: EncodingRole::ClosedPublication,
+            closed_types: ClosedTypeSink::default(),
+            id_widths: IdWidthMode::Measure(IdWidths::default()),
+        }
+    }
+
+    /// Returns the measured [`IdWidths`] directory from a [`Self::measuring`] writer.
+    pub fn finish_measured_widths(self) -> IdWidths {
+        match self.id_widths {
+            IdWidthMode::Measure(widths) | IdWidthMode::Emit(widths) => widths,
+            IdWidthMode::Fixed => IdWidths::default(),
+        }
+    }
+
+    /// Enables uniform narrowed ID emission for subsequent writes on this writer.
+    #[inline]
+    pub fn set_id_widths(&mut self, widths: IdWidths) {
+        self.id_widths = IdWidthMode::Emit(widths);
+    }
+
+    /// Restores fixed 8-byte little-endian ID emission on this writer.
+    #[inline]
+    pub fn clear_id_widths(&mut self) {
+        self.id_widths = IdWidthMode::Fixed;
+    }
+
+    #[inline(always)]
+    pub fn has_id_widths(&self) -> bool {
+        !matches!(self.id_widths, IdWidthMode::Fixed)
+    }
+
+    #[inline(always)]
+    fn is_measuring(&self) -> bool {
+        matches!(self.id_widths, IdWidthMode::Measure(_))
+    }
+
     /// Checking keys identify rigid widths; they do not publish executable code.
     pub fn checking_identity() -> Self {
         Self {
@@ -89,6 +140,7 @@ impl Writer {
             bytes,
             role: EncodingRole::CheckingIdentity,
             closed_types: ClosedTypeSink::default(),
+            id_widths: IdWidthMode::Fixed,
         }
     }
 
@@ -100,6 +152,7 @@ impl Writer {
             bytes,
             role: EncodingRole::ProofLedgerDigest,
             closed_types: ClosedTypeSink::default(),
+            id_widths: IdWidthMode::Fixed,
         }
     }
 
@@ -108,6 +161,7 @@ impl Writer {
             bytes: Vec::with_capacity(capacity),
             role: EncodingRole::ClosedPublication,
             closed_types: ClosedTypeSink::default(),
+            id_widths: IdWidthMode::Fixed,
         }
     }
 
@@ -138,6 +192,7 @@ impl Writer {
             bytes: Vec::new(),
             role: self.role,
             closed_types: ClosedTypeSink::Shared(self.closed_types.share()),
+            id_widths: IdWidthMode::Fixed,
         }
     }
 
@@ -146,6 +201,9 @@ impl Writer {
         &mut self,
         integer: semantic_vocabulary::IntegerType,
     ) -> Result<(), CodecError> {
+        if self.is_measuring() {
+            return Ok(());
+        }
         if self.is_checking_identity()
             && matches!(
                 integer.width(),
@@ -176,56 +234,73 @@ impl Writer {
 
     #[inline]
     pub fn bytes(&mut self, bytes: &[u8]) {
-        self.bytes.extend_from_slice(bytes);
+        if !self.is_measuring() {
+            self.bytes.extend_from_slice(bytes);
+        }
     }
 
     #[inline]
     pub fn reserve(&mut self, additional: usize) {
-        self.bytes.reserve(additional);
+        if !self.is_measuring() {
+            self.bytes.reserve(additional);
+        }
     }
 
     #[inline]
     pub fn reserve_exact(&mut self, additional: usize) {
-        self.bytes.reserve_exact(additional);
+        if !self.is_measuring() {
+            self.bytes.reserve_exact(additional);
+        }
     }
 
     #[inline]
     pub fn append_encoded(&mut self, bytes: &[u8], types: crate::EncodedIntegerTypes) {
-        self.bytes.extend_from_slice(bytes);
-        self.closed_types.merge(types);
+        if !self.is_measuring() {
+            self.bytes.extend_from_slice(bytes);
+            self.closed_types.merge(types);
+        }
     }
 
     #[inline(always)]
     pub fn u8(&mut self, value: u8) {
-        self.bytes.push(value);
+        if !self.is_measuring() {
+            self.bytes.push(value);
+        }
     }
 
     #[inline(always)]
     pub fn u8_and_u32(&mut self, tag: u8, value: u32) {
-        let le = value.to_le_bytes();
-        self.bytes
-            .extend_from_slice(&[tag, le[0], le[1], le[2], le[3]]);
+        if !self.is_measuring() {
+            let le = value.to_le_bytes();
+            self.bytes
+                .extend_from_slice(&[tag, le[0], le[1], le[2], le[3]]);
+        }
     }
 
     #[inline(always)]
     pub fn u8_and_u64(&mut self, tag: u8, value: u64) {
-        let le = value.to_le_bytes();
-        self.bytes
-            .extend_from_slice(&[tag, le[0], le[1], le[2], le[3], le[4], le[5], le[6], le[7]]);
+        if !self.is_measuring() {
+            let le = value.to_le_bytes();
+            self.bytes
+                .extend_from_slice(&[tag, le[0], le[1], le[2], le[3], le[4], le[5], le[6], le[7]]);
+        }
     }
 
     #[inline(always)]
-    pub fn u8_and_id(&mut self, tag: u8, id: impl NumericId) {
-        self.u8_and_u64(tag, id.get());
+    pub fn u8_and_id(&mut self, tag: u8, id: impl NumericId + 'static) {
+        self.u8(tag);
+        self.id(id);
     }
 
     #[inline(always)]
     pub fn u8_and_u128(&mut self, tag: u8, value: u128) {
-        let le = value.to_le_bytes();
-        let mut buffer = [0u8; 17];
-        buffer[0] = tag;
-        buffer[1..17].copy_from_slice(&le);
-        self.bytes.extend_from_slice(&buffer);
+        if !self.is_measuring() {
+            let le = value.to_le_bytes();
+            let mut buffer = [0u8; 17];
+            buffer[0] = tag;
+            buffer[1..17].copy_from_slice(&le);
+            self.bytes.extend_from_slice(&buffer);
+        }
     }
 
     #[inline(always)]
@@ -247,6 +322,9 @@ impl Writer {
     /// returns its starting byte offset for [`Self::patch_u32`].
     #[inline(always)]
     pub fn reserve_u32(&mut self) -> usize {
+        if self.is_measuring() {
+            return 0;
+        }
         let offset = self.bytes.len();
         self.bytes.extend_from_slice(&0_u32.to_le_bytes());
         offset
@@ -255,7 +333,9 @@ impl Writer {
     /// Overwrites a 4-byte slot previously reserved by [`Self::reserve_u32`].
     #[inline(always)]
     pub fn patch_u32(&mut self, offset: usize, value: u32) {
-        self.bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        if !self.is_measuring() {
+            self.bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        }
     }
 
     #[inline(always)]
@@ -264,8 +344,36 @@ impl Writer {
     }
 
     #[inline(always)]
-    pub fn id(&mut self, id: impl NumericId) {
-        self.bytes(&id.get().to_le_bytes());
+    pub fn id_in_family(&mut self, family: IdFamily, value: u64) {
+        match &mut self.id_widths {
+            IdWidthMode::Fixed => self.bytes(&value.to_le_bytes()),
+            IdWidthMode::Measure(widths) => widths.observe(family, value),
+            IdWidthMode::Emit(widths) => {
+                let width = widths.byte_width(family);
+                debug_assert!(value.leading_zeros() as usize >= 64 - 8 * width);
+                self.bytes.extend_from_slice(&value.to_le_bytes()[..width]);
+            }
+        }
+    }
+
+    #[inline(always)]
+    pub fn id(&mut self, id: impl NumericId + 'static) {
+        let raw = id.get();
+        if let Some(family) = IdFamily::of_id(id) {
+            self.id_in_family(family, raw);
+        } else {
+            self.bytes(&raw.to_le_bytes());
+        }
+    }
+
+    #[inline(always)]
+    pub fn qualification_set(&mut self, value: semantic_vocabulary::ScalarQualificationSetId) {
+        self.id_in_family(IdFamily::Qualification, value.get());
+    }
+
+    #[inline(always)]
+    pub fn optional_zero_id(&mut self, family: IdFamily, value: u64) {
+        self.id_in_family(family, value);
     }
 
     #[inline(always)]
@@ -307,12 +415,18 @@ impl Writer {
         Ok(())
     }
 
-    pub fn ids<I: NumericId>(
+    pub fn ids<I: NumericId + 'static>(
         &mut self,
         label: &'static str,
         values: &[I],
     ) -> Result<(), CodecError> {
-        self.reserve(4usize.saturating_add(values.len().saturating_mul(8)));
+        let element_width = match self.id_widths {
+            IdWidthMode::Emit(widths) => {
+                IdFamily::of::<I>().map_or(8, |family| widths.byte_width(family))
+            }
+            IdWidthMode::Fixed | IdWidthMode::Measure(_) => 8,
+        };
+        self.reserve(4usize.saturating_add(values.len().saturating_mul(element_width)));
         self.len(label, values.len())?;
         for value in values {
             self.id(*value);
@@ -339,6 +453,7 @@ pub struct Reader<'bytes> {
     rest: &'bytes [u8], // Unread tail slice of `bytes`; `offset() = bytes.len() - rest.len()`.
     closed_types: crate::EncodedIntegerTypes, // Fixed integer widths observed while decoding.
     track_integer_types: bool, // False for companion decoders that validate widths without building the catalog.
+    id_widths: Option<(IdWidths, IdWidths)>, // (declared, observed) when reading narrowed columns.
 }
 
 impl<'bytes> Reader<'bytes> {
@@ -349,6 +464,7 @@ impl<'bytes> Reader<'bytes> {
             rest: bytes,
             closed_types: crate::EncodedIntegerTypes::default(),
             track_integer_types: true,
+            id_widths: None,
         }
     }
 
@@ -359,6 +475,62 @@ impl<'bytes> Reader<'bytes> {
             rest: bytes,
             closed_types: crate::EncodedIntegerTypes::default(),
             track_integer_types: false,
+            id_widths: None,
+        }
+    }
+
+    #[inline(always)]
+    pub fn has_id_widths(&self) -> bool {
+        self.id_widths.is_some()
+    }
+
+    #[inline]
+    pub fn open_id_widths(&mut self) -> Result<IdWidths, CodecError> {
+        let declared = IdWidths::read_directory(self)?;
+        self.id_widths = Some((declared, IdWidths::default()));
+        Ok(declared)
+    }
+
+    #[inline]
+    pub fn set_id_widths(&mut self, declared: IdWidths) {
+        self.id_widths = Some((declared, IdWidths::default()));
+    }
+
+    #[inline]
+    pub fn take_id_widths(&mut self) -> Option<(IdWidths, IdWidths)> {
+        self.id_widths.take()
+    }
+
+    #[inline]
+    pub fn finish_id_widths(&mut self) -> Result<(), CodecError> {
+        let Some((declared, observed)) = self.id_widths.take() else {
+            return Ok(());
+        };
+        if declared != observed {
+            return Err(CodecError::NonCanonicalEncoding);
+        }
+        Ok(())
+    }
+
+    #[inline(always)]
+    pub fn read_in_family(&mut self, family: IdFamily) -> Result<u64, CodecError> {
+        if let Some((declared, mut observed)) = self.id_widths {
+            let value = declared.read_value(self, &mut observed, family)?;
+            self.id_widths = Some((declared, observed));
+            Ok(value)
+        } else {
+            self.u64()
+        }
+    }
+
+    #[inline(always)]
+    pub fn id_byte_width<I: 'static>(&self) -> usize {
+        if let Some((declared, _)) = self.id_widths
+            && let Some(family) = IdFamily::of::<I>()
+        {
+            declared.byte_width(family)
+        } else {
+            8
         }
     }
 
@@ -541,14 +713,32 @@ impl<'bytes> Reader<'bytes> {
     }
 
     #[inline(always)]
-    pub fn id<T: NumericId>(&mut self, label: &'static str) -> Result<T, CodecError> {
-        let raw = self.u64()?;
+    pub fn id<T: NumericId + 'static>(&mut self, label: &'static str) -> Result<T, CodecError> {
+        let raw = if let Some(family) = IdFamily::of::<T>() {
+            self.read_in_family(family)?
+        } else {
+            self.u64()?
+        };
         T::new(raw).ok_or(CodecError::ZeroIdentity(label))
+    }
+
+    #[inline(always)]
+    pub fn qualification_set(
+        &mut self,
+    ) -> Result<semantic_vocabulary::ScalarQualificationSetId, CodecError> {
+        Ok(semantic_vocabulary::ScalarQualificationSetId::new(
+            self.read_in_family(IdFamily::Qualification)?,
+        ))
+    }
+
+    #[inline(always)]
+    pub fn optional_zero_id(&mut self, family: IdFamily) -> Result<u64, CodecError> {
+        self.read_in_family(family)
     }
 }
 
 #[inline(always)]
-pub fn encode_optional_id<I: NumericId>(writer: &mut Writer, id: Option<I>) {
+pub fn encode_optional_id<I: NumericId + 'static>(writer: &mut Writer, id: Option<I>) {
     match id {
         None => writer.u8(0),
         Some(id) => {
@@ -569,12 +759,17 @@ pub fn bounded_count(
         min_element_bytes > 0,
         "every encoded element occupies at least one byte"
     );
+    let effective_min = if reader.has_id_widths() {
+        1
+    } else {
+        min_element_bytes
+    };
     let count = reader.count()?;
     if count == 0 {
         return Ok(0);
     }
     let count = usize::try_from(count).map_err(|_| CodecError::UnexpectedEnd)?;
-    match count.checked_mul(min_element_bytes) {
+    match count.checked_mul(effective_min) {
         Some(needed) if needed <= reader.remaining() => Ok(count),
         Some(_) | None => Err(CodecError::UnexpectedEnd),
     }
@@ -600,22 +795,33 @@ pub fn decode_counted<T>(
 }
 
 #[inline(always)]
-pub fn decode_ids<I: NumericId>(
+pub fn decode_ids<I: NumericId + 'static>(
     reader: &mut Reader<'_>,
     label: &'static str,
 ) -> Result<Vec<I>, CodecError> {
-    let count = bounded_count(reader, 8)?;
+    let width = reader.id_byte_width::<I>();
+    let count = bounded_count(reader, width)?;
     if count == 0 {
         return Ok(Vec::new());
     }
-    let raw_bytes = reader.take(count * 8)?;
+    if !reader.has_id_widths() {
+        let raw_bytes = reader.take(count * 8)?;
+        let mut values = Vec::new();
+        values
+            .try_reserve_exact(count)
+            .map_err(|_| CodecError::CollectionTooLong(label))?;
+        for chunk in raw_bytes.as_chunks::<8>().0 {
+            let raw = u64::from_le_bytes(*chunk);
+            values.push(I::new(raw).ok_or(CodecError::ZeroIdentity(label))?);
+        }
+        return Ok(values);
+    }
     let mut values = Vec::new();
     values
         .try_reserve_exact(count)
         .map_err(|_| CodecError::CollectionTooLong(label))?;
-    for chunk in raw_bytes.as_chunks::<8>().0 {
-        let raw = u64::from_le_bytes(*chunk);
-        values.push(I::new(raw).ok_or(CodecError::ZeroIdentity(label))?);
+    for _ in 0..count {
+        values.push(reader.id(label)?);
     }
     Ok(values)
 }
@@ -645,7 +851,7 @@ pub fn decode_bytes(reader: &mut Reader<'_>) -> Result<Vec<u8>, CodecError> {
 }
 
 #[inline(always)]
-pub fn decode_optional_id<I: NumericId>(
+pub fn decode_optional_id<I: NumericId + 'static>(
     reader: &mut Reader<'_>,
     label: &'static str,
 ) -> Result<Option<I>, CodecError> {

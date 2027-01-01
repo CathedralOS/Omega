@@ -35,6 +35,7 @@ public data Stream {
     blocks: Column;
     operations: Column;
     compressor: Compressor;
+    stage: [u8; 262144];
     expected: u64;
     emitted: u64;
     previous: u64;
@@ -131,38 +132,119 @@ machine flush_page(
     outcome
 }
 
-machine append_span(
+machine append_narrowed(
     column: @mutable Column,
     compressor: @mutable Compressor,
+    stage: @mutable [u8],
     output: @mutable [u8],
+    codes: u64,
     input: @[u8],
     start: u64,
-    end: u64
+    end: u64,
+    kind: u8,
+    flag: bool8
 ) -> bool8 {
-    start <= end && end <= input.length && append_bytes(column, compressor, output, @input[start..end], 0)
+    let outcome: bool8 = match {
+        start == end -> true,
+        start > end || end > input.length -> false,
+        _ -> {
+            let span_len: u64 = end - start;
+            let used: u64 = column.used;
+            match {
+                used < column.pending.length && span_len <= column.pending.length - used -> {
+                    let narrowed: |rows|::Narrowed = |rows|::narrow_span_kind(codes, input, start, end, @mutable column.pending[..], used, kind, flag);
+                    match {
+                        !narrowed.ok || narrowed.next > column.pending.length -> false,
+                        narrowed.next == column.pending.length -> flush_page(column, compressor, output),
+                        _ -> {
+                            column.used = narrowed.next;
+                            true
+                        }
+                    }
+                },
+                span_len <= stage.length -> {
+                    let narrowed: |rows|::Narrowed = |rows|::narrow_span_kind(codes, input, start, end, stage, 0u64, kind, flag);
+                    narrowed.ok && narrowed.next <= stage.length && append_bytes(column, compressor, output, @stage[..narrowed.next], 0u64)
+                },
+                _ -> false
+            }
+        }
+    };
+    outcome
 }
 
-machine append_list(
-    state: @mutable Stream,
+machine append_narrowed_span(
+    column: @mutable Column,
+    compressor: @mutable Compressor,
+    stage: @mutable [u8],
     output: @mutable [u8],
+    codes: u64,
     input: @[u8],
-    span: |results|::Span
+    span: |results|::Span,
+    kind: u8,
+    flag: bool8
 ) -> bool8 {
-    span.end == 0 || append_span(@mutable state.operations, @mutable state.compressor, output, input, span.start, span.end)
+    span.end == 0u64 || append_narrowed(column, compressor, stage, output, codes, input, span.start, span.end, kind, flag)
 }
 
-machine append_lists(
+machine append_structural_lists(
     state: @mutable Stream,
     output: @mutable [u8],
+    codes: u64,
     input: @[u8],
     row: @|results|::Result
 ) -> bool8 {
-    append_list(state, output, input, row.ordinary) && append_list(state, output, input, |results|::inline_projection(row)) && append_list(
-        state,
+    append_narrowed_span(
+        @mutable state.operations,
+        @mutable state.compressor,
+        @mutable state.stage[..],
         output,
+        codes,
         input,
-        row.additional
-    ) && append_list(state, output, input, row.establishments) && append_list(state, output, input, row.claims)
+        row.ordinary,
+        |rows|::KIND_STRUCT_ORDINARY,
+        false
+    ) && append_narrowed_span(
+        @mutable state.operations,
+        @mutable state.compressor,
+        @mutable state.stage[..],
+        output,
+        codes,
+        input,
+        |results|::inline_projection(row),
+        |rows|::KIND_STRUCT_PATHS,
+        false
+    ) && append_narrowed_span(
+        @mutable state.operations,
+        @mutable state.compressor,
+        @mutable state.stage[..],
+        output,
+        codes,
+        input,
+        row.additional,
+        |rows|::KIND_STRUCT_PATHS,
+        false
+    ) && append_narrowed_span(
+        @mutable state.operations,
+        @mutable state.compressor,
+        @mutable state.stage[..],
+        output,
+        codes,
+        input,
+        row.establishments,
+        |rows|::KIND_STRUCT_ESTABLISHMENTS,
+        false
+    ) && append_narrowed_span(
+        @mutable state.operations,
+        @mutable state.compressor,
+        @mutable state.stage[..],
+        output,
+        codes,
+        input,
+        row.claims,
+        |rows|::KIND_STRUCT_CLAIMS,
+        false
+    )
 }
 
 machine append_fragments(
@@ -181,6 +263,7 @@ machine append_fragments(
                 |rows|::Fragment::Invalid -> false,
                 |rows|::Fragment::Machine { .. } -> false,
                 |rows|::Fragment::Header { identity, count, lists } -> {
+                    let is_entry: bool8 = identity == cursor.entry;
                     mutable prefix_bytes: [u8; 16];
                     let length: u64 = |rows|::block_prefix(cursor.codes, identity, count, @lists, @mutable prefix_bytes[..]);
                     length != 0 && length <= prefix_bytes.length && append_bytes(
@@ -189,93 +272,157 @@ machine append_fragments(
                         output,
                         @prefix_bytes[..length],
                         0
-                    ) && (lists.parameters.end == 0 || append_span(
+                    ) && append_narrowed_span(
                         @mutable state.blocks,
                         @mutable state.compressor,
+                        @mutable state.stage[..],
                         output,
+                        cursor.codes,
                         input,
-                        lists.parameters.start,
-                        lists.parameters.end
-                    )) && (lists.scalars.end == 0 || append_span(
+                        lists.parameters,
+                        |rows|::KIND_BLOCK_PARAMS,
+                        false
+                    ) && append_narrowed_span(
                         @mutable state.blocks,
                         @mutable state.compressor,
+                        @mutable state.stage[..],
                         output,
+                        cursor.codes,
                         input,
-                        lists.scalars.start,
-                        lists.scalars.end
-                    )) && (lists.proofs.end == 0 || append_span(
+                        lists.scalars,
+                        |rows|::KIND_BLOCK_SCALARS,
+                        false
+                    ) && append_narrowed_span(
                         @mutable state.blocks,
                         @mutable state.compressor,
+                        @mutable state.stage[..],
                         output,
+                        cursor.codes,
                         input,
-                        lists.proofs.start,
-                        lists.proofs.end
-                    )) && (lists.structural.end == 0 || append_span(
+                        lists.proofs,
+                        |rows|::KIND_BLOCK_PROOFS,
+                        false
+                    ) && append_narrowed_span(
                         @mutable state.blocks,
                         @mutable state.compressor,
+                        @mutable state.stage[..],
                         output,
+                        cursor.codes,
                         input,
-                        lists.structural.start,
-                        lists.structural.end
-                    ))
+                        lists.structural,
+                        |rows|::KIND_BLOCK_STRUCTURAL,
+                        is_entry
+                    )
                 },
                 |rows|::Fragment::Successor { row, start, end } -> {
                     mutable bytes: [u8; 32];
                     let length: u64 = |branches|::encode(cursor.codes, @row, @mutable bytes[..]);
                     length != 0 && length <= bytes.length && append_bytes(@mutable state.blocks, @mutable state.compressor, output, @bytes[..length], 0)
-                        && (row.arguments.end == 0 || append_span(
+                        && append_narrowed_span(
                         @mutable state.blocks,
                         @mutable state.compressor,
+                        @mutable state.stage[..],
                         output,
+                        cursor.codes,
                         input,
-                        row.arguments.start,
-                        row.arguments.end
-                    )) && (row.scalars.end == 0 || append_span(
+                        row.arguments,
+                        |rows|::KIND_EDGE_ARGS,
+                        false
+                    ) && append_narrowed_span(
                         @mutable state.blocks,
                         @mutable state.compressor,
+                        @mutable state.stage[..],
                         output,
+                        cursor.codes,
                         input,
-                        row.scalars.start,
-                        row.scalars.end
-                    )) && (row.proofs.end == 0 || append_span(@mutable state.blocks, @mutable state.compressor, output, input, row.proofs.start, row.proofs.end))
-                        && (row.structural.end == 0 || append_span(
+                        row.scalars,
+                        |rows|::KIND_EDGE_SCALARS,
+                        false
+                    ) && append_narrowed_span(
                         @mutable state.blocks,
                         @mutable state.compressor,
+                        @mutable state.stage[..],
                         output,
+                        cursor.codes,
                         input,
-                        row.structural.start,
-                        row.structural.end
-                    )) && (row.cleanup.end == 0 || append_span(
+                        row.proofs,
+                        |rows|::KIND_EDGE_PROOFS,
+                        false
+                    ) && append_narrowed_span(
                         @mutable state.blocks,
                         @mutable state.compressor,
+                        @mutable state.stage[..],
                         output,
+                        cursor.codes,
                         input,
-                        row.cleanup.start,
-                        row.cleanup.end
-                    )) && (start == end || append_span(@mutable state.blocks, @mutable state.compressor, output, input, start, end))
+                        row.structural,
+                        |rows|::KIND_EDGE_STRUCTURAL,
+                        false
+                    ) && append_narrowed_span(
+                        @mutable state.blocks,
+                        @mutable state.compressor,
+                        @mutable state.stage[..],
+                        output,
+                        cursor.codes,
+                        input,
+                        row.cleanup,
+                        |rows|::KIND_EDGE_CLEANUP,
+                        false
+                    ) && append_narrowed(
+                        @mutable state.blocks,
+                        @mutable state.compressor,
+                        @mutable state.stage[..],
+                        output,
+                        cursor.codes,
+                        input,
+                        start,
+                        end,
+                        |rows|::KIND_ASSEMBLY_EXIT,
+                        false
+                    )
                 },
-                |rows|::Fragment::Block { start, end } -> append_span(@mutable state.blocks, @mutable state.compressor, output, input, start, end),
+                |rows|::Fragment::Block { start, end } ->
+                    append_narrowed(
+                        @mutable state.blocks,
+                        @mutable state.compressor,
+                        @mutable state.stage[..],
+                        output,
+                        cursor.codes,
+                        input,
+                        start,
+                        end,
+                        |rows|::KIND_NON_BRANCH_EXIT,
+                        false
+                    ),
                 |rows|::Fragment::Operation { header, structural, start, end } -> {
                     mutable encoded: [u8; |rows|::PREFIX_BYTES];
                     let length: u64 = |rows|::operation_prefix(cursor.codes, header, @structural, @mutable encoded[..]);
                     mutable qualification: [u8; 8];
                     let size: u64 = |ids|::put(@mutable qualification[..], 0, cursor.codes, |ids|::QUALIFICATION, header.qualification);
                     length != 0 && length <= encoded.length && append_bytes(@mutable state.operations, @mutable state.compressor, output, @encoded[..length], 0)
-                        && (header.result_tag != 1u8 || (size > 0 && size <= qualification.length && append_span(
+                        && (header.result_tag != 1u8 || (size > 0 && size <= qualification.length && append_narrowed(
                         @mutable state.operations,
                         @mutable state.compressor,
+                        @mutable state.stage[..],
                         output,
+                        cursor.codes,
                         input,
                         header.type_start,
-                        header.type_end
+                        header.type_end,
+                        |rows|::KIND_SCALAR_TYPE,
+                        false
                     ) && append_bytes(@mutable state.operations, @mutable state.compressor, output, @qualification[..size], 0))) && (header.result_tag != 2u8
-                        || append_lists(state, output, input, @structural)) && append_span(
+                        || append_structural_lists(state, output, cursor.codes, input, @structural)) && append_narrowed(
                         @mutable state.operations,
                         @mutable state.compressor,
+                        @mutable state.stage[..],
                         output,
+                        cursor.codes,
                         input,
                         start,
-                        end
+                        end,
+                        |rows|::KIND_OPERATION_KIND,
+                        false
                     )
                 }
             };
@@ -427,11 +574,11 @@ public machine append_children(
     let outcome: u64 = match |rows|::next(body, @mutable cursor) {
         |rows|::Fragment::Machine { start, end } -> {
             cursor.codes = |rows|::body_codes(body, cursor);
-            mutable directory: [u8; 3];
-            let length: u64 = |ids|::emit(@mutable directory[..], 0, cursor.codes, 3);
+            mutable directory: [u8; |ids|::DIRECTORY_BYTES];
+            let length: u64 = |ids|::emit(@mutable directory[..], 0, cursor.codes, |ids|::DIRECTORY_BYTES);
             match {
                 state.failed || state.previous >= state.expected || start != 0 || end > body.length || cursor.blocks == 0 -> 0,
-                cursor.codes >= |rows|::INVALID_CODES || length != 3 -> 0,
+                cursor.codes >= |rows|::INVALID_CODES || length != |ids|::DIRECTORY_BYTES -> 0,
                 !append_bytes(@mutable state.blocks, @mutable state.compressor, pages, @directory[..], 0) -> 0,
                 !append_fragments(state, body, @mutable cursor, pages, body.length) -> 0,
                 _ -> {
@@ -464,13 +611,39 @@ public machine append_parent(
             size.ok
         }
     };
-    let valid: bool8 = opened && !state.failed && state.emitted < state.expected && append_bytes(
+    let p_codes: u64 = match opened && !state.failed && state.emitted < state.expected {
+        true -> |rows|::parent_codes(header, contract),
+        false -> |rows|::INVALID_CODES
+    };
+    mutable directory: [u8; |ids|::DIRECTORY_BYTES];
+    let dir_len: u64 = match p_codes < |rows|::INVALID_CODES {
+        true -> |ids|::emit(@mutable directory[..], 0, p_codes, |ids|::DIRECTORY_BYTES),
+        false -> 0u64
+    };
+    let valid: bool8 = opened && !state.failed && state.emitted < state.expected && p_codes < |rows|::INVALID_CODES && dir_len == |ids|::DIRECTORY_BYTES
+        && append_bytes(@mutable state.machines, @mutable state.compressor, pages, @directory[..], 0) && append_narrowed(
         @mutable state.machines,
         @mutable state.compressor,
+        @mutable state.stage[..],
         pages,
+        p_codes,
         header,
-        0
-    ) && append_bytes(@mutable state.machines, @mutable state.compressor, pages, contract, 0);
+        0u64,
+        header.length,
+        |rows|::KIND_MACHINE_HEADER,
+        false
+    ) && append_narrowed(
+        @mutable state.machines,
+        @mutable state.compressor,
+        @mutable state.stage[..],
+        pages,
+        p_codes,
+        contract,
+        0u64,
+        contract.length,
+        |rows|::KIND_MACHINE_CONTRACT,
+        false
+    );
     state.failed = !valid;
     match valid {
         true -> {

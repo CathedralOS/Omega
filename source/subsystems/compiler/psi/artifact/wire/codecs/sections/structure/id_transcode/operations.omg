@@ -1,0 +1,1128 @@
+// Unified 3-mode (measure, narrow, expand) wire transcoder for OperationKind
+// (tags 1..=164), non-branch Terminators, and AssemblyExitConstraint.
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_packed_tables}/id_widths.omg as ids;
+use {psi_wire_call_operations}/call_operations.omg as register_catalog;
+use codecs/machines/packed_selectors.omg as packed;
+use codecs/sections/structure/id_transcode/primitives.omg as prim;
+use codecs/sections/structure/id_transcode/terms.omg;
+
+// ============================================================================
+// OutcomeSpecificCallEvidence (shared with machine_parent via ArgumentSubstitutions)
+// ============================================================================
+
+public machine step_argument_substitutions(
+    state: @mutable |prim|::State,
+    input: @[u8],
+    output: @mutable [u8]
+) -> bool8 {
+    let count: |prim|::U32Step = |prim|::step_count(state, input, output);
+    transition count.ok {
+        true -> step_rows(state, input, output, count.value as u64),
+        false -> false
+    }
+
+    machine step_rows(
+        state: @mutable |prim|::State,
+        input: @[u8],
+        output: @mutable [u8],
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0u64 {
+            true -> true,
+            false -> {
+                let positions_ok: bool8 = |prim|::copy_fixed(state, input, output, 8u64);
+                let has_path: |prim|::BoolStep = match positions_ok {
+                    true -> |prim|::step_bool(state, input, output),
+                    false -> |prim|::BoolStep { .. }
+                };
+                match has_path.ok && (!has_path.value || |prim|::step_structural_path(state, input, output, |prim|::PATH_OPERAND)) {
+                    true -> step_rows(state, input, output, remaining - 1u64),
+                    false -> false
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine step_selected_evidence(
+    state: @mutable |prim|::State,
+    input: @[u8],
+    output: @mutable [u8]
+) -> bool8 {
+    let count: |prim|::U32Step = |prim|::step_count(state, input, output);
+    transition count.ok {
+        true -> step_rows(state, input, output, count.value as u64),
+        false -> false
+    }
+
+    machine step_rows(
+        state: @mutable |prim|::State,
+        input: @[u8],
+        output: @mutable [u8],
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
+            remaining == 0u64 -> true,
+            !step_single(state, input, output) -> false,
+            _ -> step_rows(state, input, output, remaining - 1u64)
+        };
+        outcome
+    }
+
+    machine step_single(
+        state: @mutable |prim|::State,
+        input: @[u8],
+        output: @mutable [u8]
+    ) -> bool8 {
+        let head_ok: bool8 = |prim|::step_id(state, input, output, |ids|::STRUCTURAL_TYPE) && |prim|::step_id(state, input, output, |ids|::STRUCTURAL_CASE)
+            && |prim|::copy_fixed(state, input, output, 4u64) && |prim|::step_id(state, input, output, |ids|::OBLIGATION) && |prim|::step_id(
+            state,
+            input,
+            output,
+            |ids|::EVIDENCE_TERM
+        ) && |prim|::step_string(state, input, output) && |prim|::step_id(state, input, output, |ids|::PROPOSITION) && |prim|::step_id(
+            state,
+            input,
+            output,
+            |ids|::PROPOSITION
+        ) && |prim|::step_id(state, input, output, |ids|::EVIDENCE_TERM);
+        let has_res_sub: |prim|::BoolStep = match head_ok {
+            true -> |prim|::step_bool(state, input, output),
+            false -> |prim|::BoolStep { .. }
+        };
+        let res_sub_ok: bool8 = has_res_sub.ok && (!has_res_sub.value || (|prim|::copy_fixed(state, input, output, 4u64) && |prim|::step_id(
+            state,
+            input,
+            output,
+            |ids|::PLACE
+        ) && |prim|::step_id(state, input, output, |ids|::PLACE)));
+        res_sub_ok && step_argument_substitutions(state, input, output) && step_validity(state, input, output) && |prim|::copy_fixed(state, input, output, 4u64)
+            && step_uses(state, input, output)
+    }
+
+    machine step_validity(
+        state: @mutable |prim|::State,
+        input: @[u8],
+        output: @mutable [u8]
+    ) -> bool8 {
+        |prim|::step_id(state, input, output, |ids|::PLACE) && |prim|::step_id_list(state, input, output, |ids|::PLACE) && step_interface(state, input, output)
+            && |prim|::step_id_list(state, input, output, |ids|::PLACE)
+    }
+
+    machine step_interface(
+        state: @mutable |prim|::State,
+        input: @[u8],
+        output: @mutable [u8]
+    ) -> bool8 {
+        let head_ok: bool8 = |prim|::copy_fixed(state, input, output, 4u64) && |prim|::step_text_list(state, input, output);
+        let req_count: |prim|::U32Step = match head_ok {
+            true -> |prim|::step_count(state, input, output),
+            false -> |prim|::U32Step { .. }
+        };
+        req_count.ok && step_requirements(state, input, output, req_count.value as u64)
+    }
+
+    machine step_requirements(
+        state: @mutable |prim|::State,
+        input: @[u8],
+        output: @mutable [u8],
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
+            remaining == 0u64 -> true,
+            !|prim|::copy_fixed(state, input, output, 4u64) -> false,
+            !|prim|::step_text_list(state, input, output) -> false,
+            !|prim|::copy_fixed(state, input, output, 4u64) -> false,
+            _ -> step_requirements(state, input, output, remaining - 1u64)
+        };
+        outcome
+    }
+
+    machine step_uses(
+        state: @mutable |prim|::State,
+        input: @[u8],
+        output: @mutable [u8]
+    ) -> bool8 {
+        let use_count: |prim|::U32Step = |prim|::step_count(state, input, output);
+        transition use_count.ok {
+            true -> loop_uses(state, input, output, use_count.value as u64),
+            false -> false
+        }
+
+        machine loop_uses(
+            state: @mutable |prim|::State,
+            input: @[u8],
+            output: @mutable [u8],
+            remaining: u64
+        ) -> bool8
+            terminates by remaining
+        {
+            let outcome: bool8 = match {
+                remaining == 0u64 -> true,
+                !|prim|::step_id(state, input, output, |ids|::MACHINE) -> false,
+                !|prim|::copy_fixed(state, input, output, 4u64) -> false,
+                !|prim|::step_id(state, input, output, |ids|::PROPOSITION) -> false,
+                !|prim|::step_id(state, input, output, |ids|::EVIDENCE_TERM) -> false,
+                !|prim|::step_id(state, input, output, |ids|::EVIDENCE_TERM) -> false,
+                !|prim|::step_id(state, input, output, |ids|::PROPOSITION) -> false,
+                !|prim|::step_id(state, input, output, |ids|::PLACE) -> false,
+                !|prim|::step_id(state, input, output, |ids|::PLACE) -> false,
+                _ -> loop_uses(state, input, output, remaining - 1u64)
+            };
+            outcome
+        }
+    }
+}
+
+// ============================================================================
+// OperationKind helpers
+// ============================================================================
+
+machine step_direct_call(
+    state: @mutable |prim|::State,
+    input: @[u8],
+    output: @mutable [u8]
+) -> bool8 {
+    let subtag: |prim|::U8Step = |prim|::step_u8(state, input, output);
+    let outcome: bool8 = match {
+        !subtag.ok -> false,
+        subtag.value == 1u8 ->
+            |prim|::step_id(state, input, output, |ids|::MACHINE) && |prim|::step_id_list(state, input, output, |ids|::VALUE) && |terms|::step_scalar_terms(
+                state,
+                input,
+                output
+            ) && |terms|::step_proof_terms(state, input, output) && |prim|::step_id_list(state, input, output, |ids|::OBLIGATION) && |terms|::step_crash_routes(
+                state,
+                input,
+                output
+            ),
+        subtag.value == 2u8 || subtag.value == 3u8 ->
+            |prim|::step_id(state, input, output, |ids|::MACHINE) && |prim|::step_id_list(state, input, output, |ids|::VALUE) && |terms|::step_scalar_terms(
+                state,
+                input,
+                output
+            ) && |terms|::step_proof_terms(state, input, output) && |prim|::step_structural_arguments(state, input, output) && |prim|::step_claim_transfers(
+                state,
+                input,
+                output
+            ) && |prim|::step_id_list(state, input, output, |ids|::OBLIGATION) && |terms|::step_crash_routes(state, input, output),
+        subtag.value == 4u8 ->
+            |prim|::step_id(state, input, output, |ids|::MACHINE) && |prim|::step_structural_arguments(state, input, output) && |prim|::step_claim_transfers(
+                state,
+                input,
+                output
+            ) && |prim|::step_id_list(state, input, output, |ids|::OBLIGATION) && |terms|::step_crash_routes(state, input, output) && step_selected_evidence(
+                state,
+                input,
+                output
+            ),
+        subtag.value == 5u8 ->
+            |prim|::step_id(state, input, output, |ids|::MACHINE) && |prim|::step_id_list(state, input, output, |ids|::VALUE) && |terms|::step_scalar_terms(
+                state,
+                input,
+                output
+            ) && |terms|::step_proof_terms(state, input, output) && |prim|::step_structural_arguments(state, input, output) && |prim|::step_claim_transfers(
+                state,
+                input,
+                output
+            ) && |prim|::step_id_list(state, input, output, |ids|::OBLIGATION) && |terms|::step_crash_routes(state, input, output) && step_selected_evidence(
+                state,
+                input,
+                output
+            ),
+        _ -> false
+    };
+    outcome
+}
+
+machine step_scalar_case_fields(
+    state: @mutable |prim|::State,
+    input: @[u8],
+    output: @mutable [u8]
+) -> bool8 {
+    let count: |prim|::U32Step = |prim|::step_count(state, input, output);
+    transition count.ok {
+        true -> step_rows(state, input, output, count.value as u64),
+        false -> false
+    }
+
+    machine step_rows(
+        state: @mutable |prim|::State,
+        input: @[u8],
+        output: @mutable [u8],
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
+            remaining == 0u64 -> true,
+            !|prim|::step_id(state, input, output, |ids|::STRUCTURAL_FIELD) -> false,
+            !|prim|::step_id(state, input, output, |ids|::VALUE) -> false,
+            !|prim|::step_optional_id(state, input, output, |ids|::OBLIGATION) -> false,
+            _ -> step_rows(state, input, output, remaining - 1u64)
+        };
+        outcome
+    }
+}
+
+machine step_record_fields(
+    state: @mutable |prim|::State,
+    input: @[u8],
+    output: @mutable [u8]
+) -> bool8 {
+    let count: |prim|::U32Step = |prim|::step_count(state, input, output);
+    transition count.ok {
+        true -> step_rows(state, input, output, count.value as u64),
+        false -> false
+    }
+
+    machine step_rows(
+        state: @mutable |prim|::State,
+        input: @[u8],
+        output: @mutable [u8],
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0u64 {
+            true -> true,
+            false -> {
+                let field_ok: bool8 = |prim|::step_id(state, input, output, |ids|::STRUCTURAL_FIELD);
+                let val_tag: |prim|::U8Step = match field_ok {
+                    true -> |prim|::step_u8(state, input, output),
+                    false -> |prim|::U8Step { .. }
+                };
+                let val_ok: bool8 = match {
+                    !val_tag.ok -> false,
+                    val_tag.value == 1u8 ->
+                        |prim|::step_id(state, input, output, |ids|::VALUE) && |prim|::step_optional_id(state, input, output, |ids|::OBLIGATION),
+                    val_tag.value == 2u8 -> |prim|::step_structural_argument(state, input, output),
+                    val_tag.value == 3u8 -> true,
+                    val_tag.value == 4u8 -> |prim|::step_id(state, input, output, |ids|::VALUE),
+                    _ -> false
+                };
+                match val_ok {
+                    true -> step_rows(state, input, output, remaining - 1u64),
+                    false -> false
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine step_byte_operand(
+    state: @mutable |prim|::State,
+    input: @[u8],
+    output: @mutable [u8]
+) -> bool8 {
+    let tag: |prim|::U8Step = |prim|::step_u8(state, input, output);
+    let outcome: bool8 = match {
+        !tag.ok -> false,
+        tag.value == 1u8 ->
+            |prim|::step_structural_argument(state, input, output) && |prim|::step_id(state, input, output, |ids|::STRUCTURAL_FIELD) && |prim|::step_id(
+                state,
+                input,
+                output,
+                |ids|::VALUE
+            ),
+        tag.value == 2u8 -> |prim|::step_structural_argument(state, input, output) && |prim|::step_id(state, input, output, |ids|::VALUE),
+        _ -> false
+    };
+    outcome
+}
+
+machine step_element_view_region(
+    state: @mutable |prim|::State,
+    input: @[u8],
+    output: @mutable [u8]
+) -> bool8 {
+    let tag: |prim|::U8Step = |prim|::step_u8(state, input, output);
+    let outcome: bool8 = match {
+        !tag.ok -> false,
+        tag.value == 0u8 -> true,
+        tag.value == 1u8 ->
+            |prim|::step_id(state, input, output, |ids|::VALUE) && |prim|::step_id(state, input, output, |ids|::VALUE) && |prim|::step_id(
+                state,
+                input,
+                output,
+                |ids|::OBLIGATION
+            ),
+        tag.value == 2u8 -> |prim|::step_id(state, input, output, |ids|::VALUE) && |prim|::step_id(state, input, output, |ids|::OBLIGATION),
+        _ -> false
+    };
+    outcome
+}
+
+machine step_ordering(
+    state: @mutable |prim|::State,
+    input: @[u8],
+    output: @mutable [u8]
+) -> bool8 {
+    let tag: |prim|::U8Step = |prim|::step_u8(state, input, output);
+    tag.ok && tag.value >= 1u8 && tag.value <= 5u8
+}
+
+machine step_atomic_access(
+    state: @mutable |prim|::State,
+    input: @[u8],
+    output: @mutable [u8]
+) -> bool8 {
+    let head_ok: bool8 = |prim|::step_id(state, input, output, |ids|::PLACE) && |prim|::step_structural_path(state, input, output, |prim|::PATH_OPERAND);
+    let event_tag: |prim|::U8Step = match head_ok {
+        true -> |prim|::step_u8(state, input, output),
+        false -> |prim|::U8Step { .. }
+    };
+    let event_ok: bool8 = match {
+        !event_tag.ok -> false,
+        event_tag.value == 1u8 -> step_ordering(state, input, output),
+        event_tag.value == 2u8 || event_tag.value == 4u8 -> |prim|::step_id(state, input, output, |ids|::VALUE) && step_ordering(state, input, output),
+        event_tag.value == 3u8 -> {
+            let rmw: |prim|::U8Step = |prim|::step_u8(state, input, output);
+            rmw.ok && rmw.value >= 1u8 && rmw.value <= 5u8 && |prim|::step_id(state, input, output, |ids|::VALUE) && step_ordering(state, input, output)
+        },
+        event_tag.value == 5u8 ->
+            |prim|::step_id(state, input, output, |ids|::VALUE) && |prim|::step_id(state, input, output, |ids|::VALUE) && step_ordering(state, input, output)
+                && step_ordering(state, input, output),
+        event_tag.value == 6u8 ->
+            |prim|::copy_fixed(state, input, output, 3u64) && |prim|::step_id(state, input, output, |ids|::VALUE) && |prim|::step_id(
+                state,
+                input,
+                output,
+                |ids|::VALUE
+            ) && step_ordering(state, input, output) && step_ordering(state, input, output),
+        _ -> false
+    };
+    event_ok && |prim|::step_optional_id(state, input, output, |ids|::OBLIGATION)
+}
+
+machine step_register_access(
+    state: @mutable |prim|::State,
+    input: @[u8],
+    output: @mutable [u8]
+) -> bool8 {
+    let has_service: |prim|::BoolStep = |prim|::step_bool(state, input, output);
+    let svc_ok: bool8 = has_service.ok && (!has_service.value || |prim|::step_id(state, input, output, |ids|::SERVICE));
+    let catalog_tag: |prim|::U16Step = match svc_ok {
+        true -> |prim|::step_u16(state, input, output),
+        false -> |prim|::U16Step { .. }
+    };
+    let info: |register_catalog|::CatalogInfo = |register_catalog|::classify_catalog_tag(catalog_tag.value);
+    let outcome: bool8 = match {
+        !catalog_tag.ok || !info.known || info.requires_service != has_service.value || info.descriptor_table -> false,
+        info.operand_shape == |register_catalog|::SHAPE_NONE -> true,
+        info.operand_shape == |register_catalog|::SHAPE_ONE_VALUE -> |prim|::step_id(state, input, output, |ids|::VALUE),
+        info.operand_shape == |register_catalog|::SHAPE_PREFETCH_SOURCE -> |prim|::step_id(state, input, output, |ids|::PLACE),
+        info.operand_shape == |register_catalog|::SHAPE_TWO_VALUES ->
+            |prim|::step_id(state, input, output, |ids|::VALUE) && |prim|::step_id(state, input, output, |ids|::VALUE),
+        info.operand_shape == |register_catalog|::SHAPE_MSR_ENTRY_TARGET ->
+            |prim|::step_id(state, input, output, |ids|::VALUE) && |prim|::step_id(state, input, output, |ids|::MACHINE),
+        _ -> false
+    };
+    outcome
+}
+
+machine step_fixed_structural_arguments(
+    state: @mutable |prim|::State,
+    input: @[u8],
+    output: @mutable [u8],
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let outcome: bool8 = match {
+        remaining == 0u64 -> true,
+        !|prim|::step_structural_argument(state, input, output) -> false,
+        _ -> step_fixed_structural_arguments(state, input, output, remaining - 1u64)
+    };
+    outcome
+}
+
+machine step_packed_operation(
+    state: @mutable |prim|::State,
+    input: @[u8],
+    output: @mutable [u8],
+    tag: u8
+) -> bool8 {
+    let start: u64 = state.input_pos;
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: start };
+    let operands: |packed|::Operands = |packed|::read_selector(@mutable reader, input, tag);
+    operands.status == |codec|::CODEC_OK && reader.offset >= start && |prim|::copy_fixed(state, input, output, reader.offset - start) && step_fixed_structural_arguments(
+        state,
+        input,
+        output,
+        operands.count
+    )
+}
+
+// ============================================================================
+// OperationKind dispatch (all assigned tags 1..=164)
+// ============================================================================
+
+public machine step_operation_kind(
+    state: @mutable |prim|::State,
+    input: @[u8],
+    output: @mutable [u8]
+) -> bool8 {
+    let tag: |prim|::U8Step = |prim|::step_u8(state, input, output);
+    let outcome: bool8 = match {
+        !tag.ok -> false,
+        |packed|::is_packed_operation(tag.value) -> step_packed_operation(state, input, output, tag.value),
+        tag.value <= 47u8 -> step_op_1_to_47(state, input, output, tag.value),
+        tag.value <= 86u8 -> step_op_58_to_86(state, input, output, tag.value),
+        tag.value <= 119u8 -> step_op_91_to_119(state, input, output, tag.value),
+        tag.value <= 139u8 -> step_op_120_to_139(state, input, output, tag.value),
+        _ -> step_op_140_to_164(state, input, output, tag.value)
+    };
+    outcome
+}
+
+machine step_op_1_to_47(
+    state: @mutable |prim|::State,
+    input: @[u8],
+    output: @mutable [u8],
+    tag: u8
+) -> bool8 {
+    let outcome: bool8 = match {
+        tag == 1u8 -> |terms|::step_integer_value(state, input, output),
+        tag == 2u8 -> |prim|::step_bool(state, input, output).ok,
+        (tag >= 3u8 && tag <= 8u8) || (tag >= 10u8 && tag <= 18u8) ->
+            |prim|::step_id(state, input, output, |ids|::VALUE) && |prim|::step_id(state, input, output, |ids|::VALUE),
+        tag == 9u8 || tag == 19u8 || tag == 20u8 -> |prim|::step_id(state, input, output, |ids|::VALUE),
+        tag == 21u8 -> |prim|::step_id(state, input, output, |ids|::VALUE) && |prim|::step_id(state, input, output, |ids|::OBLIGATION),
+        tag >= 22u8 && tag <= 32u8 ->
+            |prim|::step_id(state, input, output, |ids|::VALUE) && |prim|::step_id(state, input, output, |ids|::VALUE) && |prim|::step_id(
+                state,
+                input,
+                output,
+                |ids|::OBLIGATION
+            ),
+        tag == 33u8 -> step_direct_call(state, input, output),
+        tag == 35u8 ->
+            |prim|::step_id(state, input, output, |ids|::BOUNDARY_MACHINE) && |prim|::step_id_list(state, input, output, |ids|::VALUE) && |prim|::step_structural_arguments(
+                state,
+                input,
+                output
+            ) && |prim|::step_claim_transfers(state, input, output) && |prim|::step_id_list(state, input, output, |ids|::OBLIGATION),
+        tag == 36u8 -> |prim|::step_id(state, input, output, |ids|::SERVICE) && |prim|::copy_fixed(state, input, output, 3u64),
+        tag == 37u8 -> |prim|::step_id(state, input, output, |ids|::PLACE),
+        tag == 40u8 ->
+            |prim|::step_id(state, input, output, |ids|::PLACE) && |prim|::step_bytes_span(state, input, output) && |prim|::step_id_list(
+                state,
+                input,
+                output,
+                |ids|::STRUCTURAL_DOMAIN
+            ),
+        tag == 42u8 -> |prim|::step_id(state, input, output, |ids|::STRUCTURAL_CASE) && step_scalar_case_fields(state, input, output),
+        tag == 43u8 ->
+            |prim|::step_id(state, input, output, |ids|::PLACE) && |prim|::step_structural_path(state, input, output, |prim|::PATH_OPERAND) && |prim|::step_id(
+                state,
+                input,
+                output,
+                |ids|::VALUE
+            ) && |prim|::step_optional_id(state, input, output, |ids|::OBLIGATION),
+        tag == 44u8 -> |terms|::step_ieee_float_value(state, input, output),
+        tag == 45u8 ->
+            |prim|::step_id(state, input, output, |ids|::VALUE) && |prim|::step_id(state, input, output, |ids|::VALUE) && |prim|::step_id(
+                state,
+                input,
+                output,
+                |ids|::VALUE
+            ),
+        tag == 46u8 ->
+            |prim|::step_id(state, input, output, |ids|::PLACE) && |prim|::step_structural_path(state, input, output, |prim|::PATH_OPERAND) && |prim|::step_id(
+                state,
+                input,
+                output,
+                |ids|::STRUCTURAL_FIELD
+            ) && |prim|::step_id(state, input, output, |ids|::VALUE) && |prim|::step_optional_id(state, input, output, |ids|::OBLIGATION),
+        tag == 47u8 ->
+            |prim|::step_id(state, input, output, |ids|::PLACE) && |prim|::step_canonical_structural_path(state, input, output) && |prim|::step_id(
+                state,
+                input,
+                output,
+                |ids|::STRUCTURAL_FIELD
+            ),
+        _ -> false
+    };
+    outcome
+}
+
+machine step_op_58_to_86(
+    state: @mutable |prim|::State,
+    input: @[u8],
+    output: @mutable [u8],
+    tag: u8
+) -> bool8 {
+    let outcome: bool8 = match {
+        tag == 58u8 ->
+            |prim|::step_id(state, input, output, |ids|::PLACE) && |prim|::step_structural_path(state, input, output, |prim|::PATH_OPERAND) && |prim|::step_id(
+                state,
+                input,
+                output,
+                |ids|::STRUCTURAL_FIELD
+            ) && |prim|::step_id(state, input, output, |ids|::PLACE) && |prim|::step_id(state, input, output, |ids|::VALUE) && |prim|::step_id(
+                state,
+                input,
+                output,
+                |ids|::OBLIGATION
+            ),
+        tag == 59u8 ->
+            |prim|::step_id(state, input, output, |ids|::PLACE) && |prim|::step_structural_path(state, input, output, |prim|::PATH_OPERAND) && |prim|::step_id(
+                state,
+                input,
+                output,
+                |ids|::STRUCTURAL_FIELD
+            ),
+        tag == 60u8 ->
+            |prim|::step_id(state, input, output, |ids|::PLACE) && |prim|::step_structural_path(state, input, output, |prim|::PATH_OPERAND) && |prim|::step_id(
+                state,
+                input,
+                output,
+                |ids|::STRUCTURAL_FIELD
+            ) && |prim|::step_id(state, input, output, |ids|::VALUE) && |prim|::step_id(state, input, output, |ids|::VALUE) && |prim|::step_id(
+                state,
+                input,
+                output,
+                |ids|::VALUE
+            ) && |prim|::step_id(state, input, output, |ids|::OBLIGATION),
+        tag == 62u8 || tag == 70u8 || tag == 84u8 ->
+            |prim|::step_id(state, input, output, |ids|::PLACE) && |prim|::step_structural_path(state, input, output, |prim|::PATH_OPERAND),
+        tag == 64u8 -> |prim|::step_id_list(state, input, output, |ids|::VALUE),
+        tag == 65u8 -> {
+            let cmp: |prim|::U8Step = |prim|::step_u8(state, input, output);
+            cmp.ok && cmp.value <= 5u8 && |prim|::step_id(state, input, output, |ids|::VALUE) && |prim|::step_id(state, input, output, |ids|::VALUE)
+        },
+        tag == 66u8 ->
+            |prim|::step_id(state, input, output, |ids|::PLACE) && |prim|::step_structural_path(state, input, output, |prim|::PATH_OPERAND) && |prim|::step_id(
+                state,
+                input,
+                output,
+                |ids|::STRUCTURAL_CASE
+            ),
+        tag == 68u8 -> step_record_fields(state, input, output),
+        tag == 69u8 -> {
+            let arg_ok: bool8 = |prim|::step_structural_argument(state, input, output);
+            let has_storage: |prim|::BoolStep = match arg_ok {
+                true -> |prim|::step_bool(state, input, output),
+                false -> |prim|::BoolStep { .. }
+            };
+            match {
+                !has_storage.ok -> false,
+                !has_storage.value -> true,
+                !|prim|::step_id(state, input, output, |ids|::VALUE) -> false,
+                _ -> {
+                    let view_tag: |prim|::U8Step = |prim|::step_u8(state, input, output);
+                    match {
+                        !view_tag.ok -> false,
+                        view_tag.value == 0u8 -> true,
+                        view_tag.value == 1u8 -> |prim|::step_scalar_type(state, input, output),
+                        view_tag.value == 2u8 -> |prim|::step_id(state, input, output, |ids|::VALUE) && |prim|::step_id(state, input, output, |ids|::OBLIGATION),
+                        _ -> false
+                    }
+                }
+            }
+        },
+        tag == 77u8 ->
+            |prim|::step_id(state, input, output, |ids|::PLACE) && |prim|::step_structural_path(state, input, output, |prim|::PATH_OPERAND) && |prim|::step_id_zeroable(
+                state,
+                input,
+                output,
+                |ids|::STRUCTURAL_FIELD
+            ),
+        tag == 78u8 -> {
+            let mode: |prim|::U8Step = |prim|::step_u8(state, input, output);
+            mode.ok && mode.value <= 2u8 && |prim|::step_id(state, input, output, |ids|::PLACE) && |prim|::step_structural_path(
+                state,
+                input,
+                output,
+                |prim|::PATH_OPERAND
+            ) && |prim|::step_id_zeroable(state, input, output, |ids|::STRUCTURAL_FIELD) && |prim|::step_structural_argument(state, input, output)
+        },
+        tag == 79u8 ->
+            |prim|::step_id(state, input, output, |ids|::PLACE) && |prim|::step_structural_argument(state, input, output) && |prim|::step_id(
+                state,
+                input,
+                output,
+                |ids|::STRUCTURAL_TYPE
+            ) && step_element_view_region(state, input, output),
+        tag == 83u8 -> |prim|::step_id(state, input, output, |ids|::STRUCTURAL_CASE) && step_record_fields(state, input, output),
+        tag == 85u8 -> |prim|::step_canonical_structural_field(state, input, output),
+        tag == 86u8 ->
+            |prim|::step_id(state, input, output, |ids|::PLACE) && |prim|::step_structural_path(state, input, output, |prim|::PATH_OPERAND) && |prim|::step_id(
+                state,
+                input,
+                output,
+                |ids|::STRUCTURAL_FIELD
+            ) && |prim|::step_id(state, input, output, |ids|::VALUE) && |prim|::step_id(state, input, output, |ids|::VALUE) && |prim|::step_id(
+                state,
+                input,
+                output,
+                |ids|::OBLIGATION
+            ),
+        _ -> false
+    };
+    outcome
+}
+
+machine step_op_91_to_119(
+    state: @mutable |prim|::State,
+    input: @[u8],
+    output: @mutable [u8],
+    tag: u8
+) -> bool8 {
+    let outcome: bool8 = match {
+        tag == 91u8 -> {
+            let sub: |prim|::U8Step = |prim|::step_u8(state, input, output);
+            match {
+                !sub.ok -> false,
+                sub.value >= 1u8 && sub.value <= 7u8 ->
+                    |prim|::step_id(state, input, output, |ids|::VALUE) && |prim|::step_id(state, input, output, |ids|::VALUE),
+                sub.value == 8u8 -> |prim|::step_id(state, input, output, |ids|::VALUE),
+                _ -> false
+            }
+        },
+        tag == 93u8 -> step_atomic_access(state, input, output),
+        tag == 94u8 || tag == 103u8 -> true,
+        tag == 95u8 ->
+            step_byte_operand(state, input, output) && step_byte_operand(state, input, output) && |prim|::step_id(state, input, output, |ids|::OBLIGATION),
+        tag == 96u8 ->
+            |prim|::step_id(state, input, output, |ids|::PLACE) && |prim|::step_id(state, input, output, |ids|::PLACE) && |prim|::step_id(
+                state,
+                input,
+                output,
+                |ids|::VALUE
+            ) && |prim|::step_id(state, input, output, |ids|::OBLIGATION),
+        tag == 97u8 ->
+            |prim|::step_structural_argument(state, input, output) && |prim|::step_structural_path(state, input, output, |prim|::PATH_OPERAND)
+                && |prim|::step_id(state, input, output, |ids|::VALUE) && |prim|::step_id(state, input, output, |ids|::VALUE) && |prim|::step_id(
+                state,
+                input,
+                output,
+                |ids|::VALUE
+            ) && |prim|::step_id(state, input, output, |ids|::OBLIGATION),
+        tag == 98u8 ->
+            |prim|::step_id(state, input, output, |ids|::PLACE) && |prim|::step_structural_argument(state, input, output) && |prim|::step_id(
+                state,
+                input,
+                output,
+                |ids|::STRUCTURAL_TYPE
+            ) && step_element_view_region(state, input, output),
+        tag == 99u8 -> {
+            let pol: |prim|::U8Step = |prim|::step_u8(state, input, output);
+            match {
+                !pol.ok -> false,
+                pol.value == 1u8 -> |prim|::step_id(state, input, output, |ids|::VALUE),
+                pol.value == 4u8 -> |prim|::step_id(state, input, output, |ids|::VALUE) && |prim|::step_id(state, input, output, |ids|::VALUE),
+                _ -> false
+            }
+        },
+        tag == 100u8 ->
+            |prim|::step_id(state, input, output, |ids|::PLACE) && |prim|::step_structural_path(state, input, output, |prim|::PATH_OPERAND) && |prim|::step_id_zeroable(
+                state,
+                input,
+                output,
+                |ids|::STRUCTURAL_FIELD
+            ) && |prim|::step_id(state, input, output, |ids|::PLACE) && |prim|::step_optional_id(state, input, output, |ids|::OBLIGATION),
+        tag == 101u8 || tag == 117u8 -> |prim|::step_id(state, input, output, |ids|::VALUE) && |prim|::step_optional_id(state, input, output, |ids|::OBLIGATION),
+        tag == 104u8 -> {
+            let op_ok: bool8 = step_byte_operand(state, input, output);
+            let pred: |prim|::U8Step = match op_ok {
+                true -> |prim|::step_u8(state, input, output),
+                false -> |prim|::U8Step { .. }
+            };
+            pred.ok && (pred.value == 1u8 || pred.value == 2u8 || pred.value == 4u8 || pred.value == 8u8)
+        },
+        tag == 105u8 -> step_byte_operand(state, input, output) && step_byte_operand(state, input, output),
+        tag == 107u8 -> |prim|::step_structural_arguments(state, input, output),
+        tag == 112u8 || tag == 115u8 -> |prim|::step_structural_argument(state, input, output),
+        tag == 113u8 || tag == 114u8 ->
+            |prim|::step_structural_argument(state, input, output) && |prim|::step_id(state, input, output, |ids|::VALUE) && |prim|::step_id(
+                state,
+                input,
+                output,
+                |ids|::VALUE
+            ) && |prim|::step_id(state, input, output, |ids|::VALUE) && |prim|::step_id(state, input, output, |ids|::OBLIGATION),
+        tag == 119u8 -> {
+            let ord: |prim|::U8Step = |prim|::step_u8(state, input, output);
+            ord.ok && ord.value >= 1u8 && ord.value <= 3u8
+        },
+        _ -> false
+    };
+    outcome
+}
+
+machine step_op_120_to_139(
+    state: @mutable |prim|::State,
+    input: @[u8],
+    output: @mutable [u8],
+    tag: u8
+) -> bool8 {
+    let outcome: bool8 = match {
+        tag == 120u8 -> {
+            let arg_ok: bool8 = |prim|::step_structural_argument(state, input, output);
+            let has_res: |prim|::BoolStep = match arg_ok {
+                true -> |prim|::step_bool(state, input, output),
+                false -> |prim|::BoolStep { .. }
+            };
+            has_res.ok && (!has_res.value || (|prim|::step_id(state, input, output, |ids|::STRUCTURAL_FIELD) && |prim|::step_id(
+                state,
+                input,
+                output,
+                |ids|::STRUCTURAL_FIELD
+            ) && |prim|::step_id(state, input, output, |ids|::STRUCTURAL_DOMAIN) && |prim|::step_id(state, input, output, |ids|::STRUCTURAL_DOMAIN)))
+        },
+        tag == 121u8 -> step_register_access(state, input, output),
+        tag == 122u8 -> |prim|::step_id(state, input, output, |ids|::MACHINE),
+        tag == 123u8 || tag == 124u8 -> |prim|::step_structural_argument(state, input, output),
+        tag == 125u8 -> {
+            let count: |prim|::U32Step = |prim|::step_u32(state, input, output);
+            count.ok && count.value == 1u32 && |prim|::step_structural_argument(state, input, output) && |prim|::step_structural_arguments(state, input, output)
+                && |prim|::step_content_derivations(state, input, output)
+        },
+        tag == 127u8 ->
+            |prim|::copy_fixed(state, input, output, 8u64) && |prim|::step_id(state, input, output, |ids|::VALUE) && |prim|::step_id(
+                state,
+                input,
+                output,
+                |ids|::STRUCTURAL_TYPE
+            ) && |prim|::step_id(state, input, output, |ids|::STRUCTURAL_CASE) && |prim|::step_id(state, input, output, |ids|::STRUCTURAL_CASE),
+        tag == 128u8 -> |prim|::step_structural_argument(state, input, output) && |prim|::step_id(state, input, output, |ids|::CLAIM),
+        tag == 129u8 ->
+            |prim|::step_structural_argument(state, input, output) && |prim|::step_id(state, input, output, |ids|::CLAIM) && |prim|::copy_fixed(
+                state,
+                input,
+                output,
+                8u64
+            ) && |prim|::step_id(state, input, output, |ids|::VALUE) && |prim|::step_id(state, input, output, |ids|::STRUCTURAL_CASE) && |prim|::step_id(
+                state,
+                input,
+                output,
+                |ids|::STRUCTURAL_CASE
+            ),
+        tag == 130u8 ->
+            |prim|::step_structural_argument(state, input, output) && |prim|::step_structural_argument(state, input, output) && |prim|::step_id(
+                state,
+                input,
+                output,
+                |ids|::CLAIM
+            ) && |prim|::step_id(state, input, output, |ids|::CLAIM) && |prim|::step_id(state, input, output, |ids|::STRUCTURAL_CASE) && |prim|::step_id(
+                state,
+                input,
+                output,
+                |ids|::STRUCTURAL_CASE
+            ),
+        tag == 132u8 -> |prim|::step_id(state, input, output, |ids|::SCALAR_APPLICATION),
+        tag == 133u8 -> {
+            let svc_ok: bool8 = |prim|::step_id(state, input, output, |ids|::SERVICE);
+            let op_tag: |prim|::U8Step = match svc_ok {
+                true -> |prim|::step_u8(state, input, output),
+                false -> |prim|::U8Step { .. }
+            };
+            op_tag.ok && op_tag.value <= 1u8 && |prim|::step_structural_argument(state, input, output)
+        },
+        tag == 134u8 ->
+            |prim|::step_id(state, input, output, |ids|::SERVICE) && |prim|::copy_fixed(state, input, output, 2u64) && |prim|::step_structural_argument(
+                state,
+                input,
+                output
+            ) && |prim|::step_structural_argument(state, input, output) && |prim|::step_id(state, input, output, |ids|::VALUE) && |prim|::step_structural_argument(
+                state,
+                input,
+                output
+            ),
+        tag == 135u8 -> |prim|::step_id(state, input, output, |ids|::SERVICE),
+        tag == 136u8 -> {
+            let head_ok: bool8 = |prim|::step_id(state, input, output, |ids|::SERVICE) && |prim|::copy_fixed(state, input, output, 2u64);
+            let kind: |prim|::U8Step = match head_ok {
+                true -> |prim|::step_u8(state, input, output),
+                false -> |prim|::U8Step { .. }
+            };
+            kind.ok && kind.value <= 1u8 && |prim|::step_structural_argument(state, input, output) && |prim|::step_id(state, input, output, |ids|::VALUE)
+                && |prim|::step_structural_argument(state, input, output)
+        },
+        tag == 137u8 -> {
+            let svc_ok: bool8 = |prim|::step_id(state, input, output, |ids|::SERVICE);
+            let reg: |prim|::U8Step = match svc_ok {
+                true -> |prim|::step_u8(state, input, output),
+                false -> |prim|::U8Step { .. }
+            };
+            reg.ok && reg.value <= 5u8
+        },
+        tag == 138u8 -> |prim|::step_id(state, input, output, |ids|::MACHINE_DESCRIPTOR),
+        tag == 139u8 ->
+            |prim|::step_id(state, input, output, |ids|::VALUE) && |prim|::step_id(state, input, output, |ids|::CALLABLE_CONTRACT) && |prim|::step_id_list(
+                state,
+                input,
+                output,
+                |ids|::VALUE
+            ) && |terms|::step_scalar_terms(state, input, output) && |terms|::step_proof_terms(state, input, output) && |prim|::step_structural_arguments(
+                state,
+                input,
+                output
+            ) && |prim|::step_claim_transfers(state, input, output) && |prim|::step_id_list(state, input, output, |ids|::OBLIGATION) && |terms|::step_crash_routes(
+                state,
+                input,
+                output
+            ),
+        _ -> false
+    };
+    outcome
+}
+
+machine step_op_140_to_164(
+    state: @mutable |prim|::State,
+    input: @[u8],
+    output: @mutable [u8],
+    tag: u8
+) -> bool8 {
+    let outcome: bool8 = match {
+        tag == 140u8 || tag == 141u8 || tag == 146u8 || tag == 147u8 || tag == 164u8 -> |prim|::step_structural_argument(state, input, output),
+        tag == 144u8 ->
+            |prim|::step_structural_argument(state, input, output) && |prim|::step_id(state, input, output, |ids|::VALUE) && |prim|::copy_fixed(
+                state,
+                input,
+                output,
+                8u64
+            ) && |prim|::step_id(state, input, output, |ids|::OBLIGATION),
+        tag == 145u8 -> |prim|::step_id(state, input, output, |ids|::VALUE) && |prim|::step_optional_id(state, input, output, |ids|::VALUE),
+        tag == 150u8 -> |prim|::step_id(state, input, output, |ids|::MACHINE),
+        tag == 151u8 ->
+            |prim|::step_structural_argument(state, input, output) && |prim|::step_id(state, input, output, |ids|::VALUE) && |prim|::step_id(
+                state,
+                input,
+                output,
+                |ids|::VALUE
+            ) && |prim|::step_id(state, input, output, |ids|::OBLIGATION),
+        tag == 152u8 ->
+            |prim|::step_structural_argument(state, input, output) && |prim|::step_id(state, input, output, |ids|::VALUE) && |prim|::step_id(
+                state,
+                input,
+                output,
+                |ids|::VALUE
+            ) && |prim|::step_id(state, input, output, |ids|::VALUE) && |prim|::step_id(state, input, output, |ids|::OBLIGATION),
+        tag == 154u8 -> {
+            let op_tag: |prim|::U8Step = |prim|::step_u8(state, input, output);
+            op_tag.ok && op_tag.value <= 1u8 && |prim|::step_structural_argument(state, input, output)
+        },
+        tag == 155u8 -> {
+            let op_tag: |prim|::U8Step = |prim|::step_u8(state, input, output);
+            op_tag.ok && op_tag.value <= 3u8 && |prim|::step_id(state, input, output, |ids|::VALUE)
+        },
+        tag == 159u8 -> |terms|::step_cpu_feature(state, input, output),
+        tag == 160u8 ->
+            |prim|::step_structural_argument(state, input, output) && |prim|::step_id(state, input, output, |ids|::VALUE) && |prim|::step_id(
+                state,
+                input,
+                output,
+                |ids|::VALUE
+            ) && |prim|::step_id(state, input, output, |ids|::OBLIGATION) && |prim|::step_structural_path(state, input, output, |prim|::PATH_OPERAND),
+        tag == 161u8 ->
+            |prim|::step_id(state, input, output, |ids|::VALUE) && |prim|::step_id(state, input, output, |ids|::VALUE) && |prim|::step_id(
+                state,
+                input,
+                output,
+                |ids|::VALUE
+            ),
+        tag == 162u8 -> |prim|::step_id(state, input, output, |ids|::VALUE),
+        tag == 163u8 -> |prim|::step_id(state, input, output, |ids|::VALUE) && |prim|::step_optional_id(state, input, output, |ids|::SERVICE),
+        _ -> false
+    };
+    outcome
+}
+
+// ============================================================================
+// Non-branch Terminators and AssemblyExitConstraint
+// ============================================================================
+
+public machine step_non_branch_terminator(
+    state: @mutable |prim|::State,
+    input: @[u8],
+    output: @mutable [u8]
+) -> bool8 {
+    let tag: |prim|::U8Step = |prim|::step_u8(state, input, output);
+    let outcome: bool8 = match {
+        !tag.ok -> false,
+        tag.value == 2u8 ->
+            |prim|::step_id(state, input, output, |ids|::EDGE) && |prim|::step_id(state, input, output, |ids|::VALUE) && |prim|::step_cleanup_actions(
+                state,
+                input,
+                output
+            ),
+        tag.value == 4u8 -> {
+            let edge_ok: bool8 = |prim|::step_id(state, input, output, |ids|::EDGE);
+            let cause: |prim|::U8Step = match edge_ok {
+                true -> |prim|::step_u8(state, input, output),
+                false -> |prim|::U8Step { .. }
+            };
+            cause.ok && (cause.value == 1u8 || cause.value == 2u8) && |terms|::step_propositions(state, input, output) && |prim|::step_id_list(
+                state,
+                input,
+                output,
+                |ids|::CLAIM
+            )
+        },
+        tag.value == 13u8 -> |prim|::step_id(state, input, output, |ids|::EDGE) && |prim|::step_cleanup_actions(state, input, output),
+        tag.value == 16u8 -> {
+            let head_ok: bool8 = |prim|::step_id(state, input, output, |ids|::PLACE) && |prim|::step_structural_path(state, input, output, |prim|::PATH_OPERAND);
+            let case_count: |prim|::U32Step = match head_ok {
+                true -> |prim|::step_count(state, input, output),
+                false -> |prim|::U32Step { .. }
+            };
+            case_count.ok && step_case_successors(state, input, output, case_count.value as u64)
+        },
+        tag.value == 17u8 -> {
+            let head_ok: bool8 = |prim|::step_id(state, input, output, |ids|::EDGE) && |prim|::step_id(state, input, output, |ids|::BOUNDARY_MACHINE);
+            let kind: |prim|::U8Step = match head_ok {
+                true -> |prim|::step_u8(state, input, output),
+                false -> |prim|::U8Step { .. }
+            };
+            kind.ok && kind.value == 1u8 && |prim|::step_id_list(state, input, output, |ids|::VALUE) && |prim|::step_structural_arguments(state, input, output)
+                && |prim|::step_id_list(state, input, output, |ids|::OBLIGATION) && |prim|::step_id_list(state, input, output, |ids|::CLAIM)
+        },
+        tag.value == 18u8 ->
+            |prim|::step_id(state, input, output, |ids|::EDGE) && |prim|::step_id(state, input, output, |ids|::PLACE) && |prim|::step_claim_bindings(
+                state,
+                input,
+                output
+            ) && |prim|::step_cleanup_actions(state, input, output),
+        tag.value == 19u8 -> {
+            let edge_ok: bool8 = |prim|::step_id(state, input, output, |ids|::EDGE);
+            let has_bind: |prim|::BoolStep = match edge_ok {
+                true -> |prim|::step_bool(state, input, output),
+                false -> |prim|::BoolStep { .. }
+            };
+            let bind_ok: bool8 = has_bind.ok && (!has_bind.value || |prim|::copy_fixed(state, input, output, 4u64));
+            bind_ok && |prim|::step_optional_id(state, input, output, |ids|::CONTRACT) && |prim|::step_id(state, input, output, |ids|::MACHINE)
+                && |prim|::step_id_list(state, input, output, |ids|::VALUE) && |terms|::step_scalar_terms(state, input, output) && |terms|::step_proof_terms(
+                state,
+                input,
+                output
+            ) && |prim|::step_structural_arguments(state, input, output) && |prim|::step_claim_transfers(state, input, output) && |prim|::step_id_list(
+                state,
+                input,
+                output,
+                |ids|::OBLIGATION
+            ) && |terms|::step_crash_routes(state, input, output)
+        },
+        tag.value == 20u8 ->
+            |prim|::step_id(state, input, output, |ids|::EDGE) && |prim|::step_id(state, input, output, |ids|::PLACE) && |prim|::step_structural_path(
+                state,
+                input,
+                output,
+                |prim|::PATH_OPERAND
+            ),
+        tag.value == 21u8 -> {
+            let ids_ok: bool8 = |prim|::step_id(state, input, output, |ids|::EDGE) && |prim|::step_id(state, input, output, |ids|::SERVICE) && |prim|::step_id(
+                state,
+                input,
+                output,
+                |ids|::SERVICE
+            );
+            let kind: |prim|::U8Step = match ids_ok {
+                true -> |prim|::step_u8(state, input, output),
+                false -> |prim|::U8Step { .. }
+            };
+            let ops_ok: bool8 = kind.ok && kind.value <= 3u8 && |prim|::step_id_list(state, input, output, |ids|::VALUE);
+            let has_regs: |prim|::BoolStep = match ops_ok {
+                true -> |prim|::step_bool(state, input, output),
+                false -> |prim|::BoolStep { .. }
+            };
+            has_regs.ok && (!has_regs.value || |prim|::step_structural_argument(state, input, output))
+        },
+        _ -> false
+    };
+    outcome
+
+    machine step_case_successors(
+        state: @mutable |prim|::State,
+        input: @[u8],
+        output: @mutable [u8],
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
+            remaining == 0u64 -> true,
+            !|prim|::step_id(state, input, output, |ids|::EDGE) -> false,
+            !|prim|::step_id(state, input, output, |ids|::BLOCK) -> false,
+            !|prim|::step_id(state, input, output, |ids|::STRUCTURAL_CASE) -> false,
+            !|prim|::step_id_list(state, input, output, |ids|::STRUCTURAL_FIELD) -> false,
+            !|prim|::step_structural_arguments(state, input, output) -> false,
+            !|prim|::step_cleanup_actions(state, input, output) -> false,
+            _ -> step_case_successors(state, input, output, remaining - 1u64)
+        };
+        outcome
+    }
+}
+
+public machine step_optional_assembly_exit(
+    state: @mutable |prim|::State,
+    input: @[u8],
+    output: @mutable [u8]
+) -> bool8 {
+    let present: |prim|::BoolStep = |prim|::step_bool(state, input, output);
+    let outcome: bool8 = match {
+        !present.ok -> false,
+        !present.value -> true,
+        _ -> {
+            let tag: |prim|::U8Step = |prim|::step_u8(state, input, output);
+            match {
+                !tag.ok -> false,
+                tag.value == 1u8 -> {
+                    let target_ok: bool8 = |prim|::step_id(state, input, output, |ids|::BLOCK);
+                    let reg_count: |prim|::U32Step = match target_ok {
+                        true -> |prim|::step_count(state, input, output),
+                        false -> |prim|::U32Step { .. }
+                    };
+                    reg_count.ok && step_register_views(state, input, output, reg_count.value as u64, 0u64)
+                },
+                tag.value == 2u8 -> step_register_views(state, input, output, 1u64, 0u64),
+                tag.value == 3u8 -> {
+                    let entry: |prim|::U8Step = |prim|::step_u8(state, input, output);
+                    entry.ok && entry.value >= 1u8 && entry.value <= 3u8
+                },
+                _ -> false
+            }
+        }
+    };
+    outcome
+
+    machine step_register_views(
+        state: @mutable |prim|::State,
+        input: @[u8],
+        output: @mutable [u8],
+        remaining: u64,
+        seen: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0u64 {
+            true -> true,
+            false -> {
+                let view: |prim|::U8Step = |prim|::step_u8(state, input, output);
+                let slot: u64 = (view.value & 127u8) as u64;
+                match {
+                    !view.ok || slot >= 51u64 || (slot >= 14u64 && slot < 22u64) -> false,
+                    _ -> {
+                        let bit: u64 = 1u64 << slot;
+                        match (seen & bit) != 0u64 {
+                            true -> false,
+                            false -> step_register_views(state, input, output, remaining - 1u64, seen | bit)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}

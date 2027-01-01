@@ -47,27 +47,53 @@ macro_rules! split_record {
             value: &$model,
         ) -> Result<(), CodecError> {
             let $model { $($before,)* $children, $($after,)* } = value;
+            let mut measure_parent = Writer::measuring();
+            $(<$first as Field<_>>::write(&mut measure_parent, $before)?;)*
+            measure_parent.len(stringify!($children), $children.len())?;
+            $(<$last as Field<_>>::write(&mut measure_parent, $after)?;)*
+            let parent_widths = measure_parent.finish_measured_widths();
+
             let writer = &mut tables[crate::columns::$table];
-            $(<$first as Field<_>>::write(writer, $before)?;)*
-            writer.len(stringify!($children), $children.len())?;
-            $(<$last as Field<_>>::write(writer, $after)?;)*
-            let mut projections = crate::block_wire::id_widths::Widths::for_blocks($children).start(&mut tables[crate::columns::$next]);
-            for child in $children {
-                $write_child(tables, child, &mut projections)?;
-            }
-            Ok(())
+            parent_widths.write_directory(writer);
+            writer.set_id_widths(parent_widths);
+            let parent_result = (|| -> Result<(), CodecError> {
+                $(<$first as Field<_>>::write(writer, $before)?;)*
+                writer.len(stringify!($children), $children.len())?;
+                $(<$last as Field<_>>::write(writer, $after)?;)*
+                Ok(())
+            })();
+            writer.clear_id_widths();
+            parent_result?;
+
+            let body_widths = crate::block_wire::id_widths::BodyColumns::measure_blocks($children)?;
+            let mut projections =
+                crate::block_wire::id_widths::BodyColumns::start_write(tables, body_widths);
+            let body_result = (|| -> Result<(), CodecError> {
+                for child in $children {
+                    $write_child(tables, child, &mut projections)?;
+                }
+                Ok(())
+            })();
+            crate::block_wire::id_widths::BodyColumns::end_write(tables);
+            body_result
         }
 
         pub(crate) fn $read(
             tables: &mut crate::columns::Tables<Reader<'_>>,
         ) -> Result<$model, CodecError> {
             let reader = &mut tables[crate::columns::$table];
+            reader.open_id_widths()?;
             $(let $before = <$first as Field<_>>::read(reader)?;)*
             let count = reader.count()? as usize;
             $(let $after = <$last as Field<_>>::read(reader)?;)*
-            let mut projections = crate::block_wire::id_widths::BodyColumns::open(&mut tables[crate::columns::$next])?;
-            let $children = crate::columns::rows(tables, crate::columns::$next, count, |tables| $read_child(tables, &mut projections))?.into();
-            projections.finish()?;
+            reader.finish_id_widths()?;
+            let mut projections =
+                crate::block_wire::id_widths::BodyColumns::open_tables(tables)?;
+            let $children = crate::columns::rows(tables, crate::columns::$next, count, |tables| {
+                $read_child(tables, &mut projections)
+            })?
+            .into();
+            projections.finish_tables(tables)?;
             Ok($model { $($before,)* $children, $($after,)* })
         }
     };

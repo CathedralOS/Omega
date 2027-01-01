@@ -33,20 +33,23 @@ their declared order. Recursive terms are encoded as flat tables whose entries
 refer only to earlier entries, so nesting depth is unbounded: only the encoded
 size and count limits stated for each section bound a term.
 
-### Flat tables in format 342
+### Flat tables in format 343
 
 Repeated structural rows and proof terms occupy most of a large artifact.
-Format 342 stores six independent tables after the magic and little-endian
-`u16` format and vocabulary markers. It retains `ScalarType` tag `6`
+Format 343 stores six independent tables after the magic and little-endian
+`u16` format and vocabulary markers. It expands per-machine uniform ID width
+directories to 6 bytes (24 semantic ID families) across every typed ID field
+in `MACHINES`, `BLOCKS`, and `OPERATIONS`, while retaining `ScalarType` tag `6`
 (`UnsizedBoolean`) so bare `bool` retains its unsized computational identity
 distinct from every explicitly sized `bool<N>` through publication, alongside
-format 336's omission of absent block parameter lists and format 334's portable
-`ByteContents` Identity carrier (tag 4) and operand (tag 9). Scalar tag 40
-carries the same content place version as scalar fields. Its selectors are
-separate terms, each with its own observations.
-It shares repeated byte sequences within each page, including repeated parts
-of otherwise distinct records. Marker 341 and older payloads must be
-regenerated. Rust and Omega both use the flat layout and the same scalar tags.
+format 342's shared identity prefixes, format 336's omission of absent block
+parameter lists, and format 334's portable `ByteContents` Identity carrier
+(tag 4) and operand (tag 9). Scalar tag 40 carries the same content place
+version as scalar fields. Its selectors are separate terms, each with its own
+observations. It shares repeated byte sequences within each page, including
+repeated parts of otherwise distinct records. Marker 342 and older payloads
+must be regenerated. Rust and Omega both use the flat layout and the same
+scalar tags.
 
 1. Identities start with two `u32` counts: identities including the implicit
    absent row zero, then packages. Live rows preserve identity-index order.
@@ -82,10 +85,13 @@ regenerated. Rust and Omega both use the flat layout and the same scalar tags.
 3. Proofs start with the theorem parameters. The
    [field list](src/codecs/module_wire/module_wire.rs) assigns the remaining
    fields to declarations and proofs. Read each table in that list's order.
-4. Machines start with a `u32` count. Each machine carries a `u32` block count
-   where its nested list used to be.
-5. Blocks follow machine order. Each machine starts with its three-byte
-   [ID width directory](#body-id-widths). Each block then begins with a
+4. Machines start with a `u32` count. Each machine row starts with its
+   six-byte [ID width directory](#body-id-widths) governing every typed ID in
+   that machine's header and contract, and carries a `u32` block count where
+   its nested list used to be.
+5. Blocks follow machine order. Each machine starts with its six-byte
+   [ID width directory](#body-id-widths) governing every typed ID in that
+   machine's `BLOCKS` and `OPERATIONS` spans. Each block then begins with a
    nonzero block ID and the shortest unsigned varint
    `(operation_count << 4) | mask`. The count
    must fit `u32`. Bits 0 through 3 mark nonempty parameter, erased scalar,
@@ -108,26 +114,35 @@ regenerated. Rust and Omega both use the flat layout and the same scalar tags.
 
 #### Body ID widths
 
-The first three bytes in each machine's block span form a little-endian
-directory, even for a body without blocks. Starting at bit zero, consecutive
-two-bit entries encode block, successor edge, value, operation, required
-contract, suspension crossing, result place, result structural type and
-scalar qualification-set IDs. Bits 18–23 must be zero. Codes 0, 1, 2 and 3
-select unsigned little-endian integers of 1, 2, 4 and 8 bytes respectively.
-Choose the smallest width that fits every occurrence in that family in the
-following fields; use code zero for an absent family. Readers reject a wider
-choice, truncated values and nonzero reserved bits.
+Each machine owns two independent six-byte little-endian width directories:
+one at the start of its `MACHINES` row (covering its header and contract),
+and one at the start of its `BLOCKS` span (covering both its `BLOCKS` and
+`OPERATIONS` rows, emitted even for a body without blocks). Starting at bit
+zero, 24 consecutive two-bit entries encode, in order:
 
-- Block prefix and jump/conditional prefixes (including both successor
-  targets and the condition value).
-- Operation prefix and structural result prefix.
-- Scalar operation result: value ID, unchanged scalar type, qualification-set
-  ID (which may be zero).
+`Block` (0), `Edge` (2), `Value` (4), `Operation` (6), `Contract` (8),
+`Crossing` (10), `Place` (12), `StructuralType` (14), `Qualification` (16),
+`Obligation` (18), `Machine` (20), `StructuralField` (22),
+`StructuralCase` (24), `StructuralDomain` (26), `BoundaryMachine` (28),
+`Service` (30), `Claim` (32), `CallableContract` (34),
+`MachineDescriptor` (36), `ScalarApplication` (38), `Proposition` (40),
+`EvidenceTerm` (42), `ContentDomain` (44), and `ScalarDomain` (46).
+
+Codes 0, 1, 2 and 3 select unsigned little-endian integers of 1, 2, 4 and 8
+bytes respectively. Choose the smallest width that fits every occurrence in
+that family within that owner (including nested operation payloads, block
+parameter lists, successor arguments, structural arguments and paths,
+scalar/proof/proposition terms, terminators, assembly exits, and machine
+headers/contracts); use code zero for an absent family. Zero/sentinel rules
+are preserved (`ScalarQualificationSetId` and `OptionalField` permit zero;
+all other semantic IDs reject zero; `OptionalId` keeps its leading presence
+byte and omits the ID when absent). Readers reject a wider choice and
+truncated values.
 
 Widths reset per machine, independent of wave, page or worker boundaries.
-The directory does not alter nested operation payloads, ordinary lists,
-other terminators, machine contracts, declarations, proofs or the interleaved
-identity digest. These fields retain their individually specified formats.
+The directory does not alter `DECLARATIONS`, `PROOFS`, `IDENTITIES`, or the
+interleaved identity digest. Those tables retain their individually specified
+formats.
 
 The Rust reader exposes these six ranges through [EncodedPsiTables](src/codecs/module_wire/module_wire.rs).
 It borrows inline bytes and the encoded pages from the input slice. Reading
@@ -1961,7 +1976,7 @@ contributes range clauses to the operation's index obligation.
 
 Module bytes start with `PSITERM\0`, the `u16` format and vocabulary
 markers (see [Section identities](#section-identities)), then
-[six packed tables](#flat-tables-in-format-342). The declarations table
+[six packed tables](#flat-tables-in-format-343). The declarations table
 begins with a Boolean presence flag and, when present, the entry callable.
 The entry callable uses its ordinary machine-or-boundary tag and identifier
 encoding. An absent default entry requires empty root-service reach; it does
@@ -2119,7 +2134,7 @@ Older markers are rejected before their payload is read.
 | 58 | per-value packages | counted schemas, counted openings, counted operation sites (`DECLARATIONS`) |
 | 59 | assembly linear disposals | counted `(machine_id, parameter_id)` rows (`PROOFS`) |
 
-Format 342 partitions these tables across the six-table flat header (`IDENTITIES`, `DECLARATIONS`, `PROOFS`, plus `MACHINES`, `BLOCKS`, and `OPERATIONS` for machines). Legacy dynamic dispatch was retired at marker 319 and has no wire table.
+Format 343 partitions these tables across the six-table flat header (`IDENTITIES`, `DECLARATIONS`, `PROOFS`, plus `MACHINES`, `BLOCKS`, and `OPERATIONS` for machines). Legacy dynamic dispatch was retired at marker 319 and has no wire table.
 
 A schema holds its public record storage ID and a counted list of abstract
 storage type IDs in hidden-parameter order. Schemas are sorted by record ID.
@@ -2718,7 +2733,7 @@ record whose geometry remains target dependent uses structural shape tag `13`,
 a nonzero layout-application `u32`, and its counted structural fields. It has
 no packed or host-selected geometry in the portable artifact.
 
-A record's or sum's invariant must survive its chosen physical layout. In Format 342,
+A record's or sum's invariant must survive its chosen physical layout. In Format 343,
 structural shape tags `1` (packed record), `3` (sum), `10` (authored record), `13` (target
 layout record), `14` (access view), `15` (accessor), and `22` (pending sum) unconditionally
 carry their counted `requires` clauses as canonical propositions in authored order immediately
@@ -4093,7 +4108,7 @@ proof kernel.
 
 ### Modular proof ledger
 
-Format 342 permits one optional trailing Section 6 after the last declared
+Format 343 permits one optional trailing Section 6 after the last declared
 section of a marker 5 artifact. The six packed semantic tables, program
 fingerprint, manifest and execution authority are unchanged. By default
 `--emit-psi` includes the ledger. With `--omit-proof-certificates`, the file
@@ -4299,7 +4314,7 @@ outside this codec.
 <!-- envelope-markers -->
 | Envelope | Magic | `u16` marker | Vocabulary field |
 | --- | --- | --- | --- |
-| semantic module | `PSITERM\0` | 342 | yes |
+| semantic module | `PSITERM\0` | 343 | yes |
 | canonical artifact | `PSIART\0\0` | 5 | no |
 | operation evidence | `PSIOEVD\0` | 3 | yes |
 | debug map | `PSIDBG\0\0` | 1 | yes |

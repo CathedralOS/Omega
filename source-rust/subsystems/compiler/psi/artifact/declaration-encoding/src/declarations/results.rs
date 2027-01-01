@@ -20,15 +20,13 @@ impl Field<semantic_vocabulary::ScalarQualificationSetId> for QualificationSet {
         writer: &mut Writer,
         value: &semantic_vocabulary::ScalarQualificationSetId,
     ) -> Result<(), CodecError> {
-        writer.u64(value.get());
+        writer.qualification_set(*value);
         Ok(())
     }
     fn read(
         reader: &mut Reader<'_>,
     ) -> Result<semantic_vocabulary::ScalarQualificationSetId, CodecError> {
-        Ok(semantic_vocabulary::ScalarQualificationSetId::new(
-            reader.u64()?,
-        ))
+        reader.qualification_set()
     }
 }
 
@@ -36,6 +34,10 @@ pub struct PathQualification;
 impl Field<StructuralPathQualification> for PathQualification {
     #[inline]
     fn write(writer: &mut Writer, value: &StructuralPathQualification) -> Result<(), CodecError> {
+        if writer.has_id_widths() {
+            QualificationPath::write(writer, &value.path)?;
+            return Id::write(writer, &value.domain);
+        }
         let domain_bytes = value.domain.get().to_le_bytes();
         match value.path.as_ref() {
             [] => {
@@ -87,7 +89,9 @@ impl Field<StructuralPathQualification> for PathQualification {
 
     #[inline(always)]
     fn read(reader: &mut Reader<'_>) -> Result<StructuralPathQualification, CodecError> {
-        if let Some(prefix) = reader.peek_chunk::<5>() {
+        if !reader.has_id_widths()
+            && let Some(prefix) = reader.peek_chunk::<5>()
+        {
             match prefix[0] {
                 0 if prefix[1] == 0 && prefix[2] == 0 && prefix[3] == 0 => {
                     if let Some(chunk) = reader.peek_chunk::<12>() {

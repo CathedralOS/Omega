@@ -70,7 +70,8 @@ fn operation_prefix_rejects_bad_fields_in_order() {
 
 #[test]
 fn compact_rows_keep_optional_zero_and_full_width_ids() {
-    use crate::columns::{OPERATIONS, Tables};
+    use super::id_widths::BodyColumns;
+    use crate::columns::{BLOCKS, OPERATIONS, Tables};
     use semantic_vocabulary::SuspensionCrossingId;
     let mut operation = Operation::unsuspended(
         OperationId::new(u64::MAX).unwrap(),
@@ -85,16 +86,25 @@ fn compact_rows_keep_optional_zero_and_full_width_ids() {
     operation.suspension_crossing = SuspensionCrossingId::new(128);
     for binding in [None, Some(0), Some(u32::MAX)] {
         operation.static_reach_binding = binding;
+        let mut measure: Tables<Writer> = std::array::from_fn(|_| Writer::measuring());
+        let mut measure_columns = BodyColumns::default();
+        super::write_operation_row(&mut measure, &operation, &mut measure_columns).unwrap();
+        let [_, _, _, _, _, ops_measure] = measure;
+        let widths = ops_measure.finish_measured_widths();
+
         let mut tables = Tables::default();
-        let mut widths = super::id_widths::Widths::default();
-        widths.operation((&operation).into());
-        let mut context = widths.start(&mut tables[crate::columns::BLOCKS]);
-        super::write_operation_row(&mut tables, &operation, &mut context).unwrap();
+        let mut write_columns = BodyColumns::start_write(&mut tables, widths);
+        super::write_operation_row(&mut tables, &operation, &mut write_columns).unwrap();
+        BodyColumns::end_write(&mut tables);
+
         let mut readers = tables.each_ref().map(|table| Reader::new(table.as_bytes()));
+        let mut read_columns = BodyColumns::open_tables(&mut readers).unwrap();
         assert_eq!(
-            super::read_operation_row(&mut readers, &mut context).unwrap(),
+            super::read_operation_row(&mut readers, &mut read_columns).unwrap(),
             operation
         );
+        read_columns.finish_tables(&mut readers).unwrap();
+        assert_eq!(readers[BLOCKS].remaining(), 0);
         assert_eq!(readers[OPERATIONS].remaining(), 0);
     }
 }
@@ -104,35 +114,43 @@ fn compact_rows_keep_optional_zero_and_full_width_ids() {
 #[test]
 fn scalar_column_uses_independent_widths() {
     use super::id_widths::BodyColumns;
-    use crate::columns::{OPERATIONS, Tables};
-    let mut input = Reader::new(&[0x50, 0, 0]);
-    let mut columns = BodyColumns::open(&mut input).unwrap();
+    use crate::columns::{BLOCKS, OPERATIONS, Tables};
+    let directory = [0x50u8, 0, 0, 0, 0, 0];
     let encoded = [44, 1, 1, 0, 1, 5, 8, 0, 0, 2, 1];
     let mut tables: Tables<_> = std::array::from_fn(|_| Reader::new(&[]));
+    tables[BLOCKS] = Reader::new(&directory);
     tables[OPERATIONS] = Reader::new(&encoded);
+    let mut columns = BodyColumns::open_tables(&mut tables).unwrap();
     let operation = super::read_operation_row(&mut tables, &mut columns).unwrap();
-    columns.finish().unwrap();
+    columns.finish_tables(&mut tables).unwrap();
     assert_eq!(operation.id.get(), 300);
     assert_eq!(tables[OPERATIONS].remaining(), 0);
+
     let mut output = Tables::default();
-    super::write_operation_row(&mut output, &operation, &mut columns).unwrap();
+    let mut write_columns = BodyColumns::start_write(&mut output, columns.widths);
+    super::write_operation_row(&mut output, &operation, &mut write_columns).unwrap();
+    BodyColumns::end_write(&mut output);
+    assert_eq!(output[BLOCKS].as_bytes(), directory);
     assert_eq!(output[OPERATIONS].as_bytes(), encoded);
 }
 
 // Shared with the Omega column split/join tests. Decode from fixed bytes so
 // an encoder and a decoder making the same mistake cannot hide wire drift.
 const PROJECTED_RESULT: &[u8] = &[
-    1, 2, 128, 3, 9, 1, 0, 0, 0, 1, 0, 0, 0, 1, 7, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0, 94,
+    1, 2, 128, 3, 9, 1, 0, 0, 0, 1, 0, 0, 0, 1, 7, 0, 0, 0, 9, 94,
 ];
 const REUSED_RESULT: &[u8] = &[2, 2, 129, 3, 137, 94];
 
 fn check_rows(bytes: &[u8]) -> Result<Vec<Operation>, CodecError> {
+    use super::id_widths::{BodyColumns, Widths};
     use crate::columns::{OPERATIONS, Tables};
     let mut readers: Tables<_> = std::array::from_fn(|_| Reader::new(&[]));
     readers[OPERATIONS] = Reader::new(bytes);
-    let mut writes = Tables::default();
-    let mut previous = Default::default();
-    let mut emitted = Default::default();
+    readers[OPERATIONS].set_id_widths(Widths::default());
+    let mut writes: Tables<Writer> = Tables::default();
+    writes[OPERATIONS].set_id_widths(Widths::default());
+    let mut previous = BodyColumns::default();
+    let mut emitted = BodyColumns::default();
     let mut rows = Vec::new();
     while readers[OPERATIONS].remaining() != 0 {
         let operation = super::read_operation_row(&mut readers, &mut previous)?;

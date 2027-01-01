@@ -77,7 +77,7 @@ fn label<T>() -> &'static str {
 }
 
 pub struct Id;
-impl<T: NumericId> Field<T> for Id {
+impl<T: NumericId + 'static> Field<T> for Id {
     fn write(writer: &mut Writer, value: &T) -> Result<(), CodecError> {
         writer.id(*value);
         Ok(())
@@ -88,7 +88,7 @@ impl<T: NumericId> Field<T> for Id {
 }
 
 pub struct OptionalId;
-impl<T: NumericId> Field<Option<T>> for OptionalId {
+impl<T: NumericId + 'static> Field<Option<T>> for OptionalId {
     fn write(writer: &mut Writer, value: &Option<T>) -> Result<(), CodecError> {
         encode_optional_id(writer, *value);
         Ok(())
@@ -99,7 +99,7 @@ impl<T: NumericId> Field<Option<T>> for OptionalId {
 }
 
 pub struct Ids;
-impl<T: NumericId> Field<Vec<T>> for Ids {
+impl<T: NumericId + 'static> Field<Vec<T>> for Ids {
     fn write(writer: &mut Writer, value: &Vec<T>) -> Result<(), CodecError> {
         writer.ids("operation identities", value)
     }
@@ -107,7 +107,7 @@ impl<T: NumericId> Field<Vec<T>> for Ids {
         decode_ids(reader, label::<T>())
     }
 }
-impl<T: NumericId> Field<terminal_psi::ThinList<T>> for Ids {
+impl<T: NumericId + 'static> Field<terminal_psi::ThinList<T>> for Ids {
     fn write(writer: &mut Writer, value: &terminal_psi::ThinList<T>) -> Result<(), CodecError> {
         writer.ids("operation identities", value)
     }
@@ -116,16 +116,21 @@ impl<T: NumericId> Field<terminal_psi::ThinList<T>> for Ids {
     }
 }
 
-// Encodes `Option<StructuralFieldId>` as a single `u64` using 0 for `None`
-// (valid `StructuralFieldId`s are non-zero), avoiding a separate tag byte.
+// Encodes `Option<StructuralFieldId>` using 0 for `None` (valid
+// `StructuralFieldId`s are non-zero), avoiding a separate tag byte.
 pub struct OptionalField;
 impl Field<Option<StructuralFieldId>> for OptionalField {
     fn write(writer: &mut Writer, value: &Option<StructuralFieldId>) -> Result<(), CodecError> {
-        writer.u64(value.map_or(0, StructuralFieldId::get));
+        writer.optional_zero_id(
+            crate::id_widths::IdFamily::StructuralField,
+            value.map_or(0, StructuralFieldId::get),
+        );
         Ok(())
     }
     fn read(reader: &mut Reader<'_>) -> Result<Option<StructuralFieldId>, CodecError> {
-        Ok(StructuralFieldId::new(reader.u64()?))
+        Ok(StructuralFieldId::new(reader.optional_zero_id(
+            crate::id_widths::IdFamily::StructuralField,
+        )?))
     }
 }
 

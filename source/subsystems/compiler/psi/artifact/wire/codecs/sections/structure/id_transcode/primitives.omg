@@ -1,0 +1,1325 @@
+// Unified 3-mode (measure, narrow, expand) wire transcoder primitives for
+// Format 343 uniform ID widths across MACHINES, BLOCKS, and OPERATIONS.
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_packed_tables}/id_widths.omg as ids;
+use {psi_packed_tables}/varint.omg;
+use {wire}/codec_bytes.omg as bytes;
+use codecs/sections/structure/machine_body/body_fields.omg;
+
+public const MODE_MEASURE: u8 = 0;
+public const MODE_NARROW: u8 = 1;
+public const MODE_EXPAND: u8 = 2;
+
+public const PATH_OPERAND: u8 = 0;
+public const PATH_QUALIFICATION: u8 = 1;
+public const PATH_DECLARED_LIFETIME: u8 = 2;
+public const PATH_REFERENCE_ORIGIN: u8 = 3;
+
+public data State [copy] {
+    mode: u8;
+    input_pos: u64;
+    output_pos: u64;
+    directory: |ids|::Directory;
+}
+
+public data U8Step [copy] {
+    ok: bool8;
+    value: u8;
+}
+
+public data BoolStep [copy] {
+    ok: bool8;
+    value: bool8;
+}
+
+public data U16Step [copy] {
+    ok: bool8;
+    value: u16;
+}
+
+public data U32Step [copy] {
+    ok: bool8;
+    value: u32;
+}
+
+public data U64Step [copy] {
+    ok: bool8;
+    value: u64;
+}
+
+public machine measure_state(
+    start: u64,
+    codes: u64
+) -> State {
+    State {
+        mode: MODE_MEASURE,
+        input_pos: start,
+        output_pos: 0,
+        directory: |ids|::Directory { codes: codes, observed: 0 }
+    }
+}
+
+public machine narrow_state(
+    input_start: u64,
+    output_start: u64,
+    codes: u64
+) -> State {
+    State {
+        mode: MODE_NARROW,
+        input_pos: input_start,
+        output_pos: output_start,
+        directory: |ids|::Directory { codes: codes, observed: 0 }
+    }
+}
+
+public machine expand_state(
+    input_start: u64,
+    output_start: u64,
+    directory: |ids|::Directory
+) -> State {
+    State {
+        mode: MODE_EXPAND,
+        input_pos: input_start,
+        output_pos: output_start,
+        directory: directory
+    }
+}
+
+public machine copy_fixed(
+    state: @mutable State,
+    input: @[u8],
+    output: @mutable [u8],
+    byte_count: u64
+) -> bool8 {
+    let start: u64 = state.input_pos;
+    let outcome: bool8 = match start <= input.length && byte_count <= input.length - start {
+        false -> false,
+        true -> {
+            let end: u64 = start + byte_count;
+            state.input_pos = end;
+            match state.mode == MODE_MEASURE {
+                true -> true,
+                false -> {
+                    let copied: |bytes|::WriteResult = |bytes|::write_bytes(output, state.output_pos, @input[start..end]);
+                    match copied.ok {
+                        true -> {
+                            state.output_pos = copied.next_pos;
+                            true
+                        },
+                        false -> false
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine step_u8(
+    state: @mutable State,
+    input: @[u8],
+    output: @mutable [u8]
+) -> U8Step {
+    let position: u64 = state.input_pos;
+    let outcome: U8Step = match position < input.length {
+        false -> U8Step { .. },
+        true -> {
+            let byte_value: u8 = input[position];
+            state.input_pos = position + 1;
+            match state.mode == MODE_MEASURE {
+                true -> U8Step { ok: true, value: byte_value },
+                false -> {
+                    let out_pos: u64 = state.output_pos;
+                    match out_pos < output.length {
+                        false -> U8Step { .. },
+                        true -> {
+                            output[out_pos] = byte_value;
+                            state.output_pos = out_pos + 1;
+                            U8Step { ok: true, value: byte_value }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine step_bool(
+    state: @mutable State,
+    input: @[u8],
+    output: @mutable [u8]
+) -> BoolStep {
+    let raw: U8Step = step_u8(state, input, output);
+    transition {
+        !raw.ok || raw.value > 1u8 -> BoolStep { .. },
+        _ -> BoolStep { ok: true, value: raw.value == 1u8 }
+    }
+}
+
+public machine step_u16(
+    state: @mutable State,
+    input: @[u8],
+    output: @mutable [u8]
+) -> U16Step {
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: state.input_pos };
+    let decoded: |wire|::ReadU16Result = |wire|::read_u16(@mutable reader, input);
+    let outcome: U16Step = match decoded.status == |codec|::CODEC_OK && copy_fixed(state, input, output, 2u64) {
+        true -> U16Step { ok: true, value: decoded.value },
+        false -> U16Step { .. }
+    };
+    outcome
+}
+
+public machine step_u32(
+    state: @mutable State,
+    input: @[u8],
+    output: @mutable [u8]
+) -> U32Step {
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: state.input_pos };
+    let decoded: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, input);
+    let outcome: U32Step = match decoded.status == |codec|::CODEC_OK && copy_fixed(state, input, output, 4u64) {
+        true -> U32Step { ok: true, value: decoded.value },
+        false -> U32Step { .. }
+    };
+    outcome
+}
+
+public machine step_count(
+    state: @mutable State,
+    input: @[u8],
+    output: @mutable [u8]
+) -> U32Step {
+    let raw: U32Step = step_u32(state, input, output);
+    transition raw.ok && (raw.value as u64) <= input.length -| state.input_pos {
+        true -> raw,
+        false -> U32Step { .. }
+    }
+}
+
+machine step_id_inner(
+    state: @mutable State,
+    input: @[u8],
+    output: @mutable [u8],
+    shift: u64,
+    allow_zero: bool8
+) -> U64Step {
+    let outcome: U64Step = match state.mode == MODE_EXPAND {
+        true -> {
+            let decoded: |varint|::Number = |ids|::get(input, state.input_pos, @mutable state.directory, shift);
+            match !decoded.ok || (!allow_zero && decoded.value == 0u64) {
+                true -> U64Step { .. },
+                false -> {
+                    state.input_pos = decoded.next;
+                    let written: |bytes|::WriteResult = |bytes|::write_u64(output, state.output_pos, decoded.value);
+                    match written.ok {
+                        true -> {
+                            state.output_pos = written.next_pos;
+                            U64Step { ok: true, value: decoded.value }
+                        },
+                        false -> U64Step { .. }
+                    }
+                }
+            }
+        },
+        false -> {
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: state.input_pos };
+            let raw: |wire|::ReadU64Result = |wire|::read_u64(@mutable reader, input);
+            match raw.status != |codec|::CODEC_OK || (!allow_zero && raw.value == 0u64) {
+                true -> U64Step { .. },
+                false -> {
+                    state.input_pos = reader.offset;
+                    match state.mode == MODE_MEASURE {
+                        true -> {
+                            state.directory.codes = |ids|::include(state.directory.codes, shift, raw.value);
+                            U64Step { ok: true, value: raw.value }
+                        },
+                        false -> {
+                            let next_out: u64 = |ids|::put(output, state.output_pos, state.directory.codes, shift, raw.value);
+                            match next_out == 0u64 {
+                                true -> U64Step { .. },
+                                false -> {
+                                    state.output_pos = next_out;
+                                    U64Step { ok: true, value: raw.value }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine step_id_value(
+    state: @mutable State,
+    input: @[u8],
+    output: @mutable [u8],
+    shift: u64
+) -> U64Step {
+    step_id_inner(state, input, output, shift, false)
+}
+
+public machine step_id(
+    state: @mutable State,
+    input: @[u8],
+    output: @mutable [u8],
+    shift: u64
+) -> bool8 {
+    step_id_inner(state, input, output, shift, false).ok
+}
+
+public machine step_id_zeroable(
+    state: @mutable State,
+    input: @[u8],
+    output: @mutable [u8],
+    shift: u64
+) -> bool8 {
+    step_id_inner(state, input, output, shift, true).ok
+}
+
+public machine step_optional_id(
+    state: @mutable State,
+    input: @[u8],
+    output: @mutable [u8],
+    shift: u64
+) -> bool8 {
+    let present: BoolStep = step_bool(state, input, output);
+    let outcome: bool8 = match {
+        !present.ok -> false,
+        present.value -> step_id(state, input, output, shift),
+        _ -> true
+    };
+    outcome
+}
+
+public machine step_id_list(
+    state: @mutable State,
+    input: @[u8],
+    output: @mutable [u8],
+    shift: u64
+) -> bool8 {
+    let count: U32Step = step_count(state, input, output);
+    transition count.ok {
+        true -> step_id_rows(state, input, output, shift, count.value as u64),
+        false -> false
+    }
+
+    machine step_id_rows(
+        state: @mutable State,
+        input: @[u8],
+        output: @mutable [u8],
+        shift: u64,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
+            remaining == 0u64 -> true,
+            !step_id(state, input, output, shift) -> false,
+            _ -> step_id_rows(state, input, output, shift, remaining - 1u64)
+        };
+        outcome
+    }
+}
+
+public machine step_bytes_span(
+    state: @mutable State,
+    input: @[u8],
+    output: @mutable [u8]
+) -> bool8 {
+    let length: U32Step = step_count(state, input, output);
+    transition length.ok {
+        true -> copy_fixed(state, input, output, length.value as u64),
+        false -> false
+    }
+}
+
+public machine step_string(
+    state: @mutable State,
+    input: @[u8],
+    output: @mutable [u8]
+) -> bool8 {
+    let start: u64 = state.input_pos;
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: start };
+    let span: |wire|::ReadSpanResult = |wire|::read_string_span(@mutable reader, input);
+    transition span.status == |codec|::CODEC_OK && reader.offset >= start {
+        true -> copy_fixed(state, input, output, reader.offset - start),
+        false -> false
+    }
+}
+
+public machine step_text_list(
+    state: @mutable State,
+    input: @[u8],
+    output: @mutable [u8]
+) -> bool8 {
+    let count: U32Step = step_count(state, input, output);
+    transition count.ok {
+        true -> step_text_rows(state, input, output, count.value as u64),
+        false -> false
+    }
+
+    machine step_text_rows(
+        state: @mutable State,
+        input: @[u8],
+        output: @mutable [u8],
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
+            remaining == 0u64 -> true,
+            !step_string(state, input, output) -> false,
+            _ -> step_text_rows(state, input, output, remaining - 1u64)
+        };
+        outcome
+    }
+}
+
+public machine step_u32_list(
+    state: @mutable State,
+    input: @[u8],
+    output: @mutable [u8]
+) -> bool8 {
+    let count: U32Step = step_u32(state, input, output);
+    let byte_count: u64 = (count.value as u64) *| 4u64;
+    transition count.ok {
+        true -> copy_fixed(state, input, output, byte_count),
+        false -> false
+    }
+}
+
+public machine step_u32_pair_list(
+    state: @mutable State,
+    input: @[u8],
+    output: @mutable [u8]
+) -> bool8 {
+    let count: U32Step = step_u32(state, input, output);
+    let byte_count: u64 = (count.value as u64) *| 8u64;
+    transition count.ok {
+        true -> copy_fixed(state, input, output, byte_count),
+        false -> false
+    }
+}
+
+// ============================================================================
+// Scalar types, value declarations, proof formals, and structural paths
+// ============================================================================
+
+public machine step_integer_type(
+    state: @mutable State,
+    input: @[u8],
+    output: @mutable [u8]
+) -> bool8 {
+    let start: u64 = state.input_pos;
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: start };
+    let decoded: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(@mutable reader, input);
+    transition decoded.status == |codec|::CODEC_OK && reader.offset >= start {
+        true -> copy_fixed(state, input, output, reader.offset - start),
+        false -> false
+    }
+}
+
+public machine step_ieee_float_format(
+    state: @mutable State,
+    input: @[u8],
+    output: @mutable [u8]
+) -> bool8 {
+    let tag: U8Step = step_u8(state, input, output);
+    tag.ok && (tag.value == 1u8 || tag.value == 2u8)
+}
+
+public machine step_scalar_type(
+    state: @mutable State,
+    input: @[u8],
+    output: @mutable [u8]
+) -> bool8 {
+    let tag: U8Step = step_u8(state, input, output);
+    let outcome: bool8 = match {
+        !tag.ok -> false,
+        tag.value == 2u8 -> step_integer_type(state, input, output),
+        tag.value == 3u8 -> step_ieee_float_format(state, input, output),
+        tag.value == 4u8 -> step_id(state, input, output, |ids|::CALLABLE_CONTRACT),
+        tag.value == 5u8 -> {
+            let width: U16Step = step_u16(state, input, output);
+            width.ok && width.value >= 1u16 && width.value <= 4096u16
+        },
+        tag.value == 6u8 -> true,
+        _ -> false
+    };
+    outcome
+}
+
+public machine step_value_declaration(
+    state: @mutable State,
+    input: @[u8],
+    output: @mutable [u8]
+) -> bool8 {
+    let id_ok: bool8 = step_id(state, input, output, |ids|::VALUE);
+    let type_ok: bool8 = id_ok && step_scalar_type(state, input, output);
+    let qual_ok: bool8 = type_ok && step_id_zeroable(state, input, output, |ids|::QUALIFICATION);
+    let secrecy: U8Step = match qual_ok {
+        true -> step_u8(state, input, output),
+        false -> U8Step { .. }
+    };
+    secrecy.ok && secrecy.value <= 1u8
+}
+
+public machine step_value_declarations(
+    state: @mutable State,
+    input: @[u8],
+    output: @mutable [u8]
+) -> bool8 {
+    let count: U32Step = step_count(state, input, output);
+    transition count.ok {
+        true -> step_rows(state, input, output, count.value as u64),
+        false -> false
+    }
+
+    machine step_rows(
+        state: @mutable State,
+        input: @[u8],
+        output: @mutable [u8],
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
+            remaining == 0u64 -> true,
+            !step_value_declaration(state, input, output) -> false,
+            _ -> step_rows(state, input, output, remaining - 1u64)
+        };
+        outcome
+    }
+}
+
+public machine step_proof_formals(
+    state: @mutable State,
+    input: @[u8],
+    output: @mutable [u8]
+) -> bool8 {
+    let start: u64 = state.input_pos;
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: start };
+    let status: u8 = |body_fields|::skip_proof_formals(@mutable reader, input);
+    transition status == |codec|::CODEC_OK && reader.offset >= start {
+        true -> copy_fixed(state, input, output, reader.offset - start),
+        false -> false
+    }
+}
+
+public machine step_multiplicity(
+    state: @mutable State,
+    input: @[u8],
+    output: @mutable [u8]
+) -> bool8 {
+    let tag: U8Step = step_u8(state, input, output);
+    tag.ok && tag.value >= 1u8 && tag.value <= 3u8
+}
+
+public machine step_access(
+    state: @mutable State,
+    input: @[u8],
+    output: @mutable [u8]
+) -> bool8 {
+    let tag: U8Step = step_u8(state, input, output);
+    tag.ok && tag.value >= 1u8 && tag.value <= 4u8
+}
+
+public machine step_structural_path(
+    state: @mutable State,
+    input: @[u8],
+    output: @mutable [u8],
+    path_mode: u8
+) -> bool8 {
+    let count: U32Step = step_count(state, input, output);
+    transition count.ok {
+        true -> step_segments(state, input, output, path_mode, count.value as u64),
+        false -> false
+    }
+
+    machine step_segments(
+        state: @mutable State,
+        input: @[u8],
+        output: @mutable [u8],
+        path_mode: u8,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0u64 {
+            true -> true,
+            false -> {
+                let tag: U8Step = step_u8(state, input, output);
+                let ok: bool8 = match {
+                    !tag.ok -> false,
+                    tag.value == 1u8 -> copy_fixed(state, input, output, 4u64),
+                    tag.value == 2u8 -> path_mode != PATH_DECLARED_LIFETIME && copy_fixed(state, input, output, 8u64),
+                    tag.value == 3u8 -> true,
+                    tag.value == 4u8 -> path_mode != PATH_DECLARED_LIFETIME && copy_fixed(state, input, output, 16u64),
+                    tag.value == 6u8 ->
+                        path_mode != PATH_DECLARED_LIFETIME && step_id(state, input, output, |ids|::VALUE) && step_id(state, input, output, |ids|::OBLIGATION),
+                    tag.value == 7u8 -> step_id(state, input, output, |ids|::STRUCTURAL_CASE),
+                    tag.value == 8u8 -> {
+                        let allowed: bool8 = path_mode != PATH_OPERAND && path_mode != PATH_DECLARED_LIFETIME;
+                        let type_ok: bool8 = allowed && step_id(state, input, output, |ids|::STRUCTURAL_TYPE);
+                        let has_scalar: BoolStep = match type_ok {
+                            true -> step_bool(state, input, output),
+                            false -> BoolStep { .. }
+                        };
+                        has_scalar.ok && (!has_scalar.value || step_scalar_type(state, input, output))
+                    },
+                    tag.value == 9u8 -> path_mode == PATH_REFERENCE_ORIGIN,
+                    tag.value == 10u8 -> path_mode == PATH_QUALIFICATION || path_mode == PATH_DECLARED_LIFETIME,
+                    _ -> false
+                };
+                match ok {
+                    true -> step_segments(state, input, output, path_mode, remaining - 1u64),
+                    false -> false
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine step_canonical_structural_path(
+    state: @mutable State,
+    input: @[u8],
+    output: @mutable [u8]
+) -> bool8 {
+    let count: U32Step = step_count(state, input, output);
+    transition count.ok {
+        true -> step_segments(state, input, output, count.value as u64),
+        false -> false
+    }
+
+    machine step_segments(
+        state: @mutable State,
+        input: @[u8],
+        output: @mutable [u8],
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0u64 {
+            true -> true,
+            false -> {
+                let tag: U8Step = step_u8(state, input, output);
+                let ok: bool8 = match {
+                    !tag.ok -> false,
+                    tag.value == 1u8 -> step_id(state, input, output, |ids|::STRUCTURAL_FIELD),
+                    tag.value == 2u8 -> copy_fixed(state, input, output, 8u64),
+                    tag.value == 3u8 -> step_id(state, input, output, |ids|::STRUCTURAL_CASE),
+                    tag.value == 4u8 -> true,
+                    _ -> false
+                };
+                match ok {
+                    true -> step_segments(state, input, output, remaining - 1u64),
+                    false -> false
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine step_canonical_structural_field(
+    state: @mutable State,
+    input: @[u8],
+    output: @mutable [u8]
+) -> bool8 {
+    step_id(state, input, output, |ids|::PLACE) && step_canonical_structural_path(state, input, output)
+}
+
+public machine step_structural_argument(
+    state: @mutable State,
+    input: @[u8],
+    output: @mutable [u8]
+) -> bool8 {
+    step_id(state, input, output, |ids|::PLACE) && step_access(state, input, output) && step_structural_path(state, input, output, PATH_OPERAND)
+}
+
+public machine step_structural_arguments(
+    state: @mutable State,
+    input: @[u8],
+    output: @mutable [u8]
+) -> bool8 {
+    let count: U32Step = step_count(state, input, output);
+    transition count.ok {
+        true -> step_rows(state, input, output, count.value as u64),
+        false -> false
+    }
+
+    machine step_rows(
+        state: @mutable State,
+        input: @[u8],
+        output: @mutable [u8],
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
+            remaining == 0u64 -> true,
+            !step_structural_argument(state, input, output) -> false,
+            _ -> step_rows(state, input, output, remaining - 1u64)
+        };
+        outcome
+    }
+}
+
+public machine step_path_qualifications(
+    state: @mutable State,
+    input: @[u8],
+    output: @mutable [u8]
+) -> bool8 {
+    let count: U32Step = step_count(state, input, output);
+    transition count.ok {
+        true -> step_rows(state, input, output, count.value as u64),
+        false -> false
+    }
+
+    machine step_rows(
+        state: @mutable State,
+        input: @[u8],
+        output: @mutable [u8],
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
+            remaining == 0u64 -> true,
+            !step_structural_path(state, input, output, PATH_QUALIFICATION) -> false,
+            !step_id(state, input, output, |ids|::STRUCTURAL_DOMAIN) -> false,
+            _ -> step_rows(state, input, output, remaining - 1u64)
+        };
+        outcome
+    }
+}
+
+public machine step_qualification_establishments(
+    state: @mutable State,
+    input: @[u8],
+    output: @mutable [u8]
+) -> bool8 {
+    let count: U32Step = step_count(state, input, output);
+    transition count.ok {
+        true -> step_rows(state, input, output, count.value as u64),
+        false -> false
+    }
+
+    machine step_rows(
+        state: @mutable State,
+        input: @[u8],
+        output: @mutable [u8],
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
+            remaining == 0u64 -> true,
+            !step_id(state, input, output, |ids|::STRUCTURAL_DOMAIN) -> false,
+            !copy_fixed(state, input, output, 4u64) -> false,
+            _ -> step_rows(state, input, output, remaining - 1u64)
+        };
+        outcome
+    }
+}
+
+public machine step_claim_bindings(
+    state: @mutable State,
+    input: @[u8],
+    output: @mutable [u8]
+) -> bool8 {
+    let count: U32Step = step_count(state, input, output);
+    transition count.ok {
+        true -> step_rows(state, input, output, count.value as u64),
+        false -> false
+    }
+
+    machine step_rows(
+        state: @mutable State,
+        input: @[u8],
+        output: @mutable [u8],
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
+            remaining == 0u64 -> true,
+            !step_id(state, input, output, |ids|::CLAIM) -> false,
+            !step_structural_path(state, input, output, PATH_OPERAND) -> false,
+            _ -> step_rows(state, input, output, remaining - 1u64)
+        };
+        outcome
+    }
+}
+
+public machine step_claim_transfers(
+    state: @mutable State,
+    input: @[u8],
+    output: @mutable [u8]
+) -> bool8 {
+    let count: U32Step = step_count(state, input, output);
+    transition count.ok {
+        true -> step_rows(state, input, output, count.value as u64),
+        false -> false
+    }
+
+    machine step_rows(
+        state: @mutable State,
+        input: @[u8],
+        output: @mutable [u8],
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
+            remaining == 0u64 -> true,
+            !step_id(state, input, output, |ids|::CLAIM) -> false,
+            !copy_fixed(state, input, output, 4u64) -> false,
+            !step_structural_path(state, input, output, PATH_OPERAND) -> false,
+            _ -> step_rows(state, input, output, remaining - 1u64)
+        };
+        outcome
+    }
+}
+
+public machine step_structural_parameters(
+    state: @mutable State,
+    input: @[u8],
+    output: @mutable [u8],
+    forbid_nonempty: bool8
+) -> bool8 {
+    let count: U32Step = step_count(state, input, output);
+    transition count.ok && (!forbid_nonempty || count.value == 0u32) {
+        true -> step_rows(state, input, output, count.value as u64),
+        false -> false
+    }
+
+    machine step_rows(
+        state: @mutable State,
+        input: @[u8],
+        output: @mutable [u8],
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
+            remaining == 0u64 -> true,
+            !step_id(state, input, output, |ids|::PLACE) -> false,
+            !copy_fixed(state, input, output, 4u64) -> false,
+            !step_id(state, input, output, |ids|::STRUCTURAL_TYPE) -> false,
+            !step_multiplicity(state, input, output) -> false,
+            !step_access(state, input, output) -> false,
+            !step_id_list(state, input, output, |ids|::STRUCTURAL_DOMAIN) -> false,
+            !step_path_qualifications(state, input, output) -> false,
+            !step_path_qualifications(state, input, output) -> false,
+            _ -> step_rows(state, input, output, remaining - 1u64)
+        };
+        outcome
+    }
+}
+
+// ============================================================================
+// Structural place declarations, content algebra/conservation, and cleanup
+// ============================================================================
+
+public machine step_structural_place_declarations(
+    state: @mutable State,
+    input: @[u8],
+    output: @mutable [u8],
+    allow_block_parameter: bool8
+) -> bool8 {
+    let count: U32Step = step_count(state, input, output);
+    transition count.ok {
+        true -> step_rows(state, input, output, allow_block_parameter, count.value as u64),
+        false -> false
+    }
+
+    machine step_rows(
+        state: @mutable State,
+        input: @[u8],
+        output: @mutable [u8],
+        allow_block_parameter: bool8,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0u64 {
+            true -> true,
+            false -> {
+                let place_ok: bool8 = step_id(state, input, output, |ids|::PLACE);
+                let kind_tag: U8Step = match place_ok {
+                    true -> step_u8(state, input, output),
+                    false -> U8Step { .. }
+                };
+                let kind_ok: bool8 = match {
+                    !kind_tag.ok -> false,
+                    kind_tag.value == 1u8 -> copy_fixed(state, input, output, 4u64),
+                    kind_tag.value == 2u8 -> true,
+                    kind_tag.value == 3u8 -> {
+                        let base_ok: bool8 = copy_fixed(state, input, output, 4u64) && step_id(state, input, output, |ids|::STRUCTURAL_TYPE);
+                        let has_construction: BoolStep = match base_ok {
+                            true -> step_bool(state, input, output),
+                            false -> BoolStep { .. }
+                        };
+                        has_construction.ok && (!has_construction.value || (step_id(state, input, output, |ids|::STRUCTURAL_TYPE) && copy_fixed(
+                            state,
+                            input,
+                            output,
+                            8u64
+                        )))
+                    },
+                    kind_tag.value == 4u8 -> copy_fixed(state, input, output, 4u64) && step_id(state, input, output, |ids|::STRUCTURAL_TYPE),
+                    kind_tag.value == 5u8 ->
+                        step_id(state, input, output, |ids|::STRUCTURAL_TYPE) && step_id(state, input, output, |ids|::STRUCTURAL_FIELD) && step_id(
+                            state,
+                            input,
+                            output,
+                            |ids|::BOUNDARY_MACHINE
+                        ),
+                    kind_tag.value == 6u8 -> step_id(state, input, output, |ids|::OPERATION) && step_id(state, input, output, |ids|::STRUCTURAL_TYPE),
+                    kind_tag.value == 8u8 -> allow_block_parameter && step_id(state, input, output, |ids|::BLOCK) && copy_fixed(state, input, output, 4u64),
+                    _ -> false
+                };
+                match kind_ok {
+                    true -> step_rows(state, input, output, allow_block_parameter, remaining - 1u64),
+                    false -> false
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine step_content_place_version(
+    state: @mutable State,
+    input: @[u8],
+    output: @mutable [u8]
+) -> bool8 {
+    let tag: U8Step = step_u8(state, input, output);
+    tag.ok && (tag.value == 1u8 || tag.value == 2u8)
+}
+
+public machine step_content_place(
+    state: @mutable State,
+    input: @[u8],
+    output: @mutable [u8]
+) -> bool8 {
+    let head_ok: bool8 = step_content_place_version(state, input, output) && step_id(state, input, output, |ids|::PLACE);
+    let count: U32Step = match head_ok {
+        true -> step_count(state, input, output),
+        false -> U32Step { .. }
+    };
+    transition count.ok {
+        true -> step_segments(state, input, output, count.value as u64),
+        false -> false
+    }
+
+    machine step_segments(
+        state: @mutable State,
+        input: @[u8],
+        output: @mutable [u8],
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0u64 {
+            true -> true,
+            false -> {
+                let tag: U8Step = step_u8(state, input, output);
+                let ok: bool8 = match {
+                    !tag.ok -> false,
+                    tag.value == 1u8 || tag.value == 3u8 -> step_string(state, input, output),
+                    tag.value == 2u8 -> copy_fixed(state, input, output, 8u64),
+                    _ -> false
+                };
+                match ok {
+                    true -> step_segments(state, input, output, remaining - 1u64),
+                    false -> false
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine step_content_algebra(
+    state: @mutable State,
+    input: @[u8],
+    output: @mutable [u8]
+) -> bool8 {
+    let kind: U8Step = step_u8(state, input, output);
+    kind.ok && (kind.value == 1u8 || kind.value == 2u8) && step_string(state, input, output)
+}
+
+public machine step_claim_content_projections(
+    state: @mutable State,
+    input: @[u8],
+    output: @mutable [u8]
+) -> bool8 {
+    let count: U32Step = step_count(state, input, output);
+    transition count.ok {
+        true -> step_rows(state, input, output, count.value as u64),
+        false -> false
+    }
+
+    machine step_rows(
+        state: @mutable State,
+        input: @[u8],
+        output: @mutable [u8],
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
+            remaining == 0u64 -> true,
+            !step_id(state, input, output, |ids|::CONTENT_DOMAIN) -> false,
+            !copy_fixed(state, input, output, 8u64) -> false,
+            !step_content_algebra(state, input, output) -> false,
+            _ -> step_rows(state, input, output, remaining - 1u64)
+        };
+        outcome
+    }
+}
+
+machine step_content_projection_body(
+    state: @mutable State,
+    input: @[u8],
+    output: @mutable [u8]
+) -> bool8 {
+    step_id(state, input, output, |ids|::CONTENT_DOMAIN) && copy_fixed(state, input, output, 8u64) && step_content_place(state, input, output)
+}
+
+public machine step_content_term(
+    state: @mutable State,
+    input: @[u8],
+    output: @mutable [u8]
+) -> bool8 {
+    let tag: U8Step = step_u8(state, input, output);
+    let outcome: bool8 = match {
+        !tag.ok -> false,
+        tag.value == 1u8 -> step_content_projection_body(state, input, output),
+        tag.value == 2u8 -> {
+            let count: U32Step = step_count(state, input, output);
+            count.ok && count.value >= 2u32 && step_members(state, input, output, count.value as u64)
+        },
+        _ -> false
+    };
+    outcome
+
+    machine step_members(
+        state: @mutable State,
+        input: @[u8],
+        output: @mutable [u8],
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let member_ok: bool8 = match remaining == 0u64 {
+            true -> true,
+            false -> {
+                let member_tag: U8Step = step_u8(state, input, output);
+                match member_tag.ok && member_tag.value == 1u8 && step_content_projection_body(state, input, output) {
+                    true -> step_members(state, input, output, remaining - 1u64),
+                    false -> false
+                }
+            }
+        };
+        member_ok
+    }
+}
+
+public machine step_content_conservation(
+    state: @mutable State,
+    input: @[u8],
+    output: @mutable [u8]
+) -> bool8 {
+    step_content_algebra(state, input, output) && step_content_term(state, input, output) && step_content_term(state, input, output)
+}
+
+public machine step_content_place_substitutions(
+    state: @mutable State,
+    input: @[u8],
+    output: @mutable [u8]
+) -> bool8 {
+    let count: U32Step = step_count(state, input, output);
+    transition count.ok {
+        true -> step_rows(state, input, output, count.value as u64),
+        false -> false
+    }
+
+    machine step_rows(
+        state: @mutable State,
+        input: @[u8],
+        output: @mutable [u8],
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
+            remaining == 0u64 -> true,
+            !step_content_place(state, input, output) -> false,
+            !step_content_place(state, input, output) -> false,
+            _ -> step_rows(state, input, output, remaining - 1u64)
+        };
+        outcome
+    }
+}
+
+public machine step_content_derivations(
+    state: @mutable State,
+    input: @[u8],
+    output: @mutable [u8]
+) -> bool8 {
+    let count: U32Step = step_count(state, input, output);
+    transition count.ok {
+        true -> step_rows(state, input, output, count.value as u64),
+        false -> false
+    }
+
+    machine step_rows(
+        state: @mutable State,
+        input: @[u8],
+        output: @mutable [u8],
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
+            remaining == 0u64 -> true,
+            !step_content_conservation(state, input, output) -> false,
+            !step_id_list(state, input, output, |ids|::CLAIM) -> false,
+            !step_lineage_steps(state, input, output) -> false,
+            !step_claim_subjects(state, input, output) -> false,
+            !step_claim_subjects(state, input, output) -> false,
+            !step_custody(state, input, output) -> false,
+            _ -> step_rows(state, input, output, remaining - 1u64)
+        };
+        outcome
+    }
+
+    machine step_lineage_steps(
+        state: @mutable State,
+        input: @[u8],
+        output: @mutable [u8]
+    ) -> bool8 {
+        let step_count_res: U32Step = step_count(state, input, output);
+        transition step_count_res.ok {
+            true -> loop_steps(state, input, output, step_count_res.value as u64),
+            false -> false
+        }
+
+        machine loop_steps(
+            state: @mutable State,
+            input: @[u8],
+            output: @mutable [u8],
+            remaining: u64
+        ) -> bool8
+            terminates by remaining
+        {
+            let outcome: bool8 = match {
+                remaining == 0u64 -> true,
+                !step_id(state, input, output, |ids|::OPERATION) -> false,
+                !step_id_list(state, input, output, |ids|::CLAIM) -> false,
+                !step_id_list(state, input, output, |ids|::CLAIM) -> false,
+                _ -> loop_steps(state, input, output, remaining - 1u64)
+            };
+            outcome
+        }
+    }
+
+    machine step_claim_subjects(
+        state: @mutable State,
+        input: @[u8],
+        output: @mutable [u8]
+    ) -> bool8 {
+        let subject_count: U32Step = step_count(state, input, output);
+        transition subject_count.ok {
+            true -> loop_subjects(state, input, output, subject_count.value as u64),
+            false -> false
+        }
+
+        machine loop_subjects(
+            state: @mutable State,
+            input: @[u8],
+            output: @mutable [u8],
+            remaining: u64
+        ) -> bool8
+            terminates by remaining
+        {
+            let outcome: bool8 = match {
+                remaining == 0u64 -> true,
+                !step_id(state, input, output, |ids|::CLAIM) -> false,
+                !step_id(state, input, output, |ids|::CONTENT_DOMAIN) -> false,
+                !copy_fixed(state, input, output, 8u64) -> false,
+                !step_content_place(state, input, output) -> false,
+                _ -> loop_subjects(state, input, output, remaining - 1u64)
+            };
+            outcome
+        }
+    }
+
+    machine step_custody(
+        state: @mutable State,
+        input: @[u8],
+        output: @mutable [u8]
+    ) -> bool8 {
+        let tag: U8Step = step_u8(state, input, output);
+        let outcome: bool8 = match {
+            !tag.ok -> false,
+            tag.value == 0u8 -> true,
+            tag.value == 1u8 -> step_body_requirements(state, input, output) && step_address_transports(state, input, output),
+            _ -> false
+        };
+        outcome
+    }
+
+    machine step_body_requirements(
+        state: @mutable State,
+        input: @[u8],
+        output: @mutable [u8]
+    ) -> bool8 {
+        let req_count: U32Step = step_count(state, input, output);
+        transition req_count.ok {
+            true -> loop_reqs(state, input, output, req_count.value as u64),
+            false -> false
+        }
+
+        machine loop_reqs(
+            state: @mutable State,
+            input: @[u8],
+            output: @mutable [u8],
+            remaining: u64
+        ) -> bool8
+            terminates by remaining
+        {
+            let outcome: bool8 = match {
+                remaining == 0u64 -> true,
+                !step_id(state, input, output, |ids|::BOUNDARY_MACHINE) -> false,
+                !copy_fixed(state, input, output, 8u64) -> false,
+                !step_structural_place_declarations(state, input, output, false) -> false,
+                !step_content_conservation(state, input, output) -> false,
+                !step_body_substitutions(state, input, output) -> false,
+                _ -> loop_reqs(state, input, output, remaining - 1u64)
+            };
+            outcome
+        }
+    }
+
+    machine step_body_substitutions(
+        state: @mutable State,
+        input: @[u8],
+        output: @mutable [u8]
+    ) -> bool8 {
+        let sub_count: U32Step = step_count(state, input, output);
+        transition sub_count.ok {
+            true -> loop_subs(state, input, output, sub_count.value as u64),
+            false -> false
+        }
+
+        machine loop_subs(
+            state: @mutable State,
+            input: @[u8],
+            output: @mutable [u8],
+            remaining: u64
+        ) -> bool8
+            terminates by remaining
+        {
+            let outcome: bool8 = match {
+                remaining == 0u64 -> true,
+                !step_content_term(state, input, output) -> false,
+                !step_content_term(state, input, output) -> false,
+                _ -> loop_subs(state, input, output, remaining - 1u64)
+            };
+            outcome
+        }
+    }
+
+    machine step_address_transports(
+        state: @mutable State,
+        input: @[u8],
+        output: @mutable [u8]
+    ) -> bool8 {
+        let transport_count: U32Step = step_count(state, input, output);
+        transition transport_count.ok {
+            true -> loop_transports(state, input, output, transport_count.value as u64),
+            false -> false
+        }
+
+        machine loop_transports(
+            state: @mutable State,
+            input: @[u8],
+            output: @mutable [u8],
+            remaining: u64
+        ) -> bool8
+            terminates by remaining
+        {
+            let outcome: bool8 = match {
+                remaining == 0u64 -> true,
+                !step_id(state, input, output, |ids|::CLAIM) -> false,
+                !step_content_place(state, input, output) -> false,
+                !step_id(state, input, output, |ids|::CLAIM) -> false,
+                !step_content_place(state, input, output) -> false,
+                _ -> loop_transports(state, input, output, remaining - 1u64)
+            };
+            outcome
+        }
+    }
+}
+
+public machine step_cleanup_actions(
+    state: @mutable State,
+    input: @[u8],
+    output: @mutable [u8]
+) -> bool8 {
+    let count: U32Step = step_count(state, input, output);
+    transition count.ok {
+        true -> step_rows(state, input, output, count.value as u64),
+        false -> false
+    }
+
+    machine step_rows(
+        state: @mutable State,
+        input: @[u8],
+        output: @mutable [u8],
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0u64 {
+            true -> true,
+            false -> {
+                let tag: U8Step = step_u8(state, input, output);
+                let ok: bool8 = match {
+                    !tag.ok -> false,
+                    tag.value == 1u8 || tag.value == 4u8 -> step_id(state, input, output, |ids|::PLACE),
+                    tag.value == 2u8 ->
+                        step_id(state, input, output, |ids|::PLACE) && step_structural_path(state, input, output, PATH_OPERAND) && step_id(
+                            state,
+                            input,
+                            output,
+                            |ids|::STRUCTURAL_TYPE
+                        ),
+                    tag.value == 6u8 ->
+                        step_structural_argument(state, input, output) && step_id(state, input, output, |ids|::STRUCTURAL_TYPE) && step_id(
+                            state,
+                            input,
+                            output,
+                            |ids|::MACHINE
+                        ) && step_claim_transfers(state, input, output) && step_id_list(state, input, output, |ids|::OBLIGATION),
+                    _ -> false
+                };
+                match ok {
+                    true -> step_rows(state, input, output, remaining - 1u64),
+                    false -> false
+                }
+            }
+        };
+        outcome
+    }
+}

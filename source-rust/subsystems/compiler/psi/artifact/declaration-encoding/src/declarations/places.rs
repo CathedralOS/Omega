@@ -86,6 +86,39 @@ fn encode_projection(
     writer: &mut Writer,
     segment: &StructuralPathSegment,
 ) -> Result<(), CodecError> {
+    if writer.has_id_widths() {
+        use terminal_psi::structural_path_encoding::SegmentTag as Tag;
+        match segment {
+            StructuralPathSegment::RuntimeIndex { index, obligation } => {
+                writer.u8(Tag::RuntimeIndex as u8);
+                writer.id(*index);
+                writer.id(*obligation);
+                return Ok(());
+            }
+            StructuralPathSegment::Case(case) => {
+                writer.u8(Tag::Case as u8);
+                writer.id(*case);
+                return Ok(());
+            }
+            StructuralPathSegment::RepresentationView {
+                structural_type,
+                stored_scalar,
+            } => {
+                writer.u8(Tag::RepresentationView as u8);
+                writer.id(*structural_type);
+                writer.boolean(stored_scalar.is_some());
+                if let Some(scalar) = stored_scalar {
+                    encode_scalar_type(writer, *scalar)?;
+                }
+                return Ok(());
+            }
+            StructuralPathSegment::Field(_)
+            | StructuralPathSegment::FixedIndex(_)
+            | StructuralPathSegment::Referent
+            | StructuralPathSegment::FixedRange { .. }
+            | StructuralPathSegment::AllElements => {}
+        }
+    }
     terminal_psi::structural_path_encoding::try_encode_structural_path_segment(
         writer,
         segment,
@@ -186,7 +219,7 @@ fn decode_projection_fast(reader: &mut Reader<'_>) -> Result<StructuralPathSegme
                     return Ok(StructuralPathSegment::FixedIndex(index));
                 }
             }
-            7 => {
+            7 if !reader.has_id_widths() => {
                 if let Some(chunk) = reader.peek_chunk::<9>() {
                     let raw_case = u64::from_le_bytes([
                         chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],

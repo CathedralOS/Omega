@@ -1,6 +1,5 @@
 //! Compact successors in the published block table. The digest still
 //! uses the full terminator record, including all five list counts.
-use super::id_widths::{BodyColumns, Family, Widths};
 use super::{CodecError, Field, List, Reader, TerminatorField, Writer};
 use crate::wire_fields::{Arguments, CleanupAction, Ids, ProofTerms, ScalarTerms};
 use semantic_vocabulary::{BlockId, EdgeId, ProofTerm, ScalarTerm, ValueId};
@@ -20,11 +19,10 @@ fn write_edge(
     writer: &mut Writer,
     edge: EdgeId,
     target: BlockId,
-    widths: Widths,
     row: Payload<'_>,
 ) -> Result<(), CodecError> {
-    widths.put(writer, Family::Edge, edge.get());
-    widths.put(writer, Family::Block, target.get());
+    writer.id(edge);
+    writer.id(target);
     let mask = u8::from(!row.arguments.is_empty())
         | u8::from(!row.scalars.is_empty()) << 1
         | u8::from(!row.proofs.is_empty()) << 2
@@ -49,11 +47,7 @@ fn write_edge(
     Ok(())
 }
 
-pub(super) fn write(
-    writer: &mut Writer,
-    terminator: &Terminator,
-    widths: Widths,
-) -> Result<(), CodecError> {
+pub(super) fn write(writer: &mut Writer, terminator: &Terminator) -> Result<(), CodecError> {
     match terminator {
         Terminator::Jump {
             edge,
@@ -69,7 +63,6 @@ pub(super) fn write(
                 writer,
                 *edge,
                 *target,
-                widths,
                 Payload {
                     arguments,
                     scalars: erased_arguments,
@@ -85,13 +78,12 @@ pub(super) fn write(
             when_false,
         } => {
             writer.u8(15);
-            widths.put(writer, Family::Value, condition.get());
+            writer.id(*condition);
             for successor in [when_true, when_false] {
                 write_edge(
                     writer,
                     successor.edge,
                     successor.target,
-                    widths,
                     Payload {
                         arguments: &successor.arguments,
                         scalars: &successor.erased_arguments,
@@ -129,22 +121,9 @@ fn read_list<Row, Codec: Field<ThinList<Row>>>(
     Ok(values)
 }
 
-fn read_edge(
-    reader: &mut Reader<'_>,
-    columns: &mut BodyColumns,
-) -> Result<SuccessorEdge, CodecError> {
-    let edge = EdgeId::new(
-        columns
-            .widths
-            .read(reader, &mut columns.observed, Family::Edge)?,
-    )
-    .ok_or(CodecError::ZeroIdentity("edge"))?;
-    let target = BlockId::new(
-        columns
-            .widths
-            .read(reader, &mut columns.observed, Family::Block)?,
-    )
-    .ok_or(CodecError::ZeroIdentity("target"))?;
+fn read_edge(reader: &mut Reader<'_>) -> Result<SuccessorEdge, CodecError> {
+    let edge = reader.id("edge")?;
+    let target = reader.id("target")?;
     let mask = reader.u8()?;
     if mask > 31 {
         return Err(CodecError::InvalidTag("SuccessorFlags", mask));
@@ -160,10 +139,7 @@ fn read_edge(
     })
 }
 
-pub(super) fn read(
-    reader: &mut Reader<'_>,
-    columns: &mut BodyColumns,
-) -> Result<Terminator, CodecError> {
+pub(super) fn read(reader: &mut Reader<'_>) -> Result<Terminator, CodecError> {
     match reader.peek_chunk::<1>().copied() {
         Some([14]) => {
             reader.skip(1);
@@ -175,7 +151,7 @@ pub(super) fn read(
                 erased_proof_arguments,
                 structural_arguments,
                 cleanup_actions,
-            } = read_edge(reader, columns)?;
+            } = read_edge(reader)?;
             Ok(Terminator::Jump {
                 edge,
                 target,
@@ -188,16 +164,11 @@ pub(super) fn read(
         }
         Some([15]) => {
             reader.skip(1);
-            let condition = ValueId::new(columns.widths.read(
-                reader,
-                &mut columns.observed,
-                Family::Value,
-            )?)
-            .ok_or(CodecError::ZeroIdentity("condition"))?;
+            let condition = reader.id("condition")?;
             Ok(Terminator::Conditional {
                 condition,
-                when_true: SlabItem::new(read_edge(reader, columns)?),
-                when_false: SlabItem::new(read_edge(reader, columns)?),
+                when_true: SlabItem::new(read_edge(reader)?),
+                when_false: SlabItem::new(read_edge(reader)?),
             })
         }
         _ => TerminatorField::read(reader),
@@ -206,31 +177,28 @@ pub(super) fn read(
 
 #[test]
 fn successor_masks_are_canonical() {
+    use super::id_widths::Widths;
     for bytes in [
         &[14u8, 1, 2, 0][..],
-        &[15, 1, 1, 2, 1, 1, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 2, 3, 0],
+        &[15, 1, 1, 2, 1, 1, 0, 0, 0, 3, 2, 3, 0],
     ] {
         let mut reader = Reader::new(bytes);
-        let value = read(&mut reader, &mut Default::default()).unwrap();
+        reader.set_id_widths(Widths::default());
+        let value = read(&mut reader).unwrap();
         assert_eq!(reader.remaining(), 0);
         let mut writer = Writer::default();
-        write(&mut writer, &value, Widths::default()).unwrap();
+        writer.set_id_widths(Widths::default());
+        write(&mut writer, &value).unwrap();
         assert_eq!(writer.as_bytes(), bytes);
     }
     for mask in [1, 2, 4, 8, 16, 32] {
-        assert!(
-            read(
-                &mut Reader::new(&[14, 1, 2, mask, 0, 0, 0, 0]),
-                &mut Default::default()
-            )
-            .is_err()
-        );
+        let bad = [14, 1, 2, mask, 0, 0, 0, 0];
+        let mut reader = Reader::new(&bad);
+        reader.set_id_widths(Widths::default());
+        assert!(read(&mut reader).is_err());
     }
-    assert!(
-        read(
-            &mut Reader::new(&[15, 1, 1, 2, 0, 2, 0, 0]),
-            &mut Default::default()
-        )
-        .is_err()
-    );
+    let bad_cond = [15, 1, 1, 2, 0, 2, 0, 0];
+    let mut reader = Reader::new(&bad_cond);
+    reader.set_id_widths(Widths::default());
+    assert!(read(&mut reader).is_err());
 }

@@ -208,7 +208,8 @@ pub(crate) fn try_decode_integer_leaf_bytes(
 
 #[inline(always)]
 fn decode_value_leaf(reader: &mut Reader<'_>) -> Result<ScalarTerm, CodecError> {
-    if let Some(chunk) = reader.peek_chunk::<12>()
+    if !reader.has_id_widths()
+        && let Some(chunk) = reader.peek_chunk::<12>()
         && let Some(term) = try_decode_value_leaf_bytes(
             reader,
             [
@@ -326,7 +327,8 @@ pub fn decode_scalar_term_in(
     reader: &mut Reader<'_>,
     scratch: &mut TermTableScratch<ScalarTerm>,
 ) -> Result<ScalarTerm, CodecError> {
-    if let Some(prefix) = reader.peek_chunk::<5>()
+    if !reader.has_id_widths()
+        && let Some(prefix) = reader.peek_chunk::<5>()
         && prefix[..4] == [1, 0, 0, 0]
     {
         match prefix[4] {

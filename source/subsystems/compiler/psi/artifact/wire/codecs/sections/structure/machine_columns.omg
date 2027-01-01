@@ -3,11 +3,14 @@
 use {psi_declaration_encoding}/wire.omg as fields;
 use {psi_declaration_encoding}/error.omg as err;
 use {psi_packed_tables}/operations.omg;
-use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_packed_tables}/varint.omg;
 use {psi_packed_tables}/id_widths.omg as ids;
 use codecs/sections/structure/branch_columns.omg as branches;
 use codecs/sections/structure/structural_columns.omg as results;
+use codecs/sections/structure/id_transcode/primitives.omg as prim;
+use codecs/sections/structure/id_transcode/terms.omg;
+use codecs/sections/structure/id_transcode/operations.omg as ops;
+use codecs/sections/structure/id_transcode/machine_parent.omg as parent_codec;
 use codecs/sections/structure/machine_body/body_fields.omg as body;
 use codecs/sections/structure/machine_body/terminators_and_exit.omg as exits;
 use codecs/sections/structure/machine_body_catalog.omg as catalog;
@@ -123,18 +126,29 @@ machine read_machine_header(
 }
 
 machine machine_header(
+    directory: @mutable |ids|::Directory,
     input: @[u8],
     reader: @mutable |fields|::WireReader,
     output: @mutable [u8],
     writer: @mutable |fields|::WireWriter
 ) -> Parent {
-    let start: u64 = reader.offset;
-    let parent: Parent = read_machine_header(input, reader);
-    let valid: bool8 = parent.valid && transfer(input, start, reader.offset, output, writer);
-    transition valid {
-        true -> parent,
+    mutable state: |prim|::State = |prim|::expand_state(reader.offset, writer.offset, $directory);
+    let head: |parent_codec|::HeaderResult = |parent_codec|::step_machine_header(@mutable state, input, output);
+    let parent: Parent = match head.valid {
+        true -> {
+            reader.offset = state.input_pos;
+            writer.offset = state.output_pos;
+            $directory = state.directory;
+            Parent {
+                valid: true,
+                identity: head.identity,
+                entry: head.entry,
+                count: head.count
+            }
+        },
         false -> Parent { .. }
-    }
+    };
+    parent
 }
 
 machine read_contract(
@@ -146,13 +160,167 @@ machine read_contract(
 }
 
 machine contract(
+    directory: @mutable |ids|::Directory,
     input: @[u8],
     reader: @mutable |fields|::WireReader,
     output: @mutable [u8],
     writer: @mutable |fields|::WireWriter
 ) -> bool8 {
-    let start: u64 = reader.offset;
-    read_contract(input, reader) && transfer(input, start, reader.offset, output, writer)
+    mutable state: |prim|::State = |prim|::expand_state(reader.offset, writer.offset, $directory);
+    let outcome: bool8 = match |parent_codec|::step_machine_contract(@mutable state, input, output) {
+        true -> {
+            reader.offset = state.input_pos;
+            writer.offset = state.output_pos;
+            $directory = state.directory;
+            true
+        },
+        false -> false
+    };
+    outcome
+}
+
+public const KIND_BLOCK_PARAMS: u8 = 1;
+public const KIND_BLOCK_SCALARS: u8 = 2;
+public const KIND_BLOCK_PROOFS: u8 = 3;
+public const KIND_BLOCK_STRUCTURAL: u8 = 4;
+public const KIND_EDGE_ARGS: u8 = 5;
+public const KIND_EDGE_SCALARS: u8 = 6;
+public const KIND_EDGE_PROOFS: u8 = 7;
+public const KIND_EDGE_STRUCTURAL: u8 = 8;
+public const KIND_EDGE_CLEANUP: u8 = 9;
+public const KIND_ASSEMBLY_EXIT: u8 = 10;
+public const KIND_NON_BRANCH_EXIT: u8 = 11;
+public const KIND_SCALAR_TYPE: u8 = 12;
+public const KIND_STRUCT_ORDINARY: u8 = 13;
+public const KIND_STRUCT_PATHS: u8 = 14;
+public const KIND_STRUCT_ESTABLISHMENTS: u8 = 15;
+public const KIND_STRUCT_CLAIMS: u8 = 16;
+public const KIND_OPERATION_KIND: u8 = 17;
+public const KIND_MACHINE_HEADER: u8 = 18;
+public const KIND_MACHINE_CONTRACT: u8 = 19;
+
+public data Narrowed [copy] {
+    ok: bool8;
+    next: u64;
+}
+
+machine transcode_kind(
+    state: @mutable |prim|::State,
+    input: @[u8],
+    output: @mutable [u8],
+    kind: u8,
+    flag: bool8
+) -> bool8 {
+    let outcome: bool8 = match {
+        kind == KIND_BLOCK_PARAMS || kind == KIND_BLOCK_SCALARS -> |prim|::step_value_declarations(state, input, output),
+        kind == KIND_BLOCK_PROOFS -> |prim|::step_proof_formals(state, input, output),
+        kind == KIND_BLOCK_STRUCTURAL -> |prim|::step_structural_parameters(state, input, output, flag),
+        kind == KIND_EDGE_ARGS -> |prim|::step_id_list(state, input, output, |ids|::VALUE),
+        kind == KIND_EDGE_SCALARS -> |terms|::step_scalar_terms(state, input, output),
+        kind == KIND_EDGE_PROOFS -> |terms|::step_proof_terms(state, input, output),
+        kind == KIND_EDGE_STRUCTURAL -> |prim|::step_structural_arguments(state, input, output),
+        kind == KIND_EDGE_CLEANUP -> |prim|::step_cleanup_actions(state, input, output),
+        kind == KIND_ASSEMBLY_EXIT -> |ops|::step_optional_assembly_exit(state, input, output),
+        kind == KIND_NON_BRANCH_EXIT -> |ops|::step_non_branch_terminator(state, input, output) && |ops|::step_optional_assembly_exit(state, input, output),
+        kind == KIND_SCALAR_TYPE -> |prim|::step_scalar_type(state, input, output),
+        kind == KIND_STRUCT_ORDINARY -> |prim|::step_id_list(state, input, output, |ids|::STRUCTURAL_DOMAIN),
+        kind == KIND_STRUCT_PATHS -> |prim|::step_path_qualifications(state, input, output),
+        kind == KIND_STRUCT_ESTABLISHMENTS -> |prim|::step_qualification_establishments(state, input, output),
+        kind == KIND_STRUCT_CLAIMS -> |prim|::step_claim_bindings(state, input, output),
+        kind == KIND_OPERATION_KIND -> |ops|::step_operation_kind(state, input, output),
+        kind == KIND_MACHINE_HEADER -> |parent_codec|::step_machine_header(state, input, output).valid,
+        kind == KIND_MACHINE_CONTRACT -> |parent_codec|::step_machine_contract(state, input, output),
+        _ -> false
+    };
+    outcome
+}
+
+public machine parent_codes(
+    header: @[u8],
+    contract: @[u8]
+) -> u64 {
+    |parent_codec|::parent_codes(header, contract)
+}
+
+public machine narrow_span_kind(
+    codes: u64,
+    input: @[u8],
+    start: u64,
+    end: u64,
+    output: @mutable [u8],
+    output_offset: u64,
+    kind: u8,
+    flag: bool8
+) -> Narrowed {
+    let outcome: Narrowed = match {
+        start == end -> Narrowed { ok: true, next: output_offset },
+        start > end || end > input.length -> Narrowed { .. },
+        _ -> {
+            mutable state: |prim|::State = |prim|::narrow_state(start, output_offset, codes);
+            match transcode_kind(@mutable state, @input[..end], output, kind, flag) && state.input_pos == end {
+                true -> Narrowed { ok: true, next: state.output_pos },
+                false -> Narrowed { .. }
+            }
+        }
+    };
+    outcome
+}
+
+machine measure_span_kind(
+    input: @[u8],
+    start: u64,
+    end: u64,
+    kind: u8,
+    flag: bool8,
+    codes: u64
+) -> u64 {
+    let outcome: u64 = match {
+        codes >= INVALID_CODES -> INVALID_CODES,
+        start == end -> codes,
+        start > end || end > input.length -> INVALID_CODES,
+        _ -> {
+            mutable empty: [u8; 0];
+            mutable state: |prim|::State = |prim|::measure_state(start, codes);
+            match transcode_kind(@mutable state, @input[..end], @mutable empty[..], kind, flag) && state.input_pos == end {
+                true -> state.directory.codes,
+                false -> INVALID_CODES
+            }
+        }
+    };
+    outcome
+}
+
+machine write_narrowed(
+    codes: u64,
+    input: @[u8],
+    start: u64,
+    end: u64,
+    output: @mutable [u8],
+    writer: @mutable |fields|::WireWriter,
+    kind: u8,
+    flag: bool8
+) -> bool8 {
+    let narrowed: Narrowed = narrow_span_kind(codes, input, start, end, output, writer.offset, kind, flag);
+    let outcome: bool8 = match narrowed.ok {
+        true -> {
+            writer.offset = narrowed.next;
+            true
+        },
+        false -> false
+    };
+    outcome
+}
+
+machine write_narrowed_span(
+    codes: u64,
+    input: @[u8],
+    span: |results|::Span,
+    output: @mutable [u8],
+    writer: @mutable |fields|::WireWriter,
+    kind: u8,
+    flag: bool8
+) -> bool8 {
+    span.end == 0u64 || write_narrowed(codes, input, span.start, span.end, output, writer, kind, flag)
 }
 
 public data BlockLists [copy] {
@@ -275,6 +443,57 @@ public machine block_prefix(
     }
 }
 
+machine expand_block_list(
+    directory: @mutable |ids|::Directory,
+    input: @[u8],
+    reader: @mutable |fields|::WireReader,
+    output: @mutable [u8],
+    writer: @mutable |fields|::WireWriter,
+    is_entry: bool8,
+    mask: u64,
+    bit: u64,
+    kind: u8
+) -> bool8 {
+    let outcome: bool8 = match (mask & bit) == 0u64 {
+        true -> |fields|::write_u32(writer, output, 0u32) == |err|::CODEC_OK,
+        false -> {
+            let out_start: u64 = writer.offset;
+            mutable state: |prim|::State = |prim|::expand_state(reader.offset, out_start, $directory);
+            match transcode_kind(@mutable state, input, output, kind, is_entry) && state.output_pos -| out_start > 4u64 {
+                true -> {
+                    reader.offset = state.input_pos;
+                    writer.offset = state.output_pos;
+                    $directory = state.directory;
+                    true
+                },
+                false -> false
+            }
+        }
+    };
+    outcome
+}
+
+machine expand_kind(
+    directory: @mutable |ids|::Directory,
+    input: @[u8],
+    reader: @mutable |fields|::WireReader,
+    output: @mutable [u8],
+    writer: @mutable |fields|::WireWriter,
+    kind: u8
+) -> bool8 {
+    mutable state: |prim|::State = |prim|::expand_state(reader.offset, writer.offset, $directory);
+    let outcome: bool8 = match transcode_kind(@mutable state, input, output, kind, false) {
+        true -> {
+            reader.offset = state.input_pos;
+            writer.offset = state.output_pos;
+            $directory = state.directory;
+            true
+        },
+        false -> false
+    };
+    outcome
+}
+
 machine block_header(
     directory: @mutable |ids|::Directory,
     input: @[u8],
@@ -286,22 +505,36 @@ machine block_header(
     let identity: |varint|::Number = |ids|::get(input, reader.offset, directory, |ids|::BLOCK);
     let header: |varint|::Number = |varint|::get(input, identity.next);
     let count: u64 = header.value / 16;
-    mutable lists: BlockLists;
+    let is_entry: bool8 = identity.value == entry;
     let result_row: Parent = match {
         !identity.ok || identity.value == 0 || !header.ok || count > 4294967295 -> Parent { .. },
         _ -> {
             reader.offset = header.next;
-            let valid: bool8 = block_lists(input, reader, identity.value == entry, true, header.value, @mutable lists) && |fields|::write_id(
+            let valid: bool8 = |fields|::write_id(writer, output, identity.value) == |err|::CODEC_OK && expand_block_list(
+                directory,
+                input,
+                reader,
+                output,
+                writer,
+                is_entry,
+                header.value,
+                1u64,
+                KIND_BLOCK_PARAMS
+            ) && expand_block_list(directory, input, reader, output, writer, is_entry, header.value, 2u64, KIND_BLOCK_SCALARS) && expand_block_list(
+                directory,
+                input,
+                reader,
+                output,
+                writer,
+                is_entry,
+                header.value,
+                4u64,
+                KIND_BLOCK_PROOFS
+            ) && expand_block_list(directory, input, reader, output, writer, is_entry, header.value, 8u64, KIND_BLOCK_STRUCTURAL) && |fields|::write_u32(
                 writer,
                 output,
-                identity.value
-            ) == |err|::CODEC_OK && |results|::write_list(input, lists.parameters, writer, output) && |results|::write_list(
-                input,
-                lists.scalars,
-                writer,
-                output
-            ) && |results|::write_list(input, lists.proofs, writer, output) && |results|::write_list(input, lists.structural, writer, output)
-                && |fields|::write_u32(writer, output, count as u32) == |err|::CODEC_OK;
+                count as u32
+            ) == |err|::CODEC_OK;
             Parent {
                 valid: valid,
                 identity: identity.value,
@@ -338,10 +571,9 @@ machine exit_fields(
             let tag: u8 = input[start];
             reader.offset = start + 1;
             let branch: bool8 = |fields|::write_u8(writer, output, tag) == |err|::CODEC_OK && |branches|::expand(directory, tag, input, reader, output, writer);
-            let suffix: u64 = reader.offset;
-            branch && |exits|::decode_optional_assembly_exit(reader, input) == |err|::CODEC_OK && transfer(input, suffix, reader.offset, output, writer)
+            branch && expand_kind(directory, input, reader, output, writer, KIND_ASSEMBLY_EXIT)
         },
-        _ -> read_exit_fields(input, reader) && transfer(input, start, reader.offset, output, writer)
+        _ -> expand_kind(directory, input, reader, output, writer, KIND_NON_BRANCH_EXIT)
     };
     valid
 }
@@ -370,29 +602,6 @@ public machine operation_prefix(
         header.result_tag == 2u8 -> |results|::write_header(codes, output, length, structural),
         _ -> length
     }
-}
-
-machine write_span(
-    input: @[u8],
-    span: |results|::Span,
-    output: @mutable [u8],
-    writer: @mutable |fields|::WireWriter
-) -> bool8 {
-    span.end == 0 || transfer(input, span.start, span.end, output, writer)
-}
-
-machine write_lists(
-    input: @[u8],
-    row: @|results|::Result,
-    output: @mutable [u8],
-    writer: @mutable |fields|::WireWriter
-) -> bool8 {
-    write_span(input, row.ordinary, output, writer) && write_span(input, |results|::inline_projection(row), output, writer) && write_span(
-        input,
-        row.additional,
-        output,
-        writer
-    ) && write_span(input, row.establishments, output, writer) && write_span(input, row.claims, output, writer)
 }
 
 machine read_operation(
@@ -459,18 +668,23 @@ machine expand_scalar(
     secret_result: bool8
 ) -> bool8 {
     let identity: |varint|::Number = |ids|::get(input, reader.offset, directory, |ids|::VALUE);
+    let head_ok: bool8 = identity.ok && identity.value != 0 && |fields|::write_id(writer, output, identity.value) == |err|::CODEC_OK;
     reader.offset = identity.next;
-    let scalar: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(reader, input);
-    let end: u64 = reader.offset;
-    let qualification: |varint|::Number = |ids|::get(input, end, directory, |ids|::QUALIFICATION);
+    let type_ok: bool8 = head_ok && expand_kind(directory, input, reader, output, writer, KIND_SCALAR_TYPE);
+    let qualification: |varint|::Number = match type_ok {
+        true -> |ids|::get(input, reader.offset, directory, |ids|::QUALIFICATION),
+        false -> |varint|::Number { .. }
+    };
     reader.offset = qualification.next;
     let secrecy_byte: u8 = match secret_result {
         true -> 1u8,
         false -> 0u8
     };
-    identity.ok && identity.value != 0 && scalar.status == |err|::CODEC_OK && qualification.ok && |fields|::write_id(writer, output, identity.value) == |err|::CODEC_OK
-        && transfer(input, identity.next, end, output, writer) && |fields|::write_u64(writer, output, qualification.value) == |err|::CODEC_OK
-        && |fields|::write_u8(writer, output, secrecy_byte) == |err|::CODEC_OK
+    type_ok && qualification.ok && |fields|::write_u64(writer, output, qualification.value) == |err|::CODEC_OK && |fields|::write_u8(
+        writer,
+        output,
+        secrecy_byte
+    ) == |err|::CODEC_OK
 }
 
 machine join_operation(
@@ -502,8 +716,7 @@ machine join_operation(
                         0u8 -> true,
                         _ -> false
                     };
-                    let start: u64 = reader.offset;
-                    ok && payload(input, reader) && transfer(input, start, reader.offset, output, writer) && |fields|::write_optional_id(
+                    ok && expand_kind(directory, input, reader, output, writer, KIND_OPERATION_KIND) && |fields|::write_optional_id(
                         writer,
                         output,
                         row.crossing != 0,
@@ -530,6 +743,7 @@ public data Fragment [copy] {
 public data Cursor [copy] {
     offset: u64;
     codes: u64;
+    parent_codes: u64;
     previous_machine: u64;
     projection: |results|::Previous;
     entry: u64;
@@ -618,7 +832,7 @@ public machine next(
 }
 
 // The stream may retire a body before later machines are available.
-// Measure this body's prefixes without retaining any of the variable lists.
+// Measure this body's IDs across all headers, nested fields, and reference lists.
 public machine body_codes(
     input: @[u8],
     initial: Cursor
@@ -627,7 +841,37 @@ public machine body_codes(
     measure(input, @mutable cursor, 0, input.length)
 }
 
-public const INVALID_CODES: u64 = 262144;
+public const INVALID_CODES: u64 = |ids|::INVALID_CODES;
+
+machine measure_list_span(
+    input: @[u8],
+    span: |results|::Span,
+    kind: u8,
+    flag: bool8,
+    codes: u64
+) -> u64 {
+    transition span.end == 0u64 {
+        true -> codes,
+        false -> measure_span_kind(input, span.start, span.end, kind, flag, codes)
+    }
+}
+
+machine measure_parent_codes(
+    input: @[u8],
+    header_start: u64,
+    header_end: u64,
+    body_cursor: @mutable Cursor
+) -> u64 {
+    let outcome: u64 = match next(input, body_cursor) {
+        Fragment::Machine { start, end } ->
+            match header_start <= header_end && header_end <= input.length && start <= end && end <= input.length {
+                true -> |parent_codec|::parent_codes(@input[header_start..header_end], @input[start..end]),
+                false -> INVALID_CODES
+            },
+        _ -> INVALID_CODES
+    };
+    outcome
+}
 
 machine measure(
     input: @[u8],
@@ -643,21 +887,37 @@ machine measure(
             match next(input, cursor) {
                 Fragment::Invalid -> INVALID_CODES,
                 Fragment::Machine { .. } -> INVALID_CODES,
-                Fragment::Header { identity,.. } -> |ids|::include(codes, |ids|::BLOCK, identity),
-                Fragment::Successor { row,.. } -> {
+                Fragment::Header { identity, lists,.. } -> {
+                    let is_entry: bool8 = identity == cursor.entry;
+                    let after_id: u64 = |ids|::include(codes, |ids|::BLOCK, identity);
+                    let after_params: u64 = measure_list_span(input, lists.parameters, KIND_BLOCK_PARAMS, false, after_id);
+                    let after_scalars: u64 = measure_list_span(input, lists.scalars, KIND_BLOCK_SCALARS, false, after_params);
+                    let after_proofs: u64 = measure_list_span(input, lists.proofs, KIND_BLOCK_PROOFS, false, after_scalars);
+                    measure_list_span(input, lists.structural, KIND_BLOCK_STRUCTURAL, is_entry, after_proofs)
+                },
+                Fragment::Successor { row, start, end } -> {
                     let edge: u64 = |ids|::include(codes, |ids|::EDGE, row.identity);
                     let target: u64 = |ids|::include(edge, |ids|::BLOCK, row.target);
-                    |ids|::include(target, |ids|::VALUE, row.condition)
+                    let condition: u64 = |ids|::include(target, |ids|::VALUE, row.condition);
+                    let after_lists: u64 = |branches|::measure_lists(input, @row, condition);
+                    measure_span_kind(input, start, end, KIND_ASSEMBLY_EXIT, false, after_lists)
                 },
-                Fragment::Block { .. } -> codes,
-                Fragment::Operation { header, structural,.. } -> {
+                Fragment::Block { start, end } -> measure_span_kind(input, start, end, KIND_NON_BRANCH_EXIT, false, codes),
+                Fragment::Operation { header, structural, start, end } -> {
                     let operation: u64 = |ids|::include(codes, |ids|::OPERATION, header.identity);
                     let contract: u64 = |ids|::include(operation, |ids|::CONTRACT, header.contract);
                     let crossing: u64 = |ids|::include(contract, |ids|::CROSSING, header.crossing);
                     let place: u64 = |ids|::include(crossing, |ids|::PLACE, structural.place);
                     let type_code: u64 = |ids|::include(place, |ids|::STRUCTURAL_TYPE, structural.structural_type);
                     let value: u64 = |ids|::include(type_code, |ids|::VALUE, header.value_id);
-                    |ids|::include(value, |ids|::QUALIFICATION, header.qualification)
+                    let qualification: u64 = |ids|::include(value, |ids|::QUALIFICATION, header.qualification);
+                    let after_result: u64 = match header.result_tag {
+                        1u8 -> measure_span_kind(input, header.type_start, header.type_end, KIND_SCALAR_TYPE, false, qualification),
+                        2u8 -> |results|::measure_lists(input, @structural, qualification),
+                        0u8 -> qualification,
+                        _ -> INVALID_CODES
+                    };
+                    measure_span_kind(input, start, end, KIND_OPERATION_KIND, false, after_result)
                 }
             }
     };
@@ -690,46 +950,69 @@ machine split_fragments(
         _ -> {
             let valid: bool8 = match next(input, cursor) {
                 Fragment::Invalid -> false,
-                Fragment::Machine { start, end } -> {
-                    let ready: bool8 = match cursor.in_machine {
-                        false -> true,
+                Fragment::Machine { start, end } ->
+                    match cursor.in_machine {
+                        false -> write_narrowed(cursor.parent_codes, input, start, end, machines, parents, KIND_MACHINE_CONTRACT, false),
                         true -> {
-                            let codes: u64 = body_codes(input, $cursor);
+                            mutable body_cursor: Cursor = $cursor;
+                            let codes: u64 = measure(input, @mutable body_cursor, 0, input.length);
+                            let p_codes: u64 = match codes < INVALID_CODES {
+                                true -> measure_parent_codes(input, start, end, @mutable body_cursor),
+                                false -> INVALID_CODES
+                            };
                             cursor.codes = codes;
-                            let after: u64 = |ids|::emit(blocks, children.offset, codes, 3);
-                            children.offset = after;
-                            codes < INVALID_CODES && after != 0
+                            cursor.parent_codes = p_codes;
+                            let after_parent: u64 = match p_codes < INVALID_CODES {
+                                true -> |ids|::emit(machines, parents.offset, p_codes, |ids|::DIRECTORY_BYTES),
+                                false -> 0u64
+                            };
+                            parents.offset = after_parent;
+                            let after_body: u64 = match codes < INVALID_CODES {
+                                true -> |ids|::emit(blocks, children.offset, codes, |ids|::DIRECTORY_BYTES),
+                                false -> 0u64
+                            };
+                            children.offset = after_body;
+                            p_codes < INVALID_CODES && codes < INVALID_CODES && after_parent != 0 && after_body != 0 && write_narrowed(
+                                p_codes,
+                                input,
+                                start,
+                                end,
+                                machines,
+                                parents,
+                                KIND_MACHINE_HEADER,
+                                false
+                            )
                         }
-                    };
-                    ready && transfer(input, start, end, machines, parents)
-                },
+                    },
                 Fragment::Header { identity, count, lists } -> {
+                    let is_entry: bool8 = identity == cursor.entry;
                     mutable prefix_bytes: [u8; 16];
                     let length: u64 = block_prefix(cursor.codes, identity, count, @lists, @mutable prefix_bytes[..]);
-                    length != 0 && transfer(@prefix_bytes[..], 0, length, blocks, children) && write_span(input, lists.parameters, blocks, children)
-                        && write_span(input, lists.scalars, blocks, children) && write_span(input, lists.proofs, blocks, children) && write_span(
+                    length != 0 && transfer(@prefix_bytes[..], 0, length, blocks, children) && write_narrowed_span(
+                        cursor.codes,
                         input,
-                        lists.structural,
+                        lists.parameters,
                         blocks,
-                        children
-                    )
+                        children,
+                        KIND_BLOCK_PARAMS,
+                        false
+                    ) && write_narrowed_span(cursor.codes, input, lists.scalars, blocks, children, KIND_BLOCK_SCALARS, false) && write_narrowed_span(
+                        cursor.codes,
+                        input,
+                        lists.proofs,
+                        blocks,
+                        children,
+                        KIND_BLOCK_PROOFS,
+                        false
+                    ) && write_narrowed_span(cursor.codes, input, lists.structural, blocks, children, KIND_BLOCK_STRUCTURAL, is_entry)
                 },
                 Fragment::Successor { row, start, end } -> {
                     mutable bytes: [u8; 32];
                     let length: u64 = |branches|::encode(cursor.codes, @row, @mutable bytes[..]);
-                    length > 0 && transfer(@bytes[..], 0, length, blocks, children) && write_span(input, row.arguments, blocks, children) && write_span(
-                        input,
-                        row.scalars,
-                        blocks,
-                        children
-                    ) && write_span(input, row.proofs, blocks, children) && write_span(input, row.structural, blocks, children) && write_span(
-                        input,
-                        row.cleanup,
-                        blocks,
-                        children
-                    ) && transfer(input, start, end, blocks, children)
+                    length > 0 && transfer(@bytes[..], 0, length, blocks, children) && |branches|::narrow_lists(cursor.codes, input, @row, blocks, children)
+                        && write_narrowed(cursor.codes, input, start, end, blocks, children, KIND_ASSEMBLY_EXIT, false)
                 },
-                Fragment::Block { start, end } -> transfer(input, start, end, blocks, children),
+                Fragment::Block { start, end } -> write_narrowed(cursor.codes, input, start, end, blocks, children, KIND_NON_BRANCH_EXIT, false),
                 Fragment::Operation { header, structural, start, end } -> {
                     let offset: u64 = leaves.offset;
                     match offset >= rows.length {
@@ -742,16 +1025,28 @@ machine split_fragments(
                                     leaves.offset = offset + length;
                                     let ok: bool8 = match header.result_tag {
                                         1u8 -> {
-                                            let copied: bool8 = transfer(input, header.type_start, header.type_end, rows, leaves);
-                                            let after: u64 = |ids|::put(rows, leaves.offset, cursor.codes, |ids|::QUALIFICATION, header.qualification);
+                                            let copied: bool8 = write_narrowed(
+                                                cursor.codes,
+                                                input,
+                                                header.type_start,
+                                                header.type_end,
+                                                rows,
+                                                leaves,
+                                                KIND_SCALAR_TYPE,
+                                                false
+                                            );
+                                            let after: u64 = match copied {
+                                                true -> |ids|::put(rows, leaves.offset, cursor.codes, |ids|::QUALIFICATION, header.qualification),
+                                                false -> 0u64
+                                            };
                                             leaves.offset = after;
                                             copied && after != 0
                                         },
-                                        2u8 -> write_lists(input, @structural, rows, leaves),
+                                        2u8 -> |results|::narrow_lists(cursor.codes, input, @structural, rows, leaves),
                                         0u8 -> true,
                                         _ -> false
                                     };
-                                    ok && transfer(input, start, end, rows, leaves)
+                                    ok && write_narrowed(cursor.codes, input, start, end, rows, leaves, KIND_OPERATION_KIND, false)
                                 }
                             }
                         }
@@ -788,18 +1083,26 @@ machine join_machines(
     let outcome: bool8 = match remaining == 0 {
         true -> true,
         false -> {
-            let parent: Parent = machine_header(machines, parents, output, destination);
+            let parent_codes: |varint|::Number = |ids|::collect(machines, parents.offset, 0, 1, |ids|::DIRECTORY_BYTES);
+            parents.offset = parent_codes.next;
+            mutable parent_directory: |ids|::Directory = |ids|::Directory { codes: parent_codes.value, .. };
+            let parent: Parent = match parent_codes.ok && parent_codes.value < INVALID_CODES {
+                true -> machine_header(@mutable parent_directory, machines, parents, output, destination),
+                false -> Parent { .. }
+            };
             mutable projection: |results|::Previous;
-            let codes: |varint|::Number = |ids|::collect(blocks, children.offset, 0, 1, 3);
+            let codes: |varint|::Number = |ids|::collect(blocks, children.offset, 0, 1, |ids|::DIRECTORY_BYTES);
             children.offset = codes.next;
             mutable directory: |ids|::Directory = |ids|::Directory { codes: codes.value, .. };
             match {
+                !parent_codes.ok || parent_codes.value >= INVALID_CODES -> false,
                 !parent.valid || parent.identity <= previous -> false,
                 !codes.ok || codes.value >= INVALID_CODES -> false,
                 !join_blocks(@mutable directory, blocks, children, rows, leaves, output, destination, parent.entry, parent.count, 0, @mutable projection) ->
                     false,
                 directory.codes != directory.observed -> false,
-                !contract(machines, parents, output, destination) -> false,
+                !contract(@mutable parent_directory, machines, parents, output, destination) -> false,
+                parent_directory.codes != parent_directory.observed -> false,
                 _ -> join_machines(machines, parents, blocks, children, rows, leaves, output, destination, remaining - 1, parent.identity)
             }
         }

@@ -7,6 +7,8 @@ use {psi_packed_tables}/id_widths.omg as ids;
 use codecs/sections/structure/structural_columns.omg as lists;
 use codecs/sections/structure/machine_body/leaf_primitives.omg as leaf;
 use codecs/sections/structure/machine_body/content_and_cleanup.omg as actions;
+use codecs/sections/structure/id_transcode/primitives.omg as prim;
+use codecs/sections/structure/id_transcode/terms.omg;
 use codecs/values/semantic_prefix.omg as prefix;
 use verification/operation_evidence.omg as evidence;
 
@@ -26,7 +28,6 @@ public data Edge [copy] {
 machine payload(
     reader: @mutable |wire|::WireReader,
     input: @[u8],
-    column: bool8,
     bit: u8,
     mask: @mutable u8,
     span: @mutable |lists|::Span
@@ -34,52 +35,34 @@ machine payload(
     mutable sites: |evidence|::SiteMatches;
     mutable empty: [|prefix|::IdentitySlot; 1];
     let start: u64 = reader.offset;
-    let ok: bool8 = match column && ($mask & bit) == 0u8 {
-        true -> true,
-        false -> {
-            let status: u8 = match {
-                bit == 1u8 -> |leaf|::skip_counted_ids(reader, input),
-                bit == 2u8 -> |leaf|::skip_scalar_terms(reader, input),
-                bit == 4u8 -> |leaf|::skip_proof_terms(reader, input),
-                bit == 8u8 -> |leaf|::skip_structural_arguments(reader, input, @empty[..0], @mutable sites),
-                bit == 16u8 -> |actions|::skip_cleanup_actions(reader, input, @empty[..0], @mutable sites),
-                _ -> |err|::CODEC_ERR_INVALID_TAG
-            };
-            match {
-                status != |err|::CODEC_OK -> false,
-                reader.offset -| start == 4 -> !column,
-                _ -> {
-                    $span = |lists|::Span { start: start, end: reader.offset };
-                    $mask = $mask | bit;
-                    true
-                }
-            }
+    let status: u8 = match {
+        bit == 1u8 -> |leaf|::skip_counted_ids(reader, input),
+        bit == 2u8 -> |leaf|::skip_scalar_terms(reader, input),
+        bit == 4u8 -> |leaf|::skip_proof_terms(reader, input),
+        bit == 8u8 -> |leaf|::skip_structural_arguments(reader, input, @empty[..0], @mutable sites),
+        bit == 16u8 -> |actions|::skip_cleanup_actions(reader, input, @empty[..0], @mutable sites),
+        _ -> |err|::CODEC_ERR_INVALID_TAG
+    };
+    let ok: bool8 = match {
+        status != |err|::CODEC_OK -> false,
+        reader.offset -| start == 4u64 -> true,
+        _ -> {
+            $span = |lists|::Span { start: start, end: reader.offset };
+            $mask = $mask | bit;
+            true
         }
     };
     ok
 }
 
-machine read_lists(
+machine read_digest_lists(
     input: @[u8],
     reader: @mutable |wire|::WireReader,
-    column: bool8,
     row: @mutable Edge
 ) -> bool8 {
-    payload(reader, input, column, 1u8, @mutable row.mask, @mutable row.arguments) && payload(
-        reader,
-        input,
-        column,
-        2u8,
-        @mutable row.mask,
-        @mutable row.scalars
-    ) && payload(reader, input, column, 4u8, @mutable row.mask, @mutable row.proofs) && payload(
-        reader,
-        input,
-        column,
-        8u8,
-        @mutable row.mask,
-        @mutable row.structural
-    ) && payload(reader, input, column, 16u8, @mutable row.mask, @mutable row.cleanup)
+    payload(reader, input, 1u8, @mutable row.mask, @mutable row.arguments) && payload(reader, input, 2u8, @mutable row.mask, @mutable row.scalars)
+        && payload(reader, input, 4u8, @mutable row.mask, @mutable row.proofs) && payload(reader, input, 8u8, @mutable row.mask, @mutable row.structural)
+        && payload(reader, input, 16u8, @mutable row.mask, @mutable row.cleanup)
 }
 
 public machine capture(
@@ -101,7 +84,7 @@ public machine capture(
     let target: |wire|::ReadU64Result = |wire|::read_id(reader, input);
     row.identity = identity.value;
     row.target = target.value;
-    valid && identity.status == |err|::CODEC_OK && target.status == |err|::CODEC_OK && read_lists(input, reader, false, row)
+    valid && identity.status == |err|::CODEC_OK && target.status == |err|::CODEC_OK && read_digest_lists(input, reader, row)
 }
 
 public machine encode(
@@ -133,6 +116,126 @@ public machine encode(
     length
 }
 
+machine transcode_list(
+    state: @mutable |prim|::State,
+    input: @[u8],
+    output: @mutable [u8],
+    bit: u8
+) -> bool8 {
+    transition {
+        bit == 1u8 -> |prim|::step_id_list(state, input, output, |ids|::VALUE),
+        bit == 2u8 -> |terms|::step_scalar_terms(state, input, output),
+        bit == 4u8 -> |terms|::step_proof_terms(state, input, output),
+        bit == 8u8 -> |prim|::step_structural_arguments(state, input, output),
+        bit == 16u8 -> |prim|::step_cleanup_actions(state, input, output),
+        _ -> false
+    }
+}
+
+machine measure_span(
+    input: @[u8],
+    span: |lists|::Span,
+    bit: u8,
+    codes: u64
+) -> u64 {
+    let outcome: u64 = match {
+        codes >= |ids|::INVALID_CODES -> |ids|::INVALID_CODES,
+        span.end == 0u64 -> codes,
+        span.start >= span.end || span.end > input.length -> |ids|::INVALID_CODES,
+        _ -> {
+            mutable empty: [u8; 0];
+            mutable state: |prim|::State = |prim|::measure_state(span.start, codes);
+            match transcode_list(@mutable state, @input[..span.end], @mutable empty[..], bit) && state.input_pos == span.end {
+                true -> state.directory.codes,
+                false -> |ids|::INVALID_CODES
+            }
+        }
+    };
+    outcome
+}
+
+public machine measure_lists(
+    input: @[u8],
+    row: @Edge,
+    codes: u64
+) -> u64 {
+    let after_args: u64 = measure_span(input, row.arguments, 1u8, codes);
+    let after_scalars: u64 = measure_span(input, row.scalars, 2u8, after_args);
+    let after_proofs: u64 = measure_span(input, row.proofs, 4u8, after_scalars);
+    let after_structural: u64 = measure_span(input, row.structural, 8u8, after_proofs);
+    measure_span(input, row.cleanup, 16u8, after_structural)
+}
+
+public machine narrow_span(
+    codes: u64,
+    input: @[u8],
+    span: |lists|::Span,
+    bit: u8,
+    output: @mutable [u8],
+    writer: @mutable |wire|::WireWriter
+) -> bool8 {
+    let outcome: bool8 = match {
+        span.end == 0u64 -> true,
+        span.start >= span.end || span.end > input.length -> false,
+        _ -> {
+            mutable state: |prim|::State = |prim|::narrow_state(span.start, writer.offset, codes);
+            match transcode_list(@mutable state, @input[..span.end], output, bit) && state.input_pos == span.end {
+                true -> {
+                    writer.offset = state.output_pos;
+                    true
+                },
+                false -> false
+            }
+        }
+    };
+    outcome
+}
+
+public machine narrow_lists(
+    codes: u64,
+    input: @[u8],
+    row: @Edge,
+    output: @mutable [u8],
+    writer: @mutable |wire|::WireWriter
+) -> bool8 {
+    narrow_span(codes, input, row.arguments, 1u8, output, writer) && narrow_span(codes, input, row.scalars, 2u8, output, writer) && narrow_span(
+        codes,
+        input,
+        row.proofs,
+        4u8,
+        output,
+        writer
+    ) && narrow_span(codes, input, row.structural, 8u8, output, writer) && narrow_span(codes, input, row.cleanup, 16u8, output, writer)
+}
+
+machine expand_list(
+    directory: @mutable |ids|::Directory,
+    input: @[u8],
+    reader: @mutable |wire|::WireReader,
+    output: @mutable [u8],
+    writer: @mutable |wire|::WireWriter,
+    mask: u8,
+    bit: u8
+) -> bool8 {
+    let outcome: bool8 = match (mask & bit) == 0u8 {
+        true -> |wire|::write_u32(writer, output, 0u32) == |err|::CODEC_OK,
+        false -> {
+            let out_start: u64 = writer.offset;
+            mutable state: |prim|::State = |prim|::expand_state(reader.offset, out_start, $directory);
+            match transcode_list(@mutable state, input, output, bit) && state.output_pos -| out_start > 4u64 {
+                true -> {
+                    reader.offset = state.input_pos;
+                    writer.offset = state.output_pos;
+                    $directory = state.directory;
+                    true
+                },
+                false -> false
+            }
+        }
+    };
+    outcome
+}
+
 machine expand_edge(
     directory: @mutable |ids|::Directory,
     input: @[u8],
@@ -146,17 +249,12 @@ machine expand_edge(
     let valid: bool8 = match !identity.ok || identity.value == 0 || !target.ok || target.value == 0 || offset >= input.length {
         true -> false,
         false -> {
-            mutable row: Edge;
-            row.mask = input[offset];
+            let mask: u8 = input[offset];
             reader.offset = offset + 1;
-            row.mask < 32u8 && read_lists(input, reader, true, @mutable row) && |wire|::write_id(writer, output, identity.value) == |err|::CODEC_OK
-                && |wire|::write_id(writer, output, target.value) == |err|::CODEC_OK && |lists|::write_list(input, row.arguments, writer, output)
-                && |lists|::write_list(input, row.scalars, writer, output) && |lists|::write_list(input, row.proofs, writer, output) && |lists|::write_list(
-                input,
-                row.structural,
-                writer,
-                output
-            ) && |lists|::write_list(input, row.cleanup, writer, output)
+            mask < 32u8 && |wire|::write_id(writer, output, identity.value) == |err|::CODEC_OK && |wire|::write_id(writer, output, target.value) == |err|::CODEC_OK
+                && expand_list(directory, input, reader, output, writer, mask, 1u8) && expand_list(directory, input, reader, output, writer, mask, 2u8)
+                && expand_list(directory, input, reader, output, writer, mask, 4u8) && expand_list(directory, input, reader, output, writer, mask, 8u8)
+                && expand_list(directory, input, reader, output, writer, mask, 16u8)
         }
     };
     valid

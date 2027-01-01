@@ -27,39 +27,45 @@ impl Field<semantic_vocabulary::InvocationSite> for InvocationSite {
     ) -> Result<(), CodecError> {
         use semantic_vocabulary::InvocationSite as Site;
 
-        let (tag, identity, action_ordinal) = match *value {
-            Site::Operation(operation) => (0, operation.get(), None),
-            Site::ExternalCompletion(edge) => (1, edge.get(), None),
-            Site::InvokeNoNormal(edge) => (2, edge.get(), None),
+        match *value {
+            Site::Operation(operation) => {
+                writer.u8(0);
+                writer.id(operation);
+            }
+            Site::ExternalCompletion(edge) => {
+                writer.u8(1);
+                writer.id(edge);
+            }
+            Site::InvokeNoNormal(edge) => {
+                writer.u8(2);
+                writer.id(edge);
+            }
             Site::Cleanup {
                 edge,
                 action_ordinal,
-            } => (3, edge.get(), Some(action_ordinal)),
-        };
-        writer.u8(tag);
-        writer.u64(identity);
-        if let Some(action_ordinal) = action_ordinal {
-            writer.u32(action_ordinal);
+            } => {
+                writer.u8(3);
+                writer.id(edge);
+                writer.u32(action_ordinal);
+            }
         }
         Ok(())
     }
     fn read(reader: &mut Reader<'_>) -> Result<semantic_vocabulary::InvocationSite, CodecError> {
         use semantic_vocabulary::InvocationSite as Site;
 
-        let tag = reader.u8()?;
-        let identity = reader.u64()?;
-        if tag == 3 {
-            let edge = semantic_vocabulary::EdgeId::new(identity).ok_or(
-                CodecError::MalformedStructuralFoundation("invalid cleanup invocation edge"),
-            )?;
-            return Ok(Site::Cleanup {
-                edge,
+        match reader.u8()? {
+            0 => Ok(Site::Operation(reader.id("OperationId")?)),
+            1 => Ok(Site::ExternalCompletion(reader.id("EdgeId")?)),
+            2 => Ok(Site::InvokeNoNormal(reader.id("EdgeId")?)),
+            3 => Ok(Site::Cleanup {
+                edge: reader.id("EdgeId")?,
                 action_ordinal: reader.u32()?,
-            });
+            }),
+            _ => Err(CodecError::MalformedStructuralFoundation(
+                "invalid invocation identity",
+            )),
         }
-        Site::from_tagged_identity(tag, identity).ok_or(CodecError::MalformedStructuralFoundation(
-            "invalid invocation identity",
-        ))
     }
 }
 

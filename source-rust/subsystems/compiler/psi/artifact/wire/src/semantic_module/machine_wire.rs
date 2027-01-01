@@ -352,18 +352,11 @@ crate::columns::split_record! {
     }
 }
 
-/// Encodes one machine row into `MACHINES` and its body directly from a packed
-/// `WaveBodySlab` into `BLOCKS` and `OPERATIONS` without materializing `Vec<Block>`.
-pub(crate) fn write_machine_row_from_slab(
-    tables: &mut crate::columns::Tables<Writer>,
+fn write_machine_parent_fields(
+    writer: &mut Writer,
     machine: &TerminalMachine,
-    body: (
-        &terminal_psi::machines::body_slab::WaveBodySlab,
-        terminal_psi::machines::body_slab::MachineBodySpan,
-    ),
+    blocks_len: usize,
 ) -> Result<(), CodecError> {
-    let (slab, span) = body;
-    let writer = &mut tables[crate::columns::MACHINES];
     Id::write(writer, &machine.id)?;
     AssemblyTarget::write(writer, &machine.assembly_target_requirement)?;
     Flag::write(writer, &machine.assembly_verbatim)?;
@@ -382,8 +375,33 @@ pub(crate) fn write_machine_row_from_slab(
         &machine.content_partition_compositions,
     )?;
     Id::write(writer, &machine.entry)?;
-    writer.len("blocks", span.blocks_len as usize)?;
-    super::contract_wire::Contract::write(writer, &machine.contract)?;
+    writer.len("blocks", blocks_len)?;
+    super::contract_wire::Contract::write(writer, &machine.contract)
+}
+
+/// Encodes one machine row into `MACHINES` and its body directly from a packed
+/// `WaveBodySlab` into `BLOCKS` and `OPERATIONS` without materializing `Vec<Block>`.
+pub(crate) fn write_machine_row_from_slab(
+    tables: &mut crate::columns::Tables<Writer>,
+    machine: &TerminalMachine,
+    body: (
+        &terminal_psi::machines::body_slab::WaveBodySlab,
+        terminal_psi::machines::body_slab::MachineBodySpan,
+    ),
+) -> Result<(), CodecError> {
+    let (slab, span) = body;
+    let blocks_len = span.blocks_len as usize;
+    let mut measure_parent = Writer::measuring();
+    write_machine_parent_fields(&mut measure_parent, machine, blocks_len)?;
+    let parent_widths = measure_parent.finish_measured_widths();
+
+    let writer = &mut tables[crate::columns::MACHINES];
+    parent_widths.write_directory(writer);
+    writer.set_id_widths(parent_widths);
+    let parent_result = write_machine_parent_fields(writer, machine, blocks_len);
+    writer.clear_id_widths();
+    parent_result?;
+
     crate::EncodedPsiTables::write_body_rows_to_tables(tables, slab, span)
 }
 
@@ -400,6 +418,7 @@ pub(crate) fn read_machine_row_into_slab(
     CodecError,
 > {
     let reader = &mut tables[crate::columns::MACHINES];
+    reader.open_id_widths()?;
     let id = Id::read(reader)?;
     let assembly_target_requirement = AssemblyTarget::read(reader)?;
     let assembly_verbatim = Flag::read(reader)?;
@@ -416,6 +435,7 @@ pub(crate) fn read_machine_row_into_slab(
     let entry = Id::read(reader)?;
     let count = reader.count()? as usize;
     let contract = super::contract_wire::Contract::read(reader)?;
+    reader.finish_id_widths()?;
     let span = crate::EncodedPsiTables::read_body_rows_from_tables(tables, count, builder)?;
     Ok((
         TerminalMachine {
@@ -585,7 +605,7 @@ pub(crate) fn encode_declaration(
 ) -> Result<(), CodecError> {
     writer.id(declaration.id);
     encode_scalar_type(writer, declaration.scalar_type)?;
-    writer.u64(declaration.qualifications.get());
+    writer.qualification_set(declaration.qualifications);
     psi_declaration_encoding::declarations::results::encode_scalar_secrecy(
         writer,
         declaration.secrecy,
@@ -597,7 +617,7 @@ pub(crate) fn decode_declaration(reader: &mut Reader<'_>) -> Result<ValueDeclara
     Ok(ValueDeclaration {
         id: reader.id("ValueId")?,
         scalar_type: decode_scalar_type(reader)?,
-        qualifications: semantic_vocabulary::ScalarQualificationSetId::new(reader.u64()?),
+        qualifications: reader.qualification_set()?,
         secrecy: psi_declaration_encoding::declarations::results::decode_scalar_secrecy(reader)?,
     })
 }
