@@ -7095,9 +7095,10 @@ machine record_data_field_domain(
     typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
 ) {
     let field_kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, field_type);
-    let is_record_carrier: bool8 = field_kind == |typed_syntax_side_table|::TY_KIND_DATA || field_kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE;
+    let is_constrained_carrier: bool8 = field_kind == |typed_syntax_side_table|::TY_KIND_DATA || field_kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE
+        || field_kind == |typed_syntax_side_table|::TY_KIND_INT || field_kind == |typed_syntax_side_table|::TY_KIND_BOOL || field_kind == |typed_syntax_side_table|::TY_KIND_FLOAT;
     let reference_index: u64 = reference.arena_index as u64;
-    match is_record_carrier && field_symbol > 0u32 && (field_symbol as u64) <= typed.binding_domains.length {
+    match is_constrained_carrier && field_symbol > 0u32 && (field_symbol as u64) <= typed.binding_domains.length {
         false -> {},
         true -> {
             let field_slot: u64 = (field_symbol - 1u32) as u64;
@@ -7113,7 +7114,20 @@ machine record_data_field_domain(
                                     let candidate_domain: u32 = |resolved_syntax_side_table|::type_syms_get(resolved, reference_index - 1u64);
                                     match lookup_symbol_kind(resolved, candidate_domain) == |resolved_syntax_side_table|::KIND_DOMAIN {
                                         true -> candidate_domain,
-                                        false -> 0u32
+                                        false ->
+                                            match constraints.start.arena_index > 0u32 {
+                                                true -> {
+                                                    let fallback_domain: u32 = |resolved_syntax_side_table|::constraint_symbol(
+                                                        resolved,
+                                                        (constraints.start.arena_index - 1u32) as u64
+                                                    );
+                                                    match lookup_symbol_kind(resolved, fallback_domain) == |resolved_syntax_side_table|::KIND_DOMAIN {
+                                                        true -> fallback_domain,
+                                                        false -> 0u32
+                                                    }
+                                                },
+                                                false -> 0u32
+                                            }
                                     }
                                 }
                             },
