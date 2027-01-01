@@ -1464,10 +1464,100 @@ public machine test_riscv64_multifunc_params_calls_and_refusals(
     let bad_arity: |driver|::CanonicalNativeResult = run_rv64("", bufs);
     require_ok(!bad_arity.admitted && bad_arity.failed_stage == |driver|::STAGE_ADMIT && bad_arity.status_code == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY);
 
-    // Negative 3: unsupported param count (9 params > 8) fails closed.
+    // Positive (>8 args stack-spilling): 10-param callee + 10-arg caller spills 2 args onto RV64 stack cleanly.
     seed_nested_three_fn_program(bufs);
-    bufs.input_program.scalar_types.count = 14u64;
-    bufs.ad_fns[0u64].parameter_types = |abstract_ir|::scalar_type_span(0u32, 9u32);
+    bufs.input_program.entry_machine_id = 1u64;
+    bufs.input_program.function_count = 2u64;
+    bufs.input_program.block_count = 2u64;
+    bufs.input_program.operation_count = 3u64;
+    bufs.input_program.scalar_types.count = 10u64;
+    bufs.input_program.arguments.count = 10u64;
+    bufs.ad_types[0u64] = |abstract_ir|::SCALAR_TYPE_U64;
+    bufs.ad_types[1u64] = |abstract_ir|::SCALAR_TYPE_U64;
+    bufs.ad_types[2u64] = |abstract_ir|::SCALAR_TYPE_U64;
+    bufs.ad_types[3u64] = |abstract_ir|::SCALAR_TYPE_U64;
+    bufs.ad_types[4u64] = |abstract_ir|::SCALAR_TYPE_U64;
+    bufs.ad_types[5u64] = |abstract_ir|::SCALAR_TYPE_U64;
+    bufs.ad_types[6u64] = |abstract_ir|::SCALAR_TYPE_U64;
+    bufs.ad_types[7u64] = |abstract_ir|::SCALAR_TYPE_U64;
+    bufs.ad_types[8u64] = |abstract_ir|::SCALAR_TYPE_U64;
+    bufs.ad_types[9u64] = |abstract_ir|::SCALAR_TYPE_U64;
+    bufs.ad_args[0u64] = 1u32;
+    bufs.ad_args[1u64] = 1u32;
+    bufs.ad_args[2u64] = 1u32;
+    bufs.ad_args[3u64] = 1u32;
+    bufs.ad_args[4u64] = 1u32;
+    bufs.ad_args[5u64] = 1u32;
+    bufs.ad_args[6u64] = 1u32;
+    bufs.ad_args[7u64] = 1u32;
+    bufs.ad_args[8u64] = 1u32;
+    bufs.ad_args[9u64] = 1u32;
+    bufs.ad_fns[0u64] = |abstract_ir|::AdmittedFunctionInput {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+        parameter_types: |abstract_ir|::scalar_type_span(0u32, 0u32),
+        result_kind: 1u8,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        blocks_start: 0u64,
+        blocks_len: 1u64,
+        ..
+    };
+    bufs.ad_fns[1u64] = |abstract_ir|::AdmittedFunctionInput {
+        machine_id: 2u64,
+        entry_block_id: 2u64,
+        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+        parameter_types: |abstract_ir|::scalar_type_span(0u32, 10u32),
+        result_kind: 1u8,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        blocks_start: 1u64,
+        blocks_len: 1u64,
+        ..
+    };
+    bufs.ad_blks[0u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 1u64,
+        operations_start: 0u32,
+        operations_len: 2u32,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        terminator_value_id: 2u32,
+        terminator_return_kind: 1u8,
+        ..
+    };
+    bufs.ad_blks[1u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 2u64,
+        operations_start: 2u32,
+        operations_len: 1u32,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        terminator_value_id: 11u32,
+        terminator_return_kind: 1u8,
+        ..
+    };
+    bufs.ad_ops[0u64] = make_const_op(1u64, |abstract_ir|::SCALAR_TYPE_U64, 7u64, false);
+    bufs.ad_ops[1u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
+        result_value_id: 2u64,
+        call_target_id: 2u64,
+        arguments: |abstract_ir|::CallArgumentSpan { start: 0u32, count: 10u32 },
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    bufs.ad_ops[2u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_ADD,
+        result_value_id: 11u64,
+        left_value_id: 9u64,
+        right_value_id: 10u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    let spilled_res: |driver|::CanonicalNativeResult = run_rv64("", bufs);
+    _ = verify_rv64_elf(@bufs.image_output[..], spilled_res);
+
+    // Negative 3: unsupported param count (73 params > RV64_MAX_PARAMS = 72) fails closed.
+    seed_nested_three_fn_program(bufs);
+    bufs.input_program.scalar_types.count = 73u64;
+    bufs.ad_fns[0u64].parameter_types = |abstract_ir|::scalar_type_span(0u32, 73u32);
     let bad_param_count: |driver|::CanonicalNativeResult = run_rv64("", bufs);
     require_ok(!bad_param_count.admitted && bad_param_count.failed_stage == |driver|::STAGE_SELECT && bad_param_count.status_code == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
 
@@ -2087,7 +2177,7 @@ public machine test_riscv64_scalar_bitops_and_refusals(
     require_ok(count_zbb_words(@bufs.image_output[..], bit_res.text_file_offset, bit_end, 0u64) == 0u64);
     require_ok(count_matching_word(@bufs.image_output[..], bit_res.text_file_offset, bit_end, 4280283247u32, 0u64) == 2u64);
 
-    // Negative 9: Signed bit op (i32 LEADING_ZEROS) and narrow width (u8 SWAP_BYTES, u16 TRAILING_ZEROS) fail closed.
+    // Positive (B.10): signed bit op (i32 LEADING_ZEROS) and narrow widths (u8 SWAP_BYTES, u16 TRAILING_ZEROS) emit valid RV64 ELF with zero Zbb.
     seed_single_fn_ops(bufs, 2u32, 2u32, |abstract_ir|::SCALAR_TYPE_I32);
     bufs.ad_ops[0u64] = make_const_op(1u64, |abstract_ir|::SCALAR_TYPE_I32, 7u64, false);
     bufs.ad_ops[1u64] = |abstract_ir|::AdmittedOpInput {
@@ -2098,18 +2188,43 @@ public machine test_riscv64_scalar_bitops_and_refusals(
         register_class: |abstract_ir|::REG_CLASS_GPR64,
         ..
     };
-    let bad_bit_signed: |driver|::CanonicalNativeResult = run_rv64("", bufs);
-    require_ok(!bad_bit_signed.admitted && bad_bit_signed.failed_stage == |driver|::STAGE_SELECT && bad_bit_signed.status_code == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
+    let ok_bit_signed: |driver|::CanonicalNativeResult = run_rv64("", bufs);
+    let ok_bit_signed_end: u64 = verify_rv64_elf(@bufs.image_output[..], ok_bit_signed);
+    require_ok(count_zbb_words(@bufs.image_output[..], ok_bit_signed.text_file_offset, ok_bit_signed_end, 0u64) == 0u64);
 
-    bufs.ad_ops[1u64].operation_kind = |abstract_ir|::ADMIT_OP_SWAP_BYTES;
-    bufs.ad_ops[1u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U8;
-    let bad_bit_u8: |driver|::CanonicalNativeResult = run_rv64("", bufs);
-    require_ok(!bad_bit_u8.admitted && bad_bit_u8.failed_stage == |driver|::STAGE_SELECT && bad_bit_u8.status_code == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
+    seed_single_fn_ops(bufs, 2u32, 2u32, |abstract_ir|::SCALAR_TYPE_U8);
+    bufs.ad_ops[0u64] = make_const_op(1u64, |abstract_ir|::SCALAR_TYPE_U8, 42u64, false);
+    bufs.ad_ops[1u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_SWAP_BYTES,
+        result_value_id: 2u64,
+        left_value_id: 1u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U8,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    let ok_bit_u8: |driver|::CanonicalNativeResult = run_rv64("", bufs);
+    let ok_bit_u8_end: u64 = verify_rv64_elf(@bufs.image_output[..], ok_bit_u8);
+    require_ok(count_zbb_words(@bufs.image_output[..], ok_bit_u8.text_file_offset, ok_bit_u8_end, 0u64) == 0u64);
 
-    bufs.ad_ops[1u64].operation_kind = |abstract_ir|::ADMIT_OP_TRAILING_ZEROS;
-    bufs.ad_ops[1u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U16;
-    let bad_bit_u16: |driver|::CanonicalNativeResult = run_rv64("", bufs);
-    require_ok(!bad_bit_u16.admitted && bad_bit_u16.failed_stage == |driver|::STAGE_SELECT && bad_bit_u16.status_code == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
+    seed_single_fn_ops(bufs, 2u32, 2u32, |abstract_ir|::SCALAR_TYPE_U16);
+    bufs.ad_ops[0u64] = make_const_op(1u64, |abstract_ir|::SCALAR_TYPE_U16, 12u64, false);
+    bufs.ad_ops[1u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_TRAILING_ZEROS,
+        result_value_id: 2u64,
+        left_value_id: 1u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U16,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    let ok_bit_u16: |driver|::CanonicalNativeResult = run_rv64("", bufs);
+    let ok_bit_u16_end: u64 = verify_rv64_elf(@bufs.image_output[..], ok_bit_u16);
+    require_ok(count_zbb_words(@bufs.image_output[..], ok_bit_u16.text_file_offset, ok_bit_u16_end, 0u64) == 0u64);
+
+    // Negative 9 (fail closed): non-integer bit op (f64) fails closed with SELECT_REFUSAL_UNSUPPORTED_OP.
+    bufs.ad_ops[1u64].operation_kind = |abstract_ir|::ADMIT_OP_LEADING_ZEROS;
+    bufs.ad_ops[1u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_F64;
+    let bad_bit_f64: |driver|::CanonicalNativeResult = run_rv64("", bufs);
+    require_ok(!bad_bit_f64.admitted && bad_bit_f64.failed_stage == |driver|::STAGE_SELECT && bad_bit_f64.status_code == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
 
     bufs.ad_ops[1u64].operation_kind = |abstract_ir|::ADMIT_OP_LEADING_ZEROS;
     bufs.ad_ops[1u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U64;

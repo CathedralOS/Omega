@@ -29,6 +29,8 @@ use stage_validator_capture.omg as sv_capture;
 
 // True RV64 LP64D ABI / ISA hardware bounds (not arbitrary buffer capacities).
 const RV64_LP64D_ARG_REGISTERS: u64 = 8u64;
+const RV64_MAX_STACK_ARGS: u64 = 64u64;
+const RV64_MAX_PARAMS: u64 = 72u64;
 const RV64_IMM12_MAX_FRAME_BYTES: u64 = 2032u64;
 const RV64_BRANCH_MAX_FORWARD_WORDS: u64 = 1023u64;
 const RV64_TEXT_WORDS_U64_SAFE: u64 = 4611686018427387903u64;
@@ -1473,6 +1475,103 @@ machine emit_load_value_or_fail(
     }
 }
 
+machine load_slot_with_sp_bias(
+    state: @mutable RvState,
+    destination: u8,
+    slot: u64,
+    sp_bias: i64,
+    site: u64
+) -> bool8
+    requires sp_bias >= 0i64 && sp_bias <= 512i64
+{
+    let base_off: i64 = match slot < 256u64 {
+        true -> slot_offset_i64(slot),
+        false -> 4096i64
+    };
+    let in_range: bool8 = slot < 256u64 && base_off >= 0i64 && base_off <= 2040i64 - sp_bias;
+    let total_off: i64 = match in_range {
+        true -> base_off + sp_bias,
+        false -> 0i64
+    };
+    let load_word: u32 = match in_range {
+        true -> |rv_enc|::rv_load(|rv_enc|::ACCESS_DOUBLE, destination, |rv_enc|::RV_SP, total_off),
+        false -> 0u32
+    };
+    transition in_range {
+        false -> fail_bias_cap(state, site),
+        true -> emit_word(state, load_word, site)
+    }
+
+    machine fail_bias_cap(
+        state: @mutable RvState,
+        site: u64
+    ) -> bool8 {
+        state.status = status_err(|pipeline|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_CAPACITY, site);
+        false
+    }
+}
+
+machine emit_load_value_with_sp_bias(
+    state: @mutable RvState,
+    register: u8,
+    value_id: u64,
+    sp_bias: i64,
+    site: u64
+) -> bool8
+    requires sp_bias >= 0i64 && sp_bias <= 512i64
+{
+    let found: RvSlotLookup = lookup_slot(state, value_id);
+    transition !found.found {
+        true -> fail_missing_bias_value(state, site),
+        false -> load_slot_with_sp_bias(state, register, found.slot, sp_bias, site)
+    }
+
+    machine fail_missing_bias_value(
+        state: @mutable RvState,
+        site: u64
+    ) -> bool8 {
+        state.status = status_err(|pipeline|::STAGE_ADMIT, |ir|::ADMIT_REFUSAL_INVALID_SPAN, site);
+        false
+    }
+}
+
+machine count_spilled_args(
+    ad_types: @[u8],
+    param_start: u64,
+    arg_count: u64,
+    offset: u64,
+    int_idx: u8,
+    flt_idx: u8,
+    spilled: u64
+) -> u64
+    requires arg_count <= RV64_MAX_PARAMS
+    requires param_start <= ad_types.length
+    requires arg_count <= ad_types.length - param_start
+    requires offset <= arg_count
+    requires spilled <= offset
+    ensures result <= arg_count
+    terminates by arg_count - offset
+{
+    let is_flt: bool8 = offset < arg_count && is_float_scalar(ad_types[param_start + offset]);
+    let next_int: u8 = match !is_flt && int_idx < 8u8 {
+        true -> int_idx + 1u8,
+        false -> int_idx
+    };
+    let next_flt: u8 = match is_flt && flt_idx < 8u8 {
+        true -> flt_idx + 1u8,
+        false -> flt_idx
+    };
+    let spills_this: bool8 = offset < arg_count && ((is_flt && flt_idx >= 8u8) || (!is_flt && int_idx >= 8u8));
+    let next_spilled: u64 = match spills_this {
+        true -> spilled + 1u64,
+        false -> spilled
+    };
+    transition offset == arg_count {
+        true -> spilled,
+        false -> count_spilled_args(ad_types, param_start, arg_count, offset + 1u64, next_int, next_flt, next_spilled)
+    }
+}
+
 machine emit_load_right_operand(
     state: @mutable RvState,
     op: |ir|::AdmittedOpInput,
@@ -2170,7 +2269,7 @@ machine emit_call_machine_op(
             _ -> false
         };
         transition {
-            arg_count > RV64_LP64D_ARG_REGISTERS || param_count > RV64_LP64D_ARG_REGISTERS -> fail_call_unsupported(state, site),
+            arg_count > RV64_MAX_PARAMS || param_count > RV64_MAX_PARAMS -> fail_call_unsupported(state, site),
             arg_count != param_count || !ret_ok -> fail_call_policy(state, site),
             arg_start > ad_args.length || arg_count > ad_args.length - arg_start || input_arg_count > ad_args.length || arg_start > input_arg_count || arg_count > input_arg_count - arg_start || param_start > ad_types.length || arg_count > ad_types.length - param_start ->
                 fail_call_span(state, site),
@@ -2190,17 +2289,45 @@ machine emit_call_machine_op(
         op: |ir|::AdmittedOpInput,
         site: u64
     ) -> bool8
-        requires arg_count <= RV64_LP64D_ARG_REGISTERS
+        requires arg_count <= RV64_MAX_PARAMS
         requires param_start <= ad_types.length
         requires arg_count <= ad_types.length - param_start
         requires arg_start <= ad_args.length
         requires arg_count <= ad_args.length - arg_start
     {
-        let args_ok: bool8 = emit_call_args(state, ad_types, ad_args, param_start, arg_start, arg_count, 0u64, 0u8, 0u8, site);
+        let spill_count: u64 = count_spilled_args(ad_types, param_start, arg_count, 0u64, 0u8, 0u8, 0u64);
+        let outgoing_u64: u64 = match spill_count > 0u64 && spill_count <= RV64_MAX_STACK_ARGS {
+            true -> ((spill_count + 1u64) / 2u64) * 16u64,
+            false -> 0u64
+        };
+        let outgoing_bytes: i64 = match outgoing_u64 <= 512u64 {
+            true -> outgoing_u64 as i64,
+            false -> 0i64
+        };
+        let sub_ok: bool8 = match {
+            spill_count > RV64_MAX_STACK_ARGS -> fail_call_unsupported(state, site),
+            outgoing_bytes > 0i64 -> emit_word(state, addi_word(|rv_enc|::RV_SP, |rv_enc|::RV_SP, 0i64 - outgoing_bytes), site),
+            _ -> true
+        };
+        let args_ok: bool8 = sub_ok && emit_call_args(state, ad_types, ad_args, param_start, arg_start, arg_count, 0u64, 0u8, 0u8, 0u64, outgoing_bytes, site);
         transition args_ok {
             false -> false,
-            true -> emit_call_pair_and_capture(state, callee_fn, callee_index, op, site)
+            true -> emit_call_with_restore(state, callee_fn, callee_index, op, outgoing_bytes, site)
         }
+    }
+
+    machine emit_call_with_restore(
+        state: @mutable RvState,
+        callee_fn: |ir|::AdmittedFunctionInput,
+        callee_index: u64,
+        op: |ir|::AdmittedOpInput,
+        outgoing_bytes: i64,
+        site: u64
+    ) -> bool8
+        requires outgoing_bytes >= 0i64 && outgoing_bytes <= 512i64
+    {
+        let call_ok: bool8 = emit_call_pair_and_capture(state, callee_fn, callee_index, op, outgoing_bytes, site);
+        call_ok
     }
 
     machine emit_call_args(
@@ -2213,10 +2340,14 @@ machine emit_call_machine_op(
         offset: u64,
         int_idx: u8,
         flt_idx: u8,
+        spill_idx: u64,
+        outgoing_bytes: i64,
         site: u64
     ) -> bool8
-        requires arg_count <= RV64_LP64D_ARG_REGISTERS
+        requires arg_count <= RV64_MAX_PARAMS
         requires offset <= arg_count
+        requires spill_idx <= RV64_MAX_STACK_ARGS
+        requires outgoing_bytes >= 0i64 && outgoing_bytes <= 512i64
         requires param_start <= ad_types.length
         requires arg_count <= ad_types.length - param_start
         requires arg_start <= ad_args.length
@@ -2225,7 +2356,7 @@ machine emit_call_machine_op(
     {
         transition offset == arg_count {
             true -> true,
-            false -> emit_one_call_arg(state, ad_types, ad_args, param_start, arg_start, arg_count, offset, int_idx, flt_idx, site)
+            false -> emit_one_call_arg(state, ad_types, ad_args, param_start, arg_start, arg_count, offset, int_idx, flt_idx, spill_idx, outgoing_bytes, site)
         }
     }
 
@@ -2239,10 +2370,14 @@ machine emit_call_machine_op(
         offset: u64,
         int_idx: u8,
         flt_idx: u8,
+        spill_idx: u64,
+        outgoing_bytes: i64,
         site: u64
     ) -> bool8
-        requires arg_count <= RV64_LP64D_ARG_REGISTERS
+        requires arg_count <= RV64_MAX_PARAMS
         requires offset < arg_count
+        requires spill_idx <= RV64_MAX_STACK_ARGS
+        requires outgoing_bytes >= 0i64 && outgoing_bytes <= 512i64
         requires param_start <= ad_types.length
         requires arg_count <= ad_types.length - param_start
         requires arg_start <= ad_args.length
@@ -2253,12 +2388,120 @@ machine emit_call_machine_op(
         let arg_id: u64 = ad_args[arg_start + offset] as u64;
         let supported: bool8 = is_supported_scalar_type(param_ty);
         let is_flt: bool8 = is_float_scalar(param_ty);
+        let needs_spill: bool8 = (is_flt && flt_idx >= 8u8) || (!is_flt && int_idx >= 8u8);
         transition {
             !supported -> fail_call_unsupported(state, site),
-            is_flt && flt_idx >= 8u8 -> fail_call_unsupported(state, site),
-            !is_flt && int_idx >= 8u8 -> fail_call_unsupported(state, site),
-            is_flt -> emit_float_arg_and_next(state, ad_types, ad_args, param_start, arg_start, arg_count, offset, int_idx, flt_idx, param_ty, arg_id, site),
-            _ -> emit_int_arg_and_next(state, ad_types, ad_args, param_start, arg_start, arg_count, offset, int_idx, flt_idx, param_ty, arg_id, site)
+            needs_spill && spill_idx >= RV64_MAX_STACK_ARGS -> fail_call_unsupported(state, site),
+            needs_spill ->
+                emit_stack_arg_and_next(
+                    state,
+                    ad_types,
+                    ad_args,
+                    param_start,
+                    arg_start,
+                    arg_count,
+                    offset,
+                    int_idx,
+                    flt_idx,
+                    spill_idx,
+                    outgoing_bytes,
+                    param_ty,
+                    is_flt,
+                    arg_id,
+                    site
+                ),
+            is_flt ->
+                emit_float_arg_and_next(
+                    state,
+                    ad_types,
+                    ad_args,
+                    param_start,
+                    arg_start,
+                    arg_count,
+                    offset,
+                    int_idx,
+                    flt_idx,
+                    spill_idx,
+                    outgoing_bytes,
+                    param_ty,
+                    arg_id,
+                    site
+                ),
+            _ ->
+                emit_int_arg_and_next(
+                    state,
+                    ad_types,
+                    ad_args,
+                    param_start,
+                    arg_start,
+                    arg_count,
+                    offset,
+                    int_idx,
+                    flt_idx,
+                    spill_idx,
+                    outgoing_bytes,
+                    param_ty,
+                    arg_id,
+                    site
+                )
+        }
+    }
+
+    machine emit_stack_arg_and_next(
+        state: @mutable RvState,
+        ad_types: @[u8],
+        ad_args: @[u32],
+        param_start: u64,
+        arg_start: u64,
+        arg_count: u64,
+        offset: u64,
+        int_idx: u8,
+        flt_idx: u8,
+        spill_idx: u64,
+        outgoing_bytes: i64,
+        param_ty: u8,
+        is_flt: bool8,
+        arg_id: u64,
+        site: u64
+    ) -> bool8
+        requires arg_count <= RV64_MAX_PARAMS
+        requires offset < arg_count
+        requires spill_idx < RV64_MAX_STACK_ARGS
+        requires outgoing_bytes >= 0i64 && outgoing_bytes <= 512i64
+        requires param_start <= ad_types.length
+        requires arg_count <= ad_types.length - param_start
+        requires arg_start <= ad_args.length
+        requires arg_count <= ad_args.length - arg_start
+        terminates by arg_count - offset
+    {
+        let load_ok: bool8 = emit_load_value_with_sp_bias(state, |rv_enc|::RV_T0, arg_id, outgoing_bytes, site);
+        let norm_ok: bool8 = load_ok && match is_flt {
+            true ->
+                match param_ty == |ir|::SCALAR_TYPE_F32 {
+                    true -> emit_clear_upper_32(state, |rv_enc|::RV_T0, site),
+                    false -> true
+                },
+            false -> emit_normalize_width(state, |rv_enc|::RV_T0, param_ty, site)
+        };
+        let stack_off: i64 = (spill_idx * 8u64) as i64;
+        let store_ok: bool8 = norm_ok && emit_word(state, |rv_enc|::rv_store(|rv_enc|::ACCESS_DOUBLE, |rv_enc|::RV_SP, |rv_enc|::RV_T0, stack_off), site);
+        transition store_ok {
+            false -> false,
+            true ->
+                emit_call_args(
+                    state,
+                    ad_types,
+                    ad_args,
+                    param_start,
+                    arg_start,
+                    arg_count,
+                    offset + 1u64,
+                    int_idx,
+                    flt_idx,
+                    spill_idx + 1u64,
+                    outgoing_bytes,
+                    site
+                )
         }
     }
 
@@ -2272,13 +2515,17 @@ machine emit_call_machine_op(
         offset: u64,
         int_idx: u8,
         flt_idx: u8,
+        spill_idx: u64,
+        outgoing_bytes: i64,
         param_ty: u8,
         arg_id: u64,
         site: u64
     ) -> bool8
-        requires arg_count <= RV64_LP64D_ARG_REGISTERS
+        requires arg_count <= RV64_MAX_PARAMS
         requires offset < arg_count
         requires flt_idx < 8u8
+        requires spill_idx <= RV64_MAX_STACK_ARGS
+        requires outgoing_bytes >= 0i64 && outgoing_bytes <= 512i64
         requires param_start <= ad_types.length
         requires arg_count <= ad_types.length - param_start
         requires arg_start <= ad_args.length
@@ -2287,12 +2534,26 @@ machine emit_call_machine_op(
     {
         let target_reg: u8 = |rv_enc|::RV_FA0 + flt_idx;
         let loc: |rv_call|::RvScalarLocation = |rv_call|::rv_scalar_location(|rv_call|::ABI_LOC_FLOAT_REG, target_reg, 0u32, 0u32);
-        let load_ok: bool8 = loc.kind == |rv_call|::SCALAR_LOC_FLOAT_REG && emit_load_value_or_fail(state, |rv_enc|::RV_T0, arg_id, site);
+        let load_ok: bool8 = loc.kind == |rv_call|::SCALAR_LOC_FLOAT_REG && emit_load_value_with_sp_bias(state, |rv_enc|::RV_T0, arg_id, outgoing_bytes, site);
         let mv_word: u32 = |rv_enc|::rv_float_move(float_move_from_int_op(param_ty), target_reg, |rv_enc|::RV_T0);
         let mv_ok: bool8 = load_ok && emit_word(state, mv_word, site);
         transition mv_ok {
             false -> false,
-            true -> emit_call_args(state, ad_types, ad_args, param_start, arg_start, arg_count, offset + 1u64, int_idx, flt_idx + 1u8, site)
+            true ->
+                emit_call_args(
+                    state,
+                    ad_types,
+                    ad_args,
+                    param_start,
+                    arg_start,
+                    arg_count,
+                    offset + 1u64,
+                    int_idx,
+                    flt_idx + 1u8,
+                    spill_idx,
+                    outgoing_bytes,
+                    site
+                )
         }
     }
 
@@ -2306,13 +2567,17 @@ machine emit_call_machine_op(
         offset: u64,
         int_idx: u8,
         flt_idx: u8,
+        spill_idx: u64,
+        outgoing_bytes: i64,
         param_ty: u8,
         arg_id: u64,
         site: u64
     ) -> bool8
-        requires arg_count <= RV64_LP64D_ARG_REGISTERS
+        requires arg_count <= RV64_MAX_PARAMS
         requires offset < arg_count
         requires int_idx < 8u8
+        requires spill_idx <= RV64_MAX_STACK_ARGS
+        requires outgoing_bytes >= 0i64 && outgoing_bytes <= 512i64
         requires param_start <= ad_types.length
         requires arg_count <= ad_types.length - param_start
         requires arg_start <= ad_args.length
@@ -2321,13 +2586,27 @@ machine emit_call_machine_op(
     {
         let target_reg: u8 = |rv_enc|::RV_A0 + int_idx;
         let loc: |rv_call|::RvScalarLocation = |rv_call|::rv_scalar_location(|rv_call|::ABI_LOC_INT_REG, target_reg, 0u32, 0u32);
-        let load_ok: bool8 = loc.kind == |rv_call|::SCALAR_LOC_INT_REG && emit_load_value_or_fail(state, |rv_enc|::RV_T0, arg_id, site);
+        let load_ok: bool8 = loc.kind == |rv_call|::SCALAR_LOC_INT_REG && emit_load_value_with_sp_bias(state, |rv_enc|::RV_T0, arg_id, outgoing_bytes, site);
         let norm_ok: bool8 = load_ok && emit_normalize_width(state, |rv_enc|::RV_T0, param_ty, site);
         let mv_word: u32 = addi_word(target_reg, |rv_enc|::RV_T0, 0i64);
         let mv_ok: bool8 = norm_ok && emit_word(state, mv_word, site);
         transition mv_ok {
             false -> false,
-            true -> emit_call_args(state, ad_types, ad_args, param_start, arg_start, arg_count, offset + 1u64, int_idx + 1u8, flt_idx, site)
+            true ->
+                emit_call_args(
+                    state,
+                    ad_types,
+                    ad_args,
+                    param_start,
+                    arg_start,
+                    arg_count,
+                    offset + 1u64,
+                    int_idx + 1u8,
+                    flt_idx,
+                    spill_idx,
+                    outgoing_bytes,
+                    site
+                )
         }
     }
 
@@ -2336,14 +2615,21 @@ machine emit_call_machine_op(
         callee_fn: |ir|::AdmittedFunctionInput,
         callee_index: u64,
         op: |ir|::AdmittedOpInput,
+        outgoing_bytes: i64,
         site: u64
-    ) -> bool8 {
+    ) -> bool8
+        requires outgoing_bytes >= 0i64 && outgoing_bytes <= 512i64
+    {
         let call_word_index: u64 = state.word_count;
         let p0_ok: bool8 = emit_word(state, 0u32, site);
         let p1_ok: bool8 = p0_ok && emit_word(state, 0u32, site);
         let fix_ok: bool8 = p1_ok && record_call_fixup(state, call_word_index, callee_index, site);
+        let sp_restore_ok: bool8 = fix_ok && match outgoing_bytes > 0i64 {
+            true -> emit_word(state, addi_word(|rv_enc|::RV_SP, |rv_enc|::RV_SP, outgoing_bytes), site),
+            false -> true
+        };
         transition {
-            !fix_ok -> false,
+            !sp_restore_ok -> false,
             callee_fn.result_kind == 0u8 -> true,
             _ -> capture_call_result(state, callee_fn.result_scalar_type, op.result_value_id, site)
         }
@@ -2634,9 +2920,9 @@ machine emit_scalar_bit_op(
 ) -> bool8 {
     let operand_ok: bool8 = op.register_class == |ir|::REG_CLASS_GPR64 && !op.has_immediate && op.right_value_id == 0u64 && op.left_value_id != 0u64
         && op.result_value_id != 0u64;
-    let valid_bit: bool8 = |ir|::valid_scalar_bit_op(op.operation_kind, op.result_scalar_type);
+    let valid_bit: bool8 = |ir|::is_scalar_bit_op(op.operation_kind);
     let bits: u16 = |ir|::integer_bits(op.result_scalar_type);
-    let width_ok: bool8 = bits == 32u16 || bits == 64u16;
+    let width_ok: bool8 = bits == 8u16 || bits == 16u16 || bits == 32u16 || bits == 64u16;
     transition {
         !operand_ok -> fail_bit_operand(state, site),
         !valid_bit || !width_ok -> fail_bit_unsupported(state, site),
@@ -2710,9 +2996,11 @@ machine emit_scalar_bit_op(
         site: u64
     ) -> bool8 {
         let load_ok: bool8 = emit_load_value_or_fail(state, |rv_enc|::RV_T0, op.left_value_id, site);
-        let prep_ok: bool8 = load_ok && match bits == 32u16 {
-            true -> emit_word(state, slli_word(|rv_enc|::RV_T0, |rv_enc|::RV_T0, 32i64), site),
-            false -> true
+        let prep_ok: bool8 = load_ok && match {
+            bits == 8u16 -> emit_word(state, slli_word(|rv_enc|::RV_T0, |rv_enc|::RV_T0, 56i64), site),
+            bits == 16u16 -> emit_word(state, slli_word(|rv_enc|::RV_T0, |rv_enc|::RV_T0, 48i64), site),
+            bits == 32u16 -> emit_word(state, slli_word(|rv_enc|::RV_T0, |rv_enc|::RV_T0, 32i64), site),
+            _ -> true
         };
         let init_ok: bool8 = prep_ok && emit_word(state, addi_word(|rv_enc|::RV_T1, |rv_enc|::RV_ZERO, bits as i64), site);
         let done_br_word: u64 = state.word_count;
@@ -2722,8 +3010,14 @@ machine emit_scalar_bit_op(
             true -> emit_clz_ctz_step(state, true, 32i64, 32i64, site),
             false -> true
         };
-        let s16_ok: bool8 = s32_ok && emit_clz_ctz_step(state, true, 16i64, 48i64, site);
-        let s8_ok: bool8 = s16_ok && emit_clz_ctz_step(state, true, 8i64, 56i64, site);
+        let s16_ok: bool8 = s32_ok && match bits >= 32u16 {
+            true -> emit_clz_ctz_step(state, true, 16i64, 48i64, site),
+            false -> true
+        };
+        let s8_ok: bool8 = s16_ok && match bits >= 16u16 {
+            true -> emit_clz_ctz_step(state, true, 8i64, 56i64, site),
+            false -> true
+        };
         let s4_ok: bool8 = s8_ok && emit_clz_ctz_step(state, true, 4i64, 60i64, site);
         let s2_ok: bool8 = s4_ok && emit_clz_ctz_step(state, true, 2i64, 62i64, site);
         let skip_last: |rv_enc|::EncodeWordResult = |rv|::riscv64_branch_word(|rv_enc|::COND_LT, |rv_enc|::RV_T0, |rv_enc|::RV_ZERO, 8i64);
@@ -2752,9 +3046,16 @@ machine emit_scalar_bit_op(
         site: u64
     ) -> bool8 {
         let load_ok: bool8 = emit_load_value_or_fail(state, |rv_enc|::RV_T0, op.left_value_id, site);
-        let prep_ok: bool8 = load_ok && match bits == 32u16 {
-            true -> emit_clear_upper_32(state, |rv_enc|::RV_T0, site),
-            false -> true
+        let prep_ok: bool8 = load_ok && match {
+            bits == 8u16 -> emit_word(state, andi_word(|rv_enc|::RV_T0, |rv_enc|::RV_T0, 255i64), site),
+            bits == 16u16 ->
+                emit_word(state, slli_word(|rv_enc|::RV_T0, |rv_enc|::RV_T0, 48i64), site) && emit_word(
+                    state,
+                    srli_word(|rv_enc|::RV_T0, |rv_enc|::RV_T0, 48i64),
+                    site
+                ),
+            bits == 32u16 -> emit_clear_upper_32(state, |rv_enc|::RV_T0, site),
+            _ -> true
         };
         let init_ok: bool8 = prep_ok && emit_word(state, addi_word(|rv_enc|::RV_T1, |rv_enc|::RV_ZERO, bits as i64), site);
         let done_br_word: u64 = state.word_count;
@@ -2764,8 +3065,14 @@ machine emit_scalar_bit_op(
             true -> emit_clz_ctz_step(state, false, 32i64, 32i64, site),
             false -> true
         };
-        let s16_ok: bool8 = s32_ok && emit_clz_ctz_step(state, false, 16i64, 48i64, site);
-        let s8_ok: bool8 = s16_ok && emit_clz_ctz_step(state, false, 8i64, 56i64, site);
+        let s16_ok: bool8 = s32_ok && match bits >= 32u16 {
+            true -> emit_clz_ctz_step(state, false, 16i64, 48i64, site),
+            false -> true
+        };
+        let s8_ok: bool8 = s16_ok && match bits >= 16u16 {
+            true -> emit_clz_ctz_step(state, false, 8i64, 56i64, site),
+            false -> true
+        };
         let s4_ok: bool8 = s8_ok && emit_clz_ctz_step(state, false, 4i64, 60i64, site);
         let s2_ok: bool8 = s4_ok && emit_clz_ctz_step(state, false, 2i64, 62i64, site);
         let mask_ok: bool8 = s2_ok && emit_word(state, andi_word(|rv_enc|::RV_T2, |rv_enc|::RV_T0, 1i64), site);
@@ -2795,9 +3102,16 @@ machine emit_scalar_bit_op(
         site: u64
     ) -> bool8 {
         let load_ok: bool8 = emit_load_value_or_fail(state, |rv_enc|::RV_T0, op.left_value_id, site);
-        let prep_ok: bool8 = load_ok && match bits == 32u16 {
-            true -> emit_clear_upper_32(state, |rv_enc|::RV_T0, site),
-            false -> true
+        let prep_ok: bool8 = load_ok && match {
+            bits == 8u16 -> emit_word(state, andi_word(|rv_enc|::RV_T0, |rv_enc|::RV_T0, 255i64), site),
+            bits == 16u16 ->
+                emit_word(state, slli_word(|rv_enc|::RV_T0, |rv_enc|::RV_T0, 48i64), site) && emit_word(
+                    state,
+                    srli_word(|rv_enc|::RV_T0, |rv_enc|::RV_T0, 48i64),
+                    site
+                ),
+            bits == 32u16 -> emit_clear_upper_32(state, |rv_enc|::RV_T0, site),
+            _ -> true
         };
         let zero_ok: bool8 = prep_ok && emit_word(state, addi_word(|rv_enc|::RV_T1, |rv_enc|::RV_ZERO, 0i64), site);
         let loop_head: u64 = state.word_count;
@@ -2864,9 +3178,11 @@ machine emit_scalar_bit_op(
         bits: u16,
         site: u64
     ) -> bool8 {
-        let byte_count: u8 = match bits == 32u16 {
-            true -> 4u8,
-            false -> 8u8
+        let byte_count: u8 = match {
+            bits == 8u16 -> 1u8,
+            bits == 16u16 -> 2u8,
+            bits == 32u16 -> 4u8,
+            _ -> 8u8
         };
         let load_ok: bool8 = emit_load_value_or_fail(state, |rv_enc|::RV_T0, op.left_value_id, site);
         let loop_ok: bool8 = load_ok && emit_swap_bytes_loop(state, byte_count, 0u8, site);
@@ -4708,7 +5024,7 @@ machine validate_all_functions(
                 status_err(|pipeline|::STAGE_ADMIT, |ir|::ADMIT_REFUSAL_CALLING_POLICY, index),
             blocks_len == 0u64 || blocks_start > ad_blks.length || blocks_len > ad_blks.length - blocks_start ->
                 status_err(|pipeline|::STAGE_ADMIT, |ir|::ADMIT_REFUSAL_INVALID_SPAN, index),
-            param_count > RV64_LP64D_ARG_REGISTERS -> status_err(|pipeline|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, index),
+            param_count > RV64_MAX_PARAMS -> status_err(|pipeline|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, index),
             _ -> validate_function_entry_and_params(input, ad_types, ad_fns, fn_count, ad_blks, index, fn_in, blocks_start, blocks_len, param_count)
         }
     }
@@ -4805,17 +5121,19 @@ machine emit_param_captures(
     offset: u64,
     int_idx: u8,
     flt_idx: u8,
+    spill_idx: u64,
     site: u64
 ) -> bool8
-    requires param_count <= RV64_LP64D_ARG_REGISTERS
+    requires param_count <= RV64_MAX_PARAMS
     requires param_start <= ad_types.length
     requires param_count <= ad_types.length - param_start
     requires offset <= param_count
+    requires spill_idx <= RV64_MAX_STACK_ARGS
     terminates by param_count - offset
 {
     transition offset == param_count {
         true -> true,
-        false -> capture_one_param(state, ad_types, param_start, param_count, offset, int_idx, flt_idx, site)
+        false -> capture_one_param(state, ad_types, param_start, param_count, offset, int_idx, flt_idx, spill_idx, site)
     }
 
     machine fail_param_unsupported(
@@ -4823,6 +5141,14 @@ machine emit_param_captures(
         site: u64
     ) -> bool8 {
         state.status = status_err(|pipeline|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, site);
+        false
+    }
+
+    machine fail_param_capacity(
+        state: @mutable RvState,
+        site: u64
+    ) -> bool8 {
+        state.status = status_err(|pipeline|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_CAPACITY, site);
         false
     }
 
@@ -4834,23 +5160,72 @@ machine emit_param_captures(
         offset: u64,
         int_idx: u8,
         flt_idx: u8,
+        spill_idx: u64,
         site: u64
     ) -> bool8
-        requires param_count <= RV64_LP64D_ARG_REGISTERS
+        requires param_count <= RV64_MAX_PARAMS
         requires param_start <= ad_types.length
         requires param_count <= ad_types.length - param_start
         requires offset < param_count
+        requires spill_idx <= RV64_MAX_STACK_ARGS
         terminates by param_count - offset
     {
         let param_ty: u8 = ad_types[param_start + offset];
         let supported: bool8 = is_supported_scalar_type(param_ty);
         let is_flt: bool8 = is_float_scalar(param_ty);
+        let from_stack: bool8 = (is_flt && flt_idx >= 8u8) || (!is_flt && int_idx >= 8u8);
         transition {
             !supported -> fail_param_unsupported(state, site),
-            is_flt && flt_idx >= 8u8 -> fail_param_unsupported(state, site),
-            !is_flt && int_idx >= 8u8 -> fail_param_unsupported(state, site),
-            is_flt -> capture_float_param(state, ad_types, param_start, param_count, offset, int_idx, flt_idx, param_ty, site),
-            _ -> capture_int_param(state, ad_types, param_start, param_count, offset, int_idx, flt_idx, param_ty, site)
+            from_stack && spill_idx >= RV64_MAX_STACK_ARGS -> fail_param_unsupported(state, site),
+            from_stack -> capture_stack_param(state, ad_types, param_start, param_count, offset, int_idx, flt_idx, spill_idx, param_ty, is_flt, site),
+            is_flt -> capture_float_param(state, ad_types, param_start, param_count, offset, int_idx, flt_idx, spill_idx, param_ty, site),
+            _ -> capture_int_param(state, ad_types, param_start, param_count, offset, int_idx, flt_idx, spill_idx, param_ty, site)
+        }
+    }
+
+    machine capture_stack_param(
+        state: @mutable RvState,
+        ad_types: @[u8],
+        param_start: u64,
+        param_count: u64,
+        offset: u64,
+        int_idx: u8,
+        flt_idx: u8,
+        spill_idx: u64,
+        param_ty: u8,
+        is_flt: bool8,
+        site: u64
+    ) -> bool8
+        requires param_count <= RV64_MAX_PARAMS
+        requires param_start <= ad_types.length
+        requires param_count <= ad_types.length - param_start
+        requires offset < param_count
+        requires spill_idx < RV64_MAX_STACK_ARGS
+        terminates by param_count - offset
+    {
+        let spill_off: i64 = (spill_idx * 8u64) as i64;
+        let in_range: bool8 = state.frame_size >= 0i64 && state.frame_size <= 2040i64 - spill_off;
+        let caller_off: i64 = match in_range {
+            true -> state.frame_size + spill_off,
+            false -> 0i64
+        };
+        let load_ok: bool8 = match in_range {
+            false -> fail_param_capacity(state, site),
+            true -> emit_word(state, |rv_enc|::rv_load(|rv_enc|::ACCESS_DOUBLE, |rv_enc|::RV_T2, |rv_enc|::RV_SP, caller_off), site)
+        };
+        let norm_ok: bool8 = load_ok && match is_flt {
+            true ->
+                match param_ty == |ir|::SCALAR_TYPE_F32 {
+                    true -> emit_clear_upper_32(state, |rv_enc|::RV_T2, site),
+                    false -> true
+                },
+            false -> emit_normalize_width(state, |rv_enc|::RV_T2, param_ty, site)
+        };
+        let slot: RvSlotLookup = lookup_slot(state, offset + 1u64);
+        let store_ok: bool8 = norm_ok && slot.found && store_slot(state, slot.slot, |rv_enc|::RV_T2, site);
+        transition store_ok {
+            false -> false,
+            true -> emit_param_captures(state, ad_types, param_start, param_count, offset + 1u64, int_idx, flt_idx, spill_idx + 1u64, site)
         }
     }
 
@@ -4862,14 +5237,16 @@ machine emit_param_captures(
         offset: u64,
         int_idx: u8,
         flt_idx: u8,
+        spill_idx: u64,
         param_ty: u8,
         site: u64
     ) -> bool8
-        requires param_count <= RV64_LP64D_ARG_REGISTERS
+        requires param_count <= RV64_MAX_PARAMS
         requires param_start <= ad_types.length
         requires param_count <= ad_types.length - param_start
         requires offset < param_count
         requires flt_idx < 8u8
+        requires spill_idx <= RV64_MAX_STACK_ARGS
         terminates by param_count - offset
     {
         let source_reg: u8 = |rv_enc|::RV_FA0 + flt_idx;
@@ -4884,7 +5261,7 @@ machine emit_param_captures(
         let store_ok: bool8 = mask_ok && slot.found && store_slot(state, slot.slot, |rv_enc|::RV_T2, site);
         transition store_ok {
             false -> false,
-            true -> emit_param_captures(state, ad_types, param_start, param_count, offset + 1u64, int_idx, flt_idx + 1u8, site)
+            true -> emit_param_captures(state, ad_types, param_start, param_count, offset + 1u64, int_idx, flt_idx + 1u8, spill_idx, site)
         }
     }
 
@@ -4896,14 +5273,16 @@ machine emit_param_captures(
         offset: u64,
         int_idx: u8,
         flt_idx: u8,
+        spill_idx: u64,
         param_ty: u8,
         site: u64
     ) -> bool8
-        requires param_count <= RV64_LP64D_ARG_REGISTERS
+        requires param_count <= RV64_MAX_PARAMS
         requires param_start <= ad_types.length
         requires param_count <= ad_types.length - param_start
         requires offset < param_count
         requires int_idx < 8u8
+        requires spill_idx <= RV64_MAX_STACK_ARGS
         terminates by param_count - offset
     {
         let source_reg: u8 = |rv_enc|::RV_A0 + int_idx;
@@ -4915,7 +5294,7 @@ machine emit_param_captures(
         let store_ok: bool8 = norm_ok && slot.found && store_slot(state, slot.slot, |rv_enc|::RV_T2, site);
         transition store_ok {
             false -> false,
-            true -> emit_param_captures(state, ad_types, param_start, param_count, offset + 1u64, int_idx + 1u8, flt_idx, site)
+            true -> emit_param_captures(state, ad_types, param_start, param_count, offset + 1u64, int_idx + 1u8, flt_idx, spill_idx, site)
         }
     }
 }
@@ -5250,7 +5629,7 @@ machine emit_all_functions(
         let param_count: u64 = fn_in.parameter_types.count as u64;
         transition {
             fn_index >= state.function_offsets.count -> fail_fn(state, |pipeline|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_CAPACITY, fn_index),
-            param_count > RV64_LP64D_ARG_REGISTERS -> fail_fn(state, |pipeline|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, fn_index),
+            param_count > RV64_MAX_PARAMS -> fail_fn(state, |pipeline|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, fn_index),
             blocks_len == 0u64 || blocks_start > ad_blks.length || blocks_len > ad_blks.length - blocks_start || param_start > ad_types.length || param_count > ad_types.length - param_start ->
                 fail_fn(state, |pipeline|::STAGE_ADMIT, |ir|::ADMIT_REFUSAL_INVALID_SPAN, fn_index),
             _ ->
@@ -5296,7 +5675,7 @@ machine emit_all_functions(
         requires fn_count <= ad_fns.length
         requires fn_index < fn_count
         requires fn_index < state.function_offsets.count
-        requires param_count <= RV64_LP64D_ARG_REGISTERS
+        requires param_count <= RV64_MAX_PARAMS
         requires blocks_start <= ad_blks.length
         requires blocks_len <= ad_blks.length - blocks_start
         requires param_start <= ad_types.length
@@ -5351,7 +5730,7 @@ machine emit_all_functions(
         requires fn_count <= ad_fns.length
         requires fn_index < fn_count
         requires fn_index < state.function_offsets.count
-        requires param_count <= RV64_LP64D_ARG_REGISTERS
+        requires param_count <= RV64_MAX_PARAMS
         requires blocks_start <= ad_blks.length
         requires blocks_len <= ad_blks.length - blocks_start
         requires param_start <= ad_types.length
@@ -5421,7 +5800,7 @@ machine emit_all_functions(
         requires total_slots <= 255u64
         requires fn_count <= ad_fns.length
         requires fn_index < fn_count
-        requires param_count <= RV64_LP64D_ARG_REGISTERS
+        requires param_count <= RV64_MAX_PARAMS
         requires blocks_start <= ad_blks.length
         requires blocks_len <= ad_blks.length - blocks_start
         requires param_start <= ad_types.length
@@ -5485,7 +5864,7 @@ machine emit_all_functions(
         requires frame_size >= 8i64 && frame_size <= (RV64_IMM12_MAX_FRAME_BYTES as i64)
         requires fn_count <= ad_fns.length
         requires fn_index < fn_count
-        requires param_count <= RV64_LP64D_ARG_REGISTERS
+        requires param_count <= RV64_MAX_PARAMS
         requires blocks_start <= ad_blks.length
         requires blocks_len <= ad_blks.length - blocks_start
         requires param_start <= ad_types.length
@@ -5508,7 +5887,7 @@ machine emit_all_functions(
         // Function prologue: addi sp, sp, -frame_size; sd ra, ra_offset(sp)
         let ok0: bool8 = emit_word(state, addi_word(|rv_enc|::RV_SP, |rv_enc|::RV_SP, 0i64 - frame_size), machine_id);
         let ok1: bool8 = ok0 && emit_word(state, |rv_enc|::rv_store(|rv_enc|::ACCESS_DOUBLE, |rv_enc|::RV_SP, |rv_enc|::RV_RA, state.ra_offset), machine_id);
-        let cap_ok: bool8 = ok1 && emit_param_captures(state, ad_types, param_start, param_count, 0u64, 0u8, 0u8, machine_id);
+        let cap_ok: bool8 = ok1 && emit_param_captures(state, ad_types, param_start, param_count, 0u64, 0u8, 0u8, 0u64, machine_id);
         let entry_ok: bool8 = cap_ok && match entry_block_index != 0u64 {
             true -> emit_jump_placeholder(state, entry_block_index, machine_id),
             false -> true
