@@ -342,8 +342,9 @@ pub(super) struct Flow<'shared, 'types> {
     mode: Mode,
     catalogues: CatalogueLedger<'shared, 'types>,
     fresh_results: BindingTable<OperationId>,
-    /// Calls with case-guarded claims. The bindings remain in fresh_results.
-    guarded_calls: Box<[(PlaceId, OperationId)]>,
+    /// Fresh claim identities from calls and exclusive-borrow moves that carry
+    /// case-guarded catalogues. Their bindings remain in `fresh_results`.
+    guarded_result_claims: Box<[(ClaimId, OperationId)]>,
     /// Publication: fresh names for each runtime-indexed stable store, by
     /// path relative to its array field.
     indexed_reserved: BindingTable<OperationId>,
@@ -862,6 +863,95 @@ mod claims_plan_table_tests {
             .unwrap();
         assert_eq!(state.at(temporary).count(), 2);
         assert!(!state.matches_entry_projection(&moved, &entries, &expected));
+    }
+
+    #[test]
+    fn guarded_binding_projection_accepts_relocated_and_projected_results_and_fails_closed() {
+        let call_result_place = PlaceId::new(1).unwrap();
+        let relocated_local = PlaceId::new(2).unwrap();
+        let second_call_place = PlaceId::new(3).unwrap();
+        let field = |index| Path::Field(terminal_psi::TerminalIdentityIndex(index));
+        let first_case = semantic_vocabulary::StructuralCaseId::new(1).unwrap();
+        let second_case = semantic_vocabulary::StructuralCaseId::new(2).unwrap();
+        let expected: [Arc<[Path]>; 2] = [
+            Arc::from([Path::Case(first_case), field(5)]),
+            Arc::from([Path::Case(second_case), field(5)]),
+        ];
+        // A call returning a record with two sibling sum fields (`field(1)` and `field(2)`),
+        // stored out of ascending ClaimId order to exercise verified-mode order independence.
+        let bindings = vec![
+            Binding {
+                claim: ClaimId::new(2).unwrap(),
+                path: Arc::from([field(1), Path::Case(second_case), field(5)]),
+            },
+            Binding {
+                claim: ClaimId::new(1).unwrap(),
+                path: Arc::from([field(1), Path::Case(first_case), field(5)]),
+            },
+            Binding {
+                claim: ClaimId::new(3).unwrap(),
+                path: Arc::from([field(2), Path::Case(first_case), field(5)]),
+            },
+            Binding {
+                claim: ClaimId::new(4).unwrap(),
+                path: Arc::from([field(2), Path::Case(second_case), field(5)]),
+            },
+        ];
+        let other_call_claim = ClaimId::new(5).unwrap();
+        let mut state = ClaimsState {
+            claim_ids: Arc::from([
+                ClaimId::new(1).unwrap(),
+                ClaimId::new(2).unwrap(),
+                ClaimId::new(3).unwrap(),
+                ClaimId::new(4).unwrap(),
+                other_call_claim,
+            ]),
+            place_ids: Arc::from([call_result_place, relocated_local, second_call_place]),
+            ..Default::default()
+        };
+        for binding in &bindings {
+            state
+                .put(ClaimLocation {
+                    identity: binding.claim,
+                    place: call_result_place,
+                    path: binding.path.to_vec(),
+                })
+                .unwrap();
+        }
+        state
+            .put(ClaimLocation {
+                identity: other_call_claim,
+                place: second_call_place,
+                path: vec![Path::Case(second_case), field(5)],
+            })
+            .unwrap();
+
+        // Direct field projection out of the call result succeeds.
+        let mut projected_field =
+            StructuralArgument::whole(call_result_place, StructuralAccess::Owned);
+        projected_field.path = vec![field(1)].into();
+        assert!(state.matches_binding_projection(&projected_field, &bindings, &expected));
+
+        // Relocating the projected sum to another local preserves intact guardedness.
+        state
+            .relocate_from(&projected_field, relocated_local, &[])
+            .unwrap();
+        let relocated = StructuralArgument::whole(relocated_local, StructuralAccess::Owned);
+        assert!(state.matches_binding_projection(&relocated, &bindings, &expected));
+
+        // Narrowing to one case makes the full-catalogue check return false.
+        state.select_case(relocated_local, &[], first_case);
+        assert!(!state.matches_binding_projection(&relocated, &bindings, &expected));
+
+        // Mixing the remaining first_case claim with a second_case claim from a different call
+        // must fail closed even though all expected paths are present.
+        let mut other_arg = StructuralArgument::whole(second_call_place, StructuralAccess::Owned);
+        other_arg.path = vec![Path::Case(second_case)].into();
+        state
+            .relocate_from(&other_arg, relocated_local, &[Path::Case(second_case)])
+            .unwrap();
+        assert_eq!(state.at(relocated_local).count(), 2);
+        assert!(!state.matches_binding_projection(&relocated, &bindings, &expected));
     }
 
     #[test]
