@@ -1605,6 +1605,7 @@ mod refusal_tests {
                 .unwrap_err(),
             bindings
                 .case(
+                    semantic_vocabulary::ContentPlaceVersion::Current,
                     PlaceId::new(1).unwrap(),
                     &[],
                     StructuralCaseId::new(1).unwrap(),

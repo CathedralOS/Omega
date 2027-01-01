@@ -11,7 +11,8 @@ machine check(
     condition: bool8
 )
     crashes? Trap
-    ensures condition {
+    ensures condition
+{
     transition condition {
         true -> {},
         false -> {
@@ -22,7 +23,8 @@ machine check(
 
 public machine test_machine_columns()
     satisfies MachineColumnsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let machines: @[u8] = "\x01\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\x01\0\0\0\x01\0\0\0\0\0\0\0\x01\x5e\x01\0\0\x5f\x01\0\0\x5d\x01\0\0\0\0\0\0\x60\x01\0\0\x61\x01\0\0\x2a\xb5\xcd\x2c\xd5\x62\xf6\xd6\xb3\x16\x89\x90\x72\x8a\xea\x9b\x19\x8d\x63\xe3\xbf\x43\x19\x56\x2d\x78\x13\x65\xe1\x5b\xc9\x33\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
     let blocks: @[u8] = "\0\0\0\x01\x10\x0d\x01\0\0\0\0\0";
     branches(machines);
@@ -36,7 +38,8 @@ public machine test_machine_columns()
 machine operand_rows(
     machines: @[u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let blocks: @[u8] = "\x10\0\0\x01\x10\x0d\x01\0\0\0\0\0";
     let row: @[u8] = "\x01\0\x03\xff\0\0\x01";
     check_operation(machines, blocks, row);
@@ -56,7 +59,8 @@ machine check_operation(
     blocks: @[u8],
     row: @[u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     mutable digest: [u8; 512];
     mutable parents: [u8; 256];
     mutable children: [u8; 64];
@@ -72,7 +76,8 @@ machine check_operation(
 machine scalar_row(
     machines: @[u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let blocks: @[u8] = "\x50\0\0\x01\x10\x0d\x01\0\0\0\0\0";
     let row: @[u8] = "\x2c\x01\x01\0\x01\x05\x08\0\0\x02\x01";
     mutable digest: [u8; 512];
@@ -99,7 +104,8 @@ machine structural_rows(
     machines: @[u8],
     blocks: @[u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let projected: @[u8] = "\x01\x02\x80\x03\x09\x01\0\0\0\x01\0\0\0\x01\x07\0\0\0\x09\0\0\0\0\0\0\0\x5e\x02\x02\x81\x03\x89\x5e";
     let inline_result: @[u8] = "\x01\0\0\0\0\0\0\0\0\0\x02\x80\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\0\0\x01\0\0\0\x01\x07\0\0\0\x09\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x5e\0";
     mutable control: [u8; 12];
@@ -148,7 +154,8 @@ machine structural_rows(
 machine branches(
     machines: @[u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     round_trip_branch(machines, "\0\0\0\x01\0\x0e\x01\x02\0\0");
     // ProofTerm::Array with one Formal child, whose zero handle takes one byte.
     round_trip_branch(machines, "\0\0\0\x01\0\x0e\x01\x02\x04\x01\0\0\0\x02\0\0\0\x02\0\0\0\0\x04\x01\0\0\0T\x01\0\0\0\0\0");
@@ -163,7 +170,8 @@ machine round_trip_branch(
     machines: @[u8],
     blocks: @[u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     mutable digest: [u8; 512];
     let length: u64 = |rows|::join(machines, blocks, "", @mutable digest[..]);
     check(length > 0 && length <= digest.length);

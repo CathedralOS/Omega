@@ -412,29 +412,22 @@ machine measure_fields(
     codes: u64,
     budget: u64
 ) -> u64
-    terminates by budget {
+    terminates by budget
+{
+    let more: bool8 = pending($cursor);
+    let field: Field = match cursor.valid && more && budget > 0 {
+        true -> next(input, cursor),
+        false -> Field { .. }
+    };
+    let measured: u64 = match field.handle {
+        true -> codes,
+        false -> |ids|::include(codes, field.shift, field.value)
+    };
     transition {
         !cursor.valid -> |ids|::INVALID_CODES,
-        !pending($cursor) -> codes,
-        budget == 0 -> |ids|::INVALID_CODES,
-        _ -> advance(input, cursor, codes, budget - 1)
-    }
-
-    machine advance(
-        input: @[u8],
-        cursor: @mutable Cursor,
-        codes: u64,
-        budget: u64
-    ) -> u64 {
-        let field: Field = next(input, cursor);
-        let measured: u64 = match field.handle {
-            true -> codes,
-            false -> |ids|::include(codes, field.shift, field.value)
-        };
-        transition field.valid {
-            true -> measure_fields(input, cursor, measured, budget),
-            false -> |ids|::INVALID_CODES
-        }
+        !more -> codes,
+        budget == 0 || !field.valid -> |ids|::INVALID_CODES,
+        _ -> measure_fields(input, cursor, measured, budget - 1)
     }
 }
 
@@ -460,25 +453,32 @@ machine emit(
     writer: @mutable |wire|::WireWriter,
     budget: u64
 ) -> bool8
-    terminates by budget {
-    let outcome: bool8 = match {
-        !cursor.valid || start > end || end > input.length -> false,
-        !pending($cursor) -> start == end || |wire|::write_bytes(writer, output, @input[start..end]) == |err|::CODEC_OK,
-        budget == 0 -> false,
-        _ -> {
-            let field: Field = next(input, cursor);
-            let stop: u64 = field.start;
-            match !field.valid || stop < start || stop > end || |wire|::write_bytes(writer, output, @input[start..stop]) != |err|::CODEC_OK {
-                true -> false,
-                false -> {
-                    let after: u64 = put_field(output, writer.offset, codes, field);
-                    writer.offset = after;
-                    after != 0 && emit(input, cursor, field.after, end, codes, output, writer, budget - 1)
-                }
-            }
-        }
+    terminates by budget
+{
+    let more: bool8 = pending($cursor);
+    let valid: bool8 = cursor.valid && start <= end && end <= input.length;
+    let field: Field = match valid && more && budget > 0 {
+        true -> next(input, cursor),
+        false -> Field { .. }
     };
-    outcome
+    let stop: u64 = match more {
+        true -> field.start,
+        false -> end
+    };
+    let copied: bool8 = valid && start <= stop && stop <= input.length && (start == stop || |wire|::write_bytes(writer, output, @input[start..stop]) == |err|::CODEC_OK);
+    let ready: bool8 = match copied && field.valid {
+        true -> {
+            let after: u64 = put_field(output, writer.offset, codes, field);
+            writer.offset = after;
+            after != 0
+        },
+        false -> false
+    };
+    transition {
+        !more -> copied,
+        budget == 0 || !ready -> false,
+        _ -> emit(input, cursor, field.after, end, codes, output, writer, budget - 1)
+    }
 }
 
 public machine expand_list(
@@ -514,7 +514,8 @@ machine expand_values(
     parameters: bool8,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     let ready: bool8 = match remaining == 0 {
         true -> true,
         false -> {
@@ -625,7 +626,8 @@ machine expand_places(
     writer: @mutable |wire|::WireWriter,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     let ready: bool8 = match remaining == 0 {
         true -> true,
         false -> {
@@ -759,7 +761,8 @@ machine formal_rows(
     writer: @mutable |wire|::WireWriter,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     let valid: bool8 = match remaining == 0 {
         true -> true,
         false -> {
@@ -841,7 +844,8 @@ machine expand_tables(
     writer: @mutable |wire|::WireWriter,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     let ready: bool8 = match remaining == 0 {
         true -> true,
         false -> {
@@ -872,7 +876,8 @@ machine expand_rows(
     width: u64,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     let ready: bool8 = match remaining == 0 {
         true -> true,
         false -> {
@@ -899,7 +904,8 @@ machine expand_handles(
     width: u64,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     let ready: bool8 = match remaining == 0 {
         true -> true,
         false -> {

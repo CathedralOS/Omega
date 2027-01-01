@@ -130,7 +130,8 @@ machine header_places(
     layout: @mutable HeaderFields,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     let ready: bool8 = match remaining == 0 {
         true -> true,
         false -> {
@@ -800,7 +801,8 @@ machine measure(
     codes: u64,
     remaining: u64
 ) -> u64
-    terminates by remaining {
+    terminates by remaining
+{
     let measured: u64 = match !cursor.in_block && cursor.blocks == 0 || remaining == 0 {
         true -> codes,
         false ->
@@ -860,7 +862,8 @@ machine split_fragments(
     remaining: u64,
     budget: u64
 ) -> bool8
-    terminates by budget {
+    terminates by budget
+{
     let outcome: bool8 = match {
         remaining == 0 -> cursor.offset == input.length && !cursor.in_machine,
         budget == 0 -> false,
@@ -985,7 +988,8 @@ machine join_machines(
     remaining: u64,
     previous: u64
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     let outcome: bool8 = match remaining == 0 {
         true -> true,
         false -> {
@@ -1021,7 +1025,8 @@ machine join_blocks(
     previous: u64,
     projection: @mutable |results|::Previous
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     let outcome: bool8 = match remaining == 0 {
         true -> true,
         false -> {
@@ -1046,7 +1051,8 @@ machine join_operations(
     remaining: u64,
     projection: @mutable |results|::Previous
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     let outcome: bool8 = match {
         remaining == 0 -> true,
         !join_operation(directory, rows, leaves, output, destination, projection) -> false,

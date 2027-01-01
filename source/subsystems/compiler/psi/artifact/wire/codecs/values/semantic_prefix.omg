@@ -115,7 +115,8 @@ machine collect_owners(
     first: u64
 ) -> u64
     requires index <= slots.length
-    terminates by slots.length - index {
+    terminates by slots.length - index
+{
     let result_position: u64 = match {
         first < 8 || first > out.length -> 0,
         index == slots.length -> first,
@@ -143,7 +144,8 @@ machine write_coordinate(
     name: @[u8],
     first: u64
 ) -> bool8
-    requires first <= out.length {
+    requires first <= out.length
+{
     let item: |owners|::Coordinate = |owners|::coordinate(name);
     let count: u64 = (out.length - first) / 32;
     let outcome: bool8 = match {
@@ -172,7 +174,8 @@ machine write_identities(
 ) -> bool8
     requires first <= output_bytes.length
     requires identity_index <= live_identities.length
-    terminates by live_identities.length - identity_index {
+    terminates by live_identities.length - identity_index
+{
     let outcome: bool8 = match identity_index < live_identities.length {
         true -> {
             let row: IdentitySlot = live_identities[identity_index];
@@ -357,7 +360,8 @@ public machine clear_slots(
     slot_index: u64
 )
     requires slot_index <= slots.length
-    terminates by slots.length - slot_index {
+    terminates by slots.length - slot_index
+{
     match slot_index < slots.length {
         true -> {
             slots[slot_index] = IdentitySlot { start: 0, end: 0 };
@@ -378,7 +382,8 @@ machine read_identities(
     identity_index: u64
 ) -> PrefixResult
     requires identity_index <= count && count > 0 && count <= slots.length
-    terminates by count - identity_index {
+    terminates by count - identity_index
+{
     let outcome: PrefixResult = match identity_index < count {
         true -> {
             // Debit the byte scan before the declaration reader checks UTF-8.
@@ -467,7 +472,8 @@ machine insert(
     work: @mutable |loading|::LoadAccount
 ) -> InsertResult
     requires index < slots.length && bucket < slots.length && count <= slots.length
-    terminates by remaining_probes {
+    terminates by remaining_probes
+{
     let pair: u64 = bucket / 2;
     let outcome: InsertResult = match {
         remaining_probes == 0 || pair >= slots.length -> InsertResult::Exhausted,
@@ -528,7 +534,8 @@ machine same_bytes(
     byte_index: u64
 ) -> bool8
     requires byte_index <= left_slice.length && byte_index <= right_slice.length
-    terminates by left_slice.length - byte_index {
+    terminates by left_slice.length - byte_index
+{
     let outcome: bool8 = match left_slice.length != right_slice.length {
         true -> false,
         false ->

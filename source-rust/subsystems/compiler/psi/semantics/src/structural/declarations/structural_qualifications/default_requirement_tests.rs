@@ -1960,6 +1960,7 @@ fn whole_referent_restoration_structural_qualifications_and_access_policy_twins(
                     attachment: None,
                     parameter_order: Vec::new(),
                     scalar_parameters: Vec::new(),
+                    scalar_secret_parameters: Vec::new(),
                     crash_routes: Vec::new(),
                     structural_parameters: Vec::new(),
                     result: BoundaryMachineResult::Structural(

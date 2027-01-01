@@ -89,7 +89,8 @@ public data VerifyTestBuffers<'storage>
     requires self.publish_input.evidence_seals.length == |publish_test_storage|::TEST_SEAL_RECORDS
     requires self.publish_input.evidence_payload_bytes.length == |publish_test_storage|::TEST_EVIDENCE_PAYLOAD
     requires self.publish_input.contract_requires.length == |publish_test_storage|::TEST_CONTRACT_PROPS
-    requires self.publish_input.contract_ensures.length == |publish_test_storage|::TEST_CONTRACT_PROPS {
+    requires self.publish_input.contract_ensures.length == |publish_test_storage|::TEST_CONTRACT_PROPS
+{
     publish_input: |canonical_publish|::CanonicalPublishInput<'storage>;
     publish_scratch: |canonical_publish|::CanonicalPublishScratch<'storage>;
     artifact_bytes: [u8; 16384];
@@ -101,7 +102,8 @@ public data VerifyTestFn = machine(buffers: @mutable VerifyTestBuffers) crashes?
 
 public machine with_verify_test_buffers<const Test: VerifyTestFn>()
     reaches |virtual_memory|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable metadata_rows: |publish_test_storage|::TestMetadata = |publish_test_storage|::test_metadata();
     mutable input_storage: |publish_test_storage|::TestPublishInputStorage;
     mutable scratch_storage: |publish_test_storage|::TestPublishScratchStorage;
@@ -176,7 +178,8 @@ machine require_true(
     condition: bool8
 )
     ensures condition
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -190,7 +193,8 @@ machine require_published_length(
     maximum_length: u64
 ) -> u64
     ensures result > 64u64 && result <= maximum_length
-    crashes? Trap {
+    crashes? Trap
+{
     let written: u64 = published.written;
     require_true(published.ok && written > 64u64 && written <= maximum_length);
     written
@@ -199,7 +203,8 @@ machine require_published_length(
 machine require_inspected_manifest(
     inspection: |verify|::ManifestInspection
 ) -> |loading|::TerminalArtifactManifest
-    crashes? Trap {
+    crashes? Trap
+{
     transition inspection {
         |verify|::ManifestInspection::Inspected { value } -> value,
         |verify|::ManifestInspection::Failed { reason as _ } -> {
@@ -211,7 +216,8 @@ machine require_inspected_manifest(
 machine require_verified_summary(
     outcome: |refusals|::ArtifactVerifyOutcome
 ) -> |refusals|::VerifiedArtifactSummary
-    crashes? Trap {
+    crashes? Trap
+{
     transition outcome {
         |refusals|::ArtifactVerifyOutcome::Verified { summary } -> summary,
         |refusals|::ArtifactVerifyOutcome::Refused { reason as _ } -> {
@@ -268,7 +274,8 @@ machine copy_bytes_slice(
     requires byte_count <= source.length
     requires byte_count <= destination.length
     requires byte_index <= byte_count
-    terminates by byte_count - byte_index {
+    terminates by byte_count - byte_index
+{
     match byte_index == byte_count {
         true -> {},
         false -> {
@@ -529,7 +536,8 @@ machine verify_module_with_machine_scratch(
     block_limit: u64,
     workspace: @mutable |verify|::VerificationState
 ) -> |refusals|::ArtifactVerifyOutcome
-    requires block_limit <= 128u64 {
+    requires block_limit <= 128u64
+{
     |verify|::verify_psiart_v4_module_with_machines(
         artifact_bytes,
         policy,
@@ -564,7 +572,8 @@ machine inspect_manifest_with_catalog_scratch(
     machine_limit: u64,
     workspace: @mutable |verify|::VerificationState
 ) -> |verify|::ManifestInspection
-    requires machine_limit <= 32u64 {
+    requires machine_limit <= 32u64
+{
     |verify|::inspect_artifact_manifest_with_catalog_slices(
         artifact_bytes,
         |closed_module|::default_load_limits(),
@@ -595,7 +604,8 @@ machine verify_module_with_catalog_scratch(
     machine_limit: u64,
     workspace: @mutable |verify|::VerificationState
 ) -> |refusals|::ArtifactVerifyOutcome
-    requires machine_limit <= 32u64 {
+    requires machine_limit <= 32u64
+{
     |verify|::verify_psiart_v4_module_with_catalog_slices(
         artifact_bytes,
         policy,
@@ -631,7 +641,8 @@ machine check_control_graph_case(
     pending: @mutable [u64],
     expected_refusal: u8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(aspect_refusal_code(|verify|::verify_machine_control_graph(block_ids, entry_block, offsets, targets, block_count, machine_id, reached, pending)) == expected_refusal);
 }
 
@@ -639,7 +650,8 @@ public machine test_native_audit_keeps_checked_integers_separate_from_leaves(
     buffers: @mutable VerifyTestBuffers
 )
     satisfies PsiVerifyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(publish_arithmetic_module(buffers, 40, 2, true).ok);
     mutable operation: |scalar_body|::ScalarOperation = buffers.publish_input.ops[2];
     require_true(|verify|::operation_is_admitted(@operation, true));
@@ -664,7 +676,8 @@ public machine test_audit_machine_cfg_validates_structural_case_targets(
     buffers: @mutable VerifyTestBuffers
 )
     satisfies PsiVerifyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable blocks: |scalar_body|::ScalarBlocks;
     mutable block_rows: [|scalar_body|::ScalarBlock; 8];
     blocks.count = 2u64;
@@ -722,7 +735,8 @@ public machine test_positive_psiart_v4_modules(
     buffers: @mutable VerifyTestBuffers
 )
     satisfies PsiVerifyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable verification_ids: [|semantic_prefix|::IdentitySlot; 1024];
     mutable verification_scratch: [u8; 4096];
     mutable verification_goals: [|evidence|::GoalLink; 64];
@@ -865,7 +879,8 @@ public machine test_negative_psiart_v4_refusals(
     buffers: @mutable VerifyTestBuffers
 )
     satisfies PsiVerifyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable verification_ids: [|semantic_prefix|::IdentitySlot; 1024];
     mutable verification_scratch: [u8; 4096];
     mutable verification_goals: [|evidence|::GoalLink; 64];
@@ -966,7 +981,8 @@ public machine test_full_module_and_scalar_closure_tamper_parity_twins(
     buffers: @mutable VerifyTestBuffers
 )
     satisfies PsiVerifyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable ids: [|semantic_prefix|::IdentitySlot; 1024];
     mutable decl_scratch: [u8; 4096];
     mutable goals: [|evidence|::GoalLink; 64];
@@ -1093,7 +1109,8 @@ public machine test_wide_machine_graph_uses_the_complete_block_table(
     buffers: @mutable VerifyTestBuffers
 )
     satisfies PsiVerifyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(publish_arithmetic_module(buffers, 19, 23, true).ok);
     buffers.publish_input.blocks.rows[64] = buffers.publish_input.blocks.rows[0];
     buffers.publish_input.blocks.rows[64].id = 65;
@@ -1158,7 +1175,8 @@ public machine test_wide_machine_graph_uses_the_complete_block_table(
     )
         requires index <= 64 &&
         blocks.length >= 65
-        terminates by 64 - index {
+        terminates by 64 - index
+    {
         match index < 64 {
             false -> {},
             true -> {
@@ -1173,7 +1191,8 @@ public machine test_minimal_graph_and_missing_verification_inputs(
     buffers: @mutable VerifyTestBuffers
 )
     satisfies PsiVerifyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable verification_ids: [|semantic_prefix|::IdentitySlot; 1024];
     mutable verification_scratch: [u8; 4096];
     mutable verification_goals: [|evidence|::GoalLink; 64];
@@ -1215,7 +1234,8 @@ public machine test_large_control_graph_chain(
     buffers: @mutable VerifyTestBuffers
 )
     satisfies PsiVerifyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // All 80 blocks are reachable along one chain.
     mutable block_ids: [u64; 80];
     mutable offsets: [u64; 81];
@@ -1261,7 +1281,8 @@ public machine test_large_control_graph_chain(
         index: u64
     )
         requires block_ids_target.length == 80u64 && offsets_target.length == 81u64 && targets_target.length == 80u64 && index <= 80u64
-        terminates by 80u64 - index {
+        terminates by 80u64 - index
+    {
         match index < 80u64 {
             false -> {},
             true -> {
@@ -1281,7 +1302,8 @@ public machine test_catalog_slice_manifest_and_verify_twins(
     buffers: @mutable VerifyTestBuffers
 )
     satisfies PsiVerifyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let arithmetic_length: u64 = require_published_length(publish_arithmetic_module(buffers, 19u64, 23u64, true), 16384u64);
     mutable catalog_scratch: CatalogSliceScratch;
 
@@ -1341,7 +1363,8 @@ public machine test_unbounded_verify_arenas_and_large_machine_growth(
     buffers: @mutable VerifyTestBuffers
 )
     satisfies PsiVerifyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. CatalogArena dynamic growth past 2,048 rows & 8,400 edges.
     let cat_ok: bool8 = match |verify_arena|::create_catalog_arena() {
         |verify_arena|::CatalogArenaAlloc::Failed -> false,
@@ -1540,7 +1563,8 @@ public machine test_unbounded_verify_arenas_and_large_machine_growth(
         index: u64
     )
         requires index <= count && count <= out.length
-        terminates by count - index {
+        terminates by count - index
+    {
         match index < count {
             true -> {
                 out[index] = index + 1u64;
@@ -1650,7 +1674,8 @@ public machine test_unbounded_large_machine_directory_above_2048(
     buffers: @mutable VerifyTestBuffers
 )
     satisfies PsiVerifyLargeScaleTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let machine_count: u64 = 2050u64;
     let artifact_alloc: |verify_arena|::ByteArenaAlloc = |verify_arena|::create_byte_arena(8388608u64);
     let id_alloc: |verify_arena|::IdentityArenaAlloc = |verify_arena|::create_identity_arena(32768u64);
@@ -1773,7 +1798,8 @@ public machine test_unbounded_scalar_body_closure_above_1024(
     buffers: @mutable VerifyTestBuffers
 )
     satisfies PsiVerifyLargeScaleTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let machine_count: u64 = 1030u64;
     let artifact_alloc: |verify_arena|::ByteArenaAlloc = |verify_arena|::create_byte_arena(4194304u64);
     let id_alloc: |verify_arena|::IdentityArenaAlloc = |verify_arena|::create_identity_arena(16384u64);
@@ -1894,7 +1920,8 @@ machine encode_test_psidbg(
     out_buf: @mutable [u8]
 ) -> u64
     ensures result <= out_buf.length
-    crashes? Trap {
+    crashes? Trap
+{
     let path_pool: [u8; 8] = "main.omg";
     let files: [|debug_map|::DebugSourceFileRecord; 1] = [|debug_map|::DebugSourceFileRecord { id: 1u32, origin: |loading|::DEBUG_ORIGIN_USER, byte_len: 120u64, digest: sample_package_key(13u8), path_start: 0u64, path_len: 8u64 }];
     let sites: [|debug_map|::DebugSiteRecord; 1] = [|debug_map|::DebugSiteRecord { subject: |debug_map|::DebugSubjectRecord { tag: |loading|::DEBUG_SUBJECT_MACHINE, primary_id: machine_id, claim_id: 0u64 }, span: |loading|::DebugSourceSpan { file: 1u32, start: 0u64, end: 24u64 } }];
@@ -1910,7 +1937,8 @@ machine wrap_artifact_with_debug(
     out_buf: @mutable [u8]
 ) -> u64
     ensures result > 64u64 && result <= out_buf.length
-    crashes? Trap {
+    crashes? Trap
+{
     let decoded: |artifact_envelope|::EnvelopeDecodeResult = |artifact_envelope|::envelope_decode_within(base_artifact, |closed_module|::default_load_limits());
     require_true(decoded.status == |artifact_envelope|::ENV_OK);
     let s: |artifact_envelope|::EnvelopeSlices = decoded.slices;
@@ -1937,7 +1965,8 @@ public machine test_psidbg_module_bound_admission_and_refusals(
     buffers: @mutable VerifyTestBuffers
 )
     satisfies PsiVerifyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let base_len: u64 = require_published_length(publish_arithmetic_module(buffers, 17u64, 25u64, true), 16384u64);
     mutable ids: [|semantic_prefix|::IdentitySlot; 1024];
     mutable decl_scratch: [u8; 4096];
@@ -2030,7 +2059,8 @@ public machine test_section6_proof_ledger_admission_and_refusals(
     buffers: @mutable VerifyTestBuffers
 )
     satisfies PsiVerifyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let base_len: u64 = require_published_length(publish_arithmetic_module(buffers, 11u64, 31u64, true), 16384u64);
     mutable ids: [|semantic_prefix|::IdentitySlot; 1024];
     mutable decl_scratch: [u8; 4096];

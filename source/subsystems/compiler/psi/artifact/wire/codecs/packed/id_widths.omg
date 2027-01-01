@@ -71,7 +71,8 @@ public machine emit(
     value: u64,
     remaining: u64
 ) -> u64
-    terminates by remaining {
+    terminates by remaining
+{
     match remaining != 0 && position < output.length {
         true -> {
             output[position] = (value & 255u64) as u8;
@@ -103,7 +104,8 @@ public machine collect(
     weight: u64,
     remaining: u64
 ) -> |varint|::Number
-    terminates by remaining {
+    terminates by remaining
+{
     transition {
         remaining == 0 -> |varint|::Number { ok: true, value: value, next: position },
         position >= input.length -> |varint|::Number { .. },

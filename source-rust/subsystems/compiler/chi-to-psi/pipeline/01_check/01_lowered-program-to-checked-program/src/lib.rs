@@ -39,9 +39,8 @@
 // Crate-wide aliases for sibling stages and the shared test fixtures.
 #[cfg(test)]
 mod lowering {
-    pub use chi_internal::handoff::SideTableLoweredOutput;
     pub use chi_to_lowered_program::{
-        SideTableFinishExtractedOptions, SideTableFinishRequest,
+        SideTableFinishExtractedOptions, SideTableFinishRequest, SideTableLoweredOutput,
         finish_extracted_side_table_bodies, finish_lowered_side_table_compilation,
         lower_extracted_declaration_forms,
     };
@@ -61,14 +60,14 @@ mod lowering {
             extracted,
             SideTableFinishExtractedOptions {
                 sources: origin_map.as_ref(),
-                finished_storage: None,
+                prelude_ledger: None,
             },
         )?;
         finish_lowered_side_table_compilation(
             bodies,
             SideTableFinishRequest {
                 sources: origin_map.as_ref(),
-                finished_storage: None,
+                prelude_ledger: None,
             },
         )
     }
