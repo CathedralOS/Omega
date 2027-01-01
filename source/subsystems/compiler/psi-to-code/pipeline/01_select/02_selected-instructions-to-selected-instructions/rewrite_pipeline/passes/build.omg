@@ -1,0 +1,11 @@
+use {omega}/build/dependency.omg;
+use passes_parity_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "selected_rewrite_passes" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/machine-forms" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/selected-instructions" }));
+    _ = builder.tests.group::<|test|::PassesParityTests::run>();
+}

@@ -1,0 +1,268 @@
+use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
+
+// The input slices cover one admitted function, in packed block order.
+// A jump preheader immediately before the header lets us transfer a prefix
+// by changing just two spans. No instruction or provenance record is copied.
+public machine plain_scalar(
+    row: |selected_ir|::SelectedInstructionEntry
+) -> bool8 {
+    row.register_class == |selected_ir|::SEL_REG_CLASS_GPR64 && row.high_result_vreg == 0 && row.source_third_vreg == 0 && row.arguments.count == 0
+        && row.call_target_id == 0 && row.result_storage_bytes == 0 && row.local_storage_bytes == 0 && row.trapping_index == 0 && row.saturating.operation == 0
+        && row.word_extension.bits == 0 && row.memory_width_bytes == 0 && !row.memory_observable && !row.memory_direct_offset_required && !row.memory_offset_folded
+        && row.literal.length == 0 && row.psi_obligation == 0
+}
+
+public machine plain_block(
+    block: |selected_ir|::SelectedBlockEntry
+) -> bool8 {
+    block.branch_clone_plan == 0 && block.conditional_bool_source == 0
+}
+
+public machine valid_span(
+    block: |selected_ir|::SelectedBlockEntry,
+    length: u64
+) -> bool8 {
+    block.instructions_start <= length && block.instructions_len <= length -% block.instructions_start
+}
+
+public machine avoids_target(
+    term: |selected_ir|::SelectedTerminatorEntry,
+    target: u64
+) -> bool8 {
+    transition term.terminator_kind {
+        |selected_ir|::SEL_TERM_RETURN_VALUE -> true,
+        |selected_ir|::SEL_TERM_RETURN_UNIT -> true,
+        |selected_ir|::SEL_TERM_CRASH -> true,
+        |selected_ir|::SEL_TERM_JUMP -> term.taken_target_block != target,
+        |selected_ir|::SEL_TERM_COND_BRANCH -> term.taken_target_block != target && term.fallthrough_target_block != target,
+        |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH -> term.taken_target_block != target && term.fallthrough_target_block != target,
+        |selected_ir|::SEL_TERM_TEST_BIT_BRANCH -> term.taken_target_block != target && term.fallthrough_target_block != target,
+        _ -> false
+    }
+}
+
+machine exclusive_target_step(
+    terms: @[|selected_ir|::SelectedTerminatorEntry],
+    owner: u64,
+    target: u64,
+    remaining: u64
+) -> bool8
+    requires remaining > 0
+    requires remaining <= terms.length
+    terminates by remaining
+{
+    let idx: u64 = remaining - 1;
+    let bad: bool8 = idx != owner && !avoids_target(terms[idx], target);
+    transition bad {
+        true -> false,
+        false -> exclusive_target(terms, owner, target, idx)
+    }
+}
+
+public machine exclusive_target(
+    terms: @[|selected_ir|::SelectedTerminatorEntry],
+    owner: u64,
+    target: u64,
+    remaining: u64
+) -> bool8
+    requires remaining <= terms.length
+    terminates by remaining
+{
+    transition remaining == 0 {
+        true -> true,
+        false -> exclusive_target_step(terms, owner, target, remaining)
+    }
+}
+
+machine total_operation(
+    row: |selected_ir|::SelectedInstructionEntry
+) -> bool8 {
+    let opcode: u8 = row.opcode;
+    plain_scalar(row) && !row.reads_flags && !row.writes_flags && row.auxiliary_kind == 0 && (opcode == |selected_ir|::SEL_OP_MOV_IMM64 || opcode == |selected_ir|::SEL_OP_COPY_I64
+        || opcode == |selected_ir|::SEL_OP_ADD_RR || opcode == |selected_ir|::SEL_OP_SUB_RR || opcode == |selected_ir|::SEL_OP_MUL_RR || opcode == |selected_ir|::SEL_OP_ADD_RI
+        || opcode == |selected_ir|::SEL_OP_SUB_RI || opcode == |selected_ir|::SEL_OP_MUL_RI || opcode == |selected_ir|::SEL_OP_AND_RR || opcode == |selected_ir|::SEL_OP_OR_RR
+        || opcode == |selected_ir|::SEL_OP_XOR_RR || opcode == |selected_ir|::SEL_OP_AND_MASK || opcode == |selected_ir|::SEL_OP_AND_RI || opcode == |selected_ir|::SEL_OP_OR_RI
+        || opcode == |selected_ir|::SEL_OP_XOR_RI || opcode == |selected_ir|::SEL_OP_NEG || ((opcode == |selected_ir|::SEL_OP_ROR_RI || opcode == |selected_ir|::SEL_OP_SHL_RI
+        || opcode == |selected_ir|::SEL_OP_SHR_U_RI || opcode == |selected_ir|::SEL_OP_SHR_S_RI) && row.shift_amount < 64))
+}
+
+// Count even ambiguous destination fields as definitions. The zero register
+// number can denote a parameter, so it must participate in source checks.
+machine stable_inputs_step(
+    rows: @[|selected_ir|::SelectedInstructionEntry],
+    candidate: |selected_ir|::SelectedInstructionEntry,
+    position: u64,
+    loop_end: u64,
+    remaining: u64
+) -> bool8
+    requires remaining > 0
+    requires remaining <= rows.length
+    terminates by remaining
+{
+    let index: u64 = remaining - 1;
+    let row: |selected_ir|::SelectedInstructionEntry = rows[index];
+    let unique: bool8 = (index == position || row.destination_vreg != candidate.destination_vreg) && row.high_result_vreg != candidate.destination_vreg;
+    let reads_left: bool8 = candidate.opcode != |selected_ir|::SEL_OP_MOV_IMM64;
+    let reads_right: bool8 = candidate.opcode == |selected_ir|::SEL_OP_ADD_RR || candidate.opcode == |selected_ir|::SEL_OP_SUB_RR || candidate.opcode == |selected_ir|::SEL_OP_MUL_RR
+        || candidate.opcode == |selected_ir|::SEL_OP_AND_RR || candidate.opcode == |selected_ir|::SEL_OP_OR_RR || candidate.opcode == |selected_ir|::SEL_OP_XOR_RR;
+    let changes_left: bool8 = reads_left && (row.destination_vreg == candidate.source_left_vreg || (row.high_result_vreg != 0 && row.high_result_vreg == candidate.source_left_vreg));
+    let changes_right: bool8 = reads_right && (row.destination_vreg == candidate.source_right_vreg || (row.high_result_vreg != 0 && row.high_result_vreg == candidate.source_right_vreg));
+    let conflict: bool8 = !unique || (index >= position && index < loop_end && (changes_left || changes_right));
+    transition conflict {
+        true -> false,
+        false -> stable_inputs(rows, candidate, position, loop_end, index)
+    }
+}
+
+machine stable_inputs(
+    rows: @[|selected_ir|::SelectedInstructionEntry],
+    candidate: |selected_ir|::SelectedInstructionEntry,
+    position: u64,
+    loop_end: u64,
+    remaining: u64
+) -> bool8
+    requires remaining <= rows.length
+    terminates by remaining
+{
+    transition remaining == 0 {
+        true -> true,
+        false -> stable_inputs_step(rows, candidate, position, loop_end, remaining)
+    }
+}
+
+// Only a single-entry loop with an explicit latch can use the span transfer.
+machine loop_edges_step(
+    function_blocks: @[|selected_ir|::SelectedBlockEntry],
+    terms: @[|selected_ir|::SelectedTerminatorEntry],
+    header: u64,
+    latch: u64,
+    entry: u64,
+    remaining: u64
+) -> bool8
+    requires remaining > 0
+    requires header > 0 && header <= latch && latch < function_blocks.length && terms.length == function_blocks.length
+    requires remaining <= function_blocks.length
+    terminates by remaining
+{
+    let index: u64 = remaining - 1;
+    let target: u64 = function_blocks[header].block_id;
+    let outside: bool8 = index < header || index > latch;
+    let invalid: bool8 = match {
+        index == header - 1 -> terms[index].terminator_kind != |selected_ir|::SEL_TERM_JUMP || terms[index].taken_target_block != target,
+        outside -> !avoids_target(terms[index], target),
+        _ -> function_blocks[index].block_id == entry || !plain_block(function_blocks[index])
+    };
+    let bad: bool8 = invalid || (index > header && index <= latch && !exclusive_target(terms, index -% 1, function_blocks[index].block_id, terms.length));
+    transition bad {
+        true -> false,
+        false -> loop_edges(function_blocks, terms, header, latch, entry, index)
+    }
+}
+
+machine loop_edges(
+    function_blocks: @[|selected_ir|::SelectedBlockEntry],
+    terms: @[|selected_ir|::SelectedTerminatorEntry],
+    header: u64,
+    latch: u64,
+    entry: u64,
+    remaining: u64
+) -> bool8
+    requires header > 0 && header <= latch && latch < function_blocks.length && terms.length == function_blocks.length
+    requires remaining <= function_blocks.length
+    terminates by remaining
+{
+    transition remaining == 0 {
+        true -> true,
+        false -> loop_edges_step(function_blocks, terms, header, latch, entry, remaining)
+    }
+}
+
+public machine hoist_loop_invariants(
+    function_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    terms: @[|selected_ir|::SelectedTerminatorEntry],
+    rows: @[|selected_ir|::SelectedInstructionEntry],
+    entry: u64,
+    parameter_count: u64,
+    header: u64,
+    latch: u64,
+    gpr_headroom: u64
+) -> u64 {
+    let hoisted: u64 = match header > 0 && header <= latch && latch < function_blocks.length && terms.length == function_blocks.length {
+        false -> 0,
+        true -> {
+            let before: |selected_ir|::SelectedBlockEntry = function_blocks[header - 1];
+            let first: |selected_ir|::SelectedBlockEntry = function_blocks[header];
+            let last: |selected_ir|::SelectedBlockEntry = function_blocks[latch];
+            let backedge: |selected_ir|::SelectedTerminatorEntry = terms[latch];
+            let branches: bool8 = backedge.terminator_kind == |selected_ir|::SEL_TERM_COND_BRANCH || backedge.terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH
+                || backedge.terminator_kind == |selected_ir|::SEL_TERM_TEST_BIT_BRANCH;
+            let cycles: bool8 = (branches && backedge.fallthrough_target_block == first.block_id) || ((branches || backedge.terminator_kind == |selected_ir|::SEL_TERM_JUMP)
+                && backedge.taken_target_block == first.block_id);
+            let budget: u64 = match gpr_headroom < 16 {
+                true -> gpr_headroom,
+                false -> 16
+            };
+            match cycles && plain_block(before) && valid_span(before, rows.length) && valid_span(first, rows.length) && valid_span(last, rows.length)
+                    && before.instructions_start +% before.instructions_len == first.instructions_start && first.instructions_start +% first.instructions_len <= last.instructions_start +% last.instructions_len
+                    && loop_edges(function_blocks, terms, header, latch, entry, function_blocks.length) {
+                false -> 0,
+                true -> {
+                    let count: u64 = prefix(
+                        rows,
+                        first.instructions_start,
+                        first.instructions_len,
+                        last.instructions_start +% last.instructions_len,
+                        parameter_count,
+                        budget,
+                        0
+                    );
+                    function_blocks[header - 1].instructions_len = before.instructions_len +% count;
+                    function_blocks[header].instructions_start = first.instructions_start +% count;
+                    function_blocks[header].instructions_len = first.instructions_len -% count;
+                    count
+                }
+            }
+        }
+    };
+    hoisted
+}
+
+machine prefix_step(
+    rows: @[|selected_ir|::SelectedInstructionEntry],
+    position: u64,
+    available: u64,
+    loop_end: u64,
+    parameter_count: u64,
+    budget: u64,
+    hoisted: u64
+) -> u64
+    requires budget > 0
+    requires available > 0
+    requires position < rows.length
+    terminates by budget
+{
+    let candidate: |selected_ir|::SelectedInstructionEntry = rows[position];
+    let can_hoist: bool8 = total_operation(candidate) && candidate.destination_vreg != 0 && (candidate.destination_vreg as u64) >= parameter_count
+        && stable_inputs(rows, candidate, position, loop_end, rows.length);
+    transition can_hoist {
+        false -> hoisted,
+        true -> prefix(rows, position +% 1, available - 1, loop_end, parameter_count, budget - 1, hoisted +% 1)
+    }
+}
+
+machine prefix(
+    rows: @[|selected_ir|::SelectedInstructionEntry],
+    position: u64,
+    available: u64,
+    loop_end: u64,
+    parameter_count: u64,
+    budget: u64,
+    hoisted: u64
+) -> u64
+    terminates by budget
+{
+    transition budget == 0 || available == 0 || position >= rows.length {
+        true -> hoisted,
+        false -> prefix_step(rows, position, available, loop_end, parameter_count, budget, hoisted)
+    }
+}

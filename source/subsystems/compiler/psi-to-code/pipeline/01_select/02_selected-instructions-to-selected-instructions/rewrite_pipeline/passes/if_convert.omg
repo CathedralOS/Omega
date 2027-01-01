@@ -1,0 +1,207 @@
+use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
+use {native_selected_instructions}/conditions.omg;
+use licm.omg;
+
+// A pair of edge-copy lists with matching destinations is a parallel
+// sequence of selects. Validate the entire pair before consuming either arm.
+machine done_unit() {
+}
+
+machine edge_copy(
+    row: |selected_ir|::SelectedInstructionEntry
+) -> bool8 {
+    row.opcode == |selected_ir|::SEL_OP_COPY_I64 && |licm|::plain_scalar(row) && !row.reads_flags && !row.writes_flags && row.psi_owner_machine == 0
+        && row.psi_operation == 0 && row.psi_result_value == 0
+}
+
+machine paired_step(
+    rows: @[|selected_ir|::SelectedInstructionEntry],
+    taken: u64,
+    fallthrough: u64,
+    remaining: u64
+) -> bool8
+    requires remaining > 0
+    requires taken < rows.length
+    requires fallthrough < rows.length
+    terminates by remaining
+{
+    let left: |selected_ir|::SelectedInstructionEntry = rows[taken];
+    let right: |selected_ir|::SelectedInstructionEntry = rows[fallthrough];
+    let ok: bool8 = edge_copy(left) && edge_copy(right) && left.destination_vreg == right.destination_vreg;
+    transition ok {
+        true -> paired(rows, taken +% 1, fallthrough +% 1, remaining - 1),
+        false -> false
+    }
+}
+
+machine paired(
+    rows: @[|selected_ir|::SelectedInstructionEntry],
+    taken: u64,
+    fallthrough: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    transition {
+        remaining == 0 -> true,
+        taken >= rows.length || fallthrough >= rows.length -> false,
+        _ -> paired_step(rows, taken, fallthrough, remaining)
+    }
+}
+
+machine emit_selects_step(
+    rows: @mutable [|selected_ir|::SelectedInstructionEntry],
+    taken: u64,
+    fallthrough: u64,
+    output: u64,
+    condition: u8,
+    remaining: u64
+)
+    requires remaining > 0
+    requires taken < rows.length && remaining <= rows.length - taken
+    requires fallthrough < rows.length && remaining <= rows.length - fallthrough
+    requires output < rows.length && remaining <= rows.length - output
+    terminates by remaining
+{
+    let left: |selected_ir|::SelectedInstructionEntry = rows[taken];
+    let right: |selected_ir|::SelectedInstructionEntry = rows[fallthrough];
+    rows[output] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CSEL,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: left.destination_vreg,
+        source_left_vreg: left.source_left_vreg,
+        source_right_vreg: right.source_left_vreg,
+        auxiliary_kind: condition,
+        reads_flags: true,
+        ..
+    };
+    emit_selects(rows, taken + 1, fallthrough + 1, output + 1, condition, remaining - 1)
+}
+
+machine emit_selects(
+    rows: @mutable [|selected_ir|::SelectedInstructionEntry],
+    taken: u64,
+    fallthrough: u64,
+    output: u64,
+    condition: u8,
+    remaining: u64
+)
+    requires taken <= rows.length && remaining <= rows.length - taken
+    requires fallthrough <= rows.length && remaining <= rows.length - fallthrough
+    requires output <= rows.length && remaining <= rows.length - output
+    terminates by remaining
+{
+    transition remaining == 0 {
+        true -> done_unit(),
+        false -> emit_selects_step(rows, taken, fallthrough, output, condition, remaining)
+    }
+}
+
+// Work on the function's own block and terminator slices. As in the
+// surrounding pipeline, unreachable arms are discarded by CFG packing.
+public machine if_convert_diamonds(
+    blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    terms: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    rows: @mutable [|selected_ir|::SelectedInstructionEntry],
+    entry: u64,
+    branch: u64,
+    taken: u64,
+    fallthrough: u64,
+    select_supported: bool8,
+    flags_live_at_join: bool8
+) -> bool8 {
+    let converted: bool8 = match select_supported && terms.length == blocks.length && branch < blocks.length && taken < blocks.length && fallthrough < blocks.length
+            && branch != taken && branch != fallthrough && taken != fallthrough {
+        false -> false,
+        true -> {
+            let head: |selected_ir|::SelectedBlockEntry = blocks[branch];
+            let left: |selected_ir|::SelectedBlockEntry = blocks[taken];
+            let right: |selected_ir|::SelectedBlockEntry = blocks[fallthrough];
+            let test: |selected_ir|::SelectedTerminatorEntry = terms[branch];
+            let taken_exit: |selected_ir|::SelectedTerminatorEntry = terms[taken];
+            let fall_exit: |selected_ir|::SelectedTerminatorEntry = terms[fallthrough];
+            let fused: bool8 = test.terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH && |conditions|::valid(|conditions|::from_branch(test.branch_condition_kind));
+            let direct: bool8 = test.terminator_kind == |selected_ir|::SEL_TERM_COND_BRANCH && (test.branch_condition_kind == 2 || test.branch_condition_kind == 3)
+                && test.condition_vreg <= 65535 && !flags_live_at_join;
+            let joins: bool8 = taken_exit.terminator_kind == |selected_ir|::SEL_TERM_JUMP && fall_exit.terminator_kind == |selected_ir|::SEL_TERM_JUMP
+                && taken_exit.taken_target_block == fall_exit.taken_target_block;
+            let returns: bool8 = taken_exit.terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE && fall_exit.terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE
+                && taken_exit.condition_vreg == fall_exit.condition_vreg && taken_exit.high_result_vreg == 0 && fall_exit.high_result_vreg == 0;
+            let count: u64 = left.instructions_len;
+            let output: u64 = head.instructions_start +% head.instructions_len;
+            let consecutive: bool8 = (output == left.instructions_start && output +% count == right.instructions_start) || (output == right.instructions_start
+                && output +% count == left.instructions_start);
+            match (fused || direct) && test.inverted_condition_code == 0 && (joins || returns) && test.taken_target_block == left.block_id && test.fallthrough_target_block == right.block_id
+                    && left.block_id != entry && right.block_id != entry && left.block_id != right.block_id && |licm|::plain_block(head) && |licm|::plain_block(left)
+                    && |licm|::plain_block(right) && |licm|::exclusive_target(terms, branch, left.block_id, terms.length) && |licm|::exclusive_target(
+                    terms,
+                    branch,
+                    right.block_id,
+                    terms.length
+                ) && count > 0 && count <= 4 && count == right.instructions_len && consecutive && |licm|::valid_span(head, rows.length) && |licm|::valid_span(
+                    left,
+                    rows.length
+                ) && |licm|::valid_span(right, rows.length) && output < rows.length && count < rows.length - output && left.instructions_start <= rows.length
+                    && count <= rows.length - left.instructions_start && right.instructions_start <= rows.length && count <= rows.length - right.instructions_start
+                    && paired(rows, left.instructions_start, right.instructions_start, count) {
+                false -> false,
+                true -> {
+                    // For direct branches move the emitted list right one slot
+                    // before installing the compare, preserving unread copies.
+                    emit_selects(rows, left.instructions_start, right.instructions_start, output, (test.branch_condition_kind & 255) as u8, count);
+                    match direct {
+                        true -> {
+                            shift_selects(rows, output, count);
+                            rows[output] = |selected_ir|::SelectedInstructionEntry {
+                                opcode: |selected_ir|::SEL_OP_CMP_ZERO,
+                                register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+                                source_left_vreg: (test.condition_vreg & 65535) as u16,
+                                writes_flags: true,
+                                ..
+                            };
+                        },
+                        false -> {}
+                    };
+                    let extra: u64 = match direct {
+                        true -> 1,
+                        false -> 0
+                    };
+                    blocks[branch].instructions_len = head.instructions_len +% count +% extra;
+                    blocks[taken].instructions_len = 0;
+                    blocks[fallthrough].instructions_len = 0;
+                    terms[branch] = taken_exit;
+                    true
+                }
+            }
+        }
+    };
+    converted
+}
+
+machine shift_selects_step(
+    rows: @mutable [|selected_ir|::SelectedInstructionEntry],
+    output: u64,
+    remaining: u64
+)
+    requires remaining > 0
+    requires output < rows.length && remaining < rows.length - output
+    terminates by remaining
+{
+    let selected: |selected_ir|::SelectedInstructionEntry = rows[output + remaining - 1];
+    rows[output + remaining] = selected;
+    shift_selects(rows, output, remaining - 1)
+}
+
+machine shift_selects(
+    rows: @mutable [|selected_ir|::SelectedInstructionEntry],
+    output: u64,
+    remaining: u64
+)
+    requires output < rows.length && remaining < rows.length - output
+    terminates by remaining
+{
+    transition remaining > 0 {
+        false -> done_unit(),
+        true -> shift_selects_step(rows, output, remaining)
+    }
+}

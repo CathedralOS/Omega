@@ -1,0 +1,234 @@
+use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
+use licm.omg;
+use if_convert.omg;
+use div_rem_magic.omg as magic;
+
+public trait PassesParityTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine block(
+    identifier: u64,
+    start: u64,
+    count: u64
+) -> |selected_ir|::SelectedBlockEntry {
+    |selected_ir|::SelectedBlockEntry {
+        block_id: identifier,
+        instructions_start: start,
+        instructions_len: count,
+        ..
+    }
+}
+
+machine jump(
+    target: u64
+) -> |selected_ir|::SelectedTerminatorEntry {
+    |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_JUMP,
+        taken_target_block: target,
+        ..
+    }
+}
+
+machine branch(
+) -> |selected_ir|::SelectedTerminatorEntry {
+    |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_COND_BRANCH,
+        condition_vreg: 0,
+        branch_condition_kind: 2,
+        taken_target_block: 1,
+        fallthrough_target_block: 2,
+        ..
+    }
+}
+
+machine scalar(
+    opcode: u8,
+    destination: u16,
+    left: u16,
+    right: u16
+) -> |selected_ir|::SelectedInstructionEntry {
+    |selected_ir|::SelectedInstructionEntry {
+        opcode: opcode,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: destination,
+        source_left_vreg: left,
+        source_right_vreg: right,
+        ..
+    }
+}
+
+machine return_value(
+) -> |selected_ir|::SelectedTerminatorEntry {
+    |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 3,
+        ..
+    }
+}
+
+public machine test_invariant_and_loop_carried_operand()
+    satisfies PassesParityTests::run
+    crashes? Trap
+{
+    mutable blocks: [|selected_ir|::SelectedBlockEntry; 3] = [block(0, 0, 0), block(1, 0, 2), block(2, 2, 0)];
+    let terms: [|selected_ir|::SelectedTerminatorEntry; 3] = [jump(1), branch(), return_value()];
+    mutable rows: [|selected_ir|::SelectedInstructionEntry; 2] = [
+        scalar(|selected_ir|::SEL_OP_MUL_RR, 3, 1, 2),
+        scalar(|selected_ir|::SEL_OP_ADD_RR, 2, 2, 3)
+    ];
+    check(|licm|::hoist_loop_invariants(@mutable blocks[..], @terms[..], @rows[..], 0, 3, 1, 1, 2) == 0);
+    rows[0].source_right_vreg = 1;
+    rows[0].memory_observable = true;
+    check(|licm|::hoist_loop_invariants(@mutable blocks[..], @terms[..], @rows[..], 0, 3, 1, 1, 2) == 0);
+    rows[0].memory_observable = false;
+    check(|licm|::hoist_loop_invariants(@mutable blocks[..], @terms[..], @rows[..], 0, 3, 1, 1, 0) == 0);
+    check(blocks[0].instructions_len == 0 && blocks[1].instructions_start == 0);
+    check(|licm|::hoist_loop_invariants(@mutable blocks[..], @terms[..], @rows[..], 0, 3, 1, 1, 2) == 1);
+    check(blocks[0].instructions_len == 1 && blocks[1].instructions_start == 1 && blocks[1].instructions_len == 1);
+    check(rows[0].destination_vreg == rows[1].source_right_vreg);
+}
+
+public machine test_join_select_and_effectful_arm()
+    satisfies PassesParityTests::run
+    crashes? Trap
+{
+    mutable blocks: [|selected_ir|::SelectedBlockEntry; 4] = [block(0, 0, 0), block(1, 0, 1), block(2, 1, 1), block(3, 2, 0)];
+    mutable terms: [|selected_ir|::SelectedTerminatorEntry; 4] = [branch(), jump(3), jump(3), return_value()];
+    mutable rows: [|selected_ir|::SelectedInstructionEntry; 2] = [
+        scalar(|selected_ir|::SEL_OP_COPY_I64, 3, 1, 0),
+        scalar(|selected_ir|::SEL_OP_STORE_MEM, 3, 2, 0)
+    ];
+    check(!|if_convert|::if_convert_diamonds(@mutable blocks[..], @mutable terms[..], @mutable rows[..], 0, 0, 1, 2, true, false));
+    check(rows[1].opcode == |selected_ir|::SEL_OP_STORE_MEM && terms[0].terminator_kind == |selected_ir|::SEL_TERM_COND_BRANCH);
+    rows[1].opcode = |selected_ir|::SEL_OP_COPY_I64;
+    check(!|if_convert|::if_convert_diamonds(@mutable blocks[..], @mutable terms[..], @mutable rows[..], 0, 0, 1, 2, true, true));
+    check(|if_convert|::if_convert_diamonds(@mutable blocks[..], @mutable terms[..], @mutable rows[..], 0, 0, 1, 2, true, false));
+    check(terms[0].terminator_kind == |selected_ir|::SEL_TERM_JUMP && terms[0].taken_target_block == 3 && blocks[0].instructions_len == 2);
+    check(rows[0].opcode == |selected_ir|::SEL_OP_CMP_ZERO && rows[0].writes_flags && rows[0].source_left_vreg == 0);
+    check(rows[1].opcode == |selected_ir|::SEL_OP_CSEL && rows[1].reads_flags && rows[1].auxiliary_kind == 2 && rows[1].destination_vreg == 3);
+    check(rows[1].source_left_vreg == 1 && rows[1].source_right_vreg == 2);
+}
+
+machine check_divisible(
+    dividend: u64,
+    divisor: u64
+)
+    requires divisor > 0
+    crashes? Trap
+{
+    let values: |magic|::Divisibility = |magic|::parameters(divisor);
+    let product: u64 = dividend *% values.inverse;
+    let shift: u64 = values.rotation as u64;
+    let rotated: u64 = match shift == 0 {
+        true -> product,
+        false -> (product >>% shift) | (product <<% (64 -% shift))
+    };
+    check((rotated <= values.limit) == (dividend % divisor == 0));
+}
+
+public machine test_magic_boundary_values()
+    satisfies PassesParityTests::run
+    crashes? Trap
+{
+    check_divisible(0, 3);
+    check_divisible(18446744073709551615u64, 3);
+    check_divisible(18446744073709551614u64, 3);
+    check_divisible(18446744073709551612u64, 6);
+    check_divisible(18446744073709551613u64, 6);
+    check_divisible(9223372036854775809u64, 9223372036854775809u64);
+    check_divisible(9223372036854775808u64, 9223372036854775809u64);
+}
+
+public machine test_remainder_zero_and_live_remainder()
+    satisfies PassesParityTests::run
+    crashes? Trap
+{
+    mutable input: [|selected_ir|::SelectedInstructionEntry; 3] = [
+        scalar(|selected_ir|::SEL_OP_REM_RR, 2, 0, 1),
+        |selected_ir|::SelectedInstructionEntry {
+            opcode: |selected_ir|::SEL_OP_CMP_ZERO,
+            register_class: |selected_ir|::SEL_REG_CLASS_FLAGS,
+            source_left_vreg: 2,
+            writes_flags: true,
+            ..
+        },
+        |selected_ir|::SelectedInstructionEntry {
+            opcode: |selected_ir|::SEL_OP_MAT_BOOL,
+            register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+            destination_vreg: 3,
+            reads_flags: true,
+            ..
+        }
+    ];
+    mutable output: [|selected_ir|::SelectedInstructionEntry; 6];
+    mutable facts: [|magic|::RegisterFacts; 4];
+    facts[1] = |magic|::RegisterFacts { definitions: 1, known: true, value: 6, .. };
+    facts[2] = |magic|::RegisterFacts { definitions: 1, uses: 2, .. };
+    mutable term: |selected_ir|::SelectedTerminatorEntry = return_value();
+    let live: |magic|::FoldResult = |magic|::fold_div_rem_magic(@input[..], @mutable output[..], @mutable term, @facts[..], 4, true, true, true);
+    check(live.consumed == 0 && live.next_register == 4);
+    facts[2].uses = 1;
+    let flags: |magic|::FoldResult = |magic|::fold_div_rem_magic(@input[..], @mutable output[..], @mutable term, @facts[..], 4, false, true, true);
+    check(flags.emitted == 0);
+    input[0].auxiliary_kind = 1;
+    let signed_result: |magic|::FoldResult = |magic|::fold_div_rem_magic(@input[..], @mutable output[..], @mutable term, @facts[..], 4, true, true, true);
+    check(signed_result.emitted == 0);
+    input[0].auxiliary_kind = 0;
+    let folded: |magic|::FoldResult = |magic|::fold_div_rem_magic(@input[..], @mutable output[..], @mutable term, @facts[..], 4, true, true, true);
+    check(folded.consumed == 3 && folded.emitted == 6 && folded.next_register == 8);
+    check(output[0].opcode == |selected_ir|::SEL_OP_MOV_IMM64 && output[0].immediate_value == 12297829382473034411u64);
+    check(output[1].opcode == |selected_ir|::SEL_OP_MUL_RR && output[1].destination_vreg == 6 && output[1].source_right_vreg == 4);
+    check(output[2].opcode == |selected_ir|::SEL_OP_ROR_RI && output[2].shift_amount == 1 && output[2].source_left_vreg == 6);
+    check(output[3].immediate_value == 3074457345618258602u64 && output[4].opcode == |selected_ir|::SEL_OP_CMP_RR);
+    check(output[4].source_left_vreg == 7 && output[4].source_right_vreg == 5 && output[5].auxiliary_kind == 4);
+}
+
+public machine test_odd_divisor_branch_and_ineligible_divisors()
+    satisfies PassesParityTests::run
+    crashes? Trap
+{
+    let input: [|selected_ir|::SelectedInstructionEntry; 2] = [
+        scalar(|selected_ir|::SEL_OP_REM_RR, 2, 0, 1),
+        |selected_ir|::SelectedInstructionEntry {
+            opcode: |selected_ir|::SEL_OP_CMP_RI,
+            register_class: |selected_ir|::SEL_REG_CLASS_FLAGS,
+            source_left_vreg: 2,
+            writes_flags: true,
+            ..
+        }
+    ];
+    mutable output: [|selected_ir|::SelectedInstructionEntry; 4];
+    mutable facts: [|magic|::RegisterFacts; 3];
+    facts[1] = |magic|::RegisterFacts { definitions: 1, known: true, value: 0, .. };
+    facts[2] = |magic|::RegisterFacts { definitions: 1, uses: 1, .. };
+    mutable term: |selected_ir|::SelectedTerminatorEntry = branch();
+    term.terminator_kind = |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH;
+    let zero: |magic|::FoldResult = |magic|::fold_div_rem_magic(@input[..], @mutable output[..], @mutable term, @facts[..], 3, true, true, true);
+    check(zero.emitted == 0 && term.branch_condition_kind == 2);
+    facts[1].value = 8;
+    let power: |magic|::FoldResult = |magic|::fold_div_rem_magic(@input[..], @mutable output[..], @mutable term, @facts[..], 3, true, true, true);
+    check(power.emitted == 0 && term.branch_condition_kind == 2);
+    facts[1].value = 3;
+    let short_output: |magic|::FoldResult = |magic|::fold_div_rem_magic(@input[..], @mutable output[0..3], @mutable term, @facts[..], 3, true, true, true);
+    check(short_output.emitted == 0 && term.branch_condition_kind == 2);
+    let odd: |magic|::FoldResult = |magic|::fold_div_rem_magic(@input[..], @mutable output[..], @mutable term, @facts[..], 3, true, true, true);
+    check(odd.emitted == 4 && odd.next_register == 6 && term.branch_condition_kind == 9);
+    check(term.taken_target_block == 1 && term.fallthrough_target_block == 2);
+    check(output[2].opcode == |selected_ir|::SEL_OP_MOV_IMM64 && output[2].immediate_value == 6148914691236517205u64);
+    check(output[3].opcode == |selected_ir|::SEL_OP_CMP_RR && output[3].source_left_vreg == 5 && output[3].source_right_vreg == 4);
+}
