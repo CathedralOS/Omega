@@ -171,7 +171,7 @@ public machine temporary(
     input: @|codec|::CanonicalPublishInput
 ) -> bool8 {
     let outcome: bool8 = match {
-        place.resident_source != 0 -> false,
+        place.resident_source != 0 || place.inherited_reference -> false,
         op != |lowered_program|::OP_CALL && op != |lowered_program|::OP_LOAD_LOCAL -> false,
         !writable(place.access) && place.access != |tags|::ACCESS_SHARED_BORROW -> false,
         _ -> is_referent_place(place, input)

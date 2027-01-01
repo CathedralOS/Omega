@@ -3110,7 +3110,6 @@ data OpExtractScratch [linear] {
     formations: |dynamic_buffer|::DynamicBuffer<|operational|::Formation>;
     succs: |dynamic_buffer|::DynamicBuffer<u64>;
     rows: |dynamic_buffer|::DynamicBuffer<|operational|::SuspensionRow>;
-    union_possible: u8;
 }
 
 data OpExtractScratchOutcome {
@@ -3161,8 +3160,7 @@ machine op_extract_scratch_create(
                                                     calls: move cls,
                                                     formations: move fms,
                                                     succs: move scs,
-                                                    rows: move rws,
-                                                    union_possible: 0u8
+                                                    rows: move rws
                                                 }
                                             }
                                     }
@@ -3219,6 +3217,7 @@ public machine verify_machine_operational(
                                 lowered_machine.sym_id,
                                 b_start,
                                 b_count,
+                                entry_idx,
                                 0u64,
                                 @mutable scratch
                             ) && build_op_formations(@mutable scratch, 0u64, false) && build_op_formations(@mutable scratch, 0u64, true);
@@ -3226,19 +3225,22 @@ public machine verify_machine_operational(
                                 true -> gate_fail(0u32, 0u32, |operational|::INCOMPLETE as u32),
                                 false -> {
                                     let own_w: |lowered_types|::WaitingContract = op_callee_waiting(program, lowered_machine.sym_id);
-                                    let own_pinned: u8 = op_waiting_mask(own_w, 1u8);
+                                    // A declared permission seeds the fixed point even when the
+                                    // only call carrying it is a recursive edge. Leave other
+                                    // axes unpinned so excess effects still fail publication.
+                                    let declared_axes: u8 = op_waiting_mask(own_w, 1u8);
                                     let owner: |operational|::OperationalMachine = |operational|::OperationalMachine {
                                         machine_id: machine_id,
                                         first: 0u64,
                                         limit: scratch.blocks.length,
                                         entry: entry_idx,
-                                        pinned: 0u8,
+                                        pinned: declared_axes,
                                         waiting: |operational|::WaitingContract {
                                             suspend_modality: own_w.suspend_modality,
                                             block_modality: own_w.block_modality
                                         },
                                         dependent: 0u8,
-                                        published: own_pinned & scratch.union_possible,
+                                        published: declared_axes,
                                         crashes: false,
                                         has_declaration: false,
                                         declaration: 0u8
@@ -3301,7 +3303,6 @@ public machine verify_machine_operational(
                                     true -> true,
                                     false -> {
                                         let site_id: u32 = |prep|::u64_to_u32_clamped(sc.calls.length +| 1u64);
-                                        sc.union_possible = sc.union_possible | poss;
                                         let needs_cross: bool8 = (poss & |operational|::SUSPEND) != 0u8;
                                         let cross_slot: u32 = match needs_cross {
                                             true -> |prep|::u64_to_u32_clamped(sc.rows.length +| 1u64),
@@ -3371,6 +3372,7 @@ public machine verify_machine_operational(
         owner_sym: u32,
         b_start: u64,
         b_count: u64,
+        entry_index: u64,
         slot: u64,
         sc: @mutable OpExtractScratch
     ) -> bool8
@@ -3387,20 +3389,23 @@ public machine verify_machine_operational(
                 let call_start: u64 = sc.calls.length;
                 let succ_start: u64 = sc.succs.length;
                 let insts_ok: bool8 = build_op_insts(prog, insts, machine_id, owner_sym, blk.inst_start as u64, blk.inst_count as u64, 0u64, sc);
+                let tail_symbol: u32 = match blk.terminator_kind == |lp_ir|::TERM_TAIL_CALL {
+                    true -> op_resolve_direct_callee_sym(prog, blk.term_val_a),
+                    false -> 0u32
+                };
+                // The tail formation belongs to the jump back to the machine entry.
+                let recursive_tail: bool8 = owner_sym != 0u32 && tail_symbol == owner_sym;
                 let tail_ok: bool8 = match !insts_ok || blk.terminator_kind != |lp_ir|::TERM_TAIL_CALL {
                     true -> insts_ok,
                     false -> {
-                        let t_sym: u32 = op_resolve_direct_callee_sym(prog, blk.term_val_a);
-                        let tw: |lowered_types|::WaitingContract = op_callee_waiting(prog, t_sym);
+                        let tw: |lowered_types|::WaitingContract = op_callee_waiting(prog, tail_symbol);
                         let tposs: u8 = op_waiting_mask(tw, 1u8);
                         let tguar: u8 = op_waiting_mask(tw, 2u8);
-                        let is_self_t: bool8 = owner_sym != 0u32 && t_sym == owner_sym;
-                        match !is_self_t && tposs == 0u8 && tguar == 0u8 {
+                        match !recursive_tail && tposs == 0u8 && tguar == 0u8 {
                             true -> true,
                             false -> {
-                                sc.union_possible = sc.union_possible | tposs;
                                 let t_site: u32 = |prep|::u64_to_u32_clamped(sc.calls.length +| 1u64);
-                                let t_needs_cross: bool8 = !is_self_t && (tposs & |operational|::SUSPEND) != 0u8;
+                                let t_needs_cross: bool8 = !recursive_tail && (tposs & |operational|::SUSPEND) != 0u8;
                                 let t_cross_slot: u32 = match t_needs_cross {
                                     true -> |prep|::u64_to_u32_clamped(sc.rows.length +| 1u64),
                                     false -> 0u32
@@ -3423,26 +3428,26 @@ public machine verify_machine_operational(
                                         machine_id: machine_id,
                                         formation: 0u64,
                                         site_id: t_site,
-                                        kind: match is_self_t {
+                                        kind: match recursive_tail {
                                             true -> |operational|::DIRECT,
                                             false -> |operational|::BOUNDARY
                                         },
                                         callee: 0u64,
                                         origin_start: 0u64,
                                         origin_end: 0u64,
-                                        has_envelope: !is_self_t,
-                                        envelope: match is_self_t {
+                                        has_envelope: !recursive_tail,
+                                        envelope: match recursive_tail {
                                             true -> 0u8,
                                             false -> tposs
                                         },
                                         contract_id: 0u32,
                                         resolved_contract_id: 0u32,
-                                        invocation_count: match is_self_t {
+                                        invocation_count: match recursive_tail {
                                             true -> 0u32,
                                             false -> 1u32
                                         },
-                                        edge: is_self_t,
-                                        tail: is_self_t,
+                                        edge: recursive_tail,
+                                        tail: recursive_tail,
                                         authored: false,
                                         possible: tposs,
                                         guaranteed: tguar,
@@ -3472,7 +3477,11 @@ public machine verify_machine_operational(
                                     map_block_to_local_slot(blk.term_target_false, b_start, b_count)
                                 ),
                             |lp_ir|::TERM_RETURN -> true,
-                            |lp_ir|::TERM_TAIL_CALL -> true,
+                            |lp_ir|::TERM_TAIL_CALL ->
+                                match recursive_tail {
+                                    true -> |dynamic_buffer|::push_in_place::<u64>(@mutable sc.succs, entry_index),
+                                    false -> true
+                                },
                             |lp_ir|::TERM_CRASH -> true,
                             _ -> false
                         }
@@ -3481,7 +3490,11 @@ public machine verify_machine_operational(
                     |lp_ir|::TERM_JUMP -> |operational|::JUMP,
                     |lp_ir|::TERM_BRANCH -> |operational|::CONDITIONAL,
                     |lp_ir|::TERM_RETURN -> |operational|::NORMAL_RETURN,
-                    |lp_ir|::TERM_TAIL_CALL -> |operational|::NORMAL_RETURN,
+                    |lp_ir|::TERM_TAIL_CALL ->
+                        match recursive_tail {
+                            true -> |operational|::JUMP,
+                            false -> |operational|::NORMAL_RETURN
+                        },
                     |lp_ir|::TERM_CRASH -> |operational|::NO_RETURN,
                     _ -> 0u8
                 };
@@ -3497,7 +3510,7 @@ public machine verify_machine_operational(
                 );
                 match !push_ok {
                     true -> false,
-                    false -> build_op_blocks(prog, blocks, insts, machine_id, owner_sym, b_start, b_count, slot + 1u64, sc)
+                    false -> build_op_blocks(prog, blocks, insts, machine_id, owner_sym, b_start, b_count, entry_index, slot + 1u64, sc)
                 }
             }
         };
