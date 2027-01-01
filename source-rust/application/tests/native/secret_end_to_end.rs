@@ -169,6 +169,31 @@ machine assert_true(cond: bool)
     }}
 }}
 
+machine zero_byte(target: @mutable u8)
+    reaches none
+{{
+    $target = 0u8;
+}}
+
+machine zero_bytes(buf: @mutable [u8], remaining: u64)
+    requires remaining <= buf.length
+    terminates by remaining
+    reaches none
+{{
+    transition remaining > 0u64 {{
+        false -> {{}},
+        true -> step(buf, remaining)
+    }}
+    machine step(buf: @mutable [u8], remaining: u64)
+        requires remaining > 0u64 && remaining <= buf.length
+        terminates by remaining
+    {{
+        let idx: u64 = remaining - 1u64;
+        zero_byte(@mutable buf[idx]);
+        zero_bytes(buf, idx)
+    }}
+}}
+
 public machine test_public_and_secret_parity()
     satisfies SecretE2eTests::run
     reaches |secret|::Declassification
@@ -186,11 +211,19 @@ public machine test_public_and_secret_parity()
     assert_true(secret_releasing_caller(@a[..], @b_same[..], 111u32, 222u32) == 111u32);
     assert_true(secret_releasing_caller(@a[..], @b_diff_head[..], 111u32, 222u32) == 222u32);
     assert_true(secret_releasing_caller(@a[..], @b_diff_tail[..], 111u32, 222u32) == 222u32);
-    // Verify `[Secret<u8>; 4]` forms a typed `@mutable [Secret<u8>]` element view.
+    // Verify `[Secret<u8>; 4]` supports direct element stores and forms a typed
+    // `@mutable [Secret<u8>]` element view even when public `[u8; 4]` coexists.
     mutable secret_buf: [|secret|::Secret<u8>; 4];
+    secret_buf[1u64] = 0xA5u8 as |secret|::Secret<u8>;
     let sec_view: @mutable [|secret|::Secret<u8>] = @mutable secret_buf[..];
     sec_view[0u64] = 0x5Au8 as |secret|::Secret<u8>;
     assert_true(|secret|::declassify(secret_buf[0u64]) == 0x5Au8);
+    assert_true(|secret|::declassify(secret_buf[1u64]) == 0xA5u8);
+    // Verify `@mutable u8` borrowed byte-element calls coexist with `@[Secret<u8>]`
+    // in the same module without triggering primitive-carrier ambiguity in target lowering.
+    mutable scratch: [u8; 4] = [0x11u8, 0x22u8, 0x33u8, 0x44u8];
+    zero_bytes(@mutable scratch[..], 4u64);
+    assert_true(scratch[0u64] == 0u8 && scratch[3u64] == 0u8);
 }}
 "#
     );

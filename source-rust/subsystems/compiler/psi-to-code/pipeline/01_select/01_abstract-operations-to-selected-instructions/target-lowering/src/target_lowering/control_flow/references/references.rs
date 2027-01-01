@@ -28,7 +28,7 @@ use abstract_operations::{AbstractFunction, AbstractOperation};
 use optimization_unit_semantics::access_references::validate_backing;
 use optimization_unit_semantics::descriptor_results::access_results::agree;
 use optimization_unit_semantics::descriptor_results::access_results::reconcile;
-use optimization_unit_semantics::structural_borrowed_storage_projection;
+use optimization_unit_semantics::structural_borrowed_storage_projection_expected;
 use semantic_vocabulary::{PlaceId, StructuralTypeId};
 use target_operations::{ReferenceRoot, TargetAccessInterpretation};
 use target_operations::{TargetStructuralArgument, TargetStructuralParameter, TargetUnitOperation};
@@ -96,7 +96,10 @@ pub(crate) use projection::{
     reference_call_argument, reference_source_type, referent, referent_projection,
     window_projection,
 };
-use projection::{reference_leaf, reference_leaf_following, source_contract, storage_projection};
+use projection::{
+    reference_leaf, reference_leaf_following, source_contract, storage_projection,
+    storage_projection_expected,
+};
 pub(crate) use stored_calls::{commit as commit_stored_effects, stage as stage_stored_effects};
 pub(crate) use verified_optimization_input::reference_slots::StoredEffectCatalog;
 

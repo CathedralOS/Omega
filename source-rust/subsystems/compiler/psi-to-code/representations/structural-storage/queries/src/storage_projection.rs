@@ -282,6 +282,41 @@ mod tests {
         assert!(byte.matches(types.iter(), byte));
         assert!(!byte.matches(types.iter(), wide));
     }
+
+    #[test]
+    fn borrowed_projection_disambiguates_duplicate_primitive_scalar_carriers() {
+        let u8_scalar = semantic_vocabulary::ScalarType::Integer(
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 8)
+                .unwrap(),
+        );
+        // Simulate a module carrying both a public `u8` carrier (`id 2`) and a
+        // secret `Secret<u8>` carrier (`id 3`) alongside a borrowed byte view (`id 1`).
+        let types = [
+            declaration(1, StructuralTypeShape::ByteSequence(VIEW)),
+            declaration(2, StructuralTypeShape::PrimitiveScalar(u8_scalar)),
+            declaration(3, StructuralTypeShape::PrimitiveScalar(u8_scalar)),
+        ];
+        assert_eq!(
+            super::structural_borrowed_storage_projection_expected(
+                types.iter(),
+                type_id(1),
+                &[StructuralPathSegment::FixedIndex(0)],
+                StructuralAccess::MutableBorrow,
+                Some(type_id(2)),
+            ),
+            Some(StructuralStorageProjection::Endpoint(type_id(2)))
+        );
+        assert_eq!(
+            super::structural_borrowed_storage_projection_expected(
+                types.iter(),
+                type_id(1),
+                &[StructuralPathSegment::FixedIndex(0)],
+                StructuralAccess::MutableBorrow,
+                None,
+            ),
+            Some(StructuralStorageProjection::ScalarField(u8_scalar))
+        );
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -374,17 +409,34 @@ pub fn structural_borrowed_storage_projection<'types>(
     path: &[StructuralPathSegment],
     access: terminal_psi::StructuralAccess,
 ) -> Option<StructuralStorageProjection> {
+    structural_borrowed_storage_projection_expected(declarations, root, path, access, None)
+}
+
+pub fn structural_borrowed_storage_projection_expected<'types>(
+    declarations: impl StructuralDeclarations<'types>,
+    root: StructuralTypeId,
+    path: &[StructuralPathSegment],
+    access: terminal_psi::StructuralAccess,
+    expected: Option<StructuralTypeId>,
+) -> Option<StructuralStorageProjection> {
     if access != terminal_psi::StructuralAccess::Owned
         && let Some(endpoint) = terminal_semantics::borrowed_primitive_projection_declaration(
             declarations.clone(),
             root,
             path,
-            None,
+            expected,
         )
     {
         return Some(StructuralStorageProjection::Endpoint(endpoint));
     }
-    structural_storage_projection(declarations, root, path)
+    structural_storage_projection(declarations.clone(), root, path).or_else(|| {
+        (access != terminal_psi::StructuralAccess::Owned && expected.is_none())
+            .then(|| {
+                terminal_semantics::primitive_read_projection_type(declarations, root, path)
+                    .map(StructuralStorageProjection::ScalarField)
+            })
+            .flatten()
+    })
 }
 
 fn byte_field<'types>(
