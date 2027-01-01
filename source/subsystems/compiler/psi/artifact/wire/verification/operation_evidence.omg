@@ -1271,8 +1271,8 @@ public machine receive_unpacked_psioevd_v4(
     );
     let pool_mark: |terms|::ArenaMark = |terms|::arena_mark(@read_core.arena);
     let outcome: Receipt = match !pool_res.ok || count > |wire|::U32_MAX_U64 || pool_res.next > body_end || count >(body_end - pool_res.next) / 9u64
-            || (rows.length - body_end != count * 32u64 && (rows.length - body_end != count * 72u64 || require_ordered || expected_machine_id != 0u64
-            || scratch.length != 0u64 || goals.length != 0u64 || !enforce_machine_bound)) || !clear_projection(@mutable rows[body_end + count * 32u64..]) {
+            || rows.length - body_end < count * 32u64 || (rows.length - body_end != count * 32u64 && (rows.length - body_end != count * 72u64
+            || require_ordered || expected_machine_id != 0u64 || scratch.length != 0u64 || goals.length != 0u64 || !enforce_machine_bound)) || !clear_projection(@mutable rows[body_end + count * 32u64..]) {
         true -> Receipt::Invalid,
         false -> {
             let layout: ColumnLayout = scan_v3_columns(@rows[..body_end], pool_res.next, pool_res.count, count, read_core);
