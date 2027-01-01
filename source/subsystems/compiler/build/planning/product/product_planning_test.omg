@@ -1,6 +1,7 @@
 use {backend_target}/target_profile.omg as catalog;
 use checked_product.omg;
 use build_constant_rejoin.omg;
+use wire_compatibility.omg as wire_compat;
 
 public trait BuildPlanningProductTests {
     machine run()
@@ -550,4 +551,282 @@ public machine test_build_constant_rejoin_and_provider_provenance()
 
     // Pure-machine constant ignores target provider selection differences.
     require_true(|build_constant_rejoin|::verify_multi_target_const_provider_agreement(false, @diverging_targets[..]).status == |build_constant_rejoin|::REJOIN_OK);
+}
+
+machine bytes_contains(
+    haystack: @[u8],
+    haystack_len: u64,
+    needle: @[u8]
+) -> bool8
+    requires haystack_len <= haystack.length
+{
+    let outcome: bool8 = match needle.length == 0u64 {
+        true -> true,
+        false ->
+            match needle.length > haystack_len {
+                true -> false,
+                false -> scan(haystack, haystack_len - needle.length, needle, 0u64)
+            }
+    };
+    outcome
+
+    machine scan(
+        buf: @[u8],
+        max_start: u64,
+        pat: @[u8],
+        start: u64
+    ) -> bool8
+        requires pat.length <= buf.length && max_start <= buf.length - pat.length && start <= max_start
+        terminates by max_start - start
+    {
+        let matched: bool8 = match eq_at(buf, start, pat, 0u64) {
+            true -> true,
+            false ->
+                match start < max_start {
+                    true -> scan(buf, max_start, pat, start + 1u64),
+                    false -> false
+                }
+        };
+        matched
+    }
+
+    machine eq_at(
+        buf: @[u8],
+        start: u64,
+        pat: @[u8],
+        offset: u64
+    ) -> bool8
+        requires pat.length <= buf.length && start <= buf.length - pat.length && offset <= pat.length
+        terminates by pat.length - offset
+    {
+        let same: bool8 = match offset < pat.length {
+            false -> true,
+            true ->
+                match buf[start + offset] == pat[offset] {
+                    true -> eq_at(buf, start, pat, offset + 1u64),
+                    false -> false
+                }
+        };
+        same
+    }
+}
+
+public machine test_directional_wire_compatibility_evaluator_and_report()
+    satisfies BuildPlanningProductTests::run
+    crashes? Trap
+{
+    let local_fields: [|wire_compat|::WireSchemaField; 2] = [
+        |wire_compat|::WireSchemaField { number: 1u64, type_id: 100u64, is_optional: false },
+        |wire_compat|::WireSchemaField { number: 2u64, type_id: 200u64, is_optional: true }
+    ];
+    let local_retired: [u64; 1] = [9u64];
+    let peer_fields: [|wire_compat|::WireSchemaField; 2] = [
+        |wire_compat|::WireSchemaField { number: 1u64, type_id: 100u64, is_optional: false },
+        |wire_compat|::WireSchemaField { number: 3u64, type_id: 300u64, is_optional: false }
+    ];
+    let empty_retired: [u64; 0] = [];
+    let empty_migrations: [|wire_compat|::MigrationEdge; 0] = [];
+
+    let strict_codec: |wire_compat|::WireCodecEvidence = |wire_compat|::WireCodecEvidence {
+        decoder_kind: |wire_compat|::DECODE_STRICT,
+        decoder_checked: true,
+        decoder_provenance: |wire_compat|::PROVENANCE_DERIVED,
+        has_checked_encode: true,
+        canonical_proved: false,
+        encode_provenance: |wire_compat|::PROVENANCE_ADMITTED_PROVIDER
+    };
+    let projecting_codec: |wire_compat|::WireCodecEvidence = |wire_compat|::WireCodecEvidence {
+        decoder_kind: |wire_compat|::DECODE_PROJECTING,
+        decoder_checked: true,
+        decoder_provenance: |wire_compat|::PROVENANCE_DERIVED,
+        has_checked_encode: false,
+        canonical_proved: false,
+        encode_provenance: |wire_compat|::PROVENANCE_NONE
+    };
+    let preserving_canonical_codec: |wire_compat|::WireCodecEvidence = |wire_compat|::WireCodecEvidence {
+        decoder_kind: |wire_compat|::DECODE_PRESERVING,
+        decoder_checked: true,
+        decoder_provenance: |wire_compat|::PROVENANCE_DERIVED,
+        has_checked_encode: true,
+        canonical_proved: true,
+        encode_provenance: |wire_compat|::PROVENANCE_DERIVED
+    };
+
+    // Negative twin 1: StrictDecode & ProjectingDecode NEVER satisfy PreserveUnknown.
+    let same_fields: [|wire_compat|::WireSchemaField; 1] = [|wire_compat|::WireSchemaField { number: 1u64, type_id: 100u64, is_optional: false }];
+    let strict_preserve_demand: |checked_product|::WireCompatibilityDemand = |checked_product|::WireCompatibilityDemand {
+        edge_symbol: 1u64,
+        lineage_symbol: 2u64,
+        local_symbol: 10u64,
+        peer_symbol: 11u64,
+        demanded_facts_mask: |wire_compat|::FACT_READABLE | |wire_compat|::FACT_PRESERVE_UNKNOWN
+    };
+    let strict_preserve: |wire_compat|::WireEvaluationOutcome = |checked_product|::evaluate_wire_compatibility_demand(
+        strict_preserve_demand,
+        @same_fields[..],
+        @empty_retired[..],
+        @same_fields[..],
+        @empty_retired[..],
+        strict_codec,
+        strict_codec,
+        @empty_migrations[..]
+    );
+    require_true(strict_preserve.status == |wire_compat|::WIRE_EVAL_ERR_UNMET_DEMAND);
+    require_true(strict_preserve.readable_reason == |wire_compat|::REASON_SATISFIED);
+    require_true(strict_preserve.preserve_unknown_reason == |wire_compat|::REASON_STRICT_CANNOT_PRESERVE);
+
+    let proj_preserve: |wire_compat|::WireEvaluationOutcome = |checked_product|::evaluate_wire_compatibility_demand(
+        strict_preserve_demand,
+        @same_fields[..],
+        @empty_retired[..],
+        @same_fields[..],
+        @empty_retired[..],
+        projecting_codec,
+        projecting_codec,
+        @empty_migrations[..]
+    );
+    require_true(proj_preserve.status == |wire_compat|::WIRE_EVAL_ERR_UNMET_DEMAND);
+    require_true(proj_preserve.preserve_unknown_reason == |wire_compat|::REASON_PROJECTING_CANNOT_PRESERVE);
+
+    // Negative twin 2: Retired #9 reused in Peer or missing required field fails Readable.
+    let peer_reusing_retired: [|wire_compat|::WireSchemaField; 2] = [
+        |wire_compat|::WireSchemaField { number: 1u64, type_id: 100u64, is_optional: false },
+        |wire_compat|::WireSchemaField { number: 9u64, type_id: 999u64, is_optional: false }
+    ];
+    let readable_demand: |checked_product|::WireCompatibilityDemand = |checked_product|::WireCompatibilityDemand {
+        edge_symbol: 1u64,
+        lineage_symbol: 2u64,
+        local_symbol: 12u64,
+        peer_symbol: 10u64,
+        demanded_facts_mask: |wire_compat|::FACT_READABLE
+    };
+    let retired_fail: |wire_compat|::WireEvaluationOutcome = |checked_product|::evaluate_wire_compatibility_demand(
+        readable_demand,
+        @local_fields[..],
+        @local_retired[..],
+        @peer_reusing_retired[..],
+        @empty_retired[..],
+        preserving_canonical_codec,
+        strict_codec,
+        @empty_migrations[..]
+    );
+    require_true(retired_fail.status == |wire_compat|::WIRE_EVAL_ERR_UNMET_DEMAND);
+    require_true(retired_fail.readable_reason == |wire_compat|::REASON_RETIRED_COLLISION);
+
+    // Negative twin 3: Wrong Lineage or broken multi-hop chain fails CompleteMigration.
+    let mig_demand: |checked_product|::WireCompatibilityDemand = |checked_product|::WireCompatibilityDemand {
+        edge_symbol: 1u64,
+        lineage_symbol: 2u64,
+        local_symbol: 12u64,
+        peer_symbol: 10u64,
+        demanded_facts_mask: |wire_compat|::FACT_COMPLETE_MIGRATION
+    };
+    let wrong_lineage_edges: [|wire_compat|::MigrationEdge; 1] = [|wire_compat|::MigrationEdge { lineage_symbol: 99u64, old_symbol: 10u64, new_symbol: 12u64, is_checked: true }];
+    let wrong_lineage_res: |wire_compat|::WireEvaluationOutcome = |checked_product|::evaluate_wire_compatibility_demand(
+        mig_demand,
+        @local_fields[..],
+        @local_retired[..],
+        @peer_fields[..],
+        @empty_retired[..],
+        preserving_canonical_codec,
+        strict_codec,
+        @wrong_lineage_edges[..]
+    );
+    require_true(wrong_lineage_res.status == |wire_compat|::WIRE_EVAL_ERR_UNMET_DEMAND);
+    require_true(wrong_lineage_res.complete_migration_reason == |wire_compat|::REASON_MIGRATION_MISSING);
+
+    // Negative twin 4: Unproved canonical encode fails Canonical.
+    let canonical_demand: |checked_product|::WireCompatibilityDemand = |checked_product|::WireCompatibilityDemand {
+        edge_symbol: 1u64,
+        lineage_symbol: 2u64,
+        local_symbol: 12u64,
+        peer_symbol: 10u64,
+        demanded_facts_mask: |wire_compat|::FACT_CANONICAL
+    };
+    let unproved_canonical: |wire_compat|::WireEvaluationOutcome = |checked_product|::evaluate_wire_compatibility_demand(
+        canonical_demand,
+        @local_fields[..],
+        @local_retired[..],
+        @peer_fields[..],
+        @empty_retired[..],
+        strict_codec,
+        strict_codec,
+        @empty_migrations[..]
+    );
+    require_true(unproved_canonical.status == |wire_compat|::WIRE_EVAL_ERR_UNMET_DEMAND);
+    require_true(unproved_canonical.canonical_reason == |wire_compat|::REASON_CANONICAL_UNPROVED);
+
+    // Positive twin 1: Omitted unmet facts pass; deterministic report renders all 5 facts.
+    let omitted_ok: |wire_compat|::WireEvaluationOutcome = |checked_product|::evaluate_wire_compatibility_demand(
+        readable_demand,
+        @local_fields[..],
+        @local_retired[..],
+        @peer_fields[..],
+        @empty_retired[..],
+        projecting_codec,
+        strict_codec,
+        @empty_migrations[..]
+    );
+    require_true(omitted_ok.status == |wire_compat|::WIRE_EVAL_OK);
+    mutable report_buf: [u8; 512];
+    let written: u64 = |wire_compat|::format_wire_protocol_report(@mutable report_buf[..], readable_demand.demanded_facts_mask, omitted_ok, projecting_codec);
+    require_true(written > 0u64);
+    require_true(bytes_contains(@report_buf[..], written, "Readable [demanded] SATISFIED"));
+    require_true(bytes_contains(@report_buf[..], written, "PreserveUnknown [omitted] UNMET"));
+    require_true(bytes_contains(@report_buf[..], written, "Canonical [omitted] UNMET"));
+
+    // Positive twin 2: Valid PreservingDecode + proved Canonical + 2-hop FormatMigration passes.
+    let two_hop_edges: [|wire_compat|::MigrationEdge; 2] = [
+        |wire_compat|::MigrationEdge {
+            lineage_symbol: 2u64,
+            old_symbol: 10u64,
+            new_symbol: 11u64,
+            is_checked: true
+        },
+        |wire_compat|::MigrationEdge {
+            lineage_symbol: 2u64,
+            old_symbol: 11u64,
+            new_symbol: 12u64,
+            is_checked: true
+        }
+    ];
+    let full_demand: |checked_product|::WireCompatibilityDemand = |checked_product|::WireCompatibilityDemand {
+        edge_symbol: 1u64,
+        lineage_symbol: 2u64,
+        local_symbol: 12u64,
+        peer_symbol: 10u64,
+        demanded_facts_mask: |wire_compat|::FACT_READABLE | |wire_compat|::FACT_PRESERVE_UNKNOWN | |wire_compat|::FACT_CANONICAL | |wire_compat|::FACT_COMPLETE_MIGRATION
+    };
+    let full_ok: |wire_compat|::WireEvaluationOutcome = |checked_product|::evaluate_wire_compatibility_demand(
+        full_demand,
+        @local_fields[..],
+        @local_retired[..],
+        @peer_fields[..],
+        @empty_retired[..],
+        preserving_canonical_codec,
+        strict_codec,
+        @two_hop_edges[..]
+    );
+    require_true(full_ok.status == |wire_compat|::WIRE_EVAL_OK);
+    require_true(full_ok.migration_hops == 2u64);
+
+    // Positive twin 3: 0-hop Peer == Local satisfies CompleteMigration.
+    let zero_hop_demand: |checked_product|::WireCompatibilityDemand = |checked_product|::WireCompatibilityDemand {
+        edge_symbol: 1u64,
+        lineage_symbol: 2u64,
+        local_symbol: 12u64,
+        peer_symbol: 12u64,
+        demanded_facts_mask: |wire_compat|::FACT_COMPLETE_MIGRATION
+    };
+    let zero_hop_ok: |wire_compat|::WireEvaluationOutcome = |checked_product|::evaluate_wire_compatibility_demand(
+        zero_hop_demand,
+        @local_fields[..],
+        @local_retired[..],
+        @local_fields[..],
+        @local_retired[..],
+        strict_codec,
+        strict_codec,
+        @empty_migrations[..]
+    );
+    require_true(zero_hop_ok.status == |wire_compat|::WIRE_EVAL_OK && zero_hop_ok.migration_hops == 0u64);
 }

@@ -744,6 +744,23 @@ pub(in super::super) fn compile_product_for_extent_target(
     }
     let is_subject_source =
         |id: source_text::SourceId| user_product_sources.get(id.0).copied().unwrap_or(false);
+    if !prepared_product
+        .policy
+        .declarations
+        .wire_compatibility
+        .is_empty()
+    {
+        for symbol_raw in declarations::wire_compatibility::collect_wire_conformance_root_symbols(
+            &typed.ast,
+            &typed.dense_index,
+            &typed.resolved,
+            &source.parsed.files,
+        ) {
+            if root_membership.insert(symbol_raw, ()).is_none() {
+                extra_root_symbols.push(symbol_raw);
+            }
+        }
+    }
     if review_all || declaration_only {
         // Ordinary declaration products own roots only in their selected
         // subject. Dependency machines enter through calls and selected providers.
@@ -1929,6 +1946,32 @@ pub(in super::super) fn compile_product_for_extent_target(
             |symbol| extracted.machine_for_symbol(symbol.raw()),
         )
     };
+    let wire_compatibility_snapshot = if prepared_product
+        .policy
+        .declarations
+        .wire_compatibility
+        .is_empty()
+    {
+        None
+    } else {
+        let selected_conformance_symbols: Vec<u32> = prepared_provider_selections
+            .iter()
+            .filter(|selection| selection.selected && selection.conformance_symbol_id != 0)
+            .map(|selection| selection.conformance_symbol_id)
+            .collect();
+        Some(
+            declarations::wire_compatibility::capture_wire_compatibility_snapshot(
+                &typed.ast,
+                &typed.dense_index,
+                &typed.resolved,
+                &typed.typed,
+                &source.parsed.files,
+                &prepared_product.policy.declarations.wire_compatibility,
+                &selected_conformance_symbols,
+                &|symbol| extracted.machine_for_symbol(symbol.raw()),
+            ),
+        )
+    };
     // Drop Stage 01–04 frontend tables completely BEFORE Chi -> Psi elaboration
     // allocates `TerminalModule` and `CheckTables`, keeping `typed` only for
     // package review mode where `PackageDeclarations` retains it.
@@ -2366,6 +2409,17 @@ pub(in super::super) fn compile_product_for_extent_target(
         &prepared_provider_selections,
         &prepared_product.policy.grants,
     )?;
+    if let Some(snapshot) = wire_compatibility_snapshot {
+        let evaluation = declarations::wire_compatibility::evaluate_wire_compatibility(
+            &snapshot,
+            checked.program().module(),
+        );
+        let is_ok = evaluation.is_ok();
+        prepared_product.policy.wire_protocol_report = Some(evaluation.report);
+        if !is_ok {
+            return Err(evaluation.refusals.into_vec());
+        }
+    }
     drop(validation);
     let advisories = timings.record_result(stages::ADVISORIES, || {
         Ok::<_, Vec<Diagnostic>>(accepted_advisories.get().to_vec())
