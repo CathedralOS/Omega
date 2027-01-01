@@ -6,6 +6,7 @@ use {omega}/language/core/collections/byte_observation.omg;
 // Linux's default 8 MiB stack limit.
 
 use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg;
 use {compiler_foundation}/language-core/machine/cpu_features.omg;
 use {interpreter_byte_sequences}/byte_sequences.omg;
@@ -13,6 +14,7 @@ use {interpreter_byte_sequences}/predicates/equality.omg as byte_sequence_equali
 use {interpreter_byte_sequences}/predicates/predicate.omg as byte_sequence_predicate;
 use {interpreter_byte_sequences}/access/storage.omg as byte_sequence_storage;
 use {interpreter_byte_sequences}/access/write.omg as byte_sequence_write;
+use {interpreter_host_executable_installation}/executable_installation.omg as exec_install;
 use {interpreter_numeric_imports}/numeric_imports.omg;
 use {interpreter_memory_extents}/loans_and_claims.omg;
 use {interpreter_storage_access}/storage_access.omg;
@@ -51,6 +53,7 @@ const SMALL_INDEX_THRESHOLD: u64 = 64u64;
 const MIN_HASH_SLOTS: u64 = 128u64;
 const MAX_U32_ENTRY_INDEX: u64 = 4294967294u64;
 public const MAX_U64: u64 = 18446744073709551615u64;
+public const PLACEMENT_PHASE_ABSENT: u8 = 255u8;
 
 public const PLACE_EMPTY: u8 = 0u8;
 public const PLACE_HOME: u8 = 1u8;
@@ -562,6 +565,196 @@ public data OptionalBuffer<T [copy]> {
     inner: OptionalBufferInner<T>;
 }
 
+public data OptionalPlacementBufferInner {
+    case Empty;
+    case Live(buffer: |vm_pages|::PageBuffer<|exec_install|::HostExecutableReceiverGate>);
+}
+
+public data OptionalPlacementBuffer {
+    inner: OptionalPlacementBufferInner;
+    length: u64;
+}
+
+machine placement_buf_empty(
+) -> OptionalPlacementBuffer
+    reaches none
+{
+    OptionalPlacementBuffer { inner: OptionalPlacementBufferInner::Empty, length: 0u64 }
+}
+
+machine placement_buf_release_inner(
+    inner: OptionalPlacementBufferInner
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    transition move inner {
+        OptionalPlacementBufferInner::Empty -> {},
+        OptionalPlacementBufferInner::Live { buffer } -> |vm_pages|::release_plain::<|exec_install|::HostExecutableReceiverGate>(move buffer)
+    }
+}
+
+machine placement_buf_release(
+    slot: OptionalPlacementBuffer
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let OptionalPlacementBuffer { inner, length as _ } = move slot;
+    placement_buf_release_inner(move inner);
+}
+
+machine placement_buf_clear(
+    slot: @mutable OptionalPlacementBuffer
+)
+    reaches none
+{
+    slot.length = 0u64;
+}
+
+machine swap_placement_buffer_inner(
+    slot: @mutable OptionalPlacementBufferInner,
+    replacement: OptionalPlacementBufferInner
+) -> OptionalPlacementBufferInner
+    reaches none
+{
+    let previous: OptionalPlacementBufferInner = move $slot;
+    $slot = move replacement;
+    move previous
+}
+
+machine swap_placement_gate(
+    slot: @mutable |exec_install|::HostExecutableReceiverGate,
+    replacement: |exec_install|::HostExecutableReceiverGate
+) -> |exec_install|::HostExecutableReceiverGate
+    reaches none
+{
+    let previous: |exec_install|::HostExecutableReceiverGate = move $slot;
+    $slot = move replacement;
+    move previous
+}
+
+machine move_placement_gates_loop(
+    source_gates: @mutable [|exec_install|::HostExecutableReceiverGate],
+    destination_gates: @mutable [|exec_install|::HostExecutableReceiverGate],
+    copy_index: u64,
+    copy_count: u64
+)
+    requires copy_index <= copy_count && copy_count <= source_gates.length && copy_count <= destination_gates.length
+    reaches none
+    terminates by copy_count - copy_index
+{
+    match copy_index >= copy_count {
+        true -> {},
+        false -> {
+            let placeholder_result: |exec_install|::InstallationResult = |exec_install|::new_writable(0u64, 0u64);
+            let |exec_install|::InstallationResult { status as _, gate as placeholder_gate } = move placeholder_result;
+            let moved_gate: |exec_install|::HostExecutableReceiverGate = swap_placement_gate(@mutable source_gates[copy_index], move placeholder_gate);
+            destination_gates[copy_index] = move moved_gate;
+        }
+    };
+    transition copy_index >= copy_count {
+        true -> {},
+        false -> move_placement_gates_loop(source_gates, destination_gates, copy_index + 1u64, copy_count)
+    }
+}
+
+machine placement_buf_append_at(
+    slot: @mutable OptionalPlacementBuffer,
+    target_index: u64,
+    gate: |exec_install|::HostExecutableReceiverGate
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let needs_grow: bool8 = match @slot.inner {
+        OptionalPlacementBufferInner::Empty -> true,
+        OptionalPlacementBufferInner::Live { buffer } -> target_index >= buffer.count
+    };
+    let outcome: bool8 = match needs_grow {
+        false -> {
+            let wrote: bool8 = match @mutable slot.inner {
+                OptionalPlacementBufferInner::Empty -> false,
+                OptionalPlacementBufferInner::Live { buffer } -> {
+                    let gates: @mutable [|exec_install|::HostExecutableReceiverGate] = |vm_pages|::as_mut_slice::<|exec_install|::HostExecutableReceiverGate>(@mutable buffer);
+                    match target_index < gates.length {
+                        false -> false,
+                        true -> {
+                            gates[target_index] = move gate;
+                            true
+                        }
+                    }
+                }
+            };
+            match wrote {
+                false -> false,
+                true -> {
+                    let required_length: u64 = target_index +| 1u64;
+                    match required_length > slot.length {
+                        true -> {
+                            slot.length = required_length;
+                        },
+                        false -> {}
+                    };
+                    true
+                }
+            }
+        },
+        true -> {
+            let current_capacity: u64 = match @slot.inner {
+                OptionalPlacementBufferInner::Empty -> 0u64,
+                OptionalPlacementBufferInner::Live { buffer } -> buffer.count
+            };
+            match target_index == MAX_U64 {
+                true -> false,
+                false -> {
+                    let minimum_needed: u64 = target_index + 1u64;
+                    let doubled_capacity: u64 = match current_capacity == 0u64 {
+                        true -> 16u64,
+                        false ->
+                            match current_capacity <= MAX_U64 / 2u64 {
+                                true -> current_capacity * 2u64,
+                                false -> MAX_U64
+                            }
+                    };
+                    let next_capacity: u64 = max_u64(doubled_capacity, minimum_needed);
+                    match |vm_pages|::allocate_zeroed::<|exec_install|::HostExecutableReceiverGate>(next_capacity) {
+                        |vm_pages|::ZeroedAllocation::Failed -> false,
+                        |vm_pages|::ZeroedAllocation::Ready { storage as fresh_storage } -> {
+                            mutable new_buffer: |vm_pages|::PageBuffer<|exec_install|::HostExecutableReceiverGate> = move fresh_storage;
+                            let existing_length: u64 = slot.length;
+                            match @mutable slot.inner {
+                                OptionalPlacementBufferInner::Empty -> {},
+                                OptionalPlacementBufferInner::Live { buffer as old_buffer } -> {
+                                    let source_gates: @mutable [|exec_install|::HostExecutableReceiverGate] = |vm_pages|::as_mut_slice::<|exec_install|::HostExecutableReceiverGate>(@mutable old_buffer);
+                                    let destination_gates: @mutable [|exec_install|::HostExecutableReceiverGate] = |vm_pages|::as_mut_slice::<|exec_install|::HostExecutableReceiverGate>(@mutable new_buffer);
+                                    let copy_count: u64 = min_u64(existing_length, min_u64(source_gates.length, destination_gates.length));
+                                    move_placement_gates_loop(source_gates, destination_gates, 0u64, copy_count);
+                                }
+                            };
+                            let destination_slice: @mutable [|exec_install|::HostExecutableReceiverGate] = |vm_pages|::as_mut_slice::<|exec_install|::HostExecutableReceiverGate>(@mutable new_buffer);
+                            match target_index < destination_slice.length {
+                                false -> {
+                                    |vm_pages|::release_plain::<|exec_install|::HostExecutableReceiverGate>(move new_buffer);
+                                    false
+                                },
+                                true -> {
+                                    destination_slice[target_index] = move gate;
+                                    let previous_inner: OptionalPlacementBufferInner = swap_placement_buffer_inner(
+                                        @mutable slot.inner,
+                                        OptionalPlacementBufferInner::Live { buffer: move new_buffer }
+                                    );
+                                    slot.length = max_u64(existing_length, minimum_needed);
+                                    placement_buf_release_inner(move previous_inner);
+                                    true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
 public machine opt_empty<T [copy]>(
 ) -> OptionalBuffer<T>
     reaches none
@@ -1071,6 +1264,7 @@ public data InterpreterState [linear] {
     owned_provider_candidates: OptionalBuffer<OwnedProviderCandidate>;
     owned_provider_candidate_count: u64;
     owned_providers: OptionalBuffer<OwnedProviderSlot>;
+    owned_provider_placements: OptionalPlacementBuffer;
     owned_provider_count: u64;
     next_provider_era_pin: u64;
 
@@ -1259,6 +1453,7 @@ public machine create_interpreter_state(
                             stdin_buf: opt_empty::<u8>(),
                             owned_provider_candidates: opt_empty::<OwnedProviderCandidate>(),
                             owned_providers: opt_empty::<OwnedProviderSlot>(),
+                            owned_provider_placements: placement_buf_empty(),
                             provider_machines: opt_empty::<u64>(),
                             machine_blocks: opt_empty::<MachineBlockSpan>(),
                             blocks: opt_empty::<IndexedBlock>(),
@@ -1336,6 +1531,7 @@ public machine release_interpreter_state(
         stdin_buf,
         owned_provider_candidates,
         owned_providers,
+        owned_provider_placements,
         provider_machines,
         machine_blocks,
         blocks,
@@ -1446,6 +1642,7 @@ public machine release_interpreter_state(
     opt_release::<IndexedBlock>(move blocks);
     opt_release::<MachineBlockSpan>(move machine_blocks);
     opt_release::<u64>(move provider_machines);
+    placement_buf_release(move owned_provider_placements);
     opt_release::<OwnedProviderSlot>(move owned_providers);
     opt_release::<OwnedProviderCandidate>(move owned_provider_candidates);
     opt_release::<u8>(move stdin_buf);
@@ -1698,6 +1895,7 @@ public machine reset_run_buffers(
     vm.owned_provider_count = 0u64;
     vm.next_provider_era_pin = 1u64;
     opt_clear::<OwnedProviderSlot>(@mutable vm.owned_providers);
+    placement_buf_clear(@mutable vm.owned_provider_placements);
     opt_clear::<u64>(@mutable vm.provider_machines);
     opt_clear::<MachineBlockSpan>(@mutable vm.machine_blocks);
     opt_clear::<IndexedBlock>(@mutable vm.blocks);
@@ -9965,6 +10163,117 @@ public machine find_owned_provider_by_era_pin(
         true -> IndexLookupResult { .. },
         false -> find_owned_provider_by_era_loop(slots, era_pin, 0u64, count)
     }
+}
+
+public machine append_owned_provider_placement(
+    vm: @mutable InterpreterState,
+    slot_index: u64,
+    gate: |exec_install|::HostExecutableReceiverGate
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    placement_buf_append_at(@mutable vm.owned_provider_placements, slot_index, move gate)
+}
+
+public machine owned_provider_placement_phase_at(
+    vm: @InterpreterState,
+    slot_index: u64
+) -> u8
+    reaches none
+{
+    let count: u64 = vm.owned_provider_placements.length;
+    let phase: u8 = match @vm.owned_provider_placements.inner {
+        OptionalPlacementBufferInner::Empty -> PLACEMENT_PHASE_ABSENT,
+        OptionalPlacementBufferInner::Live { buffer } -> {
+            let gates: @[|exec_install|::HostExecutableReceiverGate] = |vm_pages|::as_slice::<|exec_install|::HostExecutableReceiverGate>(buffer);
+            match slot_index < count && slot_index < gates.length {
+                true -> gates[slot_index].placement.phase,
+                false -> PLACEMENT_PHASE_ABSENT
+            }
+        }
+    };
+    phase
+}
+
+public machine owned_provider_placement_pins_at(
+    vm: @InterpreterState,
+    slot_index: u64
+) -> u64
+    reaches none
+{
+    let count: u64 = vm.owned_provider_placements.length;
+    let pins: u64 = match @vm.owned_provider_placements.inner {
+        OptionalPlacementBufferInner::Empty -> 0u64,
+        OptionalPlacementBufferInner::Live { buffer } -> {
+            let gates: @[|exec_install|::HostExecutableReceiverGate] = |vm_pages|::as_slice::<|exec_install|::HostExecutableReceiverGate>(buffer);
+            match slot_index < count && slot_index < gates.length {
+                true -> gates[slot_index].active_entry_pins,
+                false -> 0u64
+            }
+        }
+    };
+    pins
+}
+
+public machine pin_owned_provider_placement(
+    vm: @mutable InterpreterState,
+    slot_index: u64
+) -> u8
+    reaches none
+{
+    let count: u64 = vm.owned_provider_placements.length;
+    let status: u8 = match @mutable vm.owned_provider_placements.inner {
+        OptionalPlacementBufferInner::Empty -> |exec_install|::EI_ERR_INVALID_PHASE,
+        OptionalPlacementBufferInner::Live { buffer } -> {
+            let gates: @mutable [|exec_install|::HostExecutableReceiverGate] = |vm_pages|::as_mut_slice::<|exec_install|::HostExecutableReceiverGate>(@mutable buffer);
+            match slot_index < count && slot_index < gates.length {
+                true -> |exec_install|::pin_entry(@mutable gates[slot_index]),
+                false -> |exec_install|::EI_ERR_INVALID_PHASE
+            }
+        }
+    };
+    status
+}
+
+public machine unpin_owned_provider_placement(
+    vm: @mutable InterpreterState,
+    slot_index: u64
+) -> u8
+    reaches none
+{
+    let count: u64 = vm.owned_provider_placements.length;
+    let status: u8 = match @mutable vm.owned_provider_placements.inner {
+        OptionalPlacementBufferInner::Empty -> |exec_install|::NO_ACTIVE_ENTRY_PINS,
+        OptionalPlacementBufferInner::Live { buffer } -> {
+            let gates: @mutable [|exec_install|::HostExecutableReceiverGate] = |vm_pages|::as_mut_slice::<|exec_install|::HostExecutableReceiverGate>(@mutable buffer);
+            match slot_index < count && slot_index < gates.length {
+                true -> |exec_install|::unpin_entry(@mutable gates[slot_index]),
+                false -> |exec_install|::NO_ACTIVE_ENTRY_PINS
+            }
+        }
+    };
+    status
+}
+
+public machine retire_owned_provider_placement(
+    vm: @mutable InterpreterState,
+    slot_index: u64,
+    facts: |exec_install|::RetirementCompletionFacts
+) -> u8
+    reaches none
+{
+    let count: u64 = vm.owned_provider_placements.length;
+    let status: u8 = match @mutable vm.owned_provider_placements.inner {
+        OptionalPlacementBufferInner::Empty -> |exec_install|::EI_ERR_INVALID_PHASE,
+        OptionalPlacementBufferInner::Live { buffer } -> {
+            let gates: @mutable [|exec_install|::HostExecutableReceiverGate] = |vm_pages|::as_mut_slice::<|exec_install|::HostExecutableReceiverGate>(@mutable buffer);
+            match slot_index < count && slot_index < gates.length {
+                true -> |exec_install|::retire(@mutable gates[slot_index], facts),
+                false -> |exec_install|::EI_ERR_INVALID_PHASE
+            }
+        }
+    };
+    status
 }
 
 public machine set_stdin_bytes(

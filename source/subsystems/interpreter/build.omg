@@ -23,6 +23,7 @@ machine build(
     builder.product = BuildProduct::Package { name: "omega_interpreter" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/psi" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "host/storage-allocation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "host/executable-installation" }));
     let memory_services: [BoundaryServiceReference; 1] = [Build::service::<|virtual_memory|::OsPageMemory>(builder)];
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @memory_services[..]);
     let foundation: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/foundation" }));
