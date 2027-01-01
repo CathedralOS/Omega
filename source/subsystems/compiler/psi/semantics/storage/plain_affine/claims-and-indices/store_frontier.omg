@@ -1,0 +1,122 @@
+// Paths are interned after stripping the source argument's prefix. A zero
+// leading case denotes a non-case head. Nested cases are conditional.
+public data ClaimPath [copy] {
+    path_tag: u64;
+    leading_case: u64;
+    nested_case: bool8;
+}
+
+machine contains_path(
+    paths: @[ClaimPath],
+    required: ClaimPath,
+    index: u64
+) -> bool8
+    requires index <= paths.length
+    terminates by paths.length - index
+{
+    transition {
+        index == paths.length -> false,
+        paths[index].path_tag == required.path_tag -> paths[index].leading_case == required.leading_case && paths[index].nested_case == required.nested_case,
+        _ -> contains_path(paths, required, index + 1u64)
+    }
+}
+
+machine covers_required(
+    expected: @[ClaimPath],
+    actual: @[ClaimPath],
+    selected: u64,
+    index: u64
+) -> bool8
+    requires index <= expected.length
+    terminates by expected.length - index
+{
+    let satisfied: bool8 = match index < expected.length {
+        false -> false,
+        true -> {
+            let row: ClaimPath = expected[index];
+            row.nested_case || (row.leading_case != 0u64 && row.leading_case != selected) || contains_path(actual, row, 0u64)
+        }
+    };
+    transition {
+        index == expected.length -> true,
+        !satisfied -> false,
+        _ -> covers_required(expected, actual, selected, index + 1u64)
+    }
+}
+
+machine viable_case(
+    cases: @[u64],
+    expected: @[ClaimPath],
+    actual: @[ClaimPath],
+    selected: u64,
+    index: u64
+) -> bool8
+    requires index <= cases.length
+    terminates by cases.length - index
+{
+    let viable: bool8 = match index < cases.length {
+        false -> false,
+        true -> cases[index] != 0u64 && (selected == 0u64 || cases[index] == selected) && covers_required(expected, actual, cases[index], 0u64)
+    };
+    transition {
+        index == cases.length -> false,
+        viable -> true,
+        _ -> viable_case(cases, expected, actual, selected, index + 1u64)
+    }
+}
+
+machine check_carried(
+    expected: @[ClaimPath],
+    actual: @[ClaimPath],
+    cases: @[u64],
+    selected: u64,
+    partial: bool8,
+    index: u64
+) -> bool8
+    requires index <= actual.length
+    terminates by actual.length - index
+{
+    mutable next_case: u64 = selected;
+    let valid: bool8 = match index < actual.length {
+        false -> false,
+        true -> {
+            let row: ClaimPath = actual[index];
+            match !partial && cases.length != 0u64 && row.leading_case != 0u64 {
+                true -> {
+                    next_case = row.leading_case;
+                },
+                false -> {}
+            };
+            (selected == 0u64 || selected == next_case) && contains_path(expected, row, 0u64)
+        }
+    };
+    transition {
+        index == actual.length && partial -> true,
+        index == actual.length && cases.length == 0u64 -> covers_required(expected, actual, 0u64, 0u64),
+        index == actual.length -> viable_case(cases, expected, actual, selected, 0u64),
+        !valid -> false,
+        _ -> check_carried(expected, actual, cases, next_case, partial, index + 1u64)
+    }
+}
+
+// Validate before taking or relocating any live claim. With no known case,
+// an empty case frontier is legal only if some declared case permits it.
+public machine validate_store_claim_frontier(
+    expected: @[ClaimPath],
+    actual: @[ClaimPath],
+    cases: @[u64],
+    active_case: u64,
+    partial: bool8,
+    crossed_referent: bool8,
+    owned: bool8,
+    overlaps_live_claim: bool8
+) -> bool8 {
+    let valid: bool8 = match {
+        overlaps_live_claim -> false,
+        expected.length == 0u64 -> actual.length == 0u64,
+        partial && crossed_referent -> false,
+        !owned && (!partial || actual.length != 0u64) -> false,
+        _ -> check_carried(expected, actual, cases, active_case, partial, 0u64)
+    };
+    valid
+}

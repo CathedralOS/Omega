@@ -1,0 +1,244 @@
+use restoration_types.omg as types;
+
+// Indexed by domain id minus one. The member span includes the domain
+// itself. Failed preparation leaves a closed (incomplete) contract.
+public data Domain [copy] {
+    start: u64;
+    end: u64;
+    complete: bool8;
+    content_projection: bool8;
+    operation_rules: bool8;
+    establishment_routes: bool8;
+    access_view: bool8;
+    needs_reach: bool8;
+}
+
+// Resolve prerequisite identities against the same carrier, rejecting
+// ambiguous declarations. Zero is never a valid structural domain id.
+machine resolve(
+    rows: @[|types|::StructuralDomainDecl],
+    carrier: u64,
+    identity: u64,
+    index: u64,
+    found: u64
+) -> u64
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    transition {
+        index == rows.length -> found,
+        rows[index].carrier != carrier || rows[index].semantic_domain != identity -> resolve(rows, carrier, identity, index + 1u64, found),
+        found != 0u64 || rows[index].id != index + 1u64 -> 0u64,
+        _ -> resolve(rows, carrier, identity, index + 1u64, index + 1u64)
+    }
+}
+
+machine has_member(
+    items: @[u64],
+    start: u64,
+    end: u64,
+    domain: u64
+) -> bool8
+    requires start <= end && end <= items.length
+    terminates by end - start
+{
+    transition {
+        start == end -> false,
+        items[start] == domain -> true,
+        _ -> has_member(items, start + 1u64, end, domain)
+    }
+}
+
+const INVALID: u64 = 0u64;
+const FINISH_MEMBER: u64 = 1u64;
+const ALREADY_VISITED: u64 = 2u64;
+const DESCEND: u64 = 3u64;
+
+// Depth-first traversal of required memberships. Each declaration is
+// pushed once, completed in postorder and retained in the member slab.
+// A prerequisite on the active stack is a cycle, not a second proof.
+machine expand(
+    rows: @[|types|::StructuralDomainDecl],
+    required: @[u64],
+    stack: @mutable [u64],
+    cursor: @mutable [u64],
+    members: @mutable [u64],
+    start: u64,
+    end: u64,
+    depth: u64,
+    pushes: u64,
+    edges: u64
+) -> u64
+    requires start <= end && end <= members.length
+    requires depth <= stack.length && depth <= cursor.length
+    terminates by (pushes, depth, edges)
+{
+    mutable action: u64 = INVALID;
+    match depth > 0u64 {
+        false -> {},
+        true -> {
+            let top: u64 = depth - 1u64;
+            let domain: u64 = stack[top];
+            match domain > 0u64 && domain - 1u64 < rows.length {
+                false -> {},
+                true -> {
+                    let row: |types|::StructuralDomainDecl = rows[domain - 1u64];
+                    let offset: u64 = cursor[top];
+                    let base: u64 = row.required_start;
+                    match {
+                        row.id != domain || !row.has_required_memberships || base > required.length -> {},
+                        row.required_len > required.length - base -> {},
+                        offset == row.required_len && end < members.length -> {
+                            members[end] = domain;
+                            action = FINISH_MEMBER;
+                        },
+                        offset < row.required_len && offset < required.length - base -> {
+                            let identity: u64 = required[base + offset];
+                            let child: u64 = resolve(rows, row.carrier, identity, 0u64, 0u64);
+                            cursor[top] = offset + 1u64;
+                            match {
+                                offset > 0u64 && required[base + (offset - 1u64)] >= identity -> {},
+                                child == 0u64 || has_member(@stack[..], 0u64, depth, child) -> {},
+                                has_member(@members[..], start, end, child) -> {
+                                    action = ALREADY_VISITED;
+                                },
+                                depth < stack.length && depth < cursor.length -> {
+                                    stack[depth] = child;
+                                    cursor[depth] = 0u64;
+                                    action = DESCEND;
+                                },
+                                _ -> {
+                                    action = INVALID;
+                                }
+                            };
+                        },
+                        _ -> {
+                            action = INVALID;
+                        }
+                    };
+                }
+            };
+        }
+    };
+    transition {
+        depth == 0u64 -> end,
+        action == FINISH_MEMBER && end < members.length ->
+            expand(rows, required, stack, cursor, members, start, end + 1u64, depth - 1u64, pushes, required.length),
+        action == ALREADY_VISITED && edges > 0u64 -> expand(rows, required, stack, cursor, members, start, end, depth, pushes, edges - 1u64),
+        action == DESCEND && pushes > 0u64 && depth < stack.length && depth < cursor.length ->
+            expand(rows, required, stack, cursor, members, start, end, depth + 1u64, pushes - 1u64, required.length),
+        _ -> start
+    }
+}
+
+public machine prepare_domain(
+    root_slot: u64,
+    rows: @[|types|::StructuralDomainDecl],
+    required: @[u64],
+    access_view: bool8,
+    needs_reach: bool8,
+    stack: @mutable [u64],
+    cursor: @mutable [u64],
+    members: @mutable [u64],
+    start: u64
+) -> Domain
+    requires start <= members.length && root_slot < rows.length
+{
+    let root: |types|::StructuralDomainDecl = rows[root_slot];
+    let end: u64 = match root.id == root_slot + 1u64 && stack.length > 0u64 && cursor.length > 0u64 {
+        false -> start,
+        true -> {
+            stack[0u64] = root.id;
+            cursor[0u64] = 0u64;
+            expand(rows, required, stack, cursor, members, start, start, 1u64, rows.length, required.length)
+        }
+    };
+    Domain {
+        start: start,
+        end: end,
+        complete: end > start,
+        content_projection: root.has_content_projection,
+        operation_rules: root.access_policy_has_operation_rules || needs_reach,
+        establishment_routes: root.has_establishment_routes,
+        access_view: access_view,
+        needs_reach: needs_reach
+    }
+}
+
+public data Summary [copy] {
+    complete: bool8;
+    content: bool8;
+    policy: bool8;
+    restricted: bool8;
+    implies: bool8;
+}
+
+machine summarize(
+    domains: @[Domain],
+    members: @[u64],
+    index: u64,
+    end: u64,
+    domain: u64,
+    required: u64,
+    accumulated: Summary
+) -> Summary
+    requires index <= end && end <= members.length
+    terminates by end - index
+{
+    mutable flags: Summary = accumulated;
+    let valid: bool8 = match index < end {
+        false -> false,
+        true -> {
+            let member: u64 = members[index];
+            match member > 0u64 && member - 1u64 < domains.length {
+                false -> false,
+                true -> {
+                    let row: Domain = domains[member - 1u64];
+                    flags.complete = flags.complete || member == domain;
+                    flags.content = flags.content || row.content_projection;
+                    flags.policy = flags.policy || row.operation_rules;
+                    flags.restricted = flags.restricted || row.establishment_routes;
+                    flags.implies = flags.implies || member == required;
+                    row.complete
+                }
+            }
+        }
+    };
+    transition {
+        index == end -> flags,
+        !valid -> Summary {
+                complete: false,
+                content: false,
+                policy: false,
+                restricted: false,
+                implies: false
+            },
+        _ -> summarize(domains, members, index + 1u64, end, domain, required, flags)
+    }
+}
+
+public machine closure_summary(
+    domains: @[Domain],
+    members: @[u64],
+    domain: u64,
+    required: u64
+) -> Summary {
+    let empty: Summary = Summary {
+        complete: false,
+        content: false,
+        policy: false,
+        restricted: false,
+        implies: false
+    };
+    let result: Summary = match domain > 0u64 && domain - 1u64 < domains.length {
+        false -> empty,
+        true -> {
+            let row: Domain = domains[domain - 1u64];
+            match row.complete && row.start <= row.end && row.end <= members.length {
+                true -> summarize(domains, members, row.start, row.end, domain, required, empty),
+                false -> empty
+            }
+        }
+    };
+    result
+}

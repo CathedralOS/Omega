@@ -1,0 +1,213 @@
+use restoration_types.omg as types;
+use restoration_paths.omg as paths;
+
+public const READER: u64 = 0u64;
+public const WRITER: u64 = 1u64;
+public const STABLE: u64 = 2u64;
+public const EXTERNAL: u64 = 3u64;
+public const ATOMIC: u64 = 4u64;
+public const INACCESSIBLE: u64 = 5u64;
+
+public data Rule [copy] {
+    domain: u64;
+    kind: u64;
+    path: |paths|::Path;
+    has_path: bool8;
+    binding_private: bool8;
+    allow_take: bool8;
+    allow_write: bool8;
+}
+
+public data Principal [copy] {
+    machine_id: u64;
+    entry: bool8;
+    parameter: bool8;
+}
+public data Grant [copy] {
+    rule: u64;
+    machine_id: u64;
+}
+// Only direct invocations carrying structural arguments participate.
+public data Call [copy] {
+    caller: u64;
+    callee: u64;
+    entry_caller: bool8;
+}
+
+machine has_grant(
+    grants: @[Grant],
+    rule: u64,
+    index: u64
+) -> bool8
+    requires index <= grants.length
+    terminates by grants.length - index
+{
+    transition {
+        index == grants.length -> false,
+        grants[index].rule == rule -> true,
+        _ -> has_grant(grants, rule, index + 1u64)
+    }
+}
+
+machine granted(
+    grants: @[Grant],
+    rule: u64,
+    machine_id: u64,
+    index: u64
+) -> bool8
+    requires index <= grants.length
+    terminates by grants.length - index
+{
+    transition {
+        index == grants.length -> false,
+        grants[index].rule == rule && grants[index].machine_id == machine_id -> true,
+        _ -> granted(grants, rule, machine_id, index + 1u64)
+    }
+}
+
+machine reset_pending(
+    pending: @mutable [bool8],
+    index: u64
+)
+    requires index <= pending.length
+    terminates by pending.length - index
+{
+    match index < pending.length {
+        true -> {
+            pending[index] = false;
+        },
+        false -> {}
+    };
+    transition index < pending.length {
+        true -> reset_pending(pending, index + 1u64),
+        false -> {}
+    }
+}
+
+// Mark incoming edges once, stopping each branch at its first grant.
+// An unauthorized entry or uncalled root invalidates the entire lineage.
+machine mark_callers(
+    calls: @[Call],
+    grants: @[Grant],
+    rule: u64,
+    callee: u64,
+    pending: @mutable [bool8],
+    index: u64,
+    found: bool8
+) -> bool8
+    requires index <= calls.length && calls.length <= pending.length
+    terminates by calls.length - index
+{
+    mutable seen: bool8 = found;
+    let valid: bool8 = match {
+        index == calls.length -> found,
+        calls[index].callee != callee -> true,
+        _ -> {
+            seen = true;
+            match granted(grants, rule, calls[index].caller, 0u64) {
+                true -> true,
+                false -> {
+                    pending[index] = true;
+                    !calls[index].entry_caller
+                }
+            }
+        }
+    };
+    transition {
+        index == calls.length -> found,
+        !valid -> false,
+        _ -> mark_callers(calls, grants, rule, callee, pending, index + 1u64, seen)
+    }
+}
+
+machine visit_callers(
+    calls: @[Call],
+    grants: @[Grant],
+    rule: u64,
+    pending: @mutable [bool8],
+    visited: @mutable [bool8],
+    index: u64,
+    remaining: u64
+) -> bool8
+    requires index <= calls.length && calls.length <= pending.length && calls.length <= visited.length
+    terminates by (remaining, calls.length - index)
+{
+    let visit: bool8 = index < calls.length && pending[index] && !visited[index];
+    let valid: bool8 = match index < calls.length && visit {
+        false -> false,
+        true -> {
+            visited[index] = true;
+            mark_callers(calls, grants, rule, calls[index].caller, pending, 0u64, false)
+        }
+    };
+    transition {
+        index == calls.length -> true,
+        !visit -> visit_callers(calls, grants, rule, pending, visited, index + 1u64, remaining),
+        remaining == 0u64 || !valid -> false,
+        _ -> visit_callers(calls, grants, rule, pending, visited, 0u64, remaining - 1u64)
+    }
+}
+
+machine authorized(
+    principal: Principal,
+    rule: u64,
+    grants: @[Grant],
+    calls: @[Call],
+    pending: @mutable [bool8],
+    visited: @mutable [bool8]
+) -> bool8 {
+    let valid: bool8 = match {
+        granted(grants, rule, principal.machine_id, 0u64) -> true,
+        !has_grant(grants, rule, 0u64) || !principal.parameter || principal.entry || calls.length > pending.length || calls.length > visited.length -> false,
+        _ -> {
+            reset_pending(pending, 0u64);
+            reset_pending(visited, 0u64);
+            let ok: bool8 = mark_callers(calls, grants, rule, principal.machine_id, pending, 0u64, false);
+            ok && visit_callers(calls, grants, rule, pending, visited, 0u64, calls.length)
+        }
+    };
+    valid
+}
+
+public machine permits(
+    domain: u64,
+    view: bool8,
+    taking: bool8,
+    relative: |paths|::Path,
+    segments: @[|types|::PathSegment],
+    principal: Principal,
+    rules: @[Rule],
+    grants: @[Grant],
+    calls: @[Call],
+    pending: @mutable [bool8],
+    visited: @mutable [bool8],
+    index: u64
+) -> bool8
+    requires index <= rules.length
+    terminates by rules.length - index
+{
+    let result: bool8 = match index == rules.length {
+        true -> true,
+        false -> {
+            let rule: Rule = rules[index];
+            let allowed: bool8 = match {
+                rule.domain != domain -> true,
+                rule.kind > INACCESSIBLE -> false,
+                rule.kind == READER && !taking -> true,
+                !rule.has_path -> rule.kind > WRITER,
+                !|paths|::valid(rule.path, segments.length) -> false,
+                !|paths|::overlaps(segments, rule.path, relative) -> true,
+                rule.kind == READER || rule.kind == WRITER -> authorized(principal, index, grants, calls, pending, visited),
+                rule.kind == STABLE || rule.kind == EXTERNAL ->
+                    (view || (rule.kind == STABLE && !rule.binding_private)) && ((taking && rule.allow_take) || (!taking && rule.allow_write)),
+                _ -> false
+            };
+            allowed
+        }
+    };
+    transition {
+        index == rules.length -> true,
+        !result -> false,
+        _ -> permits(domain, view, taking, relative, segments, principal, rules, grants, calls, pending, visited, index + 1u64)
+    }
+}

@@ -1,0 +1,313 @@
+use restoration_types.omg as types;
+use restoration_domains.omg as domains;
+use restoration_paths.omg as paths;
+use restoration_policy.omg as policy;
+
+public const WHOLE: u64 = 0u64;
+public const PROJECTED: u64 = 1u64;
+public const ADDITIONAL: u64 = 2u64;
+public const ESTABLISHED: u64 = 3u64;
+
+public data Qualification [copy] {
+    kind: u64;
+    domain: u64;
+    path: |paths|::Path;
+}
+
+// One byte per owned home, with the same bit assignments as the Rust walk.
+const HAS_WHOLE: u8 = 1u8;
+const HAS_PROJECTED: u8 = 2u8;
+const HAS_ADDITIONAL: u8 = 4u8;
+const HAS_ESTABLISHED: u8 = 8u8;
+public const HAS_CONTENT_PROJECTION: u8 = 16u8;
+const HAS_ACCESS_POLICY: u8 = 32u8;
+public const INCOMPLETE_CLOSURE: u8 = 64u8;
+public const BYTE_LITERAL: u8 = 128u8;
+
+public data WholeRestorationContract [copy] {
+    flags: u8;
+}
+
+machine mark(
+    condition: bool8,
+    flag: u8
+) -> u8 {
+    transition condition {
+        true -> flag,
+        false -> 0u8
+    }
+}
+
+machine valid_row(
+    row: Qualification,
+    length: u64
+) -> bool8 {
+    let empty: bool8 = row.path.start == row.path.end;
+    |paths|::valid(row.path, length) && ((row.kind == WHOLE || row.kind == ESTABLISHED) && empty || row.kind == PROJECTED && !empty || row.kind == ADDITIONAL)
+}
+
+machine collect(
+    home: @[Qualification],
+    length: u64,
+    catalog: @[|domains|::Domain],
+    members: @[u64],
+    index: u64,
+    accumulated: WholeRestorationContract
+) -> WholeRestorationContract
+    requires index <= home.length
+    terminates by home.length - index
+{
+    mutable contract: WholeRestorationContract = accumulated;
+    match index == home.length {
+        true -> {},
+        false -> {
+            let row: Qualification = home[index];
+            let flags: |domains|::Summary = |domains|::closure_summary(catalog, members, row.domain, row.domain);
+            let kind: u8 = match {
+                row.kind == WHOLE -> HAS_WHOLE,
+                row.kind == PROJECTED -> HAS_PROJECTED,
+                row.kind == ADDITIONAL -> HAS_ADDITIONAL,
+                row.kind == ESTABLISHED -> HAS_ESTABLISHED,
+                _ -> INCOMPLETE_CLOSURE
+            };
+            contract.flags = contract.flags | kind | mark(flags.content, HAS_CONTENT_PROJECTION) | mark(flags.policy, HAS_ACCESS_POLICY) | mark(
+                !flags.complete || !valid_row(row, length),
+                INCOMPLETE_CLOSURE
+            );
+        }
+    };
+    transition {
+        index == home.length -> contract,
+        _ -> collect(home, length, catalog, members, index + 1u64, contract)
+    }
+}
+
+// Rows are the exact parameter, block parameter, producer result or literal
+// declaration. Input content claims independently protect the home.
+public machine whole_contract(
+    home: @[Qualification],
+    length: u64,
+    catalog: @[|domains|::Domain],
+    members: @[u64],
+    literal: bool8,
+    content_claim: bool8
+) -> WholeRestorationContract {
+    let initial: WholeRestorationContract = WholeRestorationContract {
+        flags: mark(content_claim, HAS_CONTENT_PROJECTION) | mark(literal, BYTE_LITERAL)
+    };
+    collect(home, length, catalog, members, 0u64, initial)
+}
+
+machine supplies(
+    value: @[Qualification],
+    selection: |paths|::Path,
+    required: |paths|::Path,
+    domain: u64,
+    segments: @[|types|::PathSegment],
+    catalog: @[|domains|::Domain],
+    members: @[u64],
+    index: u64
+) -> bool8
+    requires index <= value.length
+    terminates by value.length - index
+{
+    let result: bool8 = match index == value.length {
+        true -> false,
+        false -> {
+            let row: Qualification = value[index];
+            let suffix: |paths|::Path = |paths|::relative(row.path, selection);
+            let matches: bool8 = |paths|::selects(segments, row.path, selection) && |paths|::same_extent(suffix, required) && |paths|::selects(
+                segments,
+                suffix,
+                required
+            );
+            let flags: |domains|::Summary = |domains|::closure_summary(catalog, members, row.domain, domain);
+            valid_row(row, segments.length) && flags.complete && matches && flags.implies
+        }
+    };
+    transition {
+        index == value.length -> false,
+        result -> true,
+        _ -> supplies(value, selection, required, domain, segments, catalog, members, index + 1u64)
+    }
+}
+
+// Only changes removing a projected [Referent] membership on this machine
+// can relax an ordinary whole predicate. Never relax additional inputs,
+// establishment routes, policy rules or conserved content.
+public data ReferenceChange [copy] {
+    domain: u64;
+    source_referent: bool8;
+    destination_referent: bool8;
+}
+
+machine erased(
+    changes: @[ReferenceChange],
+    domain: u64,
+    index: u64
+) -> bool8
+    requires index <= changes.length
+    terminates by changes.length - index
+{
+    transition {
+        index == changes.length -> false,
+        changes[index].domain == domain && changes[index].source_referent && !changes[index].destination_referent -> true,
+        _ -> erased(changes, domain, index + 1u64)
+    }
+}
+
+machine policies(
+    catalog: @[|domains|::Domain],
+    members: @[u64],
+    index: u64,
+    end: u64,
+    taking: bool8,
+    relative: |paths|::Path,
+    segments: @[|types|::PathSegment],
+    principal: |policy|::Principal,
+    rules: @[|policy|::Rule],
+    grants: @[|policy|::Grant],
+    calls: @[|policy|::Call],
+    pending: @mutable [bool8],
+    visited: @mutable [bool8]
+) -> bool8
+    requires index <= end && end <= members.length
+    terminates by end - index
+{
+    let result: bool8 = match index == end {
+        true -> true,
+        false -> {
+            let member: u64 = members[index];
+            match member > 0u64 && member - 1u64 < catalog.length {
+                false -> false,
+                true -> {
+                    let row: |domains|::Domain = catalog[member - 1u64];
+                    let allowed: bool8 = !row.operation_rules || ((row.access_view || !row.needs_reach) && |policy|::permits(
+                        member,
+                        row.access_view,
+                        taking,
+                        relative,
+                        segments,
+                        principal,
+                        rules,
+                        grants,
+                        calls,
+                        pending,
+                        visited,
+                        0u64
+                    ));
+                    allowed
+                }
+            }
+        }
+    };
+    transition {
+        index == end -> true,
+        !result -> false,
+        _ -> policies(catalog, members, index + 1u64, end, taking, relative, segments, principal, rules, grants, calls, pending, visited)
+    }
+}
+
+public const ACCEPT: u64 = 0u64;
+public const MALFORMED: u64 = 1u64;
+public const DENIED: u64 = 2u64;
+public const CONTENT: u64 = 3u64;
+public const MISSING: u64 = 4u64;
+
+public machine replay(
+    home: @[Qualification],
+    backing: |paths|::Path,
+    value: @[Qualification],
+    selection: |paths|::Path,
+    taking: bool8,
+    segments: @[|types|::PathSegment],
+    catalog: @[|domains|::Domain],
+    members: @[u64],
+    changes: @[ReferenceChange],
+    principal: |policy|::Principal,
+    rules: @[|policy|::Rule],
+    grants: @[|policy|::Grant],
+    calls: @[|policy|::Call],
+    pending: @mutable [bool8],
+    visited: @mutable [bool8],
+    index: u64
+) -> u64
+    requires index <= home.length
+    terminates by home.length - index
+{
+    let result: u64 = match index == home.length {
+        true -> ACCEPT,
+        false -> {
+            let row: Qualification = home[index];
+            let flags: |domains|::Summary = |domains|::closure_summary(catalog, members, row.domain, row.domain);
+            let relative: |paths|::Path = |paths|::relative(backing, row.path);
+            let required: |paths|::Path = |paths|::relative(row.path, backing);
+            let allowed: bool8 = match {
+                !flags.policy || !|paths|::policy_applies(segments, row.path, backing) -> true,
+                row.domain > 0u64 && row.domain - 1u64 < catalog.length -> {
+                    let declaration: |domains|::Domain = catalog[row.domain - 1u64];
+                    match declaration.start <= declaration.end && declaration.end <= members.length {
+                        false -> false,
+                        true ->
+                            policies(
+                                catalog,
+                                members,
+                                declaration.start,
+                                declaration.end,
+                                taking,
+                                relative,
+                                segments,
+                                principal,
+                                rules,
+                                grants,
+                                calls,
+                                pending,
+                                visited
+                            )
+                    }
+                },
+                _ -> false
+            };
+            let owed: bool8 = (!taking || flags.content) && |paths|::selects(segments, row.path, backing);
+            let relaxed: bool8 = row.kind == WHOLE && backing.start == backing.end && !flags.content && !flags.policy && !flags.restricted && erased(
+                changes,
+                row.domain,
+                0u64
+            );
+            match {
+                !flags.complete -> MALFORMED,
+                !allowed -> DENIED,
+                owed && !relaxed && !supplies(value, selection, required, row.domain, segments, catalog, members, 0u64) -> {
+                    match flags.content {
+                        true -> CONTENT,
+                        false -> MISSING
+                    }
+                },
+                _ -> ACCEPT
+            }
+        }
+    };
+    transition {
+        index == home.length -> result,
+        result != ACCEPT -> result,
+        _ ->
+            replay(
+                home,
+                backing,
+                value,
+                selection,
+                taking,
+                segments,
+                catalog,
+                members,
+                changes,
+                principal,
+                rules,
+                grants,
+                calls,
+                pending,
+                visited,
+                index + 1u64
+            )
+    }
+}
