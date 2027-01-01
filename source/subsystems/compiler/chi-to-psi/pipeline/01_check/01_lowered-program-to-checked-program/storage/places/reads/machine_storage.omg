@@ -58,7 +58,7 @@ public data SeededStorageFact [copy] {
 
 // Per-machine unknown-root write site (causes fail-closed invalidation on any
 // CFG path crossing this point).
-data UnknownWriteSite [copy] {
+public data UnknownWriteSite [copy] {
     block_slot: u32;
     position: u32;
     view_elements_only: bool8;
@@ -451,10 +451,12 @@ public machine machine_storage_context_release(
     |s_reach|::reaching_cfg_release(move cfg);
 }
 
+// Starts a new machine. Every column restarts empty, and runs an earlier outlier
+// machine grew are released. `callee_effects` is the cross-wave record and stays.
 public machine machine_storage_context_clear(
     ctx: @mutable MachineStorageContext
 )
-    reaches none
+    reaches |virtual_memory|::OsPageMemory
 {
     ctx.machine_id = 0u32;
     ctx.entry_block_id = 0u32;
@@ -463,19 +465,20 @@ public machine machine_storage_context_clear(
     ctx.has_writes = false;
     ctx.has_unknown_write = false;
     ctx.has_non_view_unknown_write = false;
+    |s_reach|::reaching_cfg_clear(@mutable ctx.cfg);
     |s_log|::store_log_clear(@mutable ctx.store_log);
-    |db|::clear::<UnknownWriteSite>(@mutable ctx.unknown_writes);
-    |db|::clear::<|sr_obs|::ObservedRead>(@mutable ctx.observed_reads);
-    |db|::clear::<|s_log|::BackingSpan>(@mutable ctx.observed_watched);
-    |db|::clear::<|lp_bind|::PlaceSegment>(@mutable ctx.observed_coords);
-    |db|::clear::<|sb_held|::StorageFact>(@mutable ctx.held_facts);
-    |db|::clear::<SeededStorageFact>(@mutable ctx.entry_snapshot_facts);
-    |db|::clear::<SeededStorageFact>(@mutable ctx.entry_domain_facts);
-    |db|::clear::<SeededStorageFact>(@mutable ctx.write_and_read_facts);
-    |db|::clear::<|s_log|::BackingSpan>(@mutable ctx.scratch_watched);
-    |db|::clear::<u64>(@mutable ctx.scratch_work);
-    |db|::clear::<bool8>(@mutable ctx.scratch_seen);
-    |db|::clear::<u32>(@mutable ctx.scratch_queue);
+    |s_log|::reset_machine_column::<UnknownWriteSite>(@mutable ctx.unknown_writes);
+    |s_log|::reset_machine_column::<|sr_obs|::ObservedRead>(@mutable ctx.observed_reads);
+    |s_log|::reset_machine_column::<|s_log|::BackingSpan>(@mutable ctx.observed_watched);
+    |s_log|::reset_machine_column::<|lp_bind|::PlaceSegment>(@mutable ctx.observed_coords);
+    |s_log|::reset_machine_column::<|sb_held|::StorageFact>(@mutable ctx.held_facts);
+    |s_log|::reset_machine_column::<SeededStorageFact>(@mutable ctx.entry_snapshot_facts);
+    |s_log|::reset_machine_column::<SeededStorageFact>(@mutable ctx.entry_domain_facts);
+    |s_log|::reset_machine_column::<SeededStorageFact>(@mutable ctx.write_and_read_facts);
+    |s_log|::reset_machine_column::<|s_log|::BackingSpan>(@mutable ctx.scratch_watched);
+    |s_log|::reset_machine_column::<u64>(@mutable ctx.scratch_work);
+    |s_log|::reset_machine_column::<bool8>(@mutable ctx.scratch_seen);
+    |s_log|::reset_machine_column::<u32>(@mutable ctx.scratch_queue);
 }
 
 // ---------------------------------------------------------------------------

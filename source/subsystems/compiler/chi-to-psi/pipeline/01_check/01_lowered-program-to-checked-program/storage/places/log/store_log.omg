@@ -847,18 +847,49 @@ public machine store_log_release(
     |dynamic_buffer|::release::<LoggedStore>(move rows);
 }
 
+// Warm backing each storage column keeps between machines. One session checks
+// every machine, so a larger run must not stay resident after its outlier.
+public const STORAGE_COLUMN_RETAINED_BYTES: u64 = 65536u64;
+
+// Empties a per-machine column. A run above the retained size goes back to the
+// OS, and the next machine allocates only what it needs.
+public machine reset_machine_column<Item [copy]>(
+    column: @mutable |dynamic_buffer|::DynamicBuffer<Item>
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<Item>(column);
+    match |dynamic_buffer|::capacity::<Item>(@$column) *| size_of::<Item>() > STORAGE_COLUMN_RETAINED_BYTES {
+        false -> {},
+        true -> {
+            match |dynamic_buffer|::allocate::<Item>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> |dynamic_buffer|::clear::<Item>(column),
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as empty } -> {
+                    let outlier: |dynamic_buffer|::DynamicBuffer<Item> = move $column;
+                    $column = move empty;
+                    |dynamic_buffer|::release::<Item>(move outlier);
+                }
+            };
+        }
+    };
+}
+
+// Starts a new machine's log and releases runs an earlier outlier machine grew.
 public machine store_log_clear(
     store_log: @mutable StoreLog
 )
-    reaches none
+    reaches |virtual_memory|::OsPageMemory
 {
-    |dynamic_buffer|::clear::<LoggedStore>(@mutable store_log.rows);
-    |dynamic_buffer|::clear::<LoggedSegment>(@mutable store_log.segments);
-    |dynamic_buffer|::clear::<PlacePathSpan>(@mutable store_log.alt_paths);
-    |dynamic_buffer|::clear::<|idx|::BlockLogRange>(@mutable store_log.block_ranges);
-    block_write_index_clear(@mutable store_log.writes_by_block);
-    |dynamic_buffer|::clear::<u64>(@mutable store_log.written_root_words);
-    |dynamic_buffer|::clear::<LastRootWriteEntry>(@mutable store_log.last_root_writes);
+    reset_machine_column::<LoggedStore>(@mutable store_log.rows);
+    reset_machine_column::<LoggedSegment>(@mutable store_log.segments);
+    reset_machine_column::<PlacePathSpan>(@mutable store_log.alt_paths);
+    reset_machine_column::<|idx|::BlockLogRange>(@mutable store_log.block_ranges);
+    reset_machine_column::<u32>(@mutable store_log.writes_by_block.block_root_offsets);
+    reset_machine_column::<u64>(@mutable store_log.writes_by_block.roots);
+    reset_machine_column::<u32>(@mutable store_log.writes_by_block.root_write_offsets);
+    reset_machine_column::<u32>(@mutable store_log.writes_by_block.writes);
+    reset_machine_column::<u64>(@mutable store_log.written_root_words);
+    reset_machine_column::<LastRootWriteEntry>(@mutable store_log.last_root_writes);
     store_log.uses_overlay_literal = false;
 }
 
