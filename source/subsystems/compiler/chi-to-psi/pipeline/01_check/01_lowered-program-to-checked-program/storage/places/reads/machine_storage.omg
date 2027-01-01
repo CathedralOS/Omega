@@ -1279,8 +1279,35 @@ machine callee_param_is_mutable_or_shared(
     outcome
 }
 
+data ExtractedWaveLookup [copy] {
+    found: bool8;
+    span: |lp_ir|::ExtractedWaveSpan;
+}
+
+machine find_extracted_wave_for_slot(
+    waves: @[|lp_ir|::ExtractedWaveSpan],
+    slot: u64,
+    first: u64,
+    limit: u64
+) -> ExtractedWaveLookup
+    requires first <= limit && limit <= waves.length
+    reaches none
+    terminates by limit - first
+{
+    let middle: u64 = first +| ((limit - first) >> 1u64);
+    let outcome: ExtractedWaveLookup = match {
+        middle < first || middle >= limit -> ExtractedWaveLookup { found: false, span: |lp_ir|::ExtractedWaveSpan { .. } },
+        slot < (waves[middle].wave_start as u64) -> find_extracted_wave_for_slot(waves, slot, first, middle),
+        slot >= (waves[middle].wave_end as u64) -> find_extracted_wave_for_slot(waves, slot, middle + 1u64, limit),
+        _ -> ExtractedWaveLookup { found: true, span: waves[middle] }
+    };
+    outcome
+}
+
 // Machine and local metadata are global. Block instruction offsets are
-// wave-relative, so an earlier body must never be read through program.insts.
+// wave-relative: the active wave lives in `program.insts`/`program.args`,
+// finished waves live in `cache`, and later sealed waves live in
+// `program.extracted_waves` (sliced zero-copy without rebasing).
 machine callee_param_effect(
     program: @|lp_ir|::LoweredProgram,
     cache: @CalleeParamEffectCache,
@@ -1294,8 +1321,45 @@ machine callee_param_effect(
     let effect: CalleeParamEffect = match {
         machine_id == |lp_ir|::MACHINE_NONE || slot >= program.machines.length -> fail_closed_callee_effect(),
         program.wave_end == 0u32 || (slot >= (program.wave_start as u64) && slot < (program.wave_end as u64)) ->
-            analyze_callee_param_effect(program, cache, machine_id, arg_index),
-        _ -> prior_effect(program, cache, callee_spec, arg_index)
+            analyze_callee_param_effect(
+                program,
+                cache,
+                |db|::as_slice::<|lp_ir|::LoweredInst>(@program.insts),
+                |db|::as_slice::<u32>(@program.args),
+                program.arg_count as u64,
+                machine_id,
+                arg_index
+            ),
+        slot < (program.wave_start as u64) -> prior_effect(program, cache, callee_spec, arg_index),
+        !program.extracted_waves.sealed -> fail_closed_callee_effect(),
+        _ -> {
+            let waves: @[|lp_ir|::ExtractedWaveSpan] = |db|::as_slice::<|lp_ir|::ExtractedWaveSpan>(@program.extracted_waves.waves);
+            let hit: ExtractedWaveLookup = find_extracted_wave_for_slot(waves, slot, 0u64, waves.length);
+            match !hit.found {
+                true -> fail_closed_callee_effect(),
+                false -> {
+                    let all_insts: @[|lp_ir|::LoweredInst] = |db|::as_slice::<|lp_ir|::LoweredInst>(@program.extracted_waves.insts);
+                    let all_args: @[u32] = |db|::as_slice::<u32>(@program.extracted_waves.args);
+                    let i_start: u64 = hit.span.inst_start;
+                    let i_count: u64 = hit.span.inst_count as u64;
+                    let a_start: u64 = hit.span.arg_start;
+                    let a_count: u64 = hit.span.arg_count as u64;
+                    match i_start <= all_insts.length && i_count <= all_insts.length - i_start && a_start <= all_args.length && a_count <= all_args.length - a_start {
+                        false -> fail_closed_callee_effect(),
+                        true ->
+                            analyze_callee_param_effect(
+                                program,
+                                cache,
+                                @all_insts[i_start..i_start + i_count],
+                                @all_args[a_start..a_start + a_count],
+                                a_count,
+                                machine_id,
+                                arg_index
+                            )
+                    }
+                }
+            }
+        }
     };
     effect
 
@@ -1405,6 +1469,8 @@ machine callee_param_effect(
     machine merge_call_arg_origin_tags(
         program: @|lp_ir|::LoweredProgram,
         cache: @CalleeParamEffectCache,
+        wave_args: @[u32],
+        wave_arg_count: u64,
         sub_spec: u32,
         inst_origins: @[u8],
         arg_start: u64,
@@ -1422,10 +1488,10 @@ machine callee_param_effect(
             true -> acc_tag,
             false -> {
                 let arg_pos: u64 = arg_start +| cursor;
-                let next_tag: u8 = match arg_pos < program.args.length && arg_pos < (program.arg_count as u64) {
+                let next_tag: u8 = match arg_pos < wave_args.length && arg_pos < wave_arg_count {
                     false -> acc_tag,
                     true -> {
-                        let arg_inst: u32 = |lp_ir|::args_at(program, arg_pos);
+                        let arg_inst: u32 = wave_args[arg_pos];
                         let arg_tag: u8 = read_origin_tag(inst_origins, arg_inst, m_inst_start, m_inst_count);
                         let projected: u8 = match arg_tag == 1u8 && sub_spec != 0u32 {
                             false -> arg_tag,
@@ -1440,7 +1506,20 @@ machine callee_param_effect(
                         merge_origin_tag(acc_tag, projected)
                     }
                 };
-                merge_call_arg_origin_tags(program, cache, sub_spec, inst_origins, arg_start, arg_count, cursor + 1u64, m_inst_start, m_inst_count, next_tag)
+                merge_call_arg_origin_tags(
+                    program,
+                    cache,
+                    wave_args,
+                    wave_arg_count,
+                    sub_spec,
+                    inst_origins,
+                    arg_start,
+                    arg_count,
+                    cursor + 1u64,
+                    m_inst_start,
+                    m_inst_count,
+                    next_tag
+                )
             }
         };
         merged
@@ -1449,6 +1528,9 @@ machine callee_param_effect(
     machine analyze_callee_param_effect(
         program: @|lp_ir|::LoweredProgram,
         cache: @CalleeParamEffectCache,
+        wave_insts: @[|lp_ir|::LoweredInst],
+        wave_args: @[u32],
+        wave_arg_count: u64,
         mid: u32,
         arg_index: u64
     ) -> CalleeParamEffect
@@ -1486,6 +1568,9 @@ machine callee_param_effect(
                                                 run_callee_effect_analysis(
                                                     program,
                                                     cache,
+                                                    wave_insts,
+                                                    wave_args,
+                                                    wave_arg_count,
                                                     b_start,
                                                     b_count,
                                                     m_start,
@@ -1508,6 +1593,9 @@ machine callee_param_effect(
         machine run_callee_effect_analysis(
             prog: @|lp_ir|::LoweredProgram,
             cache: @CalleeParamEffectCache,
+            wave_insts: @[|lp_ir|::LoweredInst],
+            wave_args: @[u32],
+            wave_arg_count: u64,
             b_start: u64,
             b_count: u64,
             m_start: u64,
@@ -1535,6 +1623,9 @@ machine callee_param_effect(
             let pass1_ok: bool8 = propagate_blocks(
                 prog,
                 cache,
+                wave_insts,
+                wave_args,
+                wave_arg_count,
                 b_start,
                 b_count,
                 m_start,
@@ -1548,6 +1639,9 @@ machine callee_param_effect(
             let pass2_ok: bool8 = pass1_ok && propagate_blocks(
                 prog,
                 cache,
+                wave_insts,
+                wave_args,
+                wave_arg_count,
                 b_start,
                 b_count,
                 m_start,
@@ -1570,6 +1664,9 @@ machine callee_param_effect(
                     collect_blocks(
                         prog,
                         cache,
+                        wave_insts,
+                        wave_args,
+                        wave_arg_count,
                         b_start,
                         b_count,
                         m_start,
@@ -1610,6 +1707,9 @@ machine callee_param_effect(
         machine propagate_blocks(
             prog: @|lp_ir|::LoweredProgram,
             cache: @CalleeParamEffectCache,
+            wave_insts: @[|lp_ir|::LoweredInst],
+            wave_args: @[u32],
+            wave_arg_count: u64,
             b_start: u64,
             b_count: u64,
             m_start: u64,
@@ -1632,13 +1732,45 @@ machine callee_param_effect(
                     let blk: |lp_ir|::LoweredBlock = |lp_ir|::blocks_at(prog, b_start + b_off);
                     let i_start: u64 = blk.inst_start as u64;
                     let i_count: u64 = blk.inst_count as u64;
-                    let step_ok: bool8 = match i_start <= prog.insts.length && i_count <= prog.insts.length - i_start {
+                    let step_ok: bool8 = match i_start <= wave_insts.length && i_count <= wave_insts.length - i_start {
                         false -> false,
-                        true -> propagate_insts(prog, cache, i_start, i_count, m_start, m_count, l_start, l_count, 0u64, inst_orig, loc_orig)
+                        true ->
+                            propagate_insts(
+                                prog,
+                                cache,
+                                wave_insts,
+                                wave_args,
+                                wave_arg_count,
+                                i_start,
+                                i_count,
+                                m_start,
+                                m_count,
+                                l_start,
+                                l_count,
+                                0u64,
+                                inst_orig,
+                                loc_orig
+                            )
                     };
                     match !step_ok {
                         true -> false,
-                        false -> propagate_blocks(prog, cache, b_start, b_count, m_start, m_count, l_start, l_count, b_off + 1u64, inst_orig, loc_orig)
+                        false ->
+                            propagate_blocks(
+                                prog,
+                                cache,
+                                wave_insts,
+                                wave_args,
+                                wave_arg_count,
+                                b_start,
+                                b_count,
+                                m_start,
+                                m_count,
+                                l_start,
+                                l_count,
+                                b_off + 1u64,
+                                inst_orig,
+                                loc_orig
+                            )
                     }
                 }
             };
@@ -1648,6 +1780,9 @@ machine callee_param_effect(
         machine propagate_insts(
             prog: @|lp_ir|::LoweredProgram,
             cache: @CalleeParamEffectCache,
+            wave_insts: @[|lp_ir|::LoweredInst],
+            wave_args: @[u32],
+            wave_arg_count: u64,
             i_start: u64,
             i_count: u64,
             m_start: u64,
@@ -1658,7 +1793,7 @@ machine callee_param_effect(
             inst_orig: @mutable |db|::DynamicBuffer<u8>,
             loc_orig: @mutable |db|::DynamicBuffer<u8>
         ) -> bool8
-            requires i_start <= prog.insts.length && i_count <= prog.insts.length - i_start && offset <= i_count
+            requires i_start <= wave_insts.length && i_count <= wave_insts.length - i_start && offset <= i_count
             terminates by i_count - offset
             reaches none
         {
@@ -1667,7 +1802,7 @@ machine callee_param_effect(
                 false -> {
                     let g_idx: u64 = i_start + offset;
                     let m_slot: u64 = g_idx -| m_start;
-                    let inst: |lp_ir|::LoweredInst = |lp_ir|::insts_at(prog, g_idx);
+                    let inst: |lp_ir|::LoweredInst = wave_insts[g_idx];
                     let op: u8 = inst.op;
                     let step_ok: bool8 = match {
                         op == |lp_ir|::OP_BLOCK_PARAM && is_mutable_ref_type(prog, inst.type_id) -> false,
@@ -1748,6 +1883,8 @@ machine callee_param_effect(
                             let merged: u8 = merge_call_arg_origin_tags(
                                 prog,
                                 cache,
+                                wave_args,
+                                wave_arg_count,
                                 match inst.op == |lp_ir|::OP_CALL {
                                     true -> inst.arg_a,
                                     false -> 0u32
@@ -1773,7 +1910,23 @@ machine callee_param_effect(
                     };
                     match !step_ok {
                         true -> false,
-                        false -> propagate_insts(prog, cache, i_start, i_count, m_start, m_count, l_start, l_count, offset + 1u64, inst_orig, loc_orig)
+                        false ->
+                            propagate_insts(
+                                prog,
+                                cache,
+                                wave_insts,
+                                wave_args,
+                                wave_arg_count,
+                                i_start,
+                                i_count,
+                                m_start,
+                                m_count,
+                                l_start,
+                                l_count,
+                                offset + 1u64,
+                                inst_orig,
+                                loc_orig
+                            )
                     }
                 }
             };
@@ -1835,6 +1988,9 @@ machine callee_param_effect(
         machine collect_subcall_args(
             prog: @|lp_ir|::LoweredProgram,
             cache: @CalleeParamEffectCache,
+            wave_insts: @[|lp_ir|::LoweredInst],
+            wave_args: @[u32],
+            wave_arg_count: u64,
             is_direct_call: bool8,
             sub_spec: u32,
             arg_start: u64,
@@ -1853,18 +2009,18 @@ machine callee_param_effect(
                 true -> acc,
                 false -> {
                     let arg_pos: u64 = arg_start +| cursor;
-                    let next_acc: CalleeEffectAccum = match arg_pos >= prog.args.length || arg_pos >= (prog.arg_count as u64) {
+                    let next_acc: CalleeEffectAccum = match arg_pos >= wave_args.length || arg_pos >= wave_arg_count {
                         true -> acc,
                         false -> {
-                            let arg_inst: u32 = |lp_ir|::args_at(prog, arg_pos);
+                            let arg_inst: u32 = wave_args[arg_pos];
                             let arg_tag: u8 = read_origin_tag(inst_orig, arg_inst, m_start, m_count);
                             match arg_tag == 0u8 {
                                 true -> acc,
                                 false ->
                                     match is_direct_call {
                                         false -> {
-                                            let arg_ty: u32 = match arg_inst > 0u32 && ((arg_inst - 1u32) as u64) < prog.insts.length {
-                                                true -> |lp_ir|::insts_at(prog, (arg_inst - 1u32) as u64).type_id,
+                                            let arg_ty: u32 = match arg_inst > 0u32 && ((arg_inst - 1u32) as u64) < wave_insts.length {
+                                                true -> wave_insts[(arg_inst - 1u32) as u64].type_id,
                                                 false -> 0u32
                                             };
                                             match is_shared_ref_type(prog, arg_ty) && !is_mutable_ref_type(prog, arg_ty) {
@@ -1897,7 +2053,22 @@ machine callee_param_effect(
                             }
                         }
                     };
-                    collect_subcall_args(prog, cache, is_direct_call, sub_spec, arg_start, arg_count, cursor + 1u64, m_start, m_count, inst_orig, next_acc)
+                    collect_subcall_args(
+                        prog,
+                        cache,
+                        wave_insts,
+                        wave_args,
+                        wave_arg_count,
+                        is_direct_call,
+                        sub_spec,
+                        arg_start,
+                        arg_count,
+                        cursor + 1u64,
+                        m_start,
+                        m_count,
+                        inst_orig,
+                        next_acc
+                    )
                 }
             };
             out
@@ -1906,6 +2077,9 @@ machine callee_param_effect(
         machine collect_insts(
             prog: @|lp_ir|::LoweredProgram,
             cache: @CalleeParamEffectCache,
+            wave_insts: @[|lp_ir|::LoweredInst],
+            wave_args: @[u32],
+            wave_arg_count: u64,
             i_start: u64,
             i_count: u64,
             m_start: u64,
@@ -1917,14 +2091,14 @@ machine callee_param_effect(
             offset: u64,
             acc: CalleeEffectAccum
         ) -> CalleeEffectAccum
-            requires i_start <= prog.insts.length && i_count <= prog.insts.length - i_start && offset <= i_count
+            requires i_start <= wave_insts.length && i_count <= wave_insts.length - i_start && offset <= i_count
             terminates by i_count - offset
             reaches none
         {
             let out: CalleeEffectAccum = match offset == i_count {
                 true -> acc,
                 false -> {
-                    let inst: |lp_ir|::LoweredInst = |lp_ir|::insts_at(prog, i_start + offset);
+                    let inst: |lp_ir|::LoweredInst = wave_insts[i_start + offset];
                     let op: u8 = inst.op;
                     let next_acc: CalleeEffectAccum = match {
                         op == |lp_ir|::OP_FIELD_WRITE -> {
@@ -1966,19 +2140,65 @@ machine callee_param_effect(
                         op == |lp_ir|::OP_INDEX_WRITE || op == |lp_ir|::OP_BYTE_WORD_WRITE ->
                             record_write_tag(acc, read_origin_tag(inst_orig, inst.arg_a, m_start, m_count)),
                         op == |lp_ir|::OP_ATOMIC_OP && inst.selection >= 2u32 && inst.selection <= 10u32 -> {
-                            let a_id: u32 = match (inst.arg_b as u64) < prog.args.length && (inst.arg_b as u64) < (prog.arg_count as u64) {
-                                true -> |lp_ir|::args_at(prog, inst.arg_b as u64),
+                            let a_id: u32 = match (inst.arg_b as u64) < wave_args.length && (inst.arg_b as u64) < wave_arg_count {
+                                true -> wave_args[inst.arg_b as u64],
                                 false -> 0u32
                             };
                             record_write_tag(acc, read_origin_tag(inst_orig, a_id, m_start, m_count))
                         },
                         op == |lp_ir|::OP_CALL ->
-                            collect_subcall_args(prog, cache, true, inst.arg_a, inst.arg_b as u64, inst.imm_u64, 0u64, m_start, m_count, inst_orig, acc),
+                            collect_subcall_args(
+                                prog,
+                                cache,
+                                wave_insts,
+                                wave_args,
+                                wave_arg_count,
+                                true,
+                                inst.arg_a,
+                                inst.arg_b as u64,
+                                inst.imm_u64,
+                                0u64,
+                                m_start,
+                                m_count,
+                                inst_orig,
+                                acc
+                            ),
                         op == |lp_ir|::OP_BOUNDARY_CALL || op == |lp_ir|::OP_INDIRECT_CALL ->
-                            collect_subcall_args(prog, cache, false, 0u32, inst.arg_b as u64, inst.imm_u64, 0u64, m_start, m_count, inst_orig, acc),
+                            collect_subcall_args(
+                                prog,
+                                cache,
+                                wave_insts,
+                                wave_args,
+                                wave_arg_count,
+                                false,
+                                0u32,
+                                inst.arg_b as u64,
+                                inst.imm_u64,
+                                0u64,
+                                m_start,
+                                m_count,
+                                inst_orig,
+                                acc
+                            ),
                         _ -> acc
                     };
-                    collect_insts(prog, cache, i_start, i_count, m_start, m_count, l_start, l_count, inst_orig, loc_orig, offset + 1u64, next_acc)
+                    collect_insts(
+                        prog,
+                        cache,
+                        wave_insts,
+                        wave_args,
+                        wave_arg_count,
+                        i_start,
+                        i_count,
+                        m_start,
+                        m_count,
+                        l_start,
+                        l_count,
+                        inst_orig,
+                        loc_orig,
+                        offset + 1u64,
+                        next_acc
+                    )
                 }
             };
             out
@@ -1987,6 +2207,9 @@ machine callee_param_effect(
         machine collect_blocks(
             prog: @|lp_ir|::LoweredProgram,
             cache: @CalleeParamEffectCache,
+            wave_insts: @[|lp_ir|::LoweredInst],
+            wave_args: @[u32],
+            wave_arg_count: u64,
             b_start: u64,
             b_count: u64,
             m_start: u64,
@@ -2010,14 +2233,31 @@ machine callee_param_effect(
                     let blk: |lp_ir|::LoweredBlock = |lp_ir|::blocks_at(prog, b_start + b_off);
                     let i_start: u64 = blk.inst_start as u64;
                     let i_count: u64 = blk.inst_count as u64;
-                    let after_insts: CalleeEffectAccum = match i_start <= prog.insts.length && i_count <= prog.insts.length - i_start {
+                    let after_insts: CalleeEffectAccum = match i_start <= wave_insts.length && i_count <= wave_insts.length - i_start {
                         false -> CalleeEffectAccum {
                                 whole_write: true,
                                 field_mask: acc.field_mask,
                                 saw_ret: true,
                                 ret_tag: 1u8
                             },
-                        true -> collect_insts(prog, cache, i_start, i_count, m_start, m_count, l_start, l_count, inst_orig, loc_orig, 0u64, acc)
+                        true ->
+                            collect_insts(
+                                prog,
+                                cache,
+                                wave_insts,
+                                wave_args,
+                                wave_arg_count,
+                                i_start,
+                                i_count,
+                                m_start,
+                                m_count,
+                                l_start,
+                                l_count,
+                                inst_orig,
+                                loc_orig,
+                                0u64,
+                                acc
+                            )
                     };
                     let after_term: CalleeEffectAccum = match {
                         blk.terminator_kind == |lp_ir|::TERM_RETURN -> record_ret_tag(after_insts, read_origin_tag(inst_orig, blk.term_val_a, m_start, m_count)),
@@ -2025,6 +2265,9 @@ machine callee_param_effect(
                             let tc_acc: CalleeEffectAccum = collect_subcall_args(
                                 prog,
                                 cache,
+                                wave_insts,
+                                wave_args,
+                                wave_arg_count,
                                 true,
                                 blk.term_val_a,
                                 blk.term_val_b as u64,
@@ -2038,6 +2281,8 @@ machine callee_param_effect(
                             let merged_tc: u8 = merge_call_arg_origin_tags(
                                 prog,
                                 cache,
+                                wave_args,
+                                wave_arg_count,
                                 blk.term_val_a,
                                 inst_orig,
                                 blk.term_val_b as u64,
@@ -2051,7 +2296,23 @@ machine callee_param_effect(
                         },
                         _ -> after_insts
                     };
-                    collect_blocks(prog, cache, b_start, b_count, m_start, m_count, l_start, l_count, inst_orig, loc_orig, b_off + 1u64, after_term)
+                    collect_blocks(
+                        prog,
+                        cache,
+                        wave_insts,
+                        wave_args,
+                        wave_arg_count,
+                        b_start,
+                        b_count,
+                        m_start,
+                        m_count,
+                        l_start,
+                        l_count,
+                        inst_orig,
+                        loc_orig,
+                        b_off + 1u64,
+                        after_term
+                    )
                 }
             };
             out
@@ -2524,7 +2785,11 @@ machine derive_machine_stores_and_reads(
                             true -> callee_param_is_mutable_or_shared(program, inst.arg_a, arg_cursor),
                             false -> 0u8
                         };
-                        let mutates: bool8 = tracked.is_mut_ref || arg_ty_mut || param_cls == 2u8;
+                        let mutates: bool8 = match {
+                            param_cls == 1u8 || param_cls == 3u8 -> false,
+                            param_cls == 2u8 -> true,
+                            _ -> tracked.is_mut_ref || arg_ty_mut
+                        };
                         match !mutates {
                             true -> true,
                             false -> {

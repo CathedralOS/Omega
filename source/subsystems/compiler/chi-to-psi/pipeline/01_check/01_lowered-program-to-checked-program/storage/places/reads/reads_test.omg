@@ -2481,3 +2481,259 @@ public machine test_opaque_mut_slice_call_preserves_direct_view_extent_twins()
         };
     }
 }
+
+public machine test_later_wave_sealed_sibling_field_preserved()
+    satisfies StorageReadsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    check_later_wave_callee_effect(true, false);
+}
+
+public machine test_later_wave_unsealed_sibling_field_invalidated()
+    satisfies StorageReadsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    check_later_wave_callee_effect(false, false);
+}
+
+public machine test_shared_ref_formal_param_preserves_caller_fields_twins()
+    satisfies StorageReadsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    check_later_wave_callee_effect(false, true);
+    check_later_wave_callee_effect(false, false);
+}
+
+machine check_later_wave_callee_effect(
+    seal_later_wave: bool8,
+    shared_formal_param: bool8
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |lp_ir|::lowered_program_create() {
+        |lp_ir|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lp_ir|::LoweredProgramCreateOutcome::Ok { program as program_init } -> {
+            mutable program: |lp_ir|::LoweredProgram = move program_init;
+            match |sa|::symbolic_arena_create() {
+                |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+                    |lp_ir|::lowered_program_release(move program);
+                    crash Trap;
+                },
+                |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } -> {
+                    mutable work_arena: |sa|::SymbolicPropArena = move arena_init;
+                    match |sr_mach|::machine_storage_context_create() {
+                        |sr_mach|::MachineStorageContextCreateOutcome::Failed -> {
+                            |sa|::symbolic_arena_release(move work_arena);
+                            |lp_ir|::lowered_program_release(move program);
+                            crash Trap;
+                        },
+                        |sr_mach|::MachineStorageContextCreateOutcome::Ok { ctx as ctx_init } -> {
+                            mutable ctx: |sr_mach|::MachineStorageContext = move ctx_init;
+                            run_later_wave_case(@mutable program, @mutable work_arena, @mutable ctx, seal_later_wave, shared_formal_param);
+                            |sr_mach|::machine_storage_context_release(move ctx);
+                            |sa|::symbolic_arena_release(move work_arena);
+                            |lp_ir|::lowered_program_release(move program);
+                        }
+                    };
+                }
+            };
+        }
+    };
+
+    machine append_lw_type(
+        pool: @mutable |lp_ty|::TypePool,
+        kind: u8,
+        data_a: u32,
+        data_b: u32
+    ) -> u32
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        let base_count: u64 = match (pool.count as u64) < 20u64 {
+            true -> 20u64,
+            false -> pool.count as u64
+        };
+        let next_count: u64 = base_count +| 1u64;
+        assert_read(|lp_ty|::ensure_type_pool_capacity(pool, next_count));
+        let ks: @mutable [u8] = |lp_ty|::pool_kind_mut_slice(pool);
+        assert_read(base_count < ks.length);
+        ks[base_count] = kind;
+        let das: @mutable [u32] = |lp_ty|::pool_data_a_mut_slice(pool);
+        assert_read(base_count < das.length);
+        das[base_count] = data_a;
+        let dbs: @mutable [u32] = |lp_ty|::pool_data_b_mut_slice(pool);
+        assert_read(base_count < dbs.length);
+        dbs[base_count] = data_b;
+        assert_read(next_count <= 4294967295u64);
+        pool.count = next_count as u32;
+        next_count as u32
+    }
+
+    machine run_later_wave_case(
+        program: @mutable |lp_ir|::LoweredProgram,
+        work_arena: @mutable |sa|::SymbolicPropArena,
+        ctx: @mutable |sr_mach|::MachineStorageContext,
+        sealed: bool8,
+        shared_param: bool8
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        |lp_ir|::init_lowered_program(program);
+        let rec_ty: u32 = append_lw_type(@mutable program.types.pool, |lp_ty|::TY_KIND_DATA, 71u32, 0u32);
+        let mut_rec_ty: u32 = append_lw_type(@mutable program.types.pool, |lp_ty|::TY_KIND_REFERENCE, rec_ty, |lp_ty|::REF_ACCESS_MUTABLE);
+        let shared_rec_ty: u32 = append_lw_type(@mutable program.types.pool, |lp_ty|::TY_KIND_REFERENCE, rec_ty, |lp_ty|::REF_ACCESS_SHARED);
+        let callee_param_ty: u32 = match shared_param {
+            true -> shared_rec_ty,
+            false -> mut_rec_ty
+        };
+
+        // Machine 0 (spec 20, Wave 0): caller with `@mutable Rec` passing it to Machine 1 (spec 10, Wave 1).
+        let caller_buf: u32 = |lp_ir|::append_local(program, 20u32, mut_rec_ty, true, false);
+        let callee_param: u32 = |lp_ir|::append_local(program, 10u32, callee_param_ty, true, false);
+        assert_read(caller_buf == 1u32 && callee_param == 2u32);
+
+        let b0: u32 = |lp_ir|::append_block(program);
+        |lp_ir|::begin_block_insts(program, b0);
+        let bp: u32 = |lp_ir|::append_inst(program, b0, |lp_ir|::OP_PARAM, mut_rec_ty, caller_buf, 0u32, 0u64);
+        let arg_start: u32 = program.arg_count;
+        assert_read(|lp_ir|::append_arg(program, bp));
+        _ = |lp_ir|::append_inst(program, b0, |lp_ir|::OP_CALL, |lp_ty|::TYPE_UNIT, 10u32, arg_start, 1u64);
+        |lp_ir|::set_block_terminator(program, b0, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+        _ = |lp_ir|::append_machine(
+            program,
+            |lp_ir|::LoweredMachine {
+                sym_id: 20u32,
+                spec_id: 20u32,
+                param_start: 0u32,
+                param_count: 1u32,
+                return_type: |lp_ty|::TYPE_UNIT,
+                entry_block: b0,
+                block_start: 0u32,
+                block_count: 1u32,
+                local_start: 0u32,
+                local_count: 1u32,
+                assembly_verbatim: false
+            }
+        );
+
+        // Machine 1 (spec 10, Wave 1): later-wave callee writing only field 0 of its parameter.
+        let b1: u32 = |lp_ir|::append_block(program);
+        _ = |lp_ir|::append_machine(
+            program,
+            |lp_ir|::LoweredMachine {
+                sym_id: 10u32,
+                spec_id: 10u32,
+                param_start: 1u32,
+                param_count: 1u32,
+                return_type: |lp_ty|::TYPE_UNIT,
+                entry_block: b1,
+                block_start: 1u32,
+                block_count: 1u32,
+                local_start: 1u32,
+                local_count: 1u32,
+                assembly_verbatim: false
+            }
+        );
+
+        // Seal Wave 1 body into `program.extracted_waves` when testing the sealed positive twin.
+        let b1_blocks: @mutable [|lp_ir|::LoweredBlock] = |db|::as_mut_slice::<|lp_ir|::LoweredBlock>(@mutable program.blocks);
+        assert_read(b1_blocks.length >= 2u64);
+        b1_blocks[1u64].inst_start = 0u32;
+        b1_blocks[1u64].inst_count = 3u32;
+        b1_blocks[1u64].terminator_kind = |lp_ir|::TERM_RETURN;
+        assert_read(|db|::push_in_place::<|lp_ir|::LoweredInst>(
+            @mutable program.extracted_waves.insts,
+            |lp_ir|::LoweredInst {
+                op: |lp_ir|::OP_PARAM,
+                type_id: callee_param_ty,
+                arg_a: callee_param,
+                arg_b: 0u32,
+                imm_u64: 0u64,
+                ..
+            }
+        ));
+        assert_read(|db|::push_in_place::<|lp_ir|::LoweredInst>(
+            @mutable program.extracted_waves.insts,
+            |lp_ir|::LoweredInst {
+                op: |lp_ir|::OP_CONST_UINT,
+                type_id: |lp_ty|::TYPE_U64,
+                arg_a: 0u32,
+                arg_b: 0u32,
+                imm_u64: 7u64,
+                ..
+            }
+        ));
+        assert_read(|db|::push_in_place::<|lp_ir|::LoweredInst>(
+            @mutable program.extracted_waves.insts,
+            |lp_ir|::LoweredInst {
+                op: |lp_ir|::OP_FIELD_WRITE,
+                type_id: |lp_ty|::TYPE_U64,
+                arg_a: 1u32,
+                arg_b: 2u32,
+                imm_u64: 0u64,
+                ..
+            }
+        ));
+        assert_read(|db|::push_in_place::<|lp_ir|::ExtractedWaveSpan>(
+            @mutable program.extracted_waves.waves,
+            |lp_ir|::ExtractedWaveSpan {
+                wave_start: 1u32,
+                wave_end: 2u32,
+                inst_start: 0u64,
+                inst_count: 3u32,
+                arg_start: 0u64,
+                arg_count: 0u32,
+                ..
+            }
+        ));
+        program.extracted_waves.sealed = sealed;
+        program.wave_start = 0u32;
+        program.wave_end = 1u32;
+
+        let p_buf: u32 = |lp_bind|::place_table_intern_root(@mutable program.wave_tables.places, caller_buf);
+        let u64_ity: u32 = |sb_terms|::int_id(work_arena, |sb_terms|::unsigned(64u16));
+        let lit0: u32 = |sa|::symbolic_arena_intern_scalar_int(work_arena, u64_ity, 0u64, false);
+        let f0_segs: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: 0u64 }];
+        let f1_segs: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: 1u64 }];
+        let field0_term: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+            work_arena,
+            |st|::SCALAR_KIND_INTEGER_FIELD,
+            |st|::PLACE_VERSION_CURRENT,
+            0u8,
+            p_buf as u64,
+            u64_ity,
+            @f0_segs[..]
+        );
+        let field1_term: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+            work_arena,
+            |st|::SCALAR_KIND_INTEGER_FIELD,
+            |st|::PLACE_VERSION_CURRENT,
+            0u8,
+            p_buf as u64,
+            u64_ity,
+            @f1_segs[..]
+        );
+        let prop_f0_gt0: u32 = |sb_terms|::relation(work_arena, |sa|::PROP_NODE_LESS_THAN, lit0, field0_term);
+        let prop_f1_gt0: u32 = |sb_terms|::relation(work_arena, |sa|::PROP_NODE_LESS_THAN, lit0, field1_term);
+
+        let wave_span: |sym_tables|::MachineWaveSpan = |sym_tables|::MachineWaveSpan { machine_id: 1u32, .. };
+        assert_read(|sr_mach|::machine_storage_context_build(@$program, 0u64, wave_span, work_arena, ctx));
+        let entry_pt: |sr_flow|::Point = |sr_flow|::point(b0, 0u64);
+        let end_pt: |sr_flow|::Point = |sr_mach|::block_end_point(@$program, @$ctx, 1u32);
+        let f0_preserved: bool8 = |sr_mach|::prop_storage_unchanged_at(@$program, @$work_arena, ctx, prop_f0_gt0, entry_pt, end_pt);
+        let f1_preserved: bool8 = |sr_mach|::prop_storage_unchanged_at(@$program, @$work_arena, ctx, prop_f1_gt0, entry_pt, end_pt);
+
+        match {
+            shared_param -> assert_read(f0_preserved && f1_preserved),
+            sealed -> assert_read(!f0_preserved && f1_preserved),
+            _ -> assert_read(!f0_preserved && !f1_preserved)
+        };
+    }
+}
