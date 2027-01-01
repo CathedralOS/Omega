@@ -1,0 +1,230 @@
+use executable_installation.omg as receiver_api;
+
+public trait HostExecutableInstallationTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine expect(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine evidence(
+) -> |receiver_api|::Digest256 {
+    |receiver_api|::Digest256 { word0: 0u64, word1: 0u64, word2: 0u64, word3: 1u64 }
+}
+
+machine artifact(
+) -> |receiver_api|::AdmittedExecutableQualification {
+    |receiver_api|::admit_host_executable_artifact(7u64, "abc", evidence(), 2u32, 9u64)
+}
+
+machine report(
+    mode: u8,
+    audience: u8,
+    local: bool8,
+    visible: bool8,
+    quiescent: bool8
+) -> |receiver_api|::InstallationProviderReport {
+    |receiver_api|::InstallationProviderReport {
+        wx_mode: mode,
+        audience: audience,
+        local_installation_complete: local,
+        visibility_complete: visible,
+        replacement_quiescence_proved: quiescent
+    }
+}
+
+machine request(
+    mode: u8
+) -> |receiver_api|::HostExecutableInstallationRequest {
+    |receiver_api|::HostExecutableInstallationRequest {
+        placement_id: 9u64,
+        capacity_bytes: 4u64,
+        provider_report: report(mode, |receiver_api|::AUDIENCE_FUTURE_REMOTE_FETCHER, true, true, false)
+    }
+}
+
+machine complete(
+) -> |receiver_api|::RetirementCompletionFacts {
+    |receiver_api|::RetirementCompletionFacts {
+        quiescent: true,
+        execute_removed: true,
+        write_restored: true,
+        provider_completed: true
+    }
+}
+
+machine lifecycle(
+    mode: u8
+)
+    crashes? Trap
+{
+    let admitted: |receiver_api|::AdmittedExecutableQualification = artifact();
+    mutable installed: |receiver_api|::InstallationResult = |receiver_api|::install_from_admitted_bytes(request(mode), admitted, "abcd", "abcd");
+    expect(installed.status == |receiver_api|::EI_OK);
+    expect(installed.gate.placement.phase == |receiver_api|::PHASE_INSTALLED && installed.gate.placement.wx_mode == mode);
+    expect(installed.gate.placement.audience == |receiver_api|::AUDIENCE_FUTURE_REMOTE_FETCHER);
+    expect(installed.gate.placement.validated_footprint_bytes == 4u64 && installed.gate.placement.relocation_count == 2u32);
+    expect(|receiver_api|::digest_equal(installed.gate.placement.artifact_content_digest, admitted.content_digest));
+    expect(|receiver_api|::unpin_entry(@mutable installed.gate) == |receiver_api|::NO_ACTIVE_ENTRY_PINS);
+    expect(|receiver_api|::pin_entry(@mutable installed.gate) == |receiver_api|::EI_OK);
+    expect(installed.gate.active_entry_pins == 1u64);
+    expect(|receiver_api|::unpin_entry(@mutable installed.gate) == |receiver_api|::EI_OK);
+    expect(installed.gate.active_entry_pins == 0u64);
+    expect(|receiver_api|::retire(@mutable installed.gate, complete()) == |receiver_api|::EI_OK);
+    expect(installed.gate.placement.phase == |receiver_api|::PHASE_WRITABLE);
+}
+
+public machine test_admission_and_lifecycle()
+    satisfies HostExecutableInstallationTests::run
+    crashes? Trap
+{
+    let admitted: |receiver_api|::AdmittedExecutableQualification = artifact();
+    expect(admitted.status == |receiver_api|::EI_OK && admitted.footprint_bytes == 3u64);
+    // BLAKE3("abc"), packed in four little-endian words.
+    let expected: |receiver_api|::Digest256 = |receiver_api|::Digest256 {
+        word0: 0x33514638acb33764u64,
+        word1: 0xb58d3a27753bb6ffu64,
+        word2: 0x03db795d4658c548u64,
+        word3: 0x859dbdd56c9c35fdu64
+    };
+    expect(|receiver_api|::digest_equal(admitted.content_digest, expected));
+    lifecycle(|receiver_api|::WX_HARDWARE_ENFORCED);
+    lifecycle(|receiver_api|::WX_CONVENTION_ONLY);
+}
+
+public machine test_admission_refusals()
+    satisfies HostExecutableInstallationTests::run
+    crashes? Trap
+{
+    let empty: |receiver_api|::AdmittedExecutableQualification = |receiver_api|::admit_host_executable_artifact(
+        7u64,
+        "",
+        |receiver_api|::zero_digest(),
+        0u32,
+        9u64
+    );
+    expect(empty.status == |receiver_api|::EMPTY_ARTIFACT_BYTES);
+    let missing: |receiver_api|::AdmittedExecutableQualification = |receiver_api|::admit_host_executable_artifact(
+        7u64,
+        "a",
+        |receiver_api|::zero_digest(),
+        0u32,
+        9u64
+    );
+    expect(missing.status == |receiver_api|::EI_ERR_ZERO_EVIDENCE_DIGEST);
+    let zero: |receiver_api|::InstallationResult = |receiver_api|::new_writable(9u64, 0u64);
+    expect(zero.status == |receiver_api|::EI_ERR_ZERO_CAPACITY);
+    mutable wrong: |receiver_api|::InstallationResult = |receiver_api|::new_writable(8u64, 1u64);
+    expect(|receiver_api|::materialize(@mutable wrong.gate, artifact(), "") == |receiver_api|::EI_ERR_PLACEMENT_MISMATCH);
+    mutable small: |receiver_api|::InstallationResult = |receiver_api|::new_writable(9u64, 2u64);
+    expect(|receiver_api|::materialize(@mutable small.gate, artifact(), "") == |receiver_api|::EI_ERR_FOOTPRINT_EXCEEDS_CAPACITY);
+    let oversized: |receiver_api|::InstallationResult = |receiver_api|::install_from_admitted_bytes(request(0u8), artifact(), "abcde", "abcde");
+    expect(oversized.status == |receiver_api|::EI_ERR_FOOTPRINT_EXCEEDS_CAPACITY);
+    let tampered: |receiver_api|::InstallationResult = |receiver_api|::install_from_admitted_bytes(request(0u8), artifact(), "abcde", "abCde");
+    expect(tampered.status == |receiver_api|::EI_ERR_FINAL_BYTES_DIGEST_MISMATCH);
+}
+
+public machine test_transition_and_provider_refusals()
+    satisfies HostExecutableInstallationTests::run
+    crashes? Trap
+{
+    mutable receiver: |receiver_api|::InstallationResult = |receiver_api|::new_writable(9u64, 4u64);
+    expect(|receiver_api|::freeze(@mutable receiver.gate) == |receiver_api|::EI_ERR_INVALID_PHASE);
+    expect(|receiver_api|::pin_entry(@mutable receiver.gate) == |receiver_api|::EI_ERR_INVALID_PHASE);
+    expect(|receiver_api|::retire(@mutable receiver.gate, complete()) == |receiver_api|::EI_ERR_INVALID_PHASE);
+    expect(|receiver_api|::install(@mutable receiver.gate, report(2u8, 0u8, true, true, true)) == |receiver_api|::EI_ERR_INVALID_PHASE);
+    mutable mutated: |receiver_api|::AdmittedExecutableQualification = artifact();
+    |receiver_api|::invalidate_artifact_on_mutation(@mutable mutated);
+    expect(|receiver_api|::materialize(@mutable receiver.gate, mutated, "") == |receiver_api|::EI_ERR_ARTIFACT_MUTATED);
+    expect(|receiver_api|::materialize(@mutable receiver.gate, artifact(), "") == |receiver_api|::EMPTY_MATERIALIZED_BYTES);
+    expect(|receiver_api|::materialize(@mutable receiver.gate, artifact(), "xyz") == |receiver_api|::EI_OK);
+    expect(|receiver_api|::validate_final_bytes(@mutable receiver.gate, "xyz") == |receiver_api|::EI_ERR_INVALID_PHASE);
+    expect(|receiver_api|::freeze(@mutable receiver.gate) == |receiver_api|::EI_OK);
+    expect(|receiver_api|::validate_final_bytes(@mutable receiver.gate, "xyZ") == |receiver_api|::EI_ERR_FINAL_BYTES_DIGEST_MISMATCH);
+    expect(|receiver_api|::validate_final_bytes(@mutable receiver.gate, "xyz") == |receiver_api|::EI_OK);
+    expect(|receiver_api|::wx_mode_from_policy_tag(255u8) == |receiver_api|::WX_UNSUPPORTED);
+    expect(|receiver_api|::wx_mode_to_policy_tag(|receiver_api|::WX_CONVENTION_ONLY) == 1u8);
+    expect(|receiver_api|::install(@mutable receiver.gate, report(2u8, 0u8, true, true, true)) == |receiver_api|::EI_ERR_WX_UNSUPPORTED);
+    expect(|receiver_api|::install(@mutable receiver.gate, report(255u8, 0u8, true, true, true)) == |receiver_api|::EI_ERR_WX_UNSUPPORTED);
+    expect(|receiver_api|::install(@mutable receiver.gate, report(0u8, 0u8, false, true, true)) == |receiver_api|::EI_ERR_AUDIENCE_GATE_UNSATISFIED);
+    expect(|receiver_api|::install(@mutable receiver.gate, report(0u8, 1u8, true, false, true)) == |receiver_api|::EI_ERR_AUDIENCE_GATE_UNSATISFIED);
+    expect(|receiver_api|::install(@mutable receiver.gate, report(0u8, 2u8, true, true, false)) == |receiver_api|::EI_ERR_AUDIENCE_GATE_UNSATISFIED);
+    expect(|receiver_api|::install(@mutable receiver.gate, report(0u8, 3u8, true, true, true)) == |receiver_api|::EI_ERR_AUDIENCE_GATE_UNSATISFIED);
+    expect(|receiver_api|::install(@mutable receiver.gate, report(0u8, 2u8, true, true, true)) == |receiver_api|::EI_OK);
+}
+
+public machine test_quarantine_blocks_reuse()
+    satisfies HostExecutableInstallationTests::run
+    crashes? Trap
+{
+    mutable receiver: |receiver_api|::InstallationResult = |receiver_api|::install_from_admitted_bytes(request(0u8), artifact(), "abc", "abc");
+    expect(|receiver_api|::pin_entry(@mutable receiver.gate) == |receiver_api|::EI_OK);
+    expect(|receiver_api|::retire(@mutable receiver.gate, complete()) == |receiver_api|::EI_ERR_QUARANTINED_INCOMPLETE_DRAIN);
+    expect(receiver.gate.placement.phase == |receiver_api|::PHASE_QUARANTINED && receiver.gate.active_entry_pins == 1u64);
+    expect(|receiver_api|::pin_entry(@mutable receiver.gate) == |receiver_api|::EI_ERR_PLACEMENT_QUARANTINED);
+    expect(|receiver_api|::unpin_entry(@mutable receiver.gate) == |receiver_api|::EI_OK);
+    expect(|receiver_api|::materialize(@mutable receiver.gate, artifact(), "abc") == |receiver_api|::EI_ERR_PLACEMENT_QUARANTINED);
+    expect(|receiver_api|::freeze(@mutable receiver.gate) == |receiver_api|::EI_ERR_PLACEMENT_QUARANTINED);
+    expect(|receiver_api|::validate_final_bytes(@mutable receiver.gate, "abc") == |receiver_api|::EI_ERR_PLACEMENT_QUARANTINED);
+    expect(|receiver_api|::install(@mutable receiver.gate, report(0u8, 0u8, true, true, true)) == |receiver_api|::EI_ERR_PLACEMENT_QUARANTINED);
+    expect(|receiver_api|::retire(@mutable receiver.gate, complete()) == |receiver_api|::EI_ERR_PLACEMENT_QUARANTINED);
+}
+
+machine incomplete_drain(
+    facts: |receiver_api|::RetirementCompletionFacts
+)
+    crashes? Trap
+{
+    mutable receiver: |receiver_api|::InstallationResult = |receiver_api|::install_from_admitted_bytes(request(1u8), artifact(), "abc", "abc");
+    expect(receiver.status == |receiver_api|::EI_OK);
+    expect(|receiver_api|::retire(@mutable receiver.gate, facts) == |receiver_api|::EI_ERR_QUARANTINED_INCOMPLETE_DRAIN);
+    expect(receiver.gate.placement.phase == |receiver_api|::PHASE_QUARANTINED);
+    expect(receiver.gate.placement.artifact_identity == 7u64 && receiver.gate.placement.validated_footprint_bytes == 3u64);
+}
+
+public machine test_retirement_requires_every_fact()
+    satisfies HostExecutableInstallationTests::run
+    crashes? Trap
+{
+    mutable facts: |receiver_api|::RetirementCompletionFacts = complete();
+    facts.quiescent = false;
+    incomplete_drain(facts);
+    facts = complete();
+    facts.execute_removed = false;
+    incomplete_drain(facts);
+    facts = complete();
+    facts.write_restored = false;
+    incomplete_drain(facts);
+    facts = complete();
+    facts.provider_completed = false;
+    incomplete_drain(facts);
+}
+
+public machine test_identity_and_pin_boundaries()
+    satisfies HostExecutableInstallationTests::run
+    crashes? Trap
+{
+    let invalid: |receiver_api|::AdmittedExecutableQualification = |receiver_api|::admit_host_executable_artifact(0u64, "abc", evidence(), 0u32, 9u64);
+    expect(invalid.status == |receiver_api|::INVALID_IDENTITY);
+    let absent: |receiver_api|::InstallationResult = |receiver_api|::new_writable(0u64, 4u64);
+    expect(absent.status == |receiver_api|::INVALID_IDENTITY);
+    mutable local_request: |receiver_api|::HostExecutableInstallationRequest = request(0u8);
+    local_request.provider_report = report(0u8, |receiver_api|::AUDIENCE_DORMANT_OR_LOCAL, true, false, false);
+    mutable installed: |receiver_api|::InstallationResult = |receiver_api|::install_from_admitted_bytes(local_request, artifact(), "abc", "abc");
+    expect(installed.status == |receiver_api|::EI_OK);
+    installed.gate.active_entry_pins = 18446744073709551615u64;
+    expect(|receiver_api|::pin_entry(@mutable installed.gate) == |receiver_api|::EI_OK);
+    expect(installed.gate.active_entry_pins == 18446744073709551615u64);
+    expect(|receiver_api|::retire(@mutable installed.gate, complete()) == |receiver_api|::EI_ERR_QUARANTINED_INCOMPLETE_DRAIN);
+}
