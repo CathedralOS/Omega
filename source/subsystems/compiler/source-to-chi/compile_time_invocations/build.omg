@@ -6,6 +6,7 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "source_to_psi_compile_time_invocations" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Bundled { name: "system" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../representations/syntax-trees" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../representations/symbol-resolved-trees/symbol-table" }));

@@ -1,3 +1,4 @@
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use driver/source_batch/tests/envelope_test_helpers.omg;
 use driver/source_batch/tests/test_helpers.omg;
 use driver/source_batch/support/packed_syntax.omg as packed;
@@ -241,6 +242,16 @@ machine exercise(
                 |test_helpers|::require_true(build_symbol != 0 && build_symbol == (|resolve|::symbol_at(@work.resolved, bindings[0].root_syms, 0) as u64));
                 match !(scenario in Scenario::Signature) {
                     false -> {
+                        let plan_slot: u64 = build_symbol -| 1;
+                        |symbols|::build_prelude_data_set(@mutable work.resolved, plan_slot, false);
+                        let untrusted: |receiver|::Admission = |receiver|::admit(@work.parsed.roots, first, @work.resolved, @work.typed, selected);
+                        match untrusted {
+                            |receiver|::Admission::Refused { status } -> |test_helpers|::require_true(status == |admission|::RECEIVER_ERR_NOT_EXACT_BUILD_PLAN),
+                            |receiver|::Admission::Admitted { .. } -> {
+                                crash Trap;
+                            }
+                        };
+                        |symbols|::build_prelude_data_set(@mutable work.resolved, plan_slot, true);
                         |resolve|::set_symbol(@mutable work.resolved, first.root_syms, 0, 0);
                         let changed: |receiver|::Admission = |receiver|::admit(@work.parsed.roots, first, @work.resolved, @work.typed, selected);
                         match changed {

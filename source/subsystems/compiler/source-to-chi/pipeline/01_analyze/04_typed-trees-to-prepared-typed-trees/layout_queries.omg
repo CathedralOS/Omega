@@ -10,7 +10,7 @@ use prepare_syntax_test.omg as tests;
 use {psi_layouts_geometry}/geometry.omg as geom;
 use {psi_layouts_geometry}/packing.omg as pack;
 use {syntax_trees_text}/syntax_trees.omg as trees;
-use {syntax_trees_text}/types/types.omg as type_nodes;
+use {source_to_psi_compile_time_invocations}/side_table/constants.omg as cti_constants;
 use {symbol_table}/resolved_syntax_side_table.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
 use {prepared_source}/prepared_syntax_side_table.omg;
@@ -388,38 +388,20 @@ machine field_geometry(
         |typed_syntax_side_table|::PrimitiveGeometry::Known { size, align } -> {
             match array {
                 false -> |geom|::storage_geometry(size, align),
-                true ->
-                    match |typed_syntax_side_table|::array_length(pool, subject) {
-                        |typed_syntax_side_table|::FixedArrayLength::Literal { value } -> array_geometry(size, align, value),
-                        |typed_syntax_side_table|::FixedArrayLength::Expression { module, type_reference } -> {
-                            let type_index: u64 = type_reference.arena_index as u64;
-                            match module == resolved.active_module && type_index > 0u64 && type_index <= tables.type_references.nodes.length {
-                                false -> |geom|::StorageGeometry { .. },
-                                true ->
-                                    match |type_nodes|::tref_nodes_get(@tables.type_references, type_index - 1u64) {
-                                        |type_nodes|::TypeReferenceNode::ConstExpression { expression } -> {
-                                            let expression_slot: u64 = (expression.arena_index as u64) -| 1u64;
-                                            match expression.arena_index > 0u32 && expression_slot < prepared.expr_const.length {
-                                                false -> |geom|::StorageGeometry { .. },
-                                                true -> {
-                                                    let extent: |prepared_syntax_side_table|::ConstValue = |prepared_syntax_side_table|::expr_const_get(
-                                                        prepared,
-                                                        expression_slot
-                                                    );
-                                                    match extent.kind == |prepared_syntax_side_table|::CONST_UINT {
-                                                        true -> array_geometry(size, align, extent.u64_val),
-                                                        false -> |geom|::StorageGeometry { .. }
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        _ -> |geom|::StorageGeometry { .. }
-                                    }
-                            }
-                        },
-                        |typed_syntax_side_table|::FixedArrayLength::ConstParameter { .. } -> |geom|::StorageGeometry { .. },
-                        |typed_syntax_side_table|::FixedArrayLength::Missing -> |geom|::StorageGeometry { .. }
+                true -> {
+                    let extent: |cti_constants|::ArrayExtentResolution = |cti_constants|::resolve_array_extent_from_side_tables(
+                        tables,
+                        resolved,
+                        typed,
+                        prepared,
+                        subject,
+                        |cti_constants|::ExtentPurpose::LayoutQuery
+                    );
+                    match extent.resolved {
+                        true -> array_geometry(size, align, extent.length),
+                        false -> |geom|::StorageGeometry { .. }
                     }
+                }
             }
         }
     };
