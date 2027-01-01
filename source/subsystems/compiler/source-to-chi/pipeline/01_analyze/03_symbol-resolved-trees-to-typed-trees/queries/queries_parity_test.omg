@@ -1,0 +1,473 @@
+use retained_custody.omg as rc;
+use visitors.omg as vis;
+use const_eval.omg as ce;
+
+public data Trap {}
+
+public trait Stage03QueriesParityTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool8
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+// Matrix F.5 positive + fail-closed negative twins (`retained_custody.rs`).
+public machine test_stage03_retained_custody_twins()
+    satisfies Stage03QueriesParityTests::run
+    crashes? Trap
+{
+    let in_lts: [u32; 2] = [10u32, 20u32];
+    let in_doms: [u32; 2] = [100u32, 200u32];
+    let out_lts_tied: [u32; 1] = [10u32];
+    let out_lts_untied: [u32; 1] = [99u32];
+
+    // Borrowed input param 1 carrying domain 100, lifetime 10.
+    let borrowed_in: [|rc|::CustodyInputSummary; 1] = [|rc|::CustodyInputSummary { param_id: 1u32, borrowed: |rc|::input_is_borrowed(true, 1u32), lifetime_start: 0u32, lifetime_len: 1u32, domain_start: 0u32, domain_len: 1u32 }];
+    // Owned input param 2 carrying domain 100 alongside borrowed param 1.
+    let mixed_in: [|rc|::CustodyInputSummary; 2] = [
+        |rc|::CustodyInputSummary {
+            param_id: 1u32,
+            borrowed: true,
+            lifetime_start: 0u32,
+            lifetime_len: 1u32,
+            domain_start: 0u32,
+            domain_len: 1u32
+        },
+        |rc|::CustodyInputSummary {
+            param_id: 2u32,
+            borrowed: |rc|::input_is_borrowed(false, 0u32),
+            lifetime_start: 0u32,
+            lifetime_len: 0u32,
+            domain_start: 0u32,
+            domain_len: 1u32
+        }
+    ];
+
+    // Output 0: owned return carrying domain 100 with NO lifetime tie (must fail if only borrowed input!).
+    // Output 1: owned return carrying domain 100 WITH lifetime 10 tie (must pass!).
+    // Output 2: reference return carrying domain 100 (must pass!).
+    let outputs: [|rc|::CustodyOutputDemand; 3] = [
+        |rc|::CustodyOutputDemand {
+            domain_symbol: 100u32,
+            carrier_is_reference: false,
+            carrier_lifetime_start: 0u32,
+            carrier_lifetime_len: 1u32,
+            through_field: true
+        },
+        |rc|::CustodyOutputDemand {
+            domain_symbol: 100u32,
+            carrier_is_reference: false,
+            carrier_lifetime_start: 0u32,
+            carrier_lifetime_len: 1u32,
+            through_field: false
+        },
+        |rc|::CustodyOutputDemand {
+            domain_symbol: 100u32,
+            carrier_is_reference: true,
+            carrier_lifetime_start: 0u32,
+            carrier_lifetime_len: 0u32,
+            through_field: false
+        }
+    ];
+
+    // Negative twin: boundary requirement returning owned content-bearing custody from borrowed-only input.
+    let bad_req: [|rc|::CustodyRequirementSpec; 1] = [|rc|::CustodyRequirementSpec { trait_is_boundary: true, input_start: 0u32, input_len: 1u32, output_start: 0u32, output_len: 1u32 }];
+    let bad_out: |rc|::CustodyCheckOutcome = |rc|::check_boundary_retained_custody(
+        @bad_req[..],
+        @borrowed_in[..],
+        @in_lts[..],
+        @in_doms[..],
+        @outputs[..],
+        @out_lts_untied[..]
+    );
+    assert_true(bad_out.status == |rc|::CUSTODY_REFUSAL_CONTRACT_MISMATCH);
+    assert_true(bad_out.offending_domain == 100u32 && bad_out.source_param_id == 1u32 && bad_out.through_field);
+
+    // Positive twin 1: result lifetime ties to borrowed input lifetime 10.
+    let tied_out: |rc|::CustodyCheckOutcome = |rc|::check_boundary_retained_custody(
+        @bad_req[..],
+        @borrowed_in[..],
+        @in_lts[..],
+        @in_doms[..],
+        @outputs[..],
+        @out_lts_tied[..]
+    );
+    assert_true(tied_out.status == |rc|::CUSTODY_OK);
+
+    // Positive twin 2: owned input param 2 carries domain 100.
+    let owned_req: [|rc|::CustodyRequirementSpec; 1] = [|rc|::CustodyRequirementSpec { trait_is_boundary: true, input_start: 0u32, input_len: 2u32, output_start: 0u32, output_len: 1u32 }];
+    assert_true(|rc|::check_boundary_retained_custody(@owned_req[..], @mixed_in[..], @in_lts[..], @in_doms[..], @outputs[..], @out_lts_untied[..]).status == |rc|::CUSTODY_OK);
+
+    // Positive twin 3: non-boundary trait is skipped; reference return is admitted.
+    let non_boundary: [|rc|::CustodyRequirementSpec; 1] = [|rc|::CustodyRequirementSpec { trait_is_boundary: false, input_start: 0u32, input_len: 1u32, output_start: 0u32, output_len: 1u32 }];
+    assert_true(|rc|::check_boundary_retained_custody(@non_boundary[..], @borrowed_in[..], @in_lts[..], @in_doms[..], @outputs[..], @out_lts_untied[..]).status == |rc|::CUSTODY_OK);
+    let ref_req: [|rc|::CustodyRequirementSpec; 1] = [|rc|::CustodyRequirementSpec { trait_is_boundary: true, input_start: 0u32, input_len: 1u32, output_start: 2u32, output_len: 1u32 }];
+    assert_true(|rc|::check_boundary_retained_custody(@ref_req[..], @borrowed_in[..], @in_lts[..], @in_doms[..], @outputs[..], @out_lts_untied[..]).status == |rc|::CUSTODY_OK);
+}
+
+// Matrix F.6 positive + fail-closed negative twins (`visitors.rs:141-153`).
+public machine test_stage03_visitors_and_inspectors_twins()
+    satisfies Stage03QueriesParityTests::run
+    crashes? Trap
+{
+    assert_true(|vis|::classify_visitor_primitive("visit_active_fields") == |vis|::VISITOR_PRIM_ACTIVE_FIELDS);
+    assert_true(|vis|::classify_visitor_primitive("visit_runtime_fields_mut") == |vis|::VISITOR_PRIM_RUNTIME_FIELDS);
+    assert_true(|vis|::classify_visitor_primitive("inspect_record_fields") == |vis|::VISITOR_PRIM_INSPECT_RECORD_FIELDS);
+    assert_true(|vis|::classify_visitor_primitive("ordinary_machine") == |vis|::VISITOR_PRIM_NONE);
+
+    // Type requirement: `T == 64 || T == 32` (u64 or u32).
+    let req_nodes: [|vis|::TypeReqNode; 3] = [
+        |vis|::TypeReqNode {
+            kind: |vis|::REQ_NODE_EQ,
+            left: 0u32,
+            right: 64u32,
+            expected_is_param: false
+        },
+        |vis|::TypeReqNode {
+            kind: |vis|::REQ_NODE_EQ,
+            left: 0u32,
+            right: 32u32,
+            expected_is_param: false
+        },
+        |vis|::TypeReqNode {
+            kind: |vis|::REQ_NODE_OR,
+            left: 0u32,
+            right: 1u32,
+            expected_is_param: false
+        }
+    ];
+    let ok_fields: [|vis|::SubjectFieldDesc; 2] = [
+        |vis|::SubjectFieldDesc {
+            scalar_type_id: 64u32,
+            is_scalar: true,
+            is_erased: false,
+            is_variant_payload: false,
+            variant_has_requires: false
+        },
+        |vis|::SubjectFieldDesc {
+            scalar_type_id: 32u32,
+            is_scalar: true,
+            is_erased: false,
+            is_variant_payload: false,
+            variant_has_requires: false
+        }
+    ];
+    let bad_fields: [|vis|::SubjectFieldDesc; 2] = [
+        |vis|::SubjectFieldDesc {
+            scalar_type_id: 64u32,
+            is_scalar: true,
+            is_erased: false,
+            is_variant_payload: false,
+            variant_has_requires: false
+        },
+        |vis|::SubjectFieldDesc {
+            scalar_type_id: 8u32,
+            is_scalar: true,
+            is_erased: false,
+            is_variant_payload: false,
+            variant_has_requires: false
+        }
+    ];
+    let type_req_fact: [|vis|::CallbackFactDesc; 1] = [|vis|::CallbackFactDesc { is_requires: true, is_type_requirement: true, expr_root: 2u32 }];
+    let value_precond_fact: [|vis|::CallbackFactDesc; 1] = [|vis|::CallbackFactDesc { is_requires: true, is_type_requirement: false, expr_root: 0u32 }];
+
+    // Positive twin: all record fields satisfy `T == 64 || T == 32`.
+    let ok_res: |vis|::VisitorCheckOutcome = |vis|::check_visitor_callback_contracts(
+        |vis|::VISITOR_PRIM_RUNTIME_FIELDS,
+        true,
+        true,
+        0u32,
+        7u32,
+        false,
+        @ok_fields[..],
+        @req_nodes[..],
+        @type_req_fact[..]
+    );
+    assert_true(ok_res.status == |vis|::VISITOR_OK && ok_res.field_symbol == 7u32);
+
+    // Negative twin 1: `u8` field conflicts with `T == 64 || T == 32` -> VisitorTypeRequirement.
+    let conflict_res: |vis|::VisitorCheckOutcome = |vis|::check_visitor_callback_contracts(
+        |vis|::VISITOR_PRIM_RUNTIME_FIELDS,
+        true,
+        true,
+        0u32,
+        7u32,
+        false,
+        @bad_fields[..],
+        @req_nodes[..],
+        @type_req_fact[..]
+    );
+    assert_true(conflict_res.status == |vis|::VISITOR_REFUSAL_TYPE_REQUIREMENT && conflict_res.conflicting_type_id == 8u32);
+
+    // Negative twin 2: non-type precondition on `visit_runtime_fields` -> VisitorPrecondition.
+    let vis_pre_res: |vis|::VisitorCheckOutcome = |vis|::check_visitor_callback_contracts(
+        |vis|::VISITOR_PRIM_RUNTIME_FIELDS,
+        true,
+        true,
+        0u32,
+        7u32,
+        false,
+        @ok_fields[..],
+        @req_nodes[..],
+        @value_precond_fact[..]
+    );
+    assert_true(vis_pre_res.status == |vis|::VISITOR_REFUSAL_PRECONDITION);
+
+    // Negative twin 3: non-type precondition on `inspect_record_fields` -> InspectorPrecondition.
+    let insp_pre_res: |vis|::VisitorCheckOutcome = |vis|::check_visitor_callback_contracts(
+        |vis|::VISITOR_PRIM_INSPECT_RECORD_FIELDS,
+        true,
+        true,
+        0u32,
+        7u32,
+        false,
+        @ok_fields[..],
+        @req_nodes[..],
+        @value_precond_fact[..]
+    );
+    assert_true(insp_pre_res.status == |vis|::VISITOR_REFUSAL_INSPECTOR_PRECONDITION);
+
+    // Negative twin 4: non-callable callback -> NotCallable.
+    let not_call_res: |vis|::VisitorCheckOutcome = |vis|::check_visitor_callback_contracts(
+        |vis|::VISITOR_PRIM_ACTIVE_FIELDS,
+        false,
+        true,
+        5u32,
+        7u32,
+        false,
+        @ok_fields[..],
+        @req_nodes[..],
+        @type_req_fact[..]
+    );
+    assert_true(not_call_res.status == |vis|::VISITOR_REFUSAL_NOT_CALLABLE);
+}
+
+// Matrix F.8 positive + fail-closed negative twins (`expressions/const_eval.rs:59`).
+public machine test_stage03_const_eval_twins()
+    satisfies Stage03QueriesParityTests::run
+    crashes? Trap
+{
+    let const_vals: [u64; 2] = [16u64, 0u64];
+    let const_present: [bool8; 2] = [true, false];
+    let subst_params: [u32; 1] = [1u32];
+    let subst_exprs: [u32; 1] = [2u32];
+
+    // Nodes:
+    // 0: literal 8
+    // 1: literal 4
+    // 2: binop ADD(0, 1) = 12
+    // 3: array_length(extent 1 -> ConstParam sym 1 -> subst expr 2 = 12)
+    // 4: binop DIV(0, literal 0 via sym 1 absent? use literal 0 at node 5)
+    // 5: literal 0
+    // 6: binop DIV(0, 5) -> ZeroDivisor!
+    let nodes: [|ce|::ConstExprNode; 7] = [
+        |ce|::ConstExprNode {
+            kind: |ce|::CONST_EXPR_LITERAL,
+            op: 0u8,
+            imm_u64: 8u64,
+            left: 0u32,
+            right: 0u32
+        },
+        |ce|::ConstExprNode {
+            kind: |ce|::CONST_EXPR_LITERAL,
+            op: 0u8,
+            imm_u64: 4u64,
+            left: 0u32,
+            right: 0u32
+        },
+        |ce|::ConstExprNode {
+            kind: |ce|::CONST_EXPR_BINOP,
+            op: |ce|::CONST_OP_ADD,
+            imm_u64: 0u64,
+            left: 0u32,
+            right: 1u32
+        },
+        |ce|::ConstExprNode {
+            kind: |ce|::CONST_EXPR_ARRAY_LENGTH,
+            op: 0u8,
+            imm_u64: 0u64,
+            left: 1u32,
+            right: 0u32
+        },
+        |ce|::ConstExprNode {
+            kind: |ce|::CONST_EXPR_SYMBOL,
+            op: 0u8,
+            imm_u64: 0u64,
+            left: 0u32,
+            right: 0u32
+        },
+        |ce|::ConstExprNode {
+            kind: |ce|::CONST_EXPR_LITERAL,
+            op: 0u8,
+            imm_u64: 0u64,
+            left: 0u32,
+            right: 0u32
+        },
+        |ce|::ConstExprNode {
+            kind: |ce|::CONST_EXPR_BINOP,
+            op: |ce|::CONST_OP_DIV,
+            imm_u64: 0u64,
+            left: 0u32,
+            right: 5u32
+        }
+    ];
+    let extents: [|ce|::FixedArrayExtentSpec; 3] = [
+        |ce|::FixedArrayExtentSpec {
+            kind: |ce|::EXTENT_LITERAL,
+            literal_count: 32u64,
+            symbol_id: 0u32,
+            expr_id: 0u32
+        },
+        |ce|::FixedArrayExtentSpec {
+            kind: |ce|::EXTENT_CONST_PARAM,
+            literal_count: 0u64,
+            symbol_id: 1u32,
+            expr_id: 0u32
+        },
+        |ce|::FixedArrayExtentSpec {
+            kind: |ce|::EXTENT_CONST_CALL,
+            literal_count: 0u64,
+            symbol_id: 0u32,
+            expr_id: 0u32
+        }
+    ];
+    let machines: [|ce|::ConstMachineSpec; 4] = [
+        // 0: `width_bits::<u32>()` via spelling fallback
+        |ce|::ConstMachineSpec {
+            is_width_bits: true,
+            width_bits_resolved: 0u32,
+            arg_count: 0u32,
+            param_count: 0u32,
+            type_param_count: 1u32,
+            returns_u64: true,
+            has_requires_or_other_contract: false,
+            has_ensures_contract: false,
+            has_unconditional_result: false,
+            result_expr_id: 0u32
+        },
+        // 1: valid closed `u64` supplier returning `arr.length` (= 12 via generic subst)
+        |ce|::ConstMachineSpec {
+            is_width_bits: false,
+            width_bits_resolved: 0u32,
+            arg_count: 0u32,
+            param_count: 0u32,
+            type_param_count: 0u32,
+            returns_u64: true,
+            has_requires_or_other_contract: false,
+            has_ensures_contract: false,
+            has_unconditional_result: true,
+            result_expr_id: 3u32
+        },
+        // 2: generic machine WITHOUT `ensures` (must fail closed -> NONE!)
+        |ce|::ConstMachineSpec {
+            is_width_bits: false,
+            width_bits_resolved: 0u32,
+            arg_count: 0u32,
+            param_count: 0u32,
+            type_param_count: 1u32,
+            returns_u64: true,
+            has_requires_or_other_contract: false,
+            has_ensures_contract: false,
+            has_unconditional_result: true,
+            result_expr_id: 0u32
+        },
+        // 3: machine with division by zero in body -> ZeroDivisor!
+        |ce|::ConstMachineSpec {
+            is_width_bits: false,
+            width_bits_resolved: 0u32,
+            arg_count: 0u32,
+            param_count: 0u32,
+            type_param_count: 0u32,
+            returns_u64: true,
+            has_requires_or_other_contract: false,
+            has_ensures_contract: false,
+            has_unconditional_result: true,
+            result_expr_id: 6u32
+        }
+    ];
+
+    // Positive twins: `width_bits::<u32>() == 32`, `width_bits` invalid `"u0"` fails closed, closed machine returning substituted array length `== 12`.
+    let wb_ok: |ce|::ConstEvalResult = |ce|::eval_const_u64_machine_call(
+        @machines[..],
+        0u32,
+        "u32",
+        @nodes[..],
+        @const_vals[..],
+        @const_present[..],
+        @extents[..],
+        @subst_params[..],
+        @subst_exprs[..],
+        0u32
+    );
+    assert_true(wb_ok.status == |ce|::CONST_EVAL_OK && wb_ok.value == 32u64);
+    assert_true(|ce|::parse_integer_type_width_bits("i128").value == 128u64);
+    assert_true(|ce|::parse_integer_type_width_bits("u0").status == |ce|::CONST_EVAL_NONE);
+
+    let arr_call_ok: |ce|::ConstEvalResult = |ce|::eval_const_u64_machine_call(
+        @machines[..],
+        1u32,
+        "",
+        @nodes[..],
+        @const_vals[..],
+        @const_present[..],
+        @extents[..],
+        @subst_params[..],
+        @subst_exprs[..],
+        0u32
+    );
+    assert_true(arr_call_ok.status == |ce|::CONST_EVAL_OK && arr_call_ok.value == 12u64);
+
+    // Negative twins: generic machine without `ensures` -> NONE; div-by-zero -> ZERO_DIVISOR; ConstCall extent -> NONE.
+    let gen_no_ens: |ce|::ConstEvalResult = |ce|::eval_const_u64_machine_call(
+        @machines[..],
+        2u32,
+        "",
+        @nodes[..],
+        @const_vals[..],
+        @const_present[..],
+        @extents[..],
+        @subst_params[..],
+        @subst_exprs[..],
+        0u32
+    );
+    assert_true(gen_no_ens.status == |ce|::CONST_EVAL_NONE);
+
+    let div_zero: |ce|::ConstEvalResult = |ce|::eval_const_u64_machine_call(
+        @machines[..],
+        3u32,
+        "",
+        @nodes[..],
+        @const_vals[..],
+        @const_present[..],
+        @extents[..],
+        @subst_params[..],
+        @subst_exprs[..],
+        0u32
+    );
+    assert_true(div_zero.status == |ce|::CONST_EVAL_ZERO_DIVISOR);
+
+    let ext_call: |ce|::ConstEvalResult = |ce|::eval_const_array_length_of_expr(
+        @extents[..],
+        2u32,
+        @const_vals[..],
+        @const_present[..],
+        @subst_params[..],
+        @subst_exprs[..],
+        @nodes[..],
+        @machines[..],
+        "",
+        0u32
+    );
+    assert_true(ext_call.status == |ce|::CONST_EVAL_NONE);
+}

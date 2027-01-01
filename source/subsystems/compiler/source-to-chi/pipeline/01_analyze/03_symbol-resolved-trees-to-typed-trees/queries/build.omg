@@ -1,0 +1,8 @@
+use queries_parity_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage03_queries" };
+    _ = builder.tests.group::<|test|::Stage03QueriesParityTests::run>();
+}

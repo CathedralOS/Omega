@@ -1,0 +1,983 @@
+// Stage 03 compile-time `u64` const machine-call and array-extent evaluation.
+// Mirrors source-rust/.../03_symbol-resolved-trees-to-typed-trees/src/side_table/expressions/const_eval.rs.
+
+public const CONST_EVAL_OK: u8 = 0u8;
+public const CONST_EVAL_NONE: u8 = 1u8;
+public const CONST_EVAL_OVERFLOW: u8 = 2u8;
+public const CONST_EVAL_ZERO_DIVISOR: u8 = 3u8;
+public const CONST_EVAL_DEPTH_LIMIT: u8 = 4u8;
+
+public const CONST_EVAL_MAX_DEPTH: u32 = 32u32;
+
+public const CONST_EXPR_LITERAL: u8 = 1u8;
+public const CONST_EXPR_SYMBOL: u8 = 2u8;
+public const CONST_EXPR_BINOP: u8 = 3u8;
+public const CONST_EXPR_ARRAY_LENGTH: u8 = 4u8;
+public const CONST_EXPR_MACHINE_CALL: u8 = 5u8;
+
+public const CONST_OP_ADD: u8 = 1u8;
+public const CONST_OP_SUB: u8 = 2u8;
+public const CONST_OP_MUL: u8 = 3u8;
+public const CONST_OP_DIV: u8 = 4u8;
+public const CONST_OP_REM: u8 = 5u8;
+public const CONST_OP_SHL: u8 = 6u8;
+public const CONST_OP_SHR: u8 = 7u8;
+public const CONST_OP_BIT_AND: u8 = 8u8;
+public const CONST_OP_BIT_OR: u8 = 9u8;
+public const CONST_OP_BIT_XOR: u8 = 10u8;
+
+public const EXTENT_LITERAL: u8 = 1u8;
+public const EXTENT_CONST_PARAM: u8 = 2u8;
+public const EXTENT_CONST_EXPR: u8 = 3u8;
+public const EXTENT_CONST_CALL: u8 = 4u8;
+
+public data ConstEvalResult [copy] {
+    status: u8;
+    value: u64;
+}
+
+public data ConstExprNode [copy] {
+    kind: u8;
+    op: u8;
+    imm_u64: u64;
+    left: u32;
+    right: u32;
+}
+
+public data FixedArrayExtentSpec [copy] {
+    kind: u8;
+    literal_count: u64;
+    symbol_id: u32;
+    expr_id: u32;
+}
+
+public data ConstMachineSpec [copy] {
+    is_width_bits: bool8;
+    width_bits_resolved: u32;
+    arg_count: u32;
+    param_count: u32;
+    type_param_count: u32;
+    returns_u64: bool8;
+    has_requires_or_other_contract: bool8;
+    has_ensures_contract: bool8;
+    has_unconditional_result: bool8;
+    result_expr_id: u32;
+}
+
+public machine const_ok(
+    value: u64
+) -> ConstEvalResult {
+    ConstEvalResult { status: CONST_EVAL_OK, value: value }
+}
+
+public machine const_none(
+) -> ConstEvalResult {
+    ConstEvalResult { status: CONST_EVAL_NONE, value: 0u64 }
+}
+
+machine parse_decimal_digits(
+    bytes: @[u8],
+    index: u64,
+    acc: u64
+) -> ConstEvalResult
+    requires index <= bytes.length
+    terminates by bytes.length - index
+{
+    transition {
+        index == bytes.length && acc > 0u64 -> ConstEvalResult { status: CONST_EVAL_OK, value: acc },
+        index == bytes.length -> const_none(),
+        _ -> step_digit(bytes, index, acc)
+    }
+
+    machine step_digit(
+        bytes: @[u8],
+        index: u64,
+        acc: u64
+    ) -> ConstEvalResult
+        requires index < bytes.length
+    {
+        let ch: u8 = bytes[index];
+        let is_digit: bool8 = ch >= 48u8 && ch <= 57u8;
+        let digit: u64 = match is_digit {
+            true -> (ch - 48u8) as u64,
+            false -> 0u64
+        };
+        let would_overflow: bool8 = acc > 1844674407370955161u64 || (acc == 1844674407370955161u64 && digit > 5u64);
+        transition {
+            !is_digit -> const_none(),
+            would_overflow -> ConstEvalResult { status: CONST_EVAL_OVERFLOW, value: 0u64 },
+            _ -> parse_decimal_digits(bytes, index + 1u64, acc * 10u64 + digit)
+        }
+    }
+}
+
+// Mirrors `const_eval.rs:93-101`: parses `u<bits>` or `i<bits>` with positive bit width.
+public machine parse_integer_type_width_bits(
+    type_name: @[u8]
+) -> ConstEvalResult {
+    let outcome: ConstEvalResult = match type_name.length >= 2u64 && (type_name[0u64] == 117u8 || type_name[0u64] == 105u8) {
+        false -> const_none(),
+        true -> parse_decimal_digits(type_name, 1u64, 0u64)
+    };
+    outcome
+}
+
+// Mirrors `const_eval.rs:71-101`: `width_bits::<T>()` resolution from pool or spelling.
+public machine eval_width_bits_call(
+    resolved_int_bits: u32,
+    type_name: @[u8]
+) -> ConstEvalResult {
+    let outcome: ConstEvalResult = match resolved_int_bits > 0u32 {
+        true -> ConstEvalResult { status: CONST_EVAL_OK, value: resolved_int_bits as u64 },
+        false -> parse_integer_type_width_bits(type_name)
+    };
+    outcome
+}
+
+machine eval_checked_binop(
+    op: u8,
+    lhs: u64,
+    rhs: u64
+) -> ConstEvalResult {
+    let outcome: ConstEvalResult = match op {
+        1u8 ->
+            match lhs > 18446744073709551615u64 - rhs {
+                true -> ConstEvalResult { status: CONST_EVAL_OVERFLOW, value: 0u64 },
+                false -> ConstEvalResult { status: CONST_EVAL_OK, value: lhs + rhs }
+            },
+        2u8 ->
+            match lhs < rhs {
+                true -> ConstEvalResult { status: CONST_EVAL_OVERFLOW, value: 0u64 },
+                false -> ConstEvalResult { status: CONST_EVAL_OK, value: lhs - rhs }
+            },
+        3u8 ->
+            match rhs != 0u64 && lhs > 18446744073709551615u64 / rhs {
+                true -> ConstEvalResult { status: CONST_EVAL_OVERFLOW, value: 0u64 },
+                false -> ConstEvalResult { status: CONST_EVAL_OK, value: lhs *% rhs }
+            },
+        4u8 ->
+            match rhs == 0u64 {
+                true -> ConstEvalResult { status: CONST_EVAL_ZERO_DIVISOR, value: 0u64 },
+                false -> ConstEvalResult { status: CONST_EVAL_OK, value: lhs / rhs }
+            },
+        5u8 ->
+            match rhs == 0u64 {
+                true -> ConstEvalResult { status: CONST_EVAL_ZERO_DIVISOR, value: 0u64 },
+                false -> ConstEvalResult { status: CONST_EVAL_OK, value: lhs % rhs }
+            },
+        6u8 ->
+            match rhs >= 64u64 {
+                true -> ConstEvalResult { status: CONST_EVAL_OVERFLOW, value: 0u64 },
+                false -> ConstEvalResult { status: CONST_EVAL_OK, value: lhs <<% rhs }
+            },
+        7u8 ->
+            match rhs >= 64u64 {
+                true -> ConstEvalResult { status: CONST_EVAL_OVERFLOW, value: 0u64 },
+                false -> ConstEvalResult { status: CONST_EVAL_OK, value: lhs >> rhs }
+            },
+        8u8 -> ConstEvalResult { status: CONST_EVAL_OK, value: lhs & rhs },
+        9u8 -> ConstEvalResult { status: CONST_EVAL_OK, value: lhs | rhs },
+        10u8 -> ConstEvalResult { status: CONST_EVAL_OK, value: lhs ^ rhs },
+        _ -> const_none()
+    };
+    outcome
+}
+
+machine lookup_subst_expr(
+    subst_param_ids: @[u32],
+    subst_expr_ids: @[u32],
+    symbol_id: u32,
+    index: u64
+) -> u32
+    requires index <= subst_param_ids.length
+    terminates by subst_param_ids.length - index
+{
+    transition {
+        index == subst_param_ids.length -> 4294967295u32,
+        index >= subst_expr_ids.length -> 4294967295u32,
+        subst_param_ids[index] == symbol_id -> subst_expr_ids[index],
+        _ -> lookup_subst_expr(subst_param_ids, subst_expr_ids, symbol_id, index + 1u64)
+    }
+}
+
+// Iterative workstack frame kind: 0 = expr, 1 = array_extent, 2 = machine_call.
+const FRAME_EXPR: u8 = 0u8;
+const FRAME_EXTENT: u8 = 1u8;
+const FRAME_MACHINE: u8 = 2u8;
+
+data EvalFrame [copy] {
+    kind: u8;
+    id: u32;
+    phase: u8;
+    lhs_value: u64;
+}
+
+machine run_const_eval_stack(
+    initial_kind: u8,
+    initial_id: u32,
+    nodes: @[ConstExprNode],
+    const_values: @[u64],
+    const_present: @[bool8],
+    array_extents: @[FixedArrayExtentSpec],
+    subst_param_ids: @[u32],
+    subst_expr_ids: @[u32],
+    machines: @[ConstMachineSpec],
+    width_name: @[u8],
+    depth: u32
+) -> ConstEvalResult
+    requires depth <= CONST_EVAL_MAX_DEPTH
+{
+    let outcome: ConstEvalResult = match depth >= CONST_EVAL_MAX_DEPTH {
+        true -> ConstEvalResult { status: CONST_EVAL_DEPTH_LIMIT, value: 0u64 },
+        false -> {
+            mutable stack: [EvalFrame; 32];
+            stack[0u64] = EvalFrame {
+                kind: initial_kind,
+                id: initial_id,
+                phase: 0u8,
+                lhs_value: 0u64
+            };
+            let limit: u64 = (CONST_EVAL_MAX_DEPTH - depth) as u64;
+            eval_loop(
+                nodes,
+                const_values,
+                const_present,
+                array_extents,
+                subst_param_ids,
+                subst_expr_ids,
+                machines,
+                width_name,
+                @mutable stack,
+                1u64,
+                limit,
+                ConstEvalResult { status: CONST_EVAL_OK, value: 0u64 },
+                128u32
+            )
+        }
+    };
+    outcome
+
+    machine eval_loop(
+        nodes: @[ConstExprNode],
+        const_values: @[u64],
+        const_present: @[bool8],
+        array_extents: @[FixedArrayExtentSpec],
+        subst_param_ids: @[u32],
+        subst_expr_ids: @[u32],
+        machines: @[ConstMachineSpec],
+        width_name: @[u8],
+        stack: @mutable [EvalFrame; 32],
+        sp: u64,
+        limit: u64,
+        last_res: ConstEvalResult,
+        fuel: u32
+    ) -> ConstEvalResult
+        requires sp <= 32u64, limit <= 32u64
+        terminates by fuel
+    {
+        transition {
+            last_res.status != CONST_EVAL_OK -> last_res,
+            sp == 0u64 -> last_res,
+            fuel == 0u32 -> ConstEvalResult { status: CONST_EVAL_DEPTH_LIMIT, value: 0u64 },
+            _ ->
+                eval_step(
+                    nodes,
+                    const_values,
+                    const_present,
+                    array_extents,
+                    subst_param_ids,
+                    subst_expr_ids,
+                    machines,
+                    width_name,
+                    stack,
+                    sp,
+                    limit,
+                    last_res,
+                    fuel
+                )
+        }
+    }
+
+    machine eval_step(
+        nodes: @[ConstExprNode],
+        const_values: @[u64],
+        const_present: @[bool8],
+        array_extents: @[FixedArrayExtentSpec],
+        subst_param_ids: @[u32],
+        subst_expr_ids: @[u32],
+        machines: @[ConstMachineSpec],
+        width_name: @[u8],
+        stack: @mutable [EvalFrame; 32],
+        sp: u64,
+        limit: u64,
+        last_res: ConstEvalResult,
+        fuel: u32
+    ) -> ConstEvalResult
+        requires sp > 0u64, sp <= 32u64, limit <= 32u64, fuel > 0u32
+    {
+        let top: u64 = sp - 1u64;
+        let frame: EvalFrame = stack[top];
+        transition {
+            frame.kind == FRAME_EXPR ->
+                step_expr(
+                    nodes,
+                    const_values,
+                    const_present,
+                    array_extents,
+                    subst_param_ids,
+                    subst_expr_ids,
+                    machines,
+                    width_name,
+                    stack,
+                    sp,
+                    top,
+                    limit,
+                    frame,
+                    last_res,
+                    fuel
+                ),
+            frame.kind == FRAME_EXTENT ->
+                step_extent(
+                    nodes,
+                    const_values,
+                    const_present,
+                    array_extents,
+                    subst_param_ids,
+                    subst_expr_ids,
+                    machines,
+                    width_name,
+                    stack,
+                    sp,
+                    top,
+                    limit,
+                    frame,
+                    fuel
+                ),
+            frame.kind == FRAME_MACHINE ->
+                step_machine(
+                    nodes,
+                    const_values,
+                    const_present,
+                    array_extents,
+                    subst_param_ids,
+                    subst_expr_ids,
+                    machines,
+                    width_name,
+                    stack,
+                    sp,
+                    top,
+                    limit,
+                    frame,
+                    fuel
+                ),
+            _ -> const_none()
+        }
+    }
+
+    machine push_frame(
+        nodes: @[ConstExprNode],
+        const_values: @[u64],
+        const_present: @[bool8],
+        array_extents: @[FixedArrayExtentSpec],
+        subst_param_ids: @[u32],
+        subst_expr_ids: @[u32],
+        machines: @[ConstMachineSpec],
+        width_name: @[u8],
+        stack: @mutable [EvalFrame; 32],
+        sp: u64,
+        top: u64,
+        limit: u64,
+        next_phase: u8,
+        lhs_val: u64,
+        child_kind: u8,
+        child_id: u32,
+        fuel: u32
+    ) -> ConstEvalResult
+        requires sp > 0u64, sp < 32u64, top == sp - 1u64, limit <= 32u64, fuel > 0u32
+    {
+        stack[top].phase = next_phase;
+        stack[top].lhs_value = lhs_val;
+        stack[sp] = EvalFrame { kind: child_kind, id: child_id, phase: 0u8, lhs_value: 0u64 };
+        eval_loop(
+            nodes,
+            const_values,
+            const_present,
+            array_extents,
+            subst_param_ids,
+            subst_expr_ids,
+            machines,
+            width_name,
+            stack,
+            sp + 1u64,
+            limit,
+            ConstEvalResult { status: CONST_EVAL_OK, value: 0u64 },
+            fuel - 1u32
+        )
+    }
+
+    machine replace_top(
+        nodes: @[ConstExprNode],
+        const_values: @[u64],
+        const_present: @[bool8],
+        array_extents: @[FixedArrayExtentSpec],
+        subst_param_ids: @[u32],
+        subst_expr_ids: @[u32],
+        machines: @[ConstMachineSpec],
+        width_name: @[u8],
+        stack: @mutable [EvalFrame; 32],
+        sp: u64,
+        top: u64,
+        limit: u64,
+        next_kind: u8,
+        next_id: u32,
+        fuel: u32
+    ) -> ConstEvalResult
+        requires sp > 0u64, sp <= 32u64, top == sp - 1u64, limit <= 32u64, fuel > 0u32
+    {
+        stack[top] = EvalFrame { kind: next_kind, id: next_id, phase: 0u8, lhs_value: 0u64 };
+        eval_loop(
+            nodes,
+            const_values,
+            const_present,
+            array_extents,
+            subst_param_ids,
+            subst_expr_ids,
+            machines,
+            width_name,
+            stack,
+            sp,
+            limit,
+            ConstEvalResult { status: CONST_EVAL_OK, value: 0u64 },
+            fuel - 1u32
+        )
+    }
+
+    machine step_expr(
+        nodes: @[ConstExprNode],
+        const_values: @[u64],
+        const_present: @[bool8],
+        array_extents: @[FixedArrayExtentSpec],
+        subst_param_ids: @[u32],
+        subst_expr_ids: @[u32],
+        machines: @[ConstMachineSpec],
+        width_name: @[u8],
+        stack: @mutable [EvalFrame; 32],
+        sp: u64,
+        top: u64,
+        limit: u64,
+        frame: EvalFrame,
+        last_res: ConstEvalResult,
+        fuel: u32
+    ) -> ConstEvalResult
+        requires sp > 0u64, sp <= 32u64, top == sp - 1u64, limit <= 32u64, fuel > 0u32
+    {
+        let idx: u64 = frame.id as u64;
+        transition idx >= nodes.length {
+            true -> const_none(),
+            false ->
+                step_expr_node(
+                    nodes,
+                    const_values,
+                    const_present,
+                    array_extents,
+                    subst_param_ids,
+                    subst_expr_ids,
+                    machines,
+                    width_name,
+                    stack,
+                    sp,
+                    top,
+                    limit,
+                    frame,
+                    nodes[idx],
+                    last_res,
+                    fuel
+                )
+        }
+    }
+
+    machine step_expr_node(
+        nodes: @[ConstExprNode],
+        const_values: @[u64],
+        const_present: @[bool8],
+        array_extents: @[FixedArrayExtentSpec],
+        subst_param_ids: @[u32],
+        subst_expr_ids: @[u32],
+        machines: @[ConstMachineSpec],
+        width_name: @[u8],
+        stack: @mutable [EvalFrame; 32],
+        sp: u64,
+        top: u64,
+        limit: u64,
+        frame: EvalFrame,
+        node: ConstExprNode,
+        last_res: ConstEvalResult,
+        fuel: u32
+    ) -> ConstEvalResult
+        requires sp > 0u64, sp <= 32u64, top == sp - 1u64, limit <= 32u64, fuel > 0u32
+    {
+        let sym: u64 = node.left as u64;
+        let sym_res: ConstEvalResult = match sym < const_values.length && sym < const_present.length && const_present[sym] {
+            true -> ConstEvalResult { status: CONST_EVAL_OK, value: const_values[sym] },
+            false -> const_none()
+        };
+        let bin_res: ConstEvalResult = match node.kind == 3u8 && frame.phase == 2u8 {
+            true -> eval_checked_binop(node.op, frame.lhs_value, last_res.value),
+            false -> ConstEvalResult { status: CONST_EVAL_OK, value: 0u64 }
+        };
+        let can_push: bool8 = sp < limit && sp < 32u64;
+        transition {
+            node.kind == 1u8 ->
+                eval_loop(
+                    nodes,
+                    const_values,
+                    const_present,
+                    array_extents,
+                    subst_param_ids,
+                    subst_expr_ids,
+                    machines,
+                    width_name,
+                    stack,
+                    top,
+                    limit,
+                    ConstEvalResult { status: CONST_EVAL_OK, value: node.imm_u64 },
+                    fuel - 1u32
+                ),
+            node.kind == 2u8 ->
+                eval_loop(
+                    nodes,
+                    const_values,
+                    const_present,
+                    array_extents,
+                    subst_param_ids,
+                    subst_expr_ids,
+                    machines,
+                    width_name,
+                    stack,
+                    top,
+                    limit,
+                    sym_res,
+                    fuel - 1u32
+                ),
+            node.kind == 3u8 && frame.phase == 0u8 && can_push ->
+                push_frame(
+                    nodes,
+                    const_values,
+                    const_present,
+                    array_extents,
+                    subst_param_ids,
+                    subst_expr_ids,
+                    machines,
+                    width_name,
+                    stack,
+                    sp,
+                    top,
+                    limit,
+                    1u8,
+                    0u64,
+                    FRAME_EXPR,
+                    node.left,
+                    fuel
+                ),
+            node.kind == 3u8 && frame.phase == 1u8 && can_push ->
+                push_frame(
+                    nodes,
+                    const_values,
+                    const_present,
+                    array_extents,
+                    subst_param_ids,
+                    subst_expr_ids,
+                    machines,
+                    width_name,
+                    stack,
+                    sp,
+                    top,
+                    limit,
+                    2u8,
+                    last_res.value,
+                    FRAME_EXPR,
+                    node.right,
+                    fuel
+                ),
+            node.kind == 3u8 && frame.phase == 2u8 ->
+                eval_loop(
+                    nodes,
+                    const_values,
+                    const_present,
+                    array_extents,
+                    subst_param_ids,
+                    subst_expr_ids,
+                    machines,
+                    width_name,
+                    stack,
+                    top,
+                    limit,
+                    bin_res,
+                    fuel - 1u32
+                ),
+            node.kind == 3u8 && !can_push -> ConstEvalResult { status: CONST_EVAL_DEPTH_LIMIT, value: 0u64 },
+            node.kind == 4u8 ->
+                replace_top(
+                    nodes,
+                    const_values,
+                    const_present,
+                    array_extents,
+                    subst_param_ids,
+                    subst_expr_ids,
+                    machines,
+                    width_name,
+                    stack,
+                    sp,
+                    top,
+                    limit,
+                    FRAME_EXTENT,
+                    node.left,
+                    fuel
+                ),
+            node.kind == 5u8 ->
+                replace_top(
+                    nodes,
+                    const_values,
+                    const_present,
+                    array_extents,
+                    subst_param_ids,
+                    subst_expr_ids,
+                    machines,
+                    width_name,
+                    stack,
+                    sp,
+                    top,
+                    limit,
+                    FRAME_MACHINE,
+                    node.left,
+                    fuel
+                ),
+            _ -> const_none()
+        }
+    }
+
+    machine step_extent(
+        nodes: @[ConstExprNode],
+        const_values: @[u64],
+        const_present: @[bool8],
+        array_extents: @[FixedArrayExtentSpec],
+        subst_param_ids: @[u32],
+        subst_expr_ids: @[u32],
+        machines: @[ConstMachineSpec],
+        width_name: @[u8],
+        stack: @mutable [EvalFrame; 32],
+        sp: u64,
+        top: u64,
+        limit: u64,
+        frame: EvalFrame,
+        fuel: u32
+    ) -> ConstEvalResult
+        requires sp > 0u64, sp <= 32u64, top == sp - 1u64, limit <= 32u64, fuel > 0u32
+    {
+        let idx: u64 = frame.id as u64;
+        transition idx >= array_extents.length {
+            true -> const_none(),
+            false ->
+                step_extent_node(
+                    nodes,
+                    const_values,
+                    const_present,
+                    array_extents,
+                    subst_param_ids,
+                    subst_expr_ids,
+                    machines,
+                    width_name,
+                    stack,
+                    sp,
+                    top,
+                    limit,
+                    array_extents[idx],
+                    fuel
+                )
+        }
+    }
+
+    machine step_extent_node(
+        nodes: @[ConstExprNode],
+        const_values: @[u64],
+        const_present: @[bool8],
+        array_extents: @[FixedArrayExtentSpec],
+        subst_param_ids: @[u32],
+        subst_expr_ids: @[u32],
+        machines: @[ConstMachineSpec],
+        width_name: @[u8],
+        stack: @mutable [EvalFrame; 32],
+        sp: u64,
+        top: u64,
+        limit: u64,
+        ext: FixedArrayExtentSpec,
+        fuel: u32
+    ) -> ConstEvalResult
+        requires sp > 0u64, sp <= 32u64, top == sp - 1u64, limit <= 32u64, fuel > 0u32
+    {
+        let sym: u64 = ext.symbol_id as u64;
+        let has_const: bool8 = sym < const_values.length && sym < const_present.length && const_present[sym];
+        let const_val: u64 = match has_const {
+            true -> const_values[sym],
+            false -> 0u64
+        };
+        let subst_expr: u32 = match ext.kind == 2u8 && !has_const {
+            true -> lookup_subst_expr(subst_param_ids, subst_expr_ids, ext.symbol_id, 0u64),
+            false -> 4294967295u32
+        };
+        transition {
+            ext.kind == 1u8 ->
+                eval_loop(
+                    nodes,
+                    const_values,
+                    const_present,
+                    array_extents,
+                    subst_param_ids,
+                    subst_expr_ids,
+                    machines,
+                    width_name,
+                    stack,
+                    top,
+                    limit,
+                    ConstEvalResult { status: CONST_EVAL_OK, value: ext.literal_count },
+                    fuel - 1u32
+                ),
+            ext.kind == 2u8 && has_const ->
+                eval_loop(
+                    nodes,
+                    const_values,
+                    const_present,
+                    array_extents,
+                    subst_param_ids,
+                    subst_expr_ids,
+                    machines,
+                    width_name,
+                    stack,
+                    top,
+                    limit,
+                    ConstEvalResult { status: CONST_EVAL_OK, value: const_val },
+                    fuel - 1u32
+                ),
+            ext.kind == 2u8 && subst_expr != 4294967295u32 ->
+                replace_top(
+                    nodes,
+                    const_values,
+                    const_present,
+                    array_extents,
+                    subst_param_ids,
+                    subst_expr_ids,
+                    machines,
+                    width_name,
+                    stack,
+                    sp,
+                    top,
+                    limit,
+                    FRAME_EXPR,
+                    subst_expr,
+                    fuel
+                ),
+            ext.kind == 3u8 ->
+                replace_top(
+                    nodes,
+                    const_values,
+                    const_present,
+                    array_extents,
+                    subst_param_ids,
+                    subst_expr_ids,
+                    machines,
+                    width_name,
+                    stack,
+                    sp,
+                    top,
+                    limit,
+                    FRAME_EXPR,
+                    ext.expr_id,
+                    fuel
+                ),
+            _ -> const_none()
+        }
+    }
+
+    machine step_machine(
+        nodes: @[ConstExprNode],
+        const_values: @[u64],
+        const_present: @[bool8],
+        array_extents: @[FixedArrayExtentSpec],
+        subst_param_ids: @[u32],
+        subst_expr_ids: @[u32],
+        machines: @[ConstMachineSpec],
+        width_name: @[u8],
+        stack: @mutable [EvalFrame; 32],
+        sp: u64,
+        top: u64,
+        limit: u64,
+        frame: EvalFrame,
+        fuel: u32
+    ) -> ConstEvalResult
+        requires sp > 0u64, sp <= 32u64, top == sp - 1u64, limit <= 32u64, fuel > 0u32
+    {
+        let idx: u64 = frame.id as u64;
+        transition idx >= machines.length {
+            true -> const_none(),
+            false ->
+                step_machine_spec(
+                    nodes,
+                    const_values,
+                    const_present,
+                    array_extents,
+                    subst_param_ids,
+                    subst_expr_ids,
+                    machines,
+                    width_name,
+                    stack,
+                    sp,
+                    top,
+                    limit,
+                    machines[idx],
+                    fuel
+                )
+        }
+    }
+
+    machine step_machine_spec(
+        nodes: @[ConstExprNode],
+        const_values: @[u64],
+        const_present: @[bool8],
+        array_extents: @[FixedArrayExtentSpec],
+        subst_param_ids: @[u32],
+        subst_expr_ids: @[u32],
+        machines: @[ConstMachineSpec],
+        width_name: @[u8],
+        stack: @mutable [EvalFrame; 32],
+        sp: u64,
+        top: u64,
+        limit: u64,
+        spec: ConstMachineSpec,
+        fuel: u32
+    ) -> ConstEvalResult
+        requires sp > 0u64, sp <= 32u64, top == sp - 1u64, limit <= 32u64, fuel > 0u32
+    {
+        let wb_res: ConstEvalResult = match spec.is_width_bits && spec.arg_count == 0u32 {
+            true -> eval_width_bits_call(spec.width_bits_resolved, width_name),
+            false -> const_none()
+        };
+        transition {
+            spec.arg_count != 0u32 -> const_none(),
+            spec.is_width_bits ->
+                eval_loop(
+                    nodes,
+                    const_values,
+                    const_present,
+                    array_extents,
+                    subst_param_ids,
+                    subst_expr_ids,
+                    machines,
+                    width_name,
+                    stack,
+                    top,
+                    limit,
+                    wb_res,
+                    fuel - 1u32
+                ),
+            spec.param_count != 0u32 || spec.has_requires_or_other_contract || !spec.returns_u64 -> const_none(),
+            spec.type_param_count != 0u32 && !spec.has_ensures_contract -> const_none(),
+            !spec.has_unconditional_result -> const_none(),
+            _ ->
+                replace_top(
+                    nodes,
+                    const_values,
+                    const_present,
+                    array_extents,
+                    subst_param_ids,
+                    subst_expr_ids,
+                    machines,
+                    width_name,
+                    stack,
+                    sp,
+                    top,
+                    limit,
+                    FRAME_EXPR,
+                    spec.result_expr_id,
+                    fuel
+                )
+        }
+    }
+}
+
+// Mirrors `const_eval.rs::eval_const_u64`.
+public machine eval_const_u64_expr(
+    nodes: @[ConstExprNode],
+    expr_id: u32,
+    const_values: @[u64],
+    const_present: @[bool8],
+    array_extents: @[FixedArrayExtentSpec],
+    subst_param_ids: @[u32],
+    subst_expr_ids: @[u32],
+    machines: @[ConstMachineSpec],
+    width_name: @[u8],
+    depth: u32
+) -> ConstEvalResult
+    requires depth <= CONST_EVAL_MAX_DEPTH
+{
+    run_const_eval_stack(FRAME_EXPR, expr_id, nodes, const_values, const_present, array_extents, subst_param_ids, subst_expr_ids, machines, width_name, depth)
+}
+
+// Mirrors `const_eval.rs:184-247` (`eval_const_array_length_of_expr`).
+public machine eval_const_array_length_of_expr(
+    array_extents: @[FixedArrayExtentSpec],
+    extent_id: u32,
+    const_values: @[u64],
+    const_present: @[bool8],
+    subst_param_ids: @[u32],
+    subst_expr_ids: @[u32],
+    nodes: @[ConstExprNode],
+    machines: @[ConstMachineSpec],
+    width_name: @[u8],
+    depth: u32
+) -> ConstEvalResult
+    requires depth <= CONST_EVAL_MAX_DEPTH
+{
+    run_const_eval_stack(
+        FRAME_EXTENT,
+        extent_id,
+        nodes,
+        const_values,
+        const_present,
+        array_extents,
+        subst_param_ids,
+        subst_expr_ids,
+        machines,
+        width_name,
+        depth
+    )
+}
+
+// Mirrors `const_eval.rs:59-160` (`eval_const_u64_machine_call`).
+public machine eval_const_u64_machine_call(
+    machines: @[ConstMachineSpec],
+    machine_id: u32,
+    width_name: @[u8],
+    nodes: @[ConstExprNode],
+    const_values: @[u64],
+    const_present: @[bool8],
+    array_extents: @[FixedArrayExtentSpec],
+    subst_param_ids: @[u32],
+    subst_expr_ids: @[u32],
+    depth: u32
+) -> ConstEvalResult
+    requires depth <= CONST_EVAL_MAX_DEPTH
+{
+    run_const_eval_stack(
+        FRAME_MACHINE,
+        machine_id,
+        nodes,
+        const_values,
+        const_present,
+        array_extents,
+        subst_param_ids,
+        subst_expr_ids,
+        machines,
+        width_name,
+        depth
+    )
+}
