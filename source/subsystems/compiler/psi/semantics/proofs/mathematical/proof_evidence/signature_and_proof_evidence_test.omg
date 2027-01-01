@@ -820,3 +820,184 @@ public machine test_boundary_let_choice_closure_and_receiver_policy()
         };
     }
 }
+
+public machine test_named_export_receiver_verification_and_independent_grants()
+    satisfies ProofEvidenceTests::run
+    crashes? Trap
+{
+    // Signature:
+    //   decl 0 (`axiom_a`): Squash(Two) -> Two
+    //   decl 1 (`axiom_b`): Squash(Two) -> Two
+    //   decl 2 (`pure_root`): Two -> Two = \x. x                         (closure: [])
+    //   decl 3 (`root_a`):    Squash(Two) -> Two = \p. axiom_a(p)        (closure: [0])
+    //   decl 4 (`root_b`):    Squash(Two) -> Two = \p. axiom_b(p)        (closure: [1])
+    mutable nodes: [|term_reduction|::TermNode; 16];
+    nodes[0u64] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_TWO, .. };
+    nodes[1u64] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_SQUASH, c0: 0u32, .. };
+    nodes[2u64] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_PI, c0: 1u32, c1: 0u32, .. };
+    nodes[3u64] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_PI, c0: 0u32, c1: 0u32, .. };
+    nodes[4u64] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_VARIABLE, payload: 0u32, .. };
+    nodes[5u64] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_LAMBDA, c0: 0u32, c1: 4u32, .. };
+    nodes[6u64] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_CONSTANT, payload: 0u32, .. };
+    nodes[7u64] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_APPLY, c0: 6u32, c1: 4u32, .. };
+    nodes[8u64] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_LAMBDA, c0: 1u32, c1: 7u32, .. };
+    nodes[9u64] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_CONSTANT, payload: 1u32, .. };
+    nodes[10u64] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_APPLY, c0: 9u32, c1: 4u32, .. };
+    nodes[11u64] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_LAMBDA, c0: 1u32, c1: 10u32, .. };
+
+    mutable declarations: [|term_reduction|::Declaration; 5];
+    declarations[0u64] = |term_reduction|::Declaration {
+        kind: |term_reduction|::DeclarationKind::Ordinary,
+        ty: 2u32,
+        ..
+    };
+    declarations[1u64] = |term_reduction|::Declaration {
+        kind: |term_reduction|::DeclarationKind::Ordinary,
+        ty: 2u32,
+        ..
+    };
+    declarations[2u64] = |term_reduction|::Declaration {
+        kind: |term_reduction|::DeclarationKind::Ordinary,
+        ty: 3u32,
+        has_body: true,
+        body: 5u32,
+        ..
+    };
+    declarations[3u64] = |term_reduction|::Declaration {
+        kind: |term_reduction|::DeclarationKind::Ordinary,
+        ty: 2u32,
+        has_body: true,
+        body: 8u32,
+        ..
+    };
+    declarations[4u64] = |term_reduction|::Declaration {
+        kind: |term_reduction|::DeclarationKind::Ordinary,
+        ty: 2u32,
+        has_body: true,
+        body: 11u32,
+        ..
+    };
+
+    mutable seen_terms: [u64; 1];
+    mutable seen_decls: [u64; 1];
+    mutable pending: [|assumptions|::Root; 16];
+    mutable recomputed: [u32; 8];
+
+    let empty_set: [u32; 0] = [];
+    let only_a: [u32; 1] = [0u32];
+    let only_b: [u32; 1] = [1u32];
+    let both_ab: [u32; 2] = [0u32, 1u32];
+
+    // Positive 1: `pure_root` verifies with empty grants even while `root_a` and `root_b`
+    // in the same signature depend on ungranted assumptions.
+    let pure_ok: |signature_and_proof_evidence|::NamedExportVerificationResult = |signature_and_proof_evidence|::verify_named_export_root_assumptions(
+        @nodes[..],
+        12u32,
+        @declarations[..],
+        2u32,
+        @empty_set[..],
+        @empty_set[..],
+        @mutable seen_terms[..],
+        @mutable seen_decls[..],
+        @mutable pending[..],
+        @mutable recomputed[..],
+        128u64
+    );
+    assert_check(pure_ok.status == |signature_and_proof_evidence|::EXPORT_VERIFY_OK && pure_ok.recomputed_assumptions == 0u64);
+
+    // Positive 2: `root_b` verifies with grant `[1]` without granting `axiom_a` (`[0]`).
+    let root_b_ok: |signature_and_proof_evidence|::NamedExportVerificationResult = |signature_and_proof_evidence|::verify_named_export_root_assumptions(
+        @nodes[..],
+        12u32,
+        @declarations[..],
+        4u32,
+        @only_b[..],
+        @only_b[..],
+        @mutable seen_terms[..],
+        @mutable seen_decls[..],
+        @mutable pending[..],
+        @mutable recomputed[..],
+        128u64
+    );
+    assert_check(root_b_ok.status == |signature_and_proof_evidence|::EXPORT_VERIFY_OK && root_b_ok.recomputed_assumptions == 1u64);
+
+    // Negative 1: forged/stripped stored closure (`[]` for `root_a`) fails closed even with grant `[0]`.
+    let stripped_err: |signature_and_proof_evidence|::NamedExportVerificationResult = |signature_and_proof_evidence|::verify_named_export_root_assumptions(
+        @nodes[..],
+        12u32,
+        @declarations[..],
+        3u32,
+        @empty_set[..],
+        @only_a[..],
+        @mutable seen_terms[..],
+        @mutable seen_decls[..],
+        @mutable pending[..],
+        @mutable recomputed[..],
+        128u64
+    );
+    assert_check(stripped_err.status == |signature_and_proof_evidence|::EXPORT_VERIFY_ERR_CLOSURE_MISMATCH);
+
+    // Negative 2: spurious extra stored assumption (`[0, 1]` for `root_a`) fails closed.
+    let extra_err: |signature_and_proof_evidence|::NamedExportVerificationResult = |signature_and_proof_evidence|::verify_named_export_root_assumptions(
+        @nodes[..],
+        12u32,
+        @declarations[..],
+        3u32,
+        @both_ab[..],
+        @both_ab[..],
+        @mutable seen_terms[..],
+        @mutable seen_decls[..],
+        @mutable pending[..],
+        @mutable recomputed[..],
+        128u64
+    );
+    assert_check(extra_err.status == |signature_and_proof_evidence|::EXPORT_VERIFY_ERR_CLOSURE_MISMATCH);
+
+    // Negative 3: ungranted assumption (`root_a` with grant `[1]`) fails closed.
+    let ungranted_err: |signature_and_proof_evidence|::NamedExportVerificationResult = |signature_and_proof_evidence|::verify_named_export_root_assumptions(
+        @nodes[..],
+        12u32,
+        @declarations[..],
+        3u32,
+        @only_a[..],
+        @only_b[..],
+        @mutable seen_terms[..],
+        @mutable seen_decls[..],
+        @mutable pending[..],
+        @mutable recomputed[..],
+        128u64
+    );
+    assert_check(ungranted_err.status == |signature_and_proof_evidence|::EXPORT_VERIFY_ERR_UNGRANTED_ASSUMPTION);
+
+    // Negative 4: opaque assumption passed as an export root fails closed.
+    let opaque_err: |signature_and_proof_evidence|::NamedExportVerificationResult = |signature_and_proof_evidence|::verify_named_export_root_assumptions(
+        @nodes[..],
+        12u32,
+        @declarations[..],
+        0u32,
+        @only_a[..],
+        @only_a[..],
+        @mutable seen_terms[..],
+        @mutable seen_decls[..],
+        @mutable pending[..],
+        @mutable recomputed[..],
+        128u64
+    );
+    assert_check(opaque_err.status == |signature_and_proof_evidence|::EXPORT_VERIFY_ERR_OPAQUE_ROOT);
+
+    // Negative 5: out-of-bounds root declaration index fails closed.
+    let invalid_err: |signature_and_proof_evidence|::NamedExportVerificationResult = |signature_and_proof_evidence|::verify_named_export_root_assumptions(
+        @nodes[..],
+        12u32,
+        @declarations[..],
+        99u32,
+        @empty_set[..],
+        @empty_set[..],
+        @mutable seen_terms[..],
+        @mutable seen_decls[..],
+        @mutable pending[..],
+        @mutable recomputed[..],
+        128u64
+    );
+    assert_check(invalid_err.status == |signature_and_proof_evidence|::EXPORT_VERIFY_ERR_INVALID_ROOT);
+}

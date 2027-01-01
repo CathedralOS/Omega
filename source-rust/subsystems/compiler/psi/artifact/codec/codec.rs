@@ -1407,6 +1407,53 @@ impl CanonicalTerminalArtifact {
     }
 }
 
+#[derive(Debug)]
+pub enum SavedNamedMathematicalExportsVerificationError {
+    Envelope(CanonicalTerminalArtifactError),
+    Verification(crate::NamedMathematicalExportVerificationError),
+}
+
+impl std::fmt::Display for SavedNamedMathematicalExportsVerificationError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Envelope(error) => write!(formatter, "{error}"),
+            Self::Verification(error) => write!(formatter, "{error}"),
+        }
+    }
+}
+
+impl std::error::Error for SavedNamedMathematicalExportsVerificationError {}
+
+/// Independently decodes and verifies the optional `PSIMEX\0\0` named
+/// mathematical exports section of a saved `PSIART\0\0` v5 artifact in a fresh
+/// kernel context under `limits` and `budget`. Works identically with or
+/// without a trailing Section 6 `PSIALN\0\0` proof ledger.
+pub fn verify_named_mathematical_exports_from_bytes(
+    bytes: &[u8],
+    limits: terminal_wire::PsiLoadLimits,
+    expected: &[crate::ExpectedMathematicalExport],
+    budget: &mut crate::MathematicalKernelBudget,
+) -> Result<
+    (
+        TerminalArtifactManifest,
+        crate::VerifiedNamedMathematicalExports,
+    ),
+    SavedNamedMathematicalExportsVerificationError,
+> {
+    let artifact = CanonicalTerminalArtifact::from_bytes_within(bytes, limits)
+        .map_err(SavedNamedMathematicalExportsVerificationError::Envelope)?;
+    let Some(exports) = artifact.named_mathematical_exports() else {
+        return Err(
+            SavedNamedMathematicalExportsVerificationError::Verification(
+                crate::NamedMathematicalExportVerificationError::MissingSection,
+            ),
+        );
+    };
+    let verified = crate::verify_named_mathematical_exports(exports.as_ref(), expected, budget)
+        .map_err(SavedNamedMathematicalExportsVerificationError::Verification)?;
+    Ok((artifact.manifest(), verified))
+}
+
 fn encode_section_len(bytes: &mut Vec<u8>, len: usize) {
     bytes.extend_from_slice(
         &u64::try_from(len)
