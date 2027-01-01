@@ -494,6 +494,7 @@ fn check_callback_publication(retain_body_source: bool) {
     };
     let selection = NativeExecutionSelection {
         x86_features: target::X86FeatureSet::EMPTY,
+        x86_disabled_features: target::X86FeatureSet::EMPTY,
         fuse_loops: false,
         hoist_loop_lengths: false,
         scope: None,

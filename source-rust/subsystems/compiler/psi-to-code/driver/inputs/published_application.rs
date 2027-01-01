@@ -560,6 +560,7 @@ fn prepare_admitted_saved_program(
             application: target.application,
             optimizations: target.optimizations,
             x86_features: target.x86_features,
+            x86_disabled_features: target::X86FeatureSet::EMPTY,
             x86_scalar_fma_provider: target.x86_scalar_fma_provider,
         },
         target.behavior_exclusions,

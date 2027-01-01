@@ -42,6 +42,7 @@ pub use target_bound_program::{NativeExecutionScope, ScopedProviderSelection};
 pub struct NativeLoweringSelection {
     pub target: TerminalTargetContext,
     pub x86_features: target::X86FeatureSet,
+    pub x86_disabled_features: target::X86FeatureSet,
     pub scalar_applications: Option<AdmittedScalarApplications>,
     pub scope: Option<std::sync::Arc<NativeExecutionScope>>,
     pub provider_closure: [u8; 32],
@@ -66,6 +67,7 @@ pub struct VerifiedPsiOptimizationInput {
     admitted_installed_interrupts: provider_admission::AdmittedInstalledInterruptCohort,
     target_context: Option<TerminalTargetContext>, // Required whenever `native_execution_scope` is set.
     x86_features: target::X86FeatureSet,
+    x86_disabled_features: target::X86FeatureSet,
     external_requirement_applications:
         Vec<build_providers::selections::SelectedExternalRequirementApplication>,
     selected_provider_requirement_identities: terminal_psi::TerminalIdentityTable,
@@ -303,6 +305,7 @@ impl VerifiedPsiOptimizationInput {
             context: VerifiedPsiOptimizationContext { artifact },
             target_context: None,
             x86_features: target::X86FeatureSet::EMPTY,
+            x86_disabled_features: target::X86FeatureSet::EMPTY,
             external_requirement_applications: Vec::new(),
             selected_provider_requirement_identities: terminal_psi::TerminalIdentityTable::default(
             ),
@@ -323,6 +326,7 @@ impl VerifiedPsiOptimizationInput {
                 return Err("lowered scalar values belong to another Psi program or target");
             }
             input.x86_features = selection.x86_features;
+            input.x86_disabled_features = selection.x86_disabled_features;
             input.target_context = Some(selection.target);
             if let Some(scope) = &selection.scope {
                 input.require_native_scope(scope, selection.provider_closure)?;
@@ -592,6 +596,7 @@ impl VerifiedPsiOptimizationInput {
             artifact: self.context.artifact,
             target_context: self.target_context,
             x86_features: self.x86_features,
+            x86_disabled_features: self.x86_disabled_features,
             native_callbacks: self.admitted_native_callbacks,
             installed_interrupts: self.admitted_installed_interrupts,
             inlined_verbatim_machines: Vec::new(),
@@ -697,6 +702,7 @@ pub struct AdmittedLoweringFacts {
     artifact: psi_authorization::AdmittedTerminalArtifact,
     target_context: Option<TerminalTargetContext>,
     x86_features: target::X86FeatureSet,
+    x86_disabled_features: target::X86FeatureSet,
     native_callbacks: provider_admission::AdmittedNativeCallbackCohort,
     installed_interrupts: provider_admission::AdmittedInstalledInterruptCohort,
     inlined_verbatim_machines: Vec<semantic_vocabulary::MachineId>,

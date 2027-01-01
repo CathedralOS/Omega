@@ -51,6 +51,7 @@ pub fn admit_native_realization<'execution>(
         request.private_entry_ram,
         &NativeExecutionSelection {
             x86_features: target::X86FeatureSet::EMPTY,
+            x86_disabled_features: target::X86FeatureSet::EMPTY,
             fuse_loops: false,
             hoist_loop_lengths: false,
             scope: None,

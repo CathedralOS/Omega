@@ -932,15 +932,15 @@ impl X86DispatchAnalysis {
         contracts: Option<&SelectedProgramContracts>,
         vec256_class: Option<RegisterClassId>,
     ) -> Self {
-        let deployment_features = contracts.map_or(X86FeatureSet::EMPTY, |program| {
-            program.x86_deployment_features().with_implied()
-        });
         let profile = contracts
             .and_then(|program| program.profile())
             .unwrap_or(target::TargetProfile::LinuxX64);
-        let policies = target_cpu_feature_policies(profile, deployment_features, &[])
-            .ok()
-            .flatten();
+        let policies = match contracts {
+            Some(program) => program.x86_feature_policies(profile),
+            None => target_cpu_feature_policies(profile, X86FeatureSet::EMPTY, &[])
+                .ok()
+                .flatten(),
+        };
 
         Self {
             policies,

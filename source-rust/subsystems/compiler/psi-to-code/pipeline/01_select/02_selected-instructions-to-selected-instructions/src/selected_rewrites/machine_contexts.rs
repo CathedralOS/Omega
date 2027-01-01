@@ -34,13 +34,7 @@ impl<'program> MachineContexts<'program> {
             if profile.native_target() != environment.target() {
                 return None;
             }
-            target::target_cpu_feature_policies(
-                profile,
-                contracts.x86_deployment_features().with_implied(),
-                &[],
-            )
-            .ok()
-            .flatten()
+            contracts.x86_feature_policies(profile)
         });
         Self {
             contracts,

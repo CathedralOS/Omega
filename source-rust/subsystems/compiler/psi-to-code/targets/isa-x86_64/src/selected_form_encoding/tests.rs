@@ -2036,6 +2036,7 @@ fn sse_integer_binary_forms_overwrite_only_the_left_xmm() {
         (SseIntegerOp::SubBytesUnsignedSaturating, &[0xd8]),
         (SseIntegerOp::AddWordsSignedSaturating, &[0xed]),
         (SseIntegerOp::SubWordsSignedSaturating, &[0xe9]),
+        (SseIntegerOp::UnpackLowDoublewords, &[0x62]),
         (SseIntegerOp::UnpackLowQuadwords, &[0x6c]),
         (SseIntegerOp::SubBytes, &[0xf8]),
         (SseIntegerOp::AddWords, &[0xfd]),
@@ -2055,6 +2056,10 @@ fn sse_integer_binary_forms_overwrite_only_the_left_xmm() {
         assert_eq!(encoding.footprint().encoded.external_operand_writes, [2]);
         form.assert_encode_err(untied);
     }
+    form!(PackedSseUnary128Reg {
+        operation: selected_instructions::instructions::SseUnaryOp::SwapQuadwords,
+    })
+    .check_bits(&["xmm15", "xmm9"], &[0x66, 0x45, 0x0f, 0x70, 0xcf, 0x4e]);
     for (names, expected) in [
         (["xmm11", "xmm1"], &[0x66, 0x41, 0x0f, 0x6f, 0xcb][..]),
         (["xmm5", "xmm5"], &[]),

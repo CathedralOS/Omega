@@ -100,6 +100,7 @@ fn checked_private_entry_recipe_cannot_rebind_target() {
             std::slice::from_ref(&recipe),
             &NativeExecutionSelection {
                 x86_features: target::X86FeatureSet::EMPTY,
+                x86_disabled_features: target::X86FeatureSet::EMPTY,
                 fuse_loops: false,
                 hoist_loop_lengths: false,
                 scope: None,

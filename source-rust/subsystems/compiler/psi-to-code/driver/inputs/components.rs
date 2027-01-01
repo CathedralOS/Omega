@@ -19,6 +19,7 @@ pub struct ComponentSourcePublication {
     pub package_permissions: Option<declaration_scope::ProductDeclarationScope>,
     pub optimizations: optimization_core::OptimizationSelections,
     pub x86_features: target::X86FeatureSet,
+    pub x86_disabled_features: target::X86FeatureSet,
     pub x86_scalar_fma_provider: Option<target::AdmittedX86ScalarFmaProvider>,
     pub semantic_bindings: Arc<[build_providers::acceptance::AcceptedSemanticBinding]>,
 }
@@ -46,6 +47,7 @@ pub(crate) struct Supplier {
     pub exclusions: Vec<build_model::behavior_exclusions::PublishedBehaviorExclusion>,
     pub optimizations: optimization_core::OptimizationSelections,
     pub x86_features: target::X86FeatureSet,
+    pub x86_disabled_features: target::X86FeatureSet,
     pub x86_scalar_fma_provider: Option<target::AdmittedX86ScalarFmaProvider>,
 }
 
@@ -193,6 +195,7 @@ fn verify_publication(
         exclusions: component.exclusions,
         optimizations: component.optimizations,
         x86_features: component.x86_features,
+        x86_disabled_features: component.x86_disabled_features,
         x86_scalar_fma_provider: component.x86_scalar_fma_provider,
     })
 }

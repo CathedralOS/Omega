@@ -16,6 +16,7 @@ pub struct EmissionAdmission {
     native_callbacks: AdmittedNativeCallbackCohort,
     installed_interrupts: AdmittedInstalledInterruptCohort,
     x86_features: target::X86FeatureSet,
+    x86_disabled_features: target::X86FeatureSet,
     crypto_rounds: Arc<
         [(
             semantic_vocabulary::MachineId,
@@ -36,6 +37,7 @@ impl EmissionAdmission {
             native_callbacks,
             installed_interrupts,
             x86_features,
+            x86_disabled_features: target::X86FeatureSet::EMPTY,
             calls: None,
             program_entry: None,
             crypto_rounds: Arc::from([]),
@@ -44,6 +46,15 @@ impl EmissionAdmission {
 
     pub const fn x86_features(&self) -> target::X86FeatureSet {
         self.x86_features
+    }
+
+    pub const fn with_x86_disabled_features(mut self, features: target::X86FeatureSet) -> Self {
+        self.x86_disabled_features = features;
+        self
+    }
+
+    pub const fn x86_disabled_features(&self) -> target::X86FeatureSet {
+        self.x86_disabled_features
     }
 
     pub fn with_calls(mut self, calls: Arc<crate::foreign_calls::BoundaryCalls>) -> Self {

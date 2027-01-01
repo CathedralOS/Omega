@@ -43,6 +43,7 @@ impl super::AdmittedLoweringFacts {
             self.installed_interrupts.clone(),
             self.x86_features,
         )
+        .with_x86_disabled_features(self.x86_disabled_features)
         .with_calls(self.boundary_calls.clone())
         .with_program_entry(self.settled_entry.clone())
         .with_crypto_rounds(
