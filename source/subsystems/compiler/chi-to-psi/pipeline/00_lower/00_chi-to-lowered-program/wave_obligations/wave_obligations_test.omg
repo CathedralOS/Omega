@@ -4534,3 +4534,514 @@ public machine test_mutated_data_invariant_restoration_obligations_twins()
         out
     }
 }
+
+// Positive and negative twin tests for Matrix 5.1, 5.2, 5.3, 5.5, and 5.11:
+// - `OP_INDIRECT_CALL` static `OP_MACHINE_VALUE` target vs unknown param target
+// - `OP_BOUNDARY_CALL` `impossible_return` -> `PROP_NODE_FALSEHOOD`
+// - `TERM_TAIL_CALL` caller `ensures` (`OBL_NORMAL_GUARANTEE` on `DEST_RETURN`)
+// - `OP_ATOMIC_OP` read-only `ATOMIC_OP_LOAD` vs mutating `ATOMIC_OP_STORE`
+// - `OP_REGISTER_ACCESS` authored-assembly MSR entry tag (`770u32`) vs benign NOP
+public machine test_p1_s05_calls_tail_atomic_and_hw_twins()
+    satisfies WaveObligationsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |lowered_program|::lowered_program_create() {
+        |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lowered_program|::LoweredProgramCreateOutcome::Ok { program as program_init } -> {
+            mutable program: |lowered_program|::LoweredProgram = move program_init;
+            |lowered_program|::init_lowered_program(@mutable program);
+
+            // Seed contracts for machine 1 (caller ensures) and machine 2 (callee requires + ensures).
+            let req_atom: u32 = |sa|::symbolic_arena_intern_atom(@mutable program.symbolic_catalog.contract_props, 8101u64);
+            let ens_atom: u32 = |sa|::symbolic_arena_intern_atom(@mutable program.symbolic_catalog.contract_props, 8102u64);
+            let caller_ens: u32 = |sa|::symbolic_arena_intern_atom(@mutable program.symbolic_catalog.contract_props, 8103u64);
+            assert_true(req_atom != |sa|::SYMBOLIC_NONE && ens_atom != |sa|::SYMBOLIC_NONE && caller_ens != |sa|::SYMBOLIC_NONE);
+            assert_true(|sym_tables|::symbolic_catalog_push_machine_ensures(
+                @mutable program.symbolic_catalog,
+                |sym_tables|::ContractClauseRow {
+                    machine_id: 1u32,
+                    clause_index: 0u32,
+                    prop_id: caller_ens,
+                    flags: 0u32
+                }
+            ) != 0u32);
+            assert_true(|sym_tables|::symbolic_catalog_push_machine_requires(
+                @mutable program.symbolic_catalog,
+                |sym_tables|::ContractClauseRow {
+                    machine_id: 2u32,
+                    clause_index: 0u32,
+                    prop_id: req_atom,
+                    flags: 0u32
+                }
+            ) != 0u32);
+            assert_true(|sym_tables|::symbolic_catalog_push_machine_ensures(
+                @mutable program.symbolic_catalog,
+                |sym_tables|::ContractClauseRow {
+                    machine_id: 2u32,
+                    clause_index: 0u32,
+                    prop_id: ens_atom,
+                    flags: 0u32
+                }
+            ) != 0u32);
+            assert_true(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+                @mutable program.symbolic_catalog.machine_spans,
+                |sym_tables|::MachineContractSpan {
+                    machine_id: 1u32,
+                    requires_start: 0u32,
+                    requires_len: 0u32,
+                    ensures_start: 0u32,
+                    ensures_len: 1u32,
+                    membership_start: 0u32,
+                    membership_len: 0u32,
+                    rank_start: 0u32,
+                    rank_len: 0u32,
+                    has_body_law_contract: false
+                }
+            ));
+            assert_true(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+                @mutable program.symbolic_catalog.machine_spans,
+                |sym_tables|::MachineContractSpan {
+                    machine_id: 2u32,
+                    requires_start: 0u32,
+                    requires_len: 1u32,
+                    ensures_start: 1u32,
+                    ensures_len: 1u32,
+                    membership_start: 0u32,
+                    membership_len: 0u32,
+                    rank_start: 0u32,
+                    rank_len: 0u32,
+                    has_body_law_contract: false
+                }
+            ));
+
+            // Machine 1 locals: param 1 (unknown fn ptr), local 2 (atomic cell).
+            assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredLocal>(
+                @mutable program.locals,
+                |lowered_program|::LoweredLocal {
+                    sym_id: 8110u32,
+                    type_id: |lowered_types|::TYPE_U64,
+                    is_param: true,
+                    is_mutable: false,
+                    ..
+                }
+            ));
+            assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredLocal>(
+                @mutable program.locals,
+                |lowered_program|::LoweredLocal {
+                    sym_id: 8111u32,
+                    type_id: |lowered_types|::TYPE_U64,
+                    is_param: false,
+                    is_mutable: true,
+                    ..
+                }
+            ));
+            program.local_count = 2u32;
+
+            let b1: u32 = |lowered_program|::append_block(@mutable program);
+            assert_true(b1 == 1u32);
+            let unk_fn: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_PARAM, |lowered_types|::TYPE_U64, 1u32, 0u32, 0u64);
+            let known_fn: u32 = |lowered_program|::append_inst(
+                @mutable program,
+                b1,
+                |lowered_program|::OP_MACHINE_VALUE,
+                |lowered_types|::TYPE_U64,
+                9802u32,
+                9802u32,
+                0u64
+            );
+            // Negative twin: unknown indirect call (emits 0 callee requires / 0 falsehood).
+            let ind_unk: u32 = |lowered_program|::append_inst(
+                @mutable program,
+                b1,
+                |lowered_program|::OP_INDIRECT_CALL,
+                |lowered_types|::TYPE_U64,
+                unk_fn,
+                0u32,
+                0u64
+            );
+            // Positive twin: known OP_MACHINE_VALUE indirect call (emits callee requires + ensures + falsehood).
+            let ind_known: u32 = |lowered_program|::append_inst(
+                @mutable program,
+                b1,
+                |lowered_program|::OP_INDIRECT_CALL,
+                |lowered_types|::TYPE_U64,
+                known_fn,
+                0u32,
+                0u64
+            );
+            // Atomic load (read-only: 1 OBL_LOAN aux_id=0, 0 OBL_RESTORATION_WINDOW) vs atomic store (mutating: 1 OBL_LOAN aux_id=1 + 1 OBL_RESTORATION_WINDOW).
+            let cell_ld: u32 = |lowered_program|::append_inst(
+                @mutable program,
+                b1,
+                |lowered_program|::OP_LOAD_LOCAL,
+                |lowered_types|::TYPE_U64,
+                2u32,
+                0u32,
+                0u64
+            );
+            let a_load_start: u32 = program.arg_count;
+            assert_true(|lowered_program|::append_arg(@mutable program, cell_ld));
+            let a_load_inst: u32 = |lowered_program|::append_inst(
+                @mutable program,
+                b1,
+                |lowered_program|::OP_ATOMIC_OP,
+                |lowered_types|::TYPE_U64,
+                |lowered_program|::ATOMIC_OP_LOAD,
+                a_load_start,
+                1u64
+            );
+            let a_store_start: u32 = program.arg_count;
+            assert_true(|lowered_program|::append_arg(@mutable program, cell_ld));
+            let a_store_inst: u32 = |lowered_program|::append_inst(
+                @mutable program,
+                b1,
+                |lowered_program|::OP_ATOMIC_OP,
+                |lowered_types|::TYPE_UNIT,
+                |lowered_program|::ATOMIC_OP_STORE,
+                a_store_start,
+                1u64
+            );
+            // Authored-assembly MSR entry write (tag 770u32 -> ASM_MSR_SEALED_ENTRY_INDEX) vs NOP (tag 1289u32 -> 0 asm obls).
+            let msr_inst: u32 = |lowered_program|::append_inst(
+                @mutable program,
+                b1,
+                |lowered_program|::OP_REGISTER_ACCESS,
+                |lowered_types|::TYPE_UNIT,
+                770u32,
+                0u32,
+                0u64
+            );
+            let nop_inst: u32 = |lowered_program|::append_inst(
+                @mutable program,
+                b1,
+                |lowered_program|::OP_REGISTER_ACCESS,
+                |lowered_types|::TYPE_UNIT,
+                1289u32,
+                0u32,
+                0u64
+            );
+            assert_true(ind_unk != 0u32 && ind_known != 0u32 && a_load_inst != 0u32 && a_store_inst != 0u32 && msr_inst != 0u32 && nop_inst != 0u32);
+            |lowered_program|::set_block_terminator(@mutable program, b1, |lowered_program|::TERM_TAIL_CALL, 9802u32, 0u32, 0u32, 0u32);
+
+            // Machine 2 (callee, impossible_return = true).
+            let b2: u32 = |lowered_program|::append_block(@mutable program);
+            assert_true(b2 == 2u32);
+            |lowered_program|::set_block_terminator(@mutable program, b2, |lowered_program|::TERM_CRASH, |lowered_program|::CRASH_TRAP, 0u32, 0u32, 0u32);
+
+            assert_true(|lowered_program|::append_machine(
+                @mutable program,
+                |lowered_program|::LoweredMachine {
+                    sym_id: 9801u32,
+                    spec_id: 9801u32,
+                    block_start: 0u32,
+                    block_count: 1u32,
+                    local_start: 0u32,
+                    local_count: 2u32,
+                    param_start: 0u32,
+                    param_count: 1u32,
+                    return_type: |lowered_types|::TYPE_U64,
+                    ..
+                }
+            ) == 1u32);
+            assert_true(|lowered_program|::append_machine(
+                @mutable program,
+                |lowered_program|::LoweredMachine {
+                    sym_id: 9802u32,
+                    spec_id: 9802u32,
+                    block_start: 1u32,
+                    block_count: 1u32,
+                    local_start: 2u32,
+                    local_count: 0u32,
+                    param_start: 2u32,
+                    param_count: 0u32,
+                    return_type: |lowered_types|::TYPE_U64,
+                    ..
+                }
+            ) == 2u32);
+            assert_true(|lowered_program|::set_impossible_return(@mutable program, 1u64, true));
+
+            let res: |wave_builder|::WaveBuildOutcome = |wave_builder|::build_wave_tables(@mutable program, 0u64, 2u64);
+            assert_true(res.ok && res.machines_built == 2u32);
+
+            let obls: @[|lp_obl|::ObligationRow] = |dynamic_buffer|::as_slice::<|lp_obl|::ObligationRow>(@program.wave_tables.obligations.rows);
+            // 2 OBL_CALL_REQUIREMENT: 1 from known OP_INDIRECT_CALL + 1 from TERM_TAIL_CALL (0 from unknown OP_INDIRECT_CALL).
+            let call_reqs: u64 = count_obl_kind_exact(obls, |lp_obl|::OBL_CALL_REQUIREMENT, 0u64, 0u64);
+            assert_true(call_reqs == 2u64);
+            // 1 OBL_NORMAL_GUARANTEE from TERM_TAIL_CALL enforcing machine 1's caller ensures.
+            let norm_guars: u64 = count_obl_kind_exact(obls, |lp_obl|::OBL_NORMAL_GUARANTEE, 0u64, 0u64);
+            assert_true(norm_guars == 1u64);
+            // 2 OBL_LOAN (1 load + 1 store) and 1 OBL_RESTORATION_WINDOW (store only).
+            let loans: u64 = count_obl_kind_exact(obls, |lp_obl|::OBL_LOAN, 0u64, 0u64);
+            let rws: u64 = count_obl_kind_exact(obls, |lp_obl|::OBL_RESTORATION_WINDOW, 0u64, 0u64);
+            assert_true(loans == 2u64 && rws == 1u64);
+            // 1 OBL_ASSEMBLY_INSTRUCTION_CONTRACT (MSR entry write 770u32; 0 from NOP 1289u32).
+            let asm_obls: u64 = count_obl_kind_exact(obls, |lp_obl|::OBL_ASSEMBLY_INSTRUCTION_CONTRACT, 0u64, 0u64);
+            assert_true(asm_obls == 1u64);
+            // At least 1 PROP_NODE_FALSEHOOD fact emitted after known OP_INDIRECT_CALL to impossible_return callee.
+            let know_rows: @[|lp_val|::KnowledgeRow] = |dynamic_buffer|::as_slice::<|lp_val|::KnowledgeRow>(@program.wave_tables.knowledge.rows);
+            let false_facts: u64 = count_prop_kind_facts(@program.wave_tables.body_props, know_rows, |sa|::PROP_NODE_FALSEHOOD, 0u64, 0u64);
+            assert_true(false_facts >= 1u64);
+
+            |lowered_program|::lowered_program_release(move program);
+        }
+    };
+
+    machine count_obl_kind_exact(
+        rows: @[|lp_obl|::ObligationRow],
+        kind: u8,
+        cursor: u64,
+        acc: u64
+    ) -> u64
+        requires cursor <= rows.length
+        reaches none
+        terminates by rows.length - cursor
+    {
+        let out: u64 = match cursor == rows.length {
+            true -> acc,
+            false ->
+                match rows[cursor].kind == kind {
+                    true -> count_obl_kind_exact(rows, kind, cursor + 1u64, acc +| 1u64),
+                    false -> count_obl_kind_exact(rows, kind, cursor + 1u64, acc)
+                }
+        };
+        out
+    }
+
+    machine count_prop_kind_facts(
+        arena: @|sa|::SymbolicPropArena,
+        rows: @[|lp_val|::KnowledgeRow],
+        prop_kind: u8,
+        cursor: u64,
+        acc: u64
+    ) -> u64
+        requires cursor <= rows.length
+        reaches none
+        terminates by rows.length - cursor
+    {
+        let out: u64 = match cursor == rows.length {
+            true -> acc,
+            false -> {
+                let p_node: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, rows[cursor].proposition);
+                match p_node.found && p_node.node.kind == prop_kind {
+                    true -> count_prop_kind_facts(arena, rows, prop_kind, cursor + 1u64, acc +| 1u64),
+                    false -> count_prop_kind_facts(arena, rows, prop_kind, cursor + 1u64, acc)
+                }
+            }
+        };
+        out
+    }
+}
+
+// Positive and negative twin tests for Matrix 5.6, 5.7, 5.8, 5.9, and 5.10:
+// - `OP_SCALAR_BIT`: COUNT_ONES emits `0 <= val <= 32`; SWAP_BYTES does not
+// - `OP_CAST`: non-exact unsigned narrowing emits disjunction; u16->f32 emits INTEGER_FLOAT_EXACT
+// - Wrapping/saturating arith & shifts: `OP_SHR` with `is_sat=2` emits `val <= lhs` (not EXACT_SHIFT_RIGHT);
+//   `OP_SUB` with `is_sat=2` emits saturation/underflow laws
+// - `OP_STORAGE_ALIGNMENT`: emits `val >= 1` and `PROJ_ALIGNMENT` structural read equality
+// - `OP_FLOAT_OPERATION`: float-to-int emits `PROP_NODE_FLOAT_CONVERSION`
+public machine test_p1_s05_scalar_cast_arith_align_and_float_twins()
+    satisfies WaveObligationsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |lowered_program|::lowered_program_create() {
+        |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lowered_program|::LoweredProgramCreateOutcome::Ok { program as program_init } -> {
+            mutable program: |lowered_program|::LoweredProgram = move program_init;
+            |lowered_program|::init_lowered_program(@mutable program);
+
+            assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredLocal>(
+                @mutable program.locals,
+                |lowered_program|::LoweredLocal {
+                    sym_id: 8201u32,
+                    type_id: |lowered_types|::TYPE_U64,
+                    is_param: true,
+                    is_mutable: false,
+                    ..
+                }
+            ));
+            assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredLocal>(
+                @mutable program.locals,
+                |lowered_program|::LoweredLocal {
+                    sym_id: 8202u32,
+                    type_id: |lowered_types|::TYPE_U16,
+                    is_param: true,
+                    is_mutable: false,
+                    ..
+                }
+            ));
+            assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredLocal>(
+                @mutable program.locals,
+                |lowered_program|::LoweredLocal {
+                    sym_id: 8203u32,
+                    type_id: |lowered_types|::TYPE_F32,
+                    is_param: true,
+                    is_mutable: false,
+                    ..
+                }
+            ));
+            program.local_count = 3u32;
+
+            let b1: u32 = |lowered_program|::append_block(@mutable program);
+            assert_true(b1 == 1u32);
+            let p_u64: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_PARAM, |lowered_types|::TYPE_U64, 1u32, 0u32, 0u64);
+            let p_u16: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_PARAM, |lowered_types|::TYPE_U16, 2u32, 0u32, 0u64);
+            let p_f32: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_PARAM, |lowered_types|::TYPE_F32, 3u32, 0u32, 0u64);
+            let c_one: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 1u64);
+
+            // 5.6 OP_SCALAR_BIT: COUNT_ONES (positive) vs SWAP_BYTES (negative)
+            let bit_cnt: u32 = |lowered_program|::append_inst(
+                @mutable program,
+                b1,
+                |lowered_program|::OP_SCALAR_BIT,
+                |lowered_types|::TYPE_U64,
+                |lowered_program|::SCALAR_BIT_OP_COUNT_ONES,
+                p_u64,
+                0u64
+            );
+            let bit_swap: u32 = |lowered_program|::append_inst(
+                @mutable program,
+                b1,
+                |lowered_program|::OP_SCALAR_BIT,
+                |lowered_types|::TYPE_U64,
+                |lowered_program|::SCALAR_BIT_OP_SWAP_BYTES,
+                p_u64,
+                0u64
+            );
+            // 5.7 OP_CAST: unsigned narrowing (imm_u64=1 -> disjunction) + lossless u16->f32 (INTEGER_FLOAT_EXACT)
+            let cast_narrow: u32 = |lowered_program|::append_inst(
+                @mutable program,
+                b1,
+                |lowered_program|::OP_CAST,
+                |lowered_types|::TYPE_U16,
+                p_u64,
+                0u32,
+                1u64
+            );
+            let cast_i2f: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_CAST, |lowered_types|::TYPE_F32, p_u16, 0u32, 0u64);
+            // 5.8 Saturating shift (`OP_SHR`, imm_u64=2) + saturating sub (`OP_SUB`, imm_u64=2)
+            let sat_shr: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_SHR, |lowered_types|::TYPE_U64, p_u64, c_one, 2u64);
+            let sat_sub: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_SUB, |lowered_types|::TYPE_U64, p_u64, c_one, 2u64);
+            // 5.9 OP_STORAGE_ALIGNMENT
+            let align_inst: u32 = |lowered_program|::append_inst(
+                @mutable program,
+                b1,
+                |lowered_program|::OP_STORAGE_ALIGNMENT,
+                |lowered_types|::TYPE_U64,
+                p_u64,
+                0u32,
+                0u64
+            );
+            // 5.10 OP_FLOAT_OPERATION (f32 -> u8 saturating conversion, op 44, selection 1)
+            let flt_arg: u32 = program.arg_count;
+            assert_true(|lowered_program|::append_arg(@mutable program, p_f32));
+            let flt_conv: u32 = |lowered_program|::append_inst(
+                @mutable program,
+                b1,
+                |lowered_program|::OP_FLOAT_OPERATION,
+                |lowered_types|::TYPE_U8,
+                44u32,
+                flt_arg,
+                1u64
+            );
+            let insts_mut: @mutable [|lowered_program|::LoweredInst] = |lowered_program|::insts_mut_slice(@mutable program);
+            assert_true(flt_conv > 0u32 && ((flt_conv - 1u32) as u64) < insts_mut.length);
+            insts_mut[(flt_conv - 1u32) as u64].selection = 1u32;
+
+            assert_true(bit_cnt != 0u32 && bit_swap != 0u32 && cast_narrow != 0u32 && cast_i2f != 0u32 && sat_shr != 0u32 && sat_sub != 0u32 && align_inst != 0u32);
+            |lowered_program|::set_block_terminator(@mutable program, b1, |lowered_program|::TERM_RETURN, align_inst, 0u32, 0u32, 0u32);
+            assert_true(|lowered_program|::append_machine(
+                @mutable program,
+                |lowered_program|::LoweredMachine {
+                    sym_id: 9821u32,
+                    block_start: 0u32,
+                    block_count: 1u32,
+                    local_start: 0u32,
+                    local_count: 3u32,
+                    param_start: 0u32,
+                    param_count: 3u32,
+                    return_type: |lowered_types|::TYPE_U64,
+                    ..
+                }
+            ) == 1u32);
+
+            let res: |wave_builder|::WaveBuildOutcome = |wave_builder|::build_wave_tables(@mutable program, 0u64, 1u64);
+            assert_true(res.ok && res.machines_built == 1u32);
+
+            let know_rows: @[|lp_val|::KnowledgeRow] = |dynamic_buffer|::as_slice::<|lp_val|::KnowledgeRow>(@program.wave_tables.knowledge.rows);
+            // Positive twin: bit_cnt has 2 LE facts (0 <= val and val <= 64); negative twin: bit_swap has 0 facts.
+            assert_true(count_inst_facts(know_rows, bit_cnt, 0u64, 0u64) == 2u64);
+            assert_true(count_inst_facts(know_rows, bit_swap, 0u64, 0u64) == 0u64);
+            // Unsigned narrowing cast emits 1 disjunction fact; u16->f32 emits 1 INTEGER_FLOAT_EXACT fact.
+            assert_true(count_inst_prop_kind(@program.wave_tables.body_props, know_rows, cast_narrow, |sa|::PROP_NODE_DISJUNCTION, 0u64, 0u64) == 1u64);
+            assert_true(count_inst_prop_kind(@program.wave_tables.body_props, know_rows, cast_i2f, |sa|::PROP_NODE_INTEGER_FLOAT_EXACT, 0u64, 0u64) == 1u64);
+            // Saturating shr emits 1 LE fact (`val <= lhs`) and 0 EQUAL facts (never mis-emits EXACT_SHIFT_RIGHT).
+            assert_true(count_inst_prop_kind(@program.wave_tables.body_props, know_rows, sat_shr, |sa|::PROP_NODE_LESS_OR_EQUAL, 0u64, 0u64) == 1u64);
+            assert_true(count_inst_prop_kind(@program.wave_tables.body_props, know_rows, sat_shr, |sa|::PROP_NODE_EQUAL, 0u64, 0u64) == 0u64);
+            // Saturating sub emits >= 2 disjunction laws + LE fact.
+            assert_true(count_inst_prop_kind(@program.wave_tables.body_props, know_rows, sat_sub, |sa|::PROP_NODE_DISJUNCTION, 0u64, 0u64) == 2u64);
+            // OP_STORAGE_ALIGNMENT emits >= 2 facts (`val >= 1` and `val == PROJ_ALIGNMENT`).
+            assert_true(count_inst_facts(know_rows, align_inst, 0u64, 0u64) == 2u64);
+            // OP_FLOAT_OPERATION emits 1 PROP_NODE_FLOAT_CONVERSION fact.
+            assert_true(count_inst_prop_kind(@program.wave_tables.body_props, know_rows, flt_conv, |sa|::PROP_NODE_CONVERSION, 0u64, 0u64) == 1u64);
+
+            |lowered_program|::lowered_program_release(move program);
+        }
+    };
+
+    machine count_inst_facts(
+        rows: @[|lp_val|::KnowledgeRow],
+        inst_id: u32,
+        cursor: u64,
+        acc: u64
+    ) -> u64
+        requires cursor <= rows.length
+        reaches none
+        terminates by rows.length - cursor
+    {
+        let out: u64 = match cursor == rows.length {
+            true -> acc,
+            false -> {
+                let r: |lp_val|::KnowledgeRow = rows[cursor];
+                let hit: bool8 = r.available_from.kind == |lp_obl|::PT_AFTER_OPERATION && r.available_from.primary_id == (inst_id as u64);
+                match hit {
+                    true -> count_inst_facts(rows, inst_id, cursor + 1u64, acc +| 1u64),
+                    false -> count_inst_facts(rows, inst_id, cursor + 1u64, acc)
+                }
+            }
+        };
+        out
+    }
+
+    machine count_inst_prop_kind(
+        arena: @|sa|::SymbolicPropArena,
+        rows: @[|lp_val|::KnowledgeRow],
+        inst_id: u32,
+        prop_kind: u8,
+        cursor: u64,
+        acc: u64
+    ) -> u64
+        requires cursor <= rows.length
+        reaches none
+        terminates by rows.length - cursor
+    {
+        let out: u64 = match cursor == rows.length {
+            true -> acc,
+            false -> {
+                let r: |lp_val|::KnowledgeRow = rows[cursor];
+                let at_inst: bool8 = r.available_from.kind == |lp_obl|::PT_AFTER_OPERATION && r.available_from.primary_id == (inst_id as u64);
+                let p_node: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, r.proposition);
+                match at_inst && p_node.found && p_node.node.kind == prop_kind {
+                    true -> count_inst_prop_kind(arena, rows, inst_id, prop_kind, cursor + 1u64, acc +| 1u64),
+                    false -> count_inst_prop_kind(arena, rows, inst_id, prop_kind, cursor + 1u64, acc)
+                }
+            }
+        };
+        out
+    }
+}

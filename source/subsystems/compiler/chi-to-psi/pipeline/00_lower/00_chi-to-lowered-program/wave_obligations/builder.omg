@@ -111,9 +111,10 @@ data BlockLocalExit [copy] {
     exit_place: u32;
 }
 
-// Matches `obligations/minted.omg` architectural contract tags.
+// Matches `obligations/minted.omg` and `authored_assembly_lower.omg` architectural contract tags.
 const REG_ACCESS_WRITE_CR3: u32 = 1u32;
 const REG_ACCESS_WRITE_MSR_SEALED_ENTRY: u32 = 2u32;
+const REG_ACCESS_TAG_MSR_ENTRY_WRITE: u32 = 770u32;
 const DESCRIPTOR_WIRE_TAG_FX_STATE: u8 = 154u8;
 
 // Structured fail-closed result of building `WaveCheckTables` for a wave.
@@ -6414,66 +6415,133 @@ machine build_machine_with_scratch(
                         (foff & 4294967295u64) as u32,
                         0u64
                     );
-                    let step_ok: bool8 = match fslot >= program.fields.length || !is_mut_f {
+                    let step_ok: bool8 = match fslot >= program.fields.length {
                         true -> true,
                         false -> {
                             let frow: |lowered_program|::SourceField = |lowered_program|::fields_at(@$program, fslot);
                             match frow.symbol == 0u32 {
                                 true -> true,
-                                false -> {
-                                    let nested_m_sym: u32 = nominal_data_symbol_for_type(@program.types.pool, frow.type_id);
-                                    match nested_m_sym != 0u32 {
-                                        true ->
-                                            match |lowered_program|::record_for(@$program, nested_m_sym) {
-                                                |lowered_program|::SourceRecord::Fields { first as nm_first, count as nm_count } ->
-                                                    emit_nested_record_frame_copy(
-                                                        program,
-                                                        scratch,
-                                                        0u32,
-                                                        merge_p,
-                                                        src_p,
-                                                        frow.symbol,
-                                                        nm_first as u64,
-                                                        nm_count as u64,
-                                                        edge_pt,
-                                                        0u64
-                                                    ),
-                                                _ -> true
-                                            },
+                                false ->
+                                    match !is_mut_f {
+                                        true -> {
+                                            // Preserve unmutated collection field content and extent across join/loop merge edges.
+                                            let inner_fty: u32 = peel_ref_type_once(@program.types.pool, frow.type_id);
+                                            let fk: u8 = |lowered_types|::type_kind(@program.types.pool, inner_fty);
+                                            match fk == |lowered_types|::TY_KIND_SLICE || fk == |lowered_types|::TY_KIND_ARRAY {
+                                                false -> true,
+                                                true -> {
+                                                    let fseg: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: frow.symbol as u64 }];
+                                                    let cont_p: u32 = |sa|::symbolic_arena_intern_content_conservation(
+                                                        @mutable program.wave_tables.body_props,
+                                                        |st|::PLACE_VERSION_CURRENT,
+                                                        merge_p as u64,
+                                                        @fseg[..],
+                                                        |st|::PLACE_VERSION_CURRENT,
+                                                        src_p as u64,
+                                                        @fseg[..]
+                                                    );
+                                                    let cont_ok: bool8 = match cont_p == |sa|::SYMBOLIC_NONE {
+                                                        true -> true,
+                                                        false -> emit_op_semantics_fact(program, scratch, 0u32, edge_pt, cont_p)
+                                                    };
+                                                    let u64_ity_f: u32 = intern_body_int_type_for(
+                                                        @mutable program.wave_tables.body_props,
+                                                        |lowered_types|::TYPE_U64
+                                                    );
+                                                    let d_ext_f: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                                                        @mutable program.wave_tables.body_props,
+                                                        |st|::SCALAR_KIND_VIEW_EXTENT,
+                                                        0u8,
+                                                        0u8,
+                                                        merge_p as u64,
+                                                        u64_ity_f,
+                                                        @fseg[..]
+                                                    );
+                                                    let s_ext_f: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                                                        @mutable program.wave_tables.body_props,
+                                                        |st|::SCALAR_KIND_VIEW_EXTENT,
+                                                        0u8,
+                                                        0u8,
+                                                        src_p as u64,
+                                                        u64_ity_f,
+                                                        @fseg[..]
+                                                    );
+                                                    let eq_ext_f: u32 = match cont_ok && d_ext_f != |sa|::SYMBOLIC_NONE && s_ext_f != |sa|::SYMBOLIC_NONE {
+                                                        true ->
+                                                            |sa|::symbolic_arena_intern_scalar_relation(
+                                                                @mutable program.wave_tables.body_props,
+                                                                |sa|::PROP_NODE_EQUAL,
+                                                                d_ext_f,
+                                                                s_ext_f
+                                                            ),
+                                                        false -> |sa|::SYMBOLIC_NONE
+                                                    };
+                                                    match !cont_ok {
+                                                        true -> false,
+                                                        false ->
+                                                            match eq_ext_f == |sa|::SYMBOLIC_NONE {
+                                                                true -> true,
+                                                                false -> emit_op_semantics_fact(program, scratch, 0u32, edge_pt, eq_ext_f)
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        },
                                         false -> {
-                                            let d_t: u32 = intern_field_scalar_term_for(
-                                                @program.types.pool,
-                                                @mutable program.wave_tables.body_props,
-                                                merge_p,
-                                                frow.symbol,
-                                                frow.type_id
-                                            );
-                                            let s_t: u32 = intern_field_scalar_term_for(
-                                                @program.types.pool,
-                                                @mutable program.wave_tables.body_props,
-                                                src_p,
-                                                frow.symbol,
-                                                frow.type_id
-                                            );
-                                            match d_t == |sa|::SYMBOLIC_NONE || s_t == |sa|::SYMBOLIC_NONE {
-                                                true -> true,
+                                            let nested_m_sym: u32 = nominal_data_symbol_for_type(@program.types.pool, frow.type_id);
+                                            match nested_m_sym != 0u32 {
+                                                true ->
+                                                    match |lowered_program|::record_for(@$program, nested_m_sym) {
+                                                        |lowered_program|::SourceRecord::Fields { first as nm_first, count as nm_count } ->
+                                                            emit_nested_record_frame_copy(
+                                                                program,
+                                                                scratch,
+                                                                0u32,
+                                                                merge_p,
+                                                                src_p,
+                                                                frow.symbol,
+                                                                nm_first as u64,
+                                                                nm_count as u64,
+                                                                edge_pt,
+                                                                0u64
+                                                            ),
+                                                        _ -> true
+                                                    },
                                                 false -> {
-                                                    let eq_p: u32 = intern_value_eq_for_type(
+                                                    let d_t: u32 = intern_field_scalar_term_for(
                                                         @program.types.pool,
                                                         @mutable program.wave_tables.body_props,
-                                                        frow.type_id,
-                                                        d_t,
-                                                        s_t
+                                                        merge_p,
+                                                        frow.symbol,
+                                                        frow.type_id
                                                     );
-                                                    match eq_p == |sa|::SYMBOLIC_NONE {
+                                                    let s_t: u32 = intern_field_scalar_term_for(
+                                                        @program.types.pool,
+                                                        @mutable program.wave_tables.body_props,
+                                                        src_p,
+                                                        frow.symbol,
+                                                        frow.type_id
+                                                    );
+                                                    match d_t == |sa|::SYMBOLIC_NONE || s_t == |sa|::SYMBOLIC_NONE {
                                                         true -> true,
-                                                        false -> emit_op_semantics_fact(program, scratch, 0u32, edge_pt, eq_p)
+                                                        false -> {
+                                                            let eq_p: u32 = intern_value_eq_for_type(
+                                                                @program.types.pool,
+                                                                @mutable program.wave_tables.body_props,
+                                                                frow.type_id,
+                                                                d_t,
+                                                                s_t
+                                                            );
+                                                            match eq_p == |sa|::SYMBOLIC_NONE {
+                                                                true -> true,
+                                                                false -> emit_op_semantics_fact(program, scratch, 0u32, edge_pt, eq_p)
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
                                         }
                                     }
-                                }
                             }
                         }
                     };
@@ -6577,9 +6645,36 @@ machine build_machine_with_scratch(
                                                                             ),
                                                                         false -> |sa|::SYMBOLIC_NONE
                                                                     };
-                                                                    match eq_ext_c == |sa|::SYMBOLIC_NONE {
+                                                                    let ext_fact_ok: bool8 = match eq_ext_c == |sa|::SYMBOLIC_NONE {
                                                                         true -> true,
                                                                         false -> emit_op_semantics_fact(program, scratch, 0u32, edge_pt, eq_ext_c)
+                                                                    };
+                                                                    // Forward content conservation when the collection local was not element-mutated.
+                                                                    let has_idx_mut: bool8 = mut_index_is_mutated(
+                                                                        |dynamic_buffer|::as_slice::<MutIndexKey>(@scratch.extra.mut_state.mutated_indices),
+                                                                        local_id,
+                                                                        false,
+                                                                        0u64,
+                                                                        0u64
+                                                                    );
+                                                                    let whole_c: u8 = read_u8_map(@scratch.extra.mut_state.local_whole_mutated, local_id);
+                                                                    match ext_fact_ok && !has_idx_mut && whole_c < 2u8 {
+                                                                        false -> ext_fact_ok,
+                                                                        true -> {
+                                                                            let cont_c: u32 = |sa|::symbolic_arena_intern_content_conservation(
+                                                                                @mutable program.wave_tables.body_props,
+                                                                                |st|::PLACE_VERSION_CURRENT,
+                                                                                merge_p_c as u64,
+                                                                                @empty_segs_c[..],
+                                                                                |st|::PLACE_VERSION_CURRENT,
+                                                                                src_p_c as u64,
+                                                                                @empty_segs_c[..]
+                                                                            );
+                                                                            match cont_c == |sa|::SYMBOLIC_NONE {
+                                                                                true -> true,
+                                                                                false -> emit_op_semantics_fact(program, scratch, 0u32, edge_pt, cont_c)
+                                                                            }
+                                                                        }
                                                                     }
                                                                 }
                                                             }
@@ -9286,21 +9381,44 @@ machine build_machine_with_scratch(
                     false -> collect_call_actuals_loop(@$program, scratch, arg_start, arg_count, 0u64)
                 };
                 let callee_slot: u64 = resolve_callee_machine_slot(@$program, blk.term_val_a);
-                let callee_machine_id: u32 = match callee_slot < program.machines.length {
+                let is_declared_callee: bool8 = callee_slot < program.machines.length;
+                let callee_kind: u8 = match is_declared_callee {
+                    true -> |lp_edges|::CALLEE_DECLARED,
+                    false -> |lp_edges|::CALLEE_SELECTED
+                };
+                let callee_machine_id: u32 = match is_declared_callee {
                     true -> ((callee_slot +| 1u64) & 4294967295u64) as u32,
                     false -> blk.term_val_a
                 };
-                let callee_span: ContractSpanLookup = lookup_machine_contract_span(@program.symbolic_catalog, callee_machine_id);
+                let callee_span: ContractSpanLookup = match is_declared_callee {
+                    true -> lookup_machine_contract_span(@program.symbolic_catalog, callee_machine_id),
+                    false -> lookup_machine_contract_span(@program.symbolic_catalog, 0u32)
+                };
                 let remap_ok: bool8 = actuals_ok && build_call_param_remap(@$program, scratch, callee_slot, arg_start, arg_count);
                 let next_inv_id: u32 = ((|lp_edges|::invocation_table_len(@program.wave_tables.invocations) +| 1u64) & 4294967295u64) as u32;
-                let reqs_ok: bool8 = match remap_ok && callee_span.found {
-                    false -> remap_ok,
+                let b_reqs_ok: bool8 = match remap_ok && !is_declared_callee && blk.term_val_a != 0u32 && program.boundary_requires_count > 0u64 {
+                    true ->
+                        emit_boundary_requires_loop(
+                            program,
+                            scratch,
+                            next_inv_id,
+                            blk.term_val_a,
+                            arg_start,
+                            arg_count,
+                            before_term,
+                            program.boundary_requires_count,
+                            0u64
+                        ),
+                    false -> remap_ok
+                };
+                let reqs_ok: bool8 = match b_reqs_ok && callee_span.found {
+                    false -> b_reqs_ok,
                     true ->
                         emit_callee_requirements_loop(
                             program,
                             scratch,
                             next_inv_id,
-                            |lp_edges|::CALLEE_DECLARED,
+                            callee_kind,
                             callee_span.span.requires_start,
                             callee_span.span.requires_len,
                             0u32,
@@ -9330,10 +9448,7 @@ machine build_machine_with_scratch(
                             @mutable program.wave_tables.invocations,
                             block_id,
                             0u32,
-                            |lp_edges|::Callee {
-                                kind: |lp_edges|::CALLEE_DECLARED,
-                                id: callee_machine_id as u64
-                            },
+                            |lp_edges|::Callee { kind: callee_kind, id: callee_machine_id as u64 },
                             |dynamic_buffer|::as_slice::<|lp_edges|::Actual>(@scratch.call_actuals),
                             |dynamic_buffer|::as_slice::<u32>(@scratch.call_requirements),
                             0u32,
@@ -9342,7 +9457,69 @@ machine build_machine_with_scratch(
                             false
                         )
                 };
-                match inv_id != 0u32 {
+                // Emit return edge, dirty `@mutable` param invariants, callee `ensures` assumptions,
+                // and caller `ensures` obligations so tail calls uphold the caller's full return contract.
+                let disp_ok: bool8 = inv_id != 0u32 && build_edge_dispositions_loop(
+                    |dynamic_buffer|::as_slice::<u32>(@scratch.active_obligations),
+                    |lp_edges|::FATE_CLEANED_UP,
+                    0u64,
+                    @mutable scratch.edge_dispositions
+                );
+                let tail_edge_id: u32 = match disp_ok {
+                    false -> 0u32,
+                    true ->
+                        |lp_edges|::edge_table_push(
+                            @mutable program.wave_tables.edges,
+                            block_id,
+                            |lp_edges|::Destination { kind: |lp_edges|::DEST_RETURN, block_id: 0u64 },
+                            |dynamic_buffer|::as_slice::<|lp_edges|::Disposition>(@scratch.edge_dispositions),
+                            0u32
+                        )
+                };
+                let tail_edge_pt: |lp_obl|::ProgramPoint = |lp_obl|::ProgramPoint {
+                    kind: |lp_obl|::PT_EDGE,
+                    primary_id: tail_edge_id as u64,
+                    action_ordinal: 0u32
+                };
+                let callee_guar_ok: bool8 = match tail_edge_id != 0u32 && callee_span.found && callee_span.span.ensures_len > 0u32 {
+                    false -> tail_edge_id != 0u32,
+                    true -> {
+                        let tail_res_place: u32 = |lp_bind|::place_table_intern_root(
+                            @mutable program.wave_tables.places,
+                            ((program.locals.length +| (block_id as u64)) & 4294967295u64) as u32
+                        );
+                        let bind_p_ok: bool8 = tail_res_place != 0u32 && |dynamic_buffer|::push_in_place::<u64>(
+                            @mutable scratch.extra.call_remap_from_places,
+                            CONTRACT_RESULT_PLACE_ID as u64
+                        ) && |dynamic_buffer|::push_in_place::<u64>(@mutable scratch.extra.call_remap_to_places, tail_res_place as u64);
+                        bind_p_ok && emit_callee_guarantees_loop(
+                            program,
+                            scratch,
+                            inv_id,
+                            callee_machine_id,
+                            block_id,
+                            0u32,
+                            callee_span.span.ensures_start,
+                            callee_span.span.ensures_len,
+                            0u32,
+                            tail_edge_pt
+                        )
+                    }
+                };
+                let ref_tail_ok: bool8 = callee_guar_ok && emit_mut_ref_param_return_facts(
+                    program,
+                    @$scratch,
+                    mach,
+                    tail_edge_id,
+                    mach.param_count as u64,
+                    0u64
+                ) && emit_dirty_mut_ref_param_invariants(program, @$scratch, mach, tail_edge_id, mach.param_count as u64, 0u64);
+                let tail_pub_obls: @[u32] = |dynamic_buffer|::as_slice::<u32>(@scratch.extra.published_guarantee_obls);
+                let caller_guar_ok: bool8 = match ref_tail_ok && contract_span.found {
+                    true -> emit_return_guarantees_loop(program, tail_pub_obls, tail_edge_id, contract_span.span.ensures_len, 0u32),
+                    false -> ref_tail_ok
+                };
+                match caller_guar_ok {
                     true -> wave_ok_one(),
                     false -> wave_err(WAVE_ERR_CAPACITY, 0u32, machine_id, block_id)
                 }
@@ -13511,7 +13688,71 @@ machine build_machine_with_scratch(
                     }
                 }
             },
-            op == |lowered_program|::OP_MACHINE_VALUE || op == |lowered_program|::OP_STORAGE_ALIGNMENT || op == |lowered_program|::OP_STORAGE_ADDRESS -> true,
+            op == |lowered_program|::OP_MACHINE_VALUE -> true,
+            op == |lowered_program|::OP_STORAGE_ADDRESS -> {
+                let addr_place: u32 = eff_place_for_inst(@$scratch, inst.arg_a);
+                addr_place == 0u32 || write_u32_map(@mutable scratch.inst_place_ids, inst_id, addr_place)
+            },
+            op == |lowered_program|::OP_STORAGE_ALIGNMENT -> {
+                match val_term == |sa|::SYMBOLIC_NONE {
+                    true -> true,
+                    false -> {
+                        let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |lowered_types|::TYPE_U64);
+                        let one_align: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable program.wave_tables.body_props, u64_ity, 1u64, false);
+                        let ge_one: u32 = match one_align != |sa|::SYMBOLIC_NONE {
+                            true ->
+                                |sa|::symbolic_arena_intern_scalar_relation(
+                                    @mutable program.wave_tables.body_props,
+                                    |sa|::PROP_NODE_LESS_OR_EQUAL,
+                                    one_align,
+                                    val_term
+                                ),
+                            false -> |sa|::SYMBOLIC_NONE
+                        };
+                        let ge_ok: bool8 = ge_one != |sa|::SYMBOLIC_NONE && emit_op_semantics_fact(program, @$scratch, inst_id, pt_after, ge_one);
+                        let align_place: u32 = eff_place_for_inst(@$scratch, inst.arg_a);
+                        match ge_ok && align_place != 0u32 {
+                            false -> ge_ok,
+                            true -> {
+                                let u64_sty: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                                    @mutable program.wave_tables.body_props,
+                                    |sa|::ScalarTypeRow {
+                                        kind: |lp_val|::SCALAR_TYPE_INTEGER,
+                                        int_carrier: |lp_val|::INT_CARRIER_FIXED,
+                                        int_sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                                        float_format: 0u8,
+                                        int_bits: 64u16,
+                                        callable_contract_id: 0u64
+                                    }
+                                );
+                                let align_steps: [|sa|::ReadStepRow; 1] = [|sa|::ReadStepRow { proj_kind: |st|::PROJ_ALIGNMENT, path_seg_kind: 0u8, payload: 0u64, index_term_id: 0u32 }];
+                                let align_read: u32 = match u64_sty != |sa|::SYMBOLIC_NONE {
+                                    true ->
+                                        |sa|::symbolic_arena_intern_scalar_structural_read(
+                                            @mutable program.wave_tables.body_props,
+                                            |st|::PLACE_VERSION_CURRENT,
+                                            align_place as u64,
+                                            u64_sty,
+                                            @align_steps[..]
+                                        ),
+                                    false -> |sa|::SYMBOLIC_NONE
+                                };
+                                let align_eq: u32 = match align_read != |sa|::SYMBOLIC_NONE {
+                                    true ->
+                                        |sa|::symbolic_arena_intern_scalar_relation(
+                                            @mutable program.wave_tables.body_props,
+                                            |sa|::PROP_NODE_EQUAL,
+                                            val_term,
+                                            align_read
+                                        ),
+                                    false -> |sa|::SYMBOLIC_NONE
+                                };
+                                align_eq == |sa|::SYMBOLIC_NONE || emit_op_semantics_fact(program, @$scratch, inst_id, pt_after, align_eq)
+                            }
+                        }
+                    }
+                }
+            },
 
             // --- Locals & Parameters ---
             op == |lowered_program|::OP_PARAM || op == |lowered_program|::OP_LOAD_LOCAL -> {
@@ -13996,85 +14237,306 @@ machine build_machine_with_scratch(
                     false -> {
                         let is_wrap: bool8 = inst.imm_u64 == 1u64;
                         let is_sat: bool8 = inst.imm_u64 == 2u64;
-                        let skind: u8 = match {
-                            op == |lowered_program|::OP_ADD && is_wrap -> |st|::SCALAR_KIND_WRAPPING_ADD,
-                            op == |lowered_program|::OP_ADD && is_sat -> |st|::SCALAR_KIND_SATURATING_ADD,
-                            op == |lowered_program|::OP_ADD -> |st|::SCALAR_KIND_EXACT_ADD,
-                            op == |lowered_program|::OP_SUB && is_wrap -> |st|::SCALAR_KIND_WRAPPING_SUBTRACT,
-                            op == |lowered_program|::OP_SUB && is_sat -> |st|::SCALAR_KIND_SATURATING_SUBTRACT,
-                            op == |lowered_program|::OP_SUB -> |st|::SCALAR_KIND_EXACT_SUBTRACT,
-                            op == |lowered_program|::OP_MUL && is_wrap -> |st|::SCALAR_KIND_WRAPPING_MULTIPLY,
-                            op == |lowered_program|::OP_MUL && is_sat -> |st|::SCALAR_KIND_SATURATING_MULTIPLY,
-                            op == |lowered_program|::OP_MUL -> |st|::SCALAR_KIND_EXACT_MULTIPLY,
-                            op == |lowered_program|::OP_DIV && is_wrap -> |st|::SCALAR_KIND_WRAPPING_DIVIDE,
-                            op == |lowered_program|::OP_DIV && is_sat -> |st|::SCALAR_KIND_SATURATING_DIVIDE,
-                            op == |lowered_program|::OP_DIV -> |st|::SCALAR_KIND_EXACT_DIVIDE,
-                            op == |lowered_program|::OP_MOD && is_wrap -> |st|::SCALAR_KIND_WRAPPING_REMAINDER,
-                            op == |lowered_program|::OP_MOD && is_sat -> |st|::SCALAR_KIND_SATURATING_REMAINDER,
-                            op == |lowered_program|::OP_MOD -> |st|::SCALAR_KIND_EXACT_REMAINDER,
-                            op == |lowered_program|::OP_SHL && is_wrap -> |st|::SCALAR_KIND_WRAPPING_SHIFT_LEFT,
-                            op == |lowered_program|::OP_SHL -> |st|::SCALAR_KIND_EXACT_SHIFT_LEFT,
-                            op == |lowered_program|::OP_SHR && is_wrap -> |st|::SCALAR_KIND_WRAPPING_SHIFT_RIGHT,
-                            _ -> |st|::SCALAR_KIND_EXACT_SHIFT_RIGHT
-                        };
-                        let type_or_pair: u32 = match op == |lowered_program|::OP_SHL || op == |lowered_program|::OP_SHR {
+                        let is_sat_shift: bool8 = is_sat && (op == |lowered_program|::OP_SHL || op == |lowered_program|::OP_SHR);
+                        let is_unsigned_arith: bool8 = !is_signed_int_type(inst.type_id);
+                        match is_sat_shift {
                             true -> {
-                                let rhs_int_tid: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, rhs_ty);
-                                |sa|::symbolic_arena_intern_int_type_pair(@mutable program.wave_tables.body_props, int_tid, rhs_int_tid)
-                            },
-                            false -> int_tid
-                        };
-                        let rhs_term: u32 = |sa|::symbolic_arena_intern_scalar_binary(
-                            @mutable program.wave_tables.body_props,
-                            skind,
-                            left_term,
-                            right_term,
-                            type_or_pair
-                        );
-                        let eq: u32 = |sa|::symbolic_arena_intern_scalar_relation(
-                            @mutable program.wave_tables.body_props,
-                            |sa|::PROP_NODE_EQUAL,
-                            val_term,
-                            rhs_term
-                        );
-                        let base_ok: bool8 = emit_op_semantics_fact(program, @$scratch, inst_id, pt_after, eq);
-                        match base_ok && op == |lowered_program|::OP_ADD && is_wrap && !is_signed_int_type(inst.type_id) {
-                            false -> base_ok,
-                            true -> {
-                                let m_val: u32 = |sa|::symbolic_arena_intern_math_embed(@mutable program.wave_tables.body_props, val_term);
-                                let m_lhs: u32 = |sa|::symbolic_arena_intern_math_embed(@mutable program.wave_tables.body_props, left_term);
-                                let m_rhs: u32 = |sa|::symbolic_arena_intern_math_embed(@mutable program.wave_tables.body_props, right_term);
-                                let m_sum: u32 = match m_lhs != |sa|::SYMBOLIC_NONE && m_rhs != |sa|::SYMBOLIC_NONE {
-                                    true -> |sa|::symbolic_arena_intern_math_binary(@mutable program.wave_tables.body_props, |st|::MATH_KIND_ADD, m_lhs, m_rhs),
-                                    false -> |sa|::SYMBOLIC_NONE
-                                };
-                                let m_max: u32 = intern_carrier_max_math(@mutable program.wave_tables.body_props, inst.type_id);
-                                let wrap_cond: u32 = match m_max != |sa|::SYMBOLIC_NONE && m_sum != |sa|::SYMBOLIC_NONE {
-                                    true ->
-                                        |sa|::symbolic_arena_intern_math_relation(
-                                            @mutable program.wave_tables.body_props,
-                                            |sa|::PROP_NODE_MATH_LESS_THAN,
-                                            m_max,
-                                            m_sum
-                                        ),
-                                    false -> |sa|::SYMBOLIC_NONE
-                                };
-                                let exact_eq: u32 = match m_val != |sa|::SYMBOLIC_NONE && m_sum != |sa|::SYMBOLIC_NONE {
-                                    true ->
-                                        |sa|::symbolic_arena_intern_math_relation(
-                                            @mutable program.wave_tables.body_props,
-                                            |sa|::PROP_NODE_MATH_EQUAL,
-                                            m_val,
-                                            m_sum
-                                        ),
-                                    false -> |sa|::SYMBOLIC_NONE
-                                };
-                                match wrap_cond != |sa|::SYMBOLIC_NONE && exact_eq != |sa|::SYMBOLIC_NONE {
-                                    false -> true,
+                                // Saturating shifts (`<<|`, `>>|`) are NOT exact shifts; never mis-emit `SCALAR_KIND_EXACT_SHIFT_*`.
+                                // For unsigned saturating right shift, `val <= lhs` holds unconditionally.
+                                match op == |lowered_program|::OP_SHR && is_unsigned_arith {
+                                    false -> trap_ok,
                                     true -> {
-                                        let disj_pair: [u32; 2] = [wrap_cond, exact_eq];
-                                        let law_p: u32 = |sa|::symbolic_arena_intern_disjunction(@mutable program.wave_tables.body_props, @disj_pair[..]);
-                                        law_p != |sa|::SYMBOLIC_NONE && emit_op_semantics_fact(program, @$scratch, inst_id, pt_after, law_p)
+                                        let le_lhs: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                            @mutable program.wave_tables.body_props,
+                                            |sa|::PROP_NODE_LESS_OR_EQUAL,
+                                            val_term,
+                                            left_term
+                                        );
+                                        le_lhs != |sa|::SYMBOLIC_NONE && emit_op_semantics_fact(program, @$scratch, inst_id, pt_after, le_lhs)
+                                    }
+                                }
+                            },
+                            false -> {
+                                let skind: u8 = match {
+                                    op == |lowered_program|::OP_ADD && is_wrap -> |st|::SCALAR_KIND_WRAPPING_ADD,
+                                    op == |lowered_program|::OP_ADD && is_sat -> |st|::SCALAR_KIND_SATURATING_ADD,
+                                    op == |lowered_program|::OP_ADD -> |st|::SCALAR_KIND_EXACT_ADD,
+                                    op == |lowered_program|::OP_SUB && is_wrap -> |st|::SCALAR_KIND_WRAPPING_SUBTRACT,
+                                    op == |lowered_program|::OP_SUB && is_sat -> |st|::SCALAR_KIND_SATURATING_SUBTRACT,
+                                    op == |lowered_program|::OP_SUB -> |st|::SCALAR_KIND_EXACT_SUBTRACT,
+                                    op == |lowered_program|::OP_MUL && is_wrap -> |st|::SCALAR_KIND_WRAPPING_MULTIPLY,
+                                    op == |lowered_program|::OP_MUL && is_sat -> |st|::SCALAR_KIND_SATURATING_MULTIPLY,
+                                    op == |lowered_program|::OP_MUL -> |st|::SCALAR_KIND_EXACT_MULTIPLY,
+                                    op == |lowered_program|::OP_DIV && is_wrap -> |st|::SCALAR_KIND_WRAPPING_DIVIDE,
+                                    op == |lowered_program|::OP_DIV && is_sat -> |st|::SCALAR_KIND_SATURATING_DIVIDE,
+                                    op == |lowered_program|::OP_DIV -> |st|::SCALAR_KIND_EXACT_DIVIDE,
+                                    op == |lowered_program|::OP_MOD && is_wrap -> |st|::SCALAR_KIND_WRAPPING_REMAINDER,
+                                    op == |lowered_program|::OP_MOD && is_sat -> |st|::SCALAR_KIND_SATURATING_REMAINDER,
+                                    op == |lowered_program|::OP_MOD -> |st|::SCALAR_KIND_EXACT_REMAINDER,
+                                    op == |lowered_program|::OP_SHL && is_wrap -> |st|::SCALAR_KIND_WRAPPING_SHIFT_LEFT,
+                                    op == |lowered_program|::OP_SHL -> |st|::SCALAR_KIND_EXACT_SHIFT_LEFT,
+                                    op == |lowered_program|::OP_SHR && is_wrap -> |st|::SCALAR_KIND_WRAPPING_SHIFT_RIGHT,
+                                    _ -> |st|::SCALAR_KIND_EXACT_SHIFT_RIGHT
+                                };
+                                let type_or_pair: u32 = match op == |lowered_program|::OP_SHL || op == |lowered_program|::OP_SHR {
+                                    true -> {
+                                        let rhs_int_tid: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, rhs_ty);
+                                        |sa|::symbolic_arena_intern_int_type_pair(@mutable program.wave_tables.body_props, int_tid, rhs_int_tid)
+                                    },
+                                    false -> int_tid
+                                };
+                                let rhs_term: u32 = |sa|::symbolic_arena_intern_scalar_binary(
+                                    @mutable program.wave_tables.body_props,
+                                    skind,
+                                    left_term,
+                                    right_term,
+                                    type_or_pair
+                                );
+                                let eq: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                    @mutable program.wave_tables.body_props,
+                                    |sa|::PROP_NODE_EQUAL,
+                                    val_term,
+                                    rhs_term
+                                );
+                                let base_ok: bool8 = emit_op_semantics_fact(program, @$scratch, inst_id, pt_after, eq);
+                                let needs_unsigned_law: bool8 = base_ok && is_unsigned_arith && (is_wrap || is_sat) && (op == |lowered_program|::OP_ADD
+                                    || op == |lowered_program|::OP_SUB || op == |lowered_program|::OP_MUL);
+                                match needs_unsigned_law {
+                                    false -> base_ok,
+                                    true -> {
+                                        let m_val: u32 = |sa|::symbolic_arena_intern_math_embed(@mutable program.wave_tables.body_props, val_term);
+                                        let m_lhs: u32 = |sa|::symbolic_arena_intern_math_embed(@mutable program.wave_tables.body_props, left_term);
+                                        let m_rhs: u32 = |sa|::symbolic_arena_intern_math_embed(@mutable program.wave_tables.body_props, right_term);
+                                        match {
+                                            op == |lowered_program|::OP_ADD -> {
+                                                let sat_mono_ok: bool8 = match is_sat {
+                                                    false -> true,
+                                                    true -> {
+                                                        let l_le_v: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                                            @mutable program.wave_tables.body_props,
+                                                            |sa|::PROP_NODE_LESS_OR_EQUAL,
+                                                            left_term,
+                                                            val_term
+                                                        );
+                                                        let r_le_v: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                                            @mutable program.wave_tables.body_props,
+                                                            |sa|::PROP_NODE_LESS_OR_EQUAL,
+                                                            right_term,
+                                                            val_term
+                                                        );
+                                                        l_le_v != |sa|::SYMBOLIC_NONE && r_le_v != |sa|::SYMBOLIC_NONE && emit_op_semantics_fact(
+                                                            program,
+                                                            @$scratch,
+                                                            inst_id,
+                                                            pt_after,
+                                                            l_le_v
+                                                        ) && emit_op_semantics_fact(program, @$scratch, inst_id, pt_after, r_le_v)
+                                                    }
+                                                };
+                                                let m_sum: u32 = match sat_mono_ok && m_lhs != |sa|::SYMBOLIC_NONE && m_rhs != |sa|::SYMBOLIC_NONE {
+                                                    true ->
+                                                        |sa|::symbolic_arena_intern_math_binary(
+                                                            @mutable program.wave_tables.body_props,
+                                                            |st|::MATH_KIND_ADD,
+                                                            m_lhs,
+                                                            m_rhs
+                                                        ),
+                                                    false -> |sa|::SYMBOLIC_NONE
+                                                };
+                                                let m_max: u32 = intern_carrier_max_math(@mutable program.wave_tables.body_props, inst.type_id);
+                                                let wrap_cond: u32 = match m_max != |sa|::SYMBOLIC_NONE && m_sum != |sa|::SYMBOLIC_NONE {
+                                                    true ->
+                                                        |sa|::symbolic_arena_intern_math_relation(
+                                                            @mutable program.wave_tables.body_props,
+                                                            |sa|::PROP_NODE_MATH_LESS_THAN,
+                                                            m_max,
+                                                            m_sum
+                                                        ),
+                                                    false -> |sa|::SYMBOLIC_NONE
+                                                };
+                                                let exact_eq: u32 = match m_val != |sa|::SYMBOLIC_NONE && m_sum != |sa|::SYMBOLIC_NONE {
+                                                    true ->
+                                                        |sa|::symbolic_arena_intern_math_relation(
+                                                            @mutable program.wave_tables.body_props,
+                                                            |sa|::PROP_NODE_MATH_EQUAL,
+                                                            m_val,
+                                                            m_sum
+                                                        ),
+                                                    false -> |sa|::SYMBOLIC_NONE
+                                                };
+                                                match !sat_mono_ok {
+                                                    true -> false,
+                                                    false ->
+                                                        match wrap_cond != |sa|::SYMBOLIC_NONE && exact_eq != |sa|::SYMBOLIC_NONE {
+                                                            false -> true,
+                                                            true -> {
+                                                                let disj_pair: [u32; 2] = [wrap_cond, exact_eq];
+                                                                let law_p: u32 = |sa|::symbolic_arena_intern_disjunction(
+                                                                    @mutable program.wave_tables.body_props,
+                                                                    @disj_pair[..]
+                                                                );
+                                                                law_p != |sa|::SYMBOLIC_NONE && emit_op_semantics_fact(
+                                                                    program,
+                                                                    @$scratch,
+                                                                    inst_id,
+                                                                    pt_after,
+                                                                    law_p
+                                                                )
+                                                            }
+                                                        }
+                                                }
+                                            },
+                                            op == |lowered_program|::OP_SUB -> {
+                                                let sat_le_ok: bool8 = match is_sat {
+                                                    false -> true,
+                                                    true -> {
+                                                        let v_le_l: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                                            @mutable program.wave_tables.body_props,
+                                                            |sa|::PROP_NODE_LESS_OR_EQUAL,
+                                                            val_term,
+                                                            left_term
+                                                        );
+                                                        v_le_l != |sa|::SYMBOLIC_NONE && emit_op_semantics_fact(program, @$scratch, inst_id, pt_after, v_le_l)
+                                                    }
+                                                };
+                                                let m_diff: u32 = match sat_le_ok && m_lhs != |sa|::SYMBOLIC_NONE && m_rhs != |sa|::SYMBOLIC_NONE {
+                                                    true ->
+                                                        |sa|::symbolic_arena_intern_math_binary(
+                                                            @mutable program.wave_tables.body_props,
+                                                            |st|::MATH_KIND_SUBTRACT,
+                                                            m_lhs,
+                                                            m_rhs
+                                                        ),
+                                                    false -> |sa|::SYMBOLIC_NONE
+                                                };
+                                                let underflow_cond: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                                    @mutable program.wave_tables.body_props,
+                                                    |sa|::PROP_NODE_LESS_THAN,
+                                                    left_term,
+                                                    right_term
+                                                );
+                                                let exact_sub_eq: u32 = match m_val != |sa|::SYMBOLIC_NONE && m_diff != |sa|::SYMBOLIC_NONE {
+                                                    true ->
+                                                        |sa|::symbolic_arena_intern_math_relation(
+                                                            @mutable program.wave_tables.body_props,
+                                                            |sa|::PROP_NODE_MATH_EQUAL,
+                                                            m_val,
+                                                            m_diff
+                                                        ),
+                                                    false -> |sa|::SYMBOLIC_NONE
+                                                };
+                                                let sub_law_ok: bool8 = match !sat_le_ok {
+                                                    true -> false,
+                                                    false ->
+                                                        match underflow_cond != |sa|::SYMBOLIC_NONE && exact_sub_eq != |sa|::SYMBOLIC_NONE {
+                                                            false -> true,
+                                                            true -> {
+                                                                let sub_disj: [u32; 2] = [underflow_cond, exact_sub_eq];
+                                                                let sub_law: u32 = |sa|::symbolic_arena_intern_disjunction(
+                                                                    @mutable program.wave_tables.body_props,
+                                                                    @sub_disj[..]
+                                                                );
+                                                                sub_law != |sa|::SYMBOLIC_NONE && emit_op_semantics_fact(
+                                                                    program,
+                                                                    @$scratch,
+                                                                    inst_id,
+                                                                    pt_after,
+                                                                    sub_law
+                                                                )
+                                                            }
+                                                        }
+                                                };
+                                                match sub_law_ok && is_sat {
+                                                    false -> sub_law_ok,
+                                                    true -> {
+                                                        let no_underflow: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                                            @mutable program.wave_tables.body_props,
+                                                            |sa|::PROP_NODE_LESS_OR_EQUAL,
+                                                            right_term,
+                                                            left_term
+                                                        );
+                                                        let zero_lit: u32 = |sa|::symbolic_arena_intern_scalar_int(
+                                                            @mutable program.wave_tables.body_props,
+                                                            int_tid,
+                                                            0u64,
+                                                            false
+                                                        );
+                                                        let eq_zero: u32 = match zero_lit != |sa|::SYMBOLIC_NONE {
+                                                            true ->
+                                                                |sa|::symbolic_arena_intern_scalar_relation(
+                                                                    @mutable program.wave_tables.body_props,
+                                                                    |sa|::PROP_NODE_EQUAL,
+                                                                    val_term,
+                                                                    zero_lit
+                                                                ),
+                                                            false -> |sa|::SYMBOLIC_NONE
+                                                        };
+                                                        match no_underflow != |sa|::SYMBOLIC_NONE && eq_zero != |sa|::SYMBOLIC_NONE {
+                                                            false -> true,
+                                                            true -> {
+                                                                let sat_zero_disj: [u32; 2] = [no_underflow, eq_zero];
+                                                                let sat_zero_law: u32 = |sa|::symbolic_arena_intern_disjunction(
+                                                                    @mutable program.wave_tables.body_props,
+                                                                    @sat_zero_disj[..]
+                                                                );
+                                                                sat_zero_law != |sa|::SYMBOLIC_NONE && emit_op_semantics_fact(
+                                                                    program,
+                                                                    @$scratch,
+                                                                    inst_id,
+                                                                    pt_after,
+                                                                    sat_zero_law
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            _ -> {
+                                                // Unsigned `*%` and `*|`: `(max < lhs * rhs) || (val == lhs * rhs)`.
+                                                let m_prod: u32 = match m_lhs != |sa|::SYMBOLIC_NONE && m_rhs != |sa|::SYMBOLIC_NONE {
+                                                    true ->
+                                                        |sa|::symbolic_arena_intern_math_binary(
+                                                            @mutable program.wave_tables.body_props,
+                                                            |st|::MATH_KIND_MULTIPLY,
+                                                            m_lhs,
+                                                            m_rhs
+                                                        ),
+                                                    false -> |sa|::SYMBOLIC_NONE
+                                                };
+                                                let m_max_mul: u32 = intern_carrier_max_math(@mutable program.wave_tables.body_props, inst.type_id);
+                                                let mul_ovf: u32 = match m_max_mul != |sa|::SYMBOLIC_NONE && m_prod != |sa|::SYMBOLIC_NONE {
+                                                    true ->
+                                                        |sa|::symbolic_arena_intern_math_relation(
+                                                            @mutable program.wave_tables.body_props,
+                                                            |sa|::PROP_NODE_MATH_LESS_THAN,
+                                                            m_max_mul,
+                                                            m_prod
+                                                        ),
+                                                    false -> |sa|::SYMBOLIC_NONE
+                                                };
+                                                let mul_eq: u32 = match m_val != |sa|::SYMBOLIC_NONE && m_prod != |sa|::SYMBOLIC_NONE {
+                                                    true ->
+                                                        |sa|::symbolic_arena_intern_math_relation(
+                                                            @mutable program.wave_tables.body_props,
+                                                            |sa|::PROP_NODE_MATH_EQUAL,
+                                                            m_val,
+                                                            m_prod
+                                                        ),
+                                                    false -> |sa|::SYMBOLIC_NONE
+                                                };
+                                                match mul_ovf != |sa|::SYMBOLIC_NONE && mul_eq != |sa|::SYMBOLIC_NONE {
+                                                    false -> true,
+                                                    true -> {
+                                                        let mul_disj: [u32; 2] = [mul_ovf, mul_eq];
+                                                        let mul_law: u32 = |sa|::symbolic_arena_intern_disjunction(
+                                                            @mutable program.wave_tables.body_props,
+                                                            @mul_disj[..]
+                                                        );
+                                                        mul_law != |sa|::SYMBOLIC_NONE && emit_op_semantics_fact(program, @$scratch, inst_id, pt_after, mul_law)
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -14676,9 +15138,67 @@ machine build_machine_with_scratch(
                         }
                     }
                 };
-                match !flip_ok || src_term == |sa|::SYMBOLIC_NONE || op == |lowered_program|::OP_SCALAR_BIT {
-                    true -> flip_ok,
-                    false -> {
+                match {
+                    !flip_ok -> false,
+                    op == |lowered_program|::OP_SCALAR_BIT -> {
+                        // `OP_SCALAR_BIT`: `arg_a` = bit operation (`TRAILING_ZEROS`, `LEADING_ZEROS`, `SWAP_BYTES`, `COUNT_ONES`),
+                        // `arg_b` = operand instruction. For bit-count ops, emit `0 <= val <= bit_width`.
+                        let is_bit_count: bool8 = inst.arg_a == |lowered_program|::SCALAR_BIT_OP_TRAILING_ZEROS || inst.arg_a == |lowered_program|::SCALAR_BIT_OP_LEADING_ZEROS
+                            || inst.arg_a == |lowered_program|::SCALAR_BIT_OP_COUNT_ONES;
+                        match !is_bit_count || val_term == |sa|::SYMBOLIC_NONE || classify_value_scalar_type(@program.types.pool, inst.type_id) != |lp_val|::SCALAR_TYPE_INTEGER {
+                            true -> true,
+                            false -> {
+                                let opnd_ty_raw: u32 = read_u32_map(@scratch.extra.inst_type_ids, inst.arg_b);
+                                let opnd_ty: u32 = match opnd_ty_raw != 0u32 {
+                                    true -> opnd_ty_raw,
+                                    false -> inst.type_id
+                                };
+                                let opnd_bits: u16 = int_type_bits_u16(opnd_ty);
+                                match opnd_bits == 0u16 {
+                                    true -> true,
+                                    false -> {
+                                        let res_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, inst.type_id);
+                                        let zero_t: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable program.wave_tables.body_props, res_ity, 0u64, false);
+                                        let width_t: u32 = |sa|::symbolic_arena_intern_scalar_int(
+                                            @mutable program.wave_tables.body_props,
+                                            res_ity,
+                                            opnd_bits as u64,
+                                            false
+                                        );
+                                        let ge_zero: u32 = match zero_t != |sa|::SYMBOLIC_NONE {
+                                            true ->
+                                                |sa|::symbolic_arena_intern_scalar_relation(
+                                                    @mutable program.wave_tables.body_props,
+                                                    |sa|::PROP_NODE_LESS_OR_EQUAL,
+                                                    zero_t,
+                                                    val_term
+                                                ),
+                                            false -> |sa|::SYMBOLIC_NONE
+                                        };
+                                        let le_width: u32 = match width_t != |sa|::SYMBOLIC_NONE {
+                                            true ->
+                                                |sa|::symbolic_arena_intern_scalar_relation(
+                                                    @mutable program.wave_tables.body_props,
+                                                    |sa|::PROP_NODE_LESS_OR_EQUAL,
+                                                    val_term,
+                                                    width_t
+                                                ),
+                                            false -> |sa|::SYMBOLIC_NONE
+                                        };
+                                        ge_zero != |sa|::SYMBOLIC_NONE && le_width != |sa|::SYMBOLIC_NONE && emit_op_semantics_fact(
+                                            program,
+                                            @$scratch,
+                                            inst_id,
+                                            pt_after,
+                                            ge_zero
+                                        ) && emit_op_semantics_fact(program, @$scratch, inst_id, pt_after, le_width)
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    src_term == |sa|::SYMBOLIC_NONE -> true,
+                    _ -> {
                         let rhs_term: u32 = match op == |lowered_program|::OP_LOG_NOT {
                             true ->
                                 |sa|::symbolic_arena_intern_scalar_unary(
@@ -14768,7 +15288,7 @@ machine build_machine_with_scratch(
                                     false -> emit_op_semantics_fact(program, @$scratch, inst_id, pt_after, eq)
                                 }
                             },
-                            inst.imm_u64 == 0u64 && classify_value_scalar_type(@program.types.pool, src_ty) == |lp_val|::SCALAR_TYPE_INTEGER && classify_value_scalar_type(@program.types.pool, inst.type_id) == |lp_val|::SCALAR_TYPE_INTEGER -> {
+                            classify_value_scalar_type(@program.types.pool, src_ty) == |lp_val|::SCALAR_TYPE_INTEGER && classify_value_scalar_type(@program.types.pool, inst.type_id) == |lp_val|::SCALAR_TYPE_INTEGER -> {
                                 let src_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, src_ty);
                                 let dst_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, inst.type_id);
                                 let src_signed: bool8 = is_signed_int_type(src_ty);
@@ -14776,24 +15296,89 @@ machine build_machine_with_scratch(
                                 let src_bits: u16 = int_type_bits_u16(src_ty);
                                 let dst_bits: u16 = int_type_bits_u16(inst.type_id);
                                 let is_widen: bool8 = (src_signed == dst_signed && dst_bits > src_bits) || (!src_signed && dst_signed && dst_bits > src_bits);
-                                let cast_kind: u8 = match is_widen {
-                                    true -> |st|::SCALAR_KIND_INTEGER_WIDEN,
-                                    false -> |st|::SCALAR_KIND_INTEGER_EXACT_CAST
+                                match {
+                                    inst.imm_u64 == 0u64 || is_widen -> {
+                                        let cast_kind: u8 = match is_widen {
+                                            true -> |st|::SCALAR_KIND_INTEGER_WIDEN,
+                                            false -> |st|::SCALAR_KIND_INTEGER_EXACT_CAST
+                                        };
+                                        let cast_t: u32 = |sa|::symbolic_arena_intern_scalar_unary(
+                                            @mutable program.wave_tables.body_props,
+                                            cast_kind,
+                                            src_term,
+                                            src_ity,
+                                            dst_ity
+                                        );
+                                        let eq: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                            @mutable program.wave_tables.body_props,
+                                            |sa|::PROP_NODE_EQUAL,
+                                            val_term,
+                                            cast_t
+                                        );
+                                        emit_op_semantics_fact(program, @$scratch, inst_id, pt_after, eq)
+                                    },
+                                    !src_signed && !dst_signed && dst_bits < src_bits -> {
+                                        // Unsigned narrowing cast (`as%`, `as|`): `(dst_max < src) || (val == src)`.
+                                        let m_src: u32 = |sa|::symbolic_arena_intern_math_embed(@mutable program.wave_tables.body_props, src_term);
+                                        let m_val: u32 = |sa|::symbolic_arena_intern_math_embed(@mutable program.wave_tables.body_props, val_term);
+                                        let m_dst_max: u32 = intern_carrier_max_math(@mutable program.wave_tables.body_props, inst.type_id);
+                                        let trunc_cond: u32 = match m_dst_max != |sa|::SYMBOLIC_NONE && m_src != |sa|::SYMBOLIC_NONE {
+                                            true ->
+                                                |sa|::symbolic_arena_intern_math_relation(
+                                                    @mutable program.wave_tables.body_props,
+                                                    |sa|::PROP_NODE_MATH_LESS_THAN,
+                                                    m_dst_max,
+                                                    m_src
+                                                ),
+                                            false -> |sa|::SYMBOLIC_NONE
+                                        };
+                                        let exact_eq: u32 = match m_val != |sa|::SYMBOLIC_NONE && m_src != |sa|::SYMBOLIC_NONE {
+                                            true ->
+                                                |sa|::symbolic_arena_intern_math_relation(
+                                                    @mutable program.wave_tables.body_props,
+                                                    |sa|::PROP_NODE_MATH_EQUAL,
+                                                    m_val,
+                                                    m_src
+                                                ),
+                                            false -> |sa|::SYMBOLIC_NONE
+                                        };
+                                        match trunc_cond != |sa|::SYMBOLIC_NONE && exact_eq != |sa|::SYMBOLIC_NONE {
+                                            false -> true,
+                                            true -> {
+                                                let cast_disj: [u32; 2] = [trunc_cond, exact_eq];
+                                                let cast_law: u32 = |sa|::symbolic_arena_intern_disjunction(
+                                                    @mutable program.wave_tables.body_props,
+                                                    @cast_disj[..]
+                                                );
+                                                cast_law != |sa|::SYMBOLIC_NONE && emit_op_semantics_fact(program, @$scratch, inst_id, pt_after, cast_law)
+                                            }
+                                        }
+                                    },
+                                    _ -> true
+                                }
+                            },
+                            classify_value_scalar_type(@program.types.pool, src_ty) == |lp_val|::SCALAR_TYPE_INTEGER && (inst.type_id == |lowered_types|::TYPE_F32 || inst.type_id == |lowered_types|::TYPE_F64) -> {
+                                let src_bits_f: u16 = int_type_bits_u16(src_ty);
+                                let is_f32_dst: bool8 = inst.type_id == |lowered_types|::TYPE_F32;
+                                let is_lossless_if: bool8 = match is_f32_dst {
+                                    true -> src_bits_f > 0u16 && src_bits_f <= 24u16,
+                                    false -> src_bits_f > 0u16 && src_bits_f <= 53u16
                                 };
-                                let cast_t: u32 = |sa|::symbolic_arena_intern_scalar_unary(
-                                    @mutable program.wave_tables.body_props,
-                                    cast_kind,
-                                    src_term,
-                                    src_ity,
-                                    dst_ity
-                                );
-                                let eq: u32 = |sa|::symbolic_arena_intern_scalar_relation(
-                                    @mutable program.wave_tables.body_props,
-                                    |sa|::PROP_NODE_EQUAL,
-                                    val_term,
-                                    cast_t
-                                );
-                                emit_op_semantics_fact(program, @$scratch, inst_id, pt_after, eq)
+                                match is_lossless_if {
+                                    false -> true,
+                                    true -> {
+                                        let flt_fmt: u16 = match is_f32_dst {
+                                            true -> |lp_val|::IEEE_FMT_BINARY32 as u16,
+                                            false -> |lp_val|::IEEE_FMT_BINARY64 as u16
+                                        };
+                                        let exact_if: u32 = |sa|::symbolic_arena_intern_int_float_exact(
+                                            @mutable program.wave_tables.body_props,
+                                            src_term,
+                                            flt_fmt
+                                        );
+                                        exact_if == |sa|::SYMBOLIC_NONE || emit_op_semantics_fact(program, @$scratch, inst_id, pt_after, exact_if)
+                                    }
+                                }
                             },
                             _ -> true
                         }
@@ -16955,27 +17540,53 @@ machine build_machine_with_scratch(
                     true -> |lp_edges|::CALLEE_DECLARED,
                     false -> |lp_edges|::CALLEE_SELECTED
                 };
-                let raw_callee: u32 = match op == |lowered_program|::OP_BOUNDARY_CALL && inst.selection != 0u32 {
-                    true -> inst.selection,
-                    false -> inst.arg_a
+                // For `OP_INDIRECT_CALL`, resolve static `OP_MACHINE_VALUE` target (direct or via reaching immutable local store).
+                let indirect_resolved_spec: u32 = match op == |lowered_program|::OP_INDIRECT_CALL {
+                    false -> |lowered_program|::MACHINE_NONE,
+                    true -> {
+                        let direct_slot: u64 = (inst.arg_a as u64) -| 1u64;
+                        let direct_spec: u32 = match inst.arg_a > 0u32 && direct_slot < program.insts.length && |lowered_program|::insts_at(
+                                @$program,
+                                direct_slot
+                            ).op == |lowered_program|::OP_MACHINE_VALUE {
+                            true -> |lowered_program|::insts_at(@$program, direct_slot).arg_a,
+                            false -> |lowered_program|::MACHINE_NONE
+                        };
+                        match direct_spec != |lowered_program|::MACHINE_NONE {
+                            true -> direct_spec,
+                            false ->
+                                match inst_id > 0u32 {
+                                    true -> |lowered_program|::stored_callee(@$program, 0u64, (inst_id - 1u32) as u64),
+                                    false -> |lowered_program|::MACHINE_NONE
+                                }
+                        }
+                    }
                 };
-                let callee_slot: u64 = match op == |lowered_program|::OP_CALL {
-                    true -> resolve_callee_machine_slot(@$program, raw_callee),
-                    false -> program.machines.length
+                let raw_callee: u32 = match {
+                    op == |lowered_program|::OP_BOUNDARY_CALL && inst.selection != 0u32 -> inst.selection,
+                    op == |lowered_program|::OP_INDIRECT_CALL && indirect_resolved_spec != |lowered_program|::MACHINE_NONE -> indirect_resolved_spec,
+                    _ -> inst.arg_a
                 };
-                let callee_machine_id: u32 = match callee_slot < program.machines.length {
+                let callee_slot: u64 = match {
+                    op == |lowered_program|::OP_CALL -> resolve_callee_machine_slot(@$program, raw_callee),
+                    op == |lowered_program|::OP_INDIRECT_CALL && indirect_resolved_spec != |lowered_program|::MACHINE_NONE ->
+                        resolve_callee_machine_slot(@$program, indirect_resolved_spec),
+                    op == |lowered_program|::OP_BOUNDARY_CALL -> resolve_callee_machine_slot(@$program, raw_callee),
+                    _ -> program.machines.length
+                };
+                let has_resolved_callee: bool8 = callee_slot < program.machines.length;
+                let callee_machine_id: u32 = match has_resolved_callee {
                     true -> ((callee_slot +| 1u64) & 4294967295u64) as u32,
                     false -> raw_callee
                 };
-                let callee_span: ContractSpanLookup = match op == |lowered_program|::OP_CALL {
+                let callee_span: ContractSpanLookup = match op == |lowered_program|::OP_CALL || has_resolved_callee {
                     true -> lookup_machine_contract_span(@program.symbolic_catalog, callee_machine_id),
                     false -> lookup_machine_contract_span(@program.symbolic_catalog, 0u32)
                 };
                 let remap_ok: bool8 = actuals_ok && build_call_param_remap(@$program, scratch, callee_slot, inst.arg_b as u64, inst.imm_u64);
                 let next_inv_id: u32 = ((|lp_edges|::invocation_table_len(@program.wave_tables.invocations) +| 1u64) & 4294967295u64) as u32;
-                let boundary_sym: u32 = match op == |lowered_program|::OP_BOUNDARY_CALL {
-                    false -> 0u32,
-                    true ->
+                let boundary_sym: u32 = match {
+                    op == |lowered_program|::OP_BOUNDARY_CALL ->
                         match inst.selection != 0u32 {
                             true -> inst.selection,
                             false ->
@@ -16983,9 +17594,11 @@ machine build_machine_with_scratch(
                                     true -> |lowered_types|::boundary_application_at(@program.types, (inst.arg_a - 1u32) as u64).symbol,
                                     false -> inst.arg_a
                                 }
-                        }
+                        },
+                    op == |lowered_program|::OP_INDIRECT_CALL && !has_resolved_callee && inst.selection != 0u32 -> inst.selection,
+                    _ -> 0u32
                 };
-                let b_reqs_ok: bool8 = match remap_ok && op == |lowered_program|::OP_BOUNDARY_CALL && boundary_sym != 0u32 && program.boundary_requires_count > 0u64 {
+                let b_reqs_ok: bool8 = match remap_ok && boundary_sym != 0u32 && program.boundary_requires_count > 0u64 {
                     true ->
                         emit_boundary_requires_loop(
                             program,
@@ -17014,7 +17627,7 @@ machine build_machine_with_scratch(
                             before
                         )
                 };
-                let rank_ok: bool8 = match reqs_ok && op == |lowered_program|::OP_CALL {
+                let rank_ok: bool8 = match reqs_ok && (op == |lowered_program|::OP_CALL || has_resolved_callee) {
                     false -> reqs_ok,
                     true ->
                         emit_rank_comparison_for_call(
@@ -17132,7 +17745,7 @@ machine build_machine_with_scratch(
                             pt_after
                         )
                 };
-                let b_contract: BoundaryContractLookup = match call_guar_ok && op == |lowered_program|::OP_BOUNDARY_CALL && boundary_sym != 0u32 {
+                let b_contract: BoundaryContractLookup = match call_guar_ok && boundary_sym != 0u32 {
                     true -> lookup_boundary_contract(@program.symbolic_catalog, boundary_sym),
                     false -> BoundaryContractLookup { found: false, row: |sym_tables|::BoundaryContractRow { .. } }
                 };
@@ -17175,8 +17788,10 @@ machine build_machine_with_scratch(
                     false -> guar_ok,
                     true -> assume_data_invariants_at_point(program, pt_after, call_res_place, inst.type_id, 0u64)
                 };
-                match ret_inv_ok && op == |lowered_program|::OP_CALL && callee_slot < program.machines.length && callee_slot < program.machine_meta.length
-                        && |lowered_program|::impossible_return_at(@$program, callee_slot) {
+                match ret_inv_ok && has_resolved_callee && callee_slot < program.machine_meta.length && |lowered_program|::impossible_return_at(
+                        @$program,
+                        callee_slot
+                    ) {
                     false -> ret_inv_ok,
                     true -> {
                         let bot: u32 = |sa|::symbolic_arena_intern_falsehood(@mutable program.wave_tables.body_props);
@@ -17228,7 +17843,7 @@ machine build_machine_with_scratch(
                                 created_at: before
                             }
                         ) != 0u32,
-                    inst.arg_a == REG_ACCESS_WRITE_MSR_SEALED_ENTRY ->
+                    inst.arg_a == REG_ACCESS_WRITE_MSR_SEALED_ENTRY || inst.arg_a == REG_ACCESS_TAG_MSR_ENTRY_WRITE ->
                         |lp_obl|::obligation_table_push(
                             @mutable program.wave_tables.obligations,
                             |lp_obl|::ObligationRow {
@@ -17258,8 +17873,109 @@ machine build_machine_with_scratch(
                             }
                         ) != 0u32
                 },
-            op == |lowered_program|::OP_FLOAT_OPERATION -> emit_checked_float_to_int_obligations(program, @$scratch, inst_id, inst, before),
-            op == |lowered_program|::OP_ATOMIC_OP || op == |lowered_program|::OP_CPU_PAUSE || op == |lowered_program|::OP_ATOMIC_FENCE -> true,
+            op == |lowered_program|::OP_FLOAT_OPERATION -> {
+                let checked_ok: bool8 = emit_checked_float_to_int_obligations(program, @$scratch, inst_id, inst, before);
+                match checked_ok && inst.arg_a >= 40u32 && inst.arg_a <= 55u32 && val_term != |sa|::SYMBOLIC_NONE && classify_value_scalar_type(
+                        @program.types.pool,
+                        inst.type_id
+                    ) == |lp_val|::SCALAR_TYPE_INTEGER {
+                    false -> checked_ok,
+                    true -> {
+                        let farg_slot: u64 = inst.arg_b as u64;
+                        let fsrc_inst: u32 = match inst.imm_u64 > 0u64 && farg_slot < program.args.length {
+                            true -> |lowered_program|::args_at(@$program, farg_slot),
+                            false -> 0u32
+                        };
+                        let fsrc_term: u32 = match fsrc_inst != 0u32 {
+                            true -> read_u32_map(@scratch.inst_scalar_terms, fsrc_inst),
+                            false -> |sa|::SYMBOLIC_NONE
+                        };
+                        match fsrc_term == |sa|::SYMBOLIC_NONE {
+                            true -> true,
+                            false -> {
+                                let dst_ity_f: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, inst.type_id);
+                                let flt_fmt_f: u8 = match inst.arg_a <= 47u32 {
+                                    true -> |lp_val|::IEEE_FMT_BINARY32,
+                                    false -> |lp_val|::IEEE_FMT_BINARY64
+                                };
+                                let conv_prop: u32 = |sa|::symbolic_arena_intern_float_conversion(
+                                    @mutable program.wave_tables.body_props,
+                                    |sa|::FloatConversionRow {
+                                        conversion_kind: (inst.selection & 255u32) as u8,
+                                        float_format: flt_fmt_f,
+                                        int_type_id: dst_ity_f,
+                                        source_term_id: fsrc_term,
+                                        result_term_id: val_term
+                                    }
+                                );
+                                conv_prop == |sa|::SYMBOLIC_NONE || emit_op_semantics_fact(program, @$scratch, inst_id, pt_after, conv_prop)
+                            }
+                        }
+                    }
+                }
+            },
+            op == |lowered_program|::OP_ATOMIC_OP -> {
+                let is_mut_atomic: bool8 = inst.arg_a >= |lowered_program|::ATOMIC_OP_STORE;
+                let a_slot: u64 = inst.arg_b as u64;
+                let target_inst: u32 = match inst.imm_u64 > 0u64 && a_slot < program.args.length {
+                    true -> |lowered_program|::args_at(@$program, a_slot),
+                    false -> 0u32
+                };
+                let target_place_eff: u32 = match target_inst != 0u32 {
+                    true -> eff_place_for_inst(@$scratch, target_inst),
+                    false -> 0u32
+                };
+                let target_place: u32 = match target_place_eff != 0u32 {
+                    true -> target_place_eff,
+                    false ->
+                        match target_inst != 0u32 {
+                            true -> read_u32_map(@scratch.inst_place_ids, target_inst),
+                            false -> 0u32
+                        }
+                };
+                match target_place == 0u32 {
+                    true -> true,
+                    false -> {
+                        let loan_obl: u32 = |lp_obl|::obligation_table_push(
+                            @mutable program.wave_tables.obligations,
+                            |lp_obl|::ObligationRow {
+                                kind: |lp_obl|::OBL_LOAN,
+                                primary_id: target_place as u64,
+                                secondary_id: inst_id as u64,
+                                aux_tag: |lp_obl|::LENDER_LOAN,
+                                aux_id: match is_mut_atomic {
+                                    true -> 1u64,
+                                    false -> 0u64
+                                },
+                                created_at: before
+                            }
+                        );
+                        let rw_ok: bool8 = match loan_obl != 0u32 && is_mut_atomic {
+                            false -> loan_obl != 0u32,
+                            true -> {
+                                _ = live_field_invalidate_root(
+                                    |dynamic_buffer|::as_mut_slice::<LiveFieldEntry>(@mutable scratch.extra.mut_state.live_fields),
+                                    target_place,
+                                    0u64
+                                );
+                                |lp_obl|::obligation_table_push(
+                                    @mutable program.wave_tables.obligations,
+                                    |lp_obl|::ObligationRow {
+                                        kind: |lp_obl|::OBL_RESTORATION_WINDOW,
+                                        primary_id: target_place as u64,
+                                        secondary_id: loan_obl as u64,
+                                        aux_tag: 0u8,
+                                        aux_id: inst_id as u64,
+                                        created_at: pt_after
+                                    }
+                                ) != 0u32
+                            }
+                        };
+                        rw_ok
+                    }
+                }
+            },
+            op == |lowered_program|::OP_CPU_PAUSE || op == |lowered_program|::OP_ATOMIC_FENCE -> true,
             _ -> false
         };
         let outcome: WaveBuildOutcome = match ok {
