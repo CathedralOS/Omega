@@ -3,7 +3,7 @@
 use super::*;
 pub(crate) use target_x86_64::form_effects::ieee_float_arithmetic::{conversion_control, effects};
 
-// Fixed scratch XMM registers used to execute scalar VEX ops on GPR-carried float bit patterns.
+// Fixed scratch XMM registers used to execute scalar SSE2 ops on GPR-carried float bit patterns.
 const LEFT: u8 = 4;
 const RIGHT: u8 = 5;
 const ADDEND: u8 = 3;
@@ -52,12 +52,11 @@ enum Op {
         destination: u8,
         source: u8,
     },
-    /// VEX.128.F3.0F.WIG E6 /r (`vcvtdq2pd xmm, xmm`): 2-operand packed convert requires `vvvv = 1111`.
     CvtDq2Pd(u8, u8),
     AllOnes(u8),
     ShlXmm(bool, u8, u8),
     ShrXmm(bool, bool, u8, u8),
-    XorXmm(bool, u8, u8),
+    XorXmm(u8, u8),
     IntToFloat(bool, bool, u8, u8),
     Mov(bool, u8, u8),
     MovA(u8, u8),
@@ -141,7 +140,7 @@ const fn op_len(instruction: Op) -> usize {
             2 + (wide || source >= 8 || destination >= 8) as usize
         }
         Op::MovImm64(..) => 10,
-        Op::FloatToInt(wide, _, _) => 4 + wide as usize,
+        Op::FloatToInt(wide, register, _) => 4 + (wide || register >= 8) as usize,
         Op::Sext32(..) | Op::Test64(_) => 3,
         Op::JccShort(..) | Op::Crash => 2,
         Op::Jcc(..) => 6,
@@ -156,18 +155,7 @@ fn emit_op(bytes: &mut Vec<u8>, instruction: Op) {
             bytes.push(rex_byte);
         }
     };
-    let push_vex2 =
-        |bytes: &mut Vec<u8>, vvvv_source: Option<u8>, pp: u8, opcode: u8, reg: u8, rm: u8| {
-            let vvvv = vvvv_source.map_or(0xf, |source_reg| !source_reg & 0xf);
-            bytes.extend([0xc5, 0x80 | (vvvv << 3) | pp, opcode, modrm_reg(reg, rm)]);
-        };
-    let push_vex_shift_prefix = |bytes: &mut Vec<u8>, xmm: u8| {
-        if xmm < 8 {
-            bytes.extend([0xc5, 0x80 | ((!xmm & 0xf) << 3) | 1]);
-        } else {
-            bytes.extend([0xc4, 0xc1, ((!xmm & 0xf) << 3) | 1]);
-        }
-    };
+    let scalar_prefix = |double| Some(if double { 0xf2 } else { 0xf3 });
     match instruction {
         Op::AdjustRsp(displacement) => bytes.extend([0x48, 0x8d, 0x64, 0x24, displacement as u8]),
         Op::Mxcsr(load, displacement) => {
@@ -192,73 +180,55 @@ fn emit_op(bytes: &mut Vec<u8>, instruction: Op) {
             xmm,
             gpr,
         } => {
-            // VEX.128.66.0F.W0/W1 6E/7E /r: vmovd/vmovq (avoids AVX-SSE transition stall).
-            let opcode = if to_xmm { 0x6e } else { 0x7e };
-            if !wide && gpr < 8 {
-                push_vex2(bytes, None, 1, opcode, xmm, gpr);
-            } else {
-                let b_inv = (!(gpr >> 3) & 1) << 5;
-                bytes.extend([
-                    0xc4,
-                    0xc1 | b_inv,
-                    (u8::from(wide) << 7) | 0x79,
-                    opcode,
-                    modrm_reg(xmm, gpr),
-                ]);
-            }
+            emit_sse(
+                bytes,
+                Some(0x66),
+                wide,
+                if to_xmm { 0x6e } else { 0x7e },
+                xmm,
+                gpr,
+            );
         }
         Op::Scalar {
             double,
             opcode,
             destination,
             source,
-        } => push_vex2(
+        } => emit_sse(
             bytes,
-            Some(destination),
-            if double { 3 } else { 2 },
+            scalar_prefix(double),
+            false,
             opcode,
             destination,
             source,
         ),
-        // VEX.128.F3.0F.WIG E6 /r: vvvv must be 1111 (unused); any other value raises #UD.
-        Op::CvtDq2Pd(destination, source) => push_vex2(bytes, None, 2, 0xe6, destination, source),
-        Op::AllOnes(xmm) => push_vex2(bytes, Some(xmm), 1, 0x76, xmm, xmm),
-        Op::ShlXmm(quad, xmm, count) => {
-            push_vex_shift_prefix(bytes, xmm);
-            bytes.extend([if quad { 0x73 } else { 0x72 }, modrm_reg(6, xmm), count]);
+        Op::CvtDq2Pd(destination, source) => {
+            emit_sse(bytes, Some(0xf3), false, 0xe6, destination, source)
         }
-        Op::ShrXmm(quad, arithmetic, xmm, count) => {
-            push_vex_shift_prefix(bytes, xmm);
-            bytes.extend([
-                if quad { 0x73 } else { 0x72 },
-                modrm_reg(if arithmetic { 4 } else { 2 }, xmm),
-                count,
-            ]);
-        }
-        Op::XorXmm(double, destination, source) => {
-            push_vex2(
+        Op::AllOnes(xmm) => emit_sse(bytes, Some(0x66), false, 0x76, xmm, xmm),
+        Op::ShlXmm(quad, xmm, count) | Op::ShrXmm(quad, _, xmm, count) => {
+            let extension = if matches!(instruction, Op::ShlXmm(..)) {
+                6
+            } else if matches!(instruction, Op::ShrXmm(_, true, ..)) {
+                4
+            } else {
+                2
+            };
+            emit_sse(
                 bytes,
-                Some(destination),
-                u8::from(double),
-                0x57,
-                destination,
-                source,
+                Some(0x66),
+                false,
+                if quad { 0x73 } else { 0x72 },
+                extension,
+                xmm,
             );
+            bytes.push(count);
+        }
+        Op::XorXmm(destination, source) => {
+            emit_sse(bytes, Some(0x66), false, 0x57, destination, source)
         }
         Op::IntToFloat(double, wide, xmm, gpr) => {
-            let pp = if double { 3 } else { 2 };
-            if !wide && gpr < 8 {
-                push_vex2(bytes, Some(xmm), pp, 0x2a, xmm, gpr);
-            } else {
-                let b_inv = (!(gpr >> 3) & 1) << 5;
-                bytes.extend([
-                    0xc4,
-                    0xc1 | b_inv,
-                    (u8::from(wide) << 7) | ((!xmm & 0xf) << 3) | pp,
-                    0x2a,
-                    modrm_reg(xmm, gpr),
-                ]);
-            }
+            emit_sse(bytes, scalar_prefix(double), wide, 0x2a, xmm, gpr)
         }
         Op::Mov(wide, destination, source) => {
             optional_rex(
@@ -267,12 +237,14 @@ fn emit_op(bytes: &mut Vec<u8>, instruction: Op) {
             );
             bytes.extend([0x89, modrm_reg(source, destination)]);
         }
-        Op::MovA(destination, source) => push_vex2(bytes, None, 1, 0x28, destination, source),
+        Op::MovA(destination, source) => {
+            emit_sse(bytes, Some(0x66), false, 0x28, destination, source)
+        }
         Op::CmpScalar(double, predicate, destination, source) => {
-            push_vex2(
+            emit_sse(
                 bytes,
-                Some(destination),
-                if double { 3 } else { 2 },
+                scalar_prefix(double),
+                false,
                 0xc2,
                 destination,
                 source,
@@ -280,19 +252,14 @@ fn emit_op(bytes: &mut Vec<u8>, instruction: Op) {
             bytes.push(predicate);
         }
         Op::AndXmm(destination, source) => {
-            push_vex2(bytes, Some(destination), 1, 0x54, destination, source);
+            emit_sse(bytes, Some(0x66), false, 0x54, destination, source);
         }
         Op::MovImm64(gpr, value) => {
             bytes.extend([0x48 | (gpr >> 3), 0xb8 | (gpr & 7)]);
             bytes.extend(value.to_le_bytes());
         }
         Op::FloatToInt(wide, gpr, xmm) => {
-            let r_inv = (!(gpr >> 3) & 1) << 7;
-            if !wide {
-                bytes.extend([0xc5, r_inv | 0x7b, 0x2c, modrm_reg(gpr, xmm)]);
-            } else {
-                bytes.extend([0xc4, r_inv | 0x61, 0xfb, 0x2c, modrm_reg(gpr, xmm)]);
-            }
+            emit_sse(bytes, Some(0xf2), wide, 0x2c, gpr, xmm);
         }
         Op::Sext32(destination, source) => bytes.extend([
             0x48 | ((destination >> 3) << 2) | (source >> 3),
@@ -300,7 +267,7 @@ fn emit_op(bytes: &mut Vec<u8>, instruction: Op) {
             modrm_reg(destination, source),
         ]),
         Op::OrXmm(destination, source) => {
-            push_vex2(bytes, Some(destination), 1, 0xeb, destination, source);
+            emit_sse(bytes, Some(0x66), false, 0xeb, destination, source);
         }
         Op::ShiftGpr(wide, left, gpr, count) => {
             optional_rex(bytes, (if wide { 0x48 } else { 0x40 }) | (gpr >> 3));
@@ -426,9 +393,9 @@ fn cmp_bound(predicate: u8) -> Op {
     Op::CmpScalar(true, predicate, RIGHT, LEFT)
 }
 
-// x86-64 only provides signed `vcvtsi2s{s,d}`. When bit 63 is clear (`ns`), we convert directly;
+// x86-64 only provides signed `cvtsi2s{s,d}`. When bit 63 is clear (`ns`), we convert directly;
 // otherwise we halve with a sticky LSB `(x >> 1) | (x & 1)`, convert as signed, and double
-// (`vadd{ss,sd} x, x`) so IEEE round-to-nearest-even matches exact `u64` conversion.
+// (`add{ss,sd} x, x`) so IEEE round-to-nearest-even matches exact `u64` conversion.
 fn emit_from_u64(bytes: &mut Vec<u8>, double: bool, source: u8, result: u8) {
     emit_slice(
         bytes,
@@ -449,9 +416,9 @@ fn emit_from_u64(bytes: &mut Vec<u8>, double: bool, source: u8, result: u8) {
     emit_op(bytes, Op::xfer(false, double, LEFT, result));
 }
 
-// Saturating float-to-`u64` truncation: zeros NaN via `vcmpsd ORD` + `vandpd`, clamps negative
+// Saturating float-to-`u64` truncation: zeros NaN via `cmpsd ORD` + `andpd`, clamps negative
 // inputs to 0, returns `u64::MAX` for values >= `2^64`, and splits `[2^63, 2^64)` by subtracting
-// `2^63`, converting via signed `vcvttsd2si`, and ORing bit 63 back in.
+// `2^63`, converting via signed `cvttsd2si`, and ORing bit 63 back in.
 fn emit_to_u64(bytes: &mut Vec<u8>, result: u8) {
     emit_slice(
         bytes,
@@ -459,7 +426,7 @@ fn emit_to_u64(bytes: &mut Vec<u8>, result: u8) {
             Op::MovA(RIGHT, LEFT),
             Op::CmpScalar(true, CMP_ORD, RIGHT, LEFT),
             Op::AndXmm(LEFT, RIGHT),
-            Op::XorXmm(true, RIGHT, RIGHT),
+            Op::XorXmm(RIGHT, RIGHT),
             Op::scalar(true, 0x5f, LEFT, RIGHT),
         ],
     );
@@ -556,7 +523,7 @@ fn emit_trunc_landed(bytes: &mut Vec<u8>, target: IntCarrier, result: u8) {
             }
         };
         match min_bound {
-            None => emit_op(bytes, Op::XorXmm(true, RIGHT, RIGHT)),
+            None => emit_op(bytes, Op::XorXmm(RIGHT, RIGHT)),
             Some(bound_value) => emit_slice(bytes, &load_bound(result, bound_value)),
         }
         emit_op(bytes, Op::scalar(true, 0x5f, LEFT, RIGHT));
@@ -573,7 +540,7 @@ fn emit_trunc_landed(bytes: &mut Vec<u8>, target: IntCarrier, result: u8) {
         }
         return;
     }
-    // For signed 32/64-bit saturating truncation, `vcvttsd2si` yields `INT_MIN` (`0x8000...`) on
+    // For signed 32/64-bit saturating truncation, `cvttsd2si` yields `INT_MIN` (`0x8000...`) on
     // overflow. Comparing `val >= 2^(bits - 1)` produces an all-ones mask on positive overflow, and
     // XORing that mask with `INT_MIN` flips it to `INT_MAX` (`0x7fff...`) while leaving negative
     // overflows and in-range values unchanged.
@@ -588,7 +555,7 @@ fn emit_trunc_landed(bytes: &mut Vec<u8>, target: IntCarrier, result: u8) {
             cmp_bound(CMP_LE),
             Op::FloatToInt(wide, result, LEFT),
             Op::xfer(true, wide, LEFT, result),
-            Op::XorXmm(true, LEFT, RIGHT),
+            Op::XorXmm(LEFT, RIGHT),
             Op::xfer(false, wide, LEFT, result),
         ],
     );
@@ -598,7 +565,7 @@ fn emit_trunc_landed(bytes: &mut Vec<u8>, target: IntCarrier, result: u8) {
 }
 
 // Emits compact x86-64 IEEE-754 predicate sequences directly on the scalar bit
-// pattern (or `vcmpunord{ss,sd}` for `IsNan`) instead of running the full 150-byte
+// pattern (or `cmpunord{ss,sd}` for `IsNan`) instead of running the full 150-byte
 // classifier state machine.
 fn emit_predicate_program(
     bytes: &mut Vec<u8>,
@@ -913,7 +880,7 @@ fn emit_program(
                 move_in(registers[0], LEFT, double),
                 Op::AllOnes(RIGHT),
                 Op::ShlXmm(double, RIGHT, if double { 63 } else { 31 }),
-                Op::XorXmm(double, LEFT, RIGHT),
+                Op::XorXmm(LEFT, RIGHT),
                 move_out,
             ],
         ),

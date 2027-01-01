@@ -449,6 +449,7 @@ fn map_streamed_emission_error(
             error @ placement::FunctionTextLayoutError::Fragment(_)
             | error @ placement::FunctionTextLayoutError::Frame(_)
             | error @ placement::FunctionTextLayoutError::Placement(_)
+            | error @ placement::FunctionTextLayoutError::DisabledAvxEncoding { .. }
             | error @ placement::FunctionTextLayoutError::InvalidX86Instruction { .. }
             | error @ placement::FunctionTextLayoutError::PccWitness(_) => {
                 body_error(error.to_string())

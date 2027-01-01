@@ -11,7 +11,7 @@ path = "src/resolve_layout.rs"
 test-support = []
 
 [dependencies]
-iced-x86 = { version = "1.21", default-features = false, features = ["std", "decoder"] }
+iced-x86 = { version = "1.21", default-features = false, features = ["std", "decoder", "instr_info"] }
 worker-budget = { path = "../../../../../foundation/worker-budget" }
 optimization-core = { path = "../../../../representations/optimization-records" }
 diagnostics = { path = "../../../../../../../foundation/diagnostics" }
@@ -47,7 +47,6 @@ native-pcc-witness = { path = "../../../../verification/native-pcc-verifier/witn
 
 [dev-dependencies]
 normalized-foreign-call-plan = { path = "../../../../representations/selected-instructions/foreign-calls" }
-iced-x86 = { version = "1.21", default-features = false, features = ["std", "decoder", "instr_info"] }
 entry-planning = { path = "../../../02_allocate/03_selected-instructions-to-bound-framed-machine/entry-planning", features = ["test-support"] }
 selected-form-encoding-to-resolved-layout = { path = ".", features = ["test-support"] }
 post-allocation-machine = { path = "../../../../representations/post-allocation-machine", features = ["test-support"] }

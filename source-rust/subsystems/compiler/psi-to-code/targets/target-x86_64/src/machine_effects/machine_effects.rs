@@ -569,9 +569,9 @@ fn encoded_and_size(
         }
         _ => match_semantic! {
             semantic, return Err(X86_64MachineEffectCatalogValidationError::TargetSemanticMismatch);
-            [ScalarFloatCompareReg] => (use_clobber(vec![0, 1], vec![2], cached.mxcsr, cached.condition_flags), bound(9, 17));
+            [ScalarFloatCompareReg] => (use_clobber(vec![0, 1], vec![2], cached.mxcsr, cached.condition_flags), bound(8, 17));
             [MaterializeScalarFloatImmediate, PackedSseMaterializeZero] => (plain(vec![], vec![0]), bound(4, 5));
-            [ScalarFloatCompareFlags] => (use_def(vec![0, 1], vec![], cached.mxcsr, cached.condition_flags), bound(4, 5));
+            [ScalarFloatCompareFlags] => (use_def(vec![0, 1], vec![], cached.mxcsr, cached.condition_flags), bound(3, 5));
             [PackedSdotAddI8x32ToI32x8Reg] => (plain(vec![0, 1, 2], vec![3, 4, 5]), bound(32, 62));
             [PackedUsdotAddU8I8x32ToI32x8Reg] => (plain(vec![0, 1, 2], vec![3, 4, 5]), bound(52, 62));
             [PackedConvertF32x8ToI32x8SaturatingReg] => (clobber(vec![0], vec![1], cached.ymm0_3), bound(26, 34));
