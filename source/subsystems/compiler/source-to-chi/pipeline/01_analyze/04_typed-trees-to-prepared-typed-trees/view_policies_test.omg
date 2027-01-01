@@ -278,8 +278,7 @@ public machine test_schema_v2_framing_and_refusals()
     require_ok(|views|::schema_fingerprint(@tables, schema, @labels[..], "u32bool8") == 0);
     schema.generics.type_parameters = span(1, 0);
     schema.requires_facts = span(1, 1);
-    require_ok(|views|::schema_fingerprint(@tables, schema, @labels[..], "u32bool8") == 0);
-    schema.requires_facts = span(1, 0);
+    require_ok(|views|::schema_fingerprint(@tables, schema, @labels[..], "u32bool8") == 11610816402363305541u64);
     mutable invalid: |declarations|::DataField = |declarations|::DataField {
         name: identifier(@mutable tables, "alpha"),
         type_reference: handle(2),
@@ -311,7 +310,8 @@ public machine test_domain_uses_declaration_slots_and_rejects_ambiguous_placemen
 {
     mutable tables: |trees|::SyntaxTreeTables = new_tables();
     mutable resolved: |symbols|::ResolvedSyntaxSideTable = new_symbols();
-    let schema: |declarations|::DataDefinition = record_schema(@mutable tables);
+    mutable schema: |declarations|::DataDefinition = record_schema(@mutable tables);
+    schema.requires_facts = span(1, 1);
     let first: u32 = |symbols|::intern_name(@mutable resolved.names, "zeta");
     let second: u32 = |symbols|::intern_name(@mutable resolved.names, "alpha");
     let absent: u32 = |symbols|::intern_name(@mutable resolved.names, "absent");
@@ -385,6 +385,7 @@ machine check_bindings(
     require_ok(|views|::settle_domain(input, @prepared, @layouts[..0], @policies[..], @entries[..], 23, domain, 17, @schemas[..], @mutable output[..]).domain_symbol == 0);
     require_ok(|views|::settle_domain(input, @prepared, @layouts[..], @policies[..], @entries[..], 23, domain, 17, @schemas[..0], @mutable output[..]).domain_symbol == 0);
     entries[1] = observed(17, second);
+    require_ok(|views|::settle_domain(input, @prepared, @layouts[..], @policies[..], @entries[..], 23, domain, 17, @schemas[..], @mutable output[..]).domain_symbol == 0);
     require_ok(!|views|::bind_fields(input, 17, schema.members, plan, @entries[..], @mutable output[..]));
     entries[1] = observed(17, absent);
     require_ok(!|views|::bind_fields(input, 17, schema.members, plan, @entries[..], @mutable output[..]));
@@ -718,6 +719,7 @@ public machine test_layout_rejects_target_dependent_and_partial_plans()
     };
     mutable schema: |declarations|::DataDefinition = record_schema(@mutable tables);
     schema.members.count = 1;
+    schema.requires_facts = span(1, 1);
     tables.type_references.count = 8;
     tables.type_references.argument_count = 1;
     named_type(@mutable tables, @mutable resolved, 1, layout, "Schema");

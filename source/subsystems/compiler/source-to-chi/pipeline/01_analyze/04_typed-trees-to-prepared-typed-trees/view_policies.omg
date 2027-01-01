@@ -1018,10 +1018,8 @@ public machine schema_fingerprint(
     mutable hash: |fnv1a|::Fnv1a = |fnv1a|::fnv1a_new();
     |fnv1a|::fnv1a_bytes(@mutable hash, "omega.schema.v2");
     |fnv1a|::fnv1a_u64(@mutable hash, schema.members.count as u64);
-    let outcome: u64 = match schema.generics.type_parameters.count == 0 && schema.requires_facts.count == 0 && (schema.members.count == 0 || valid(
-            tables,
-            schema.members.start
-        )) {
+    // Data requirements remain propositions on the declaration, independent of field geometry.
+    let outcome: u64 = match schema.generics.type_parameters.count == 0 && (schema.members.count == 0 || valid(tables, schema.members.start)) {
         true -> hash_members(tables, schema.members, types_by_slot, text, 0, hash),
         false -> 0
     };
