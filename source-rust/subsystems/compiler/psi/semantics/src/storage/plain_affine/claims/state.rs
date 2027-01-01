@@ -566,6 +566,44 @@ impl ClaimsState {
         }
         Ok(())
     }
+    /// Entry rows have already been checked against the owned formals' typed
+    /// catalogues. Only the projected subtree must still be intact. Siblings
+    /// can have moved independently, and wire order need not be identity order.
+    pub(super) fn matches_entry_projection(
+        &self,
+        argument: &StructuralArgument,
+        entries: &[EntryClaim],
+    ) -> bool {
+        if argument.access != StructuralAccess::Owned || argument.path.is_empty() {
+            return false;
+        }
+        let Some(position) = self.find_place_slot(argument.place) else {
+            return false;
+        };
+        let live = &self.live[self.place_claim_range(position)];
+        let mut matched = 0;
+        for entry in entries
+            .iter()
+            .filter(|entry| entry.input == argument.place && entry.path.starts_with(&argument.path))
+        {
+            // The per-place slice is ordered by the dense rank of the claim ID.
+            let Ok(index) = live.binary_search_by_key(&entry.claim, |row| row.location.identity)
+            else {
+                return false;
+            };
+            if live[index].location.path.as_slice() != entry.path.as_slice() {
+                return false;
+            }
+            matched += 1;
+        }
+        matched != 0
+            && matched
+                == live
+                    .iter()
+                    .filter(|row| row.location.path.starts_with(&argument.path))
+                    .count()
+    }
+
     /// Exact zero-allocation verification of published operation result bindings
     /// against live claims at `place`.
     pub(super) fn matches_bindings(&self, place: PlaceId, expected: &[Binding]) -> bool {

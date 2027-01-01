@@ -386,19 +386,23 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                         }))
                     .then(|| value_active_case(value.as_ref()))
                     .flatten();
-                    let intact_call = value.path.is_empty()
-                        && !expected_paths.is_empty()
+                    let intact_catalogue = !expected_paths.is_empty()
                         && destination_type.shape.sum_cases().is_some()
-                        && self
-                            .guarded_calls
-                            .binary_search_by_key(&value.place, |&(place, _)| place)
-                            .ok()
-                            .and_then(|slot| self.fresh_results.get(self.guarded_calls[slot].1))
-                            .is_some_and(|bindings| state.matches_bindings(value.place, bindings));
-                    // A known call result selects the same frontier as a case edge.
-                    // Never prune claims assembled independently of that result.
-                    if intact_call && let Some(case) = active_case {
-                        state.select_case(value.place, &[], case);
+                        && if value.path.is_empty() {
+                            self.guarded_calls
+                                .binary_search_by_key(&value.place, |&(place, _)| place)
+                                .ok()
+                                .and_then(|slot| self.fresh_results.get(self.guarded_calls[slot].1))
+                                .is_some_and(|bindings| {
+                                    state.matches_bindings(value.place, bindings)
+                                })
+                        } else {
+                            state.matches_entry_projection(&value, &self.plan.entry_claims)
+                        };
+                    // Only an intact source can be narrowed by case evidence.
+                    // Leave siblings outside the projection untouched.
+                    if intact_catalogue && let Some(case) = active_case {
+                        state.select_case(value.place, &value.path, case);
                     }
                     if lent_input(destination)? {
                         if !expected_paths.is_empty() && value.access != StructuralAccess::Owned {
@@ -419,7 +423,7 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                             is_partial_initializer,
                             path_crossed_referent,
                             active_case,
-                            intact_call,
+                            intact_catalogue,
                         )?;
                         return Ok(());
                     }
@@ -476,7 +480,7 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                         is_partial_initializer,
                         path_crossed_referent,
                         active_case,
-                        intact_call,
+                        intact_catalogue,
                     )?;
                     Self::relocate(state, &value, destination, &selected)?;
                 }
@@ -1082,7 +1086,7 @@ fn validate_store_claim_frontier(
     is_partial_initializer: bool,
     path_crossed_referent: bool,
     active_case: Option<semantic_vocabulary::StructuralCaseId>,
-    intact_call: bool,
+    intact_catalogue: bool,
 ) -> Result<(), Error> {
     if expected_paths.is_empty() {
         if !actual_paths.is_empty() {
@@ -1131,10 +1135,10 @@ fn validate_store_claim_frontier(
     let Some(cases) = destination_type.shape.sum_cases() else {
         return Ok(());
     };
-    // Before dispatch a call carries one guarded catalogue, not simultaneous
+    // Before dispatch a sum carries one guarded catalogue, not simultaneous
     // ownership of all the payloads. Require the original identities and
     // exact destination coverage before transferring it intact.
-    if intact_call
+    if intact_catalogue
         && active_case.is_none()
         && actual_paths.len() == expected_paths.len()
         && expected_paths
@@ -1232,4 +1236,69 @@ fn store_preserves_only_an_intact_unselected_call_catalogue() {
     assert!(check(&all, Some(first), true).is_err());
     check(&all[..1], Some(first), false).unwrap();
     assert!(check(&all[1..], Some(first), false).is_err());
+}
+
+#[test]
+fn guarded_field_needs_its_original_entry_identities_and_paths() {
+    use semantic_vocabulary::StructuralCaseId;
+    use terminal_psi::TerminalIdentityIndex;
+    let source = PlaceId::new(1).unwrap();
+    let target = PlaceId::new(2).unwrap();
+    let field = Path::Field(TerminalIdentityIndex(4));
+    let sibling = Path::Field(TerminalIdentityIndex(5));
+    let projection = StructuralArgument {
+        place: source,
+        path: vec![field.clone()].into(),
+        access: StructuralAccess::Owned,
+    };
+    let first = StructuralCaseId::new(1).unwrap();
+    let second = StructuralCaseId::new(2).unwrap();
+    let entries = [(2, second), (1, first)].map(|(ordinal, case)| EntryClaim {
+        input: source,
+        claim: ClaimId::new(ordinal).unwrap(),
+        path: vec![field.clone(), Path::Case(case)].into(),
+    });
+    let mut state = ClaimsState {
+        claim_ids: (1..=3)
+            .map(|ordinal| ClaimId::new(ordinal).unwrap())
+            .collect(),
+        place_ids: Arc::from([source, target]),
+        live_claim_bits: vec![0].into_boxed_slice(),
+        ..ClaimsState::default()
+    };
+    let location = |entry: &EntryClaim| ClaimLocation {
+        identity: entry.claim,
+        place: entry.input,
+        path: entry.path.to_vec(),
+    };
+    state.put(location(&entries[0])).unwrap();
+    assert!(!state.matches_entry_projection(&projection, &entries));
+    let mut foreign = location(&entries[1]);
+    foreign.identity = ClaimId::new(3).unwrap();
+    state.put(foreign).unwrap();
+    assert!(!state.matches_entry_projection(&projection, &entries));
+    state.take_at(source, |claim| claim.identity == ClaimId::new(3).unwrap());
+    state.put(location(&entries[1])).unwrap();
+    let mut swapped = entries.clone();
+    swapped[0].claim = entries[1].claim;
+    swapped[1].claim = entries[0].claim;
+    assert!(!state.matches_entry_projection(&projection, &swapped));
+    let mut original = entries.to_vec();
+    original.push(EntryClaim {
+        input: source,
+        claim: ClaimId::new(3).unwrap(),
+        path: vec![sibling].into(),
+    });
+    assert!(state.matches_entry_projection(&projection, &original));
+    let mut borrowed = projection.clone();
+    borrowed.access = StructuralAccess::MutableBorrow;
+    assert!(!state.matches_entry_projection(&borrowed, &original));
+    Flow::relocate(&mut state, &projection, target, &[]).unwrap();
+    assert_eq!(state.at(source).count(), 0);
+    assert_eq!(state.at(target).count(), 2);
+    state.select_case(target, &[], first);
+    let retained = state.at(target).collect::<Vec<_>>();
+    assert_eq!(retained.len(), 1);
+    assert_eq!(retained[0].identity, entries[1].claim);
+    assert_eq!(retained[0].path, [Path::Case(first)]);
 }
