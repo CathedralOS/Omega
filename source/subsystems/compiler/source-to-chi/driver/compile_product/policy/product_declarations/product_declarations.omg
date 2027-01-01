@@ -1311,7 +1311,7 @@ machine find_executed_wire_compatibility_formation_index(
     }
 }
 
-public machine contains_wire_demand(
+machine contains_wire_demand(
     demands: @[AdmittedWireCompatibilityRow],
     row: WireCompatibilityFormationRow,
     index: u64

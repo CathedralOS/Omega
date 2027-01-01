@@ -1,3 +1,4 @@
+use {compiler_driver_product_declarations}/product_declarations.omg as policy;
 use project_build/planning/project_plan.omg as plan;
 use project_build/queries/wire_conformances.omg as conformances;
 use {system}/console/stderr.omg;
@@ -268,6 +269,70 @@ machine check_page(
     ready
 }
 
+machine admit(
+    request: |tickets|::WireRequest,
+    rows: @[|wire|::Operand],
+    demands: @mutable |dynamic_buffer|::DynamicBuffer<|wire|::Demand>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match rows.length == 4 {
+        false -> false,
+        true -> {
+            let occurrence: |policy|::DeclarationOccurrenceKey = |policy|::DeclarationOccurrenceKey {
+                source_id: request.source_id,
+                span_start: request.start,
+                span_end: request.end
+            };
+            let formation: |policy|::WireCompatibilityFormationRow = |policy|::WireCompatibilityFormationRow {
+                occurrence: occurrence,
+                author_symbol_id: request.machine_id,
+                request_signature_id: request.occurrence as u64,
+                operand_count: 4u64 +| fact_count(request.facts),
+                edge_symbol_id: rows[0].canonical,
+                lineage_symbol_id: rows[1].canonical,
+                local_symbol_id: rows[2].canonical,
+                peer_symbol_id: rows[3].canonical,
+                demanded_facts_mask: request.facts,
+                author_in_root_build: true,
+                shape_valid: request.start < request.end && request.occurrence != 0,
+                operands_are_unique_product_data: rows[0].symbol != 0 && rows[1].symbol != 0 && rows[2].symbol != 0 && rows[3].symbol != 0
+            };
+            let event: |policy|::ExecutedDeclarationEvent = |policy|::ExecutedDeclarationEvent {
+                occurrence: occurrence,
+                author_symbol_id: request.machine_id,
+                request_signature_id: request.occurrence as u64,
+                operation: |policy|::OP_WIRE_COMPATIBILITY,
+                has_valid_author: request.machine_id != 0,
+                ..
+            };
+            let formations: [|policy|::WireCompatibilityFormationRow; 1] = [formation];
+            let events: [|policy|::ExecutedDeclarationEvent; 1] = [event];
+            mutable result: [|policy|::AdmittedWireCompatibilityRow; 1];
+            let status: |policy|::DeclarationAdmission = |policy|::admit_wire_compatibility_demands(true, @formations[..], @events[..], @mutable result[..]);
+            let ordinal: u64 = demands.length;
+            status.status == |policy|::DECL_OK && status.count == 1 && |wire|::retain_demand(
+                demands,
+                |wire|::Demand {
+                    edge_symbol_id: result[0].edge_symbol_id,
+                    lineage_symbol_id: result[0].lineage_symbol_id,
+                    local_symbol_id: result[0].local_symbol_id,
+                    peer_symbol_id: result[0].peer_symbol_id,
+                    demanded_facts_mask: result[0].demanded_facts_mask,
+                    event_ordinal: ordinal
+                }
+            )
+        }
+    };
+    outcome
+}
+
+machine fact_count(
+    mask: u8
+) -> u64 {
+    ((mask & 1u8) as u64) +| (((mask >> 1u64) & 1u8) as u64) +| (((mask >> 2u64) & 1u8) as u64) +| (((mask >> 3u64) & 1u8) as u64) +| (((mask >> 4u64) & 1u8) as u64)
+}
+
 machine walk(
     snapshot: @mutable |wire|::Snapshot,
     sites: @[|tickets|::WireRequest],
@@ -302,7 +367,7 @@ machine walk(
         events[index] >= sites.length -> Step::Failed,
         operand == 4 -> {
             let rows: @[|wire|::Operand] = |dynamic_buffer|::as_slice::<|wire|::Operand>(@snapshot.operands);
-            match rows.length >= 4 && |wire|::admit(sites[events[index]], @rows[rows.length - 4..], @mutable snapshot.demands) {
+            match rows.length >= 4 && admit(sites[events[index]], @rows[rows.length - 4..], @mutable snapshot.demands) {
                 false -> Step::Failed,
                 true -> Step::Next {
                         event: index + 1,

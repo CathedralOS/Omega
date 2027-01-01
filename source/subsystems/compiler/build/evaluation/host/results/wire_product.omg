@@ -3,8 +3,6 @@ use {omega}/language/core/collections/slice.omg;
 // conformance names constitute Stage 06 evidence.
 use {build_planning_product}/checked_product.omg as checked;
 use {build_planning_product}/wire_compatibility.omg as wire;
-use {compiler_driver_product_declarations}/product_declarations.omg as policy;
-use binding_tickets.omg as tickets;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
@@ -17,7 +15,16 @@ public const PROJECTING: u8 = |wire|::DECODE_PROJECTING;
 
 public data Field = |wire|::WireSchemaField;
 public data Migration = |wire|::MigrationEdge;
-public data Demand = |policy|::AdmittedWireCompatibilityRow;
+// A returned Product retains only resolved operand handles and the
+// directional mask. The application owns declaration admission.
+public data Demand [copy] {
+    edge_symbol_id: u64;
+    lineage_symbol_id: u64;
+    local_symbol_id: u64;
+    peer_symbol_id: u64;
+    demanded_facts_mask: u8;
+    event_ordinal: u64;
+}
 public data Operand [copy] {
     name: u64;
     name_end: u64;
@@ -155,64 +162,30 @@ public machine identity(
     }
 }
 
-public machine admit(
-    request: |tickets|::WireRequest,
-    rows: @[Operand],
-    demands: @mutable |dynamic_buffer|::DynamicBuffer<Demand>
+public machine retain_demand(
+    demands: @mutable |dynamic_buffer|::DynamicBuffer<Demand>,
+    row: Demand
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: bool8 = match rows.length == 4 {
-        false -> false,
-        true -> {
-            let occurrence: |policy|::DeclarationOccurrenceKey = |policy|::DeclarationOccurrenceKey {
-                source_id: request.source_id,
-                span_start: request.start,
-                span_end: request.end
-            };
-            let formation: |policy|::WireCompatibilityFormationRow = |policy|::WireCompatibilityFormationRow {
-                occurrence: occurrence,
-                author_symbol_id: request.machine_id,
-                request_signature_id: request.occurrence as u64,
-                operand_count: 4u64 +| fact_count(request.facts),
-                edge_symbol_id: rows[0].canonical,
-                lineage_symbol_id: rows[1].canonical,
-                local_symbol_id: rows[2].canonical,
-                peer_symbol_id: rows[3].canonical,
-                demanded_facts_mask: request.facts,
-                author_in_root_build: true,
-                shape_valid: request.start < request.end && request.occurrence != 0,
-                operands_are_unique_product_data: rows[0].symbol != 0 && rows[1].symbol != 0 && rows[2].symbol != 0 && rows[3].symbol != 0
-            };
-            let event: |policy|::ExecutedDeclarationEvent = |policy|::ExecutedDeclarationEvent {
-                occurrence: occurrence,
-                author_symbol_id: request.machine_id,
-                request_signature_id: request.occurrence as u64,
-                operation: |policy|::OP_WIRE_COMPATIBILITY,
-                has_valid_author: request.machine_id != 0,
-                ..
-            };
-            let formations: [|policy|::WireCompatibilityFormationRow; 1] = [formation];
-            let events: [|policy|::ExecutedDeclarationEvent; 1] = [event];
-            mutable result: [Demand; 1];
-            let status: |policy|::DeclarationAdmission = |policy|::admit_wire_compatibility_demands(true, @formations[..], @events[..], @mutable result[..]);
-            match {
-                status.status != |policy|::DECL_OK || status.count != 1 -> false,
-                |policy|::contains_wire_demand(|dynamic_buffer|::as_slice::<Demand>(demands), formation, 0) -> true,
-                _ -> {
-                    result[0].event_ordinal = demands.length;
-                    |dynamic_buffer|::push_in_place::<Demand>(demands, result[0])
-                }
-            }
-        }
-    };
-    outcome
-}
+    let duplicate: bool8 = contains_demand(|dynamic_buffer|::as_slice::<Demand>(demands), row, 0);
+    duplicate || |dynamic_buffer|::push_in_place::<Demand>(demands, row)
 
-machine fact_count(
-    mask: u8
-) -> u64 {
-    ((mask & 1u8) as u64) +| (((mask >> 1u64) & 1u8) as u64) +| (((mask >> 2u64) & 1u8) as u64) +| (((mask >> 3u64) & 1u8) as u64) +| (((mask >> 4u64) & 1u8) as u64)
+    machine contains_demand(
+        items: @[Demand],
+        selected: Demand,
+        index: u64
+    ) -> bool8
+        requires index <= items.length
+        terminates by items.length - index
+    {
+        transition {
+            index == items.length -> false,
+            items[index].edge_symbol_id == selected.edge_symbol_id && items[index].lineage_symbol_id == selected.lineage_symbol_id && items[index].local_symbol_id == selected.local_symbol_id && items[index].peer_symbol_id == selected.peer_symbol_id && items[index].demanded_facts_mask == selected.demanded_facts_mask ->
+                true,
+            _ -> contains_demand(items, selected, index + 1)
+        }
+    }
 }
 
 public data Verdict [copy] {
