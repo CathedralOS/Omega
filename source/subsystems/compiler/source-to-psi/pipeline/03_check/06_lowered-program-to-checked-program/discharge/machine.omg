@@ -7662,6 +7662,7 @@ public machine check_machine_symbolic(
     dfs_stack: @mutable |dynamic_buffer|::DynamicBuffer<DomDfsFrame>,
     fx_pool: @mutable |fx_ctrl|::FxDynStatePool,
     gs_scratch: @mutable |gs_reg|::GsDynamicScratch,
+    result_loan_cache: @|loan_phase|::ResultLoanMaskCache,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 ) -> MachineCheckOutcome
     reaches |virtual_memory|::OsPageMemory
@@ -7820,6 +7821,7 @@ public machine check_machine_symbolic(
                                                 dfs_stack,
                                                 fx_pool,
                                                 gs_scratch,
+                                                result_loan_cache,
                                                 verdict
                                             )
                                     };
@@ -7856,17 +7858,20 @@ public machine check_machine_symbolic(
         dfs_stack: @mutable |dynamic_buffer|::DynamicBuffer<DomDfsFrame>,
         fx_pool: @mutable |fx_ctrl|::FxDynStatePool,
         gs_scratch: @mutable |gs_reg|::GsDynamicScratch,
+        result_loan_cache: @|loan_phase|::ResultLoanMaskCache,
         verdict: @mutable |cverdict|::CheckedProgramVerdict
     ) -> MachineCheckOutcome
         reaches |virtual_memory|::OsPageMemory
     {
         let machine_id: u32 = |prep|::u64_to_u32_clamped(machine_slot +| 1u64);
         // Step 2: Unified `loan_phase` (loans, mutability, lifetimes, moves, cleanup, restoration windows).
-        let loan_out: |loan_phase|::LoanPhaseOutcome = |loan_phase|::run_loan_phase_symbolic(
+        let loan_out: |loan_phase|::LoanPhaseOutcome = |loan_phase|::run_loan_phase_symbolic_with_cache(
             program,
             machine_slot,
             wave_span,
             @prepared.graph_dom,
+            |dynamic_buffer|::as_slice::<u64>(@result_loan_cache.masks),
+            |dynamic_buffer|::as_slice::<u8>(@result_loan_cache.known),
             discharged_rows
         );
         let outcome: MachineCheckOutcome = match !loan_out.ok {

@@ -904,8 +904,51 @@ machine resolve_call_target_slot(
 // - Unbound callee in current wave: bounded conservative fixpoint dataflow over callee body.
 // - Unknown/cross-wave callee, `param_count > 64`, depth exhaustion, or non-convergence: fails closed
 //   with `ALL_LOAN_PARAM_MASK`.
-machine sub_callee_shallow_param_mask(
+public data ResultLoanMaskCache [linear] {
+    masks: |dynamic_buffer|::DynamicBuffer<u64>;
+    known: |dynamic_buffer|::DynamicBuffer<u8>;
+}
+
+public data ResultLoanMaskCacheOutcome {
+    case Ok(cache: ResultLoanMaskCache);
+    case Failed;
+}
+
+public machine result_loan_mask_cache_create(
+) -> ResultLoanMaskCacheOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ResultLoanMaskCacheOutcome = match |dynamic_buffer|::allocate::<u64>(0u64) {
+        |dynamic_buffer|::CreateOutcome::<u64>::Failed -> ResultLoanMaskCacheOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as masks } ->
+            match |dynamic_buffer|::allocate::<u8>(0u64) {
+                |dynamic_buffer|::CreateOutcome::<u8>::Failed -> {
+                    |dynamic_buffer|::release::<u64>(move masks);
+                    ResultLoanMaskCacheOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as known } ->
+                    ResultLoanMaskCacheOutcome::Ok {
+                        cache: ResultLoanMaskCache { masks: move masks, known: move known }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine result_loan_mask_cache_release(
+    cache: ResultLoanMaskCache
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { masks, known } = move cache;
+    |dynamic_buffer|::release::<u8>(move known);
+    |dynamic_buffer|::release::<u64>(move masks);
+}
+
+public machine lookup_cached_callee_result_loan_mask(
     program: @|lp_ir|::LoweredProgram,
+    cache_masks: @[u64],
+    cache_known: @[u8],
     callee_id: u32
 ) -> u64
     reaches none
@@ -918,6 +961,7 @@ machine sub_callee_shallow_param_mask(
             match {
                 |lp_ir|::machine_result_lifetime_binder_at(program, slot) -> |lp_ir|::machine_result_lifetime_params_at(program, slot),
                 machines[slot].param_count == 0u32 -> 0u64,
+                slot < cache_known.length && slot < cache_masks.length && cache_known[slot] != 0u8 -> cache_masks[slot],
                 _ -> ALL_LOAN_PARAM_MASK
             }
     };
@@ -932,8 +976,11 @@ public machine callee_result_loan_param_mask(
     terminates by depth
     reaches |virtual_memory|::OsPageMemory
 {
+    let empty_masks: [u64; 0] = [];
+    let empty_known: [u8; 0] = [];
     let machines: @[|lp_ir|::LoweredMachine] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredMachine>(@program.machines);
     let slot: u64 = resolve_call_target_slot(machines, callee_id);
+    let in_live_wave: bool8 = program.wave_end == 0u32 || (slot >= (program.wave_start as u64) && slot < (program.wave_end as u64));
     let outcome: u64 = match slot >= machines.length {
         true -> ALL_LOAN_PARAM_MASK,
         false ->
@@ -943,525 +990,783 @@ public machine callee_result_loan_param_mask(
                     let callee: |lp_ir|::LoweredMachine = machines[slot];
                     match {
                         callee.param_count == 0u32 -> 0u64,
-                        callee.param_count > 64u32 || depth == 0u32 -> ALL_LOAN_PARAM_MASK,
-                        _ -> analyze_callee_return_mask(program, callee, depth)
+                        !in_live_wave || callee.param_count > 64u32 || depth == 0u32 -> ALL_LOAN_PARAM_MASK,
+                        _ -> analyze_callee_return_mask_with_cache(program, callee, @empty_masks[..], @empty_known[..])
                     }
                 }
             }
     };
     outcome
+}
 
-    machine analyze_callee_return_mask(
-        program: @|lp_ir|::LoweredProgram,
-        callee: |lp_ir|::LoweredMachine,
-        depth: u32
-    ) -> u64
-        requires depth > 0u32
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let blocks: @[|lp_ir|::LoweredBlock] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredBlock>(@program.blocks);
-        let insts: @[|lp_ir|::LoweredInst] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredInst>(@program.insts);
-        let locals: @[|lp_ir|::LoweredLocal] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredLocal>(@program.locals);
-        let b_start: u64 = callee.block_start as u64;
-        let b_count: u64 = callee.block_count as u64;
-        let l_start: u64 = callee.local_start as u64;
-        let l_count: u64 = callee.local_count as u64;
-        let outcome: u64 = match b_start > blocks.length || b_count > blocks.length - b_start || l_start > locals.length || l_count > locals.length - l_start {
-            true -> ALL_LOAN_PARAM_MASK,
-            false -> {
-                let bounds: [u64; 3] = compute_machine_inst_bounds(blocks, b_start, b_start + b_count, false, 0u64, 0u64);
-                let inst_base: u64 = bounds[1u64];
-                let inst_span: u64 = match bounds[0u64] != 0u64 && bounds[2u64] >= inst_base {
-                    true -> bounds[2u64] - inst_base,
-                    false -> 0u64
-                };
-                match inst_span == 0u64 {
-                    true -> 0u64,
-                    false ->
-                        match |dynamic_buffer|::allocate_zeroed::<u64>(inst_span) {
-                            |dynamic_buffer|::CreateOutcome::Failed -> ALL_LOAN_PARAM_MASK,
-                            |dynamic_buffer|::CreateOutcome::Ok { buffer as im_init } -> {
-                                mutable inst_masks: |dynamic_buffer|::DynamicBuffer<u64> = move im_init;
-                                let local_alloc: u64 = match l_count == 0u64 {
-                                    true -> 1u64,
-                                    false -> l_count
-                                };
-                                let res_mask: u64 = match |dynamic_buffer|::allocate_zeroed::<u64>(local_alloc) {
-                                    |dynamic_buffer|::CreateOutcome::Failed -> ALL_LOAN_PARAM_MASK,
-                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as lm_init } -> {
-                                        mutable local_masks: |dynamic_buffer|::DynamicBuffer<u64> = move lm_init;
-                                        _ = seed_param_masks(locals, l_start, l_count, 0u64, 0u64, |dynamic_buffer|::as_mut_slice::<u64>(@mutable local_masks));
-                                        let converged: bool8 = run_fixpoint(
-                                            program,
-                                            blocks,
-                                            insts,
-                                            b_start,
-                                            b_count,
-                                            l_start,
-                                            l_count,
-                                            inst_base,
-                                            inst_span,
-                                            depth,
-                                            |dynamic_buffer|::as_mut_slice::<u64>(@mutable inst_masks),
-                                            |dynamic_buffer|::as_mut_slice::<u64>(@mutable local_masks),
-                                            8u32
-                                        );
-                                        let final_mask: u64 = match converged {
-                                            false -> ALL_LOAN_PARAM_MASK,
-                                            true ->
-                                                collect_return_masks(
-                                                    program,
-                                                    callee,
-                                                    blocks,
-                                                    b_start,
-                                                    b_count,
-                                                    inst_base,
-                                                    inst_span,
-                                                    depth,
-                                                    |dynamic_buffer|::as_slice::<u64>(@inst_masks),
-                                                    0u64,
-                                                    0u64
-                                                )
-                                        };
-                                        |dynamic_buffer|::release::<u64>(move local_masks);
-                                        final_mask
-                                    }
-                                };
-                                |dynamic_buffer|::release::<u64>(move inst_masks);
-                                res_mask
-                            }
+public machine precompute_wave_result_loan_masks(
+    program: @|lp_ir|::LoweredProgram,
+    wave_start: u64,
+    wave_limit: u64,
+    cache: @mutable ResultLoanMaskCache
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let machines: @[|lp_ir|::LoweredMachine] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredMachine>(@program.machines);
+    let outcome: bool8 = match wave_start >= wave_limit || wave_limit > machines.length {
+        true -> true,
+        false -> {
+            let sized: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable cache.masks, machines.length) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(
+                @mutable cache.known,
+                machines.length
+            );
+            match !sized {
+                true -> false,
+                false -> {
+                    let wave_len: u64 = wave_limit - wave_start;
+                    match |dynamic_buffer|::allocate_zeroed::<u8>(wave_len) {
+                        |dynamic_buffer|::CreateOutcome::<u8>::Failed -> false,
+                        |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as active_init } -> {
+                            mutable active_buf: |dynamic_buffer|::DynamicBuffer<u8> = move active_init;
+                            let _seeded: bool8 = seed_wave_slots(
+                                program,
+                                machines,
+                                wave_start,
+                                wave_limit,
+                                wave_start,
+                                |dynamic_buffer|::as_mut_slice::<u64>(@mutable cache.masks),
+                                |dynamic_buffer|::as_mut_slice::<u8>(@mutable cache.known),
+                                |dynamic_buffer|::as_mut_slice::<u8>(@mutable active_buf)
+                            );
+                            let converged: bool8 = run_wave_fixpoint(
+                                program,
+                                machines,
+                                wave_start,
+                                wave_limit,
+                                |dynamic_buffer|::as_slice::<u8>(@active_buf),
+                                cache,
+                                12u32
+                            );
+                            match !converged {
+                                true -> {
+                                    let _closed: bool8 = fail_close_active_slots(
+                                        wave_start,
+                                        wave_limit,
+                                        wave_start,
+                                        |dynamic_buffer|::as_slice::<u8>(@active_buf),
+                                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable cache.masks)
+                                    );
+                                },
+                                false -> {}
+                            };
+                            |dynamic_buffer|::release::<u8>(move active_buf);
+                            true
                         }
-                }
-            }
-        };
-        outcome
-    }
-
-    machine seed_param_masks(
-        locals: @[|lp_ir|::LoweredLocal],
-        l_start: u64,
-        l_count: u64,
-        cursor: u64,
-        param_idx: u64,
-        local_masks: @mutable [u64]
-    ) -> bool8
-        requires l_start <= locals.length && l_count <= locals.length - l_start && cursor <= l_count
-        terminates by l_count - cursor
-        reaches none
-    {
-        let done: bool8 = match cursor < l_count {
-            false -> true,
-            true -> {
-                let is_p: bool8 = locals[l_start + cursor].is_param;
-                let next_p: u64 = match is_p {
-                    false -> param_idx,
-                    true -> {
-                        match cursor < local_masks.length {
-                            true -> {
-                                local_masks[cursor] = match param_idx < 64u64 {
-                                    true -> 1u64 << param_idx,
-                                    false -> ALL_LOAN_PARAM_MASK
-                                };
-                            },
-                            false -> {}
-                        };
-                        param_idx +| 1u64
                     }
-                };
-                seed_param_masks(locals, l_start, l_count, cursor + 1u64, next_p, local_masks)
-            }
-        };
-        done
-    }
-
-    machine read_inst_mask(
-        inst_masks: @[u64],
-        val_id: u32,
-        inst_base: u64,
-        inst_span: u64
-    ) -> u64
-        reaches none
-    {
-        let idx: u64 = map_inst_to_idx(val_id, inst_base, inst_span);
-        let out: u64 = match idx < inst_masks.length {
-            true -> inst_masks[idx],
-            false -> 0u64
-        };
-        out
-    }
-
-    machine union_args_mask(
-        program: @|lp_ir|::LoweredProgram,
-        inst_masks: @[u64],
-        arg_start: u64,
-        arg_count: u64,
-        cursor: u64,
-        inst_base: u64,
-        inst_span: u64,
-        sel_mask: u64,
-        acc: u64
-    ) -> u64
-        requires cursor <= arg_count
-        terminates by arg_count - cursor
-        reaches none
-    {
-        let out: u64 = match cursor == arg_count {
-            true -> acc,
-            false -> {
-                let take: bool8 = cursor >= 64u64 || ((sel_mask >> cursor) & 1u64) != 0u64;
-                let next_acc: u64 = match take {
-                    false -> acc,
-                    true -> acc | read_inst_mask(inst_masks, |lp_ir|::args_at(program, arg_start +| cursor), inst_base, inst_span)
-                };
-                union_args_mask(program, inst_masks, arg_start, arg_count, cursor + 1u64, inst_base, inst_span, sel_mask, next_acc)
-            }
-        };
-        out
-    }
-
-    machine trace_write_base_local(
-        insts: @[|lp_ir|::LoweredInst],
-        val_id: u32,
-        steps: u32
-    ) -> u32
-        terminates by steps
-        reaches none
-    {
-        let out: u32 = match steps == 0u32 || val_id == 0u32 || ((val_id - 1u32) as u64) >= insts.length {
-            true -> 0u32,
-            false -> {
-                let ci: |lp_ir|::LoweredInst = insts[(val_id - 1u32) as u64];
-                match {
-                    ci.op == |lp_ir|::OP_LOAD_LOCAL || ci.op == |lp_ir|::OP_PARAM -> ci.arg_a,
-                    ci.op == |lp_ir|::OP_BORROW || ci.op == |lp_ir|::OP_BORROW_AT || ci.op == |lp_ir|::OP_DEREF || ci.op == |lp_ir|::OP_UPGRADE_MUTABILITY || ci.op == |lp_ir|::OP_FIELD_READ || ci.op == |lp_ir|::OP_INDEX_READ || ci.op == |lp_ir|::OP_COLLECTION_WINDOW ->
-                        trace_write_base_local(insts, ci.arg_a, steps - 1u32),
-                    _ -> 0u32
                 }
             }
+        }
+    };
+    outcome
+
+    machine seed_wave_slots(
+        program: @|lp_ir|::LoweredProgram,
+        machines: @[|lp_ir|::LoweredMachine],
+        wave_start: u64,
+        wave_limit: u64,
+        cursor: u64,
+        masks_mut: @mutable [u64],
+        known_mut: @mutable [u8],
+        active_mut: @mutable [u8]
+    ) -> bool8
+        requires wave_start <= cursor && cursor <= wave_limit && wave_limit <= machines.length
+        terminates by wave_limit - cursor
+        reaches none
+    {
+        let out: bool8 = match cursor == wave_limit {
+            true -> true,
+            false -> {
+                let m: |lp_ir|::LoweredMachine = machines[cursor];
+                let rel: u64 = cursor - wave_start;
+                let has_binder: bool8 = |lp_ir|::machine_result_lifetime_binder_at(program, cursor);
+                let binder_mask: u64 = |lp_ir|::machine_result_lifetime_params_at(program, cursor);
+                let ret_has_ref: bool8 = !has_binder && m.param_count > 0u32 && m.param_count <= 64u32 && type_contains_reference_depth(
+                    program,
+                    m.return_type,
+                    8u32
+                );
+                let init_mask: u64 = match {
+                    has_binder -> binder_mask,
+                    m.param_count == 0u32 -> 0u64,
+                    m.param_count > 64u32 -> ALL_LOAN_PARAM_MASK,
+                    _ -> 0u64
+                };
+                match cursor < masks_mut.length && cursor < known_mut.length {
+                    true -> {
+                        masks_mut[cursor] = init_mask;
+                        known_mut[cursor] = 1u8;
+                    },
+                    false -> {}
+                };
+                match rel < active_mut.length {
+                    true -> {
+                        active_mut[rel] = match ret_has_ref {
+                            true -> 1u8,
+                            false -> 0u8
+                        };
+                    },
+                    false -> {}
+                };
+                seed_wave_slots(program, machines, wave_start, wave_limit, cursor + 1u64, masks_mut, known_mut, active_mut)
+            }
         };
         out
     }
 
-    machine run_fixpoint(
+    machine run_wave_fixpoint(
         program: @|lp_ir|::LoweredProgram,
-        blocks: @[|lp_ir|::LoweredBlock],
-        insts: @[|lp_ir|::LoweredInst],
-        b_start: u64,
-        b_count: u64,
-        l_start: u64,
-        l_count: u64,
-        inst_base: u64,
-        inst_span: u64,
-        depth: u32,
-        inst_masks: @mutable [u64],
-        local_masks: @mutable [u64],
+        machines: @[|lp_ir|::LoweredMachine],
+        wave_start: u64,
+        wave_limit: u64,
+        active_ro: @[u8],
+        cache: @mutable ResultLoanMaskCache,
         iters_left: u32
     ) -> bool8
-        requires b_start <=
-        blocks.length && b_count <=
-        blocks.length - b_start && depth > 0u32
+        requires wave_start <= wave_limit && wave_limit <= machines.length
         terminates by iters_left
         reaches |virtual_memory|::OsPageMemory
     {
         let out: bool8 = match iters_left == 0u32 {
             true -> false,
             false -> {
-                let changed: bool8 = pass_blocks(
-                    program,
-                    blocks,
-                    insts,
-                    b_start,
-                    b_count,
-                    l_start,
-                    l_count,
-                    inst_base,
-                    inst_span,
-                    depth,
-                    inst_masks,
-                    local_masks,
-                    0u64,
-                    false
-                );
+                let changed: bool8 = step_wave_slots(program, machines, wave_start, wave_limit, wave_start, active_ro, cache, false);
                 match !changed {
                     true -> true,
-                    false ->
-                        run_fixpoint(
-                            program,
-                            blocks,
-                            insts,
-                            b_start,
-                            b_count,
-                            l_start,
-                            l_count,
-                            inst_base,
-                            inst_span,
-                            depth,
-                            inst_masks,
-                            local_masks,
-                            iters_left - 1u32
-                        )
+                    false -> run_wave_fixpoint(program, machines, wave_start, wave_limit, active_ro, cache, iters_left - 1u32)
                 }
             }
         };
         out
     }
 
-    machine pass_blocks(
+    machine step_wave_slots(
         program: @|lp_ir|::LoweredProgram,
-        blocks: @[|lp_ir|::LoweredBlock],
-        insts: @[|lp_ir|::LoweredInst],
-        b_start: u64,
-        b_count: u64,
-        l_start: u64,
-        l_count: u64,
-        inst_base: u64,
-        inst_span: u64,
-        depth: u32,
-        inst_masks: @mutable [u64],
-        local_masks: @mutable [u64],
-        b_off: u64,
+        machines: @[|lp_ir|::LoweredMachine],
+        wave_start: u64,
+        wave_limit: u64,
+        cursor: u64,
+        active_ro: @[u8],
+        cache: @mutable ResultLoanMaskCache,
         changed: bool8
     ) -> bool8
-        requires b_start <=
-        blocks.length && b_count <=
-        blocks.length - b_start && b_off <= b_count && depth > 0u32
-        terminates by b_count - b_off
+        requires wave_start <= cursor && cursor <= wave_limit && wave_limit <= machines.length
+        terminates by wave_limit - cursor
         reaches |virtual_memory|::OsPageMemory
     {
-        let out: bool8 = match b_off == b_count {
+        let out: bool8 = match cursor == wave_limit {
             true -> changed,
             false -> {
-                let blk: |lp_ir|::LoweredBlock = blocks[b_start + b_off];
-                let i_start: u64 = blk.inst_start as u64;
-                let i_count: u64 = blk.inst_count as u64;
-                let c1: bool8 = match i_start <= insts.length && i_count <= insts.length - i_start {
-                    false -> changed,
-                    true -> pass_insts(program, insts, i_start, i_count, l_start, l_count, inst_base, inst_span, depth, inst_masks, local_masks, 0u64, changed)
-                };
-                let c2: bool8 = match blk.terminator_kind == |lp_ir|::TERM_JUMP && blk.term_val_a != 0u32 && blk.term_target_true > 0u32 {
-                    false -> c1,
-                    true -> {
-                        let t_slot: u64 = (blk.term_target_true - 1u32) as u64;
-                        match t_slot < blocks.length {
-                            false -> c1,
+                let rel: u64 = cursor - wave_start;
+                let is_active: bool8 = rel < active_ro.length && active_ro[rel] != 0u8;
+                let next_changed: bool8 = match !is_active {
+                    true -> changed,
+                    false -> {
+                        let computed: u64 = analyze_callee_return_mask_with_cache(
+                            program,
+                            machines[cursor],
+                            |dynamic_buffer|::as_slice::<u64>(@cache.masks),
+                            |dynamic_buffer|::as_slice::<u8>(@cache.known)
+                        );
+                        let masks_mut: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable cache.masks);
+                        match cursor < masks_mut.length {
+                            false -> changed,
                             true -> {
-                                let tblk: |lp_ir|::LoweredBlock = blocks[t_slot];
-                                let ti_start: u64 = tblk.inst_start as u64;
-                                match tblk.inst_count > 0u32 && ti_start < insts.length && insts[ti_start].op == |lp_ir|::OP_BLOCK_PARAM {
-                                    false -> c1,
+                                let prev: u64 = masks_mut[cursor];
+                                let joined: u64 = prev | computed;
+                                match joined != prev {
                                     true -> {
-                                        let arg_m: u64 = read_inst_mask(@$inst_masks, blk.term_val_a, inst_base, inst_span);
-                                        let bp_idx: u64 = ti_start -| inst_base;
-                                        match bp_idx < inst_masks.length {
-                                            false -> c1,
-                                            true -> {
-                                                let prev: u64 = inst_masks[bp_idx];
-                                                let merged: u64 = prev | arg_m;
-                                                inst_masks[bp_idx] = merged;
-                                                c1 || merged != prev
-                                            }
+                                        masks_mut[cursor] = joined;
+                                        true
+                                    },
+                                    false -> changed
+                                }
+                            }
+                        }
+                    }
+                };
+                step_wave_slots(program, machines, wave_start, wave_limit, cursor + 1u64, active_ro, cache, next_changed)
+            }
+        };
+        out
+    }
+
+    machine fail_close_active_slots(
+        wave_start: u64,
+        wave_limit: u64,
+        cursor: u64,
+        active_ro: @[u8],
+        masks_mut: @mutable [u64]
+    ) -> bool8
+        requires wave_start <= cursor && cursor <= wave_limit
+        terminates by wave_limit - cursor
+        reaches none
+    {
+        let out: bool8 = match cursor == wave_limit {
+            true -> true,
+            false -> {
+                let rel: u64 = cursor - wave_start;
+                match rel < active_ro.length && active_ro[rel] != 0u8 && cursor < masks_mut.length {
+                    true -> {
+                        masks_mut[cursor] = ALL_LOAN_PARAM_MASK;
+                    },
+                    false -> {}
+                };
+                fail_close_active_slots(wave_start, wave_limit, cursor + 1u64, active_ro, masks_mut)
+            }
+        };
+        out
+    }
+}
+
+machine analyze_callee_return_mask_with_cache(
+    program: @|lp_ir|::LoweredProgram,
+    callee: |lp_ir|::LoweredMachine,
+    cache_masks: @[u64],
+    cache_known: @[u8]
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    let blocks: @[|lp_ir|::LoweredBlock] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredBlock>(@program.blocks);
+    let insts: @[|lp_ir|::LoweredInst] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredInst>(@program.insts);
+    let locals: @[|lp_ir|::LoweredLocal] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredLocal>(@program.locals);
+    let b_start: u64 = callee.block_start as u64;
+    let b_count: u64 = callee.block_count as u64;
+    let l_start: u64 = callee.local_start as u64;
+    let l_count: u64 = callee.local_count as u64;
+    let outcome: u64 = match b_start > blocks.length || b_count > blocks.length - b_start || l_start > locals.length || l_count > locals.length - l_start {
+        true -> ALL_LOAN_PARAM_MASK,
+        false -> {
+            let bounds: [u64; 3] = compute_machine_inst_bounds(blocks, b_start, b_start + b_count, false, 0u64, 0u64);
+            let inst_base: u64 = bounds[1u64];
+            let inst_span: u64 = match bounds[0u64] != 0u64 && bounds[2u64] >= inst_base {
+                true -> bounds[2u64] - inst_base,
+                false -> 0u64
+            };
+            match inst_span == 0u64 {
+                true -> 0u64,
+                false ->
+                    match |dynamic_buffer|::allocate_zeroed::<u64>(inst_span) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> ALL_LOAN_PARAM_MASK,
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as im_init } -> {
+                            mutable inst_masks: |dynamic_buffer|::DynamicBuffer<u64> = move im_init;
+                            let local_alloc: u64 = match l_count == 0u64 {
+                                true -> 1u64,
+                                false -> l_count
+                            };
+                            let res_mask: u64 = match |dynamic_buffer|::allocate_zeroed::<u64>(local_alloc) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> ALL_LOAN_PARAM_MASK,
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as lm_init } -> {
+                                    mutable local_masks: |dynamic_buffer|::DynamicBuffer<u64> = move lm_init;
+                                    _ = seed_param_masks(locals, l_start, l_count, 0u64, 0u64, |dynamic_buffer|::as_mut_slice::<u64>(@mutable local_masks));
+                                    let converged: bool8 = run_fixpoint(
+                                        program,
+                                        blocks,
+                                        insts,
+                                        b_start,
+                                        b_count,
+                                        l_start,
+                                        l_count,
+                                        inst_base,
+                                        inst_span,
+                                        cache_masks,
+                                        cache_known,
+                                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable inst_masks),
+                                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable local_masks),
+                                        8u32
+                                    );
+                                    let final_mask: u64 = match converged {
+                                        false -> ALL_LOAN_PARAM_MASK,
+                                        true ->
+                                            collect_return_masks(
+                                                program,
+                                                callee,
+                                                blocks,
+                                                b_start,
+                                                b_count,
+                                                inst_base,
+                                                inst_span,
+                                                cache_masks,
+                                                cache_known,
+                                                |dynamic_buffer|::as_slice::<u64>(@inst_masks),
+                                                0u64,
+                                                0u64
+                                            )
+                                    };
+                                    |dynamic_buffer|::release::<u64>(move local_masks);
+                                    final_mask
+                                }
+                            };
+                            |dynamic_buffer|::release::<u64>(move inst_masks);
+                            res_mask
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine seed_param_masks(
+    locals: @[|lp_ir|::LoweredLocal],
+    l_start: u64,
+    l_count: u64,
+    cursor: u64,
+    param_idx: u64,
+    local_masks: @mutable [u64]
+) -> bool8
+    requires l_start <= locals.length && l_count <= locals.length - l_start && cursor <= l_count
+    terminates by l_count - cursor
+    reaches none
+{
+    let done: bool8 = match cursor < l_count {
+        false -> true,
+        true -> {
+            let is_p: bool8 = locals[l_start + cursor].is_param;
+            let next_p: u64 = match is_p {
+                false -> param_idx,
+                true -> {
+                    match cursor < local_masks.length {
+                        true -> {
+                            local_masks[cursor] = match param_idx < 64u64 {
+                                true -> 1u64 << param_idx,
+                                false -> ALL_LOAN_PARAM_MASK
+                            };
+                        },
+                        false -> {}
+                    };
+                    param_idx +| 1u64
+                }
+            };
+            seed_param_masks(locals, l_start, l_count, cursor + 1u64, next_p, local_masks)
+        }
+    };
+    done
+}
+
+machine read_inst_mask(
+    inst_masks: @[u64],
+    val_id: u32,
+    inst_base: u64,
+    inst_span: u64
+) -> u64
+    reaches none
+{
+    let idx: u64 = map_inst_to_idx(val_id, inst_base, inst_span);
+    let out: u64 = match idx < inst_masks.length {
+        true -> inst_masks[idx],
+        false -> 0u64
+    };
+    out
+}
+
+machine union_args_mask(
+    program: @|lp_ir|::LoweredProgram,
+    inst_masks: @[u64],
+    arg_start: u64,
+    arg_count: u64,
+    cursor: u64,
+    inst_base: u64,
+    inst_span: u64,
+    sel_mask: u64,
+    acc: u64
+) -> u64
+    requires cursor <= arg_count
+    terminates by arg_count - cursor
+    reaches none
+{
+    let out: u64 = match cursor == arg_count {
+        true -> acc,
+        false -> {
+            let take: bool8 = cursor >= 64u64 || ((sel_mask >> cursor) & 1u64) != 0u64;
+            let next_acc: u64 = match take {
+                false -> acc,
+                true -> acc | read_inst_mask(inst_masks, |lp_ir|::args_at(program, arg_start +| cursor), inst_base, inst_span)
+            };
+            union_args_mask(program, inst_masks, arg_start, arg_count, cursor + 1u64, inst_base, inst_span, sel_mask, next_acc)
+        }
+    };
+    out
+}
+
+machine trace_write_base_local(
+    insts: @[|lp_ir|::LoweredInst],
+    val_id: u32,
+    steps: u32
+) -> u32
+    terminates by steps
+    reaches none
+{
+    let out: u32 = match steps == 0u32 || val_id == 0u32 || ((val_id - 1u32) as u64) >= insts.length {
+        true -> 0u32,
+        false -> {
+            let ci: |lp_ir|::LoweredInst = insts[(val_id - 1u32) as u64];
+            match {
+                ci.op == |lp_ir|::OP_LOAD_LOCAL || ci.op == |lp_ir|::OP_PARAM -> ci.arg_a,
+                ci.op == |lp_ir|::OP_BORROW || ci.op == |lp_ir|::OP_BORROW_AT || ci.op == |lp_ir|::OP_DEREF || ci.op == |lp_ir|::OP_UPGRADE_MUTABILITY || ci.op == |lp_ir|::OP_FIELD_READ || ci.op == |lp_ir|::OP_INDEX_READ || ci.op == |lp_ir|::OP_COLLECTION_WINDOW ->
+                    trace_write_base_local(insts, ci.arg_a, steps - 1u32),
+                _ -> 0u32
+            }
+        }
+    };
+    out
+}
+
+machine run_fixpoint(
+    program: @|lp_ir|::LoweredProgram,
+    blocks: @[|lp_ir|::LoweredBlock],
+    insts: @[|lp_ir|::LoweredInst],
+    b_start: u64,
+    b_count: u64,
+    l_start: u64,
+    l_count: u64,
+    inst_base: u64,
+    inst_span: u64,
+    cache_masks: @[u64],
+    cache_known: @[u8],
+    inst_masks: @mutable [u64],
+    local_masks: @mutable [u64],
+    iters_left: u32
+) -> bool8
+    requires b_start <=
+    blocks.length && b_count <=
+    blocks.length - b_start
+    terminates by iters_left
+    reaches |virtual_memory|::OsPageMemory
+{
+    let out: bool8 = match iters_left == 0u32 {
+        true -> false,
+        false -> {
+            let changed: bool8 = pass_blocks(
+                program,
+                blocks,
+                insts,
+                b_start,
+                b_count,
+                l_start,
+                l_count,
+                inst_base,
+                inst_span,
+                cache_masks,
+                cache_known,
+                inst_masks,
+                local_masks,
+                0u64,
+                false
+            );
+            match !changed {
+                true -> true,
+                false ->
+                    run_fixpoint(
+                        program,
+                        blocks,
+                        insts,
+                        b_start,
+                        b_count,
+                        l_start,
+                        l_count,
+                        inst_base,
+                        inst_span,
+                        cache_masks,
+                        cache_known,
+                        inst_masks,
+                        local_masks,
+                        iters_left - 1u32
+                    )
+            }
+        }
+    };
+    out
+}
+
+machine pass_blocks(
+    program: @|lp_ir|::LoweredProgram,
+    blocks: @[|lp_ir|::LoweredBlock],
+    insts: @[|lp_ir|::LoweredInst],
+    b_start: u64,
+    b_count: u64,
+    l_start: u64,
+    l_count: u64,
+    inst_base: u64,
+    inst_span: u64,
+    cache_masks: @[u64],
+    cache_known: @[u8],
+    inst_masks: @mutable [u64],
+    local_masks: @mutable [u64],
+    b_off: u64,
+    changed: bool8
+) -> bool8
+    requires b_start <=
+    blocks.length && b_count <=
+    blocks.length - b_start && b_off <= b_count
+    terminates by b_count - b_off
+    reaches |virtual_memory|::OsPageMemory
+{
+    let out: bool8 = match b_off == b_count {
+        true -> changed,
+        false -> {
+            let blk: |lp_ir|::LoweredBlock = blocks[b_start + b_off];
+            let i_start: u64 = blk.inst_start as u64;
+            let i_count: u64 = blk.inst_count as u64;
+            let c1: bool8 = match i_start <= insts.length && i_count <= insts.length - i_start {
+                false -> changed,
+                true ->
+                    pass_insts(
+                        program,
+                        insts,
+                        i_start,
+                        i_count,
+                        l_start,
+                        l_count,
+                        inst_base,
+                        inst_span,
+                        cache_masks,
+                        cache_known,
+                        inst_masks,
+                        local_masks,
+                        0u64,
+                        changed
+                    )
+            };
+            let c2: bool8 = match blk.terminator_kind == |lp_ir|::TERM_JUMP && blk.term_val_a != 0u32 && blk.term_target_true > 0u32 {
+                false -> c1,
+                true -> {
+                    let t_slot: u64 = (blk.term_target_true - 1u32) as u64;
+                    match t_slot < blocks.length {
+                        false -> c1,
+                        true -> {
+                            let tblk: |lp_ir|::LoweredBlock = blocks[t_slot];
+                            let ti_start: u64 = tblk.inst_start as u64;
+                            match tblk.inst_count > 0u32 && ti_start < insts.length && insts[ti_start].op == |lp_ir|::OP_BLOCK_PARAM {
+                                false -> c1,
+                                true -> {
+                                    let arg_m: u64 = read_inst_mask(@$inst_masks, blk.term_val_a, inst_base, inst_span);
+                                    let bp_idx: u64 = ti_start -| inst_base;
+                                    match bp_idx < inst_masks.length {
+                                        false -> c1,
+                                        true -> {
+                                            let prev: u64 = inst_masks[bp_idx];
+                                            let merged: u64 = prev | arg_m;
+                                            inst_masks[bp_idx] = merged;
+                                            c1 || merged != prev
                                         }
                                     }
                                 }
                             }
                         }
                     }
-                };
-                pass_blocks(program, blocks, insts, b_start, b_count, l_start, l_count, inst_base, inst_span, depth, inst_masks, local_masks, b_off + 1u64, c2)
-            }
-        };
-        out
-    }
+                }
+            };
+            pass_blocks(
+                program,
+                blocks,
+                insts,
+                b_start,
+                b_count,
+                l_start,
+                l_count,
+                inst_base,
+                inst_span,
+                cache_masks,
+                cache_known,
+                inst_masks,
+                local_masks,
+                b_off + 1u64,
+                c2
+            )
+        }
+    };
+    out
+}
 
-    machine pass_insts(
-        program: @|lp_ir|::LoweredProgram,
-        insts: @[|lp_ir|::LoweredInst],
-        i_start: u64,
-        i_count: u64,
-        l_start: u64,
-        l_count: u64,
-        inst_base: u64,
-        inst_span: u64,
-        depth: u32,
-        inst_masks: @mutable [u64],
-        local_masks: @mutable [u64],
-        pos: u64,
-        changed: bool8
-    ) -> bool8
-        requires i_start <= insts.length && i_count <= insts.length - i_start && pos <= i_count && depth > 0u32
-        terminates by i_count - pos
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let out: bool8 = match pos == i_count {
-            true -> changed,
-            false -> {
-                let g_idx: u64 = i_start + pos;
-                let idx: u64 = g_idx -| inst_base;
-                let ci: |lp_ir|::LoweredInst = insts[g_idx];
-                let op: u8 = ci.op;
-                let step_changed: bool8 = match {
-                    op == |lp_ir|::OP_STORE_LOCAL -> {
-                        let ls: u64 = map_local_to_slot(ci.arg_a, l_start, l_count);
-                        let vm: u64 = read_inst_mask(@$inst_masks, ci.arg_b, inst_base, inst_span);
-                        match ls < local_masks.length {
-                            false -> false,
-                            true -> {
-                                let prev: u64 = local_masks[ls];
-                                let merged: u64 = prev | vm;
-                                local_masks[ls] = merged;
-                                merged != prev
-                            }
-                        }
-                    },
-                    op == |lp_ir|::OP_FIELD_WRITE || op == |lp_ir|::OP_INDEX_WRITE -> {
-                        let rhs_v: u32 = match op == |lp_ir|::OP_FIELD_WRITE {
-                            true -> ci.arg_b,
-                            false -> (ci.imm_u64 & 4294967295u64) as u32
-                        };
-                        let vm: u64 = read_inst_mask(@$inst_masks, rhs_v, inst_base, inst_span);
-                        let base_l: u32 = trace_write_base_local(insts, ci.arg_a, 8u32);
-                        let ls: u64 = map_local_to_slot(base_l, l_start, l_count);
-                        match vm != 0u64 && ls < local_masks.length {
-                            false -> false,
-                            true -> {
-                                let prev: u64 = local_masks[ls];
-                                let merged: u64 = prev | vm;
-                                local_masks[ls] = merged;
-                                merged != prev
-                            }
-                        }
-                    },
-                    _ -> {
-                        let new_m: u64 = match {
-                            op == |lp_ir|::OP_PARAM || op == |lp_ir|::OP_LOAD_LOCAL -> {
-                                let ls: u64 = map_local_to_slot(ci.arg_a, l_start, l_count);
-                                match ls < local_masks.length {
-                                    true -> local_masks[ls],
-                                    false -> 0u64
-                                }
-                            },
-                            op == |lp_ir|::OP_BLOCK_PARAM ->
-                                match idx < inst_masks.length {
-                                    true -> inst_masks[idx],
-                                    false -> 0u64
-                                },
-                            op == |lp_ir|::OP_BORROW || op == |lp_ir|::OP_BORROW_AT || op == |lp_ir|::OP_DEREF || op == |lp_ir|::OP_UPGRADE_MUTABILITY || op == |lp_ir|::OP_FIELD_READ || op == |lp_ir|::OP_INDEX_READ || op == |lp_ir|::OP_COLLECTION_WINDOW || op == |lp_ir|::OP_CAST ->
-                                read_inst_mask(@$inst_masks, ci.arg_a, inst_base, inst_span),
-                            op == |lp_ir|::OP_STRUCT_INIT || op == |lp_ir|::OP_CASE_INIT || op == |lp_ir|::OP_ARRAY_INIT ->
-                                union_args_mask(program, @$inst_masks, ci.arg_a as u64, ci.arg_b as u64, 0u64, inst_base, inst_span, ALL_LOAN_PARAM_MASK, 0u64),
-                            op == |lp_ir|::OP_CALL ->
-                                match !type_contains_reference_depth(program, ci.type_id, 8u32) {
-                                    true -> 0u64,
-                                    false -> {
-                                        let sub_mask: u64 = sub_callee_shallow_param_mask(program, ci.arg_a);
-                                        union_args_mask(program, @$inst_masks, ci.arg_b as u64, ci.imm_u64, 0u64, inst_base, inst_span, sub_mask, 0u64)
-                                    }
-                                },
-                            op == |lp_ir|::OP_BOUNDARY_CALL || op == |lp_ir|::OP_INDIRECT_CALL ->
-                                match !type_contains_reference_depth(program, ci.type_id, 8u32) {
-                                    true -> 0u64,
-                                    false ->
-                                        union_args_mask(
-                                            program,
-                                            @$inst_masks,
-                                            ci.arg_b as u64,
-                                            ci.imm_u64,
-                                            0u64,
-                                            inst_base,
-                                            inst_span,
-                                            ALL_LOAN_PARAM_MASK,
-                                            0u64
-                                        )
-                                },
-                            op == |lp_ir|::OP_CONST_UINT || op == |lp_ir|::OP_CONST_INT || op == |lp_ir|::OP_CONST_BOOL || op == |lp_ir|::OP_CONST_BYTES || op == |lp_ir|::OP_SIZE_OF || op == |lp_ir|::OP_ALIGN_OF || op == |lp_ir|::OP_CASE_TEST || op == |lp_ir|::OP_BYTE_PREDICATE ->
-                                0u64,
-                            _ ->
-                                match type_contains_reference_depth(program, ci.type_id, 8u32) {
-                                    true -> ALL_LOAN_PARAM_MASK,
-                                    false -> 0u64
-                                }
-                        };
-                        match idx < inst_masks.length {
-                            false -> false,
-                            true -> {
-                                let prev: u64 = inst_masks[idx];
-                                let merged: u64 = prev | new_m;
-                                inst_masks[idx] = merged;
-                                merged != prev
-                            }
+machine pass_insts(
+    program: @|lp_ir|::LoweredProgram,
+    insts: @[|lp_ir|::LoweredInst],
+    i_start: u64,
+    i_count: u64,
+    l_start: u64,
+    l_count: u64,
+    inst_base: u64,
+    inst_span: u64,
+    cache_masks: @[u64],
+    cache_known: @[u8],
+    inst_masks: @mutable [u64],
+    local_masks: @mutable [u64],
+    pos: u64,
+    changed: bool8
+) -> bool8
+    requires i_start <= insts.length && i_count <= insts.length - i_start && pos <= i_count
+    terminates by i_count - pos
+    reaches |virtual_memory|::OsPageMemory
+{
+    let out: bool8 = match pos == i_count {
+        true -> changed,
+        false -> {
+            let g_idx: u64 = i_start + pos;
+            let idx: u64 = g_idx -| inst_base;
+            let ci: |lp_ir|::LoweredInst = insts[g_idx];
+            let op: u8 = ci.op;
+            let step_changed: bool8 = match {
+                op == |lp_ir|::OP_STORE_LOCAL -> {
+                    let ls: u64 = map_local_to_slot(ci.arg_a, l_start, l_count);
+                    let vm: u64 = read_inst_mask(@$inst_masks, ci.arg_b, inst_base, inst_span);
+                    match ls < local_masks.length {
+                        false -> false,
+                        true -> {
+                            let prev: u64 = local_masks[ls];
+                            let merged: u64 = prev | vm;
+                            local_masks[ls] = merged;
+                            merged != prev
                         }
                     }
-                };
-                pass_insts(
-                    program,
-                    insts,
-                    i_start,
-                    i_count,
-                    l_start,
-                    l_count,
-                    inst_base,
-                    inst_span,
-                    depth,
-                    inst_masks,
-                    local_masks,
-                    pos + 1u64,
-                    changed || step_changed
-                )
-            }
-        };
-        out
-    }
-
-    machine collect_return_masks(
-        program: @|lp_ir|::LoweredProgram,
-        callee: |lp_ir|::LoweredMachine,
-        blocks: @[|lp_ir|::LoweredBlock],
-        b_start: u64,
-        b_count: u64,
-        inst_base: u64,
-        inst_span: u64,
-        depth: u32,
-        inst_masks: @[u64],
-        b_off: u64,
-        acc: u64
-    ) -> u64
-        requires b_start <=
-        blocks.length && b_count <=
-        blocks.length - b_start && b_off <= b_count && depth > 0u32
-        terminates by b_count - b_off
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let out: u64 = match b_off == b_count {
-            true -> acc,
-            false -> {
-                let blk: |lp_ir|::LoweredBlock = blocks[b_start + b_off];
-                let step_m: u64 = match {
-                    blk.terminator_kind == |lp_ir|::TERM_RETURN -> read_inst_mask(inst_masks, blk.term_val_a, inst_base, inst_span),
-                    blk.terminator_kind == |lp_ir|::TERM_TAIL_CALL ->
-                        match !type_contains_reference_depth(program, callee.return_type, 8u32) {
-                            true -> 0u64,
-                            false -> {
-                                let sub_mask: u64 = sub_callee_shallow_param_mask(program, blk.term_val_a);
-                                union_args_mask(
-                                    program,
-                                    inst_masks,
-                                    blk.term_val_b as u64,
-                                    blk.term_target_true as u64,
-                                    0u64,
-                                    inst_base,
-                                    inst_span,
-                                    sub_mask,
-                                    0u64
-                                )
+                },
+                op == |lp_ir|::OP_FIELD_WRITE || op == |lp_ir|::OP_INDEX_WRITE -> {
+                    let rhs_v: u32 = match op == |lp_ir|::OP_FIELD_WRITE {
+                        true -> ci.arg_b,
+                        false -> (ci.imm_u64 & 4294967295u64) as u32
+                    };
+                    let vm: u64 = read_inst_mask(@$inst_masks, rhs_v, inst_base, inst_span);
+                    let base_l: u32 = trace_write_base_local(insts, ci.arg_a, 8u32);
+                    let ls: u64 = map_local_to_slot(base_l, l_start, l_count);
+                    match vm != 0u64 && ls < local_masks.length {
+                        false -> false,
+                        true -> {
+                            let prev: u64 = local_masks[ls];
+                            let merged: u64 = prev | vm;
+                            local_masks[ls] = merged;
+                            merged != prev
+                        }
+                    }
+                },
+                _ -> {
+                    let new_m: u64 = match {
+                        op == |lp_ir|::OP_PARAM || op == |lp_ir|::OP_LOAD_LOCAL -> {
+                            let ls: u64 = map_local_to_slot(ci.arg_a, l_start, l_count);
+                            match ls < local_masks.length {
+                                true -> local_masks[ls],
+                                false -> 0u64
                             }
                         },
-                    _ -> 0u64
-                };
-                collect_return_masks(program, callee, blocks, b_start, b_count, inst_base, inst_span, depth, inst_masks, b_off + 1u64, acc | step_m)
-            }
-        };
-        out
-    }
+                        op == |lp_ir|::OP_BLOCK_PARAM ->
+                            match idx < inst_masks.length {
+                                true -> inst_masks[idx],
+                                false -> 0u64
+                            },
+                        op == |lp_ir|::OP_BORROW || op == |lp_ir|::OP_BORROW_AT || op == |lp_ir|::OP_DEREF || op == |lp_ir|::OP_UPGRADE_MUTABILITY || op == |lp_ir|::OP_FIELD_READ || op == |lp_ir|::OP_INDEX_READ || op == |lp_ir|::OP_COLLECTION_WINDOW || op == |lp_ir|::OP_CAST ->
+                            read_inst_mask(@$inst_masks, ci.arg_a, inst_base, inst_span),
+                        op == |lp_ir|::OP_STRUCT_INIT || op == |lp_ir|::OP_CASE_INIT || op == |lp_ir|::OP_ARRAY_INIT ->
+                            union_args_mask(program, @$inst_masks, ci.arg_a as u64, ci.arg_b as u64, 0u64, inst_base, inst_span, ALL_LOAN_PARAM_MASK, 0u64),
+                        op == |lp_ir|::OP_CALL ->
+                            match !type_contains_reference_depth(program, ci.type_id, 8u32) {
+                                true -> 0u64,
+                                false -> {
+                                    let sub_mask: u64 = lookup_cached_callee_result_loan_mask(program, cache_masks, cache_known, ci.arg_a);
+                                    union_args_mask(program, @$inst_masks, ci.arg_b as u64, ci.imm_u64, 0u64, inst_base, inst_span, sub_mask, 0u64)
+                                }
+                            },
+                        op == |lp_ir|::OP_BOUNDARY_CALL || op == |lp_ir|::OP_INDIRECT_CALL ->
+                            match !type_contains_reference_depth(program, ci.type_id, 8u32) {
+                                true -> 0u64,
+                                false ->
+                                    union_args_mask(program, @$inst_masks, ci.arg_b as u64, ci.imm_u64, 0u64, inst_base, inst_span, ALL_LOAN_PARAM_MASK, 0u64)
+                            },
+                        op == |lp_ir|::OP_CONST_UINT || op == |lp_ir|::OP_CONST_INT || op == |lp_ir|::OP_CONST_BOOL || op == |lp_ir|::OP_CONST_BYTES || op == |lp_ir|::OP_SIZE_OF || op == |lp_ir|::OP_ALIGN_OF || op == |lp_ir|::OP_CASE_TEST || op == |lp_ir|::OP_BYTE_PREDICATE ->
+                            0u64,
+                        _ ->
+                            match type_contains_reference_depth(program, ci.type_id, 8u32) {
+                                true -> ALL_LOAN_PARAM_MASK,
+                                false -> 0u64
+                            }
+                    };
+                    match idx < inst_masks.length {
+                        false -> false,
+                        true -> {
+                            let prev: u64 = inst_masks[idx];
+                            let merged: u64 = prev | new_m;
+                            inst_masks[idx] = merged;
+                            merged != prev
+                        }
+                    }
+                }
+            };
+            pass_insts(
+                program,
+                insts,
+                i_start,
+                i_count,
+                l_start,
+                l_count,
+                inst_base,
+                inst_span,
+                cache_masks,
+                cache_known,
+                inst_masks,
+                local_masks,
+                pos + 1u64,
+                changed || step_changed
+            )
+        }
+    };
+    out
+}
+
+machine collect_return_masks(
+    program: @|lp_ir|::LoweredProgram,
+    callee: |lp_ir|::LoweredMachine,
+    blocks: @[|lp_ir|::LoweredBlock],
+    b_start: u64,
+    b_count: u64,
+    inst_base: u64,
+    inst_span: u64,
+    cache_masks: @[u64],
+    cache_known: @[u8],
+    inst_masks: @[u64],
+    b_off: u64,
+    acc: u64
+) -> u64
+    requires b_start <=
+    blocks.length && b_count <=
+    blocks.length - b_start && b_off <= b_count
+    terminates by b_count - b_off
+    reaches |virtual_memory|::OsPageMemory
+{
+    let out: u64 = match b_off == b_count {
+        true -> acc,
+        false -> {
+            let blk: |lp_ir|::LoweredBlock = blocks[b_start + b_off];
+            let step_m: u64 = match {
+                blk.terminator_kind == |lp_ir|::TERM_RETURN -> read_inst_mask(inst_masks, blk.term_val_a, inst_base, inst_span),
+                blk.terminator_kind == |lp_ir|::TERM_TAIL_CALL ->
+                    match !type_contains_reference_depth(program, callee.return_type, 8u32) {
+                        true -> 0u64,
+                        false -> {
+                            let sub_mask: u64 = lookup_cached_callee_result_loan_mask(program, cache_masks, cache_known, blk.term_val_a);
+                            union_args_mask(program, inst_masks, blk.term_val_b as u64, blk.term_target_true as u64, 0u64, inst_base, inst_span, sub_mask, 0u64)
+                        }
+                    },
+                _ -> 0u64
+            };
+            collect_return_masks(
+                program,
+                callee,
+                blocks,
+                b_start,
+                b_count,
+                inst_base,
+                inst_span,
+                cache_masks,
+                cache_known,
+                inst_masks,
+                b_off + 1u64,
+                acc | step_m
+            )
+        }
+    };
+    out
 }
 
 machine map_inst_to_idx(
@@ -3919,6 +4224,8 @@ machine build_provenance_and_loans(
     insts: @[|lp_ir|::LoweredInst],
     inst_base: u64,
     inst_span: u64,
+    result_loan_masks: @[u64],
+    result_loan_known: @[u8],
     buffers: @mutable MachineLoanBuffers
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
@@ -3950,6 +4257,8 @@ machine build_provenance_and_loans(
                         l_count,
                         inst_base,
                         inst_span,
+                        result_loan_masks,
+                        result_loan_known,
                         buffers,
                         @mutable local_bounds,
                         true,
@@ -3969,6 +4278,8 @@ machine build_provenance_and_loans(
                                 l_count,
                                 inst_base,
                                 inst_span,
+                                result_loan_masks,
+                                result_loan_known,
                                 buffers,
                                 @mutable local_bounds,
                                 false,
@@ -4085,6 +4396,8 @@ machine build_provenance_and_loans(
         l_count: u64,
         inst_base: u64,
         inst_span: u64,
+        result_loan_masks: @[u64],
+        result_loan_known: @[u8],
         buffers: @mutable MachineLoanBuffers,
         local_bounds: @mutable |dynamic_buffer|::DynamicBuffer<LocalBoundSlot>,
         emit_loans: bool8,
@@ -4635,7 +4948,10 @@ machine build_provenance_and_loans(
                                 };
                                 match ret_has_ref {
                                     true -> {
-                                        let call_param_mask: u64 = callee_result_loan_param_mask(program, inst.arg_a, 4u32);
+                                        let call_param_mask: u64 = match result_loan_known.length > 0u64 {
+                                            true -> lookup_cached_callee_result_loan_mask(program, result_loan_masks, result_loan_known, inst.arg_a),
+                                            false -> callee_result_loan_param_mask(program, inst.arg_a, 4u32)
+                                        };
                                         link_aggregate_args(program, inst.arg_b as u64, inst.imm_u64, 0u64, idx, inst_base, inst_span, call_param_mask, buffers)
                                     },
                                     false -> true
@@ -4668,6 +4984,8 @@ machine build_provenance_and_loans(
                             l_count,
                             inst_base,
                             inst_span,
+                            result_loan_masks,
+                            result_loan_known,
                             buffers,
                             local_bounds,
                             emit_loans,
@@ -4690,6 +5008,8 @@ machine build_provenance_and_loans(
         l_count: u64,
         inst_base: u64,
         inst_span: u64,
+        result_loan_masks: @[u64],
+        result_loan_known: @[u8],
         buffers: @mutable MachineLoanBuffers,
         local_bounds: @mutable |dynamic_buffer|::DynamicBuffer<LocalBoundSlot>,
         emit_loans: bool8,
@@ -4726,6 +5046,8 @@ machine build_provenance_and_loans(
                                     l_count,
                                     inst_base,
                                     inst_span,
+                                    result_loan_masks,
+                                    result_loan_known,
                                     buffers,
                                     local_bounds,
                                     emit_loans,
@@ -4748,6 +5070,8 @@ machine build_provenance_and_loans(
                             l_count,
                             inst_base,
                             inst_span,
+                            result_loan_masks,
+                            result_loan_known,
                             buffers,
                             local_bounds,
                             emit_loans,
@@ -8062,6 +8386,22 @@ public machine run_loan_phase_symbolic(
 ) -> LoanPhaseOutcome
     reaches |virtual_memory|::OsPageMemory
 {
+    let empty_masks: [u64; 0] = [];
+    let empty_known: [u8; 0] = [];
+    run_loan_phase_symbolic_with_cache(program, machine_slot, wave_span, graph, @empty_masks[..], @empty_known[..], out_discharged)
+}
+
+public machine run_loan_phase_symbolic_with_cache(
+    program: @|lp_ir|::LoweredProgram,
+    machine_slot: u64,
+    wave_span: |sym_tables|::MachineWaveSpan,
+    graph: @|kis|::SymbolicGraphDom,
+    result_loan_masks: @[u64],
+    result_loan_known: @[u8],
+    out_discharged: @mutable |dynamic_buffer|::DynamicBuffer<|sem_facts|::DischargedObligationRecord>
+) -> LoanPhaseOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
     let machines: @[|lp_ir|::LoweredMachine] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredMachine>(@program.machines);
     let blocks: @[|lp_ir|::LoweredBlock] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredBlock>(@program.blocks);
     let insts: @[|lp_ir|::LoweredInst] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredInst>(@program.insts);
@@ -8134,6 +8474,8 @@ public machine run_loan_phase_symbolic(
                                         b_count,
                                         inst_base,
                                         inst_span,
+                                        result_loan_masks,
+                                        result_loan_known,
                                         move bufs_init,
                                         out_discharged
                                     )
@@ -8158,6 +8500,8 @@ public machine run_loan_phase_symbolic(
         b_count: u64,
         inst_base: u64,
         inst_span: u64,
+        result_loan_masks: @[u64],
+        result_loan_known: @[u8],
         buffers_owned: MachineLoanBuffers,
         out_discharged: @mutable |dynamic_buffer|::DynamicBuffer<|sem_facts|::DischargedObligationRecord>
     ) -> LoanPhaseOutcome
@@ -8179,6 +8523,8 @@ public machine run_loan_phase_symbolic(
             b_count,
             inst_base,
             inst_span,
+            result_loan_masks,
+            result_loan_known,
             @mutable buffers
         );
         release_machine_loan_buffers(move buffers);
@@ -8212,6 +8558,8 @@ public machine run_loan_phase_symbolic(
         b_count: u64,
         inst_base: u64,
         inst_span: u64,
+        result_loan_masks: @[u64],
+        result_loan_known: @[u8],
         buffers: @mutable MachineLoanBuffers
     ) -> PhaseCheckResult
         requires b_start <=
@@ -8252,7 +8600,17 @@ public machine run_loan_phase_symbolic(
                 ),
             false -> {}
         };
-        let prov_ok: bool8 = build_provenance_and_loans(program, lowered_machine, blocks, insts, inst_base, inst_span, buffers);
+        let prov_ok: bool8 = build_provenance_and_loans(
+            program,
+            lowered_machine,
+            blocks,
+            insts,
+            inst_base,
+            inst_span,
+            result_loan_masks,
+            result_loan_known,
+            buffers
+        );
         let check_res: PhaseCheckResult = match !prov_ok {
             true -> phase_fail(LOAN_PHASE_ERR_ALLOC, 0u32, 0u32, 0u32),
             false -> {
