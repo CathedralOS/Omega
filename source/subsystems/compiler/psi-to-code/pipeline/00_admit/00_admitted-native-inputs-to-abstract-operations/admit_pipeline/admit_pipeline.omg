@@ -811,6 +811,50 @@ machine lower_operation_entry(
                         },
                         false -> |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP
                     },
+                |abstract_ir|::is_system_privilege_op(operation_kind) ->
+                    match source_operation.psi_operation != 0u64 && source_operation.overflow_policy == 0u8 && !source_operation.has_immediate
+                            && !source_operation.immediate_negative && source_operation.call_target_id == 0u64 && source_operation.literal.length == 0u64
+                            && |abstract_ir|::valid_system_privilege_op(
+                            input.target_arch,
+                            operation_kind,
+                            source_operation.register_class,
+                            source_operation.result_scalar_type,
+                            source_operation.result_value_id,
+                            source_operation.left_value_id,
+                            source_operation.right_value_id,
+                            source_operation.third_value_id,
+                            source_operation.auxiliary_kind,
+                            source_operation.storage_access_bytes,
+                            source_operation.immediate_magnitude,
+                            source_operation.obligation
+                        ) {
+                        true -> {
+                            write_plain_operation(source_operation, operation_kind, false, @mutable output_operations[destination_operation_index]);
+                            |abstract_ir|::ADMIT_OK
+                        },
+                        false -> |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP
+                    },
+                |abstract_ir|::is_secret_oblivious_op(operation_kind) ->
+                    match source_operation.psi_operation != 0u64 && source_operation.overflow_policy == 0u8 && !source_operation.has_immediate
+                            && !source_operation.immediate_negative && source_operation.call_target_id == 0u64 && source_operation.literal.length == 0u64
+                            && source_operation.storage_access_bytes == 0u8 && |abstract_ir|::valid_secret_oblivious_op(
+                            operation_kind,
+                            source_operation.register_class,
+                            source_operation.result_scalar_type,
+                            source_operation.result_value_id,
+                            source_operation.left_value_id,
+                            source_operation.right_value_id,
+                            source_operation.third_value_id,
+                            source_operation.auxiliary_kind,
+                            source_operation.immediate_magnitude,
+                            source_operation.obligation
+                        ) {
+                        true -> {
+                            write_plain_operation(source_operation, operation_kind, false, @mutable output_operations[destination_operation_index]);
+                            |abstract_ir|::ADMIT_OK
+                        },
+                        false -> |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP
+                    },
                 operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT ->
                     match source_operation.obligation == 0u64 && source_operation.overflow_policy == 0u8 && valid_constant(source_operation) {
                         true -> {
@@ -1739,9 +1783,10 @@ machine validate_and_lower_terminator(
         true -> function_blocks_start +| rel_other,
         false -> 0
     };
-    let destination_taken: u64 = match rel_taken > 0 {
-        true -> destination_blocks_start +| rel_taken,
-        false -> 0
+    let destination_taken: u64 = match {
+        kind == |abstract_ir|::ADMIT_TERM_TAIL -> block_input.true_target_block,
+        rel_taken > 0 -> destination_blocks_start +| rel_taken,
+        _ -> 0u64
     };
     let destination_other: u64 = match rel_other > 0 {
         true -> destination_blocks_start +| rel_other,
@@ -1753,10 +1798,11 @@ machine validate_and_lower_terminator(
     let returned: u8 = block_input.terminator_return_kind;
     let fields: |abstract_ir|::CallArgumentSpan = block_input.returned_fields;
     let multi: bool8 = kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE && result_fields > 1;
-    let copied_fields: SpanCopy = match multi && (fields.count as u64) == result_fields && block_input.terminator_value_id == 0 {
+    let tail_has_args: bool8 = kind == |abstract_ir|::ADMIT_TERM_TAIL && fields.count > 0u32 && block_input.terminator_value_id == 0u32;
+    let copied_fields: SpanCopy = match (multi && (fields.count as u64) == result_fields && block_input.terminator_value_id == 0u32) || tail_has_args {
         true -> admit_arguments(@input.arguments, admitted_arguments, fields, output_arguments, @mutable state.argument_count, require_exact_spans),
         false -> SpanCopy {
-                ok: !multi && fields.count == 0,
+                ok: !multi && (fields.count == 0u32 || kind == |abstract_ir|::ADMIT_TERM_TAIL),
                 span: |abstract_ir|::CallArgumentSpan { .. }
             }
     };
@@ -1809,6 +1855,11 @@ machine validate_and_lower_terminator(
         !empty -> false,
         kind == |abstract_ir|::ADMIT_TERM_CRASH ->
             block_input.terminator_value_id == 0 && block_input.true_target_block == 0 && block_input.false_target_block == 0,
+        kind == |abstract_ir|::ADMIT_TERM_TAIL ->
+            block_input.terminator_value_id == 0u32 && block_input.true_target_block != 0u64 && block_input.false_target_block == 0u64 && |scalar_lower|::check_return_terminator_kind(
+                function_result_kind,
+                returned
+            ) == |scalar_lower|::TERMINATOR_OK,
         kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE || kind == |abstract_ir|::ADMIT_TERM_RETURN_UNIT ->
             (kind == |abstract_ir|::ADMIT_TERM_RETURN_UNIT) == (returned == |scalar_lower|::MACHINE_RESULT_UNIT) && |scalar_lower|::check_return_terminator_kind(
                 function_result_kind,
@@ -1830,6 +1881,144 @@ machine validate_and_lower_terminator(
                 edge_structural_arg_count: block_input.edge_structural_arg_count
             };
             |abstract_ir|::ADMIT_OK
+        }
+    };
+    outcome
+}
+
+const SECRET_TRACK_MAX_VALUES: u64 = 4096u64;
+
+machine secret_bit_is_set(
+    bits: @[u64],
+    value_id: u64
+) -> bool8
+    requires bits.length == 64u64
+{
+    let outcome: bool8 = match value_id > 0u64 && value_id < SECRET_TRACK_MAX_VALUES {
+        false -> false,
+        true -> {
+            let word_index: u64 = value_id >> 6u64;
+            let bit_index: u64 = value_id & 63u64;
+            ((bits[word_index] >> bit_index) & 1u64) != 0u64
+        }
+    };
+    outcome
+}
+
+machine secret_bit_set(
+    bits: @mutable [u64],
+    value_id: u64
+) -> bool8
+    requires bits.length == 64u64
+{
+    let outcome: bool8 = match value_id == 0u64 {
+        true -> true,
+        false ->
+            match value_id < SECRET_TRACK_MAX_VALUES {
+                false -> false,
+                true -> {
+                    let word_index: u64 = value_id >> 6u64;
+                    let bit_index: u64 = value_id & 63u64;
+                    bits[word_index] = bits[word_index] | (1u64 << bit_index);
+                    true
+                }
+            }
+    };
+    outcome
+}
+
+machine secret_bit_clear(
+    bits: @mutable [u64],
+    value_id: u64
+)
+    requires bits.length == 64u64
+{
+    let _: u8 = match value_id > 0u64 && value_id < SECRET_TRACK_MAX_VALUES {
+        true -> {
+            let word_index: u64 = value_id >> 6u64;
+            let bit_index: u64 = value_id & 63u64;
+            bits[word_index] = bits[word_index] & ((1u64 << bit_index) ^ 18446744073709551615u64);
+            0u8
+        },
+        false -> 0u8
+    };
+}
+
+machine block_has_secret_classify_loop(
+    operations: @[|abstract_ir|::AdmittedOpInput],
+    cursor: u64,
+    end: u64
+) -> bool8
+    requires cursor <= end && end <= operations.length
+    terminates by end - cursor
+{
+    transition {
+        cursor >= end -> false,
+        operations[cursor].operation_kind == |abstract_ir|::ADMIT_OP_SCALAR_CLASSIFY -> true,
+        _ -> block_has_secret_classify_loop(operations, cursor + 1u64, end)
+    }
+}
+
+machine verify_block_secret_ops_loop(
+    operations: @[|abstract_ir|::AdmittedOpInput],
+    cursor: u64,
+    end: u64,
+    bits: @mutable [u64]
+) -> bool8
+    requires cursor <= end && end <= operations.length && bits.length == 64u64
+    terminates by end - cursor
+{
+    let outcome: bool8 = match cursor >= end {
+        true -> true,
+        false -> {
+            let op: |abstract_ir|::AdmittedOpInput = operations[cursor];
+            let kind: u8 = op.operation_kind;
+            let left_secret: bool8 = secret_bit_is_set(@bits[..], op.left_value_id);
+            let right_secret: bool8 = secret_bit_is_set(@bits[..], op.right_value_id);
+            let third_secret: bool8 = secret_bit_is_set(@bits[..], op.third_value_id);
+            let any_operand_secret: bool8 = left_secret || right_secret || third_secret;
+            let step_ok: bool8 = match {
+                kind == |abstract_ir|::ADMIT_OP_SCALAR_CLASSIFY -> secret_bit_set(bits, op.result_value_id),
+                kind == |abstract_ir|::ADMIT_OP_SCALAR_DECLASSIFY -> {
+                    secret_bit_clear(bits, op.result_value_id);
+                    true
+                },
+                kind == |abstract_ir|::ADMIT_OP_DIV || kind == |abstract_ir|::ADMIT_OP_REM -> !any_operand_secret,
+                kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD || kind == |abstract_ir|::ADMIT_OP_STORE_FIELD -> !left_secret,
+                |abstract_ir|::is_core_resident_memory_op(kind) || |abstract_ir|::is_atomic_op(kind) -> !any_operand_secret,
+                any_operand_secret && op.result_value_id != 0u64 -> secret_bit_set(bits, op.result_value_id),
+                _ -> true
+            };
+            match step_ok {
+                false -> false,
+                true -> verify_block_secret_ops_loop(operations, cursor + 1u64, end, bits)
+            }
+        }
+    };
+    outcome
+}
+
+machine verify_block_secret_oblivious(
+    operations: @[|abstract_ir|::AdmittedOpInput],
+    ops_start: u64,
+    ops_end: u64,
+    block_input: @|abstract_ir|::AdmittedBlockInput
+) -> bool8
+    requires ops_start <= ops_end && ops_end <= operations.length
+{
+    let outcome: bool8 = match block_has_secret_classify_loop(operations, ops_start, ops_end) {
+        false -> true,
+        true -> {
+            mutable bits: [u64; 64];
+            let ops_ok: bool8 = verify_block_secret_ops_loop(operations, ops_start, ops_end, @mutable bits[..]);
+            match !ops_ok {
+                true -> false,
+                false ->
+                    match block_input.terminator_kind == |abstract_ir|::ADMIT_TERM_BRANCH {
+                        true -> !secret_bit_is_set(@bits[..], block_input.terminator_value_id as u64),
+                        false -> true
+                    }
+            }
         }
     };
     outcome
@@ -2134,41 +2323,50 @@ machine lower_function_blocks_loop(
                             match term_status != |abstract_ir|::ADMIT_OK {
                                 true -> term_status,
                                 false ->
-                                    lower_function_blocks_loop(
-                                        machine_id,
-                                        lookup,
-                                        slots,
-                                        input,
-                                        admitted_types,
-                                        admitted_bindings,
-                                        admitted_arguments,
-                                        admitted_evidence_index,
-                                        admitted_evidence_rows,
-                                        admitted_functions,
-                                        admitted_blocks,
-                                        admitted_operations,
-                                        function_result_kind,
-                                        result_fields,
-                                        function_blocks_start,
-                                        destination_blocks_start,
-                                        block_cursor + 1u64,
-                                        block_end,
-                                        total_block_count,
-                                        total_operation_count,
-                                        output_blocks,
-                                        output_terminators,
-                                        output_operations,
-                                        output_arguments,
-                                        output_scalar_types,
-                                        output_scalar_type_bytes,
-                                        output_bindings,
-                                        output_facts,
-                                        require_exact_spans,
-                                        track_value_types,
-                                        type_header,
-                                        type_slots,
-                                        state
-                                    )
+                                    match verify_block_secret_oblivious(
+                                            admitted_operations,
+                                            operations_start,
+                                            operations_start + operations_length,
+                                            block_input
+                                        ) {
+                                        false -> fail_state(state, |abstract_ir|::ADMIT_REFUSAL_SECRET_LEAK, block_cursor),
+                                        true ->
+                                            lower_function_blocks_loop(
+                                                machine_id,
+                                                lookup,
+                                                slots,
+                                                input,
+                                                admitted_types,
+                                                admitted_bindings,
+                                                admitted_arguments,
+                                                admitted_evidence_index,
+                                                admitted_evidence_rows,
+                                                admitted_functions,
+                                                admitted_blocks,
+                                                admitted_operations,
+                                                function_result_kind,
+                                                result_fields,
+                                                function_blocks_start,
+                                                destination_blocks_start,
+                                                block_cursor + 1u64,
+                                                block_end,
+                                                total_block_count,
+                                                total_operation_count,
+                                                output_blocks,
+                                                output_terminators,
+                                                output_operations,
+                                                output_arguments,
+                                                output_scalar_types,
+                                                output_scalar_type_bytes,
+                                                output_bindings,
+                                                output_facts,
+                                                require_exact_spans,
+                                                track_value_types,
+                                                type_header,
+                                                type_slots,
+                                                state
+                                            )
+                                    }
                             }
                         }
                     }
