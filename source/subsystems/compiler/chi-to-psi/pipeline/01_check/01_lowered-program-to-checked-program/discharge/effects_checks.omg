@@ -11,6 +11,7 @@
 // Hard invariants: ZERO fixed scratch arrays, ZERO `Unsafe`, ZERO fail-open wildcards,
 // strict tail-call / decreasing `terminates by` proofs, `0` warnings.
 
+use {compiler_foundation}/declaration-identity/symbol.omg as symbols;
 use {lowered_program_names}/lowered_program_ir.omg as lp_ir;
 use {lowered_program_names}/lowered_types.omg;
 use {lowered_program_names}/publication_facts.omg as publication;
@@ -3683,7 +3684,13 @@ public machine verify_callable_arrivals_gate(
             let gate: EffectsGateOutcome = match !sized {
                 true -> gate_fail(0u32, 0u32, CALL_CONTRACT_ERR_ARRIVALS),
                 false -> {
+                    let no_inputs: [|symbols|::ParameterOccurrence; 0] = [];
+                    let no_members: [|symbols|::SymbolHandle; 0] = [];
+                    let no_premises: [|call_arr|::NominalPremise; 0] = [];
                     let res: |call_arr|::ArrivalResult = |call_arr|::check(
+                        @no_inputs[..],
+                        @no_members[..],
+                        @no_premises[..],
                         machine_id,
                         requirements,
                         rows,
