@@ -18,6 +18,9 @@
 mod driver;
 mod inspection;
 
+pub use chi_to_lowered_program::external_chi::{
+    HOST_PACKAGE_NAME, HostCallee, HostEnvironmentBindings, MixedChiStubBinding, SplicedChiMachines,
+};
 pub use driver::compile_build::{
     BuildEntry, BuildSourceCheck, BuildStageSource, PendingBuildImport, ProductDeclarationFrontier,
     ProductDeclarationSource, ResolvedBuildProviderBacking, SideTableBuildInterval,
@@ -27,6 +30,10 @@ pub use driver::declaration_usage::DeclarationUsageAdvisories;
 pub use driver::frontend_stats::{
     FrontendStageStats, LoweredPsiStageCounts, PreparedStageCounts, ResolvedStageCounts,
     StageBaselineSnapshot, SyntaxStageCounts, TypedStageCounts,
+};
+pub use driver::mixed_chi::{
+    MixedChiInput, MixedCompiledProduct, compile_mixed_source_and_chi,
+    compile_mixed_source_and_chi_request,
 };
 pub use driver::package_handoff::{InterpretedProviderSelections, PackageHandoffDeclarations};
 pub use driver::parse_source_batch::{

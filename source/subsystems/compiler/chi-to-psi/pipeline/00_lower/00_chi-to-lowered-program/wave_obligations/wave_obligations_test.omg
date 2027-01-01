@@ -5045,3 +5045,173 @@ public machine test_p1_s05_scalar_cast_arith_align_and_float_twins()
         out
     }
 }
+
+// Regression twin test for `OP_BOUNDARY_CALL` table-index vs `machine.spec_id` isolation:
+// - Negative twin: Machine 1 has `spec_id = 1u32` with a `requires` clause; Machine 2 issues an
+//   `OP_BOUNDARY_CALL` whose `arg_a = 1u32` (`boundary_applications[0].symbol = 7701u32`, no boundary
+//   requires) and `selection = 1u32` BOTH collide numerically with Machine 1's `spec_id = 1u32`.
+//   MUST emit 0 `OBL_CALL_REQUIREMENT` (never pull Machine 1's `requires` onto the boundary call).
+// - Positive twin: Machine 2 issues a second `OP_BOUNDARY_CALL` with `arg_a = 2u32`
+//   (`boundary_applications[1].symbol = 7702u32`, which HAS a `BOUNDARY_REQ_UNPROVED` precondition)
+//   and non-zero `selection = 1u32`. MUST resolve `boundary_applications[arg_a - 1].symbol` (7702u32)
+//   ahead of `selection` and emit 1 `OBL_CALL_REQUIREMENT`.
+public machine test_boundary_call_does_not_collide_with_machine_spec_id_twins()
+    satisfies WaveObligationsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |lowered_program|::lowered_program_create() {
+        |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lowered_program|::LoweredProgramCreateOutcome::Ok { program as program_init } -> {
+            mutable program: |lowered_program|::LoweredProgram = move program_init;
+            |lowered_program|::init_lowered_program(@mutable program);
+
+            // Machine 1 (`spec_id = 1u32`) has a declared `requires` clause.
+            let m1_req: u32 = |sa|::symbolic_arena_intern_atom(@mutable program.symbolic_catalog.contract_props, 7799u64);
+            assert_true(m1_req != |sa|::SYMBOLIC_NONE);
+            assert_true(|sym_tables|::symbolic_catalog_push_machine_requires(
+                @mutable program.symbolic_catalog,
+                |sym_tables|::ContractClauseRow {
+                    machine_id: 1u32,
+                    clause_index: 0u32,
+                    prop_id: m1_req,
+                    flags: 0u32
+                }
+            ) != 0u32);
+            assert_true(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+                @mutable program.symbolic_catalog.machine_spans,
+                |sym_tables|::MachineContractSpan {
+                    machine_id: 1u32,
+                    requires_start: 0u32,
+                    requires_len: 1u32,
+                    ensures_start: 0u32,
+                    ensures_len: 0u32,
+                    membership_start: 0u32,
+                    membership_len: 0u32,
+                    rank_start: 0u32,
+                    rank_len: 0u32,
+                    has_body_law_contract: false
+                }
+            ));
+
+            // Boundary applications: slot 1 -> symbol 7701 (no requires), slot 2 -> symbol 7702 (has boundary requires).
+            assert_true(|dynamic_buffer|::push_in_place::<|lowered_types|::BoundaryApplication>(
+                @mutable program.types.boundary_applications,
+                |lowered_types|::BoundaryApplication { symbol: 7701u32, .. }
+            ));
+            assert_true(|dynamic_buffer|::push_in_place::<|lowered_types|::BoundaryApplication>(
+                @mutable program.types.boundary_applications,
+                |lowered_types|::BoundaryApplication { symbol: 7702u32, .. }
+            ));
+            program.types.boundary_count = 2u64;
+
+            assert_true(|lowered_program|::append_boundary_requires(
+                @mutable program,
+                |lowered_program|::BoundaryRequirementPrecondition {
+                    member: 7702u32,
+                    kind: |lowered_program|::BOUNDARY_REQ_UNPROVED,
+                    ..
+                }
+            ));
+
+            // Machine 1: simple return block.
+            let b1: u32 = |lowered_program|::append_block(@mutable program);
+            assert_true(b1 == 1u32);
+            |lowered_program|::set_block_terminator(@mutable program, b1, |lowered_program|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+
+            // Machine 2: two OP_BOUNDARY_CALLs (negative twin + positive twin).
+            let b2: u32 = |lowered_program|::append_block(@mutable program);
+            assert_true(b2 == 2u32);
+            assert_true(|lowered_program|::set_insts_at(
+                @mutable program,
+                0u64,
+                |lowered_program|::LoweredInst {
+                    op: |lowered_program|::OP_BOUNDARY_CALL,
+                    type_id: |lowered_types|::TYPE_UNIT,
+                    arg_a: 1u32,
+                    selection: 1u32,
+                    arg_b: 0u32,
+                    imm_u64: 0u64,
+                    ..
+                }
+            ));
+            assert_true(|lowered_program|::set_insts_at(
+                @mutable program,
+                1u64,
+                |lowered_program|::LoweredInst {
+                    op: |lowered_program|::OP_BOUNDARY_CALL,
+                    type_id: |lowered_types|::TYPE_UNIT,
+                    arg_a: 2u32,
+                    selection: 1u32,
+                    arg_b: 0u32,
+                    imm_u64: 0u64,
+                    ..
+                }
+            ));
+            program.inst_count = 2u32;
+            let b2_mut: |lowered_program|::LoweredBlock = |lowered_program|::LoweredBlock {
+                inst_start: 0u32,
+                inst_count: 2u32,
+                terminator_kind: |lowered_program|::TERM_RETURN,
+                ..
+            };
+            assert_true(|lowered_program|::set_blocks_at(@mutable program, 1u64, b2_mut));
+
+            assert_true(|lowered_program|::append_machine(
+                @mutable program,
+                |lowered_program|::LoweredMachine {
+                    sym_id: 1u32,
+                    spec_id: 1u32,
+                    block_start: 0u32,
+                    block_count: 1u32,
+                    return_type: |lowered_types|::TYPE_UNIT,
+                    ..
+                }
+            ) == 1u32);
+            assert_true(|lowered_program|::append_machine(
+                @mutable program,
+                |lowered_program|::LoweredMachine {
+                    sym_id: 2u32,
+                    spec_id: 2u32,
+                    block_start: 1u32,
+                    block_count: 1u32,
+                    return_type: |lowered_types|::TYPE_UNIT,
+                    ..
+                }
+            ) == 2u32);
+
+            let res: |wave_builder|::WaveBuildOutcome = |wave_builder|::build_wave_tables(@mutable program, 0u64, 2u64);
+            assert_true(res.ok && res.machines_built == 2u32);
+
+            let obls: @[|lp_obl|::ObligationRow] = |dynamic_buffer|::as_slice::<|lp_obl|::ObligationRow>(@program.wave_tables.obligations.rows);
+            let call_reqs: u64 = count_call_reqs(obls, 0u64, 0u64);
+            assert_true(call_reqs == 1u64);
+
+            |lowered_program|::lowered_program_release(move program);
+        }
+    };
+
+    machine count_call_reqs(
+        rows: @[|lp_obl|::ObligationRow],
+        cursor: u64,
+        acc: u64
+    ) -> u64
+        requires cursor <= rows.length
+        reaches none
+        terminates by rows.length - cursor
+    {
+        let out: u64 = match cursor == rows.length {
+            true -> acc,
+            false -> {
+                let next_acc: u64 = match rows[cursor].kind == |lp_obl|::OBL_CALL_REQUIREMENT {
+                    true -> acc +| 1u64,
+                    false -> acc
+                };
+                count_call_reqs(rows, cursor + 1u64, next_acc)
+            }
+        };
+        out
+    }
+}

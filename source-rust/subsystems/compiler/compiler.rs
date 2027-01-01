@@ -83,11 +83,14 @@ pub use source_compiler::compile_product::{
 };
 pub use source_compiler::registered_tests::TestSelection;
 pub use source_compiler::{
-    DeclarationUsageAdvisories, PublishedPsi, RewriteSourceId, RewriteSpan,
-    SideTableCheckedProgram, SideTablePipelineRequest, SourceRewriteAnalysis, SourceRewriteFinding,
-    SourceRewriteFindingKind, SourceRewriteQuery, SourceRewriteSnapshot, StageSource,
-    StagedSourceOverride, analyze_source_rewrites, check_syntax_via_side_tables, inspect,
-    publish_syntax_via_side_tables, recheck_staged_source_rewrites,
+    DeclarationUsageAdvisories, HOST_PACKAGE_NAME, HostCallee, HostEnvironmentBindings,
+    MixedChiInput, MixedChiStubBinding, MixedCompiledProduct, PublishedPsi, RewriteSourceId,
+    RewriteSpan, SideTableCheckedProgram, SideTablePipelineRequest, SourceRewriteAnalysis,
+    SourceRewriteFinding, SourceRewriteFindingKind, SourceRewriteQuery, SourceRewriteSnapshot,
+    SplicedChiMachines, StageSource, StagedSourceOverride, analyze_source_rewrites,
+    check_syntax_via_side_tables, compile_mixed_source_and_chi,
+    compile_mixed_source_and_chi_request, inspect, publish_syntax_via_side_tables,
+    recheck_staged_source_rewrites,
 };
 pub use source_compiler::{InspectionLocation, SourceInspection, inspect_with_origins};
 
@@ -456,6 +459,15 @@ fn authorize_current_compilation(
 /// compilation through [`Program::Psi`].
 pub fn authorize_chi_program(
     compiled: &chi_to_psi::ChiCompiledProgram,
+) -> Result<AuthorizedTerminalArtifact, Vec<Diagnostic>> {
+    authorize_current_compilation(std::sync::Arc::clone(compiled.psi()))
+}
+
+/// Authorize a [`MixedCompiledProduct`]'s Stage-06-checked [`PublishedPsi`]
+/// for in-process native (`CompileRequest::Native`) or runtime (`CompileRequest::Runtime`)
+/// compilation through [`Program::Psi`].
+pub fn authorize_mixed_program(
+    compiled: &MixedCompiledProduct,
 ) -> Result<AuthorizedTerminalArtifact, Vec<Diagnostic>> {
     authorize_current_compilation(std::sync::Arc::clone(compiled.psi()))
 }

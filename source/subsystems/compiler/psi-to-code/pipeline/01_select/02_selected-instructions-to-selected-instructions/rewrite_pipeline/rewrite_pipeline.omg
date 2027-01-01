@@ -4540,7 +4540,7 @@ machine rewrite_functions_local(
                 false -> false,
                 true -> {
                     let end: u64 = start + byte_length;
-                    let ok: bool8 = match selected_functions[index].assembly_verbatim {
+                    let ok: bool8 = match selected_functions[index].assembly_verbatim || selected_functions[index].has_secret_registers {
                         true -> true,
                         false ->
                             rewrite_function_local(
@@ -4692,7 +4692,7 @@ machine rewrite_functions_cleanup(
                 false -> false,
                 true -> {
                     let end: u64 = start + byte_length;
-                    let ok: bool8 = match selected_functions[index].assembly_verbatim {
+                    let ok: bool8 = match selected_functions[index].assembly_verbatim || selected_functions[index].has_secret_registers {
                         true -> true,
                         false ->
                             rewrite_function_cleanup(
@@ -4828,7 +4828,8 @@ machine rewrite_functions_return_branches(
                 true -> {
                     let end: u64 = start + byte_length;
                     let before_ifconv: u64 = program.redundant_copies_removed;
-                    match !selected_functions[index].assembly_verbatim && byte_length >= 3u64 && program.target_arch != |selected_ir|::SEL_ARCH_ALPHA {
+                    let keep_verbatim: bool8 = selected_functions[index].assembly_verbatim || selected_functions[index].has_secret_registers;
+                    match !keep_verbatim && byte_length >= 3u64 && program.target_arch != |selected_ir|::SEL_ARCH_ALPHA {
                         true ->
                             if_convert_return_branches_in_range(
                                 program,
@@ -4846,7 +4847,7 @@ machine rewrite_functions_return_branches(
                         false -> {}
                     };
                     let ifconv_changed: bool8 = program.redundant_copies_removed != before_ifconv || before_ifconv == 18446744073709551615u64;
-                    let needs_rb_sweep: bool8 = !selected_functions[index].assembly_verbatim && (ifconv_changed || fw_threaded[index]);
+                    let needs_rb_sweep: bool8 = !keep_verbatim && (ifconv_changed || fw_threaded[index]);
                     let ok: bool8 = match !needs_rb_sweep {
                         true -> true,
                         false -> {
@@ -5991,6 +5992,21 @@ public machine rewrite_with_workspace(
     outcome
 }
 
+machine program_has_secret_functions(
+    selected_functions: @[|selected_ir|::SelectedFunctionEntry],
+    cursor: u64,
+    limit: u64
+) -> bool8
+    requires cursor <= limit && limit <= selected_functions.length
+    terminates by limit - cursor
+{
+    transition {
+        cursor == limit -> false,
+        selected_functions[cursor].has_secret_registers -> true,
+        _ -> program_has_secret_functions(selected_functions, cursor + 1u64, limit)
+    }
+}
+
 machine run_rewrite_bound_borrowed(
     literal_bytes: @[u8],
     program: @mutable |selected_ir|::SelectedInstructionProgram,
@@ -6017,7 +6033,8 @@ machine run_rewrite_bound_borrowed(
 {
     // Inlining can introduce fresh IDs. Size the register-indexed tables from
     // the resulting operands, independent of spare instruction storage.
-    let inline_failed: bool8 = !alpha && rules.leaf_inline && (!program.op_flags_valid || (program.batch_op_flags & |selected_ir|::SEL_BATCH_FLAG_DIRECT_CALL) != 0u8)
+    let has_secrets: bool8 = program_has_secret_functions(@selected_functions[..], 0u64, functions);
+    let inline_failed: bool8 = !alpha && !has_secrets && rules.leaf_inline && (!program.op_flags_valid || (program.batch_op_flags & |selected_ir|::SEL_BATCH_FLAG_DIRECT_CALL) != 0u8)
         && |leaf_inline|::inline_leaf_calls(
         program,
         selected_functions,

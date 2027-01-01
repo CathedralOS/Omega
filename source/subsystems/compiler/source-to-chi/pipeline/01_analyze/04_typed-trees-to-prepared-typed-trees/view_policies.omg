@@ -1,0 +1,1665 @@
+// Stage 04 recognizes closed view plans over frozen syntax. The caller owns
+// the result slices and publishes only successful rows in symbol order.
+use {wire}/hashes/fnv1a.omg;
+use {omega}/language/core/collections/slice.omg;
+use {compiler_foundation}/language-core/bundled_files.omg as files;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {syntax_trees_text}/storage/relocation.omg as handles;
+use {syntax_trees_text}/storage/string_pool.omg;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/declarations.omg;
+use {syntax_trees_text}/names/machine_declarations.omg as machines;
+use {syntax_trees_text}/names/identifiers.omg;
+use {syntax_trees_text}/expressions/values.omg as expressions;
+use {syntax_trees_text}/statements/control_flow.omg as flow;
+use {syntax_trees_text}/types/types.omg;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {prepared_source}/prepared_syntax_side_table.omg as prepared_source;
+
+public data Inputs<'page> [copy] {
+    tables: @'page |trees|::SyntaxTreeTables;
+    resolved: @'page |symbols|::ResolvedSyntaxSideTable;
+    parameters: @'page [|machines|::StateParameterNode];
+    declarations: @'page [|machines|::Machine];
+}
+
+machine spelling(
+    tables: @|trees|::SyntaxTreeTables,
+    identifier: |identifiers|::Identifier
+) -> @[u8] {
+    let start: u64 = identifier.source_span.span.start as u64;
+    let end: u64 = identifier.source_span.span.end as u64;
+    let length: u64 = identifier.owned_len as u64;
+    let offset: u64 = identifier.owned_start as u64;
+    transition {
+        identifier.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED -> |string_pool|::spelling(@tables.spellings, start, end),
+        identifier.kind == |identifiers|::IDENT_KIND_OWNED && offset + length <= |identifiers|::IDENT_TEXT_CAP ->
+            @tables.expressions.path_text.owned_bytes[offset..offset + length],
+        _ -> |string_pool|::spelling(@tables.spellings, 0, 0)
+    }
+}
+
+machine valid(
+    tables: @|trees|::SyntaxTreeTables,
+    handle: |handles|::PageHandle
+) -> bool8 {
+    handle.arena_index != 0 && handle.generation != 0 && handle.generation == tables.text.sources[0].generation
+}
+
+machine slot(
+    handle: |handles|::PageHandle
+) -> u64
+    ensures result <= 4294967294u64
+{
+    (handle.arena_index as u64) -| 1
+}
+
+machine live(
+    tables: @|trees|::SyntaxTreeTables,
+    handle: |handles|::PageHandle
+) -> bool8 {
+    valid(tables, handle) && slot(handle) < tables.expressions.count && slot(handle) < tables.expressions.nodes.length
+}
+
+machine node(
+    tables: @|trees|::SyntaxTreeTables,
+    handle: |handles|::PageHandle
+) -> |expressions|::ExpressionNode {
+    let outcome: |expressions|::ExpressionNode = match live(tables, handle) {
+        true -> |expressions|::expr_nodes_get(@tables.expressions, slot(handle)),
+        false -> |expressions|::ExpressionNode::ZeroValue { type_reference: |handles|::PageHandle { .. } }
+    };
+    outcome
+}
+
+machine symbol(
+    input: Inputs,
+    handle: |handles|::PageHandle
+) -> u32 {
+    let outcome: u32 = match live(input.tables, handle) && slot(handle) < input.resolved.expr_syms.length {
+        true -> |symbols|::expr_syms_get(input.resolved, slot(handle)),
+        false -> 0
+    };
+    outcome
+}
+
+machine parent(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    child: u32
+) -> u32 {
+    transition child > 0 && child <= resolved.symbol_count && (child as u64) <= resolved.symbol_parent.length {
+        true -> |symbols|::symbol_parent_get(resolved, (child as u64) - 1),
+        false -> 0
+    }
+}
+
+machine named(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    selected: u32,
+    name: @[u8]
+) -> bool8 {
+    selected > 0 && selected <= resolved.symbol_count && (selected as u64) <= resolved.symbol_name.length && |symbols|::name_equals(
+        @resolved.names,
+        |symbols|::symbol_name_get(resolved, (selected as u64) -| 1),
+        name
+    )
+}
+
+// Authenticate the supplying module before recognizing any library spelling.
+machine library_member(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    selected: u32,
+    file: u8,
+    name: @[u8]
+) -> bool8 {
+    let scope: u32 = parent(resolved, selected);
+    let source: |symbols|::ModuleFile = |symbols|::declaration_file(resolved, scope);
+    scope > 0 && source.scope == scope && source.owner in |symbols|::FileOwner::Toolchain && |symbols|::name_equals(
+        @resolved.names,
+        source.filename,
+        |files|::bundled_file_core_relative_path(file)
+    ) && named(resolved, selected, name)
+}
+
+machine unapplied(
+    tables: @|trees|::SyntaxTreeTables,
+    extra: u32
+) -> bool8 {
+    let position: u64 = (extra as u64) -| 1;
+    let result: bool8 = match {
+        extra == 0 -> true,
+        extra > tables.expressions.name_extra_count || position >= tables.expressions.name_extras.length -> false,
+        _ -> {
+            let application: |expressions|::StaticSymbolApplication = |expressions|::expr_name_extras_get(@tables.expressions, position).application;
+            application.member.arena_index == 0 && !|expressions|::has_application(application)
+        }
+    };
+    result
+}
+
+machine plain_name(
+    tables: @|trees|::SyntaxTreeTables,
+    handle: |handles|::PageHandle
+) -> bool8 {
+    let expression: |expressions|::ExpressionNode = node(tables, handle);
+    transition expression {
+        |expressions|::ExpressionNode::Name { members, extra } -> valid_path(tables, members, extra),
+        _ -> false
+    }
+}
+
+machine valid_path(
+    tables: @|trees|::SyntaxTreeTables,
+    members: |handles|::PageHandleSpan,
+    extra: u32
+) -> bool8 {
+    let limit: u64 = slot(members.start) + (members.count as u64);
+    members.count > 0 && valid(tables, members.start) && limit <= (tables.expressions.path_count as u64) && limit <= tables.expressions.path_members.length
+        && unapplied(tables, extra)
+}
+
+machine variant(
+    input: Inputs,
+    handle: |handles|::PageHandle,
+    owner: @[u8],
+    member: @[u8]
+) -> bool8 {
+    let selected: u32 = symbol(input, handle);
+    let container: u32 = parent(input.resolved, selected);
+    let plain: bool8 = plain_name(input.tables, handle);
+    let matches_member: bool8 = named(input.resolved, selected, member);
+    let matches_owner: bool8 = library_member(input.resolved, container, |files|::BF_CORE_LAYOUT, owner);
+    plain && matches_member && matches_owner
+}
+
+machine local(
+    tables: @|trees|::SyntaxTreeTables,
+    handle: |handles|::PageHandle,
+    expected: |identifiers|::Identifier
+) -> bool8 {
+    let name: @[u8] = spelling(tables, expected);
+    let result: bool8 = match node(tables, handle) {
+        |expressions|::ExpressionNode::Name { members, extra } ->
+            members.count == 1 && extra == 0 && name.length > 0 && valid(tables, members.start) && slot(members.start) < (tables.expressions.path_count as u64)
+                && slot(members.start) < tables.expressions.path_members.length && |slice|::bytes_equal(
+                name,
+                spelling(tables, |expressions|::expr_path_members_get(@tables.expressions, slot(members.start)))
+            ),
+        _ -> false
+    };
+    result
+}
+
+machine borrowed(
+    tables: @|trees|::SyntaxTreeTables,
+    handle: |handles|::PageHandle,
+    access: u8,
+    expected: |identifiers|::Identifier
+) -> bool8 {
+    let result: bool8 = match node(tables, handle) {
+        |expressions|::ExpressionNode::Borrow { expression } -> expression.access == access && local(tables, expression.target, expected),
+        _ -> false
+    };
+    result
+}
+
+machine literal(
+    tables: @|trees|::SyntaxTreeTables,
+    handle: |handles|::PageHandle
+) -> |expressions|::TableStructLiteral {
+    let result: |expressions|::TableStructLiteral = match node(tables, handle) {
+        |expressions|::ExpressionNode::StructLiteral { slot as position } ->
+            match position < tables.expressions.struct_literal_count && (position as u64) < tables.expressions.struct_literals.length {
+                true -> |expressions|::expr_struct_literals_get(@tables.expressions, position as u64),
+                false -> |expressions|::TableStructLiteral { .. }
+            },
+        _ -> |expressions|::TableStructLiteral { .. }
+    };
+    result
+}
+
+machine fields(
+    input: Inputs,
+    handle: |handles|::PageHandle,
+    owner: @[u8],
+    member: @[u8],
+    count: u32
+) -> bool8 {
+    let record: |expressions|::TableStructLiteral = literal(input.tables, handle);
+    let selected: u32 = symbol(input, handle);
+    let container: u32 = parent(input.resolved, selected);
+    let direct: bool8 = library_member(input.resolved, selected, |files|::BF_CORE_LAYOUT, owner);
+    let matches_member: bool8 = named(input.resolved, selected, member);
+    let matches_owner: bool8 = library_member(input.resolved, container, |files|::BF_CORE_LAYOUT, owner);
+    let constructor: bool8 = match member.length == 0 {
+        true -> direct,
+        false -> matches_member && matches_owner
+    };
+    constructor && !record.zero_omitted_fields && record.fields.count == count && valid(input.tables, record.fields.start)
+}
+
+machine field(
+    tables: @|trees|::SyntaxTreeTables,
+    handle: |handles|::PageHandle,
+    name: @[u8]
+) -> |handles|::PageHandle {
+    let members: |handles|::PageHandleSpan = literal(tables, handle).fields;
+    let limit: u64 = slot(members.start) + (members.count as u64);
+    let present: bool8 = valid(tables, members.start);
+    let first: u64 = slot(members.start);
+    transition present && limit <= (tables.expressions.field_count as u64) && limit <= tables.expressions.fields.length {
+        true -> find_field(tables, name, first, members.count),
+        false -> |handles|::PageHandle { .. }
+    }
+
+    machine find_field(
+        tables: @|trees|::SyntaxTreeTables,
+        name: @[u8],
+        position: u64,
+        remaining: u32
+    ) -> |handles|::PageHandle
+        terminates by remaining
+    {
+        let result: |handles|::PageHandle = match remaining > 0 && position < tables.expressions.fields.length {
+            true -> {
+                let entry: |expressions|::TableStructLiteralField = |expressions|::expr_fields_get(@tables.expressions, position);
+                match |slice|::bytes_equal(spelling(tables, entry.name), name) {
+                    true -> entry.value,
+                    false -> find_field(tables, name, position + 1, remaining - 1)
+                }
+            },
+            false -> |handles|::PageHandle { .. }
+        };
+        result
+    }
+}
+
+public data Exposure [copy] {
+    case Invalid;
+    case Exported;
+    case BindingPrivate;
+}
+
+public machine parse_exposure(
+    input: Inputs,
+    handle: |handles|::PageHandle
+) -> Exposure {
+    let exported: bool8 = variant(input, handle, "Exposure", "Exported");
+    let restricted: bool8 = variant(input, handle, "Exposure", "BindingPrivate");
+    transition {
+        exported -> Exposure::Exported,
+        restricted -> Exposure::BindingPrivate,
+        _ -> Exposure::Invalid
+    }
+}
+
+public data ExternalRead [copy] {
+    case Invalid;
+    case None;
+    case Read;
+    case Take;
+}
+
+public data Demand [copy] {
+    case Invalid;
+    case Inaccessible;
+    case Stable(read: bool8, take: bool8, write: bool8, swap: bool8, exposure: Exposure);
+    case External(read: ExternalRead, write: bool8, exposure: Exposure);
+}
+
+data Flag [copy] {
+    known: bool8;
+    value: bool8;
+}
+
+machine boolean(
+    tables: @|trees|::SyntaxTreeTables,
+    handle: |handles|::PageHandle
+) -> Flag {
+    let expression: |expressions|::ExpressionNode = node(tables, handle);
+    transition expression {
+        |expressions|::ExpressionNode::Boolean { value } -> Flag { known: true, value: value },
+        _ -> Flag { .. }
+    }
+}
+
+machine external_read(
+    input: Inputs,
+    handle: |handles|::PageHandle
+) -> ExternalRead {
+    let none: bool8 = variant(input, handle, "ExternalRead", "None");
+    let read: bool8 = variant(input, handle, "ExternalRead", "Read");
+    let take: bool8 = variant(input, handle, "ExternalRead", "Take");
+    transition {
+        none -> ExternalRead::None,
+        read -> ExternalRead::Read,
+        take -> ExternalRead::Take,
+        _ -> ExternalRead::Invalid
+    }
+}
+
+machine stable_demand(
+    input: Inputs,
+    permissions: |handles|::PageHandle,
+    exposure: Exposure,
+    write: bool8
+) -> Demand {
+    let readable: Flag = boolean(input.tables, field(input.tables, permissions, "read"));
+    let take: Flag = boolean(input.tables, field(input.tables, permissions, "take"));
+    let swap: Flag = boolean(input.tables, field(input.tables, permissions, "swap"));
+    transition readable.known && take.known && swap.known {
+        true -> Demand::Stable {
+                read: readable.value,
+                take: take.value,
+                write: write,
+                swap: swap.value,
+                exposure: exposure
+            },
+        false -> Demand::Invalid
+    }
+}
+
+machine external_demand(
+    input: Inputs,
+    permissions: |handles|::PageHandle,
+    exposure: Exposure,
+    write: bool8
+) -> Demand {
+    let mode: ExternalRead = external_read(input, field(input.tables, permissions, "read"));
+    transition mode in ExternalRead::Invalid {
+        true -> Demand::Invalid,
+        false -> Demand::External { read: mode, write: write, exposure: exposure }
+    }
+}
+
+public machine observation_demand(
+    input: Inputs,
+    permissions: |handles|::PageHandle
+) -> Demand {
+    let inaccessible: bool8 = variant(input, permissions, "FieldAccess", "Inaccessible");
+    transition inaccessible {
+        true -> Demand::Inaccessible,
+        false -> permission_record(input, permissions)
+    }
+}
+
+machine permission_record(
+    input: Inputs,
+    permissions: |handles|::PageHandle
+) -> Demand {
+    let stable: bool8 = fields(input, permissions, "FieldAccess", "Stable", 5);
+    let external: bool8 = fields(input, permissions, "FieldAccess", "External", 3);
+    let exposure: Exposure = parse_exposure(input, field(input.tables, permissions, "exposure"));
+    let write: Flag = boolean(input.tables, field(input.tables, permissions, "write"));
+    transition {
+        exposure in Exposure::Invalid || !write.known -> Demand::Invalid,
+        stable -> stable_demand(input, permissions, exposure, write.value),
+        external -> external_demand(input, permissions, exposure, write.value),
+        _ -> Demand::Invalid
+    }
+}
+
+machine argument(
+    tables: @|trees|::SyntaxTreeTables,
+    arguments: |handles|::PageHandleSpan,
+    index: u32
+) -> |handles|::PageHandle {
+    let position: u64 = slot(arguments.start) + (index as u64);
+    let outcome: |handles|::PageHandle = match index < arguments.count && valid(tables, arguments.start) && position < (tables.expressions.handle_count as u64)
+            && position < tables.expressions.expression_handles.length {
+        true -> |expressions|::expr_expression_handles_get(@tables.expressions, position),
+        false -> |handles|::PageHandle { .. }
+    };
+    outcome
+}
+
+machine call(
+    tables: @|trees|::SyntaxTreeTables,
+    handle: |handles|::PageHandle
+) -> |expressions|::TableCallExpression {
+    let result: |expressions|::TableCallExpression = match node(tables, handle) {
+        |expressions|::ExpressionNode::Call { slot as position } ->
+            match position < tables.expressions.call_count && (position as u64) < tables.expressions.call_expressions.length {
+                true -> |expressions|::expr_call_expressions_get(@tables.expressions, position as u64),
+                false -> |expressions|::TableCallExpression { .. }
+            },
+        _ -> |expressions|::TableCallExpression { .. }
+    };
+    result
+}
+
+machine invokes_member(
+    input: Inputs,
+    invocation: |expressions|::TableCallExpression,
+    file: u8,
+    name: @[u8],
+    count: u32
+) -> bool8 {
+    invocation.machine_arguments.count == 0 && invocation.arguments.count == count && plain_name(input.tables, invocation.callee) && library_member(
+        input.resolved,
+        symbol(input, invocation.callee),
+        file,
+        name
+    )
+}
+
+machine member(
+    tables: @|trees|::SyntaxTreeTables,
+    handle: |handles|::PageHandle,
+    name: @[u8]
+) -> |handles|::PageHandle {
+    let result: |handles|::PageHandle = match node(tables, handle) {
+        |expressions|::ExpressionNode::Member { slot as position } ->
+            match position < tables.expressions.member_count && (position as u64) < tables.expressions.member_expressions.length {
+                true -> {
+                    let projection: |expressions|::TableMemberExpression = |expressions|::expr_member_expressions_get(@tables.expressions, position as u64);
+                    match |slice|::bytes_equal(spelling(tables, projection.member), name) {
+                        true -> projection.receiver,
+                        false -> |handles|::PageHandle { .. }
+                    }
+                },
+                false -> |handles|::PageHandle { .. }
+            },
+        _ -> |handles|::PageHandle { .. }
+    };
+    result
+}
+
+data Integer [copy] {
+    known: bool8;
+    value: u64;
+}
+
+machine integer(
+    tables: @|trees|::SyntaxTreeTables,
+    handle: |handles|::PageHandle
+) -> Integer {
+    let result: Integer = match node(tables, handle) {
+        |expressions|::ExpressionNode::Integer { slot as position } ->
+            match position < tables.expressions.integer_count && (position as u64) < tables.expressions.integer_expressions.length {
+                true -> {
+                    let number: |expressions|::TableIntegerExpression = |expressions|::expr_integer_expressions_get(@tables.expressions, position as u64);
+                    Integer {
+                        known: !number.value.is_large && !number.value.negative,
+                        value: number.value.magnitude
+                    }
+                },
+                false -> Integer { .. }
+            },
+        _ -> Integer { .. }
+    };
+    result
+}
+
+machine statement(
+    tables: @|trees|::SyntaxTreeTables,
+    statements: |handles|::PageHandleSpan,
+    index: u32
+) -> |flow|::StatementNode {
+    let position: u64 = slot(statements.start) + (index as u64);
+    let handle: |handles|::PageHandle = match index < statements.count && valid(tables, statements.start) && position < (tables.statements.handle_count as u64)
+            && position < tables.statements.handles.length {
+        true -> |flow|::stmt_handles_get(@tables.statements, position),
+        false -> |handles|::PageHandle { .. }
+    };
+    let outcome: |flow|::StatementNode = match valid(tables, handle) && slot(handle) < (tables.statements.count as u64) && slot(handle) < tables.statements.statements.length {
+        true -> |flow|::stmt_statements_get(@tables.statements, slot(handle)),
+        false -> |flow|::StatementNode::Expression { expression: |handles|::PageHandle { .. } }
+    };
+    outcome
+}
+
+machine returned(
+    tables: @|trees|::SyntaxTreeTables,
+    statements: |handles|::PageHandleSpan
+) -> |handles|::PageHandle {
+    let result: |handles|::PageHandle = match statement(tables, statements, statements.count -| 1) {
+        |flow|::StatementNode::Expression { expression } -> expression,
+        |flow|::StatementNode::Transition { slot as position } ->
+            match position < tables.statements.transition_count && (position as u64) < tables.statements.transitions.length {
+                true -> {
+                    let target: |handles|::PageHandle = |flow|::stmt_transitions_get(@tables.statements, position as u64).target;
+                    match valid(tables, target) && slot(target) < (tables.statements.target_count as u64) && slot(target) < tables.statements.targets.length {
+                        true ->
+                            match |flow|::stmt_targets_get(@tables.statements, slot(target)) {
+                                |flow|::TransitionTargetNode::Value { expression } -> expression,
+                                _ -> |handles|::PageHandle { .. }
+                            },
+                        false -> |handles|::PageHandle { .. }
+                    }
+                },
+                false -> |handles|::PageHandle { .. }
+            },
+        _ -> |handles|::PageHandle { .. }
+    };
+    result
+}
+
+machine binding(
+    tables: @|trees|::SyntaxTreeTables,
+    statements: |handles|::PageHandleSpan
+) -> |flow|::TableLocalData {
+    let result: |flow|::TableLocalData = match statement(tables, statements, 0) {
+        |flow|::StatementNode::LocalData { slot as position } ->
+            match position < tables.statements.local_data_count && (position as u64) < tables.statements.local_data.length {
+                true -> |flow|::stmt_local_data_get(@tables.statements, position as u64),
+                false -> |flow|::TableLocalData { .. }
+            },
+        _ -> |flow|::TableLocalData { .. }
+    };
+    result
+}
+
+public data Region [copy] {
+    case Invalid;
+    case Subject;
+    case Field(owner: u32, name: u32);
+}
+
+machine region(
+    input: Inputs,
+    handle: |handles|::PageHandle,
+    parameter: |identifiers|::Identifier
+) -> Region {
+    let invocation: |expressions|::TableCallExpression = call(input.tables, handle);
+    let selected: |handles|::PageHandle = argument(input.tables, invocation.arguments, 0);
+    let declaration: u32 = symbol(input, selected);
+    let owner: u32 = parent(input.resolved, declaration);
+    let position: u64 = (declaration as u64) -| 1;
+    let direct: bool8 = local(input.tables, handle, parameter);
+    let wrapped: bool8 = fields(input, handle, "AccessRegion", "Subject", 1);
+    let schema: bool8 = local(input.tables, field(input.tables, handle, "schema"), parameter);
+    let reflected: bool8 = invokes_member(input, invocation, |files|::BF_CORE_REFLECT, "field", 1);
+    let plain: bool8 = plain_name(input.tables, selected);
+    let kind: u8 = |symbols|::symbol_kind_get(input.resolved, position);
+    let name: u32 = |symbols|::symbol_name_get(input.resolved, position);
+    transition {
+        direct -> Region::Subject,
+        wrapped && schema -> Region::Subject,
+        reflected && plain && owner > 0 && kind == |symbols|::KIND_FIELD && name != 0 -> Region::Field { owner: owner, name: name },
+        _ -> Region::Invalid
+    }
+}
+
+public data Issuance [copy] {
+    case Invalid;
+    case Unrestricted;
+    case Only(routes: |handles|::PageHandleSpan);
+}
+
+machine operands(
+    tables: @|trees|::SyntaxTreeTables,
+    elements: |handles|::PageHandleSpan,
+    index: u32
+) -> bool8
+    requires index <= elements.count
+    terminates by elements.count - index
+{
+    let outcome: bool8 = match {
+        index == elements.count -> true,
+        !live(tables, argument(tables, elements, index)) -> false,
+        _ -> operands(tables, elements, index + 1)
+    };
+    outcome
+}
+
+machine routes(
+    tables: @|trees|::SyntaxTreeTables,
+    handle: |handles|::PageHandle
+) -> Issuance {
+    let result: Issuance = match node(tables, handle) {
+        |expressions|::ExpressionNode::ArrayLiteral { elements } ->
+            match operands(tables, elements, 0) {
+                true -> Issuance::Only { routes: elements },
+                false -> Issuance::Invalid
+            },
+        _ -> Issuance::Invalid
+    };
+    result
+}
+
+machine issuance(
+    input: Inputs,
+    handle: |handles|::PageHandle
+) -> Issuance {
+    let open: bool8 = variant(input, handle, "Issuance", "Unrestricted");
+    let restricted: bool8 = fields(input, handle, "Issuance", "Only", 1);
+    let elements: |handles|::PageHandle = field(input.tables, handle, "routes");
+    transition {
+        open -> Issuance::Unrestricted,
+        restricted -> routes(input.tables, elements),
+        _ -> Issuance::Invalid
+    }
+}
+
+public data Observation [copy] {
+    region: Region;
+    demand: Demand;
+}
+
+public data Authority [copy] {
+    case Readers(region: Region, callers: |handles|::PageHandleSpan);
+    case Writers(region: Region, callers: |handles|::PageHandleSpan);
+    case Consumers(callers: |handles|::PageHandleSpan);
+}
+
+public data PolicyPlan [copy] {
+    issuance: Issuance;
+    auto_cleanup: |handles|::PageHandle;
+    authority_count: u64;
+    observation_count: u64;
+    placed: bool8;
+}
+
+data Entry [copy] {
+    subject: |handles|::PageHandle;
+    permissions: |handles|::PageHandle;
+}
+
+// The access library defines exactly 32 field entries. Delay decoding until
+// the final prefix is known, since indexed assignments may overwrite a slot.
+data Draft {
+    parameter: |identifiers|::Identifier;
+    name: |identifiers|::Identifier;
+    entries: [Entry; 32];
+    plan: PolicyPlan;
+}
+
+machine initialize(
+    input: Inputs,
+    handle: |handles|::PageHandle,
+    parameter: |identifiers|::Identifier,
+    is_mutable: bool8
+) -> PolicyPlan {
+    let invocation: |expressions|::TableCallExpression = call(input.tables, handle);
+    let record: |expressions|::TableStructLiteral = literal(input.tables, handle);
+    let explicit: |handles|::PageHandle = field(input.tables, handle, "issuance");
+    let closed: Issuance = Issuance::Only { routes: |handles|::PageHandleSpan { .. } };
+    let schema: bool8 = local(input.tables, field(input.tables, handle, "schema"), parameter);
+    let fresh: bool8 = invokes_member(input, invocation, |files|::BF_CORE_ACCESS, "new_plan", 2);
+    let shared: bool8 = borrowed(input.tables, argument(input.tables, invocation.arguments, 0), |semantics|::REF_SHARED, parameter);
+    let authorization: |handles|::PageHandle = argument(input.tables, invocation.arguments, 1);
+    transition {
+        handle.arena_index == 0 -> PolicyPlan { issuance: closed, .. },
+        record.fields.count == 1 && schema -> PolicyPlan { issuance: closed, .. },
+        record.fields.count == 2 && schema -> authorized(input, explicit, false),
+        fresh && shared -> authorized(input, authorization, is_mutable),
+        _ -> PolicyPlan { .. }
+    }
+}
+
+machine authorized(
+    input: Inputs,
+    handle: |handles|::PageHandle,
+    is_mutable: bool8
+) -> PolicyPlan {
+    let authorization: Issuance = issuance(input, handle);
+    PolicyPlan {
+        issuance: authorization,
+        placed: is_mutable && authorization in Issuance::Unrestricted,
+        ..
+    }
+}
+
+machine add_authority(
+    input: Inputs,
+    invocation: |expressions|::TableCallExpression,
+    draft: @mutable Draft,
+    authorities: @mutable [Authority]
+) -> bool8 {
+    let consumers: bool8 = invokes_member(input, invocation, |files|::BF_CORE_ACCESS, "allow_consumers", 2);
+    let readers: bool8 = invokes_member(input, invocation, |files|::BF_CORE_ACCESS, "allow_readers", 3);
+    let writers: bool8 = invokes_member(input, invocation, |files|::BF_CORE_ACCESS, "allow_writers", 3);
+    let subject: Region = region(input, argument(input.tables, invocation.arguments, 1), draft.parameter);
+    let callers: Issuance = routes(input.tables, argument(input.tables, invocation.arguments, invocation.arguments.count -| 1));
+    let position: u64 = draft.plan.authority_count;
+    let accepted: bool8 = match callers {
+        Issuance::Only { routes as elements } ->
+            match position < authorities.length && (consumers || ((readers || writers) && !(subject in Region::Invalid))) {
+                true -> {
+                    authorities[position] = match consumers {
+                        true -> Authority::Consumers { callers: elements },
+                        false ->
+                            match writers {
+                                true -> Authority::Writers { region: subject, callers: elements },
+                                false -> Authority::Readers { region: subject, callers: elements }
+                            }
+                    };
+                    draft.plan.authority_count = position + 1;
+                    draft.plan.placed = false;
+                    true
+                },
+                false -> false
+            },
+        _ -> false
+    };
+    accepted
+}
+
+machine apply_call(
+    input: Inputs,
+    handle: |handles|::PageHandle,
+    draft: @mutable Draft,
+    authorities: @mutable [Authority]
+) -> bool8 {
+    let invocation: |expressions|::TableCallExpression = call(input.tables, handle);
+    let operand: |handles|::PageHandle = argument(input.tables, invocation.arguments, 1);
+    let position: u64 = draft.plan.observation_count;
+    let target: bool8 = borrowed(input.tables, argument(input.tables, invocation.arguments, 0), |semantics|::REF_MUTABLE, draft.name);
+    let observe: bool8 = invokes_member(input, invocation, |files|::BF_CORE_ACCESS, "observe", 3);
+    let cleanup: bool8 = invokes_member(input, invocation, |files|::BF_CORE_ACCESS, "auto_cleanup", 2);
+    let accepted: bool8 = match {
+        !target -> false,
+        observe && position < 32 -> {
+            draft.entries[position] = Entry {
+                subject: operand,
+                permissions: argument(input.tables, invocation.arguments, 2)
+            };
+            draft.plan.observation_count = position + 1;
+            true
+        },
+        cleanup && draft.plan.auto_cleanup.arena_index == 0 && live(input.tables, operand) -> {
+            draft.plan.auto_cleanup = operand;
+            draft.plan.placed = false;
+            true
+        },
+        _ -> add_authority(input, invocation, draft, authorities)
+    };
+    accepted
+}
+
+machine field_entry(
+    input: Inputs,
+    value: |handles|::PageHandle
+) -> Entry {
+    let invocation: |expressions|::TableCallExpression = call(input.tables, value);
+    let selected: u32 = symbol(input, invocation.callee);
+    let position: u64 = (selected as u64) -| 1;
+    let result: Entry = match {
+        fields(input, value, "AccessFieldEntry", "", 2) ->
+            Entry {
+                subject: field(input.tables, value, "field"),
+                permissions: field(input.tables, value, "access")
+            },
+        invocation.arguments.count == 1 && invocation.machine_arguments.count == 0 && selected > 0 && selected <= input.resolved.symbol_count && position < input.resolved.symbol_kind.length && position < input.resolved.symbol_decl_index.length && |symbols|::symbol_kind_get(input.resolved, position) == |symbols|::KIND_MACHINE -> {
+            let index: u64 = |symbols|::symbol_decl_index_get(input.resolved, position) as u64;
+            match index < input.declarations.length {
+                true -> {
+                    let helper: |machines|::Machine = input.declarations[index];
+                    let parameter: u64 = slot(helper.parameters.start);
+                    let forwarded: |handles|::PageHandle = returned(input.tables, helper.statements);
+                    match helper.generics.type_parameters.count == 0 && helper.clauses.count == 0 && helper.parameters.count == 1 && valid(
+                            input.tables,
+                            helper.parameters.start
+                        ) && parameter < input.parameters.length && helper.statements.count == 1 && fields(input, forwarded, "AccessFieldEntry", "", 2)
+                            && local(input.tables, field(input.tables, forwarded, "field"), input.parameters[parameter].name) {
+                        true -> Entry {
+                                subject: argument(input.tables, invocation.arguments, 0),
+                                permissions: field(input.tables, forwarded, "access")
+                            },
+                        false -> Entry { .. }
+                    }
+                },
+                false -> Entry { .. }
+            }
+        },
+        _ -> Entry { .. }
+    };
+    result
+}
+
+machine assign(
+    input: Inputs,
+    assignment: |flow|::TableAssignment,
+    draft: @mutable Draft
+) -> bool8 {
+    let count: Integer = integer(input.tables, assignment.value);
+    let accepted: bool8 = match {
+        local(input.tables, member(input.tables, assignment.target, "schema"), draft.name) && local(input.tables, assignment.value, draft.parameter) -> {
+            draft.plan.placed = false;
+            true
+        },
+        local(input.tables, member(input.tables, assignment.target, "field_count"), draft.name) && count.known && count.value <= 32 -> {
+            draft.plan.observation_count = count.value;
+            true
+        },
+        _ ->
+            match node(input.tables, assignment.target) {
+                |expressions|::ExpressionNode::Indexed { expression } -> {
+                    let index: Integer = integer(input.tables, expression.index);
+                    let entry: Entry = field_entry(input, assignment.value);
+                    match local(input.tables, member(input.tables, expression.collection, "fields"), draft.name) && index.known && index.value < 32
+                            && live(input.tables, entry.subject) && live(input.tables, entry.permissions) {
+                        true -> {
+                            draft.entries[index.value] = entry;
+                            true
+                        },
+                        false -> false
+                    }
+                },
+                _ -> false
+            }
+    };
+    accepted
+}
+
+machine rules(
+    input: Inputs,
+    statements: |handles|::PageHandleSpan,
+    index: u32,
+    draft: @mutable Draft,
+    authorities: @mutable [Authority]
+) -> bool8
+    requires index <= statements.count
+    terminates by statements.count - index
+{
+    let accepted: bool8 = match index < (statements.count -| 1) {
+        false -> true,
+        true ->
+            match statement(input.tables, statements, index) {
+                |flow|::StatementNode::Call { value } -> apply_call(input, value.expression, draft, authorities),
+                |flow|::StatementNode::Assignment { slot as position } ->
+                    position < input.tables.statements.assignment_count && (position as u64) < input.tables.statements.assignments.length && assign(
+                        input,
+                        |flow|::stmt_assignments_get(@input.tables.statements, position as u64),
+                        draft
+                    ),
+                _ -> false
+            }
+    };
+    transition {
+        !accepted -> false,
+        index < statements.count && index < (statements.count -| 1) -> rules(input, statements, index + 1, draft, authorities),
+        _ -> index == (statements.count -| 1)
+    }
+}
+
+machine observations(
+    input: Inputs,
+    draft: @Draft,
+    output: @mutable [Observation],
+    index: u64
+) -> bool8
+    requires index <= 32
+    terminates by 32u64 - index
+{
+    let result: bool8 = match {
+        index == draft.plan.observation_count -> true,
+        index < 32 && index < output.length -> {
+            let entry: Entry = draft.entries[index];
+            let subject: Region = region(input, entry.subject, draft.parameter);
+            let demand: Demand = observation_demand(input, entry.permissions);
+            match subject in Region::Invalid || demand in Demand::Invalid {
+                true -> false,
+                false -> {
+                    output[index] = Observation { region: subject, demand: demand };
+                    observations(input, draft, output, index + 1)
+                }
+            }
+        },
+        _ -> false
+    };
+    result
+}
+
+machine type_symbol(
+    input: Inputs,
+    reference: |handles|::PageHandle
+) -> u32 {
+    let outcome: u32 = match valid(input.tables, reference) && slot(reference) < input.tables.type_references.count && slot(reference) < input.resolved.type_syms.length {
+        true -> |symbols|::type_syms_get(input.resolved, slot(reference)),
+        false -> 0
+    };
+    outcome
+}
+
+machine named_type(
+    input: Inputs,
+    reference: |handles|::PageHandle,
+    file: u8,
+    name: @[u8]
+) -> bool8 {
+    let selected: u32 = type_symbol(input, reference);
+    selected != 0 && slot(reference) < input.tables.type_references.nodes.length && |types|::tref_nodes_get(@input.tables.type_references, slot(reference)) in |types|::TypeReferenceNode::Named
+        && library_member(input.resolved, selected, file, name)
+}
+
+public data Conformance [copy] {
+    symbol: u32;
+    item: |machines|::ConformanceItem;
+    member: |machines|::ConformanceMember;
+}
+
+machine body(
+    input: Inputs,
+    conformance: Conformance,
+    layout: bool8
+) -> |machines|::Machine {
+    let item: |machines|::ConformanceItem = conformance.item;
+    let selected: u32 = type_symbol(input, item.trait_reference);
+    let result: |machines|::Machine = match conformance.member {
+        |machines|::ConformanceMember::Machine { declaration, entry } -> {
+            let first: u64 = slot(declaration.parameters.start);
+            let closed: bool8 = conformance.symbol != 0 && item.alias.kind != |identifiers|::IDENT_KIND_MISSING && item.generics.type_parameters.count == 0
+                && item.members.count == 1 && declaration.generics.type_parameters.count == 0 && declaration.clauses.count == 0 && |slice|::bytes_equal(
+                spelling(input.tables, entry),
+                "plan"
+            ) && valid(input.tables, declaration.parameters.start) && first < input.parameters.length;
+            match {
+                !closed || first >= input.parameters.length -> |machines|::Machine { .. },
+                layout && declaration.parameters.count == 2 && first + 1 < input.parameters.length && library_member(input.resolved, selected, |files|::BF_CORE_LAYOUT, "Layout") && named_type(input, input.parameters[first].type_reference, |files|::BF_CORE_LAYOUT, "Schema") && named_type(input, input.parameters[first + 1].type_reference, |files|::BF_CORE_LAYOUT, "LayoutTarget") && named_type(input, declaration.return_type, |files|::BF_CORE_LAYOUT, "LayoutPlan") ->
+                    declaration,
+                !layout && declaration.parameters.count == 1 && named_type(input, item.trait_reference, |files|::BF_CORE_LAYOUT, "AccessPolicy") && named_type(input, input.parameters[first].type_reference, |files|::BF_CORE_REFLECT, "TypeSchema") && named_type(input, declaration.return_type, |files|::BF_CORE_LAYOUT, "AccessPlan") ->
+                    declaration,
+                _ -> |machines|::Machine { .. }
+            }
+        },
+        |machines|::ConformanceMember::Selection { .. } -> |machines|::Machine { .. }
+    };
+    result
+}
+
+// Invalid issuance marks a refused plan. Output prefixes belong to the
+// caller only after the complete body and every retained operand succeeded.
+public machine policy_plan(
+    input: Inputs,
+    conformance: Conformance,
+    authorities: @mutable [Authority],
+    output: @mutable [Observation]
+) -> PolicyPlan {
+    let declaration: |machines|::Machine = body(input, conformance, false);
+    let statements: |handles|::PageHandleSpan = declaration.statements;
+    let first: u64 = slot(declaration.parameters.start);
+    let value: |handles|::PageHandle = returned(input.tables, statements);
+    let plan: PolicyPlan = match first < input.parameters.length && live(input.tables, value) {
+        true -> {
+            let parameter: |identifiers|::Identifier = input.parameters[first].name;
+            let variable: |flow|::TableLocalData = binding(input.tables, statements);
+            match {
+                statements.count == 1 -> initialize(input, value, parameter, false),
+                statements.count >= 2 && (statements.count == 2 || variable.is_mutable) && local(input.tables, value, variable.name) -> {
+                    mutable draft: Draft = Draft {
+                        name: variable.name,
+                        parameter: parameter,
+                        plan: initialize(input, variable.initial_value, parameter, variable.is_mutable),
+                        ..
+                    };
+                    match !(draft.plan.issuance in Issuance::Invalid) && rules(input, statements, 1, @mutable draft, authorities) && observations(
+                            input,
+                            @draft,
+                            output,
+                            0
+                        ) {
+                        true -> draft.plan,
+                        false -> PolicyPlan { .. }
+                    }
+                },
+                _ -> PolicyPlan { .. }
+            }
+        },
+        false -> PolicyPlan { .. }
+    };
+    plan
+}
+
+// A type reference indexes its canonical schema spelling (not source trivia).
+// Wave 2 supplies the shared formatted type bytes for the frozen page.
+public data TypeSpelling [copy] {
+    start: u64;
+    end: u64;
+}
+
+public machine schema_fingerprint(
+    tables: @|trees|::SyntaxTreeTables,
+    schema: |declarations|::DataDefinition,
+    types_by_slot: @[TypeSpelling],
+    text: @[u8]
+) -> u64 {
+    mutable hash: |fnv1a|::Fnv1a = |fnv1a|::fnv1a_new();
+    |fnv1a|::fnv1a_bytes(@mutable hash, "omega.schema.v2");
+    |fnv1a|::fnv1a_u64(@mutable hash, schema.members.count as u64);
+    let outcome: u64 = match schema.generics.type_parameters.count == 0 && schema.requires_facts.count == 0 && (schema.members.count == 0 || valid(
+            tables,
+            schema.members.start
+        )) {
+        true -> hash_members(tables, schema.members, types_by_slot, text, 0, hash),
+        false -> 0
+    };
+    outcome
+
+    machine hash_members(
+        tables: @|trees|::SyntaxTreeTables,
+        members: |handles|::PageHandleSpan,
+        types_by_slot: @[TypeSpelling],
+        text: @[u8],
+        index: u32,
+        previous: |fnv1a|::Fnv1a
+    ) -> u64
+        requires index <= members.count
+        terminates by members.count - index
+    {
+        mutable hash: |fnv1a|::Fnv1a = previous;
+        let position: u64 = slot(members.start) + (index as u64);
+        let result: u64 = match {
+            index == members.count -> {
+                |fnv1a|::fnv1a_u64(@mutable hash, 0);
+                |fnv1a|::fnv1a_u64(@mutable hash, 0);
+                |fnv1a|::fnv1a_finish_or(hash, 1)
+            },
+            position >= tables.data_member_count || position >= tables.data_members.length -> 0,
+            _ ->
+                match |trees|::tables_data_members_get(tables, position) {
+                    |declarations|::DataMember::Variant { .. } -> 0,
+                    |declarations|::DataMember::Field { value } -> {
+                        let name: @[u8] = spelling(tables, value.name);
+                        let type_slot: u64 = slot(value.type_reference);
+                        match !value.identity.some && !value.is_erased && name.length > 0 && valid(tables, value.type_reference) && type_slot < tables.type_references.count
+                                && type_slot < types_by_slot.length {
+                            false -> 0,
+                            true -> {
+                                let label: TypeSpelling = types_by_slot[type_slot];
+                                match label.start < label.end && label.end <= text.length {
+                                    false -> 0,
+                                    true -> {
+                                        |fnv1a|::fnv1a_byte(@mutable hash, 0);
+                                        |fnv1a|::fnv1a_u64(@mutable hash, index as u64);
+                                        |fnv1a|::fnv1a_string_framed(@mutable hash, name);
+                                        |fnv1a|::fnv1a_byte(@mutable hash, 0);
+                                        |fnv1a|::fnv1a_string_framed(@mutable hash, @text[label.start..label.end]);
+                                        hash_members(tables, members, types_by_slot, text, index + 1, hash)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        };
+        result
+    }
+}
+
+public data LayoutReport [copy] {
+    fingerprint: u64;
+    size: u64;
+    align: u64;
+}
+
+machine array_type(
+    input: Inputs,
+    reference: |handles|::PageHandle
+) -> bool8 {
+    let result: bool8 = match valid(input.tables, reference) && slot(reference) < input.tables.type_references.count && slot(reference) < input.tables.type_references.nodes.length {
+        true ->
+            match |types|::tref_nodes_get(@input.tables.type_references, slot(reference)) {
+                |types|::TypeReferenceNode::FixedArray { element_type, length } ->
+                    match length {
+                        |types|::FixedArrayLength::Literal { value } -> value == 64 && named_type(input, element_type, |files|::BF_CORE_LAYOUT, "FieldEntry"),
+                        _ -> false
+                    },
+                _ -> false
+            },
+        false -> false
+    };
+    result
+}
+
+machine indexed(
+    tables: @|trees|::SyntaxTreeTables,
+    handle: |handles|::PageHandle,
+    expected: u32
+) -> |handles|::PageHandle {
+    let result: |handles|::PageHandle = match node(tables, handle) {
+        |expressions|::ExpressionNode::Indexed { expression } -> {
+            let index: Integer = integer(tables, expression.index);
+            match index.known && index.value == (expected as u64) {
+                true -> expression.collection,
+                false -> |handles|::PageHandle { .. }
+            }
+        },
+        _ -> |handles|::PageHandle { .. }
+    };
+    result
+}
+
+machine placements(
+    input: Inputs,
+    statements: |handles|::PageHandleSpan,
+    parameter: |identifiers|::Identifier,
+    array: |identifiers|::Identifier,
+    offsets: @mutable [u64],
+    index: u32
+) -> bool8
+    requires index <= 64
+    terminates by 64u32 - index
+{
+    let result: bool8 = match {
+        index + 2 == statements.count -> true,
+        index >= 64 || (index as u64) >= offsets.length -> false,
+        _ ->
+            match statement(input.tables, statements, index + 1) {
+                |flow|::StatementNode::Assignment { slot as position } ->
+                    match position < input.tables.statements.assignment_count && (position as u64) < input.tables.statements.assignments.length {
+                        true -> {
+                            let assignment: |flow|::TableAssignment = |flow|::stmt_assignments_get(@input.tables.statements, position as u64);
+                            let key: |handles|::PageHandle = field(input.tables, assignment.value, "key");
+                            let collection: |handles|::PageHandle = indexed(input.tables, member(input.tables, key, "key"), index);
+                            let representation: |handles|::PageHandle = field(input.tables, assignment.value, "representation");
+                            let offset: Integer = integer(input.tables, field(input.tables, representation, "offset"));
+                            match local(input.tables, indexed(input.tables, assignment.target, index), array) && fields(
+                                    input,
+                                    assignment.value,
+                                    "FieldEntry",
+                                    "",
+                                    2
+                                ) && local(input.tables, member(input.tables, collection, "fields"), parameter) && fields(
+                                    input,
+                                    representation,
+                                    "FieldPlan",
+                                    "At",
+                                    1
+                                ) && offset.known {
+                                true -> {
+                                    offsets[index as u64] = offset.value;
+                                    placements(input, statements, parameter, array, offsets, index + 1)
+                                },
+                                false -> false
+                            }
+                        },
+                        false -> false
+                    },
+                _ -> false
+            }
+    };
+    result
+}
+
+public machine layout_plan(
+    input: Inputs,
+    conformance: Conformance,
+    schema_symbol: u32,
+    schema: |declarations|::DataDefinition,
+    types_by_slot: @[TypeSpelling],
+    text: @[u8],
+    offsets: @mutable [u64]
+) -> LayoutReport {
+    let declaration: |machines|::Machine = body(input, conformance, true);
+    let first: u64 = slot(declaration.parameters.start);
+    let statements: |handles|::PageHandleSpan = declaration.statements;
+    let array: |flow|::TableLocalData = binding(input.tables, statements);
+    let value: |handles|::PageHandle = returned(input.tables, statements);
+    let count: Integer = integer(input.tables, field(input.tables, value, "entry_count"));
+    let size: Integer = integer(input.tables, field(input.tables, value, "size_fixed"));
+    let dynamic: Flag = boolean(input.tables, field(input.tables, value, "size_is_dynamic"));
+    let align: Integer = integer(input.tables, field(input.tables, value, "align"));
+    let matches_schema: bool8 = schema_symbol > 0 && layout_schema(input, conformance.item.trait_reference) == schema_symbol;
+    let fingerprint: u64 = schema_fingerprint(input.tables, schema, types_by_slot, text);
+    let outcome: LayoutReport = match matches_schema && fingerprint != 0 && schema.members.count > 0 && schema.members.count <= 64 && statements.count == schema.members.count + 2
+            && first < input.parameters.length && array.is_mutable && array.initial_value.arena_index == 0 && array_type(input, array.type_reference)
+            && fields(input, value, "LayoutPlan", "", 5) && local(input.tables, field(input.tables, value, "entries"), array.name) && count.known
+            && count.value == (schema.members.count as u64) && size.known && dynamic.known && !dynamic.value && align.known && align.value > 0
+            && (align.value & (align.value - 1)) == 0 && size.value % align.value == 0 && placements(
+            input,
+            statements,
+            input.parameters[first].name,
+            array.name,
+            offsets,
+            0
+        ) {
+        true -> LayoutReport {
+                fingerprint: fingerprint,
+                size: size.value,
+                align: align.value
+            },
+        false -> LayoutReport { .. }
+    };
+    outcome
+}
+
+public data PreparedObservation [copy] {
+    slot: u32;
+    demand: Demand;
+}
+
+machine declaration_slot(
+    input: Inputs,
+    members: |handles|::PageHandleSpan,
+    name: u32,
+    index: u32
+) -> u32
+    requires index <= members.count
+    terminates by members.count - index
+{
+    let position: u64 = slot(members.start) + (index as u64);
+    let found: bool8 = match index < members.count && position < input.tables.data_member_count && position < input.tables.data_members.length {
+        true ->
+            match |trees|::tables_data_members_get(input.tables, position) {
+                |declarations|::DataMember::Field { value } -> |symbols|::name_equals(@input.resolved.names, name, spelling(input.tables, value.name)),
+                |declarations|::DataMember::Variant { .. } -> false
+            },
+        false -> false
+    };
+    transition {
+        found -> index,
+        index == members.count -> members.count,
+        _ -> declaration_slot(input, members, name, index + 1)
+    }
+}
+
+public machine bind_fields(
+    input: Inputs,
+    schema_symbol: u32,
+    members: |handles|::PageHandleSpan,
+    plan: PolicyPlan,
+    entries: @[Observation],
+    output: @mutable [PreparedObservation]
+) -> bool8 {
+    let outcome: bool8 = match schema_symbol != 0 && plan.placed && plan.issuance in Issuance::Unrestricted && plan.authority_count == 0 && plan.auto_cleanup.arena_index == 0
+            && plan.observation_count <= 32 && plan.observation_count <= (members.count as u64) && members.count <= 64 && (members.count == 0
+            || valid(input.tables, members.start)) && plan.observation_count <= entries.length && plan.observation_count <= output.length {
+        true -> bind(input, schema_symbol, members, @entries[..plan.observation_count], output, 0, 0),
+        false -> false
+    };
+    outcome
+
+    machine bind(
+        input: Inputs,
+        schema_symbol: u32,
+        members: |handles|::PageHandleSpan,
+        entries: @[Observation],
+        output: @mutable [PreparedObservation],
+        index: u64,
+        seen: u64
+    ) -> bool8
+        requires index <= entries.length
+        terminates by entries.length - index
+    {
+        let result: bool8 = match {
+            index == entries.length -> true,
+            index >= output.length || entries[index].demand in Demand::Invalid -> false,
+            _ ->
+                match entries[index].region {
+                    Region::Field { owner, name } -> {
+                        let position: u32 = declaration_slot(input, members, name, 0);
+                        match owner == schema_symbol && position < members.count && position < 64 {
+                            true -> {
+                                let mask: u64 = 1u64 << (position as u64);
+                                match (mask & seen) == 0 {
+                                    true -> {
+                                        output[index] = PreparedObservation { slot: position, demand: entries[index].demand };
+                                        bind(input, schema_symbol, members, entries, output, index + 1, seen | mask)
+                                    },
+                                    false -> false
+                                }
+                            },
+                            false -> false
+                        }
+                    },
+                    _ -> false
+                }
+        };
+        result
+    }
+}
+
+public data PreparedPolicy [copy] {
+    symbol: u32;
+    plan: PolicyPlan;
+    first_observation: u64;
+    first_authority: u64;
+}
+
+public data PreparedViewLayout [copy] {
+    symbol: u32;
+    schema_symbol: u32;
+    report: LayoutReport;
+    first_offset: u64;
+    field_count: u32;
+}
+
+public data PreparedViewAccess [copy] {
+    domain_symbol: u32;
+    schema_symbol: u32;
+    first_observation: u64;
+    count: u64;
+}
+
+machine lookup(
+    policies: @[PreparedPolicy],
+    selected: u32,
+    lower: u64,
+    upper: u64
+) -> PreparedPolicy
+    requires lower <= upper && upper <= policies.length
+    terminates by upper - lower
+{
+    let middle: u64 = lower + (upper - lower) / 2;
+    transition {
+        lower == upper || middle >= upper || middle < lower -> PreparedPolicy { .. },
+        policies[middle].symbol == selected -> policies[middle],
+        policies[middle].symbol < selected -> lookup(policies, selected, middle + 1, upper),
+        _ -> lookup(policies, selected, lower, middle)
+    }
+}
+
+// Wave 2 visits domains in symbol order after collecting the two sorted
+// conformance tables. Only a unique data declaration may supply the schema.
+public machine settle_domain(
+    input: Inputs,
+    prepared: @|prepared_source|::PreparedSyntaxSideTable,
+    layouts: @[PreparedViewLayout],
+    policies: @[PreparedPolicy],
+    entries: @[Observation],
+    domain_symbol: u32,
+    declaration: |declarations|::DomainDefinition,
+    schema_symbol: u32,
+    schemas: @[|declarations|::DataDefinition],
+    output: @mutable [PreparedObservation]
+) -> PreparedViewAccess {
+    let handle: |handles|::PageHandle = declaration.access_policy;
+    let position: u64 = slot(handle);
+    let selected: u32 = match valid(input.tables, handle) && position < (input.tables.expressions.static_count as u64) && position < input.tables.expressions.static_arguments.length
+            && position < input.resolved.static_syms.length {
+        true ->
+            match |expressions|::expr_static_arguments_get(@input.tables.expressions, position) {
+                |expressions|::StaticMachineArgument::Name { application,.. } ->
+                    match !|expressions|::has_application(application) && application.member.arena_index == 0 {
+                        true -> |symbols|::static_syms_get(input.resolved, position),
+                        false -> 0
+                    },
+                _ -> 0
+            },
+        false -> 0
+    };
+    let policy: PreparedPolicy = lookup(policies, selected, 0, policies.length);
+    let start: u64 = policy.first_observation;
+    let count: u64 = policy.plan.observation_count;
+    let outcome: PreparedViewAccess = match |prepared_source|::is_ok(prepared) && layouts.length > 0 && layouts[0].report.fingerprint != 0 && domain_symbol > 0
+            && selected != 0 && policy.symbol == selected && schemas.length == 1 && schema_symbol == type_symbol(input, declaration.target_type)
+            && start <= entries.length && count <= entries.length - start && bind_fields(
+            input,
+            schema_symbol,
+            schemas[0].members,
+            policy.plan,
+            @entries[start..start + count],
+            output
+        ) {
+        true -> PreparedViewAccess {
+                domain_symbol: domain_symbol,
+                schema_symbol: schema_symbol,
+                count: count,
+                ..
+            },
+        false -> PreparedViewAccess { .. }
+    };
+    outcome
+}
+
+// Wave 2 lends the declaration index in dense symbol order. Consecutive
+// definitions of one schema occupy one range, so ambiguity stays visible.
+public data DataRange [copy] {
+    start: u64;
+    count: u64;
+}
+
+public data Domain [copy] {
+    symbol: u32;
+    declaration: |declarations|::DomainDefinition;
+}
+
+public data DeclarationIndex<'page> [copy] {
+    conformances: @'page [Conformance];
+    domains: @'page [Domain];
+    data_ranges: @'page [DataRange];
+    definitions: @'page [|declarations|::DataDefinition];
+    type_spellings: @'page [TypeSpelling];
+    text: @'page [u8];
+}
+
+public data Counts [copy] {
+    policies: u64;
+    layouts: u64;
+    domains: u64;
+    authorities: u64;
+    observations: u64;
+    offsets: u64;
+    bound: u64;
+}
+
+public data Results<'storage> {
+    policies: @'storage mutable [PreparedPolicy];
+    layouts: @'storage mutable [PreparedViewLayout];
+    domains: @'storage mutable [PreparedViewAccess];
+    authorities: @'storage mutable [Authority];
+    observations: @'storage mutable [Observation];
+    offsets: @'storage mutable [u64];
+    bound: @'storage mutable [PreparedObservation];
+    count: Counts;
+}
+
+machine schema_range(
+    index: DeclarationIndex,
+    selected: u32
+) -> DataRange {
+    let position: u64 = (selected as u64) -| 1;
+    transition selected > 0 && position < index.data_ranges.length {
+        true -> index.data_ranges[position],
+        false -> DataRange { .. }
+    }
+}
+
+machine layout_schema(
+    input: Inputs,
+    reference: |handles|::PageHandle
+) -> u32 {
+    let result: u32 = match valid(input.tables, reference) && slot(reference) < input.tables.type_references.count && slot(reference) < input.tables.type_references.nodes.length {
+        true ->
+            match |types|::tref_nodes_get(@input.tables.type_references, slot(reference)) {
+                |types|::TypeReferenceNode::Generic { arguments,.. } ->
+                    match arguments.count == 1 && valid(input.tables, arguments.start) && slot(arguments.start) < input.tables.type_references.argument_count
+                            && slot(arguments.start) < input.tables.type_references.arguments.length {
+                        true -> type_symbol(input, |types|::tref_arguments_get(@input.tables.type_references, slot(arguments.start))),
+                        false -> 0
+                    },
+                _ -> 0
+            },
+        false -> 0
+    };
+    result
+}
+
+machine collect_policy(
+    input: Inputs,
+    conformance: Conformance,
+    results: @mutable Results
+) -> bool8 {
+    let count: Counts = results.count;
+    let statements: u64 = match conformance.member {
+        |machines|::ConformanceMember::Machine { declaration,.. } -> declaration.statements.count as u64,
+        |machines|::ConformanceMember::Selection { .. } -> 0
+    };
+    let available: u64 = statements -| 2;
+    let accepted: bool8 = match count.authorities <= results.authorities.length && count.observations <= results.observations.length && available <= results.authorities.length - count.authorities
+            && 32 <= results.observations.length - count.observations {
+        false -> false,
+        true -> {
+            let plan: PolicyPlan = policy_plan(
+                input,
+                conformance,
+                @mutable results.authorities[count.authorities..],
+                @mutable results.observations[count.observations..]
+            );
+            match {
+                plan.issuance in Issuance::Invalid -> true,
+                count.policies >= results.policies.length || plan.authority_count > results.authorities.length -| count.authorities || plan.observation_count > results.observations.length -| count.observations ->
+                    false,
+                _ -> {
+                    results.policies[count.policies] = PreparedPolicy {
+                        symbol: conformance.symbol,
+                        plan: plan,
+                        first_authority: count.authorities,
+                        first_observation: count.observations
+                    };
+                    results.count.policies = count.policies + 1;
+                    results.count.authorities = count.authorities +| plan.authority_count;
+                    results.count.observations = count.observations +| plan.observation_count;
+                    true
+                }
+            }
+        }
+    };
+    accepted
+}
+
+machine collect_layout(
+    input: Inputs,
+    index: DeclarationIndex,
+    conformance: Conformance,
+    results: @mutable Results
+) -> bool8 {
+    let selected: u32 = layout_schema(input, conformance.item.trait_reference);
+    let range: DataRange = schema_range(index, selected);
+    let count: Counts = results.count;
+    let accepted: bool8 = match {
+        range.count != 1 -> true,
+        range.start >= index.definitions.length || count.offsets > results.offsets.length -> false,
+        _ -> {
+            let schema: |declarations|::DataDefinition = index.definitions[range.start];
+            let length: u64 = schema.members.count as u64;
+            let report: LayoutReport = layout_plan(
+                input,
+                conformance,
+                selected,
+                schema,
+                index.type_spellings,
+                index.text,
+                @mutable results.offsets[count.offsets..]
+            );
+            match {
+                length <= 64 && length > results.offsets.length -| count.offsets -> false,
+                report.fingerprint == 0 -> true,
+                count.layouts >= results.layouts.length -> false,
+                _ -> {
+                    results.layouts[count.layouts] = PreparedViewLayout {
+                        symbol: conformance.symbol,
+                        schema_symbol: selected,
+                        report: report,
+                        first_offset: count.offsets,
+                        field_count: schema.members.count
+                    };
+                    results.count.layouts = count.layouts + 1;
+                    results.count.offsets = count.offsets +| length;
+                    true
+                }
+            }
+        }
+    };
+    accepted
+}
+
+machine collect_conformances(
+    input: Inputs,
+    index: @DeclarationIndex,
+    results: @mutable Results,
+    position: u64
+) -> bool8
+    requires position <= index.conformances.length
+    terminates by index.conformances.length - position
+{
+    let accepted: bool8 = match position < index.conformances.length {
+        false -> true,
+        true -> {
+            let candidate: Conformance = index.conformances[position];
+            let reference: |handles|::PageHandle = candidate.item.trait_reference;
+            match {
+                position > 0 && index.conformances[position - 1].symbol > candidate.symbol -> false,
+                named_type(input, reference, |files|::BF_CORE_LAYOUT, "AccessPolicy") -> collect_policy(input, candidate, results),
+                library_member(input.resolved, type_symbol(input, reference), |files|::BF_CORE_LAYOUT, "Layout") ->
+                    collect_layout(input, $index, candidate, results),
+                _ -> candidate.symbol <= input.resolved.symbol_count
+            }
+        }
+    };
+    transition {
+        !accepted -> false,
+        position == index.conformances.length -> true,
+        _ -> collect_conformances(input, index, results, position + 1)
+    }
+}
+
+machine collect_domains(
+    input: Inputs,
+    prepared: @|prepared_source|::PreparedSyntaxSideTable,
+    index: @DeclarationIndex,
+    results: @mutable Results,
+    position: u64
+) -> bool8
+    requires position <= index.domains.length
+    terminates by index.domains.length - position
+{
+    let count: Counts = results.count;
+    let accepted: bool8 = match {
+        position == index.domains.length -> true,
+        count.layouts > results.layouts.length || count.policies > results.policies.length || count.observations > results.observations.length || count.bound > results.bound.length ->
+            false,
+        position > 0 && index.domains[position - 1].symbol > index.domains[position].symbol -> false,
+        _ -> {
+            let candidate: Domain = index.domains[position];
+            let schema: u32 = type_symbol(input, candidate.declaration.target_type);
+            let range: DataRange = schema_range($index, schema);
+            match {
+                range.count != 1 -> true,
+                range.start >= index.definitions.length || 32 > results.bound.length -| count.bound -> false,
+                _ -> {
+                    mutable access: PreparedViewAccess = settle_domain(
+                        input,
+                        prepared,
+                        @results.layouts[..count.layouts],
+                        @results.policies[..count.policies],
+                        @results.observations[..count.observations],
+                        candidate.symbol,
+                        candidate.declaration,
+                        schema,
+                        @index.definitions[range.start..range.start + 1],
+                        @mutable results.bound[count.bound..]
+                    );
+                    match {
+                        access.domain_symbol == 0 -> true,
+                        count.domains >= results.domains.length || access.count > results.bound.length -| count.bound -> false,
+                        _ -> {
+                            access.first_observation = count.bound;
+                            results.domains[count.domains] = access;
+                            results.count.domains = count.domains + 1;
+                            results.count.bound = count.bound +| access.count;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    };
+    transition {
+        !accepted -> false,
+        position == index.domains.length -> true,
+        _ -> collect_domains(input, prepared, index, results, position + 1)
+    }
+}
+
+// A non-closed plan contributes no row. An insufficient destination aborts
+// publication of the entire pass, including the prefixes already written.
+public machine settle(
+    input: Inputs,
+    prepared: @|prepared_source|::PreparedSyntaxSideTable,
+    index: DeclarationIndex,
+    results: @mutable Results
+) -> bool8 {
+    results.count = Counts { .. };
+    let complete: bool8 = |prepared_source|::is_ok(prepared) && collect_conformances(input, @index, results, 0) && (results.count.layouts == 0
+        || results.count.policies == 0 || collect_domains(input, prepared, @index, results, 0));
+    match !complete {
+        true -> {
+            results.count = Counts { .. };
+        },
+        false -> {}
+    };
+    complete
+}

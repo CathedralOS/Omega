@@ -118,6 +118,8 @@ pub(crate) struct StructuralLoanBinding {
         semantic_vocabulary::ScalarType,
         crate::boundary::values::TerminalScalarValue,
     )>, // In-place scalar writes used when no sum discriminator changed.
+    is_mutable_element_view: bool, // True when this binding captures a mutable `ElementView` whose elements live in `element_bindings`.
+    element_bindings: Vec<StructuralLoanBinding>, // Per-element mutable loan bindings when `is_mutable_element_view` is true.
 }
 
 struct OwnedPayloadSnapshot {
@@ -411,6 +413,133 @@ impl BoundaryStorageInputs {
                 &normal_qualifications,
             )?;
         }
+        if parameter.access == terminal_psi::StructuralAccess::MutableBorrow
+            && let terminal_psi::StructuralTypeShape::ElementView { element, .. } = execution
+                .structural_declaration(referent.structural_type)?
+                .shape
+            && !execution
+                .structural_declaration(element)?
+                .shape
+                .is_borrowed_byte_carrier()
+        {
+            let view = match array_loan {
+                Some(view) => view,
+                None => execution.element_view_argument(argument, referent)?,
+            };
+            let element_count = view.len();
+            let mut element_bindings = Vec::with_capacity(element_count);
+            let mut combined_values = Vec::new();
+            for element_index in 0..element_count {
+                let index_u64 = u64::try_from(element_index).map_err(|_| malformed())?;
+                let (collection, suffix) = view.structural_projection(
+                    &execution.structural_types(),
+                    &[terminal_psi::StructuralPathSegment::FixedIndex(index_u64)],
+                    true,
+                )?;
+                let element_referent = crate::engine::custody::project_structural_value(
+                    &execution.structural_types(),
+                    &collection,
+                    &suffix,
+                )?;
+                if element_referent.structural_type != element {
+                    return Err(malformed());
+                }
+                let element_leaves = contents::describe(
+                    execution,
+                    &element_referent,
+                    terminal_psi::StructuralAccess::MutableBorrow,
+                    None,
+                )?
+                .leaves;
+                let (element_original, element_scalars) = contents::capture(
+                    execution,
+                    argument.place,
+                    &element_referent,
+                    None,
+                    None,
+                    terminal_psi::StructuralAccess::MutableBorrow,
+                    &element_leaves,
+                    &[],
+                    None,
+                )?;
+                for value in &element_original {
+                    let mut prefixed_path = Vec::with_capacity(value.path.len() + 1);
+                    prefixed_path.push(
+                        semantic_vocabulary::CanonicalStructuralPathSegment::FixedIndex(index_u64),
+                    );
+                    prefixed_path.extend_from_slice(&value.path);
+                    combined_values.push(TerminalBoundaryStorageValue {
+                        path: prefixed_path,
+                        contents: value.contents.clone(),
+                    });
+                }
+                let element_original_arc: Arc<[TerminalBoundaryStorageValue]> =
+                    Arc::from(element_original);
+                element_bindings.push(StructuralLoanBinding {
+                    direct_original: false,
+                    _view_lease: None,
+                    identity: Arc::new(()),
+                    argument_index,
+                    source: argument.place,
+                    source_path: suffix,
+                    access: terminal_psi::StructuralAccess::MutableBorrow,
+                    referent: element_referent,
+                    aggregate: None,
+                    normal_qualifications: Vec::new(),
+                    original: element_original_arc,
+                    leaves: element_leaves,
+                    completed_leaves: None,
+                    scalars: element_scalars,
+                    replacement: None,
+                    reference_replacement: None,
+                    stores: Vec::new(),
+                    is_mutable_element_view: false,
+                    element_bindings: Vec::new(),
+                });
+            }
+            let original: Arc<[TerminalBoundaryStorageValue]> =
+                Arc::from(vec![TerminalBoundaryStorageValue {
+                    path: Vec::new(),
+                    contents: crate::TerminalStorageContents::Elements {
+                        length: element_count,
+                        values: Arc::from(combined_values),
+                    },
+                }]);
+            let identity = Arc::new(());
+            self.buffers.push(TerminalBoundaryStorageBuffer::Structural(
+                TerminalBoundaryStructuralBuffer {
+                    original_storage: None,
+                    identity: Arc::clone(&identity),
+                    argument_index,
+                    access: parameter.access,
+                    structural_type: referent.structural_type,
+                    values: Arc::clone(&original),
+                    references: Vec::new(),
+                },
+            ));
+            self.structural.push(StructuralLoanBinding {
+                direct_original: false,
+                _view_lease: None,
+                identity,
+                argument_index,
+                source: argument.place,
+                source_path: argument.path.to_vec(),
+                access: parameter.access,
+                referent: referent.clone(),
+                aggregate: aggregate.cloned(),
+                normal_qualifications,
+                original,
+                leaves: Vec::new(),
+                completed_leaves: None,
+                scalars: Vec::new(),
+                replacement: None,
+                reference_replacement: None,
+                stores: Vec::new(),
+                is_mutable_element_view: true,
+                element_bindings,
+            });
+            return Ok(());
+        }
         let leaves = contents::describe(execution, referent, parameter.access, None)?.leaves;
         let (mut original, scalars) = contents::capture(
             execution,
@@ -475,6 +604,8 @@ impl BoundaryStorageInputs {
             replacement: None,
             reference_replacement: None,
             stores: Vec::new(),
+            is_mutable_element_view: false,
+            element_bindings: Vec::new(),
         });
         Ok(())
     }

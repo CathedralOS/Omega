@@ -55,6 +55,126 @@ public data BlockSelectionState {
     highest_vreg: u64;
 
     assembly_verbatim: bool8;
+    has_secret_registers: bool8;
+    secret_vreg_words: [u64; 64];
+}
+
+const SECRET_TRACK_VREG_LIMIT: u64 = 4096u64;
+
+machine clear_secret_vreg_words(
+    words: @mutable [u64; 64],
+    cursor: u64
+)
+    requires cursor <= 64u64
+    terminates by 64u64 - cursor
+{
+    transition cursor < 64u64 {
+        true -> step(words, cursor),
+        false -> {}
+    }
+
+    machine step(
+        dst: @mutable [u64; 64],
+        idx: u64
+    )
+        requires idx < 64u64
+        terminates by 64u64 - idx
+    {
+        dst[idx] = 0u64;
+        clear_secret_vreg_words(dst, idx + 1u64)
+    }
+}
+
+machine is_secret_vreg(
+    state: @BlockSelectionState,
+    vreg: u64
+) -> bool8 {
+    let outcome: bool8 = match vreg > 0u64 && vreg < SECRET_TRACK_VREG_LIMIT {
+        false -> false,
+        true -> {
+            let word_index: u64 = vreg >> 6u64;
+            let bit: u64 = 1u64 << (vreg & 63u64);
+            (state.secret_vreg_words[word_index] & bit) != 0u64
+        }
+    };
+    outcome
+}
+
+machine mark_secret_vreg(
+    state: @mutable BlockSelectionState,
+    vreg: u64
+) {
+    match vreg > 0u64 && vreg < SECRET_TRACK_VREG_LIMIT {
+        true -> {
+            let word_index: u64 = vreg >> 6u64;
+            let bit: u64 = 1u64 << (vreg & 63u64);
+            state.secret_vreg_words[word_index] = state.secret_vreg_words[word_index] | bit;
+            state.has_secret_registers = true;
+        },
+        false -> {}
+    };
+}
+
+machine clear_secret_vreg(
+    state: @mutable BlockSelectionState,
+    vreg: u64
+) {
+    match vreg > 0u64 && vreg < SECRET_TRACK_VREG_LIMIT {
+        true -> {
+            let word_index: u64 = vreg >> 6u64;
+            let bit: u64 = 1u64 << (vreg & 63u64);
+            state.secret_vreg_words[word_index] = state.secret_vreg_words[word_index] & (~bit);
+        },
+        false -> {}
+    };
+}
+
+machine propagate_selected_secret_registers(
+    state: @mutable BlockSelectionState,
+    selected_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    cursor: u64,
+    limit: u64,
+    secret_flags: bool8
+)
+    requires cursor <= limit && limit <= selected_instructions.length
+    terminates by limit - cursor
+{
+    transition cursor < limit {
+        false -> {},
+        true -> step(state, selected_instructions, cursor, limit, secret_flags)
+    }
+
+    machine step(
+        st: @mutable BlockSelectionState,
+        insts: @mutable [|selected_ir|::SelectedInstructionEntry],
+        idx: u64,
+        end: u64,
+        flags: bool8
+    )
+        requires idx < end && end <= insts.length
+        terminates by end - idx
+    {
+        let inst: @|selected_ir|::SelectedInstructionEntry = @insts[idx];
+        let operands_secret: bool8 = inst.defines_secret || is_secret_vreg(@($st), inst.source_left_vreg as u64) || is_secret_vreg(
+            @($st),
+            inst.source_right_vreg as u64
+        ) || is_secret_vreg(@($st), inst.source_third_vreg as u64) || (inst.reads_flags && flags);
+        let next_flags: bool8 = match inst.writes_flags {
+            true -> operands_secret,
+            false -> flags
+        };
+        let dst: u64 = inst.destination_vreg as u64;
+        let hi_dst: u64 = inst.high_result_vreg as u64;
+        match operands_secret && (dst != 0u64 || hi_dst != 0u64) {
+            true -> {
+                insts[idx].defines_secret = true;
+                mark_secret_vreg(st, dst);
+                mark_secret_vreg(st, hi_dst);
+            },
+            false -> {}
+        };
+        propagate_selected_secret_registers(st, insts, idx + 1u64, end, next_flags)
+    }
 }
 
 public data BlockFusionScratch {
@@ -240,6 +360,8 @@ machine init_block_state(
     };
     clear_loop(state, parameter_count, 0u64, clear_limit, b_use_owner, b_defined, b_count_block, b_use_counts);
     state.highest_vreg = parameter_limit;
+    state.has_secret_registers = false;
+    clear_secret_vreg_words(@mutable state.secret_vreg_words, 0u64);
 
     machine clear_loop(
         target_state: @mutable BlockSelectionState,
@@ -4276,6 +4398,164 @@ machine select_single_operation_no_inline(
                 b_count_block,
                 b_use_counts
             ),
+        |abstract_ir|::is_secret_oblivious_op(operation_kind) -> {
+            let target_ok: bool8 = target_arch == |abstract_ir|::TARGET_ARCH_X86_64 || target_arch == |abstract_ir|::TARGET_ARCH_AARCH64;
+            let base_valid: bool8 = target_ok && operation.psi_operation != 0u64 && !operation.has_immediate && operation.obligation == 0u64 && operation.result_value_id < |selected_ir|::VREG_ID_END
+                && operation.left_value_id < |selected_ir|::VREG_ID_END && operation.right_value_id < |selected_ir|::VREG_ID_END && operation.third_value_id < |selected_ir|::VREG_ID_END
+                && |abstract_ir|::valid_secret_oblivious_op(
+                operation_kind,
+                operation.register_class,
+                operation.result_scalar_type,
+                operation.result_value_id,
+                operation.left_value_id,
+                operation.right_value_id,
+                operation.third_value_id,
+                operation.auxiliary_kind,
+                operation.immediate_magnitude,
+                operation.obligation
+            );
+            let left_ok: bool8 = base_valid && note_vreg_use(state, operation.left_value_id, b_use_owner, b_defined, b_count_block, b_use_counts);
+            let right_ok: bool8 = match left_ok && operation_kind == |abstract_ir|::ADMIT_OP_SCALAR_SELECT {
+                true -> note_vreg_use(state, operation.right_value_id, b_use_owner, b_defined, b_count_block, b_use_counts),
+                false -> left_ok
+            };
+            let third_ok: bool8 = match right_ok && operation_kind == |abstract_ir|::ADMIT_OP_SCALAR_SELECT {
+                true -> note_vreg_use(state, operation.third_value_id, b_use_owner, b_defined, b_count_block, b_use_counts),
+                false -> right_ok
+            };
+            match !third_ok {
+                true ->
+                    record_select_refusal(
+                        output_selected,
+                        selected_functions,
+                        selected_blocks,
+                        selected_instructions,
+                        selected_terminators,
+                        si_trapping,
+                        selected_argument_virtual_registers,
+                        selected_argument_parameter_bits,
+                        match !target_ok {
+                            true -> |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_TARGET,
+                            false -> |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND
+                        },
+                        operation_index
+                    ),
+                false ->
+                    match operation_kind == |abstract_ir|::ADMIT_OP_SCALAR_SELECT {
+                        true -> {
+                            let result_secret: bool8 = is_secret_vreg(@($state), operation.left_value_id) || is_secret_vreg(@($state), operation.right_value_id)
+                                || is_secret_vreg(@($state), operation.third_value_id);
+                            let cmp_inst: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
+                                opcode: |selected_ir|::SEL_OP_CMP_ZERO,
+                                register_class: |selected_ir|::SEL_REG_CLASS_FLAGS,
+                                source_left_vreg: operation.left_value_id as u16,
+                                writes_flags: true,
+                                ..
+                            };
+                            let emitted_cmp: bool8 = |word|::append(
+                                output_selected,
+                                selected_functions,
+                                selected_blocks,
+                                selected_instructions,
+                                selected_terminators,
+                                si_trapping,
+                                selected_argument_virtual_registers,
+                                selected_argument_parameter_bits,
+                                @cmp_inst
+                            );
+                            // Branch/CSEL condition code 2 = NE (`condition != 0` picks `right_value_id`, else `third_value_id`).
+                            let csel_inst: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
+                                opcode: |selected_ir|::SEL_OP_CSEL,
+                                register_class: operation.register_class,
+                                destination_vreg: operation.result_value_id as u16,
+                                source_left_vreg: operation.right_value_id as u16,
+                                source_right_vreg: operation.third_value_id as u16,
+                                auxiliary_kind: 2u8,
+                                reads_flags: true,
+                                defines_secret: result_secret,
+                                ..
+                            };
+                            let emitted_csel: bool8 = emitted_cmp && |word|::append(
+                                output_selected,
+                                selected_functions,
+                                selected_blocks,
+                                selected_instructions,
+                                selected_terminators,
+                                si_trapping,
+                                selected_argument_virtual_registers,
+                                selected_argument_parameter_bits,
+                                @csel_inst
+                            );
+                            match emitted_csel && note_vreg_defined(state, operation.result_value_id, b_use_owner, b_defined, b_count_block, b_use_counts) {
+                                true -> {
+                                    match result_secret {
+                                        true -> mark_secret_vreg(state, operation.result_value_id),
+                                        false -> clear_secret_vreg(state, operation.result_value_id)
+                                    };
+                                    |selected_ir|::SELECT_OK
+                                },
+                                false ->
+                                    record_select_refusal(
+                                        output_selected,
+                                        selected_functions,
+                                        selected_blocks,
+                                        selected_instructions,
+                                        selected_terminators,
+                                        si_trapping,
+                                        selected_argument_virtual_registers,
+                                        selected_argument_parameter_bits,
+                                        |selected_ir|::SELECT_REFUSAL_CAPACITY,
+                                        operation_index
+                                    )
+                            }
+                        },
+                        false -> {
+                            let is_classify: bool8 = operation_kind == |abstract_ir|::ADMIT_OP_SCALAR_CLASSIFY;
+                            let copy_inst: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
+                                opcode: |selected_ir|::SEL_OP_COPY_I64,
+                                register_class: operation.register_class,
+                                destination_vreg: operation.result_value_id as u16,
+                                source_left_vreg: operation.left_value_id as u16,
+                                defines_secret: is_classify,
+                                ..
+                            };
+                            let emitted: bool8 = |word|::append(
+                                output_selected,
+                                selected_functions,
+                                selected_blocks,
+                                selected_instructions,
+                                selected_terminators,
+                                si_trapping,
+                                selected_argument_virtual_registers,
+                                selected_argument_parameter_bits,
+                                @copy_inst
+                            );
+                            match emitted && note_vreg_defined(state, operation.result_value_id, b_use_owner, b_defined, b_count_block, b_use_counts) {
+                                true -> {
+                                    match is_classify {
+                                        true -> mark_secret_vreg(state, operation.result_value_id),
+                                        false -> clear_secret_vreg(state, operation.result_value_id)
+                                    };
+                                    |selected_ir|::SELECT_OK
+                                },
+                                false ->
+                                    record_select_refusal(
+                                        output_selected,
+                                        selected_functions,
+                                        selected_blocks,
+                                        selected_instructions,
+                                        selected_terminators,
+                                        si_trapping,
+                                        selected_argument_virtual_registers,
+                                        selected_argument_parameter_bits,
+                                        |selected_ir|::SELECT_REFUSAL_CAPACITY,
+                                        operation_index
+                                    )
+                            }
+                        }
+                    }
+            }
+        },
         _ ->
             record_select_refusal(
                 output_selected,
@@ -4291,7 +4571,14 @@ machine select_single_operation_no_inline(
             )
     };
     match outcome == |selected_ir|::SELECT_OK {
-        true -> stamp_selected_operation_provenance(selected_instructions, pcc_inst_start, output_selected.instruction_count, state.machine_id, operation),
+        true -> {
+            stamp_selected_operation_provenance(selected_instructions, pcc_inst_start, output_selected.instruction_count, state.machine_id, operation);
+            match state.has_secret_registers && !|abstract_ir|::is_secret_oblivious_op(operation_kind) && pcc_inst_start <= output_selected.instruction_count
+                    && output_selected.instruction_count <= selected_instructions.length {
+                true -> propagate_selected_secret_registers(state, selected_instructions, pcc_inst_start, output_selected.instruction_count, false),
+                false -> {}
+            };
+        },
         false -> {}
     };
     outcome
@@ -10509,6 +10796,7 @@ machine select_functions_loop(
                                     selected_functions[index] = |selected_ir|::SelectedFunctionEntry {
                                         indirect_result: state.result_pointer != 0,
                                         assembly_verbatim: state.assembly_verbatim,
+                                        has_secret_registers: state.has_secret_registers,
                                         machine_id: function_entry.row.machine_id,
                                         entry_block_id: (function_entry.row.entry_block_id as u64),
                                         parameter_start: parameter_start,

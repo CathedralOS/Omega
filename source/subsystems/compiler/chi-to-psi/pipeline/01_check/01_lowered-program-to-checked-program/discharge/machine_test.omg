@@ -21,6 +21,9 @@ use {lowered_program_names}/values/bindings.omg as lp_bind;
 use {lowered_program_names}/values/values.omg as lp_val;
 use {stage06_effects_check}/fx_control.omg as fx_ctrl;
 use {stage06_effects_check}/gs_regime.omg as gs_reg;
+use {stage06_effects_check}/operational.omg as op_chk;
+use {stage06_effects_check}/secret_flow.omg as sf_chk;
+use effects_checks.omg as ef_chk;
 use {stage06_obligations}/minted.omg;
 use {stage06_proof_arithmetic}/symbolic_adapter.omg as arith_adapt;
 use {stage06_proof_prove}/dominator_trail.omg as trail;
@@ -7367,4 +7370,527 @@ public machine test_p1_s06a_machine_discharge_parity_twins()
                 }
         };
     }
+}
+
+// Positive + fail-closed negative twins for P2-WIRE-EFFECTS-AND-XTASK-KIND21:
+// 1) `secret_flow` bridge (`verify_secret_flow_sites` + `verify_machine_secret_flow`)
+// 2) `operational` waiting-contract bridge (`verify_machine_operational`:
+//    satisfied `suspends!`, refused `MUST_SUSPEND`, refused `MUST_BLOCK`, refused `CEILING`)
+// 3) `PosixFilesystem` `kind=21` (`OBL_EXECUTABLE_MEMBERSHIP` on `@mutable` parameter
+//    with `DataInvariantRow`):
+//    - Positive 1: unrelated field write (`rda_depth`) preserves `open_writable >= 0 && <= 1`
+//    - Positive 2: dominating restoring `OP_BOUNDARY_CALL` (`encode_open_options(fs)`) restores invariant
+//    - Negative 1: direct write to invariant field `open_writable` refused (`CHECK_REFUSAL_DOMAIN_RESTORATION`)
+//    - Negative 2: post-call write to invariant field `open_writable` refused (`CHECK_REFUSAL_DOMAIN_RESTORATION`)
+public machine test_p2_effects_wiring_and_posix_kind21_twins()
+    satisfies EffectsAndSyncGateTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // --- 1. Secret flow bridge positive + negative twins ---
+    let pub_op: |sf_chk|::Operand = |sf_chk|::Operand {
+        actual: |sf_chk|::Scalar { carrier: 1u32, qualifications: 0u32, secret: false },
+        formal_secret: false
+    };
+    let sec_op: |sf_chk|::Operand = |sf_chk|::Operand {
+        actual: |sf_chk|::Scalar { carrier: 1u32, qualifications: 0u32, secret: true },
+        formal_secret: true
+    };
+    let empty_args: [|sf_chk|::StorageArgument; 0] = [];
+    let empty_types: [|sf_chk|::StorageType; 0] = [];
+    let empty_fields: [|sf_chk|::StorageField; 0] = [];
+    let empty_segs: [|sf_chk|::Segment; 0] = [];
+
+    // Positive: SCALAR_CLASSIFY public -> secret on matching carrier
+    mutable cls_site: |sf_chk|::FlowSite = zero_value::<|sf_chk|::FlowSite>();
+    cls_site.kind = |sf_chk|::SCALAR_CLASSIFY;
+    cls_site.limit = 1u64;
+    cls_site.has_scalar = true;
+    cls_site.output = sec_op.actual;
+    let cls_sites: [|sf_chk|::FlowSite; 1] = [cls_site];
+    let cls_ops: [|sf_chk|::Operand; 1] = [pub_op];
+    let sf_ok: |ef_chk|::EffectsGateOutcome = |ef_chk|::verify_secret_flow_sites(
+        @cls_sites[..],
+        @cls_ops[..],
+        @empty_args[..],
+        @empty_types[..],
+        @empty_fields[..],
+        @empty_segs[..],
+        7u32,
+        1u32
+    );
+    assert_coord(sf_ok.ok);
+
+    // Negative: secret operand used as CONDITIONAL control -> SECRET_CONTROL refusal
+    mutable br_site: |sf_chk|::FlowSite = zero_value::<|sf_chk|::FlowSite>();
+    br_site.kind = |sf_chk|::CONDITIONAL;
+    br_site.control_start = 0u64;
+    br_site.control_end = 1u64;
+    let br_sites: [|sf_chk|::FlowSite; 1] = [br_site];
+    let br_ops: [|sf_chk|::Operand; 1] = [sec_op];
+    let sf_bad: |ef_chk|::EffectsGateOutcome = |ef_chk|::verify_secret_flow_sites(
+        @br_sites[..],
+        @br_ops[..],
+        @empty_args[..],
+        @empty_types[..],
+        @empty_fields[..],
+        @empty_segs[..],
+        7u32,
+        1u32
+    );
+    assert_coord(!sf_bad.ok && sf_bad.detail_code == (|sf_chk|::SECRET_CONTROL as u32));
+
+    // --- 2. Operational waiting-contract twins ---
+    // Mode 0 (positive): suspends! owner calls suspends! callee -> OK
+    // Mode 1 (negative): suspends! owner returns without suspending -> MUST_SUSPEND
+    // Mode 2 (negative): blocks! owner returns without blocking -> MUST_BLOCK
+    // Mode 3 (negative): non-suspending owner calls suspends? callee -> CEILING
+    run_operational_twin(0u8, true, 0u8);
+    run_operational_twin(1u8, false, |op_chk|::MUST_SUSPEND);
+    run_operational_twin(2u8, false, |op_chk|::MUST_BLOCK);
+    run_operational_twin(3u8, false, |op_chk|::PUBLICATION);
+    // Mode 4 (positive): OP_BOUNDARY_CALL app slot 1 -> non-waiting symbol 20, even when symbol 1 suspends! -> OK
+    // Mode 5 (negative): OP_BOUNDARY_CALL app slot 1 -> suspending symbol 20 from non-suspending owner -> PUBLICATION
+    run_operational_twin(4u8, true, 0u8);
+    run_operational_twin(5u8, false, |op_chk|::PUBLICATION);
+
+    // --- 3. PosixFilesystem kind=21 parameter DataInvariant preservation twins ---
+    // Mode 0 (positive): mutates unrelated field (`rda_depth`), invariant on `open_writable` preserved -> ADMITTED
+    // Mode 1 (positive): mutates `open_writable`, then dominating boundary call restores `PosixFilesystem` -> ADMITTED
+    // Mode 2 (negative): mutates `open_writable` directly without restoration -> REFUSED (`CHECK_REFUSAL_DOMAIN_RESTORATION`, related=579)
+    // Mode 3 (negative): dominating boundary call, THEN mutates `open_writable` after call -> REFUSED (`CHECK_REFUSAL_DOMAIN_RESTORATION`, related=579)
+    // Tested individually below in test_p2_posix_kind21_mode{0,1,2,3}
+
+    machine run_operational_twin(
+        mode: u8,
+        expect_ok: bool8,
+        expect_err: u8
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        match |lp_ir|::lowered_program_create() {
+            |lp_ir|::LoweredProgramCreateOutcome::Failed -> {
+                assert_coord(false);
+            },
+            |lp_ir|::LoweredProgramCreateOutcome::Ok { program as prog_init } -> {
+                mutable program: |lp_ir|::LoweredProgram = move prog_init;
+                run_op_inner(@mutable program, mode, expect_ok, expect_err);
+                |lp_ir|::lowered_program_release(move program);
+            }
+        };
+
+        machine run_op_inner(
+            program: @mutable |lp_ir|::LoweredProgram,
+            mode: u8,
+            expect_ok: bool8,
+            expect_err: u8
+        )
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+        {
+            let owner_sym: u32 = 10u32;
+            let callee_sym: u32 = 11u32;
+            let own_w: |lp_ty|::WaitingContract = match mode {
+                0u8 -> |lp_ty|::WaitingContract { suspend_modality: 1u8, block_modality: 0u8 },
+                1u8 -> |lp_ty|::WaitingContract { suspend_modality: 2u8, block_modality: 0u8 },
+                2u8 -> |lp_ty|::WaitingContract { suspend_modality: 0u8, block_modality: 2u8 },
+                _ -> |lp_ty|::WaitingContract { suspend_modality: 0u8, block_modality: 0u8 }
+            };
+            let cal_w: |lp_ty|::WaitingContract = match mode {
+                0u8 -> |lp_ty|::WaitingContract { suspend_modality: 1u8, block_modality: 0u8 },
+                3u8 -> |lp_ty|::WaitingContract { suspend_modality: 1u8, block_modality: 0u8 },
+                _ -> |lp_ty|::WaitingContract { suspend_modality: 0u8, block_modality: 0u8 }
+            };
+            let b_sym: u32 = 20u32;
+            let b_app_ok: bool8 = match mode == 4u8 || mode == 5u8 {
+                true ->
+                    |dynamic_buffer|::push_in_place::<|lp_ty|::BoundaryApplication>(
+                        @mutable program.types.boundary_applications,
+                        |lp_ty|::BoundaryApplication {
+                            description_protocol: 0u8,
+                            description_declaration: 0u32,
+                            member_arguments: 0u32,
+                            symbol: b_sym,
+                            receiver: 0u32,
+                            signature: 0u32
+                        }
+                    ),
+                false -> true
+            };
+            // Decoy: symbol 1 suspends; OP_BOUNDARY_CALL with arg_a=1 MUST resolve app[0].symbol (20), NOT symbol 1!
+            let w_decoy: bool8 = match mode == 4u8 {
+                true -> |lp_ty|::set_waiting(@mutable program.types, 0u64, |lp_ty|::WaitingContract { suspend_modality: 1u8, block_modality: 0u8 }),
+                false -> true
+            };
+            let w_bsym: bool8 = match mode == 5u8 {
+                true ->
+                    |lp_ty|::set_waiting(@mutable program.types, (b_sym - 1u32) as u64, |lp_ty|::WaitingContract { suspend_modality: 1u8, block_modality: 0u8 }),
+                false -> true
+            };
+            let w1: bool8 = b_app_ok && w_decoy && w_bsym && |lp_ty|::set_waiting(@mutable program.types, (owner_sym - 1u32) as u64, own_w);
+            let w2: bool8 = |lp_ty|::set_waiting(@mutable program.types, (callee_sym - 1u32) as u64, cal_w);
+            let call_ok: bool8 = match {
+                mode == 0u8 || mode == 3u8 ->
+                    |dynamic_buffer|::push_in_place::<|lp_ir|::LoweredInst>(
+                        @mutable program.insts,
+                        |lp_ir|::LoweredInst {
+                            op: |lp_ir|::OP_CALL,
+                            type_id: |lp_ty|::TYPE_UNIT,
+                            arg_a: callee_sym,
+                            arg_b: 0u32,
+                            imm_u64: 0u64,
+                            selection: 0u32,
+                            implicit_discard: false
+                        }
+                    ),
+                mode == 4u8 || mode == 5u8 ->
+                    |dynamic_buffer|::push_in_place::<|lp_ir|::LoweredInst>(
+                        @mutable program.insts,
+                        |lp_ir|::LoweredInst {
+                            op: |lp_ir|::OP_BOUNDARY_CALL,
+                            type_id: |lp_ty|::TYPE_UNIT,
+                            arg_a: 1u32,
+                            arg_b: 0u32,
+                            imm_u64: 0u64,
+                            selection: 0u32,
+                            implicit_discard: false
+                        }
+                    ),
+                _ -> true
+            };
+            let inst_cnt: u32 = match mode == 0u8 || mode == 3u8 || mode == 4u8 || mode == 5u8 {
+                true -> 1u32,
+                false -> 0u32
+            };
+            let blk_ok: bool8 = |dynamic_buffer|::push_in_place::<|lp_ir|::LoweredBlock>(
+                @mutable program.blocks,
+                |lp_ir|::LoweredBlock {
+                    selector_id: 0u32,
+                    first_edge: 0u64,
+                    edge_count: 0u32,
+                    opaque_call: false,
+                    exit_origin: zero_value::<|lp_ir|::ExitOrigin>(),
+                    inst_start: 0u32,
+                    inst_count: inst_cnt,
+                    terminator_kind: |lp_ir|::TERM_RETURN,
+                    term_val_a: 0u32,
+                    term_val_b: 0u32,
+                    term_target_true: 0u32,
+                    term_target_false: 0u32
+                }
+            );
+            let lm: |lp_ir|::LoweredMachine = |lp_ir|::LoweredMachine {
+                sym_id: owner_sym,
+                spec_id: 1u32,
+                param_start: 0u32,
+                param_count: 0u32,
+                return_type: |lp_ty|::TYPE_UNIT,
+                entry_block: 1u32,
+                block_start: 0u32,
+                block_count: 1u32,
+                local_start: 0u32,
+                local_count: 0u32,
+                assembly_verbatim: false
+            };
+            let op_res: |ef_chk|::EffectsGateOutcome = |ef_chk|::verify_machine_operational(@$program, lm);
+            let sf_res: |ef_chk|::EffectsGateOutcome = |ef_chk|::verify_machine_secret_flow(@$program, lm);
+            let err_code: u8 = (op_res.detail_code & 255u32) as u8;
+            let ok: bool8 = w1 && w2 && call_ok && blk_ok && sf_res.ok && (op_res.ok == expect_ok) && (expect_ok || err_code == expect_err);
+            assert_coord(ok);
+        }
+    }
+}
+
+machine run_posix_kind21_twin(
+    mode: u8,
+    expect_ok: bool8
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |lp_ir|::lowered_program_create() {
+        |lp_ir|::LoweredProgramCreateOutcome::Failed -> {
+            assert_coord(false);
+        },
+        |lp_ir|::LoweredProgramCreateOutcome::Ok { program as prog_init } -> {
+            mutable program: |lp_ir|::LoweredProgram = move prog_init;
+            run_inner(@mutable program, mode, expect_ok);
+            |lp_ir|::lowered_program_release(move program);
+        }
+    };
+
+    machine run_inner(
+        program: @mutable |lp_ir|::LoweredProgram,
+        mode: u8,
+        expect_ok: bool8
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        |lp_ir|::init_lowered_program(program);
+
+        let fs_sym: u32 = 579u32;
+        let fld_open_writable: u64 = 3u64;
+        let fld_rda_depth: u64 = 12u64;
+        let ok_pool: bool8 = |lp_ty|::ensure_type_pool_capacity(@mutable program.types.pool, 25u64);
+        let k_s: @mutable [u8] = |lp_ty|::pool_kind_mut_slice(@mutable program.types.pool);
+        match ok_pool && k_s.length >= 25u64 {
+            true -> {
+                k_s[20u64] = |lp_ty|::TY_KIND_DATA;
+                k_s[21u64] = |lp_ty|::TY_KIND_REFERENCE;
+            },
+            false -> {}
+        };
+        let da_s: @mutable [u32] = |lp_ty|::pool_data_a_mut_slice(@mutable program.types.pool);
+        match ok_pool && da_s.length >= 25u64 {
+            true -> {
+                da_s[20u64] = fs_sym;
+                da_s[21u64] = 21u32;
+            },
+            false -> {}
+        };
+        let db_s: @mutable [u32] = |lp_ty|::pool_data_b_mut_slice(@mutable program.types.pool);
+        match ok_pool && db_s.length >= 25u64 {
+            true -> {
+                db_s[20u64] = 0u32;
+                db_s[21u64] = |lp_ty|::REF_ACCESS_MUTABLE;
+            },
+            false -> {}
+        };
+        program.types.pool.count = 22u32;
+        let fs_mut_ref_ty: u32 = 22u32;
+
+        let l_fs: u32 = |lp_ir|::append_local(program, 1u32, fs_mut_ref_ty, true, true);
+        let entry_place: u32 = |lp_bind|::place_table_intern_root(@mutable program.wave_tables.places, l_fs);
+        let post_place: u32 = |lp_bind|::place_table_intern_root(@mutable program.wave_tables.places, 100u32);
+        assert_coord(l_fs != 0u32 && entry_place != 0u32 && post_place != 0u32);
+
+        let i32_ity_cat: u32 = |sa|::symbolic_arena_intern_int_type(
+            @mutable program.symbolic_catalog.contract_props,
+            |sa|::IntTypeRow {
+                carrier: |scalars|::INT_CARRIER_FIXED,
+                sign: 1u8,
+                bits: 32u16
+            }
+        );
+        let seg_ow: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: fld_open_writable }];
+        let cat_ow_term: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+            @mutable program.symbolic_catalog.contract_props,
+            |st|::SCALAR_KIND_INTEGER_FIELD,
+            |st|::PLACE_VERSION_CURRENT,
+            0u8,
+            2147483641u64,
+            i32_ity_cat,
+            @seg_ow[..]
+        );
+        let cat_zero: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable program.symbolic_catalog.contract_props, i32_ity_cat, 0u64, false);
+        let cat_inv_prop: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+            @mutable program.symbolic_catalog.contract_props,
+            |sa|::PROP_NODE_LESS_OR_EQUAL,
+            cat_zero,
+            cat_ow_term
+        );
+        assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::DataInvariantRow>(
+            @mutable program.symbolic_catalog.data_invariants,
+            |sym_tables|::DataInvariantRow {
+                type_id: fs_sym,
+                clause_index: 0u32,
+                prop_id: cat_inv_prop,
+                flags: 0u32
+            }
+        ));
+
+        let i32_ity_body: u32 = |sa|::symbolic_arena_intern_int_type(
+            @mutable program.wave_tables.body_props,
+            |sa|::IntTypeRow {
+                carrier: |scalars|::INT_CARRIER_FIXED,
+                sign: 1u8,
+                bits: 32u16
+            }
+        );
+        let body_ow_term: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+            @mutable program.wave_tables.body_props,
+            |st|::SCALAR_KIND_INTEGER_FIELD,
+            |st|::PLACE_VERSION_CURRENT,
+            0u8,
+            post_place as u64,
+            i32_ity_body,
+            @seg_ow[..]
+        );
+        let body_zero: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable program.wave_tables.body_props, i32_ity_body, 0u64, false);
+        let body_goal: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+            @mutable program.wave_tables.body_props,
+            |sa|::PROP_NODE_LESS_OR_EQUAL,
+            body_zero,
+            body_ow_term
+        );
+
+        let b0: u32 = |lp_ir|::append_block(program);
+        |lp_ir|::begin_block_insts(program, b0);
+        let op_fs: u32 = |lp_ir|::append_inst(program, b0, |lp_ir|::OP_PARAM, fs_mut_ref_ty, l_fs, 0u32, 0u64);
+        let op_c0: u32 = |lp_ir|::append_inst(program, b0, |lp_ir|::OP_CONST_INT, |lp_ty|::TYPE_I32, 0u32, 0u32, 18446744073709551615u64);
+        let arg_start: u32 = program.arg_count;
+        assert_coord(|dynamic_buffer|::push_in_place::<u32>(@mutable program.args, op_fs));
+        program.arg_count = program.arg_count +| 1u32;
+
+        let call_op_id: u32 = match mode {
+            0u8 -> {
+                _ = |lp_ir|::append_inst(program, b0, |lp_ir|::OP_FIELD_WRITE, |lp_ty|::TYPE_UNIT, op_fs, op_c0, fld_rda_depth);
+                0u32
+            },
+            1u8 -> {
+                _ = |lp_ir|::append_inst(program, b0, |lp_ir|::OP_FIELD_WRITE, |lp_ty|::TYPE_UNIT, op_fs, op_c0, fld_rda_depth);
+                |lp_ir|::append_inst(program, b0, |lp_ir|::OP_CALL, |lp_ty|::TYPE_UNIT, 451u32, arg_start, 1u64)
+            },
+            2u8 -> {
+                _ = |lp_ir|::append_inst(program, b0, |lp_ir|::OP_FIELD_WRITE, |lp_ty|::TYPE_UNIT, op_fs, op_c0, fld_open_writable);
+                0u32
+            },
+            _ -> {
+                let cid: u32 = |lp_ir|::append_inst(program, b0, |lp_ir|::OP_CALL, |lp_ty|::TYPE_UNIT, 451u32, arg_start, 1u64);
+                _ = |lp_ir|::append_inst(program, b0, |lp_ir|::OP_FIELD_WRITE, |lp_ty|::TYPE_UNIT, op_fs, op_c0, fld_open_writable);
+                cid
+            }
+        };
+        |lp_ir|::set_block_terminator(program, b0, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+
+        let b_cal: u32 = |lp_ir|::append_block(program);
+        |lp_ir|::begin_block_insts(program, b_cal);
+        |lp_ir|::set_block_terminator(program, b_cal, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+
+        let m_id: u32 = |lp_ir|::append_machine(
+            program,
+            |lp_ir|::LoweredMachine {
+                sym_id: 450u32,
+                spec_id: 450u32,
+                param_start: 0u32,
+                param_count: 1u32,
+                return_type: |lp_ty|::TYPE_UNIT,
+                entry_block: b0,
+                block_start: 0u32,
+                block_count: 1u32,
+                local_start: 0u32,
+                local_count: 1u32,
+                assembly_verbatim: false
+            }
+        );
+        _ = |lp_ir|::append_machine(
+            program,
+            |lp_ir|::LoweredMachine {
+                sym_id: 451u32,
+                spec_id: 451u32,
+                param_start: 0u32,
+                param_count: 1u32,
+                return_type: |lp_ty|::TYPE_UNIT,
+                entry_block: b_cal,
+                block_start: 1u32,
+                block_count: 1u32,
+                local_start: 0u32,
+                local_count: 1u32,
+                assembly_verbatim: false
+            }
+        );
+
+        let ret_edge: u32 = push_return_edge(@mutable program.wave_tables, b0);
+        let cal_edge: u32 = push_return_edge(@mutable program.wave_tables, b_cal);
+        assert_coord(ret_edge != 0u32 && cal_edge != 0u32);
+        let empty_acts_k: [|lp_edges|::Actual; 0] = [];
+        let empty_reqs_k: [u32; 0] = [];
+        assert_coord(call_op_id == 0u32 || |lp_edges|::invocation_table_push(
+            @mutable program.wave_tables.invocations,
+            b0,
+            call_op_id,
+            |lp_edges|::Callee { kind: |lp_edges|::CALLEE_DECLARED, id: 451u64 },
+            @empty_acts_k[..],
+            @empty_reqs_k[..],
+            0u32,
+            0u32,
+            false,
+            false
+        ) != 0u32);
+        let inv_len_k: u32 = match call_op_id != 0u32 {
+            true -> 1u32,
+            false -> 0u32
+        };
+        assert_coord(|lp_obl|::obligation_table_push(
+            @mutable program.wave_tables.obligations,
+            |lp_obl|::ObligationRow {
+                kind: |lp_obl|::OBL_EXECUTABLE_MEMBERSHIP,
+                primary_id: ret_edge as u64,
+                secondary_id: fs_sym as u64,
+                aux_tag: |lp_ir|::OP_PARAM,
+                aux_id: body_goal as u64,
+                created_at: |lp_obl|::ProgramPoint {
+                    kind: |lp_obl|::PT_EDGE,
+                    primary_id: ret_edge as u64,
+                    action_ordinal: 0u32
+                }
+            }
+        ) != 0u32);
+        assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+            @mutable program.symbolic_catalog.machine_spans,
+            |prep|::empty_machine_contract_span(1u32)
+        ));
+        assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+            @mutable program.symbolic_catalog.machine_spans,
+            |prep|::empty_machine_contract_span(2u32)
+        ));
+        assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineWaveSpan>(
+            @mutable program.wave_tables.machine_spans,
+            |sym_tables|::MachineWaveSpan {
+                machine_id: m_id,
+                edge_start: 0u32,
+                edge_len: 1u32,
+                obligation_start: 0u32,
+                obligation_len: 1u32,
+                invocation_start: 0u32,
+                invocation_len: inv_len_k,
+                ..
+            }
+        ));
+        assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineWaveSpan>(
+            @mutable program.wave_tables.machine_spans,
+            |sym_tables|::MachineWaveSpan { machine_id: 2u32, edge_start: 1u32, edge_len: 1u32, .. }
+        ));
+        program.wave_start = 0u32;
+        program.wave_end = 2u32;
+        let expected_ref: u8 = match expect_ok {
+            true -> |cverdict|::CHECK_REFUSAL_NONE,
+            false -> |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION
+        };
+        run_single_wave_expect(@$program, expect_ok, expected_ref);
+    }
+}
+
+public machine test_p2_posix_kind21_unrelated_write_positive()
+    satisfies EffectsAndSyncGateTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    run_posix_kind21_twin(0u8, true);
+}
+
+public machine test_p2_posix_kind21_restoring_call_positive()
+    satisfies EffectsAndSyncGateTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    run_posix_kind21_twin(1u8, true);
+}
+
+public machine test_p2_posix_kind21_mutated_field_negative()
+    satisfies EffectsAndSyncGateTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    run_posix_kind21_twin(2u8, false);
+}
+
+public machine test_p2_posix_kind21_post_call_mutation_negative()
+    satisfies EffectsAndSyncGateTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    run_posix_kind21_twin(3u8, false);
 }

@@ -1,0 +1,52 @@
+use data_oblivious.omg as timing;
+use target_profile.omg as profile;
+
+public trait TimingTests {
+    machine run()
+        crashes? Trap;
+}
+
+public data TimingTest = machine() crashes? Trap;
+
+public machine run_timing_test<const Test: TimingTest>()
+    crashes? Trap
+{
+    Test();
+}
+
+machine check(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine unsupported(
+    architecture: u8
+)
+    crashes? Trap
+{
+    check(|timing|::for_architecture(architecture) in |timing|::DataObliviousTimingModel::Unsupported);
+    check(!|timing|::supports_secret_data(architecture));
+}
+
+public machine test_secret_target_twins()
+    satisfies TimingTests::run
+    crashes? Trap
+{
+    check(|timing|::for_architecture(|profile|::ARCH_X86_64) in |timing|::DataObliviousTimingModel::X86_64Doit);
+    check(|timing|::for_architecture(|profile|::ARCH_AARCH64) in |timing|::DataObliviousTimingModel::Aarch64Dit);
+    check(|timing|::supports_secret_data(|profile|::ARCH_X86_64));
+    check(|timing|::supports_secret_data(|profile|::ARCH_AARCH64));
+    unsupported(|profile|::ARCH_WASM32);
+    unsupported(|profile|::ARCH_WASM64);
+    unsupported(|profile|::ARCH_RISCV64);
+    unsupported(|profile|::ARCH_ALPHA);
+    unsupported(|profile|::ARCH_INVALID);
+}

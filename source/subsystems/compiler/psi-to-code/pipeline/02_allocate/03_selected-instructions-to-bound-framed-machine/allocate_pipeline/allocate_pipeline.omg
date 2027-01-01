@@ -19,6 +19,7 @@ use {home_assignment}/solver/exact_home_solver.omg as exact;
 use {home_assignment}/production.omg;
 use {home_assignment}/solver/recolor.omg;
 use ipra_pass.omg;
+use data_oblivious.omg;
 use vec128_alloc.omg;
 use {preservation_compute}/preservation_compute.omg as preservation;
 use hosted_storage.omg as storage;
@@ -6013,6 +6014,7 @@ machine linear_publish_single_block(
                 machine_id: function.machine_id,
                 indirect_result: false,
                 assembly_verbatim: function.assembly_verbatim,
+                has_secret_registers: function.has_secret_registers,
                 entry_block_id: function.entry_block_id,
                 parameter_count: function.parameter_count,
                 parameter_moves_start: 0u64,
@@ -6437,6 +6439,7 @@ machine linear_publish_multiblock(
                 machine_id: function.machine_id,
                 indirect_result: false,
                 assembly_verbatim: function.assembly_verbatim,
+                has_secret_registers: function.has_secret_registers,
                 entry_block_id: function.entry_block_id,
                 parameter_count: parameter_count,
                 parameter_moves_start: 0u64,
@@ -7298,7 +7301,8 @@ public machine allocate_with_scratch_mode(
     let fast_candidate: bool8 = range_functions == 1u64 && selected.admitted && codec != |frame_proto|::CODEC_NONE && abi_matches_arch(
         selected.target_arch,
         abi
-    ) && selected.function_count == 1u64 && selected.block_count >= 1u64 && selected.block_count <= 8u64;
+    ) && selected.function_count == 1u64 && si_functions.length >= 1u64 && !si_functions[0u64].has_secret_registers && selected.block_count >= 1u64
+        && selected.block_count <= 8u64;
     let outcome: u32 = match fast_candidate {
         false ->
             allocate_with_scratch_full(
@@ -7937,137 +7941,14 @@ machine allocate_with_session(
                                                 selected.function_count
                                             ),
                                         false -> {
-                                            output_program.frame_protocol_codec = codec;
-                                            output_program.scalar_calls = |frame_proto|::scalar_call_layout(abi);
-
-                                            let outcome: AllocStepResult = match (b_domain_of.length >= 2u64 && b_domain_of.length <= |selected_ir|::VREG_ID_END
-                                                    && b_vregs.length > 0u64 && b_vregs.length < b_domain_of.length && b_crossing.length > 0u64
-                                                    && b_crossing.length <= (|selected_ir|::VREG_ID_END >> 6u64) && selected.block_count <= 4294967295u64
-                                                    && b_vregs.length <= b_crossing.length * 64u64) && b_exits.length >= b_crossing.length && b_homes.length >= b_vregs.length
-                                                    && b_defined.length >= b_domain_of.length && b_assigned_preg.length >= b_domain_of.length
-                                                    && b_assigned_spill.length >= b_domain_of.length && b_domain_masks.length >= b_vregs.length
-                                                    && b_copy_peer.length >= b_vregs.length && b_occupants.length >= (ALLOCATABLE_GPR_POOL_WIDTH * b_crossing.length)
-                                                    && b_blocked.length >= (ALLOCATABLE_GPR_POOL_WIDTH * b_crossing.length) && b_offsets.length >= selected.block_count + 1u64
-                                                    && b_targets.length >= (2u64 * selected.block_count) && b_sub_offsets.length >= (2u64 * selected.block_count) + 1u64
-                                                    && b_uses.length >= selected.block_count && b_kills.length >= selected.block_count && b_entries.length >= selected.block_count
-                                                    && b_exits.length >= selected.block_count && b_conflicts.length >= (b_vregs.length * b_crossing.length)
-                                                    && b_parameters.length >= b_crossing.length && b_predecessors.length >= selected.block_count + 1u64
-                                                    && b_cursors.length >= selected.block_count && b_sources.length >= (2u64 * selected.block_count)
-                                                    && b_pending.length >= selected.block_count && b_stack.length >= selected.block_count {
-                                                false -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_CAPACITY, site: 0u64 },
-                                                true -> {
-                                                    let dimensions: AllocationDimensions = AllocationDimensions {
-                                                        registers: b_domain_of.length,
-                                                        domains: b_vregs.length,
-                                                        words: b_crossing.length,
-                                                        blocks: selected.block_count
-                                                    };
-                                                    match !$maps_initialized || !vstate.maps_ready {
-                                                        true -> {
-                                                            initialize_vreg_maps(
-                                                                dimensions,
-                                                                vstate,
-                                                                b_domain_of,
-                                                                b_vregs,
-                                                                b_homes,
-                                                                b_defined,
-                                                                b_assigned_preg,
-                                                                b_assigned_spill,
-                                                                b_domain_masks,
-                                                                b_copy_peer,
-                                                                b_copies,
-                                                                b_edges,
-                                                                b_occupants,
-                                                                b_blocked,
-                                                                b_offsets,
-                                                                b_targets,
-                                                                b_sub_offsets,
-                                                                b_uses,
-                                                                b_kills,
-                                                                b_entries,
-                                                                b_exits,
-                                                                b_conflicts,
-                                                                b_crossing,
-                                                                b_parameters,
-                                                                0
-                                                            );
-                                                        },
-                                                        false -> {}
-                                                    };
-                                                    $maps_initialized = false;
-                                                    vstate.maps_ready = false;
-                                                    match stream_single && selected.function_count != 1u64 {
-                                                        true -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_INVALID_SPAN, site: 0u64 },
-                                                        false ->
-                                                            allocate_functions(
-                                                                dimensions,
-                                                                calls,
-                                                                carriers,
-                                                                selected,
-                                                                @si_functions[..selected.function_count],
-                                                                @si_blocks[..selected.block_count],
-                                                                @si_instructions[..selected.instruction_count],
-                                                                @si_terminators[..selected.block_count],
-                                                                si_trapping,
-                                                                si_arg_vregs,
-                                                                si_arg_param_bits,
-                                                                abi,
-                                                                codec,
-                                                                ipra_session,
-                                                                stream_single,
-                                                                stream_entry,
-                                                                0u64,
-                                                                selected.function_count,
-                                                                vstate,
-                                                                placement_domains,
-                                                                placement_neighbors,
-                                                                placement_affinities,
-                                                                placement_aliases,
-                                                                placement_homes,
-                                                                placement_colors,
-                                                                placement_change_domain,
-                                                                placement_change_old_view,
-                                                                placement_membership_epoch,
-                                                                b_domain_of,
-                                                                b_vregs,
-                                                                b_homes,
-                                                                b_defined,
-                                                                b_assigned_preg,
-                                                                b_assigned_spill,
-                                                                b_domain_masks,
-                                                                b_copy_peer,
-                                                                b_copies,
-                                                                b_edges,
-                                                                b_occupants,
-                                                                b_blocked,
-                                                                b_offsets,
-                                                                b_targets,
-                                                                b_sub_offsets,
-                                                                b_uses,
-                                                                b_kills,
-                                                                b_entries,
-                                                                b_exits,
-                                                                b_conflicts,
-                                                                b_crossing,
-                                                                b_parameters,
-                                                                b_predecessors,
-                                                                b_cursors,
-                                                                b_sources,
-                                                                b_pending,
-                                                                b_stack,
-                                                                output_program,
-                                                                bf_functions,
-                                                                bf_parameter_moves,
-                                                                bf_blocks,
-                                                                bf_instructions,
-                                                                bf_terminators,
-                                                                bf_trapping,
-                                                                bound_argument_rows
-                                                            )
-                                                    }
-                                                }
-                                            };
-                                            match outcome.status != |bound_ir|::ALLOC_OK {
+                                            let oblivious: |data_oblivious|::Admission = |data_oblivious|::verify_selected_program_data_oblivious(
+                                                selected,
+                                                si_functions,
+                                                si_blocks,
+                                                si_instructions,
+                                                si_terminators
+                                            );
+                                            match oblivious.status != |bound_ir|::ALLOC_OK {
                                                 true ->
                                                     fail_bound_program(
                                                         output_program,
@@ -8078,17 +7959,165 @@ machine allocate_with_session(
                                                         bf_terminators,
                                                         bf_trapping,
                                                         bound_argument_rows,
-                                                        outcome.status,
-                                                        outcome.site
+                                                        oblivious.status,
+                                                        oblivious.site
                                                     ),
                                                 false -> {
-                                                    $maps_initialized = true;
-                                                    vstate.maps_ready = true;
-                                                    output_program.function_count = selected.function_count;
-                                                    output_program.block_count = selected.block_count;
-                                                    output_program.instruction_count = selected.instruction_count;
-                                                    output_program.admitted = true;
-                                                    |bound_ir|::ALLOC_OK
+                                                    output_program.frame_protocol_codec = codec;
+                                                    output_program.scalar_calls = |frame_proto|::scalar_call_layout(abi);
+
+                                                    let outcome: AllocStepResult = match (b_domain_of.length >= 2u64 && b_domain_of.length <= |selected_ir|::VREG_ID_END
+                                                            && b_vregs.length > 0u64 && b_vregs.length < b_domain_of.length && b_crossing.length > 0u64
+                                                            && b_crossing.length <= (|selected_ir|::VREG_ID_END >> 6u64) && selected.block_count <= 4294967295u64
+                                                            && b_vregs.length <= b_crossing.length * 64u64) && b_exits.length >= b_crossing.length
+                                                            && b_homes.length >= b_vregs.length && b_defined.length >= b_domain_of.length && b_assigned_preg.length >= b_domain_of.length
+                                                            && b_assigned_spill.length >= b_domain_of.length && b_domain_masks.length >= b_vregs.length
+                                                            && b_copy_peer.length >= b_vregs.length && b_occupants.length >= (ALLOCATABLE_GPR_POOL_WIDTH * b_crossing.length)
+                                                            && b_blocked.length >= (ALLOCATABLE_GPR_POOL_WIDTH * b_crossing.length) && b_offsets.length >= selected.block_count + 1u64
+                                                            && b_targets.length >= (2u64 * selected.block_count) && b_sub_offsets.length >= (2u64 * selected.block_count) + 1u64
+                                                            && b_uses.length >= selected.block_count && b_kills.length >= selected.block_count
+                                                            && b_entries.length >= selected.block_count && b_exits.length >= selected.block_count
+                                                            && b_conflicts.length >= (b_vregs.length * b_crossing.length) && b_parameters.length >= b_crossing.length
+                                                            && b_predecessors.length >= selected.block_count + 1u64 && b_cursors.length >= selected.block_count
+                                                            && b_sources.length >= (2u64 * selected.block_count) && b_pending.length >= selected.block_count
+                                                            && b_stack.length >= selected.block_count {
+                                                        false -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_CAPACITY, site: 0u64 },
+                                                        true -> {
+                                                            let dimensions: AllocationDimensions = AllocationDimensions {
+                                                                registers: b_domain_of.length,
+                                                                domains: b_vregs.length,
+                                                                words: b_crossing.length,
+                                                                blocks: selected.block_count
+                                                            };
+                                                            match !$maps_initialized || !vstate.maps_ready {
+                                                                true -> {
+                                                                    initialize_vreg_maps(
+                                                                        dimensions,
+                                                                        vstate,
+                                                                        b_domain_of,
+                                                                        b_vregs,
+                                                                        b_homes,
+                                                                        b_defined,
+                                                                        b_assigned_preg,
+                                                                        b_assigned_spill,
+                                                                        b_domain_masks,
+                                                                        b_copy_peer,
+                                                                        b_copies,
+                                                                        b_edges,
+                                                                        b_occupants,
+                                                                        b_blocked,
+                                                                        b_offsets,
+                                                                        b_targets,
+                                                                        b_sub_offsets,
+                                                                        b_uses,
+                                                                        b_kills,
+                                                                        b_entries,
+                                                                        b_exits,
+                                                                        b_conflicts,
+                                                                        b_crossing,
+                                                                        b_parameters,
+                                                                        0
+                                                                    );
+                                                                },
+                                                                false -> {}
+                                                            };
+                                                            $maps_initialized = false;
+                                                            vstate.maps_ready = false;
+                                                            match stream_single && selected.function_count != 1u64 {
+                                                                true -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_INVALID_SPAN, site: 0u64 },
+                                                                false ->
+                                                                    allocate_functions(
+                                                                        dimensions,
+                                                                        calls,
+                                                                        carriers,
+                                                                        selected,
+                                                                        @si_functions[..selected.function_count],
+                                                                        @si_blocks[..selected.block_count],
+                                                                        @si_instructions[..selected.instruction_count],
+                                                                        @si_terminators[..selected.block_count],
+                                                                        si_trapping,
+                                                                        si_arg_vregs,
+                                                                        si_arg_param_bits,
+                                                                        abi,
+                                                                        codec,
+                                                                        ipra_session,
+                                                                        stream_single,
+                                                                        stream_entry,
+                                                                        0u64,
+                                                                        selected.function_count,
+                                                                        vstate,
+                                                                        placement_domains,
+                                                                        placement_neighbors,
+                                                                        placement_affinities,
+                                                                        placement_aliases,
+                                                                        placement_homes,
+                                                                        placement_colors,
+                                                                        placement_change_domain,
+                                                                        placement_change_old_view,
+                                                                        placement_membership_epoch,
+                                                                        b_domain_of,
+                                                                        b_vregs,
+                                                                        b_homes,
+                                                                        b_defined,
+                                                                        b_assigned_preg,
+                                                                        b_assigned_spill,
+                                                                        b_domain_masks,
+                                                                        b_copy_peer,
+                                                                        b_copies,
+                                                                        b_edges,
+                                                                        b_occupants,
+                                                                        b_blocked,
+                                                                        b_offsets,
+                                                                        b_targets,
+                                                                        b_sub_offsets,
+                                                                        b_uses,
+                                                                        b_kills,
+                                                                        b_entries,
+                                                                        b_exits,
+                                                                        b_conflicts,
+                                                                        b_crossing,
+                                                                        b_parameters,
+                                                                        b_predecessors,
+                                                                        b_cursors,
+                                                                        b_sources,
+                                                                        b_pending,
+                                                                        b_stack,
+                                                                        output_program,
+                                                                        bf_functions,
+                                                                        bf_parameter_moves,
+                                                                        bf_blocks,
+                                                                        bf_instructions,
+                                                                        bf_terminators,
+                                                                        bf_trapping,
+                                                                        bound_argument_rows
+                                                                    )
+                                                            }
+                                                        }
+                                                    };
+                                                    match outcome.status != |bound_ir|::ALLOC_OK {
+                                                        true ->
+                                                            fail_bound_program(
+                                                                output_program,
+                                                                bf_functions,
+                                                                bf_parameter_moves,
+                                                                bf_blocks,
+                                                                bf_instructions,
+                                                                bf_terminators,
+                                                                bf_trapping,
+                                                                bound_argument_rows,
+                                                                outcome.status,
+                                                                outcome.site
+                                                            ),
+                                                        false -> {
+                                                            $maps_initialized = true;
+                                                            vstate.maps_ready = true;
+                                                            output_program.function_count = selected.function_count;
+                                                            output_program.block_count = selected.block_count;
+                                                            output_program.instruction_count = selected.instruction_count;
+                                                            output_program.admitted = true;
+                                                            |bound_ir|::ALLOC_OK
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
@@ -10531,6 +10560,7 @@ machine allocate_with_session(
                                                                     machine_id: function.machine_id,
                                                                     indirect_result: function.indirect_result,
                                                                     assembly_verbatim: function.assembly_verbatim,
+                                                                    has_secret_registers: function.has_secret_registers,
                                                                     entry_block_id: function.entry_block_id,
                                                                     parameter_count: function.parameter_count,
                                                                     parameter_moves_start: moves_start,

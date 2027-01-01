@@ -277,6 +277,7 @@ fn execute(prepared: PreparedFixtureExecution) -> Result<bool, String> {
             )),
             clock: allows_host_gui.then_some(terminal_runtime::TerminalClockEnvironment::Host),
             program_launch: Default::default(),
+            compiler_invocation: Default::default(),
             guest_arguments: Vec::new(),
             containment: None,
         },

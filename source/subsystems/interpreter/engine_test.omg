@@ -129,6 +129,13 @@ public trait EngineTests {
         terminates?
         crashes? Trap;
 
+    machine secrecy(
+        bufs: @mutable EngineTestBufs
+    )
+        reaches |virtual_memory|::OsPageMemory
+        terminates?
+        crashes? Trap;
+
     machine packed_simd(
         bufs: @mutable EngineTestBufs
     )
@@ -590,6 +597,7 @@ machine write_scalar_result(
     write_u8_id(writer, buffer, 1u8, value_id);
     _ = |places|::encode_scalar_type_wire(writer, buffer, scalar_type);
     _ = |wire|::write_u64(writer, buffer, qualifications);
+    _ = |wire|::write_u8(writer, buffer, 0u8);
 }
 
 machine write_op_header_struct(
@@ -5726,6 +5734,7 @@ public machine test_zeroed_case_binds_typed_successor_scalar(
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 2);
     _ = |places|::encode_scalar_type_wire(@mutable writer, @mutable bufs.semantic[..], scalar_u32_type());
     _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], 0);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 0);
     write_zero_u32s(@mutable writer, @mutable bufs.semantic[..], 4u64);
     let end_offset: u64 = finish_unit_entry_machine(bufs, @mutable writer, 0, blocks, 902);
     require_ok(is_complete_unit(run_module_with_types(bufs, end_offset, 0, 0, 3)));
@@ -11329,4 +11338,263 @@ public machine test_invoke_no_normal_terminator(
     require_ok(is_malformed(run_invoke_no_normal_case(bufs, false, 2u64, false, 0u32, 0u32)));
     require_ok(is_malformed(run_invoke_no_normal_case(bufs, true, 2u64, false, 0u32, 1u32)));
     require_ok(is_malformed(run_invoke_no_normal_case(bufs, true, 2u64, false, 1u32, 0u32)));
+}
+
+public machine test_classified_selection_requires_both_operands_and_joined_secrecy(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::secrecy
+    terminates?
+    crashes? Trap
+{
+    mutable fixture: EntryFixture = begin_entry_fixture(bufs, 4);
+    write_bool_const_op(@mutable fixture.writer, @mutable bufs.semantic[..], 101, 1, true);
+    write_bool_const_op(@mutable fixture.writer, @mutable bufs.semantic[..], 102, 2, false);
+    write_op_header_scalar(@mutable fixture.writer, @mutable bufs.semantic[..], 103, 3, scalar_bool_type());
+    let classify_end: u64 = fixture.writer.offset;
+    require_ok(classify_end > 0 && classify_end <= bufs.semantic.length);
+    bufs.semantic[classify_end - 1] = 1;
+    _ = |wire|::write_u8(@mutable fixture.writer, @mutable bufs.semantic[..], 162);
+    write_id_trailer(@mutable fixture.writer, @mutable bufs.semantic[..], 1);
+    write_op_header_scalar(@mutable fixture.writer, @mutable bufs.semantic[..], 104, 4, scalar_bool_type());
+    let select_end: u64 = fixture.writer.offset;
+    require_ok(select_end > 0 && select_end <= bufs.semantic.length);
+    bufs.semantic[select_end - 1] = 1;
+    _ = |wire|::write_u8(@mutable fixture.writer, @mutable bufs.semantic[..], 161);
+    _ = |wire|::write_id(@mutable fixture.writer, @mutable bufs.semantic[..], 3);
+    _ = |wire|::write_id(@mutable fixture.writer, @mutable bufs.semantic[..], 2);
+    let other: u64 = fixture.writer.offset;
+    write_id_trailer(@mutable fixture.writer, @mutable bufs.semantic[..], 1);
+    write_return_unit_terminator(@mutable fixture.writer, @mutable bufs.semantic[..], 901);
+    let length: u64 = fixture.writer.offset;
+    require_ok(other < length && length <= bufs.semantic.length);
+    register_entry_machine(bufs, fixture.empty_params_offset, fixture.blocks_start, length);
+    let summary: |module_inspection|::ModuleSummary = make_single_machine_summary(0, 0);
+    init_expect(bufs, length, @summary, 20, |engine|::INIT_OK);
+    require_ok(bufs.vm.secret_mode && |storage|::opt_len::<bool8>(@bufs.vm.scalar_secrecy) == 0);
+    require_ok(exec_op_once(bufs, length, @summary).kind == 0);
+    require_ok(exec_op_once(bufs, length, @summary).kind == 0);
+    require_ok(exec_op_once(bufs, length, @summary).kind == 0);
+    require_ok(exec_op_once(bufs, length, @summary).kind == 0);
+    require_ok(|storage|::is_secret(@bufs.vm, 3) && |storage|::is_secret(@bufs.vm, 4) && !|storage|::frame_get_scalar(@bufs.vm, 4).found);
+    require_ok(|storage|::frame_read_classified(@bufs.vm, 4).val.lo == 0 && |storage|::frame_get_scalar(@bufs.vm, 1).found);
+    bufs.semantic[other] = 99;
+    init_expect(bufs, length, @summary, 20, |engine|::INIT_OK);
+    require_ok(exec_op_once(bufs, length, @summary).kind == 0);
+    require_ok(exec_op_once(bufs, length, @summary).kind == 0);
+    require_ok(exec_op_once(bufs, length, @summary).kind == 0);
+    require_ok(is_malformed(exec_op_once(bufs, length, @summary).event));
+    bufs.semantic[other] = 1;
+    bufs.semantic[select_end - 1] = 0;
+    init_expect(bufs, length, @summary, 20, |engine|::INIT_OK);
+    require_ok(exec_op_once(bufs, length, @summary).kind == 0);
+    require_ok(exec_op_once(bufs, length, @summary).kind == 0);
+    require_ok(exec_op_once(bufs, length, @summary).kind == 0);
+    require_ok(is_malformed(exec_op_once(bufs, length, @summary).event));
+}
+
+public machine test_declassification_authenticates_core_and_preserves_source(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::secrecy
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = closed_writer();
+    _ = |wire|::write_string(@mutable writer, @mutable bufs.semantic[..], "");
+    _ = |wire|::write_string(
+        @mutable writer,
+        @mutable bufs.semantic[..],
+        "trait-application(declaration(nominal\\(toolchain-owner\\,path\\(Declassification\\)\\)),arguments(),lifetimes())"
+    );
+    let declaration: u64 = writer.offset;
+    _ = |wire|::write_string(
+        @mutable writer,
+        @mutable bufs.semantic[..],
+        "nominal(toolchain-source-owner(32:758d647ae633a0f1d7a0422bc583d892dd065b95d4e28010daf84a0f90ab46dd),path(Declassification))"
+    );
+    let schema_start: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2);
+    _ = |wire|::write_string(@mutable writer, @mutable bufs.semantic[..], "");
+    _ = |wire|::write_string(@mutable writer, @mutable bufs.semantic[..], "Declassification");
+    _ = |wire|::write_bool(@mutable writer, @mutable bufs.semantic[..], false);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+    _ = |wire|::write_bool(@mutable writer, @mutable bufs.semantic[..], false);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    let schema_end: u64 = writer.offset;
+    mutable fixture: EntryFixture = begin_entry_block_at(bufs, writer, 10, 1);
+    write_op_scalar_tag(@mutable fixture.writer, @mutable bufs.semantic[..], 101, 2, scalar_bool_type(), 163);
+    _ = |wire|::write_id(@mutable fixture.writer, @mutable bufs.semantic[..], 1);
+    _ = |wire|::write_optional_id(@mutable fixture.writer, @mutable bufs.semantic[..], true, 55);
+    write_op_trailer(@mutable fixture.writer, @mutable bufs.semantic[..]);
+    write_return_unit_terminator(@mutable fixture.writer, @mutable bufs.semantic[..], 901);
+    let length: u64 = fixture.writer.offset;
+    require_ok(length <= bufs.semantic.length && declaration < length && length - declaration > 50);
+    register_entry_machine(bufs, fixture.empty_params_offset, fixture.blocks_start, length);
+    mutable summary: |module_inspection|::ModuleSummary = make_single_machine_summary(0, 3);
+    summary.counts.service_count = 1;
+    summary.counts.service_schema_count = 1;
+    bufs.tables.services[0].service_id = 55;
+    bufs.tables.services[0].identity = 1;
+    bufs.tables.service_schemas[0].application = 1;
+    bufs.tables.service_schemas[0].declaration = 2;
+    bufs.tables.service_schemas[0].start = schema_start;
+    bufs.tables.service_schemas[0].end = schema_end;
+    bufs.tables.service_schemas[0].receiver_count = 1;
+    init_expect(bufs, length, @summary, 20, |engine|::INIT_OK);
+    require_ok(|storage|::frame_set_scalar(@mutable bufs.vm, 1, |scalar_values|::bool_val(true)) && |storage|::mark_secret(@mutable bufs.vm, 1));
+    require_ok(exec_op_once(bufs, length, @summary).kind == 0);
+    require_ok(|storage|::is_secret(@bufs.vm, 1) && !|storage|::is_secret(@bufs.vm, 2) && |storage|::frame_get_scalar(@bufs.vm, 2).val.lo == 1);
+    bufs.semantic[declaration + 50] = 0;
+    init_expect(bufs, length, @summary, 20, |engine|::INIT_OK);
+    require_ok(|storage|::frame_set_scalar(@mutable bufs.vm, 1, |scalar_values|::bool_val(true)) && |storage|::mark_secret(@mutable bufs.vm, 1));
+    require_ok(is_malformed(exec_op_once(bufs, length, @summary).event));
+    require_ok(|storage|::is_secret(@bufs.vm, 1) && !|storage|::frame_read_classified(@bufs.vm, 2).found);
+}
+
+public machine test_reclassify_fixed_array_moves_the_home_without_copying(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::secrecy
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = closed_writer();
+    register_primitive_scalar_type(bufs, @mutable writer, 0, 11, scalar_u8_type());
+    register_primitive_scalar_type(bufs, @mutable writer, 1, 12, scalar_u8_type());
+    register_fixed_array_type(bufs, @mutable writer, 2, 13, 11, true, 4, |tags|::MULTIPLICITY_UNRESTRICTED, false);
+    register_fixed_array_type(bufs, @mutable writer, 3, 14, 12, true, 4, |tags|::MULTIPLICITY_UNRESTRICTED, false);
+    bufs.tables.qualifications.primitive_rows_start = writer.offset;
+    bufs.tables.qualifications.has_secret_storage = true;
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 12);
+    _ = |places|::encode_scalar_type_wire(@mutable writer, @mutable bufs.semantic[..], scalar_u8_type());
+    _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], 0);
+    let secrecy_offset: u64 = writer.offset;
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 1);
+    mutable fixture: EntryFixture = begin_entry_block_at(bufs, writer, 10, 1);
+    write_op_struct_tag(@mutable fixture.writer, @mutable bufs.semantic[..], 101, 2, 14, 164);
+    write_whole_struct_arg(@mutable fixture.writer, @mutable bufs.semantic[..], 1, |tags|::ACCESS_OWNED);
+    write_op_trailer(@mutable fixture.writer, @mutable bufs.semantic[..]);
+    write_return_unit_terminator(@mutable fixture.writer, @mutable bufs.semantic[..], 901);
+    let length: u64 = fixture.writer.offset;
+    require_ok(secrecy_offset < length && length <= bufs.semantic.length);
+    register_entry_machine(bufs, fixture.empty_params_offset, fixture.blocks_start, length);
+    mutable summary: |module_inspection|::ModuleSummary = make_single_machine_summary(0, 0);
+    summary.counts.structural_type_count = 4;
+    summary.counts.scalar_primitive_qualification_count = 1;
+    init_expect(bufs, length, @summary, 20, |engine|::INIT_OK);
+    let root: u64 = |storage|::fresh_root_id(@mutable bufs.vm);
+    let home: |storage|::PlaceBinding = make_home_path_place(root, 13, |storage|::empty_path(), |tags|::ACCESS_OWNED);
+    require_ok(|storage|::frame_set_place(@mutable bufs.vm, 1, home));
+    require_ok(exec_op_once(bufs, length, @summary).kind == 0);
+    require_ok(!|storage|::frame_get_place(@bufs.vm, 1).found && |storage|::frame_get_place(@bufs.vm, 2).binding.root_id == root && |storage|::frame_get_place(
+        @bufs.vm,
+        2
+    ).binding.type_id == 14);
+    bufs.semantic[secrecy_offset] = 0;
+    init_expect(bufs, length, @summary, 20, |engine|::INIT_OK);
+    require_ok(|storage|::frame_set_place(@mutable bufs.vm, 1, home));
+    require_ok(is_malformed(exec_op_once(bufs, length, @summary).event));
+    require_ok(|storage|::frame_get_place(@bufs.vm, 1).found && !|storage|::frame_get_place(@bufs.vm, 2).found);
+}
+
+machine write_secret_bool(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    identity: u64
+) {
+    _ = |wire|::write_id(writer, bytes, identity);
+    _ = |places|::encode_scalar_type_wire(writer, bytes, scalar_bool_type());
+    _ = |wire|::write_u64(writer, bytes, 0);
+    _ = |wire|::write_u8(writer, bytes, 1);
+}
+
+public machine test_secret_call_return_and_branch(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::secrecy
+    terminates?
+    crashes? Trap
+{
+    mutable fixture: EntryFixture = begin_entry_fixture(bufs, 1);
+    write_op_header_scalar(@mutable fixture.writer, @mutable bufs.semantic[..], 101, 2, scalar_bool_type());
+    let result_end: u64 = fixture.writer.offset;
+    require_ok(result_end > 0 && result_end <= bufs.semantic.length);
+    bufs.semantic[result_end - 1] = 1;
+    _ = |wire|::write_u8(@mutable fixture.writer, @mutable bufs.semantic[..], 33);
+    write_u8_id(@mutable fixture.writer, @mutable bufs.semantic[..], 1, 2);
+    write_u32_id(@mutable fixture.writer, @mutable bufs.semantic[..], 1, 1);
+    write_zero_u32s(@mutable fixture.writer, @mutable bufs.semantic[..], 4);
+    write_op_trailer(@mutable fixture.writer, @mutable bufs.semantic[..]);
+    write_u8_id(@mutable fixture.writer, @mutable bufs.semantic[..], 15, 2);
+    write_empty_successor(@mutable fixture.writer, @mutable bufs.semantic[..], 701);
+    write_empty_successor(@mutable fixture.writer, @mutable bufs.semantic[..], 707);
+    _ = |wire|::write_bool(@mutable fixture.writer, @mutable bufs.semantic[..], false);
+    let parameters: u64 = fixture.writer.offset;
+    register_entry_machine(bufs, 0, fixture.blocks_start, parameters);
+    _ = |wire|::write_u32(@mutable fixture.writer, @mutable bufs.semantic[..], 1);
+    write_secret_bool(@mutable fixture.writer, @mutable bufs.semantic[..], 7);
+    let result_start: u64 = fixture.writer.offset;
+    _ = |wire|::write_u8(@mutable fixture.writer, @mutable bufs.semantic[..], |callable|::MACHINE_RESULT_SCALAR);
+    write_secret_bool(@mutable fixture.writer, @mutable bufs.semantic[..], 7);
+    let callee: u64 = fixture.writer.offset;
+    write_block_prefix(@mutable fixture.writer, @mutable bufs.semantic[..], 10, 0);
+    write_value_return(@mutable fixture.writer, @mutable bufs.semantic[..], false);
+    let length: u64 = fixture.writer.offset;
+    require_ok(length <= bufs.semantic.length && result_start > 0 && result_start < length);
+    register_callee_machine(bufs, 1, 2, callee, length, 0, 0);
+    let machines: @mutable [|storage|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    require_ok(machines.length >= 2);
+    machines[1].contract.parameters_start = parameters;
+    machines[1].contract.scalar_parameter_count = 1;
+    machines[1].contract.result_start = result_start;
+    machines[1].contract.result_tag = |callable|::MACHINE_RESULT_SCALAR;
+    mutable summary: |module_inspection|::ModuleSummary = make_single_machine_summary(0, 0);
+    summary.counts.machine_count = 2;
+    init_expect(bufs, length, @summary, 20, |engine|::INIT_OK);
+    require_ok(|storage|::frame_set_scalar(@mutable bufs.vm, 1, |scalar_values|::bool_val(true)) && |storage|::mark_secret(@mutable bufs.vm, 1));
+    require_ok(exec_op_once(bufs, length, @summary).kind == 1 && |storage|::is_secret(@bufs.vm, 7));
+    require_ok(exec_term_once(bufs, length, @summary).kind == 0 && |storage|::is_secret(@bufs.vm, 2));
+    require_ok(is_malformed(exec_term_once(bufs, length, @summary).event));
+    bufs.semantic[result_start - 1] = 0;
+    init_expect(bufs, length, @summary, 20, |engine|::INIT_OK);
+    require_ok(|storage|::frame_set_scalar(@mutable bufs.vm, 1, |scalar_values|::bool_val(true)) && |storage|::mark_secret(@mutable bufs.vm, 1));
+    require_ok(is_malformed(exec_op_once(bufs, length, @summary).event) && bufs.vm.frame_depth == 1);
+}
+
+public machine test_secret_arithmetic_and_public_counts(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::secrecy
+    terminates?
+    crashes? Trap
+{
+    mutable fixture: EntryFixture = begin_entry_fixture(bufs, 1);
+    write_op_header_scalar(@mutable fixture.writer, @mutable bufs.semantic[..], 101, 3, scalar_u64_type());
+    let tag_offset: u64 = fixture.writer.offset;
+    require_ok(tag_offset > 0 && tag_offset < bufs.semantic.length);
+    bufs.semantic[tag_offset - 1] = 1;
+    _ = |wire|::write_u8(@mutable fixture.writer, @mutable bufs.semantic[..], 17);
+    write_id_pair(@mutable fixture.writer, @mutable bufs.semantic[..], 1, 2);
+    write_op_trailer(@mutable fixture.writer, @mutable bufs.semantic[..]);
+    let length: u64 = finish_unit_entry_machine(bufs, @mutable fixture.writer, 0, fixture.blocks_start, 901);
+    let summary: |module_inspection|::ModuleSummary = make_single_machine_summary(0, 0);
+    init_expect(bufs, length, @summary, 20, |engine|::INIT_OK);
+    require_ok(|storage|::frame_set_scalar(@mutable bufs.vm, 1, |scalar_values|::u64_val(4)) && |storage|::mark_secret(@mutable bufs.vm, 1));
+    require_ok(|storage|::frame_set_scalar(@mutable bufs.vm, 2, |scalar_values|::u64_val(1)));
+    require_ok(exec_op_once(bufs, length, @summary).kind == 0 && |storage|::is_secret(@bufs.vm, 3));
+    require_ok(|storage|::frame_read_classified(@bufs.vm, 3).val.lo == 8);
+    init_expect(bufs, length, @summary, 20, |engine|::INIT_OK);
+    require_ok(|storage|::frame_set_scalar(@mutable bufs.vm, 1, |scalar_values|::u64_val(4)));
+    require_ok(|storage|::frame_set_scalar(@mutable bufs.vm, 2, |scalar_values|::u64_val(1)) && |storage|::mark_secret(@mutable bufs.vm, 2));
+    require_ok(is_malformed(exec_op_once(bufs, length, @summary).event));
+    require_ok(|storage|::frame_set_scalar(@mutable bufs.vm, 2, |scalar_values|::u64_val(1)) && !|storage|::is_secret(@bufs.vm, 2));
 }

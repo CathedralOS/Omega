@@ -5541,3 +5541,33 @@ public machine test_pressure_order_dag_scheduling_twins(
     );
     |support|::require_true(!barrier_res.reordered);
 }
+
+public machine test_preserves_secret_function_instructions_and_defines_secret_twins(
+    buffers: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // 1. Secret function: ZEXT_U8 + ADD_RR with `defines_secret = true` on AArch64 is preserved untouched.
+    seed_single_block(buffers, |selected_ir|::SEL_ARCH_AARCH64, 2u64);
+    buffers.si_functions[0u64].has_secret_registers = true;
+    buffers.si_instructions[0u64] = |support|::unary_gpr64(|selected_ir|::SEL_OP_ZEXT_U8, 2u16, 1u16);
+    buffers.si_instructions[0u64].defines_secret = true;
+    buffers.si_instructions[1u64] = |support|::wrapping_binary(|selected_ir|::SEL_OP_ADD_RR, 3u16, 0u16, 2u16);
+    buffers.si_instructions[1u64].defines_secret = true;
+    buffers.si_terminators[0u64] = |support|::return_register(3u64);
+    assert_rewrite_all_admitted(buffers);
+    |support|::require_true(buffers.si_functions[0u64].has_secret_registers);
+    |support|::require_true(buffers.si_blocks[0u64].instructions_len == 2u64);
+    |support|::require_true(buffers.si_instructions[0u64].opcode == |selected_ir|::SEL_OP_ZEXT_U8 && buffers.si_instructions[0u64].defines_secret);
+    |support|::require_true(buffers.si_instructions[1u64].opcode == |selected_ir|::SEL_OP_ADD_RR && buffers.si_instructions[1u64].defines_secret);
+
+    // 2. Public twin: identical instructions with `has_secret_registers = false` fuse as usual.
+    seed_single_block(buffers, |selected_ir|::SEL_ARCH_AARCH64, 2u64);
+    buffers.si_instructions[0u64] = |support|::unary_gpr64(|selected_ir|::SEL_OP_ZEXT_U8, 2u16, 1u16);
+    buffers.si_instructions[1u64] = |support|::wrapping_binary(|selected_ir|::SEL_OP_ADD_RR, 3u16, 0u16, 2u16);
+    buffers.si_terminators[0u64] = |support|::return_register(3u64);
+    assert_rewrite_all_admitted(buffers);
+    |support|::require_true(buffers.si_blocks[0u64].instructions_len == 1u64 && buffers.si_instructions[0u64].opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR);
+}

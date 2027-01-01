@@ -19,6 +19,7 @@ use {psi_artifact_wire}/codecs/sections/calling/boundary_execution.omg as execut
 use {system}/virtual_memory/dynamic_buffer.omg;
 use engine/calls_and_control.omg;
 use engine/fast_loop.omg;
+use engine/secret_operations.omg as secrets;
 use engine/descriptor_io.omg as descriptor;
 use engine/clock.omg as host_clock;
 use engine/indexing.omg;
@@ -187,7 +188,11 @@ machine bind_value_decl_params_loop(
                     );
                     let qualification_ok: bool8 = !call || value.qualifications == declaration.qualifications;
                     let bound_value: |scalar_values|::ScalarVal = |scalar_values|::with_qualifications(value, declaration.qualifications);
-                    match type_ok && qualification_ok && |storage|::frame_set_scalar(interpreter, declaration.identity, bound_value) {
+                    match type_ok && qualification_ok && declaration.is_secret == |storage|::secrecy_at(@interpreter.argument_secrecy, index)
+                            && |storage|::frame_set_scalar(interpreter, declaration.identity, bound_value) && (!declaration.is_secret || |storage|::mark_secret(
+                            interpreter,
+                            declaration.identity
+                        )) {
                         false -> false,
                         true -> bind_value_decl_params_loop(reader, semantic, interpreter, call, index + 1u64, total)
                     }
@@ -374,7 +379,12 @@ machine enter_block_with_params(
                                             let header_ok: bool8 = match interpreter.all_machines_indexed {
                                                 true -> ocnt.status == |codec|::CODEC_OK,
                                                 false -> {
-                                                    let expected: |wire|::ReadU32Result = |indexing|::read_block_count(@mutable indexed, semantic, is_entry);
+                                                    let expected: |wire|::ReadU32Result = |indexing|::read_block_count(
+                                                        @mutable interpreter.secret_mode,
+                                                        @mutable indexed,
+                                                        semantic,
+                                                        is_entry
+                                                    );
                                                     ocnt.status == |codec|::CODEC_OK && expected.status == |codec|::CODEC_OK && expected.value == ocnt.value
                                                         && indexed.offset == reader.offset
                                                 }
@@ -538,6 +548,8 @@ machine push_call_frame(
                             frames_initial[frame_index].term_tag = 0u8;
                             frames_initial[frame_index].no_normal = no_normal;
                             frames_initial[frame_index].has_scalar_result = false;
+                            frames_initial[frame_index].expects_secret = false;
+                            frames_initial[frame_index].returns_secret = |indexing|::machine_result_secret(semantic, @machine_entry);
                             frames_initial[frame_index].result_value_id = 0u64;
                             frames_initial[frame_index].has_struct_result = false;
                             frames_initial[frame_index].result_place_id = 0u64;
@@ -1137,6 +1149,7 @@ machine index_entry(
     retire_entry(interpreter);
     |storage|::reset_run_buffers(interpreter);
     interpreter.has_place_quals = summary.counts.qualification_change_count != 0;
+    interpreter.secret_mode = tables.qualifications.has_secret_storage;
     interpreter.all_machines_indexed = false;
     interpreter.calls_strictly_ordered = |requests|::sites_strictly_ordered(calls);
     interpreter.cell_compaction_epoch = 0u64;
@@ -1501,7 +1514,7 @@ machine exec_with_requests_mode(
             };
             match {
                 frame_operations_remaining == 0u64 -> yield_op(RunEvent::Malformed { code: 2u8 }),
-                site.error != |codec|::CODEC_OK -> yield_op(RunEvent::Malformed { code: 6u8 }),
+                site.error != |codec|::CODEC_OK || (site.tag == 35 && site.scalar.is_secret) -> yield_op(RunEvent::Malformed { code: 6u8 }),
                 !use_indexed && !frame_contains(@frames_read_only[frame_index], machines, vm, reader.offset) -> yield_op(RunEvent::Malformed { code: 6u8 }),
                 site.tag == 35u8 && calls.length != 0 && !|indexing|::mapped_call(semantic, site, vm) ->
                     |calls_and_control|::stage_request(
@@ -1578,8 +1591,9 @@ machine exec_with_requests_mode(
     ) -> OpOutcome
         requires frame_operations_remaining > 0u64
     {
+        let valid: bool8 = |secrets|::valid_operation(semantic, summary, tables, structural_types, interpreter, site);
         let mutable_frames: @mutable [|storage|::CallFrame] = |dynamic_buffer|::as_mut_slice::<|storage|::CallFrame>(@mutable interpreter.frames);
-        let selected_outcome: OpOutcome = match frame_index < mutable_frames.length {
+        let selected_outcome: OpOutcome = match frame_index < mutable_frames.length && valid {
             false -> yield_op(RunEvent::Malformed { code: 1u8 }),
             true -> {
                 mutable_frames[frame_index].op_offset = next_offset;
@@ -1587,6 +1601,8 @@ machine exec_with_requests_mode(
                 mutable_frames[frame_index].ops_remaining = frame_operations_remaining - 1u64;
                 mutable payload_reader: |wire|::WireReader = |wire|::WireReader { offset: site.payload_start };
                 mutable_frames[frame_index].result_qualification_start = site.qualification_start;
+                // Only the already validated data operands are readable during a store.
+                interpreter.writing_storage = interpreter.secret_mode && |storage|::opt_len::<bool8>(@interpreter.store_operands) != 0;
                 let outcome: OpOutcome = |op_dispatch|::exec_op_payload(
                     @mutable payload_reader,
                     semantic,
@@ -1598,12 +1614,9 @@ machine exec_with_requests_mode(
                     frame_index,
                     site
                 );
-                match outcome.kind == 0u8 && site.qualification_start != 0 && !bind_result_qualifications(
-                        semantic,
-                        interpreter,
-                        site.place,
-                        site.qualification_start
-                    ) {
+                interpreter.writing_storage = false;
+                match outcome.kind == 0u8 && ((site.scalar.is_secret && !|storage|::mark_secret(interpreter, site.scalar.identity)) || (site.qualification_start != 0
+                        && !bind_result_qualifications(semantic, interpreter, site.place, site.qualification_start))) {
                     true -> yield_op(RunEvent::Malformed { code: 128u8 }),
                     false -> outcome
                 }
@@ -1654,7 +1667,7 @@ machine exec_call_op(
                 true -> {
                     let count: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
                     in_sc = count.value as u64;
-                    let ev: bool8 = count.status == |codec|::CODEC_OK && |paths|::eval_scalar_ids_loop(reader, semantic, interpreter, 0u64, in_sc);
+                    let ev: bool8 = count.status == |codec|::CODEC_OK && |secrets|::stage_arguments(reader, semantic, interpreter, 0u64, in_sc);
                     let t1: u8 = match ev {
                         true -> |machine_body|::skip_scalar_terms(reader, semantic),
                         false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
@@ -1708,10 +1721,14 @@ machine exec_call_op(
                 }
             };
             let mcount: u64 = summary.counts.machine_count;
-            match st_ok && machine_id != 0 && mcount <= |storage|::catalog_machines(catalog_buffers).length {
+            let callees: @[|catalog|::MachineEntryRow] = |storage|::catalog_machines_prefix(catalog_buffers, mcount);
+            let target: |storage|::IndexLookupResult = |storage|::find_machine_index(callees, machine_id);
+            match st_ok && machine_id != 0 && mcount <= |storage|::catalog_machines(catalog_buffers).length && target.found && target.index < callees.length
+                    && site.scalar.is_secret == |indexing|::machine_result_secret(semantic, @callees[target.index]) {
                 false -> yield_op(RunEvent::Malformed { code: 91u8 }),
                 true -> {
                     let mutable_frames: @mutable [|storage|::CallFrame] = |dynamic_buffer|::as_mut_slice::<|storage|::CallFrame>(@mutable interpreter.frames);
+                    mutable_frames[frame_index].expects_secret = site.scalar.is_secret;
                     mutable_frames[frame_index].has_scalar_result = site.scalar.identity != 0;
                     mutable_frames[frame_index].result_value_id = site.scalar.identity;
                     mutable_frames[frame_index].has_struct_result = site.place != 0;
@@ -2558,12 +2575,13 @@ machine begin_successor_cleanup(
                 )) {
                 true -> yield_op(RunEvent::Malformed { code: 111u8 }),
                 false -> {
-                    let spilled_ok: bool8 = spill_opt_scalars(interpreter, sc_base, in_scalars) && spill_opt_places(
-                        interpreter,
-                        pl_base,
-                        in_structs,
-                        has_qualifications
-                    );
+                    let spilled_ok: bool8 = spill_opt_scalars(interpreter, sc_base, in_scalars) && |secrets|::transfer_flags(
+                        @interpreter.argument_secrecy,
+                        0,
+                        @mutable interpreter.cleanup_secrecy,
+                        sc_base,
+                        in_scalars
+                    ) && spill_opt_places(interpreter, pl_base, in_structs, has_qualifications);
                     match spilled_ok && frame_index < |dynamic_buffer|::len::<|storage|::CallFrame>(@interpreter.frames) {
                         false -> yield_op(RunEvent::Malformed { code: 111u8 }),
                         true -> {
@@ -2640,7 +2658,8 @@ machine finish_scalar_return(
                 true -> cont_op(),
                 false -> {
                     let result_id: u64 = callers[caller].result_value_id;
-                    match |storage|::frame_set_scalar(vm, result_id, value) {
+                    let secret: bool8 = callers[caller].expects_secret;
+                    match |storage|::frame_set_scalar(vm, result_id, value) && (!secret || |storage|::mark_secret(vm, result_id)) {
                         true -> cont_op(),
                         false -> yield_op(RunEvent::Malformed { code: 125u8 })
                     }
@@ -2773,7 +2792,13 @@ machine finish_cleanup_continuation(
             match stcount > |storage|::catalog_structural_types(catalog_buffers).length {
                 true -> yield_op(RunEvent::Malformed { code: 111u8 }),
                 false -> {
-                    match restore_opt_scalars(interpreter, sc_base, scalar_count) && restore_opt_places(interpreter, pl_base, place_count, has_qualifications) {
+                    match restore_opt_scalars(interpreter, sc_base, scalar_count) && |secrets|::transfer_flags(
+                            @interpreter.cleanup_secrecy,
+                            sc_base,
+                            @mutable interpreter.argument_secrecy,
+                            0,
+                            scalar_count
+                        ) && restore_opt_places(interpreter, pl_base, place_count, has_qualifications) {
                         false -> yield_op(RunEvent::Malformed { code: 111u8 }),
                         true -> {
                             interpreter.cleanup_scalar_top = sc_base;
@@ -2981,7 +3006,7 @@ machine invoke_exit_provider(
             yield_op(RunEvent::SynchronizationRefused),
         count > |storage|::catalog_machines(catalog_buffers).length || types > |storage|::catalog_structural_types(catalog_buffers).length ->
             yield_op(RunEvent::Malformed { code: 134u8 }),
-        !|storage|::opt_ensure_len_zeroed_in_place::<|scalar_values|::ScalarVal>(@mutable interpreter.tmp_scalars, 1u64) || !|storage|::opt_set_at::<|scalar_values|::ScalarVal>(@mutable interpreter.tmp_scalars, 0u64, operand) ->
+        !|storage|::write_secrecy(@mutable interpreter.argument_secrecy, 0, false) || !|storage|::opt_ensure_len_zeroed_in_place::<|scalar_values|::ScalarVal>(@mutable interpreter.tmp_scalars, 1u64) || !|storage|::opt_set_at::<|scalar_values|::ScalarVal>(@mutable interpreter.tmp_scalars, 0u64, operand) ->
             yield_op(RunEvent::Unavailable),
         _ -> {
             match push_call_frame(
@@ -3120,6 +3145,11 @@ machine exec_terminator_mode(
             let frame_operations_remaining: u64 = frames_read_only[frame_index].ops_remaining;
             let frame_no_normal: bool8 = frames_read_only[frame_index].no_normal;
             let frame_term_tag: u8 = frames_read_only[frame_index].term_tag;
+            let returns_secret: bool8 = frames_read_only[frame_index].returns_secret;
+            let expects_secret: bool8 = match frame_index == 0 {
+                true -> false,
+                false -> frames_read_only[frame_index - 1].expects_secret
+            };
             let machines: @[|catalog|::MachineEntryRow] = |storage|::catalog_machines_prefix(catalog_buffers, count);
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: frame_operation_offset };
             let use_indexed_term: bool8 = immutable_module && interpreter.all_machines_indexed && frame_term_tag != 0u8;
@@ -3177,8 +3207,10 @@ machine exec_terminator_mode(
                                         true -> |wire|::read_bounded_count(@mutable reader, semantic, 9u64),
                                         false -> |wire|::ReadU64Result { status: value_id_read.status, value: 0u64 }
                                     };
-                                    let got: |storage|::ScalarLookupResult = |storage|::frame_get_scalar(interpreter, value_id_read.value);
-                                    match cleanup_count.status == |codec|::CODEC_OK && got.found && !frame_no_normal {
+                                    let got: |storage|::ScalarLookupResult = |storage|::frame_read_classified(interpreter, value_id_read.value);
+                                    let secret: bool8 = |storage|::is_secret(interpreter, value_id_read.value);
+                                    let return_ok: bool8 = secret == returns_secret && secret == expects_secret;
+                                    match cleanup_count.status == |codec|::CODEC_OK && got.found && return_ok && !frame_no_normal {
                                         false -> yield_op(RunEvent::Malformed { code: 123u8 }),
                                         true ->
                                             begin_return_cleanup(
@@ -3350,7 +3382,7 @@ machine exec_terminator_mode(
                                         true -> |wire|::read_u32(@mutable reader, semantic),
                                         false -> |wire|::ReadU32Result { status: callee.status, value: 0u32 }
                                     };
-                                    let sc_ok: bool8 = scnt.status == |codec|::CODEC_OK && |paths|::eval_scalar_ids_loop(
+                                    let sc_ok: bool8 = scnt.status == |codec|::CODEC_OK && |secrets|::stage_arguments(
                                         @mutable reader,
                                         semantic,
                                         interpreter,
@@ -3898,6 +3930,7 @@ machine index_policy_value(
     retire_entry(interpreter);
     |storage|::reset_run_buffers(interpreter);
     interpreter.has_place_quals = summary.counts.qualification_change_count != 0u64;
+    interpreter.secret_mode = tables.qualifications.has_secret_storage;
     interpreter.all_machines_indexed = false;
     interpreter.calls_strictly_ordered = true;
     interpreter.cell_compaction_epoch = 0u64;
@@ -4918,7 +4951,7 @@ machine step_until_event(
 ) -> RunEvent
     terminates?
 {
-    transition interpreter.all_machines_indexed && !interpreter.work.track_sites && !interpreter.work.payment.bounded {
+    transition !interpreter.secret_mode && interpreter.all_machines_indexed && !interpreter.work.track_sites && !interpreter.work.payment.bounded {
         true -> |fast_loop|::run_fast_loop(semantic, summary, tables, catalog_buffers, interpreter, calls, pending),
         false -> step_until_event_slow(semantic, summary, tables, catalog_buffers, interpreter, calls, pending)
     }

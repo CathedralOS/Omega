@@ -386,19 +386,26 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                         }))
                     .then(|| value_active_case(value.as_ref()))
                     .flatten();
-                    let intact_call = value.path.is_empty()
+                    let intact_guarded = value.access == StructuralAccess::Owned
                         && !expected_paths.is_empty()
                         && destination_type.shape.sum_cases().is_some()
-                        && self
-                            .guarded_calls
-                            .binary_search_by_key(&value.place, |&(place, _)| place)
-                            .ok()
-                            .and_then(|slot| self.fresh_results.get(self.guarded_calls[slot].1))
-                            .is_some_and(|bindings| state.matches_bindings(value.place, bindings));
-                    // A known call result selects the same frontier as a case edge.
-                    // Never prune claims assembled independently of that result.
-                    if intact_call && let Some(case) = active_case {
-                        state.select_case(value.place, &[], case);
+                        && ((value.path.is_empty()
+                            && self
+                                .guarded_calls
+                                .binary_search_by_key(&value.place, |&(place, _)| place)
+                                .ok()
+                                .and_then(|slot| self.fresh_results.get(self.guarded_calls[slot].1))
+                                .is_some_and(|bindings| {
+                                    state.matches_bindings(value.place, bindings)
+                                }))
+                            || state.matches_entry_projection(
+                                &value,
+                                &self.plan.entry_claims,
+                                expected_paths,
+                            ));
+                    // Select only within the intact value, never a sibling field.
+                    if intact_guarded && let Some(case) = active_case {
+                        state.select_case(value.place, &value.path, case);
                     }
                     if lent_input(destination)? {
                         if !expected_paths.is_empty() && value.access != StructuralAccess::Owned {
@@ -419,7 +426,7 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                             is_partial_initializer,
                             path_crossed_referent,
                             active_case,
-                            intact_call,
+                            intact_guarded,
                         )?;
                         return Ok(());
                     }
@@ -476,7 +483,7 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                         is_partial_initializer,
                         path_crossed_referent,
                         active_case,
-                        intact_call,
+                        intact_guarded,
                     )?;
                     Self::relocate(state, &value, destination, &selected)?;
                 }
@@ -1082,7 +1089,7 @@ fn validate_store_claim_frontier(
     is_partial_initializer: bool,
     path_crossed_referent: bool,
     active_case: Option<semantic_vocabulary::StructuralCaseId>,
-    intact_call: bool,
+    intact_guarded: bool,
 ) -> Result<(), Error> {
     if expected_paths.is_empty() {
         if !actual_paths.is_empty() {
@@ -1131,10 +1138,10 @@ fn validate_store_claim_frontier(
     let Some(cases) = destination_type.shape.sum_cases() else {
         return Ok(());
     };
-    // Before dispatch a call carries one guarded catalogue, not simultaneous
+    // Before dispatch a value carries one guarded catalogue, not simultaneous
     // ownership of all the payloads. Require the original identities and
     // exact destination coverage before transferring it intact.
-    if intact_call
+    if intact_guarded
         && active_case.is_none()
         && actual_paths.len() == expected_paths.len()
         && expected_paths

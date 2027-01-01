@@ -332,7 +332,7 @@ machine try_finish_leaf_type(
                                 symbol_kind == |resolved_syntax_side_table|::KIND_LOCAL -> |type_declarations|::get_sym_type(typed, symbol_id),
                                 _ -> |typed_syntax_side_table|::TYPE_NONE
                             };
-                            match fast_type != |typed_syntax_side_table|::TYPE_NONE {
+                            match fast_type != |typed_syntax_side_table|::TYPE_NONE && !|typed_syntax_side_table|::classified(@typed.pool, fast_type) {
                                 true -> {
                                     record_leaf_type(typed, slot, fast_type, |local_ty|::SITE_FLAG_NONE as u8, |result_types|::ROUTE_PROJECTION_WALK as u8);
                                     fast_type
@@ -1513,6 +1513,7 @@ machine drain_expr_worklist_loop(
                                             )
                                     };
                                 },
+                                TypeWorkKind::CheckSubject -> check_subject(tables, work.handle, typed),
                                 TypeWorkKind::CheckBool -> check_bool_condition(tables, resolved, work.handle, typed),
                                 TypeWorkKind::NarrowPushGuard ->
                                     |members|::push_guard_narrowings(tables, resolved, typed, work.handle, narrow_state, overflow_entries, overflow_frames),
@@ -1750,6 +1751,7 @@ data TypeWorkKind [copy] {
     case CheckAssign;
     case CheckReturn;
     case CheckBool;
+    case CheckSubject;
     case NarrowPushGuard;
     case NarrowPushPattern;
     case NarrowPop;
@@ -1773,6 +1775,7 @@ machine decode_type_work_kind(
         kind == |work|::WORK_CHECK_LOCAL -> TypeWorkKind::CheckLocal,
         kind == |work|::WORK_CHECK_ASSIGN -> TypeWorkKind::CheckAssign,
         kind == |work|::WORK_CHECK_RETURN -> TypeWorkKind::CheckReturn,
+        kind == |work|::WORK_CHECK_SUBJECT -> TypeWorkKind::CheckSubject,
         kind == |work|::WORK_CHECK_BOOL -> TypeWorkKind::CheckBool,
         kind == WORK_NARROW_PUSH_GUARD -> TypeWorkKind::NarrowPushGuard,
         kind == WORK_NARROW_PUSH_PATTERN -> TypeWorkKind::NarrowPushPattern,
@@ -1927,6 +1930,26 @@ machine peel_references(
         false -> type_id
     };
     outcome
+}
+
+machine check_subject(
+    tables: @|trees|::SyntaxTreeTables,
+    handle: |relocation|::PageHandle,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+) {
+    let subject: u32 = |typed_syntax_side_table|::reference_carrier(@typed.pool, |queries|::get_expr_type(typed, handle));
+    match |typed_syntax_side_table|::classified(@typed.pool, subject) {
+        true ->
+            |typed_syntax_side_table|::record_refusal(
+                typed,
+                |typed_syntax_side_table|::TYPE_REFUSAL_TYPE_MISMATCH,
+                |queries|::expr_span_start(tables, handle),
+                |queries|::expr_span_end(tables, handle),
+                0,
+                subject
+            ),
+        false -> {}
+    };
 }
 
 // Mirrors Rust `9cfc7564`: skip `Never` and report the peeled sized boolean
@@ -2284,9 +2307,13 @@ machine push_pattern_narrowing_pops(
                         },
                         |exprs|::MatchPattern::Value { value } -> {
                             let narrow_expr: |relocation|::PageHandle = pattern_value_narrow_expr(@tables.expressions, resolved, original, value);
-                            match narrow_expr.arena_index != 0u32 {
-                                true -> |work|::push_expr_work(stack, WORK_NARROW_POP, narrow_expr, 0u32, 0u32, typed),
-                                false -> {}
+                            match {
+                                |members|::secrecy_pattern(resolved, original, value) -> |work|::push_expr_work(stack, WORK_NARROW_POP, original, 0, 0, typed),
+                                _ ->
+                                    match narrow_expr.arena_index != 0u32 {
+                                        true -> |work|::push_expr_work(stack, WORK_NARROW_POP, narrow_expr, 0u32, 0u32, typed),
+                                        false -> {}
+                                    }
                             };
                         },
                         |exprs|::MatchPattern::Wildcard -> {}
@@ -2349,9 +2376,14 @@ machine push_patterns_narrowed(
                         },
                         |exprs|::MatchPattern::Value { value } -> {
                             let narrow_expr: |relocation|::PageHandle = pattern_value_narrow_expr(@tables.expressions, resolved, original, value);
-                            match narrow_expr.arena_index != 0u32 {
-                                true -> |work|::push_expr_work(stack, WORK_NARROW_PUSH_GUARD, narrow_expr, 0u32, 0u32, typed),
-                                false -> {}
+                            match {
+                                |members|::secrecy_pattern(resolved, original, value) ->
+                                    |work|::push_expected_work(stack, WORK_NARROW_PUSH_PATTERN, original, 0, terminal_flag, entry_index as u32, typed),
+                                _ ->
+                                    match narrow_expr.arena_index != 0u32 {
+                                        true -> |work|::push_expr_work(stack, WORK_NARROW_PUSH_GUARD, narrow_expr, 0u32, 0u32, typed),
+                                        false -> {}
+                                    }
                             };
                             |work|::push_expr_work(stack, kind, original, 0u32, entry_index as u32, typed);
                             |work|::push_expr_work(stack, |work|::WORK_PATTERN_EXPAND, value, 0u32, 0u32, typed);
@@ -2405,12 +2437,8 @@ machine patterns_need_narrowing(
                                 pattern.guard
                             )),
                         |exprs|::MatchPattern::Value { value } ->
-                            patterns.count == subjects.count && original.arena_index != 0u32 && pattern_value_narrow_expr(
-                                @tables.expressions,
-                                resolved,
-                                original,
-                                value
-                            ).arena_index != 0u32,
+                            patterns.count == subjects.count && original.arena_index != 0u32 && (|members|::secrecy_pattern(resolved, original, value)
+                                || pattern_value_narrow_expr(@tables.expressions, resolved, original, value).arena_index != 0u32),
                         |exprs|::MatchPattern::Wildcard -> false
                     }
             };
@@ -2487,14 +2515,7 @@ machine push_match_children_narrowed(
     {
         match offset < count && |typed_syntax_side_table|::is_ok(typed) {
             true -> {
-                |work|::push_expr_work(
-                    stack,
-                    |work|::WORK_EXPR_EXPAND,
-                    |exprs|::expr_subjects_get(@tables.expressions, base + offset).subject,
-                    0u32,
-                    0u32,
-                    typed
-                );
+                |work|::push_subject(stack, |exprs|::expr_subjects_get(@tables.expressions, base + offset).subject, typed);
                 push_subjects(tables, base, offset + 1u64, count, stack, typed)
             },
             false -> {}

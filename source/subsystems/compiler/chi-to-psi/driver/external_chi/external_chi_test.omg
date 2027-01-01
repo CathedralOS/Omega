@@ -1,0 +1,1657 @@
+// Comprehensive positive & negative twin test suite for external Chi live
+// lowering (`compiler_chi` -> `compiler_chi_to_psi` -> Stage 06 sole soundness
+// checker -> Stage 07 canonical `PSITERM\0` & `PSIART\0\0`).
+//
+// Runnable on both Psi interpreter (`omega run --tests`) and native targets
+// (`omega build --compare-tests`).
+
+use chi_to_psi_envelope.omg as env_api;
+use {compiler_chi}/admission/admission.omg as chi_admission;
+use {compiler_chi}/admission/environment.omg as chi_env;
+use {compiler_chi}/builder.omg as chi_builder;
+use {compiler_chi}/ir.omg as chi_ir;
+use {compiler_chi}/vocabulary.omg as chi_vocab;
+use {compiler_chi}/wire/encoder.omg as chi_enc;
+use {compiler_chi}/wire/wire.omg as chi_wire;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public trait ExternalChiTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+const TEST_PSI_BUF_BYTES: u64 = 131072u64;
+
+machine expect(
+    condition: bool8
+)
+    crashes? Trap
+    reaches none
+    ensures condition
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine alloc_module(
+) -> |chi_ir|::ChiModule
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let allocated: |chi_ir|::ChiModuleOutcome = |chi_ir|::allocate_chi_module();
+    transition allocated {
+        |chi_ir|::ChiModuleOutcome::Ok { module } -> move module,
+        |chi_ir|::ChiModuleOutcome::Failed -> {
+            crash Trap;
+        }
+    }
+}
+
+machine alloc_env(
+    epoch: u64
+) -> |chi_env|::ReceivingEnvironment
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let allocated: |chi_env|::ReceivingEnvironmentOutcome = |chi_env|::allocate_receiving_environment(epoch);
+    transition allocated {
+        |chi_env|::ReceivingEnvironmentOutcome::Ok { environment } -> move environment,
+        |chi_env|::ReceivingEnvironmentOutcome::Failed -> {
+            crash Trap;
+        }
+    }
+}
+
+machine alloc_zeroed_bytes(
+    byte_count: u64
+) -> |dynamic_buffer|::DynamicBuffer<u8>
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let allocated: |dynamic_buffer|::CreateOutcome<u8> = |dynamic_buffer|::allocate::<u8>(byte_count);
+    let outcome: |dynamic_buffer|::DynamicBuffer<u8> = match allocated {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable buf: |dynamic_buffer|::DynamicBuffer<u8> = move buffer;
+            expect(|dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable buf, byte_count));
+            move buf
+        }
+    };
+    outcome
+}
+
+machine admit_must_succeed(
+    module: |chi_ir|::ChiModule,
+    environment: @|chi_env|::ReceivingEnvironment
+) -> |chi_admission|::AdmittedChi
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let admitted: |chi_admission|::ChiAdmissionOutcome = |chi_admission|::admit_external_chi(move module, environment);
+    let outcome: |chi_admission|::AdmittedChi = match admitted {
+        |chi_admission|::ChiAdmissionOutcome::Admitted { chi } -> move chi,
+        |chi_admission|::ChiAdmissionOutcome::Refused { refusal as _, module as returned } -> {
+            |chi_ir|::release_chi_module(move returned);
+            crash Trap;
+        }
+    };
+    move outcome
+}
+
+machine has_psiterm_magic(
+    bytes: @[u8]
+) -> bool8
+    reaches none
+{
+    bytes.length >= 8u64 && bytes[0u64] == 0x50u8 && bytes[1u64] == 0x53u8 && bytes[2u64] == 0x49u8 && bytes[3u64] == 0x54u8 && bytes[4u64] == 0x45u8
+        && bytes[5u64] == 0x52u8 && bytes[6u64] == 0x4du8 && bytes[7u64] == 0x00u8
+}
+
+machine has_psiart_magic(
+    bytes: @[u8]
+) -> bool8
+    reaches none
+{
+    bytes.length >= 8u64 && bytes[0u64] == 0x50u8 && bytes[1u64] == 0x53u8 && bytes[2u64] == 0x49u8 && bytes[3u64] == 0x41u8 && bytes[4u64] == 0x52u8
+        && bytes[5u64] == 0x54u8 && bytes[6u64] == 0x00u8 && bytes[7u64] == 0x00u8
+}
+
+machine empty_range(
+) -> |chi_ir|::ChiRange
+    reaches none
+{
+    |chi_ir|::ChiRange { start: 0u32, count: 0u32 }
+}
+
+// Exact 373-byte Rust `chi-wire` & Omega `chi_wire_test` golden vector for `read_byte`.
+machine golden_read_byte_vector(
+) -> [u8; 373]
+    reaches none
+{
+    [
+        0x43u8, 0x48u8, 0x49u8, 0x00u8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x04u8, 0x00u8, 0x00u8, 0x00u8, 0x03u8, 0x00u8, 0x00u8,
+        0x00u8, 0x6cu8, 0x62u8, 0x7au8, 0x05u8, 0x00u8, 0x00u8, 0x00u8, 0x62u8, 0x79u8, 0x74u8, 0x65u8, 0x73u8, 0x05u8, 0x00u8, 0x00u8, 0x00u8, 0x69u8, 0x6eu8,
+        0x64u8, 0x65u8, 0x78u8, 0x09u8, 0x00u8, 0x00u8, 0x00u8, 0x72u8, 0x65u8, 0x61u8, 0x64u8, 0x5fu8, 0x62u8, 0x79u8, 0x74u8, 0x65u8, 0x03u8, 0x00u8, 0x00u8,
+        0x00u8, 0x02u8, 0x02u8, 0x00u8, 0x00u8, 0x02u8, 0x0eu8, 0x00u8, 0x00u8, 0x04u8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8,
+        0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x03u8, 0x00u8, 0x00u8, 0x00u8, 0x02u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x02u8, 0x00u8, 0x10u8,
+        0x00u8, 0x80u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x03u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x04u8, 0x01u8, 0x00u8, 0x00u8, 0x00u8,
+        0x02u8, 0x00u8, 0x10u8, 0x00u8, 0x80u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x03u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x02u8, 0x01u8,
+        0x00u8, 0x00u8, 0x00u8, 0x02u8, 0x00u8, 0x10u8, 0x00u8, 0x80u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x03u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x00u8, 0x00u8,
+        0x00u8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x02u8, 0x03u8, 0x03u8, 0x00u8, 0x00u8, 0x00u8, 0x02u8, 0x00u8, 0x00u8, 0x00u8, 0x02u8, 0x00u8, 0x10u8, 0x00u8,
+        0x80u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x03u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x03u8, 0x00u8, 0x00u8, 0x00u8, 0x04u8, 0x00u8,
+        0x00u8, 0x00u8, 0x00u8, 0x02u8, 0x00u8, 0x10u8, 0x00u8, 0x80u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x03u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x00u8, 0x00u8,
+        0x00u8, 0x04u8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x02u8, 0x00u8, 0x10u8, 0x00u8, 0x80u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x03u8, 0x00u8, 0x00u8, 0x00u8,
+        0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x0du8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x02u8, 0x00u8, 0x00u8, 0x00u8, 0x02u8, 0x00u8, 0x10u8, 0x00u8, 0x80u8, 0x00u8,
+        0x00u8, 0x00u8, 0x00u8, 0x03u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x07u8, 0x03u8, 0x00u8, 0x00u8,
+        0x00u8, 0x02u8, 0x00u8, 0x10u8, 0x00u8, 0x80u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x03u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8,
+        0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x04u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x02u8, 0x00u8, 0x00u8,
+        0x00u8, 0x02u8, 0x00u8, 0x00u8, 0x00u8, 0x03u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x03u8, 0x00u8, 0x00u8, 0x00u8, 0x02u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8,
+        0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8,
+        0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x02u8, 0x00u8, 0x10u8, 0x00u8, 0x80u8,
+        0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x03u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x00u8, 0x00u8, 0x00u8
+    ]
+}
+
+machine build_read_byte(
+    module: @mutable |chi_ir|::ChiModule,
+    include_bounds_precondition: bool8
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let s_tag: u32 = |chi_builder|::module_intern_string(module, "lbz").id;
+    let s_bytes: u32 = |chi_builder|::module_intern_string(module, "bytes").id;
+    let s_index: u32 = |chi_builder|::module_intern_string(module, "index").id;
+    let s_read_byte: u32 = |chi_builder|::module_intern_string(module, "read_byte").id;
+    let origin: |chi_vocab|::ChiOrigin = |chi_vocab|::origin_generator_location(2147487744u64, 3u32, s_tag);
+
+    let t_u8: u32 = |chi_builder|::module_add_type(
+        module,
+        |chi_builder|::make_type_scalar(|chi_vocab|::SCALAR_U8, |chi_vocab|::SECRECY_PUBLIC, |chi_vocab|::OVERFLOW_EXACT)
+    ).id;
+    let t_usize: u32 = |chi_builder|::module_add_type(
+        module,
+        |chi_builder|::make_type_scalar(|chi_vocab|::SCALAR_USIZE, |chi_vocab|::SECRECY_PUBLIC, |chi_vocab|::OVERFLOW_EXACT)
+    ).id;
+    let t_slice: u32 = |chi_builder|::module_add_type(module, |chi_builder|::make_type_shared_slice(t_u8)).id;
+
+    let p_arr: [|chi_ir|::ChiParam; 2] = [
+        |chi_ir|::ChiParam {
+            name: s_bytes,
+            param_type: t_slice,
+            borrow_mode: |chi_vocab|::BORROW_SHARED
+        },
+        |chi_ir|::ChiParam {
+            name: s_index,
+            param_type: t_usize,
+            borrow_mode: |chi_vocab|::BORROW_OWNED
+        }
+    ];
+    let p_range: |chi_ir|::ChiRange = |chi_builder|::module_add_params(module, @p_arr[..]).range;
+
+    let req_range: |chi_ir|::ChiRange = match include_bounds_precondition {
+        false -> empty_range(),
+        true -> {
+            let tm_bytes: u32 = |chi_builder|::module_add_term(module, |chi_builder|::with_term_origin(|chi_builder|::make_term_param(0u32), origin)).id;
+            let tm_len: u32 = |chi_builder|::module_add_term(module, |chi_builder|::with_term_origin(|chi_builder|::make_term_slice_length(tm_bytes), origin)).id;
+            let tm_idx: u32 = |chi_builder|::module_add_term(module, |chi_builder|::with_term_origin(|chi_builder|::make_term_param(1u32), origin)).id;
+            let pr_lt: u32 = |chi_builder|::module_add_prop(
+                module,
+                |chi_builder|::with_prop_origin(|chi_builder|::make_prop_compare(|chi_vocab|::COMPARE_LT, tm_idx, tm_len), origin)
+            ).id;
+            let req_arr: [u32; 1] = [pr_lt];
+            |chi_builder|::module_add_prop_list(module, @req_arr[..]).range
+        }
+    };
+
+    let e_bytes: u32 = |chi_builder|::module_add_expr(module, |chi_builder|::make_expr_param(0u32, origin)).id;
+    let e_idx: u32 = |chi_builder|::module_add_expr(module, |chi_builder|::make_expr_param(1u32, origin)).id;
+    let e_load: u32 = |chi_builder|::module_add_expr(module, |chi_builder|::make_expr_index_load(e_bytes, e_idx, origin)).id;
+    let st_ret: u32 = |chi_builder|::module_add_stmt(module, |chi_builder|::make_stmt_return(e_load, origin)).id;
+    let body_arr: [u32; 1] = [st_ret];
+    let body_range: |chi_ir|::ChiRange = |chi_builder|::module_add_stmt_list(module, @body_arr[..]).range;
+
+    let m_res: |chi_builder|::ChiAppendIdResult = |chi_builder|::module_add_machine(
+        module,
+        |chi_ir|::ChiMachine {
+            name: s_read_byte,
+            is_public: true,
+            parent_machine: 0u32,
+            parameters: p_range,
+            return_type: t_u8,
+            requires_props: req_range,
+            ensures_props: empty_range(),
+            reaches_services: empty_range(),
+            crashes_causes: empty_range(),
+            ranking_tag: |chi_vocab|::RANKING_NONE,
+            ranking_term: 0u32,
+            ranking_terms: empty_range(),
+            body_stmts: body_range,
+            origin: origin
+        }
+    );
+    expect(m_res.ok && m_res.id < 4294967295u32);
+    |chi_builder|::module_set_entry_machine(module, m_res.id + 1u32);
+}
+
+// ---------------------------------------------------------------------------
+// 1 & 2. Canonical 373-byte golden `CHI\0` wire & Builder valid twin
+// ---------------------------------------------------------------------------
+
+public machine test_canonical_read_byte_golden_wire_and_builder_identical_psi()
+    satisfies ExternalChiTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable env_val: |chi_env|::ReceivingEnvironment = alloc_env(1u64);
+    mutable wire_psi: |dynamic_buffer|::DynamicBuffer<u8> = alloc_zeroed_bytes(TEST_PSI_BUF_BYTES);
+    mutable builder_psi: |dynamic_buffer|::DynamicBuffer<u8> = alloc_zeroed_bytes(TEST_PSI_BUF_BYTES);
+    mutable wire_psiart: |dynamic_buffer|::DynamicBuffer<u8> = alloc_zeroed_bytes(TEST_PSI_BUF_BYTES);
+    mutable tag_buf: |dynamic_buffer|::DynamicBuffer<u8> = alloc_zeroed_bytes(64u64);
+
+    // 1. Canonical 373-byte `CHI\0` v1 golden vector -> Stage 06 -> Stage 07 `PSITERM\0`.
+    let golden: [u8; 373] = golden_read_byte_vector();
+    let wire_res: |env_api|::ChiCompileOutcome = |env_api|::compile_chi_bytes_to_psi(
+        @golden[..],
+        @env_val,
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable wire_psi),
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable tag_buf)
+    );
+    expect(wire_res.status == |env_api|::CHI_COMPILE_OK);
+    expect(wire_res.written > 8u64 && wire_res.written <= wire_psi.length);
+    let wire_slice: @[u8] = @|dynamic_buffer|::as_slice::<u8>(@wire_psi)[0u64..wire_res.written];
+    expect(has_psiterm_magic(wire_slice));
+
+    // Also verify `PSIART\0\0` envelope path.
+    let psiart_res: |env_api|::ChiCompileOutcome = |env_api|::compile_chi_bytes_to_psiart(
+        @golden[..],
+        @env_val,
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable wire_psiart),
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable tag_buf)
+    );
+    expect(psiart_res.status == |env_api|::CHI_COMPILE_OK);
+    expect(psiart_res.written > wire_res.written && psiart_res.written <= wire_psiart.length);
+    expect(has_psiart_magic(@|dynamic_buffer|::as_slice::<u8>(@wire_psiart)[0u64..psiart_res.written]));
+
+    // 2. Builder-constructed `read_byte` valid twin -> byte-identical `PSITERM\0`!
+    mutable module: |chi_ir|::ChiModule = alloc_module();
+    build_read_byte(@mutable module, true);
+    let admitted: |chi_admission|::AdmittedChi = admit_must_succeed(move module, @env_val);
+    let builder_res: |env_api|::ChiCompileOutcome = |env_api|::compile_admitted_chi_to_psi(
+        @admitted,
+        @env_val,
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable builder_psi),
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable tag_buf)
+    );
+    expect(builder_res.status == |env_api|::CHI_COMPILE_OK);
+    expect(builder_res.written == wire_res.written && builder_res.written <= builder_psi.length);
+    let builder_slice: @[u8] = @|dynamic_buffer|::as_slice::<u8>(@builder_psi)[0u64..builder_res.written];
+    expect(|chi_ir|::bytes_equal(wire_slice, builder_slice));
+
+    |chi_admission|::release_admitted_chi(move admitted);
+    |dynamic_buffer|::release::<u8>(move tag_buf);
+    |dynamic_buffer|::release::<u8>(move wire_psiart);
+    |dynamic_buffer|::release::<u8>(move builder_psi);
+    |dynamic_buffer|::release::<u8>(move wire_psi);
+    |chi_env|::release_receiving_environment(move env_val);
+}
+
+// ---------------------------------------------------------------------------
+// 3. Invalid `read_byte` twin refused by Omega Stage 06 with guest PC & tag
+// ---------------------------------------------------------------------------
+
+public machine test_read_byte_missing_bounds_refused_with_guest_origin()
+    satisfies ExternalChiTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable env_val: |chi_env|::ReceivingEnvironment = alloc_env(1u64);
+    mutable module: |chi_ir|::ChiModule = alloc_module();
+    build_read_byte(@mutable module, false);
+    let admitted: |chi_admission|::AdmittedChi = admit_must_succeed(move module, @env_val);
+
+    mutable psi_out: |dynamic_buffer|::DynamicBuffer<u8> = alloc_zeroed_bytes(TEST_PSI_BUF_BYTES);
+    mutable tag_buf: |dynamic_buffer|::DynamicBuffer<u8> = alloc_zeroed_bytes(64u64);
+    let outcome: |env_api|::ChiCompileOutcome = |env_api|::compile_admitted_chi_to_psi(
+        @admitted,
+        @env_val,
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable psi_out),
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable tag_buf)
+    );
+    expect(outcome.status == |env_api|::CHI_COMPILE_ERR_STAGE06_REFUSED);
+    expect(outcome.written == 0u64);
+    expect(outcome.has_origin);
+    expect(outcome.origin.kind == |chi_vocab|::ORIGIN_GENERATOR_LOCATION);
+    expect(outcome.origin.guest_pc == 2147487744u64);
+    expect(outcome.origin.op_index == 3u32);
+    expect(outcome.tag_len == 3u64);
+    expect(tag_buf.length >= 3u64 && |chi_ir|::bytes_equal(@|dynamic_buffer|::as_slice::<u8>(@tag_buf)[0u64..3u64], "lbz"));
+
+    |dynamic_buffer|::release::<u8>(move tag_buf);
+    |dynamic_buffer|::release::<u8>(move psi_out);
+    |chi_admission|::release_admitted_chi(move admitted);
+    |chi_env|::release_receiving_environment(move env_val);
+}
+
+// ---------------------------------------------------------------------------
+// 4. Overflow policies: Wrapping / Saturating / guarded Exact vs unguarded Exact
+// ---------------------------------------------------------------------------
+
+machine build_add_policy_module(
+    module: @mutable |chi_ir|::ChiModule,
+    policy: u8,
+    add_guard: bool8,
+    guest_pc: u64,
+    op_index: u32,
+    tag_text: @[u8]
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let s_tag: u32 = |chi_builder|::module_intern_string(module, tag_text).id;
+    let s_left: u32 = |chi_builder|::module_intern_string(module, "left").id;
+    let s_right: u32 = |chi_builder|::module_intern_string(module, "right").id;
+    let s_name: u32 = |chi_builder|::module_intern_string(module, "add_u32").id;
+    let origin: |chi_vocab|::ChiOrigin = |chi_vocab|::origin_generator_location(guest_pc, op_index, s_tag);
+
+    let t_u32: u32 = |chi_builder|::module_add_type(module, |chi_builder|::make_type_scalar(|chi_vocab|::SCALAR_U32, |chi_vocab|::SECRECY_PUBLIC, policy)).id;
+    let p_arr: [|chi_ir|::ChiParam; 2] = [
+        |chi_ir|::ChiParam {
+            name: s_left,
+            param_type: t_u32,
+            borrow_mode: |chi_vocab|::BORROW_OWNED
+        },
+        |chi_ir|::ChiParam {
+            name: s_right,
+            param_type: t_u32,
+            borrow_mode: |chi_vocab|::BORROW_OWNED
+        }
+    ];
+    let p_range: |chi_ir|::ChiRange = |chi_builder|::module_add_params(module, @p_arr[..]).range;
+
+    let req_range: |chi_ir|::ChiRange = match add_guard {
+        false -> empty_range(),
+        true -> {
+            let tm_l: u32 = |chi_builder|::module_add_term(module, |chi_builder|::make_term_param(0u32)).id;
+            let tm_r: u32 = |chi_builder|::module_add_term(module, |chi_builder|::make_term_param(1u32)).id;
+            let tm_c: u32 = |chi_builder|::module_add_term(module, |chi_builder|::make_term_int(1000u64, 0i64)).id;
+            let pr_l: u32 = |chi_builder|::module_add_prop(module, |chi_builder|::make_prop_compare(|chi_vocab|::COMPARE_LE, tm_l, tm_c)).id;
+            let pr_r: u32 = |chi_builder|::module_add_prop(module, |chi_builder|::make_prop_compare(|chi_vocab|::COMPARE_LE, tm_r, tm_c)).id;
+            let req_arr: [u32; 2] = [pr_l, pr_r];
+            |chi_builder|::module_add_prop_list(module, @req_arr[..]).range
+        }
+    };
+
+    let e_l: u32 = |chi_builder|::module_add_expr(module, |chi_builder|::make_expr_param(0u32, origin)).id;
+    let e_r: u32 = |chi_builder|::module_add_expr(module, |chi_builder|::make_expr_param(1u32, origin)).id;
+    let e_sum: u32 = |chi_builder|::module_add_expr(module, |chi_builder|::make_expr_binary(|chi_vocab|::BINOP_ADD, e_l, e_r, origin)).id;
+    let st_ret: u32 = |chi_builder|::module_add_stmt(module, |chi_builder|::make_stmt_return(e_sum, origin)).id;
+    let body_arr: [u32; 1] = [st_ret];
+    let body_range: |chi_ir|::ChiRange = |chi_builder|::module_add_stmt_list(module, @body_arr[..]).range;
+
+    let m_res: |chi_builder|::ChiAppendIdResult = |chi_builder|::module_add_machine(
+        module,
+        |chi_ir|::ChiMachine {
+            name: s_name,
+            is_public: true,
+            parent_machine: 0u32,
+            parameters: p_range,
+            return_type: t_u32,
+            requires_props: req_range,
+            ensures_props: empty_range(),
+            reaches_services: empty_range(),
+            crashes_causes: empty_range(),
+            ranking_tag: |chi_vocab|::RANKING_NONE,
+            ranking_term: 0u32,
+            ranking_terms: empty_range(),
+            body_stmts: body_range,
+            origin: origin
+        }
+    );
+    expect(m_res.ok && m_res.id < 4294967295u32);
+    |chi_builder|::module_set_entry_machine(module, m_res.id + 1u32);
+}
+
+public machine test_overflow_policies_positive_and_negative_twins()
+    satisfies ExternalChiTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable env_val: |chi_env|::ReceivingEnvironment = alloc_env(1u64);
+    mutable psi_out: |dynamic_buffer|::DynamicBuffer<u8> = alloc_zeroed_bytes(TEST_PSI_BUF_BYTES);
+    mutable tag_buf: |dynamic_buffer|::DynamicBuffer<u8> = alloc_zeroed_bytes(64u64);
+
+    // Negative twin: unguarded Exact add MUST be refused by Stage 06 with guest PC.
+    mutable neg_mod: |chi_ir|::ChiModule = alloc_module();
+    build_add_policy_module(@mutable neg_mod, |chi_vocab|::OVERFLOW_EXACT, false, 2147491904u64, 7u32, "add_exact");
+    let neg_admitted: |chi_admission|::AdmittedChi = admit_must_succeed(move neg_mod, @env_val);
+    let neg_res: |env_api|::ChiCompileOutcome = |env_api|::compile_admitted_chi_to_psi(
+        @neg_admitted,
+        @env_val,
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable psi_out),
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable tag_buf)
+    );
+    expect(neg_res.status == |env_api|::CHI_COMPILE_ERR_STAGE06_REFUSED);
+    expect(neg_res.written == 0u64);
+    expect(neg_res.has_origin && neg_res.origin.guest_pc == 2147491904u64 && neg_res.origin.op_index == 7u32);
+    expect(neg_res.tag_len == 9u64 && tag_buf.length >= 9u64 && |chi_ir|::bytes_equal(@|dynamic_buffer|::as_slice::<u8>(@tag_buf)[0u64..9u64], "add_exact"));
+    |chi_admission|::release_admitted_chi(move neg_admitted);
+
+    // Positive twin A: guarded Exact add.
+    mutable exact_mod: |chi_ir|::ChiModule = alloc_module();
+    build_add_policy_module(@mutable exact_mod, |chi_vocab|::OVERFLOW_EXACT, true, 0u64, 0u32, "exact_ok");
+    let exact_adm: |chi_admission|::AdmittedChi = admit_must_succeed(move exact_mod, @env_val);
+    let exact_res: |env_api|::ChiCompileOutcome = |env_api|::compile_admitted_chi_to_psi(
+        @exact_adm,
+        @env_val,
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable psi_out),
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable tag_buf)
+    );
+    expect(exact_res.status == |env_api|::CHI_COMPILE_OK && exact_res.written > 8u64 && exact_res.written <= psi_out.length);
+    expect(has_psiterm_magic(@|dynamic_buffer|::as_slice::<u8>(@psi_out)[0u64..exact_res.written]));
+    |chi_admission|::release_admitted_chi(move exact_adm);
+
+    // Positive twin B: Wrapping add.
+    mutable wrap_mod: |chi_ir|::ChiModule = alloc_module();
+    build_add_policy_module(@mutable wrap_mod, |chi_vocab|::OVERFLOW_WRAPPING, false, 0u64, 0u32, "wrap_ok");
+    let wrap_adm: |chi_admission|::AdmittedChi = admit_must_succeed(move wrap_mod, @env_val);
+    let wrap_res: |env_api|::ChiCompileOutcome = |env_api|::compile_admitted_chi_to_psi(
+        @wrap_adm,
+        @env_val,
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable psi_out),
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable tag_buf)
+    );
+    expect(wrap_res.status == |env_api|::CHI_COMPILE_OK && wrap_res.written > 8u64 && wrap_res.written <= psi_out.length);
+    expect(has_psiterm_magic(@|dynamic_buffer|::as_slice::<u8>(@psi_out)[0u64..wrap_res.written]));
+    |chi_admission|::release_admitted_chi(move wrap_adm);
+
+    // Positive twin C: Saturating add.
+    mutable sat_mod: |chi_ir|::ChiModule = alloc_module();
+    build_add_policy_module(@mutable sat_mod, |chi_vocab|::OVERFLOW_SATURATING, false, 0u64, 0u32, "sat_ok");
+    let sat_adm: |chi_admission|::AdmittedChi = admit_must_succeed(move sat_mod, @env_val);
+    let sat_res: |env_api|::ChiCompileOutcome = |env_api|::compile_admitted_chi_to_psi(
+        @sat_adm,
+        @env_val,
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable psi_out),
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable tag_buf)
+    );
+    expect(sat_res.status == |env_api|::CHI_COMPILE_OK && sat_res.written > 8u64 && sat_res.written <= psi_out.length);
+    expect(has_psiterm_magic(@|dynamic_buffer|::as_slice::<u8>(@psi_out)[0u64..sat_res.written]));
+    |chi_admission|::release_admitted_chi(move sat_adm);
+
+    |dynamic_buffer|::release::<u8>(move tag_buf);
+    |dynamic_buffer|::release::<u8>(move psi_out);
+    |chi_env|::release_receiving_environment(move env_val);
+}
+
+// ---------------------------------------------------------------------------
+// 5. Secrecy: Classify + branchless Select accepted; LocalMatch on Secret refused
+// ---------------------------------------------------------------------------
+
+public machine test_secrecy_classify_select_and_secret_branch_refused()
+    satisfies ExternalChiTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable env_val: |chi_env|::ReceivingEnvironment = alloc_env(1u64);
+    mutable psi_out: |dynamic_buffer|::DynamicBuffer<u8> = alloc_zeroed_bytes(TEST_PSI_BUF_BYTES);
+    mutable tag_buf: |dynamic_buffer|::DynamicBuffer<u8> = alloc_zeroed_bytes(64u64);
+    let no_origin: |chi_vocab|::ChiOrigin = |chi_vocab|::origin_none();
+
+    // Positive twin: Classify + branchless Select on Secret condition.
+    mutable pos_mod: |chi_ir|::ChiModule = alloc_module();
+    let s_flag: u32 = |chi_builder|::module_intern_string(@mutable pos_mod, "flag").id;
+    let s_first: u32 = |chi_builder|::module_intern_string(@mutable pos_mod, "first").id;
+    let s_second: u32 = |chi_builder|::module_intern_string(@mutable pos_mod, "second").id;
+    let s_sel_name: u32 = |chi_builder|::module_intern_string(@mutable pos_mod, "secret_select").id;
+    let t_pub_u32: u32 = |chi_builder|::module_add_type(
+        @mutable pos_mod,
+        |chi_builder|::make_type_scalar(|chi_vocab|::SCALAR_U32, |chi_vocab|::SECRECY_PUBLIC, |chi_vocab|::OVERFLOW_WRAPPING)
+    ).id;
+    let t_sec_u32: u32 = |chi_builder|::module_add_type(
+        @mutable pos_mod,
+        |chi_builder|::make_type_scalar(|chi_vocab|::SCALAR_U32, |chi_vocab|::SECRECY_SECRET, |chi_vocab|::OVERFLOW_WRAPPING)
+    ).id;
+    let pos_params: [|chi_ir|::ChiParam; 3] = [
+        |chi_ir|::ChiParam {
+            name: s_flag,
+            param_type: t_pub_u32,
+            borrow_mode: |chi_vocab|::BORROW_OWNED
+        },
+        |chi_ir|::ChiParam {
+            name: s_first,
+            param_type: t_sec_u32,
+            borrow_mode: |chi_vocab|::BORROW_OWNED
+        },
+        |chi_ir|::ChiParam {
+            name: s_second,
+            param_type: t_sec_u32,
+            borrow_mode: |chi_vocab|::BORROW_OWNED
+        }
+    ];
+    let pos_p_range: |chi_ir|::ChiRange = |chi_builder|::module_add_params(@mutable pos_mod, @pos_params[..]).range;
+    let e_flag: u32 = |chi_builder|::module_add_expr(@mutable pos_mod, |chi_builder|::make_expr_param(0u32, no_origin)).id;
+    let e_sec_flag: u32 = |chi_builder|::module_add_expr(@mutable pos_mod, |chi_builder|::make_expr_classify(e_flag, no_origin)).id;
+    let e_sec_zero: u32 = |chi_builder|::module_add_expr(
+        @mutable pos_mod,
+        |chi_builder|::make_expr_const_int(0u64, 0i64, |chi_vocab|::SCALAR_U32, |chi_vocab|::SECRECY_SECRET, |chi_vocab|::OVERFLOW_WRAPPING, no_origin)
+    ).id;
+    let e_cond: u32 = |chi_builder|::module_add_expr(
+        @mutable pos_mod,
+        |chi_builder|::make_expr_binary(|chi_vocab|::BINOP_NE, e_sec_flag, e_sec_zero, no_origin)
+    ).id;
+    let e_first: u32 = |chi_builder|::module_add_expr(@mutable pos_mod, |chi_builder|::make_expr_param(1u32, no_origin)).id;
+    let e_second: u32 = |chi_builder|::module_add_expr(@mutable pos_mod, |chi_builder|::make_expr_param(2u32, no_origin)).id;
+    let e_select: u32 = |chi_builder|::module_add_expr(@mutable pos_mod, |chi_builder|::make_expr_select(e_cond, e_first, e_second, no_origin)).id;
+    let st_ret: u32 = |chi_builder|::module_add_stmt(@mutable pos_mod, |chi_builder|::make_stmt_return(e_select, no_origin)).id;
+    let pos_body: [u32; 1] = [st_ret];
+    let pos_b_range: |chi_ir|::ChiRange = |chi_builder|::module_add_stmt_list(@mutable pos_mod, @pos_body[..]).range;
+    let pos_m: |chi_builder|::ChiAppendIdResult = |chi_builder|::module_add_machine(
+        @mutable pos_mod,
+        |chi_ir|::ChiMachine {
+            name: s_sel_name,
+            is_public: true,
+            parent_machine: 0u32,
+            parameters: pos_p_range,
+            return_type: t_sec_u32,
+            requires_props: empty_range(),
+            ensures_props: empty_range(),
+            reaches_services: empty_range(),
+            crashes_causes: empty_range(),
+            ranking_tag: |chi_vocab|::RANKING_NONE,
+            ranking_term: 0u32,
+            ranking_terms: empty_range(),
+            body_stmts: pos_b_range,
+            origin: no_origin
+        }
+    );
+    expect(pos_m.ok && pos_m.id < 4294967295u32);
+    |chi_builder|::module_set_entry_machine(@mutable pos_mod, pos_m.id + 1u32);
+
+    let pos_adm: |chi_admission|::AdmittedChi = admit_must_succeed(move pos_mod, @env_val);
+    let pos_res: |env_api|::ChiCompileOutcome = |env_api|::compile_admitted_chi_to_psi(
+        @pos_adm,
+        @env_val,
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable psi_out),
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable tag_buf)
+    );
+    expect(pos_res.status == |env_api|::CHI_COMPILE_OK && pos_res.written > 8u64 && pos_res.written <= psi_out.length);
+    expect(has_psiterm_magic(@|dynamic_buffer|::as_slice::<u8>(@psi_out)[0u64..pos_res.written]));
+    |chi_admission|::release_admitted_chi(move pos_adm);
+
+    // Negative twin: LocalMatch branching on Secret bool MUST be refused before publication.
+    mutable neg_mod: |chi_ir|::ChiModule = alloc_module();
+    let s_cond: u32 = |chi_builder|::module_intern_string(@mutable neg_mod, "secret_cond").id;
+    let s_branch_name: u32 = |chi_builder|::module_intern_string(@mutable neg_mod, "secret_branch").id;
+    let t_sec_bool: u32 = |chi_builder|::module_add_type(
+        @mutable neg_mod,
+        |chi_builder|::make_type_scalar(|chi_vocab|::SCALAR_BOOL8, |chi_vocab|::SECRECY_SECRET, |chi_vocab|::OVERFLOW_EXACT)
+    ).id;
+    let t_ret_u32: u32 = |chi_builder|::module_add_type(
+        @mutable neg_mod,
+        |chi_builder|::make_type_scalar(|chi_vocab|::SCALAR_U32, |chi_vocab|::SECRECY_PUBLIC, |chi_vocab|::OVERFLOW_EXACT)
+    ).id;
+    let neg_params: [|chi_ir|::ChiParam; 1] = [|chi_ir|::ChiParam { name: s_cond, param_type: t_sec_bool, borrow_mode: |chi_vocab|::BORROW_OWNED }];
+    let neg_p_range: |chi_ir|::ChiRange = |chi_builder|::module_add_params(@mutable neg_mod, @neg_params[..]).range;
+    let e_one: u32 = |chi_builder|::module_add_expr(
+        @mutable neg_mod,
+        |chi_builder|::make_expr_const_int(1u64, 0i64, |chi_vocab|::SCALAR_U32, |chi_vocab|::SECRECY_PUBLIC, |chi_vocab|::OVERFLOW_EXACT, no_origin)
+    ).id;
+    let e_two: u32 = |chi_builder|::module_add_expr(
+        @mutable neg_mod,
+        |chi_builder|::make_expr_const_int(2u64, 0i64, |chi_vocab|::SCALAR_U32, |chi_vocab|::SECRECY_PUBLIC, |chi_vocab|::OVERFLOW_EXACT, no_origin)
+    ).id;
+    let st_one: u32 = |chi_builder|::module_add_stmt(@mutable neg_mod, |chi_builder|::make_stmt_return(e_one, no_origin)).id;
+    let st_two: u32 = |chi_builder|::module_add_stmt(@mutable neg_mod, |chi_builder|::make_stmt_return(e_two, no_origin)).id;
+    let arm_t_body: [u32; 1] = [st_one];
+    let arm_f_body: [u32; 1] = [st_two];
+    let arm_t_stmts: |chi_ir|::ChiRange = |chi_builder|::module_add_stmt_list(@mutable neg_mod, @arm_t_body[..]).range;
+    let arm_f_stmts: |chi_ir|::ChiRange = |chi_builder|::module_add_stmt_list(@mutable neg_mod, @arm_f_body[..]).range;
+    let arms: [|chi_ir|::ChiMatchArm; 2] = [
+        |chi_ir|::ChiMatchArm {
+            pattern_tag: |chi_vocab|::PATTERN_BOOL_LITERAL,
+            bool_value: true,
+            has_binding: false,
+            int_lo: 0u64,
+            int_hi: 0i64,
+            case_name: 0u32,
+            binding_local: 0u32,
+            result_expr: 0u32,
+            body_stmts: arm_t_stmts,
+            origin: no_origin
+        },
+        |chi_ir|::ChiMatchArm {
+            pattern_tag: |chi_vocab|::PATTERN_BOOL_LITERAL,
+            bool_value: false,
+            has_binding: false,
+            int_lo: 0u64,
+            int_hi: 0i64,
+            case_name: 0u32,
+            binding_local: 0u32,
+            result_expr: 0u32,
+            body_stmts: arm_f_stmts,
+            origin: no_origin
+        }
+    ];
+    let arms_range: |chi_ir|::ChiRange = |chi_builder|::module_add_match_arms(@mutable neg_mod, @arms[..]).range;
+    let e_scrut: u32 = |chi_builder|::module_add_expr(@mutable neg_mod, |chi_builder|::make_expr_param(0u32, no_origin)).id;
+    let st_match: u32 = |chi_builder|::module_add_stmt(@mutable neg_mod, |chi_builder|::make_stmt_local_match(e_scrut, arms_range, no_origin)).id;
+    let neg_body: [u32; 1] = [st_match];
+    let neg_b_range: |chi_ir|::ChiRange = |chi_builder|::module_add_stmt_list(@mutable neg_mod, @neg_body[..]).range;
+    let neg_m: |chi_builder|::ChiAppendIdResult = |chi_builder|::module_add_machine(
+        @mutable neg_mod,
+        |chi_ir|::ChiMachine {
+            name: s_branch_name,
+            is_public: true,
+            parent_machine: 0u32,
+            parameters: neg_p_range,
+            return_type: t_ret_u32,
+            requires_props: empty_range(),
+            ensures_props: empty_range(),
+            reaches_services: empty_range(),
+            crashes_causes: empty_range(),
+            ranking_tag: |chi_vocab|::RANKING_NONE,
+            ranking_term: 0u32,
+            ranking_terms: empty_range(),
+            body_stmts: neg_b_range,
+            origin: no_origin
+        }
+    );
+    expect(neg_m.ok && neg_m.id < 4294967295u32);
+    |chi_builder|::module_set_entry_machine(@mutable neg_mod, neg_m.id + 1u32);
+
+    mutable neg_wire: |dynamic_buffer|::DynamicBuffer<u8> = alloc_zeroed_bytes(0u64);
+    let enc_res: |chi_enc|::ChiEncodeResult = |chi_wire|::wire_encode(@neg_mod, @mutable neg_wire);
+    expect(enc_res.status == |chi_enc|::ENCODE_OK);
+    let neg_res: |env_api|::ChiCompileOutcome = |env_api|::compile_chi_bytes_to_psi(
+        |dynamic_buffer|::as_slice::<u8>(@neg_wire),
+        @env_val,
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable psi_out),
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable tag_buf)
+    );
+    expect(neg_res.status != |env_api|::CHI_COMPILE_OK && neg_res.written == 0u64);
+
+    |dynamic_buffer|::release::<u8>(move neg_wire);
+    |chi_ir|::release_chi_module(move neg_mod);
+    |dynamic_buffer|::release::<u8>(move tag_buf);
+    |dynamic_buffer|::release::<u8>(move psi_out);
+    |chi_env|::release_receiving_environment(move env_val);
+}
+
+// ---------------------------------------------------------------------------
+// 6. Termination ranking: ranked countdown vs unranked & non-decreasing cycles
+// ---------------------------------------------------------------------------
+
+public machine test_termination_ranking_positive_and_negative_twins()
+    satisfies ExternalChiTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable env_val: |chi_env|::ReceivingEnvironment = alloc_env(1u64);
+    mutable psi_out: |dynamic_buffer|::DynamicBuffer<u8> = alloc_zeroed_bytes(TEST_PSI_BUF_BYTES);
+    mutable tag_buf: |dynamic_buffer|::DynamicBuffer<u8> = alloc_zeroed_bytes(64u64);
+    let no_origin: |chi_vocab|::ChiOrigin = |chi_vocab|::origin_none();
+
+    // Positive twin: ranked countdown via `STMT_TRANSITION`.
+    mutable pos_mod: |chi_ir|::ChiModule = alloc_module();
+    let s_rem: u32 = |chi_builder|::module_intern_string(@mutable pos_mod, "remaining").id;
+    let s_cd: u32 = |chi_builder|::module_intern_string(@mutable pos_mod, "countdown").id;
+    let t_u32: u32 = |chi_builder|::module_add_type(
+        @mutable pos_mod,
+        |chi_builder|::make_type_scalar(|chi_vocab|::SCALAR_U32, |chi_vocab|::SECRECY_PUBLIC, |chi_vocab|::OVERFLOW_EXACT)
+    ).id;
+    let p_arr: [|chi_ir|::ChiParam; 1] = [|chi_ir|::ChiParam { name: s_rem, param_type: t_u32, borrow_mode: |chi_vocab|::BORROW_OWNED }];
+    let p_range: |chi_ir|::ChiRange = |chi_builder|::module_add_params(@mutable pos_mod, @p_arr[..]).range;
+    let rank_term: u32 = |chi_builder|::module_add_term(@mutable pos_mod, |chi_builder|::make_term_param(0u32)).id;
+    let e_zero: u32 = |chi_builder|::module_add_expr(
+        @mutable pos_mod,
+        |chi_builder|::make_expr_const_int(0u64, 0i64, |chi_vocab|::SCALAR_U32, |chi_vocab|::SECRECY_PUBLIC, |chi_vocab|::OVERFLOW_EXACT, no_origin)
+    ).id;
+    let e_one: u32 = |chi_builder|::module_add_expr(
+        @mutable pos_mod,
+        |chi_builder|::make_expr_const_int(1u64, 0i64, |chi_vocab|::SCALAR_U32, |chi_vocab|::SECRECY_PUBLIC, |chi_vocab|::OVERFLOW_EXACT, no_origin)
+    ).id;
+    let e_rem_a: u32 = |chi_builder|::module_add_expr(@mutable pos_mod, |chi_builder|::make_expr_param(0u32, no_origin)).id;
+    let e_is_zero: u32 = |chi_builder|::module_add_expr(@mutable pos_mod, |chi_builder|::make_expr_binary(|chi_vocab|::BINOP_EQ, e_rem_a, e_zero, no_origin)).id;
+    let st_ret_zero: u32 = |chi_builder|::module_add_stmt(@mutable pos_mod, |chi_builder|::make_stmt_return(e_zero, no_origin)).id;
+    let e_rem_b: u32 = |chi_builder|::module_add_expr(@mutable pos_mod, |chi_builder|::make_expr_param(0u32, no_origin)).id;
+    let e_next: u32 = |chi_builder|::module_add_expr(@mutable pos_mod, |chi_builder|::make_expr_binary(|chi_vocab|::BINOP_SUB, e_rem_b, e_one, no_origin)).id;
+    let call_args: [u32; 1] = [e_next];
+    let call_args_range: |chi_ir|::ChiRange = |chi_builder|::module_add_expr_args(@mutable pos_mod, @call_args[..]).range;
+    let st_rec: u32 = |chi_builder|::module_add_stmt(
+        @mutable pos_mod,
+        |chi_builder|::make_stmt_transition(|chi_vocab|::CALL_TARGET_LOCAL_MACHINE, 0u32, call_args_range, no_origin)
+    ).id;
+    let done_list: [u32; 1] = [st_ret_zero];
+    let step_list: [u32; 1] = [st_rec];
+    let done_stmts: |chi_ir|::ChiRange = |chi_builder|::module_add_stmt_list(@mutable pos_mod, @done_list[..]).range;
+    let step_stmts: |chi_ir|::ChiRange = |chi_builder|::module_add_stmt_list(@mutable pos_mod, @step_list[..]).range;
+    let arms: [|chi_ir|::ChiMatchArm; 2] = [
+        |chi_ir|::ChiMatchArm {
+            pattern_tag: |chi_vocab|::PATTERN_BOOL_LITERAL,
+            bool_value: true,
+            has_binding: false,
+            int_lo: 0u64,
+            int_hi: 0i64,
+            case_name: 0u32,
+            binding_local: 0u32,
+            result_expr: 0u32,
+            body_stmts: done_stmts,
+            origin: no_origin
+        },
+        |chi_ir|::ChiMatchArm {
+            pattern_tag: |chi_vocab|::PATTERN_BOOL_LITERAL,
+            bool_value: false,
+            has_binding: false,
+            int_lo: 0u64,
+            int_hi: 0i64,
+            case_name: 0u32,
+            binding_local: 0u32,
+            result_expr: 0u32,
+            body_stmts: step_stmts,
+            origin: no_origin
+        }
+    ];
+    let arms_range: |chi_ir|::ChiRange = |chi_builder|::module_add_match_arms(@mutable pos_mod, @arms[..]).range;
+    let st_match: u32 = |chi_builder|::module_add_stmt(@mutable pos_mod, |chi_builder|::make_stmt_local_match(e_is_zero, arms_range, no_origin)).id;
+    let body_arr: [u32; 1] = [st_match];
+    let body_range: |chi_ir|::ChiRange = |chi_builder|::module_add_stmt_list(@mutable pos_mod, @body_arr[..]).range;
+    let m_res: |chi_builder|::ChiAppendIdResult = |chi_builder|::module_add_machine(
+        @mutable pos_mod,
+        |chi_ir|::ChiMachine {
+            name: s_cd,
+            is_public: true,
+            parent_machine: 0u32,
+            parameters: p_range,
+            return_type: t_u32,
+            requires_props: empty_range(),
+            ensures_props: empty_range(),
+            reaches_services: empty_range(),
+            crashes_causes: empty_range(),
+            ranking_tag: |chi_vocab|::RANKING_TERM,
+            ranking_term: rank_term,
+            ranking_terms: empty_range(),
+            body_stmts: body_range,
+            origin: no_origin
+        }
+    );
+    expect(m_res.ok && m_res.id < 4294967295u32);
+    |chi_builder|::module_set_entry_machine(@mutable pos_mod, m_res.id + 1u32);
+
+    let pos_adm: |chi_admission|::AdmittedChi = admit_must_succeed(move pos_mod, @env_val);
+    let pos_res: |env_api|::ChiCompileOutcome = |env_api|::compile_admitted_chi_to_psi(
+        @pos_adm,
+        @env_val,
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable psi_out),
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable tag_buf)
+    );
+    expect(pos_res.status == |env_api|::CHI_COMPILE_OK && pos_res.written > 8u64 && pos_res.written <= psi_out.length);
+    expect(has_psiterm_magic(@|dynamic_buffer|::as_slice::<u8>(@psi_out)[0u64..pos_res.written]));
+    |chi_admission|::release_admitted_chi(move pos_adm);
+
+    // Negative twin A: unranked recursive cycle MUST be refused before publication.
+    mutable unranked_mod: |chi_ir|::ChiModule = alloc_module();
+    let s_u_rem: u32 = |chi_builder|::module_intern_string(@mutable unranked_mod, "remaining").id;
+    let s_u_name: u32 = |chi_builder|::module_intern_string(@mutable unranked_mod, "unranked_cycle").id;
+    let t_u_u32: u32 = |chi_builder|::module_add_type(
+        @mutable unranked_mod,
+        |chi_builder|::make_type_scalar(|chi_vocab|::SCALAR_U32, |chi_vocab|::SECRECY_PUBLIC, |chi_vocab|::OVERFLOW_EXACT)
+    ).id;
+    let u_params: [|chi_ir|::ChiParam; 1] = [|chi_ir|::ChiParam { name: s_u_rem, param_type: t_u_u32, borrow_mode: |chi_vocab|::BORROW_OWNED }];
+    let u_p_range: |chi_ir|::ChiRange = |chi_builder|::module_add_params(@mutable unranked_mod, @u_params[..]).range;
+    let e_u_rem: u32 = |chi_builder|::module_add_expr(@mutable unranked_mod, |chi_builder|::make_expr_param(0u32, no_origin)).id;
+    let u_args: [u32; 1] = [e_u_rem];
+    let u_args_range: |chi_ir|::ChiRange = |chi_builder|::module_add_expr_args(@mutable unranked_mod, @u_args[..]).range;
+    let st_u_rec: u32 = |chi_builder|::module_add_stmt(
+        @mutable unranked_mod,
+        |chi_builder|::make_stmt_transition(|chi_vocab|::CALL_TARGET_LOCAL_MACHINE, 0u32, u_args_range, no_origin)
+    ).id;
+    let u_body: [u32; 1] = [st_u_rec];
+    let u_b_range: |chi_ir|::ChiRange = |chi_builder|::module_add_stmt_list(@mutable unranked_mod, @u_body[..]).range;
+    let u_m: |chi_builder|::ChiAppendIdResult = |chi_builder|::module_add_machine(
+        @mutable unranked_mod,
+        |chi_ir|::ChiMachine {
+            name: s_u_name,
+            is_public: true,
+            parent_machine: 0u32,
+            parameters: u_p_range,
+            return_type: t_u_u32,
+            requires_props: empty_range(),
+            ensures_props: empty_range(),
+            reaches_services: empty_range(),
+            crashes_causes: empty_range(),
+            ranking_tag: |chi_vocab|::RANKING_NONE,
+            ranking_term: 0u32,
+            ranking_terms: empty_range(),
+            body_stmts: u_b_range,
+            origin: no_origin
+        }
+    );
+    expect(u_m.ok && u_m.id < 4294967295u32);
+    |chi_builder|::module_set_entry_machine(@mutable unranked_mod, u_m.id + 1u32);
+    mutable u_wire: |dynamic_buffer|::DynamicBuffer<u8> = alloc_zeroed_bytes(0u64);
+    expect(|chi_wire|::wire_encode(@unranked_mod, @mutable u_wire).status == |chi_enc|::ENCODE_OK);
+    let u_res: |env_api|::ChiCompileOutcome = |env_api|::compile_chi_bytes_to_psi(
+        |dynamic_buffer|::as_slice::<u8>(@u_wire),
+        @env_val,
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable psi_out),
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable tag_buf)
+    );
+    expect(u_res.status != |env_api|::CHI_COMPILE_OK && u_res.written == 0u64);
+    |dynamic_buffer|::release::<u8>(move u_wire);
+    |chi_ir|::release_chi_module(move unranked_mod);
+
+    // Negative twin B: ranked but non-decreasing cycle (`remaining -> remaining`)
+    // passes admission and MUST be refused by Stage 06!
+    mutable stuck_mod: |chi_ir|::ChiModule = alloc_module();
+    let s_st_rem: u32 = |chi_builder|::module_intern_string(@mutable stuck_mod, "remaining").id;
+    let s_st_name: u32 = |chi_builder|::module_intern_string(@mutable stuck_mod, "stuck_cycle").id;
+    let t_st_u32: u32 = |chi_builder|::module_add_type(
+        @mutable stuck_mod,
+        |chi_builder|::make_type_scalar(|chi_vocab|::SCALAR_U32, |chi_vocab|::SECRECY_PUBLIC, |chi_vocab|::OVERFLOW_EXACT)
+    ).id;
+    let st_params: [|chi_ir|::ChiParam; 1] = [|chi_ir|::ChiParam { name: s_st_rem, param_type: t_st_u32, borrow_mode: |chi_vocab|::BORROW_OWNED }];
+    let st_p_range: |chi_ir|::ChiRange = |chi_builder|::module_add_params(@mutable stuck_mod, @st_params[..]).range;
+    let st_rank: u32 = |chi_builder|::module_add_term(@mutable stuck_mod, |chi_builder|::make_term_param(0u32)).id;
+    let e_st_rem: u32 = |chi_builder|::module_add_expr(@mutable stuck_mod, |chi_builder|::make_expr_param(0u32, no_origin)).id;
+    let st_args: [u32; 1] = [e_st_rem];
+    let st_args_range: |chi_ir|::ChiRange = |chi_builder|::module_add_expr_args(@mutable stuck_mod, @st_args[..]).range;
+    let st_stuck_rec: u32 = |chi_builder|::module_add_stmt(
+        @mutable stuck_mod,
+        |chi_builder|::make_stmt_transition(|chi_vocab|::CALL_TARGET_LOCAL_MACHINE, 0u32, st_args_range, no_origin)
+    ).id;
+    let st_body: [u32; 1] = [st_stuck_rec];
+    let st_b_range: |chi_ir|::ChiRange = |chi_builder|::module_add_stmt_list(@mutable stuck_mod, @st_body[..]).range;
+    let st_m: |chi_builder|::ChiAppendIdResult = |chi_builder|::module_add_machine(
+        @mutable stuck_mod,
+        |chi_ir|::ChiMachine {
+            name: s_st_name,
+            is_public: true,
+            parent_machine: 0u32,
+            parameters: st_p_range,
+            return_type: t_st_u32,
+            requires_props: empty_range(),
+            ensures_props: empty_range(),
+            reaches_services: empty_range(),
+            crashes_causes: empty_range(),
+            ranking_tag: |chi_vocab|::RANKING_TERM,
+            ranking_term: st_rank,
+            ranking_terms: empty_range(),
+            body_stmts: st_b_range,
+            origin: no_origin
+        }
+    );
+    expect(st_m.ok && st_m.id < 4294967295u32);
+    |chi_builder|::module_set_entry_machine(@mutable stuck_mod, st_m.id + 1u32);
+    let stuck_adm: |chi_admission|::AdmittedChi = admit_must_succeed(move stuck_mod, @env_val);
+    let stuck_res: |env_api|::ChiCompileOutcome = |env_api|::compile_admitted_chi_to_psi(
+        @stuck_adm,
+        @env_val,
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable psi_out),
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable tag_buf)
+    );
+    expect(stuck_res.status == |env_api|::CHI_COMPILE_ERR_STAGE06_REFUSED && stuck_res.written == 0u64);
+    |chi_admission|::release_admitted_chi(move stuck_adm);
+
+    |dynamic_buffer|::release::<u8>(move tag_buf);
+    |dynamic_buffer|::release::<u8>(move psi_out);
+    |chi_env|::release_receiving_environment(move env_val);
+}
+
+// ---------------------------------------------------------------------------
+// 7. Nominal records/sums, Linear leak, imported @mutable GuestState, IndexStore
+// ---------------------------------------------------------------------------
+
+machine register_guest_state(
+    environment: @mutable |chi_env|::ReceivingEnvironment
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let s_pkg: u32 = |chi_env|::env_intern_string(environment, "dolphin").id;
+    let s_mod: u32 = |chi_env|::env_intern_string(environment, "cpu/state").id;
+    let s_decl: u32 = |chi_env|::env_intern_string(environment, "GuestState").id;
+    let s_gpr0: u32 = |chi_env|::env_intern_string(environment, "gpr0").id;
+    let s_gpr1: u32 = |chi_env|::env_intern_string(environment, "gpr1").id;
+    let s_pc: u32 = |chi_env|::env_intern_string(environment, "pc").id;
+    let t_u32_wrap: u32 = |chi_env|::env_add_type(
+        environment,
+        |chi_builder|::make_type_scalar(|chi_vocab|::SCALAR_U32, |chi_vocab|::SECRECY_PUBLIC, |chi_vocab|::OVERFLOW_WRAPPING)
+    ).id;
+    let fields: [|chi_env|::HostRecordField; 3] = [
+        |chi_env|::HostRecordField {
+            name: s_gpr0,
+            field_type: t_u32_wrap,
+            accessible: true,
+            mutable_allowed: true
+        },
+        |chi_env|::HostRecordField {
+            name: s_gpr1,
+            field_type: t_u32_wrap,
+            accessible: true,
+            mutable_allowed: true
+        },
+        |chi_env|::HostRecordField {
+            name: s_pc,
+            field_type: t_u32_wrap,
+            accessible: true,
+            mutable_allowed: true
+        }
+    ];
+    let f_range: |chi_ir|::ChiRange = |chi_env|::env_add_host_fields(environment, @fields[..]).range;
+    let added: |chi_env|::EnvAppendIdResult = |chi_env|::env_add_host_nominal(
+        environment,
+        |chi_env|::HostNominalDecl {
+            host_id: 1u32,
+            package_name: s_pkg,
+            module_path: s_mod,
+            declaration_name: s_decl,
+            kind: |chi_vocab|::NOMINAL_RECORD,
+            multiplicity: |chi_vocab|::MULTIPLICITY_COPY,
+            type_arg_count: 0u32,
+            members: f_range,
+            accessible: true,
+            stale: false,
+            constructible: true
+        }
+    );
+    expect(added.ok);
+}
+
+public machine test_nominal_records_sums_linear_and_mutable_guest_state()
+    satisfies ExternalChiTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable env_val: |chi_env|::ReceivingEnvironment = alloc_env(1u64);
+    register_guest_state(@mutable env_val);
+    mutable psi_out: |dynamic_buffer|::DynamicBuffer<u8> = alloc_zeroed_bytes(TEST_PSI_BUF_BYTES);
+    mutable tag_buf: |dynamic_buffer|::DynamicBuffer<u8> = alloc_zeroed_bytes(64u64);
+    let no_origin: |chi_vocab|::ChiOrigin = |chi_vocab|::origin_none();
+
+    // Positive twin A: Copy record mutation + Sum payload match + Linear record return.
+    mutable nom_mod: |chi_ir|::ChiModule = alloc_module();
+    let s_point: u32 = |chi_builder|::module_intern_string(@mutable nom_mod, "Point").id;
+    let s_cx: u32 = |chi_builder|::module_intern_string(@mutable nom_mod, "coord_x").id;
+    let s_cy: u32 = |chi_builder|::module_intern_string(@mutable nom_mod, "coord_y").id;
+    let s_token: u32 = |chi_builder|::module_intern_string(@mutable nom_mod, "Token").id;
+    let s_val: u32 = |chi_builder|::module_intern_string(@mutable nom_mod, "value").id;
+    let s_outcome: u32 = |chi_builder|::module_intern_string(@mutable nom_mod, "Outcome").id;
+    let s_empty: u32 = |chi_builder|::module_intern_string(@mutable nom_mod, "Empty").id;
+    let s_value_case: u32 = |chi_builder|::module_intern_string(@mutable nom_mod, "Value").id;
+    let s_seed: u32 = |chi_builder|::module_intern_string(@mutable nom_mod, "seed").id;
+    let s_pt_loc: u32 = |chi_builder|::module_intern_string(@mutable nom_mod, "point").id;
+    let s_out_loc: u32 = |chi_builder|::module_intern_string(@mutable nom_mod, "outcome").id;
+    let s_fn: u32 = |chi_builder|::module_intern_string(@mutable nom_mod, "nominal_roundtrip").id;
+
+    let t_u32: u32 = |chi_builder|::module_add_type(
+        @mutable nom_mod,
+        |chi_builder|::make_type_scalar(|chi_vocab|::SCALAR_U32, |chi_vocab|::SECRECY_PUBLIC, |chi_vocab|::OVERFLOW_WRAPPING)
+    ).id;
+    let pt_fields: [|chi_ir|::ChiRecordField; 2] = [
+        |chi_ir|::ChiRecordField { name: s_cx, field_type: t_u32 },
+        |chi_ir|::ChiRecordField { name: s_cy, field_type: t_u32 }
+    ];
+    let pt_f_range: |chi_ir|::ChiRange = |chi_builder|::module_add_record_fields(@mutable nom_mod, @pt_fields[..]).range;
+    let pt_decl: u32 = |chi_builder|::module_add_local_nominal(
+        @mutable nom_mod,
+        |chi_ir|::ChiLocalNominal {
+            name: s_point,
+            kind: |chi_vocab|::NOMINAL_RECORD,
+            multiplicity: |chi_vocab|::MULTIPLICITY_COPY,
+            members: pt_f_range,
+            origin: no_origin
+        }
+    ).id;
+    let t_point: u32 = |chi_builder|::module_add_type(@mutable nom_mod, |chi_builder|::make_type_local_nominal(pt_decl)).id;
+
+    let tok_fields: [|chi_ir|::ChiRecordField; 1] = [|chi_ir|::ChiRecordField { name: s_val, field_type: t_u32 }];
+    let tok_f_range: |chi_ir|::ChiRange = |chi_builder|::module_add_record_fields(@mutable nom_mod, @tok_fields[..]).range;
+    let tok_decl: u32 = |chi_builder|::module_add_local_nominal(
+        @mutable nom_mod,
+        |chi_ir|::ChiLocalNominal {
+            name: s_token,
+            kind: |chi_vocab|::NOMINAL_RECORD,
+            multiplicity: |chi_vocab|::MULTIPLICITY_LINEAR,
+            members: tok_f_range,
+            origin: no_origin
+        }
+    ).id;
+    let t_token: u32 = |chi_builder|::module_add_type(@mutable nom_mod, |chi_builder|::make_type_local_nominal(tok_decl)).id;
+
+    let sum_cases: [|chi_ir|::ChiSumCase; 2] = [
+        |chi_ir|::ChiSumCase { name: s_empty, payload_type: 0u32 },
+        |chi_ir|::ChiSumCase { name: s_value_case, payload_type: t_u32 }
+    ];
+    let sum_c_range: |chi_ir|::ChiRange = |chi_builder|::module_add_sum_cases(@mutable nom_mod, @sum_cases[..]).range;
+    let sum_decl: u32 = |chi_builder|::module_add_local_nominal(
+        @mutable nom_mod,
+        |chi_ir|::ChiLocalNominal {
+            name: s_outcome,
+            kind: |chi_vocab|::NOMINAL_SUM,
+            multiplicity: |chi_vocab|::MULTIPLICITY_COPY,
+            members: sum_c_range,
+            origin: no_origin
+        }
+    ).id;
+    let t_outcome: u32 = |chi_builder|::module_add_type(@mutable nom_mod, |chi_builder|::make_type_local_nominal(sum_decl)).id;
+
+    let nom_params: [|chi_ir|::ChiParam; 1] = [|chi_ir|::ChiParam { name: s_seed, param_type: t_u32, borrow_mode: |chi_vocab|::BORROW_OWNED }];
+    let nom_p_range: |chi_ir|::ChiRange = |chi_builder|::module_add_params(@mutable nom_mod, @nom_params[..]).range;
+
+    let e_seed: u32 = |chi_builder|::module_add_expr(@mutable nom_mod, |chi_builder|::make_expr_param(0u32, no_origin)).id;
+    let e_ten: u32 = |chi_builder|::module_add_expr(
+        @mutable nom_mod,
+        |chi_builder|::make_expr_const_int(10u64, 0i64, |chi_vocab|::SCALAR_U32, |chi_vocab|::SECRECY_PUBLIC, |chi_vocab|::OVERFLOW_WRAPPING, no_origin)
+    ).id;
+    let pt_inits: [|chi_ir|::ChiFieldInit; 2] = [
+        |chi_ir|::ChiFieldInit { field_name: s_cx, value_expr: e_seed },
+        |chi_ir|::ChiFieldInit { field_name: s_cy, value_expr: e_ten }
+    ];
+    let pt_inits_range: |chi_ir|::ChiRange = |chi_builder|::module_add_field_inits(@mutable nom_mod, @pt_inits[..]).range;
+    let e_pt_lit: u32 = |chi_builder|::module_add_expr(@mutable nom_mod, |chi_builder|::make_expr_record_literal(t_point, pt_inits_range, no_origin)).id;
+    let st_let_pt: u32 = |chi_builder|::module_add_stmt(@mutable nom_mod, |chi_builder|::make_stmt_let(0u32, s_pt_loc, t_point, true, e_pt_lit, no_origin)).id;
+
+    let e_pt_r1: u32 = |chi_builder|::module_add_expr(@mutable nom_mod, |chi_builder|::make_expr_local(0u32, no_origin)).id;
+    let e_y: u32 = |chi_builder|::module_add_expr(@mutable nom_mod, |chi_builder|::make_expr_field_read(e_pt_r1, s_cy, no_origin)).id;
+    let e_pt_w: u32 = |chi_builder|::module_add_expr(@mutable nom_mod, |chi_builder|::make_expr_local(0u32, no_origin)).id;
+    let st_set_x: u32 = |chi_builder|::module_add_stmt(@mutable nom_mod, |chi_builder|::make_stmt_assign_field(e_pt_w, s_cx, e_y, no_origin)).id;
+
+    let e_pt_r2: u32 = |chi_builder|::module_add_expr(@mutable nom_mod, |chi_builder|::make_expr_local(0u32, no_origin)).id;
+    let e_x_new: u32 = |chi_builder|::module_add_expr(@mutable nom_mod, |chi_builder|::make_expr_field_read(e_pt_r2, s_cx, no_origin)).id;
+    let e_sum_val: u32 = |chi_builder|::module_add_expr(@mutable nom_mod, |chi_builder|::make_expr_sum_literal(t_outcome, s_value_case, e_x_new, no_origin)).id;
+    let st_let_out: u32 = |chi_builder|::module_add_stmt(
+        @mutable nom_mod,
+        |chi_builder|::make_stmt_let(1u32, s_out_loc, t_outcome, false, e_sum_val, no_origin)
+    ).id;
+
+    let e_zero: u32 = |chi_builder|::module_add_expr(
+        @mutable nom_mod,
+        |chi_builder|::make_expr_const_int(0u64, 0i64, |chi_vocab|::SCALAR_U32, |chi_vocab|::SECRECY_PUBLIC, |chi_vocab|::OVERFLOW_WRAPPING, no_origin)
+    ).id;
+    let tok_zero_inits: [|chi_ir|::ChiFieldInit; 1] = [|chi_ir|::ChiFieldInit { field_name: s_val, value_expr: e_zero }];
+    let tok_zero_range: |chi_ir|::ChiRange = |chi_builder|::module_add_field_inits(@mutable nom_mod, @tok_zero_inits[..]).range;
+    let e_tok_zero: u32 = |chi_builder|::module_add_expr(@mutable nom_mod, |chi_builder|::make_expr_record_literal(t_token, tok_zero_range, no_origin)).id;
+    let st_ret_empty: u32 = |chi_builder|::module_add_stmt(@mutable nom_mod, |chi_builder|::make_stmt_return(e_tok_zero, no_origin)).id;
+    let arm0_body: [u32; 1] = [st_ret_empty];
+    let arm0_stmts: |chi_ir|::ChiRange = |chi_builder|::module_add_stmt_list(@mutable nom_mod, @arm0_body[..]).range;
+
+    let e_pay_loc: u32 = |chi_builder|::module_add_expr(@mutable nom_mod, |chi_builder|::make_expr_local(2u32, no_origin)).id;
+    let tok_pay_inits: [|chi_ir|::ChiFieldInit; 1] = [|chi_ir|::ChiFieldInit { field_name: s_val, value_expr: e_pay_loc }];
+    let tok_pay_range: |chi_ir|::ChiRange = |chi_builder|::module_add_field_inits(@mutable nom_mod, @tok_pay_inits[..]).range;
+    let e_tok_pay: u32 = |chi_builder|::module_add_expr(@mutable nom_mod, |chi_builder|::make_expr_record_literal(t_token, tok_pay_range, no_origin)).id;
+    let st_ret_pay: u32 = |chi_builder|::module_add_stmt(@mutable nom_mod, |chi_builder|::make_stmt_return(e_tok_pay, no_origin)).id;
+    let arm1_body: [u32; 1] = [st_ret_pay];
+    let arm1_stmts: |chi_ir|::ChiRange = |chi_builder|::module_add_stmt_list(@mutable nom_mod, @arm1_body[..]).range;
+
+    let sum_arms: [|chi_ir|::ChiMatchArm; 2] = [
+        |chi_ir|::ChiMatchArm {
+            pattern_tag: |chi_vocab|::PATTERN_SUM_CASE,
+            bool_value: false,
+            has_binding: false,
+            int_lo: 0u64,
+            int_hi: 0i64,
+            case_name: s_empty,
+            binding_local: 0u32,
+            result_expr: 0u32,
+            body_stmts: arm0_stmts,
+            origin: no_origin
+        },
+        |chi_ir|::ChiMatchArm {
+            pattern_tag: |chi_vocab|::PATTERN_SUM_CASE,
+            bool_value: false,
+            has_binding: true,
+            int_lo: 0u64,
+            int_hi: 0i64,
+            case_name: s_value_case,
+            binding_local: 2u32,
+            result_expr: 0u32,
+            body_stmts: arm1_stmts,
+            origin: no_origin
+        }
+    ];
+    let sum_arms_range: |chi_ir|::ChiRange = |chi_builder|::module_add_match_arms(@mutable nom_mod, @sum_arms[..]).range;
+    let e_scrut: u32 = |chi_builder|::module_add_expr(@mutable nom_mod, |chi_builder|::make_expr_local(1u32, no_origin)).id;
+    let st_match: u32 = |chi_builder|::module_add_stmt(@mutable nom_mod, |chi_builder|::make_stmt_local_match(e_scrut, sum_arms_range, no_origin)).id;
+    let nom_body: [u32; 4] = [st_let_pt, st_set_x, st_let_out, st_match];
+    let nom_b_range: |chi_ir|::ChiRange = |chi_builder|::module_add_stmt_list(@mutable nom_mod, @nom_body[..]).range;
+    let nom_m: |chi_builder|::ChiAppendIdResult = |chi_builder|::module_add_machine(
+        @mutable nom_mod,
+        |chi_ir|::ChiMachine {
+            name: s_fn,
+            is_public: true,
+            parent_machine: 0u32,
+            parameters: nom_p_range,
+            return_type: t_token,
+            requires_props: empty_range(),
+            ensures_props: empty_range(),
+            reaches_services: empty_range(),
+            crashes_causes: empty_range(),
+            ranking_tag: |chi_vocab|::RANKING_NONE,
+            ranking_term: 0u32,
+            ranking_terms: empty_range(),
+            body_stmts: nom_b_range,
+            origin: no_origin
+        }
+    );
+    expect(nom_m.ok && nom_m.id < 4294967295u32);
+    |chi_builder|::module_set_entry_machine(@mutable nom_mod, nom_m.id + 1u32);
+    let nom_adm: |chi_admission|::AdmittedChi = admit_must_succeed(move nom_mod, @env_val);
+    let nom_res: |env_api|::ChiCompileOutcome = |env_api|::compile_admitted_chi_to_psi(
+        @nom_adm,
+        @env_val,
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable psi_out),
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable tag_buf)
+    );
+    expect(nom_res.status == |env_api|::CHI_COMPILE_OK && nom_res.written > 8u64 && nom_res.written <= psi_out.length);
+    expect(has_psiterm_magic(@|dynamic_buffer|::as_slice::<u8>(@psi_out)[0u64..nom_res.written]));
+    |chi_admission|::release_admitted_chi(move nom_adm);
+
+    // Negative twin A: dropping an unconsumed Linear record MUST be refused by Stage 06.
+    mutable leak_mod: |chi_ir|::ChiModule = alloc_module();
+    let s_lt: u32 = |chi_builder|::module_intern_string(@mutable leak_mod, "LinearToken").id;
+    let s_lv: u32 = |chi_builder|::module_intern_string(@mutable leak_mod, "value").id;
+    let s_ll: u32 = |chi_builder|::module_intern_string(@mutable leak_mod, "leaked_token").id;
+    let s_lf: u32 = |chi_builder|::module_intern_string(@mutable leak_mod, "leak_linear").id;
+    let t_lu32: u32 = |chi_builder|::module_add_type(
+        @mutable leak_mod,
+        |chi_builder|::make_type_scalar(|chi_vocab|::SCALAR_U32, |chi_vocab|::SECRECY_PUBLIC, |chi_vocab|::OVERFLOW_WRAPPING)
+    ).id;
+    let lt_fields: [|chi_ir|::ChiRecordField; 1] = [|chi_ir|::ChiRecordField { name: s_lv, field_type: t_lu32 }];
+    let lt_f_range: |chi_ir|::ChiRange = |chi_builder|::module_add_record_fields(@mutable leak_mod, @lt_fields[..]).range;
+    let lt_decl: u32 = |chi_builder|::module_add_local_nominal(
+        @mutable leak_mod,
+        |chi_ir|::ChiLocalNominal {
+            name: s_lt,
+            kind: |chi_vocab|::NOMINAL_RECORD,
+            multiplicity: |chi_vocab|::MULTIPLICITY_LINEAR,
+            members: lt_f_range,
+            origin: no_origin
+        }
+    ).id;
+    let t_lt: u32 = |chi_builder|::module_add_type(@mutable leak_mod, |chi_builder|::make_type_local_nominal(lt_decl)).id;
+    let e_seven: u32 = |chi_builder|::module_add_expr(
+        @mutable leak_mod,
+        |chi_builder|::make_expr_const_int(7u64, 0i64, |chi_vocab|::SCALAR_U32, |chi_vocab|::SECRECY_PUBLIC, |chi_vocab|::OVERFLOW_WRAPPING, no_origin)
+    ).id;
+    let lt_inits: [|chi_ir|::ChiFieldInit; 1] = [|chi_ir|::ChiFieldInit { field_name: s_lv, value_expr: e_seven }];
+    let lt_i_range: |chi_ir|::ChiRange = |chi_builder|::module_add_field_inits(@mutable leak_mod, @lt_inits[..]).range;
+    let e_lt_lit: u32 = |chi_builder|::module_add_expr(@mutable leak_mod, |chi_builder|::make_expr_record_literal(t_lt, lt_i_range, no_origin)).id;
+    let st_let_lt: u32 = |chi_builder|::module_add_stmt(@mutable leak_mod, |chi_builder|::make_stmt_let(0u32, s_ll, t_lt, false, e_lt_lit, no_origin)).id;
+    let e_lt_loc: u32 = |chi_builder|::module_add_expr(@mutable leak_mod, |chi_builder|::make_expr_local(0u32, no_origin)).id;
+    let e_lt_read: u32 = |chi_builder|::module_add_expr(@mutable leak_mod, |chi_builder|::make_expr_field_read(e_lt_loc, s_lv, no_origin)).id;
+    let st_lt_ret: u32 = |chi_builder|::module_add_stmt(@mutable leak_mod, |chi_builder|::make_stmt_return(e_lt_read, no_origin)).id;
+    let lt_body: [u32; 2] = [st_let_lt, st_lt_ret];
+    let lt_b_range: |chi_ir|::ChiRange = |chi_builder|::module_add_stmt_list(@mutable leak_mod, @lt_body[..]).range;
+    let lt_m: |chi_builder|::ChiAppendIdResult = |chi_builder|::module_add_machine(
+        @mutable leak_mod,
+        |chi_ir|::ChiMachine {
+            name: s_lf,
+            is_public: true,
+            parent_machine: 0u32,
+            parameters: empty_range(),
+            return_type: t_lu32,
+            requires_props: empty_range(),
+            ensures_props: empty_range(),
+            reaches_services: empty_range(),
+            crashes_causes: empty_range(),
+            ranking_tag: |chi_vocab|::RANKING_NONE,
+            ranking_term: 0u32,
+            ranking_terms: empty_range(),
+            body_stmts: lt_b_range,
+            origin: no_origin
+        }
+    );
+    expect(lt_m.ok && lt_m.id < 4294967295u32);
+    |chi_builder|::module_set_entry_machine(@mutable leak_mod, lt_m.id + 1u32);
+    let leak_adm: |chi_admission|::AdmittedChi = admit_must_succeed(move leak_mod, @env_val);
+    let leak_res: |env_api|::ChiCompileOutcome = |env_api|::compile_admitted_chi_to_psi(
+        @leak_adm,
+        @env_val,
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable psi_out),
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable tag_buf)
+    );
+    expect(leak_res.status == |env_api|::CHI_COMPILE_ERR_STAGE06_REFUSED && leak_res.written == 0u64);
+    |chi_admission|::release_admitted_chi(move leak_adm);
+
+    // Positive twin B: imported `@mutable GuestState` field mutation.
+    mutable gs_mod: |chi_ir|::ChiModule = alloc_module();
+    let s_pkg: u32 = |chi_builder|::module_intern_string(@mutable gs_mod, "dolphin").id;
+    let s_mpath: u32 = |chi_builder|::module_intern_string(@mutable gs_mod, "cpu/state").id;
+    let s_gs: u32 = |chi_builder|::module_intern_string(@mutable gs_mod, "GuestState").id;
+    let s_gpr0: u32 = |chi_builder|::module_intern_string(@mutable gs_mod, "gpr0").id;
+    let s_gpr1: u32 = |chi_builder|::module_intern_string(@mutable gs_mod, "gpr1").id;
+    let s_pc: u32 = |chi_builder|::module_intern_string(@mutable gs_mod, "pc").id;
+    let s_state: u32 = |chi_builder|::module_intern_string(@mutable gs_mod, "state").id;
+    let s_step: u32 = |chi_builder|::module_intern_string(@mutable gs_mod, "step_guest_alu").id;
+    let t_unit: u32 = |chi_builder|::module_add_type(@mutable gs_mod, |chi_builder|::make_type_unit()).id;
+    let imp_gs: u32 = |chi_builder|::module_add_imported_nominal(
+        @mutable gs_mod,
+        |chi_ir|::ChiImportedNominal {
+            package_name: s_pkg,
+            module_path: s_mpath,
+            declaration_name: s_gs,
+            type_args: empty_range(),
+            origin: no_origin
+        }
+    ).id;
+    let t_gs: u32 = |chi_builder|::module_add_type(@mutable gs_mod, |chi_builder|::make_type_imported_nominal(imp_gs)).id;
+    let t_gs_mut: u32 = |chi_builder|::module_add_type(@mutable gs_mod, |chi_builder|::make_type_mutable_ref(t_gs)).id;
+    let gs_params: [|chi_ir|::ChiParam; 1] = [|chi_ir|::ChiParam { name: s_state, param_type: t_gs_mut, borrow_mode: |chi_vocab|::BORROW_MUTABLE }];
+    let gs_p_range: |chi_ir|::ChiRange = |chi_builder|::module_add_params(@mutable gs_mod, @gs_params[..]).range;
+    let e_s1: u32 = |chi_builder|::module_add_expr(@mutable gs_mod, |chi_builder|::make_expr_param(0u32, no_origin)).id;
+    let e_g0: u32 = |chi_builder|::module_add_expr(@mutable gs_mod, |chi_builder|::make_expr_field_read(e_s1, s_gpr0, no_origin)).id;
+    let e_s2: u32 = |chi_builder|::module_add_expr(@mutable gs_mod, |chi_builder|::make_expr_param(0u32, no_origin)).id;
+    let e_g1: u32 = |chi_builder|::module_add_expr(@mutable gs_mod, |chi_builder|::make_expr_field_read(e_s2, s_gpr1, no_origin)).id;
+    let e_add: u32 = |chi_builder|::module_add_expr(@mutable gs_mod, |chi_builder|::make_expr_binary(|chi_vocab|::BINOP_ADD, e_g0, e_g1, no_origin)).id;
+    let e_s3: u32 = |chi_builder|::module_add_expr(@mutable gs_mod, |chi_builder|::make_expr_param(0u32, no_origin)).id;
+    let st_w0: u32 = |chi_builder|::module_add_stmt(@mutable gs_mod, |chi_builder|::make_stmt_assign_field(e_s3, s_gpr0, e_add, no_origin)).id;
+    let e_s4: u32 = |chi_builder|::module_add_expr(@mutable gs_mod, |chi_builder|::make_expr_param(0u32, no_origin)).id;
+    let e_pc: u32 = |chi_builder|::module_add_expr(@mutable gs_mod, |chi_builder|::make_expr_field_read(e_s4, s_pc, no_origin)).id;
+    let e_four: u32 = |chi_builder|::module_add_expr(
+        @mutable gs_mod,
+        |chi_builder|::make_expr_const_int(4u64, 0i64, |chi_vocab|::SCALAR_U32, |chi_vocab|::SECRECY_PUBLIC, |chi_vocab|::OVERFLOW_WRAPPING, no_origin)
+    ).id;
+    let e_pc_next: u32 = |chi_builder|::module_add_expr(@mutable gs_mod, |chi_builder|::make_expr_binary(|chi_vocab|::BINOP_ADD, e_pc, e_four, no_origin)).id;
+    let e_s5: u32 = |chi_builder|::module_add_expr(@mutable gs_mod, |chi_builder|::make_expr_param(0u32, no_origin)).id;
+    let st_wpc: u32 = |chi_builder|::module_add_stmt(@mutable gs_mod, |chi_builder|::make_stmt_assign_field(e_s5, s_pc, e_pc_next, no_origin)).id;
+    let st_gs_ret: u32 = |chi_builder|::module_add_stmt(@mutable gs_mod, |chi_builder|::make_stmt_return(0u32, no_origin)).id;
+    let gs_body: [u32; 3] = [st_w0, st_wpc, st_gs_ret];
+    let gs_b_range: |chi_ir|::ChiRange = |chi_builder|::module_add_stmt_list(@mutable gs_mod, @gs_body[..]).range;
+    let gs_m: |chi_builder|::ChiAppendIdResult = |chi_builder|::module_add_machine(
+        @mutable gs_mod,
+        |chi_ir|::ChiMachine {
+            name: s_step,
+            is_public: true,
+            parent_machine: 0u32,
+            parameters: gs_p_range,
+            return_type: t_unit,
+            requires_props: empty_range(),
+            ensures_props: empty_range(),
+            reaches_services: empty_range(),
+            crashes_causes: empty_range(),
+            ranking_tag: |chi_vocab|::RANKING_NONE,
+            ranking_term: 0u32,
+            ranking_terms: empty_range(),
+            body_stmts: gs_b_range,
+            origin: no_origin
+        }
+    );
+    expect(gs_m.ok && gs_m.id < 4294967295u32);
+    |chi_builder|::module_set_entry_machine(@mutable gs_mod, gs_m.id + 1u32);
+    let gs_adm: |chi_admission|::AdmittedChi = admit_must_succeed(move gs_mod, @env_val);
+    let gs_res: |env_api|::ChiCompileOutcome = |env_api|::compile_admitted_chi_to_psi(
+        @gs_adm,
+        @env_val,
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable psi_out),
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable tag_buf)
+    );
+    expect(gs_res.status == |env_api|::CHI_COMPILE_OK && gs_res.written > 8u64 && gs_res.written <= psi_out.length);
+    expect(has_psiterm_magic(@|dynamic_buffer|::as_slice::<u8>(@psi_out)[0u64..gs_res.written]));
+    |chi_admission|::release_admitted_chi(move gs_adm);
+
+    // Negative twin B: unguarded out-of-bounds IndexStore MUST be refused by Stage 06 with guest PC.
+    mutable stb_mod: |chi_ir|::ChiModule = alloc_module();
+    let s_stb: u32 = |chi_builder|::module_intern_string(@mutable stb_mod, "stb").id;
+    let s_buf: u32 = |chi_builder|::module_intern_string(@mutable stb_mod, "buffer").id;
+    let s_idx: u32 = |chi_builder|::module_intern_string(@mutable stb_mod, "index").id;
+    let s_v: u32 = |chi_builder|::module_intern_string(@mutable stb_mod, "value").id;
+    let s_us: u32 = |chi_builder|::module_intern_string(@mutable stb_mod, "unguarded_store").id;
+    let stb_origin: |chi_vocab|::ChiOrigin = |chi_vocab|::origin_generator_location(2147505408u64, 9u32, s_stb);
+    let t_u8: u32 = |chi_builder|::module_add_type(
+        @mutable stb_mod,
+        |chi_builder|::make_type_scalar(|chi_vocab|::SCALAR_U8, |chi_vocab|::SECRECY_PUBLIC, |chi_vocab|::OVERFLOW_EXACT)
+    ).id;
+    let t_usize: u32 = |chi_builder|::module_add_type(
+        @mutable stb_mod,
+        |chi_builder|::make_type_scalar(|chi_vocab|::SCALAR_USIZE, |chi_vocab|::SECRECY_PUBLIC, |chi_vocab|::OVERFLOW_EXACT)
+    ).id;
+    let t_mslice: u32 = |chi_builder|::module_add_type(@mutable stb_mod, |chi_builder|::make_type_mutable_slice(t_u8)).id;
+    let t_sunit: u32 = |chi_builder|::module_add_type(@mutable stb_mod, |chi_builder|::make_type_unit()).id;
+    let stb_params: [|chi_ir|::ChiParam; 3] = [
+        |chi_ir|::ChiParam {
+            name: s_buf,
+            param_type: t_mslice,
+            borrow_mode: |chi_vocab|::BORROW_MUTABLE
+        },
+        |chi_ir|::ChiParam {
+            name: s_idx,
+            param_type: t_usize,
+            borrow_mode: |chi_vocab|::BORROW_OWNED
+        },
+        |chi_ir|::ChiParam {
+            name: s_v,
+            param_type: t_u8,
+            borrow_mode: |chi_vocab|::BORROW_OWNED
+        }
+    ];
+    let stb_p_range: |chi_ir|::ChiRange = |chi_builder|::module_add_params(@mutable stb_mod, @stb_params[..]).range;
+    let e_sb: u32 = |chi_builder|::module_add_expr(@mutable stb_mod, |chi_builder|::make_expr_param(0u32, stb_origin)).id;
+    let e_si: u32 = |chi_builder|::module_add_expr(@mutable stb_mod, |chi_builder|::make_expr_param(1u32, stb_origin)).id;
+    let e_sv: u32 = |chi_builder|::module_add_expr(@mutable stb_mod, |chi_builder|::make_expr_param(2u32, stb_origin)).id;
+    let st_store: u32 = |chi_builder|::module_add_stmt(@mutable stb_mod, |chi_builder|::make_stmt_index_store(e_sb, e_si, e_sv, stb_origin)).id;
+    let st_sret: u32 = |chi_builder|::module_add_stmt(@mutable stb_mod, |chi_builder|::make_stmt_return(0u32, stb_origin)).id;
+    let stb_body: [u32; 2] = [st_store, st_sret];
+    let stb_b_range: |chi_ir|::ChiRange = |chi_builder|::module_add_stmt_list(@mutable stb_mod, @stb_body[..]).range;
+    let stb_m: |chi_builder|::ChiAppendIdResult = |chi_builder|::module_add_machine(
+        @mutable stb_mod,
+        |chi_ir|::ChiMachine {
+            name: s_us,
+            is_public: true,
+            parent_machine: 0u32,
+            parameters: stb_p_range,
+            return_type: t_sunit,
+            requires_props: empty_range(),
+            ensures_props: empty_range(),
+            reaches_services: empty_range(),
+            crashes_causes: empty_range(),
+            ranking_tag: |chi_vocab|::RANKING_NONE,
+            ranking_term: 0u32,
+            ranking_terms: empty_range(),
+            body_stmts: stb_b_range,
+            origin: stb_origin
+        }
+    );
+    expect(stb_m.ok && stb_m.id < 4294967295u32);
+    |chi_builder|::module_set_entry_machine(@mutable stb_mod, stb_m.id + 1u32);
+    let stb_adm: |chi_admission|::AdmittedChi = admit_must_succeed(move stb_mod, @env_val);
+    let stb_res: |env_api|::ChiCompileOutcome = |env_api|::compile_admitted_chi_to_psi(
+        @stb_adm,
+        @env_val,
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable psi_out),
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable tag_buf)
+    );
+    expect(stb_res.status == |env_api|::CHI_COMPILE_ERR_STAGE06_REFUSED && stb_res.written == 0u64);
+    expect(stb_res.has_origin && stb_res.origin.guest_pc == 2147505408u64 && stb_res.origin.op_index == 9u32);
+    expect(stb_res.tag_len == 3u64 && tag_buf.length >= 3u64 && |chi_ir|::bytes_equal(@|dynamic_buffer|::as_slice::<u8>(@tag_buf)[0u64..3u64], "stb"));
+    |chi_admission|::release_admitted_chi(move stb_adm);
+
+    |dynamic_buffer|::release::<u8>(move tag_buf);
+    |dynamic_buffer|::release::<u8>(move psi_out);
+    |chi_env|::release_receiving_environment(move env_val);
+}
+
+// ---------------------------------------------------------------------------
+// 8. Silicon-style PowerPC superblock (ALU + masked guest RAM + PairedSingleMulAdd + @mutable GuestState)
+// ---------------------------------------------------------------------------
+
+public machine test_silicon_powerpc_superblock_end_to_end()
+    satisfies ExternalChiTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable env_val: |chi_env|::ReceivingEnvironment = alloc_env(1u64);
+    register_guest_state(@mutable env_val);
+    mutable psi_out: |dynamic_buffer|::DynamicBuffer<u8> = alloc_zeroed_bytes(TEST_PSI_BUF_BYTES);
+    mutable tag_buf: |dynamic_buffer|::DynamicBuffer<u8> = alloc_zeroed_bytes(64u64);
+
+    mutable module: |chi_ir|::ChiModule = alloc_module();
+    let s_pkg: u32 = |chi_builder|::module_intern_string(@mutable module, "dolphin").id;
+    let s_mpath: u32 = |chi_builder|::module_intern_string(@mutable module, "cpu/state").id;
+    let s_gs: u32 = |chi_builder|::module_intern_string(@mutable module, "GuestState").id;
+    let s_gpr0: u32 = |chi_builder|::module_intern_string(@mutable module, "gpr0").id;
+    let s_gpr1: u32 = |chi_builder|::module_intern_string(@mutable module, "gpr1").id;
+    let s_pc: u32 = |chi_builder|::module_intern_string(@mutable module, "pc").id;
+    let s_state: u32 = |chi_builder|::module_intern_string(@mutable module, "state").id;
+    let s_ram: u32 = |chi_builder|::module_intern_string(@mutable module, "guest_ram").id;
+    let s_psa: u32 = |chi_builder|::module_intern_string(@mutable module, "ps_a").id;
+    let s_psb: u32 = |chi_builder|::module_intern_string(@mutable module, "ps_b").id;
+    let s_psc: u32 = |chi_builder|::module_intern_string(@mutable module, "ps_c").id;
+    let s_addr_loc: u32 = |chi_builder|::module_intern_string(@mutable module, "masked_addr").id;
+    let s_byte_loc: u32 = |chi_builder|::module_intern_string(@mutable module, "loaded_byte").id;
+    let s_tag: u32 = |chi_builder|::module_intern_string(@mutable module, "ppc_sb").id;
+    let s_fn: u32 = |chi_builder|::module_intern_string(@mutable module, "ppc_superblock").id;
+    let sb_origin: |chi_vocab|::ChiOrigin = |chi_vocab|::origin_generator_location(2147516416u64, 0u32, s_tag);
+
+    let t_u8_wrap: u32 = |chi_builder|::module_add_type(
+        @mutable module,
+        |chi_builder|::make_type_scalar(|chi_vocab|::SCALAR_U8, |chi_vocab|::SECRECY_PUBLIC, |chi_vocab|::OVERFLOW_WRAPPING)
+    ).id;
+    let t_usize: u32 = |chi_builder|::module_add_type(
+        @mutable module,
+        |chi_builder|::make_type_scalar(|chi_vocab|::SCALAR_USIZE, |chi_vocab|::SECRECY_PUBLIC, |chi_vocab|::OVERFLOW_EXACT)
+    ).id;
+    let t_f32: u32 = |chi_builder|::module_add_type(
+        @mutable module,
+        |chi_builder|::make_type_scalar(|chi_vocab|::SCALAR_F32, |chi_vocab|::SECRECY_PUBLIC, |chi_vocab|::OVERFLOW_EXACT)
+    ).id;
+    let t_ps2: u32 = |chi_builder|::module_add_type(
+        @mutable module,
+        |chi_builder|::make_type_packed_vector(|chi_vocab|::SCALAR_F32, 2u16, |chi_vocab|::SECRECY_PUBLIC)
+    ).id;
+    let t_ram_slice: u32 = |chi_builder|::module_add_type(@mutable module, |chi_builder|::make_type_mutable_slice(t_u8_wrap)).id;
+    let imp_gs: u32 = |chi_builder|::module_add_imported_nominal(
+        @mutable module,
+        |chi_ir|::ChiImportedNominal {
+            package_name: s_pkg,
+            module_path: s_mpath,
+            declaration_name: s_gs,
+            type_args: empty_range(),
+            origin: sb_origin
+        }
+    ).id;
+    let t_gs: u32 = |chi_builder|::module_add_type(@mutable module, |chi_builder|::make_type_imported_nominal(imp_gs)).id;
+    let t_gs_mut: u32 = |chi_builder|::module_add_type(@mutable module, |chi_builder|::make_type_mutable_ref(t_gs)).id;
+
+    let sb_params: [|chi_ir|::ChiParam; 5] = [
+        |chi_ir|::ChiParam {
+            name: s_state,
+            param_type: t_gs_mut,
+            borrow_mode: |chi_vocab|::BORROW_MUTABLE
+        },
+        |chi_ir|::ChiParam {
+            name: s_ram,
+            param_type: t_ram_slice,
+            borrow_mode: |chi_vocab|::BORROW_MUTABLE
+        },
+        |chi_ir|::ChiParam {
+            name: s_psa,
+            param_type: t_ps2,
+            borrow_mode: |chi_vocab|::BORROW_OWNED
+        },
+        |chi_ir|::ChiParam {
+            name: s_psb,
+            param_type: t_ps2,
+            borrow_mode: |chi_vocab|::BORROW_OWNED
+        },
+        |chi_ir|::ChiParam {
+            name: s_psc,
+            param_type: t_ps2,
+            borrow_mode: |chi_vocab|::BORROW_OWNED
+        }
+    ];
+    let sb_p_range: |chi_ir|::ChiRange = |chi_builder|::module_add_params(@mutable module, @sb_params[..]).range;
+
+    // `requires guest_ram.length >= 256` so masked `(addr & 255)` is proved in bounds by Stage 06!
+    let tm_ram: u32 = |chi_builder|::module_add_term(@mutable module, |chi_builder|::make_term_param(1u32)).id;
+    let tm_ram_len: u32 = |chi_builder|::module_add_term(@mutable module, |chi_builder|::make_term_slice_length(tm_ram)).id;
+    let tm_256: u32 = |chi_builder|::module_add_term(@mutable module, |chi_builder|::make_term_int(256u64, 0i64)).id;
+    let pr_ram: u32 = |chi_builder|::module_add_prop(@mutable module, |chi_builder|::make_prop_compare(|chi_vocab|::COMPARE_GE, tm_ram_len, tm_256)).id;
+    let req_arr: [u32; 1] = [pr_ram];
+    let req_range: |chi_ir|::ChiRange = |chi_builder|::module_add_prop_list(@mutable module, @req_arr[..]).range;
+
+    // 1. Wrapping ALU: `state.gpr0 = state.gpr0 +% state.gpr1`.
+    let e_s1: u32 = |chi_builder|::module_add_expr(@mutable module, |chi_builder|::make_expr_param(0u32, sb_origin)).id;
+    let e_g0: u32 = |chi_builder|::module_add_expr(@mutable module, |chi_builder|::make_expr_field_read(e_s1, s_gpr0, sb_origin)).id;
+    let e_s2: u32 = |chi_builder|::module_add_expr(@mutable module, |chi_builder|::make_expr_param(0u32, sb_origin)).id;
+    let e_g1: u32 = |chi_builder|::module_add_expr(@mutable module, |chi_builder|::make_expr_field_read(e_s2, s_gpr1, sb_origin)).id;
+    let e_alu: u32 = |chi_builder|::module_add_expr(@mutable module, |chi_builder|::make_expr_binary(|chi_vocab|::BINOP_ADD, e_g0, e_g1, sb_origin)).id;
+    let e_s3: u32 = |chi_builder|::module_add_expr(@mutable module, |chi_builder|::make_expr_param(0u32, sb_origin)).id;
+    let st_alu: u32 = |chi_builder|::module_add_stmt(@mutable module, |chi_builder|::make_stmt_assign_field(e_s3, s_gpr0, e_alu, sb_origin)).id;
+
+    // 2. Masked guest RAM load + store: `masked_addr = (state.gpr0 & 255) as usize`.
+    let e_s4: u32 = |chi_builder|::module_add_expr(@mutable module, |chi_builder|::make_expr_param(0u32, sb_origin)).id;
+    let e_g0_b: u32 = |chi_builder|::module_add_expr(@mutable module, |chi_builder|::make_expr_field_read(e_s4, s_gpr0, sb_origin)).id;
+    let e_mask: u32 = |chi_builder|::module_add_expr(
+        @mutable module,
+        |chi_builder|::make_expr_const_int(255u64, 0i64, |chi_vocab|::SCALAR_U32, |chi_vocab|::SECRECY_PUBLIC, |chi_vocab|::OVERFLOW_WRAPPING, sb_origin)
+    ).id;
+    let e_masked32: u32 = |chi_builder|::module_add_expr(
+        @mutable module,
+        |chi_builder|::make_expr_binary(|chi_vocab|::BINOP_BIT_AND, e_g0_b, e_mask, sb_origin)
+    ).id;
+    let e_addr: u32 = |chi_builder|::module_add_expr(@mutable module, |chi_builder|::make_expr_cast(e_masked32, t_usize, sb_origin)).id;
+    let st_let_addr: u32 = |chi_builder|::module_add_stmt(@mutable module, |chi_builder|::make_stmt_let(0u32, s_addr_loc, t_usize, false, e_addr, sb_origin)).id;
+
+    let e_ram_r: u32 = |chi_builder|::module_add_expr(@mutable module, |chi_builder|::make_expr_param(1u32, sb_origin)).id;
+    let e_addr_r: u32 = |chi_builder|::module_add_expr(@mutable module, |chi_builder|::make_expr_local(0u32, sb_origin)).id;
+    let e_load_b: u32 = |chi_builder|::module_add_expr(@mutable module, |chi_builder|::make_expr_index_load(e_ram_r, e_addr_r, sb_origin)).id;
+    let st_let_byte: u32 = |chi_builder|::module_add_stmt(
+        @mutable module,
+        |chi_builder|::make_stmt_let(1u32, s_byte_loc, t_u8_wrap, false, e_load_b, sb_origin)
+    ).id;
+
+    let e_ram_w: u32 = |chi_builder|::module_add_expr(@mutable module, |chi_builder|::make_expr_param(1u32, sb_origin)).id;
+    let e_addr_w: u32 = |chi_builder|::module_add_expr(@mutable module, |chi_builder|::make_expr_local(0u32, sb_origin)).id;
+    let e_byte_r: u32 = |chi_builder|::module_add_expr(@mutable module, |chi_builder|::make_expr_local(1u32, sb_origin)).id;
+    let e_one_u8: u32 = |chi_builder|::module_add_expr(
+        @mutable module,
+        |chi_builder|::make_expr_const_int(1u64, 0i64, |chi_vocab|::SCALAR_U8, |chi_vocab|::SECRECY_PUBLIC, |chi_vocab|::OVERFLOW_WRAPPING, sb_origin)
+    ).id;
+    let e_inc_b: u32 = |chi_builder|::module_add_expr(@mutable module, |chi_builder|::make_expr_binary(|chi_vocab|::BINOP_ADD, e_byte_r, e_one_u8, sb_origin)).id;
+    let st_ram_store: u32 = |chi_builder|::module_add_stmt(@mutable module, |chi_builder|::make_stmt_index_store(e_ram_w, e_addr_w, e_inc_b, sb_origin)).id;
+
+    // 3. Advance PC: `state.pc = state.pc +% 16`.
+    let e_s5: u32 = |chi_builder|::module_add_expr(@mutable module, |chi_builder|::make_expr_param(0u32, sb_origin)).id;
+    let e_pc: u32 = |chi_builder|::module_add_expr(@mutable module, |chi_builder|::make_expr_field_read(e_s5, s_pc, sb_origin)).id;
+    let e_16: u32 = |chi_builder|::module_add_expr(
+        @mutable module,
+        |chi_builder|::make_expr_const_int(16u64, 0i64, |chi_vocab|::SCALAR_U32, |chi_vocab|::SECRECY_PUBLIC, |chi_vocab|::OVERFLOW_WRAPPING, sb_origin)
+    ).id;
+    let e_pc_next: u32 = |chi_builder|::module_add_expr(@mutable module, |chi_builder|::make_expr_binary(|chi_vocab|::BINOP_ADD, e_pc, e_16, sb_origin)).id;
+    let e_s6: u32 = |chi_builder|::module_add_expr(@mutable module, |chi_builder|::make_expr_param(0u32, sb_origin)).id;
+    let st_pc: u32 = |chi_builder|::module_add_stmt(@mutable module, |chi_builder|::make_stmt_assign_field(e_s6, s_pc, e_pc_next, sb_origin)).id;
+
+    // 4. PowerPC `ps_madd` (`PairedSingleMulAdd`) + lane extract + return f32.
+    let e_pa: u32 = |chi_builder|::module_add_expr(@mutable module, |chi_builder|::make_expr_param(2u32, sb_origin)).id;
+    let e_pb: u32 = |chi_builder|::module_add_expr(@mutable module, |chi_builder|::make_expr_param(3u32, sb_origin)).id;
+    let e_pc_v: u32 = |chi_builder|::module_add_expr(@mutable module, |chi_builder|::make_expr_param(4u32, sb_origin)).id;
+    let ps_args: [u32; 3] = [e_pa, e_pb, e_pc_v];
+    let ps_args_range: |chi_ir|::ChiRange = |chi_builder|::module_add_expr_args(@mutable module, @ps_args[..]).range;
+    let e_ps_fma: u32 = |chi_builder|::module_add_expr(
+        @mutable module,
+        |chi_builder|::make_expr_simd_op(|chi_vocab|::SIMD_PAIRED_SINGLE_MUL_ADD, 0u32, ps_args_range, sb_origin)
+    ).id;
+    let ext_args: [u32; 1] = [e_ps_fma];
+    let ext_args_range: |chi_ir|::ChiRange = |chi_builder|::module_add_expr_args(@mutable module, @ext_args[..]).range;
+    let e_lane1: u32 = |chi_builder|::module_add_expr(
+        @mutable module,
+        |chi_builder|::make_expr_simd_op(|chi_vocab|::SIMD_EXTRACT_LANE, 1u32, ext_args_range, sb_origin)
+    ).id;
+    let st_ret: u32 = |chi_builder|::module_add_stmt(@mutable module, |chi_builder|::make_stmt_return(e_lane1, sb_origin)).id;
+
+    let sb_body: [u32; 6] = [st_alu, st_let_addr, st_let_byte, st_ram_store, st_pc, st_ret];
+    let sb_b_range: |chi_ir|::ChiRange = |chi_builder|::module_add_stmt_list(@mutable module, @sb_body[..]).range;
+    let sb_m: |chi_builder|::ChiAppendIdResult = |chi_builder|::module_add_machine(
+        @mutable module,
+        |chi_ir|::ChiMachine {
+            name: s_fn,
+            is_public: true,
+            parent_machine: 0u32,
+            parameters: sb_p_range,
+            return_type: t_f32,
+            requires_props: req_range,
+            ensures_props: empty_range(),
+            reaches_services: empty_range(),
+            crashes_causes: empty_range(),
+            ranking_tag: |chi_vocab|::RANKING_NONE,
+            ranking_term: 0u32,
+            ranking_terms: empty_range(),
+            body_stmts: sb_b_range,
+            origin: sb_origin
+        }
+    );
+    expect(sb_m.ok && sb_m.id < 4294967295u32);
+    |chi_builder|::module_set_entry_machine(@mutable module, sb_m.id + 1u32);
+
+    let admitted: |chi_admission|::AdmittedChi = admit_must_succeed(move module, @env_val);
+    let outcome: |env_api|::ChiCompileOutcome = |env_api|::compile_admitted_chi_to_psi(
+        @admitted,
+        @env_val,
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable psi_out),
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable tag_buf)
+    );
+    expect(outcome.status == |env_api|::CHI_COMPILE_OK && outcome.written > 8u64 && outcome.written <= psi_out.length);
+    expect(has_psiterm_magic(@|dynamic_buffer|::as_slice::<u8>(@psi_out)[0u64..outcome.written]));
+
+    |chi_admission|::release_admitted_chi(move admitted);
+    |dynamic_buffer|::release::<u8>(move tag_buf);
+    |dynamic_buffer|::release::<u8>(move psi_out);
+    |chi_env|::release_receiving_environment(move env_val);
+}
+
+// ---------------------------------------------------------------------------
+// 9. Environment epoch mismatch & malformed `CHI\0` bytes refused fail-closed
+// ---------------------------------------------------------------------------
+
+public machine test_env_epoch_mismatch_and_malformed_wire_fail_closed()
+    satisfies ExternalChiTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable env_one: |chi_env|::ReceivingEnvironment = alloc_env(1u64);
+    mutable env_two: |chi_env|::ReceivingEnvironment = alloc_env(2u64);
+    mutable psi_out: |dynamic_buffer|::DynamicBuffer<u8> = alloc_zeroed_bytes(TEST_PSI_BUF_BYTES);
+    mutable tag_buf: |dynamic_buffer|::DynamicBuffer<u8> = alloc_zeroed_bytes(64u64);
+
+    // Environment epoch mismatch MUST fail closed before Stage 06 / publication.
+    mutable module: |chi_ir|::ChiModule = alloc_module();
+    build_read_byte(@mutable module, true);
+    let admitted: |chi_admission|::AdmittedChi = admit_must_succeed(move module, @env_one);
+    let mismatch_res: |env_api|::ChiCompileOutcome = |env_api|::compile_admitted_chi_to_psi(
+        @admitted,
+        @env_two,
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable psi_out),
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable tag_buf)
+    );
+    expect(mismatch_res.status == |env_api|::CHI_COMPILE_ERR_ENV_MISMATCH);
+    expect(mismatch_res.written == 0u64);
+
+    // Malformed `CHI\0` bytes: wrong magic, truncated header, and trailing byte.
+    let bad_magic: [u8; 12] = [
+        0x42u8, 0x41u8, 0x44u8, 0x00u8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8
+    ];
+    let res_magic: |env_api|::ChiCompileOutcome = |env_api|::compile_chi_bytes_to_psi(
+        @bad_magic[..],
+        @env_one,
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable psi_out),
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable tag_buf)
+    );
+    expect(res_magic.status == |env_api|::CHI_COMPILE_ERR_DECODE && res_magic.written == 0u64);
+
+    let truncated: [u8; 4] = [0x43u8, 0x48u8, 0x49u8, 0x00u8];
+    let res_trunc: |env_api|::ChiCompileOutcome = |env_api|::compile_chi_bytes_to_psi(
+        @truncated[..],
+        @env_one,
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable psi_out),
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable tag_buf)
+    );
+    expect(res_trunc.status == |env_api|::CHI_COMPILE_ERR_DECODE && res_trunc.written == 0u64);
+
+    let golden: [u8; 373] = golden_read_byte_vector();
+    mutable with_trailing: |dynamic_buffer|::DynamicBuffer<u8> = alloc_zeroed_bytes(0u64);
+    expect(|dynamic_buffer|::extend_bytes_in_place(@mutable with_trailing, @golden[..]));
+    expect(|dynamic_buffer|::push_in_place::<u8>(@mutable with_trailing, 0xffu8));
+    let res_trail: |env_api|::ChiCompileOutcome = |env_api|::compile_chi_bytes_to_psi(
+        |dynamic_buffer|::as_slice::<u8>(@with_trailing),
+        @env_one,
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable psi_out),
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable tag_buf)
+    );
+    expect(res_trail.status == |env_api|::CHI_COMPILE_ERR_DECODE && res_trail.written == 0u64);
+
+    |dynamic_buffer|::release::<u8>(move with_trailing);
+    |chi_admission|::release_admitted_chi(move admitted);
+    |dynamic_buffer|::release::<u8>(move tag_buf);
+    |dynamic_buffer|::release::<u8>(move psi_out);
+    |chi_env|::release_receiving_environment(move env_two);
+    |chi_env|::release_receiving_environment(move env_one);
+}

@@ -80,20 +80,43 @@ pub fn disassemble_pe_x86_64(binary_path: &Path) -> String {
     String::from_utf8(disassembler_output.stdout).unwrap()
 }
 
-/// Disassemble a macOS Mach-O executable via `otool -tV`.
+/// Use Apple's assembly syntax on every host so cross-builds exercise the
+/// same mnemonic, register and stack checks as native macOS builds.
 pub fn disassemble_macos_macho_text(binary_path: &Path) -> String {
-    let disassembler_output = Command::new("otool")
-        .args(["-tV"])
+    let mut disassembler = if cfg!(target_os = "macos") {
+        let mut command = Command::new("otool");
+        command.arg("-tV");
+        command
+    } else {
+        // llvm-tools installs host tools beside the host target's lib directory.
+        let libdir = Command::new("rustc")
+            .args(["--print", "target-libdir"])
+            .output()
+            .expect("query the Rust host library directory");
+        assert!(
+            libdir.status.success(),
+            "rustc --print target-libdir failed: {libdir:?}"
+        );
+        let path = std::str::from_utf8(&libdir.stdout).expect("UTF-8 Rust library path");
+        let mut command = Command::new(
+            Path::new(path.trim_end())
+                .with_file_name("bin")
+                .join("llvm-objdump")
+                .with_extension(std::env::consts::EXE_EXTENSION),
+        );
+        command.args(["--macho", "--disassemble", "--no-show-raw-insn"]);
+        command
+    };
+    let output = disassembler
         .arg(binary_path)
         .stdin(Stdio::null())
         .output()
-        .expect("otool runs");
+        .unwrap_or_else(|error| panic!("failed to run {disassembler:?}: {error}"));
     assert!(
-        disassembler_output.status.success(),
-        "otool -tV failed on {}: {disassembler_output:?}",
-        binary_path.display()
+        output.status.success(),
+        "{disassembler:?} failed: {output:?}"
     );
-    String::from_utf8_lossy(&disassembler_output.stdout).into_owned()
+    String::from_utf8(output.stdout).expect("UTF-8 Mach-O disassembly")
 }
 
 /// Disassemble a macOS Mach-O executable via `otool -tvV`.

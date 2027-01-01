@@ -716,3 +716,11 @@ path = "tests/chi_end_to_end.rs"
 [[test]]
 name = "secret_end_to_end"
 path = "tests/native/secret_end_to_end.rs"
+
+[[test]]
+name = "chi_compiler_invocation_host"
+path = "tests/chi_compiler_invocation_host.rs"
+
+[[test]]
+name = "chi_mixed_and_superblocks"
+path = "tests/chi_mixed_and_superblocks.rs"

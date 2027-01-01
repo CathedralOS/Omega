@@ -19,7 +19,7 @@ public const PSI_WIRE_MAGIC_5: u8 = 0x52u8;
 public const PSI_WIRE_MAGIC_6: u8 = 0x4du8;
 public const PSI_WIRE_MAGIC_7: u8 = 0x00u8;
 
-public const PSI_WIRE_FORMAT_MARKER: u16 = 338u16;
+public const PSI_WIRE_FORMAT_MARKER: u16 = 342u16;
 public const PSI_WIRE_VOCABULARY_MARKER: u16 = 143u16;
 public const PSI_WIRE_HEADER_BYTES: u64 = 12u64;
 

@@ -1,0 +1,889 @@
+use view_policies.omg as views;
+use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
+use {compiler_foundation}/language-core/bundled_files.omg as files;
+use {syntax_trees_text}/storage/relocation.omg as handles;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/declarations.omg;
+use {syntax_trees_text}/names/machine_declarations.omg as machines;
+use {syntax_trees_text}/names/identifiers.omg;
+use {syntax_trees_text}/expressions/values.omg as expressions;
+use {syntax_trees_text}/statements/control_flow.omg as flow;
+use {syntax_trees_text}/types/types.omg;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {prepared_source}/prepared_syntax_side_table.omg as prepared_source;
+
+public trait ViewPolicyTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine new_tables(
+) -> |trees|::SyntaxTreeTables
+    crashes? Trap
+{
+    let outcome: |trees|::SyntaxTreeTablesCreateOutcome = |trees|::syntax_tree_tables_create();
+    mutable tables: |trees|::SyntaxTreeTables = match outcome {
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as created } -> move created
+    };
+    |trees|::clear(@mutable tables);
+    tables.text.sources[0].generation = 1;
+    move tables
+}
+
+machine new_symbols(
+) -> |symbols|::ResolvedSyntaxSideTable
+    crashes? Trap
+{
+    let outcome: |symbols|::ResolvedSyntaxSideTableCreateOutcome = |symbols|::resolved_syntax_side_table_create();
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable = match outcome {
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as created } -> move created
+    };
+    |symbols|::init_side_table(@mutable resolved);
+    require_ok(|symbols|::ensure_expr_len(@mutable resolved, 32));
+    require_ok(|symbols|::ensure_type_sym_len(@mutable resolved, 8));
+    require_ok(|symbols|::ensure_static_sym_len(@mutable resolved, 1));
+    move resolved
+}
+
+machine handle(
+    index: u32
+) -> |handles|::PageHandle {
+    |handles|::PageHandle { arena_index: index, generation: 1 }
+}
+
+machine span(
+    index: u32,
+    count: u32
+) -> |handles|::PageHandleSpan {
+    |handles|::PageHandleSpan { start: handle(index), count: count }
+}
+
+machine identifier(
+    tables: @mutable |trees|::SyntaxTreeTables,
+    name: @[u8]
+) -> |identifiers|::Identifier {
+    |identifiers|::ident_new_owned(@mutable tables.expressions.path_text, name, |handles|::SyntaxSourceSpan { .. })
+}
+
+machine declare(
+    resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
+    owner: u32,
+    kind: u8,
+    name: @[u8]
+) -> u32 {
+    let interned: u32 = |symbols|::intern_name(@mutable resolved.names, name);
+    |symbols|::insert_symbol_raw(resolved, kind, owner, interned, true, 0, 0, 0)
+}
+
+machine library(
+    resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
+    name: @[u8],
+    file: u8
+) -> u32
+    crashes? Trap
+{
+    let scope: u32 = declare(resolved, |symbols|::ROOT_SYMBOL, |symbols|::KIND_MODULE, name);
+    let filename: u32 = |symbols|::intern_name(@mutable resolved.names, |files|::bundled_file_core_relative_path(file));
+    mutable revision: [u8; 32];
+    require_ok(|symbols|::retain_file(
+        resolved,
+        |symbols|::ModuleFile {
+            scope: scope,
+            filename: filename,
+            owner: |symbols|::FileOwner::Toolchain { revision: revision }
+        }
+    ));
+    scope
+}
+
+machine set_field(
+    tables: @mutable |trees|::SyntaxTreeTables,
+    position: u64,
+    name: @[u8],
+    index: u32
+) {
+    let label: |identifiers|::Identifier = identifier(tables, name);
+    |expressions|::expr_fields_set(@mutable tables.expressions, position, |expressions|::TableStructLiteralField { name: label, value: handle(index),.. });
+}
+
+machine set_name(
+    tables: @mutable |trees|::SyntaxTreeTables,
+    resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
+    position: u64,
+    selected: u32
+) {
+    |expressions|::expr_nodes_set(@mutable tables.expressions, position, |expressions|::ExpressionNode::Name { members: span(1, 1), extra: 0 });
+    |symbols|::expr_syms_set(resolved, position, selected);
+}
+
+machine demand(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    index: u32
+) -> |views|::Demand {
+    let parameters: [|machines|::StateParameterNode; 1] = [|machines|::StateParameterNode { .. }];
+    let declarations: [|machines|::Machine; 1] = [|machines|::Machine { .. }];
+    let input: |views|::Inputs = |views|::Inputs {
+        tables: tables,
+        resolved: resolved,
+        parameters: @parameters[..],
+        declarations: @declarations[..]
+    };
+    |views|::observation_demand(input, handle(index))
+}
+
+public machine test_literal_permissions_and_exposure_twins()
+    satisfies ViewPolicyTests::run
+    crashes? Trap
+{
+    mutable tables: |trees|::SyntaxTreeTables = new_tables();
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable = new_symbols();
+    let layout: u32 = library (@mutable resolved, "layout", |files|::BF_CORE_LAYOUT);
+    let exposure: u32 = declare(@mutable resolved, layout, |symbols|::KIND_DATA, "Exposure");
+    let access: u32 = declare(@mutable resolved, layout, |symbols|::KIND_DATA, "FieldAccess");
+    let external_read: u32 = declare(@mutable resolved, layout, |symbols|::KIND_DATA, "ExternalRead");
+    let exported: u32 = declare(@mutable resolved, exposure, |symbols|::KIND_VARIANT, "Exported");
+    let private: u32 = declare(@mutable resolved, exposure, |symbols|::KIND_VARIANT, "BindingPrivate");
+    let unknown: u32 = declare(@mutable resolved, exposure, |symbols|::KIND_VARIANT, "Public");
+    let inaccessible: u32 = declare(@mutable resolved, access, |symbols|::KIND_VARIANT, "Inaccessible");
+    let stable: u32 = declare(@mutable resolved, access, |symbols|::KIND_VARIANT, "Stable");
+    let external: u32 = declare(@mutable resolved, access, |symbols|::KIND_VARIANT, "External");
+    let take: u32 = declare(@mutable resolved, external_read, |symbols|::KIND_VARIANT, "Take");
+    let read: u32 = declare(@mutable resolved, external_read, |symbols|::KIND_VARIANT, "Read");
+    let none: u32 = declare(@mutable resolved, external_read, |symbols|::KIND_VARIANT, "None");
+    tables.expressions.count = 6;
+    tables.expressions.field_count = 5;
+    tables.expressions.struct_literal_count = 1;
+    tables.expressions.path_count = 1;
+    set_name(@mutable tables, @mutable resolved, 0, exported);
+    set_name(@mutable tables, @mutable resolved, 1, inaccessible);
+    set_name(@mutable tables, @mutable resolved, 2, take);
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 3, |expressions|::ExpressionNode::Boolean { value: true });
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 4, |expressions|::ExpressionNode::Boolean { value: false });
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 5, |expressions|::ExpressionNode::StructLiteral { slot: 0 });
+    |symbols|::expr_syms_set(@mutable resolved, 5, stable);
+    mutable record: |expressions|::TableStructLiteral = |expressions|::TableStructLiteral { fields: span(1, 5), .. };
+    |expressions|::expr_struct_literals_set(@mutable tables.expressions, 0, record);
+    set_field(@mutable tables, 0, "write", 5);
+    set_field(@mutable tables, 1, "exposure", 1);
+    set_field(@mutable tables, 2, "read", 4);
+    set_field(@mutable tables, 3, "swap", 4);
+    set_field(@mutable tables, 4, "take", 5);
+    require_ok(demand(@tables, @resolved, 2) in |views|::Demand::Inaccessible);
+    let stable_ok: bool8 = match demand(@tables, @resolved, 6) {
+        |views|::Demand::Stable { read as readable, take as consumable, write, swap, exposure as visibility } ->
+            readable && !consumable && !write && swap && visibility in |views|::Exposure::Exported,
+        _ -> false
+    };
+    require_ok(stable_ok);
+    |symbols|::expr_syms_set(@mutable resolved, 0, unknown);
+    require_ok(demand(@tables, @resolved, 6) in |views|::Demand::Invalid);
+    |symbols|::expr_syms_set(@mutable resolved, 0, private);
+    set_field(@mutable tables, 2, "read", 3);
+    require_ok(demand(@tables, @resolved, 6) in |views|::Demand::Invalid);
+    |symbols|::expr_syms_set(@mutable resolved, 5, external);
+    record.fields = span(1, 3);
+    |expressions|::expr_struct_literals_set(@mutable tables.expressions, 0, record);
+    let external_ok: bool8 = match demand(@tables, @resolved, 6) {
+        |views|::Demand::External { read as mode, write, exposure as visibility } ->
+            mode in |views|::ExternalRead::Take && !write && visibility in |views|::Exposure::BindingPrivate,
+        _ -> false
+    };
+    require_ok(external_ok);
+    |symbols|::expr_syms_set(@mutable resolved, 2, read);
+    require_ok(demand(@tables, @resolved, 6) in |views|::Demand::External);
+    |symbols|::expr_syms_set(@mutable resolved, 2, none);
+    require_ok(demand(@tables, @resolved, 6) in |views|::Demand::External);
+    |symbols|::expr_syms_set(@mutable resolved, 2, unknown);
+    require_ok(demand(@tables, @resolved, 6) in |views|::Demand::Invalid);
+    |symbols|::expr_syms_set(@mutable resolved, 2, take);
+    record.zero_omitted_fields = true;
+    |expressions|::expr_struct_literals_set(@mutable tables.expressions, 0, record);
+    require_ok(demand(@tables, @resolved, 6) in |views|::Demand::Invalid);
+    record.zero_omitted_fields = false;
+    |expressions|::expr_struct_literals_set(@mutable tables.expressions, 0, record);
+    set_field(@mutable tables, 2, "write", 4);
+    require_ok(demand(@tables, @resolved, 6) in |views|::Demand::Invalid);
+    let impostor: u32 = declare(@mutable resolved, |symbols|::ROOT_SYMBOL, |symbols|::KIND_DATA, "FieldAccess");
+    let unrelated: u32 = declare(@mutable resolved, impostor, |symbols|::KIND_VARIANT, "Inaccessible");
+    |symbols|::expr_syms_set(@mutable resolved, 1, unrelated);
+    require_ok(demand(@tables, @resolved, 2) in |views|::Demand::Invalid);
+    |symbols|::resolved_syntax_side_table_release(move resolved);
+    |trees|::syntax_tree_tables_release(move tables);
+}
+
+machine record_schema(
+    tables: @mutable |trees|::SyntaxTreeTables
+) -> |declarations|::DataDefinition {
+    let first: |identifiers|::Identifier = identifier(tables, "zeta");
+    let second: |identifiers|::Identifier = identifier(tables, "alpha");
+    tables.data_member_count = 2;
+    tables.type_references.count = 2;
+    |trees|::tables_data_members_set(
+        tables,
+        0,
+        |declarations|::DataMember::Field {
+            value: |declarations|::DataField { name: first, type_reference: handle(1), .. }
+        }
+    );
+    |trees|::tables_data_members_set(
+        tables,
+        1,
+        |declarations|::DataMember::Field {
+            value: |declarations|::DataField { name: second, type_reference: handle(2), .. }
+        }
+    );
+    |declarations|::DataDefinition { members: span(1, 2), .. }
+}
+
+public machine test_schema_v2_framing_and_refusals()
+    satisfies ViewPolicyTests::run
+    crashes? Trap
+{
+    mutable tables: |trees|::SyntaxTreeTables = new_tables();
+    let labels: [|views|::TypeSpelling; 2] = [
+        |views|::TypeSpelling { start: 0, end: 3 },
+        |views|::TypeSpelling { start: 3, end: 8 }
+    ];
+    mutable schema: |declarations|::DataDefinition = record_schema(@mutable tables);
+    require_ok(|views|::schema_fingerprint(@tables, |declarations|::DataDefinition { .. }, @labels[..], "") == 12236979684271680525u64);
+    require_ok(|views|::schema_fingerprint(@tables, schema, @labels[..], "u32bool8") == 15490675658916770063u64);
+    require_ok(|views|::schema_fingerprint(@tables, schema, @labels[..], "u32bool") == 0);
+    let first: |declarations|::DataMember = |trees|::tables_data_members_get(@tables, 0);
+    let second: |declarations|::DataMember = |trees|::tables_data_members_get(@tables, 1);
+    |trees|::tables_data_members_set(@mutable tables, 0, second);
+    |trees|::tables_data_members_set(@mutable tables, 1, first);
+    require_ok(|views|::schema_fingerprint(@tables, schema, @labels[..], "u32bool8") == 11610816402363305541u64);
+    schema.generics.type_parameters = span(1, 1);
+    require_ok(|views|::schema_fingerprint(@tables, schema, @labels[..], "u32bool8") == 0);
+    schema.generics.type_parameters = span(1, 0);
+    schema.requires_facts = span(1, 1);
+    require_ok(|views|::schema_fingerprint(@tables, schema, @labels[..], "u32bool8") == 0);
+    schema.requires_facts = span(1, 0);
+    mutable invalid: |declarations|::DataField = |declarations|::DataField {
+        name: identifier(@mutable tables, "alpha"),
+        type_reference: handle(2),
+        is_erased: true,
+        ..
+    };
+    |trees|::tables_data_members_set(@mutable tables, 0, |declarations|::DataMember::Field { value: invalid });
+    require_ok(|views|::schema_fingerprint(@tables, schema, @labels[..], "u32bool8") == 0);
+    invalid.is_erased = false;
+    invalid.identity.some = true;
+    |trees|::tables_data_members_set(@mutable tables, 0, |declarations|::DataMember::Field { value: invalid });
+    require_ok(|views|::schema_fingerprint(@tables, schema, @labels[..], "u32bool8") == 0);
+    |trees|::syntax_tree_tables_release(move tables);
+}
+
+machine observed(
+    owner: u32,
+    name: u32
+) -> |views|::Observation {
+    |views|::Observation {
+        region: |views|::Region::Field { owner: owner, name: name },
+        demand: |views|::Demand::Inaccessible
+    }
+}
+
+public machine test_domain_uses_declaration_slots_and_rejects_ambiguous_placements()
+    satisfies ViewPolicyTests::run
+    crashes? Trap
+{
+    mutable tables: |trees|::SyntaxTreeTables = new_tables();
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable = new_symbols();
+    let schema: |declarations|::DataDefinition = record_schema(@mutable tables);
+    let first: u32 = |symbols|::intern_name(@mutable resolved.names, "zeta");
+    let second: u32 = |symbols|::intern_name(@mutable resolved.names, "alpha");
+    let absent: u32 = |symbols|::intern_name(@mutable resolved.names, "absent");
+    tables.expressions.static_count = 1;
+    |expressions|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        0,
+        |expressions|::StaticMachineArgument::Name {
+            path: span(1, 1),
+            application: |expressions|::StaticSymbolApplication { .. }
+        }
+    );
+    |symbols|::static_syms_set(@mutable resolved, 0, 12);
+    |symbols|::type_syms_set(@mutable resolved, 0, 17);
+    check_bindings(@tables, @resolved, schema, first, second, absent);
+    |symbols|::resolved_syntax_side_table_release(move resolved);
+    |trees|::syntax_tree_tables_release(move tables);
+}
+
+machine check_bindings(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    schema: |declarations|::DataDefinition,
+    first: u32,
+    second: u32,
+    absent: u32
+)
+    crashes? Trap
+{
+    let parameters: [|machines|::StateParameterNode; 1] = [|machines|::StateParameterNode { .. }];
+    let declarations: [|machines|::Machine; 1] = [|machines|::Machine { .. }];
+    let schemas: [|declarations|::DataDefinition; 1] = [schema];
+    mutable plan: |views|::PolicyPlan = |views|::PolicyPlan {
+        placed: true,
+        issuance: |views|::Issuance::Unrestricted,
+        observation_count: 2,
+        ..
+    };
+    mutable entries: [|views|::Observation; 2] = [observed(17, second), observed(17, first)];
+    mutable output: [|views|::PreparedObservation; 2];
+    let policies: [|views|::PreparedPolicy; 1] = [|views|::PreparedPolicy { symbol: 12, plan: plan,.. }];
+    let layouts: [|views|::PreparedViewLayout; 1] = [|views|::PreparedViewLayout { symbol: 10, schema_symbol: 17, report: |views|::LayoutReport { fingerprint: 15490675658916770063u64,.. },.. }];
+    let domain: |declarations|::DomainDefinition = |declarations|::DomainDefinition { target_type: handle(1), access_policy: handle(1), .. };
+    let input: |views|::Inputs = |views|::Inputs {
+        tables: tables,
+        resolved: resolved,
+        parameters: @parameters[..],
+        declarations: @declarations[..]
+    };
+    let created: |prepared_source|::PreparedCreateOutcome = |prepared_source|::prepared_syntax_side_table_create();
+    let prepared: |prepared_source|::PreparedSyntaxSideTable = match created {
+        |prepared_source|::PreparedCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |prepared_source|::PreparedCreateOutcome::Ok { prepared as table } -> move table
+    };
+    let settled: |views|::PreparedViewAccess = |views|::settle_domain(
+        input,
+        @prepared,
+        @layouts[..],
+        @policies[..],
+        @entries[..],
+        23,
+        domain,
+        17,
+        @schemas[..],
+        @mutable output[..]
+    );
+    require_ok(settled.domain_symbol == 23 && settled.schema_symbol == 17 && settled.count == 2);
+    require_ok(output[0].slot == 1 && output[1].slot == 0);
+    require_ok(|views|::settle_domain(input, @prepared, @layouts[..0], @policies[..], @entries[..], 23, domain, 17, @schemas[..], @mutable output[..]).domain_symbol == 0);
+    require_ok(|views|::settle_domain(input, @prepared, @layouts[..], @policies[..], @entries[..], 23, domain, 17, @schemas[..0], @mutable output[..]).domain_symbol == 0);
+    entries[1] = observed(17, second);
+    require_ok(!|views|::bind_fields(input, 17, schema.members, plan, @entries[..], @mutable output[..]));
+    entries[1] = observed(17, absent);
+    require_ok(!|views|::bind_fields(input, 17, schema.members, plan, @entries[..], @mutable output[..]));
+    entries[1] = observed(18, first);
+    require_ok(!|views|::bind_fields(input, 17, schema.members, plan, @entries[..], @mutable output[..]));
+    entries[1].region = |views|::Region::Subject;
+    require_ok(!|views|::bind_fields(input, 17, schema.members, plan, @entries[..], @mutable output[..]));
+    entries[1] = observed(17, first);
+    plan.placed = false;
+    require_ok(!|views|::bind_fields(input, 17, schema.members, plan, @entries[..], @mutable output[..]));
+    plan.placed = true;
+    require_ok(!|views|::bind_fields(input, 17, span(1, 65), plan, @entries[..], @mutable output[..]));
+    require_ok(!|views|::bind_fields(input, 17, schema.members, plan, @entries[..], @mutable output[..1]));
+    |prepared_source|::prepared_syntax_side_table_release(move prepared);
+}
+
+machine named_type(
+    tables: @mutable |trees|::SyntaxTreeTables,
+    resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
+    position: u64,
+    owner: u32,
+    name: @[u8]
+) {
+    let selected: u32 = declare(resolved, owner, |symbols|::KIND_DATA, name);
+    |types|::tref_nodes_set(@mutable tables.type_references, position, |types|::TypeReferenceNode::Named { name: |types|::StaticName { .. } });
+    |symbols|::type_syms_set(resolved, position, selected);
+}
+
+machine evaluate(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    parameter: |identifiers|::Identifier,
+    conformance: |views|::Conformance
+) -> |views|::PolicyPlan {
+    let parameters: [|machines|::StateParameterNode; 1] = [|machines|::StateParameterNode { name: parameter, type_reference: handle(2),.. }];
+    let declarations: [|machines|::Machine; 1] = [|machines|::Machine { .. }];
+    let input: |views|::Inputs = |views|::Inputs {
+        tables: tables,
+        resolved: resolved,
+        parameters: @parameters[..],
+        declarations: @declarations[..]
+    };
+    mutable authorities: [|views|::Authority; 1];
+    mutable observations: [|views|::Observation; 1];
+    |views|::policy_plan(input, conformance, @mutable authorities[..], @mutable observations[..])
+}
+
+public machine test_closed_policy_and_invalid_rule_twins()
+    satisfies ViewPolicyTests::run
+    crashes? Trap
+{
+    mutable tables: |trees|::SyntaxTreeTables = new_tables();
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable = new_symbols();
+    let layout: u32 = library (@mutable resolved, "layout", |files|::BF_CORE_LAYOUT);
+    let reflect: u32 = library (@mutable resolved, "reflect", |files|::BF_CORE_REFLECT);
+    let access: u32 = library (@mutable resolved, "access", |files|::BF_CORE_ACCESS);
+    named_type(@mutable tables, @mutable resolved, 0, layout, "AccessPolicy");
+    named_type(@mutable tables, @mutable resolved, 1, reflect, "TypeSchema");
+    named_type(@mutable tables, @mutable resolved, 2, layout, "AccessPlan");
+    tables.type_references.count = 3;
+    let issuance: u32 = declare(@mutable resolved, layout, |symbols|::KIND_DATA, "Issuance");
+    let unrestricted: u32 = declare(@mutable resolved, issuance, |symbols|::KIND_VARIANT, "Unrestricted");
+    let constructor: u32 = declare(@mutable resolved, access, |symbols|::KIND_MACHINE, "new_plan");
+    let observe: u32 = declare(@mutable resolved, access, |symbols|::KIND_MACHINE, "observe");
+    let field_access: u32 = declare(@mutable resolved, layout, |symbols|::KIND_DATA, "FieldAccess");
+    let inaccessible: u32 = declare(@mutable resolved, field_access, |symbols|::KIND_VARIANT, "Inaccessible");
+    let parameter: |identifiers|::Identifier = identifier(@mutable tables, "schema");
+    let variable: |identifiers|::Identifier = identifier(@mutable tables, "plan");
+    let alias: |identifiers|::Identifier = identifier(@mutable tables, "Closed");
+    let declaration: |machines|::Machine = |machines|::Machine {
+        parameters: span(1, 1),
+        statements: span(1, 3),
+        return_type: handle(3),
+        ..
+    };
+    mutable conformance: |views|::Conformance = |views|::Conformance {
+        symbol: 42,
+        item: |machines|::ConformanceItem {
+            alias: alias,
+            members: span(1, 1),
+            trait_reference: handle(1),
+            ..
+        },
+        member: |machines|::ConformanceMember::Machine { declaration: declaration, entry: variable }
+    };
+    tables.expressions.count = 10;
+    tables.expressions.path_count = 2;
+    tables.expressions.call_count = 2;
+    tables.expressions.handle_count = 5;
+    |expressions|::expr_path_members_set(@mutable tables.expressions, 0, parameter);
+    |expressions|::expr_path_members_set(@mutable tables.expressions, 1, variable);
+    set_name(@mutable tables, @mutable resolved, 0, 0);
+    set_name(@mutable tables, @mutable resolved, 1, unrestricted);
+    set_name(@mutable tables, @mutable resolved, 2, constructor);
+    set_name(@mutable tables, @mutable resolved, 3, observe);
+    set_name(@mutable tables, @mutable resolved, 4, inaccessible);
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 5, |expressions|::ExpressionNode::Name { members: span(2, 1), extra: 0 });
+    |expressions|::expr_nodes_set(
+        @mutable tables.expressions,
+        6,
+        |expressions|::ExpressionNode::Borrow {
+            expression: |expressions|::TableBorrowExpression { target: handle(1), access: 0 }
+        }
+    );
+    |expressions|::expr_nodes_set(
+        @mutable tables.expressions,
+        7,
+        |expressions|::ExpressionNode::Borrow {
+            expression: |expressions|::TableBorrowExpression { target: handle(6), access: 1 }
+        }
+    );
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 8, |expressions|::ExpressionNode::Call { slot: 0 });
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 9, |expressions|::ExpressionNode::Call { slot: 1 });
+    |expressions|::expr_expression_handles_set(@mutable tables.expressions, 0, handle(7));
+    |expressions|::expr_expression_handles_set(@mutable tables.expressions, 1, handle(2));
+    |expressions|::expr_expression_handles_set(@mutable tables.expressions, 2, handle(8));
+    |expressions|::expr_expression_handles_set(@mutable tables.expressions, 3, handle(1));
+    |expressions|::expr_expression_handles_set(@mutable tables.expressions, 4, handle(5));
+    |expressions|::expr_call_expressions_set(@mutable tables.expressions, 0, |expressions|::TableCallExpression { callee: handle(3), arguments: span(1, 2),.. });
+    |expressions|::expr_call_expressions_set(@mutable tables.expressions, 1, |expressions|::TableCallExpression { callee: handle(4), arguments: span(3, 3),.. });
+    tables.statements.count = 3;
+    tables.statements.handle_count = 3;
+    tables.statements.local_data_count = 1;
+    |flow|::stmt_handles_set(@mutable tables.statements, 0, handle(1));
+    |flow|::stmt_handles_set(@mutable tables.statements, 1, handle(2));
+    |flow|::stmt_handles_set(@mutable tables.statements, 2, handle(3));
+    |flow|::stmt_local_data_set(@mutable tables.statements, 0, |flow|::TableLocalData { name: variable, initial_value: handle(9), is_mutable: true,.. });
+    |flow|::stmt_statements_set(@mutable tables.statements, 0, |flow|::StatementNode::LocalData { slot: 0 });
+    |flow|::stmt_statements_set(@mutable tables.statements, 1, |flow|::StatementNode::Call { value: |flow|::TableCall { expression: handle(10),.. } });
+    |flow|::stmt_statements_set(@mutable tables.statements, 2, |flow|::StatementNode::Expression { expression: handle(6) });
+    let plan: |views|::PolicyPlan = evaluate(@tables, @resolved, parameter, conformance);
+    require_ok(plan.placed && plan.issuance in |views|::Issuance::Unrestricted && plan.observation_count == 1);
+    |symbols|::expr_syms_set(@mutable resolved, 1, inaccessible);
+    require_ok(evaluate(@tables, @resolved, parameter, conformance).issuance in |views|::Issuance::Invalid);
+    |symbols|::expr_syms_set(@mutable resolved, 1, unrestricted);
+    |expressions|::expr_expression_handles_set(@mutable tables.expressions, 2, handle(7));
+    require_ok(evaluate(@tables, @resolved, parameter, conformance).issuance in |views|::Issuance::Invalid);
+    |expressions|::expr_expression_handles_set(@mutable tables.expressions, 2, handle(8));
+    |expressions|::expr_expression_handles_set(@mutable tables.expressions, 4, handle(2));
+    require_ok(evaluate(@tables, @resolved, parameter, conformance).issuance in |views|::Issuance::Invalid);
+    |expressions|::expr_expression_handles_set(@mutable tables.expressions, 4, handle(5));
+    conformance.item.generics.type_parameters = span(1, 1);
+    require_ok(evaluate(@tables, @resolved, parameter, conformance).issuance in |views|::Issuance::Invalid);
+    conformance.item.generics.type_parameters = span(1, 0);
+    let consumers: u32 = declare(@mutable resolved, access, |symbols|::KIND_MACHINE, "allow_consumers");
+    let readers: u32 = declare(@mutable resolved, access, |symbols|::KIND_MACHINE, "allow_readers");
+    let writers: u32 = declare(@mutable resolved, access, |symbols|::KIND_MACHINE, "allow_writers");
+    let cleanup: u32 = declare(@mutable resolved, access, |symbols|::KIND_MACHINE, "auto_cleanup");
+    let restricted: u32 = declare(@mutable resolved, issuance, |symbols|::KIND_VARIANT, "Only");
+    tables.expressions.count = 12;
+    tables.expressions.struct_literal_count = 1;
+    tables.expressions.field_count = 1;
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 10, |expressions|::ExpressionNode::ArrayLiteral { elements: span(1, 0) });
+    constructor(@mutable tables, @mutable resolved, 11, 0, restricted, span(1, 1));
+    set_field(@mutable tables, 0, "routes", 11);
+    |expressions|::expr_expression_handles_set(@mutable tables.expressions, 1, handle(12));
+    let closed: |views|::PolicyPlan = evaluate(@tables, @resolved, parameter, conformance);
+    require_ok(!closed.placed && closed.issuance in |views|::Issuance::Only && closed.observation_count == 1);
+    set_field(@mutable tables, 0, "routes", 1);
+    require_ok(evaluate(@tables, @resolved, parameter, conformance).issuance in |views|::Issuance::Invalid);
+    |expressions|::expr_expression_handles_set(@mutable tables.expressions, 1, handle(2));
+    |symbols|::expr_syms_set(@mutable resolved, 3, readers);
+    require_ok(evaluate(@tables, @resolved, parameter, conformance).issuance in |views|::Issuance::Invalid);
+    |expressions|::expr_expression_handles_set(@mutable tables.expressions, 4, handle(11));
+    let reader_plan: |views|::PolicyPlan = evaluate(@tables, @resolved, parameter, conformance);
+    require_ok(reader_plan.authority_count == 1 && !reader_plan.placed);
+    |symbols|::expr_syms_set(@mutable resolved, 3, writers);
+    require_ok(evaluate(@tables, @resolved, parameter, conformance).authority_count == 1);
+    |symbols|::expr_syms_set(@mutable resolved, 3, consumers);
+    |expressions|::expr_call_expressions_set(@mutable tables.expressions, 1, |expressions|::TableCallExpression { callee: handle(4), arguments: span(3, 2),.. });
+    |expressions|::expr_expression_handles_set(@mutable tables.expressions, 3, handle(11));
+    require_ok(evaluate(@tables, @resolved, parameter, conformance).authority_count == 1);
+    |symbols|::expr_syms_set(@mutable resolved, 3, cleanup);
+    let cleanup_plan: |views|::PolicyPlan = evaluate(@tables, @resolved, parameter, conformance);
+    require_ok(cleanup_plan.auto_cleanup.arena_index == 11 && !cleanup_plan.placed);
+    tables.statements.handle_count = 4;
+    |flow|::stmt_handles_set(@mutable tables.statements, 2, handle(2));
+    |flow|::stmt_handles_set(@mutable tables.statements, 3, handle(3));
+    mutable duplicate_cleanup: |machines|::Machine = declaration;
+    duplicate_cleanup.statements = span(1, 4);
+    conformance.member = |machines|::ConformanceMember::Machine { declaration: duplicate_cleanup, entry: variable };
+    require_ok(evaluate(@tables, @resolved, parameter, conformance).issuance in |views|::Issuance::Invalid);
+    |flow|::stmt_handles_set(@mutable tables.statements, 2, handle(3));
+
+    // The indexed form can fill a previously reserved slot, then overwrite
+    // its permission before the prefix is decoded.
+    let entry_type: u32 = declare(@mutable resolved, layout, |symbols|::KIND_DATA, "AccessFieldEntry");
+    tables.expressions.count = 18;
+    tables.expressions.member_count = 2;
+    tables.expressions.struct_literal_count = 2;
+    tables.expressions.field_count = 4;
+    projection(@mutable tables, 10, 0, 6, "fields");
+    projection(@mutable tables, 11, 1, 6, "field_count");
+    number(@mutable tables, 12, 0);
+    number(@mutable tables, 13, 1);
+    |expressions|::expr_nodes_set(
+        @mutable tables.expressions,
+        14,
+        |expressions|::ExpressionNode::Indexed {
+            expression: |expressions|::TableIndexedExpression { collection: handle(11), index: handle(13) }
+        }
+    );
+    constructor(@mutable tables, @mutable resolved, 15, 0, entry_type, span(1, 2));
+    constructor(@mutable tables, @mutable resolved, 16, 1, entry_type, span(3, 2));
+    set_field(@mutable tables, 0, "field", 1);
+    set_field(@mutable tables, 1, "access", 2);
+    set_field(@mutable tables, 2, "field", 1);
+    set_field(@mutable tables, 3, "access", 5);
+    tables.statements.count = 5;
+    tables.statements.handle_count = 5;
+    tables.statements.assignment_count = 3;
+    |flow|::stmt_handles_set(@mutable tables.statements, 3, handle(4));
+    |flow|::stmt_handles_set(@mutable tables.statements, 4, handle(5));
+    |flow|::stmt_assignments_set(@mutable tables.statements, 0, |flow|::TableAssignment { target: handle(12), value: handle(14) });
+    |flow|::stmt_assignments_set(@mutable tables.statements, 1, |flow|::TableAssignment { target: handle(15), value: handle(16) });
+    |flow|::stmt_assignments_set(@mutable tables.statements, 2, |flow|::TableAssignment { target: handle(15), value: handle(17) });
+    |flow|::stmt_statements_set(@mutable tables.statements, 1, |flow|::StatementNode::Assignment { slot: 0 });
+    |flow|::stmt_statements_set(@mutable tables.statements, 2, |flow|::StatementNode::Assignment { slot: 1 });
+    |flow|::stmt_statements_set(@mutable tables.statements, 3, |flow|::StatementNode::Assignment { slot: 2 });
+    |flow|::stmt_statements_set(@mutable tables.statements, 4, |flow|::StatementNode::Expression { expression: handle(6) });
+    mutable indexed_plan: |machines|::Machine = declaration;
+    indexed_plan.statements = span(1, 5);
+    conformance.member = |machines|::ConformanceMember::Machine { declaration: indexed_plan, entry: variable };
+    require_ok(evaluate(@tables, @resolved, parameter, conformance).placed);
+    number(@mutable tables, 12, 1);
+    require_ok(evaluate(@tables, @resolved, parameter, conformance).issuance in |views|::Issuance::Invalid);
+    number(@mutable tables, 12, 32);
+    require_ok(evaluate(@tables, @resolved, parameter, conformance).issuance in |views|::Issuance::Invalid);
+    number(@mutable tables, 12, 0);
+    number(@mutable tables, 13, 33);
+    require_ok(evaluate(@tables, @resolved, parameter, conformance).issuance in |views|::Issuance::Invalid);
+    number(@mutable tables, 13, 1);
+    |flow|::stmt_statements_set(@mutable tables.statements, 1, |flow|::StatementNode::Dispatch { handle: handle(1) });
+    require_ok(evaluate(@tables, @resolved, parameter, conformance).issuance in |views|::Issuance::Invalid);
+    |symbols|::resolved_syntax_side_table_release(move resolved);
+    |trees|::syntax_tree_tables_release(move tables);
+}
+
+machine number(
+    tables: @mutable |trees|::SyntaxTreeTables,
+    position: u64,
+    value: u64
+) {
+    let index: u32 = |expressions|::store_integer(
+        @mutable tables.expressions,
+        |numbers|::IntegerLiteral { magnitude: value, radix: 10, .. },
+        |handles|::SyntaxSpan { .. },
+        0
+    );
+    |expressions|::expr_nodes_set(@mutable tables.expressions, position, |expressions|::ExpressionNode::Integer { slot: index });
+}
+
+machine projection(
+    tables: @mutable |trees|::SyntaxTreeTables,
+    position: u64,
+    index: u32,
+    receiver: u32,
+    name: @[u8]
+) {
+    let label: |identifiers|::Identifier = identifier(tables, name);
+    |expressions|::expr_member_expressions_set(
+        @mutable tables.expressions,
+        index as u64,
+        |expressions|::TableMemberExpression { receiver: handle(receiver), member: label, .. }
+    );
+    |expressions|::expr_nodes_set(@mutable tables.expressions, position, |expressions|::ExpressionNode::Member { slot: index });
+}
+
+machine constructor(
+    tables: @mutable |trees|::SyntaxTreeTables,
+    resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
+    position: u64,
+    index: u32,
+    selected: u32,
+    fields: |handles|::PageHandleSpan
+) {
+    |symbols|::expr_syms_set(resolved, position, selected);
+    |expressions|::expr_struct_literals_set(@mutable tables.expressions, index as u64, |expressions|::TableStructLiteral { fields: fields,.. });
+    |expressions|::expr_nodes_set(@mutable tables.expressions, position, |expressions|::ExpressionNode::StructLiteral { slot: index });
+}
+
+machine placement(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    conformance: |views|::Conformance,
+    parameter: |identifiers|::Identifier,
+    schema: |declarations|::DataDefinition
+) -> |views|::LayoutReport {
+    let parameters: [|machines|::StateParameterNode; 2] = [
+        |machines|::StateParameterNode { name: parameter, type_reference: handle(2), .. },
+        |machines|::StateParameterNode { type_reference: handle(3), .. }
+    ];
+    let declarations: [|machines|::Machine; 1] = [|machines|::Machine { .. }];
+    let input: |views|::Inputs = |views|::Inputs {
+        tables: tables,
+        resolved: resolved,
+        parameters: @parameters[..],
+        declarations: @declarations[..]
+    };
+    let labels: [|views|::TypeSpelling; 1] = [|views|::TypeSpelling { start: 0, end: 3 }];
+    mutable offsets: [u64; 1];
+    |views|::layout_plan(input, conformance, 12, schema, @labels[..], "u32", @mutable offsets[..])
+}
+
+public machine test_layout_rejects_target_dependent_and_partial_plans()
+    satisfies ViewPolicyTests::run
+    crashes? Trap
+{
+    mutable tables: |trees|::SyntaxTreeTables = new_tables();
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable = new_symbols();
+    let layout: u32 = library (@mutable resolved, "layout", |files|::BF_CORE_LAYOUT);
+    let parameter: |identifiers|::Identifier = identifier(@mutable tables, "schema");
+    let array: |identifiers|::Identifier = identifier(@mutable tables, "entries");
+    let entry: |identifiers|::Identifier = identifier(@mutable tables, "plan");
+    let alias: |identifiers|::Identifier = identifier(@mutable tables, "Fixed");
+    let declaration: |machines|::Machine = |machines|::Machine {
+        parameters: span(1, 2),
+        statements: span(1, 3),
+        return_type: handle(4),
+        ..
+    };
+    let conformance: |views|::Conformance = |views|::Conformance {
+        symbol: 11,
+        item: |machines|::ConformanceItem {
+            alias: alias,
+            members: span(1, 1),
+            trait_reference: handle(5),
+            ..
+        },
+        member: |machines|::ConformanceMember::Machine { declaration: declaration, entry: entry }
+    };
+    mutable schema: |declarations|::DataDefinition = record_schema(@mutable tables);
+    schema.members.count = 1;
+    tables.type_references.count = 8;
+    tables.type_references.argument_count = 1;
+    named_type(@mutable tables, @mutable resolved, 1, layout, "Schema");
+    named_type(@mutable tables, @mutable resolved, 2, layout, "LayoutTarget");
+    named_type(@mutable tables, @mutable resolved, 3, layout, "LayoutPlan");
+    named_type(@mutable tables, @mutable resolved, 4, layout, "Layout");
+    named_type(@mutable tables, @mutable resolved, 5, layout, "FieldEntry");
+    |types|::tref_nodes_set(
+        @mutable tables.type_references,
+        4,
+        |types|::TypeReferenceNode::Generic {
+            base_name: |types|::StaticName { .. },
+            arguments: span(1, 1),
+            lifetime_arguments: span(1, 0)
+        }
+    );
+    |types|::tref_arguments_set(@mutable tables.type_references, 0, handle(8));
+    |symbols|::type_syms_set(@mutable resolved, 7, 12);
+    |types|::tref_nodes_set(
+        @mutable tables.type_references,
+        6,
+        |types|::TypeReferenceNode::FixedArray {
+            element_type: handle(6),
+            length: |types|::FixedArrayLength::Literal { value: 64 }
+        }
+    );
+    let field_entry: u32 = |symbols|::type_syms_get(@resolved, 5);
+    let layout_plan: u32 = |symbols|::type_syms_get(@resolved, 3);
+    let field_plan: u32 = declare(@mutable resolved, layout, |symbols|::KIND_DATA, "FieldPlan");
+    let at_offset: u32 = declare(@mutable resolved, field_plan, |symbols|::KIND_VARIANT, "At");
+    tables.expressions.count = 13;
+    tables.expressions.path_count = 2;
+    tables.expressions.member_count = 2;
+    tables.expressions.struct_literal_count = 3;
+    tables.expressions.field_count = 8;
+    |expressions|::expr_path_members_set(@mutable tables.expressions, 0, parameter);
+    |expressions|::expr_path_members_set(@mutable tables.expressions, 1, array);
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 0, |expressions|::ExpressionNode::Name { members: span(1, 1), extra: 0 });
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 1, |expressions|::ExpressionNode::Name { members: span(2, 1), extra: 0 });
+    number(@mutable tables, 2, 0);
+    number(@mutable tables, 3, 1);
+    number(@mutable tables, 4, 4);
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 5, |expressions|::ExpressionNode::Boolean { value: false });
+    projection(@mutable tables, 6, 0, 1, "fields");
+    |expressions|::expr_nodes_set(
+        @mutable tables.expressions,
+        7,
+        |expressions|::ExpressionNode::Indexed {
+            expression: |expressions|::TableIndexedExpression { collection: handle(7), index: handle(3) }
+        }
+    );
+    projection(@mutable tables, 8, 1, 8, "key");
+    |expressions|::expr_nodes_set(
+        @mutable tables.expressions,
+        9,
+        |expressions|::ExpressionNode::Indexed {
+            expression: |expressions|::TableIndexedExpression { collection: handle(2), index: handle(3) }
+        }
+    );
+    constructor(@mutable tables, @mutable resolved, 10, 0, at_offset, span(1, 1));
+    constructor(@mutable tables, @mutable resolved, 11, 1, field_entry, span(2, 2));
+    constructor(@mutable tables, @mutable resolved, 12, 2, layout_plan, span(4, 5));
+    set_field(@mutable tables, 0, "offset", 3);
+    set_field(@mutable tables, 1, "key", 9);
+    set_field(@mutable tables, 2, "representation", 11);
+    set_field(@mutable tables, 3, "entries", 2);
+    set_field(@mutable tables, 4, "entry_count", 4);
+    set_field(@mutable tables, 5, "size_fixed", 5);
+    set_field(@mutable tables, 6, "size_is_dynamic", 6);
+    set_field(@mutable tables, 7, "align", 5);
+    tables.statements.count = 3;
+    tables.statements.handle_count = 3;
+    tables.statements.local_data_count = 1;
+    tables.statements.assignment_count = 1;
+    |flow|::stmt_handles_set(@mutable tables.statements, 0, handle(1));
+    |flow|::stmt_handles_set(@mutable tables.statements, 1, handle(2));
+    |flow|::stmt_handles_set(@mutable tables.statements, 2, handle(3));
+    |flow|::stmt_local_data_set(@mutable tables.statements, 0, |flow|::TableLocalData { name: array, type_reference: handle(7), is_mutable: true,.. });
+    |flow|::stmt_assignments_set(@mutable tables.statements, 0, |flow|::TableAssignment { target: handle(10), value: handle(12) });
+    |flow|::stmt_statements_set(@mutable tables.statements, 0, |flow|::StatementNode::LocalData { slot: 0 });
+    |flow|::stmt_statements_set(@mutable tables.statements, 1, |flow|::StatementNode::Assignment { slot: 0 });
+    |flow|::stmt_statements_set(@mutable tables.statements, 2, |flow|::StatementNode::Expression { expression: handle(13) });
+    check_layout_collection(@tables, @resolved, conformance, parameter, schema);
+    let report: |views|::LayoutReport = placement(@tables, @resolved, conformance, parameter, schema);
+    require_ok(report.fingerprint != 0 && report.size == 4 && report.align == 4);
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 5, |expressions|::ExpressionNode::Boolean { value: true });
+    require_ok(placement(@tables, @resolved, conformance, parameter, schema).fingerprint == 0);
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 5, |expressions|::ExpressionNode::Boolean { value: false });
+    number(@mutable tables, 4, 3);
+    require_ok(placement(@tables, @resolved, conformance, parameter, schema).fingerprint == 0);
+    number(@mutable tables, 4, 4);
+    set_field(@mutable tables, 4, "entry_count", 3);
+    require_ok(placement(@tables, @resolved, conformance, parameter, schema).fingerprint == 0);
+    set_field(@mutable tables, 4, "entry_count", 4);
+    |expressions|::expr_nodes_set(
+        @mutable tables.expressions,
+        7,
+        |expressions|::ExpressionNode::Indexed {
+            expression: |expressions|::TableIndexedExpression { collection: handle(7), index: handle(4) }
+        }
+    );
+    require_ok(placement(@tables, @resolved, conformance, parameter, schema).fingerprint == 0);
+    |symbols|::resolved_syntax_side_table_release(move resolved);
+    |trees|::syntax_tree_tables_release(move tables);
+}
+
+machine check_layout_collection(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    conformance: |views|::Conformance,
+    parameter: |identifiers|::Identifier,
+    schema: |declarations|::DataDefinition
+)
+    crashes? Trap
+{
+    let parameters: [|machines|::StateParameterNode; 2] = [
+        |machines|::StateParameterNode { name: parameter, type_reference: handle(2), .. },
+        |machines|::StateParameterNode { type_reference: handle(3), .. }
+    ];
+    let declarations: [|machines|::Machine; 1] = [|machines|::Machine { .. }];
+    let input: |views|::Inputs = |views|::Inputs {
+        tables: tables,
+        resolved: resolved,
+        parameters: @parameters[..],
+        declarations: @declarations[..]
+    };
+    let labels: [|views|::TypeSpelling; 1] = [|views|::TypeSpelling { start: 0, end: 3 }];
+    let conformances: [|views|::Conformance; 1] = [conformance];
+    let schemas: [|declarations|::DataDefinition; 1] = [schema];
+    mutable ranges: [|views|::DataRange; 12];
+    ranges[11] = |views|::DataRange { start: 0, count: 1 };
+    mutable domains: [|views|::Domain; 1];
+    let index: |views|::DeclarationIndex = |views|::DeclarationIndex {
+        conformances: @conformances[..],
+        domains: @domains[..0],
+        data_ranges: @ranges[..],
+        definitions: @schemas[..],
+        type_spellings: @labels[..],
+        text: "u32"
+    };
+    mutable offsets: [u64; 1];
+    mutable layouts: [|views|::PreparedViewLayout; 1];
+    mutable policies: [|views|::PreparedPolicy; 1];
+    mutable accesses: [|views|::PreparedViewAccess; 1];
+    mutable authorities: [|views|::Authority; 1];
+    mutable observations: [|views|::Observation; 1];
+    mutable bound: [|views|::PreparedObservation; 1];
+    mutable results: |views|::Results = |views|::Results {
+        layouts: @mutable layouts[..],
+        policies: @mutable policies[..],
+        domains: @mutable accesses[..],
+        authorities: @mutable authorities[..],
+        offsets: @mutable offsets[..],
+        observations: @mutable observations[..],
+        bound: @mutable bound[..],
+        count: |views|::Counts { .. }
+    };
+    let created: |prepared_source|::PreparedCreateOutcome = |prepared_source|::prepared_syntax_side_table_create();
+    let prepared: |prepared_source|::PreparedSyntaxSideTable = match created {
+        |prepared_source|::PreparedCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |prepared_source|::PreparedCreateOutcome::Ok { prepared as table } -> move table
+    };
+    require_ok(|views|::settle(input, @prepared, index, @mutable results));
+    require_ok(results.count.layouts == 1 && results.count.offsets == 1 && results.count.domains == 0);
+    require_ok(results.layouts.length == 1 && results.layouts[0].schema_symbol == 12 && results.layouts[0].report.fingerprint != 0);
+    |prepared_source|::prepared_syntax_side_table_release(move prepared);
+}

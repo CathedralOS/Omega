@@ -51,18 +51,28 @@ use crate::handoff::PlannedDeclaration;
 use chi_internal::publication::reach::SourceEnvelope;
 
 /// Interns declared service reach names into dense `ServiceId`s.
-struct ServiceTable {
-    entries: Vec<(Box<str>, ServiceId)>,
+pub(super) struct ServiceTable {
+    pub(super) entries: Vec<(Box<str>, ServiceId)>,
+    next_service_id: u64,
 }
 
 impl ServiceTable {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             entries: Vec::new(),
+            next_service_id: 1,
         }
     }
 
-    fn intern(&mut self, name: &str) -> Result<ServiceId, String> {
+    pub(super) fn from_bindings(bindings: &[(Box<str>, ServiceId)]) -> Self {
+        let max_id = bindings.iter().map(|(_, id)| id.get()).max().unwrap_or(0);
+        Self {
+            entries: bindings.to_vec(),
+            next_service_id: max_id.saturating_add(1).max(1),
+        }
+    }
+
+    pub(super) fn intern(&mut self, name: &str) -> Result<ServiceId, String> {
         if let Some((_, existing)) = self
             .entries
             .iter()
@@ -70,7 +80,11 @@ impl ServiceTable {
         {
             return Ok(*existing);
         }
-        let id = ServiceId::new(self.entries.len() as u64 + 1)
+        let id = ServiceId::new(self.next_service_id)
+            .ok_or_else(|| "service identity overflow".to_owned())?;
+        self.next_service_id = self
+            .next_service_id
+            .checked_add(1)
             .ok_or_else(|| "service identity overflow".to_owned())?;
         self.entries.push((Box::from(name), id));
         Ok(id)
@@ -79,16 +93,16 @@ impl ServiceTable {
 
 /// Cached signature metadata for a local machine or imported host machine.
 #[derive(Debug, Clone)]
-struct CallableMeta {
-    param_types: Box<[ExternalTypeId]>,
-    param_borrows: Box<[Option<ReferenceAccess>]>,
-    result_type: ExternalTypeId,
-    reaches: Box<[ServiceId]>,
+pub(super) struct CallableMeta {
+    pub(super) param_types: Box<[ExternalTypeId]>,
+    pub(super) param_borrows: Box<[Option<ReferenceAccess>]>,
+    pub(super) result_type: ExternalTypeId,
+    pub(super) reaches: Box<[ServiceId]>,
 }
 
 /// Per-local-variable binding in the current lexical scope.
 #[derive(Debug, Clone, Copy)]
-struct ScopedLocalBinding {
+pub(super) struct ScopedLocalBinding {
     body_slot: usize,
     value_type: ExternalTypeId,
 }
@@ -465,6 +479,13 @@ pub(crate) fn lower_module(
     }
 
     // 3. Lower each machine body into `chi_internal::body::Body`.
+    let imported_targets: Vec<CallTarget> = imported_boundary_ids
+        .iter()
+        .map(|&boundary| CallTarget::Boundary {
+            boundary,
+            installed_interrupt: None,
+        })
+        .collect();
     let mut bodies: IdTable<MachineId, Body> = IdTable::default();
     let mut declarations: Vec<PlannedDeclaration> = Vec::with_capacity(view.machines.len());
     let mut names_table: IdTable<MachineId, MachineNames> = IdTable::default();
@@ -491,7 +512,7 @@ pub(crate) fn lower_module(
                 origins: &mut origins,
                 local_machine_ids: &local_machine_ids,
                 local_meta: &local_meta,
-                imported_boundary_ids: &imported_boundary_ids,
+                imported_targets: &imported_targets,
                 imported_meta: &imported_meta,
                 machine,
                 machine_return_type: local_meta[machine_index].result_type,
@@ -662,7 +683,7 @@ pub(crate) fn lower_module(
     })
 }
 
-fn lower_crash_ceiling(causes: &[ChiCrashCause]) -> CrashCeiling {
+pub(super) fn lower_crash_ceiling(causes: &[ChiCrashCause]) -> CrashCeiling {
     if causes.is_empty() {
         return CrashCeiling::DeclaredNone;
     }
@@ -685,7 +706,7 @@ fn lower_crash_ceiling(causes: &[ChiCrashCause]) -> CrashCeiling {
     CrashCeiling::Authored(routes)
 }
 
-fn lower_parameter_carrier(
+pub(super) fn lower_parameter_carrier(
     position: usize,
     ext_type: ExternalTypeId,
     borrow_mode: ChiBorrowMode,
@@ -786,25 +807,58 @@ fn lower_parameter_carrier(
     }
 }
 
-struct MachineBodyBuilder<'a> {
-    view: ChiModuleView<'a>,
-    environment: &'a ReceivingEnvironment,
-    resolved_nominals: &'a [chi::ResolvedHostNominalId],
-    types: &'a mut ExternalTypeContext,
-    origins: &'a mut ChiOriginTable,
-    local_machine_ids: &'a [MachineId],
-    local_meta: &'a [CallableMeta],
-    imported_boundary_ids: &'a [BoundaryMachineId],
-    imported_meta: &'a [CallableMeta],
-    machine: &'a ChiMachine,
-    machine_return_type: ExternalTypeId,
-    param_types: &'a [ExternalTypeId],
-    slots: Vec<ValueType>,
-    scoped_locals: Vec<Option<ScopedLocalBinding>>,
-    next_capture_index: u32,
+pub(super) struct MachineBodyBuilder<'a> {
+    pub(super) view: ChiModuleView<'a>,
+    pub(super) environment: &'a ReceivingEnvironment,
+    pub(super) resolved_nominals: &'a [chi::ResolvedHostNominalId],
+    pub(super) types: &'a mut ExternalTypeContext,
+    pub(super) origins: &'a mut ChiOriginTable,
+    pub(super) local_machine_ids: &'a [MachineId],
+    pub(super) local_meta: &'a [CallableMeta],
+    pub(super) imported_targets: &'a [CallTarget],
+    pub(super) imported_meta: &'a [CallableMeta],
+    pub(super) machine: &'a ChiMachine,
+    pub(super) machine_return_type: ExternalTypeId,
+    pub(super) param_types: &'a [ExternalTypeId],
+    pub(super) slots: Vec<ValueType>,
+    pub(super) scoped_locals: Vec<Option<ScopedLocalBinding>>,
+    pub(super) next_capture_index: u32,
 }
 
 impl MachineBodyBuilder<'_> {
+    pub(super) fn new_for_machine<'a>(
+        view: ChiModuleView<'a>,
+        environment: &'a ReceivingEnvironment,
+        resolved_nominals: &'a [chi::ResolvedHostNominalId],
+        types: &'a mut ExternalTypeContext,
+        origins: &'a mut ChiOriginTable,
+        local_machine_ids: &'a [MachineId],
+        local_meta: &'a [CallableMeta],
+        imported_targets: &'a [CallTarget],
+        imported_meta: &'a [CallableMeta],
+        machine: &'a ChiMachine,
+        machine_index: usize,
+        signature: &Signature,
+    ) -> MachineBodyBuilder<'a> {
+        MachineBodyBuilder {
+            view,
+            environment,
+            resolved_nominals,
+            types,
+            origins,
+            local_machine_ids,
+            local_meta,
+            imported_targets,
+            imported_meta,
+            machine,
+            machine_return_type: local_meta[machine_index].result_type,
+            param_types: &local_meta[machine_index].param_types,
+            slots: signature.parameters.to_vec(),
+            scoped_locals: Vec::new(),
+            next_capture_index: 1,
+        }
+    }
+
     fn alloc_slot(&mut self, value_type: ValueType) -> usize {
         let slot = self.slots.len();
         self.slots.push(value_type);
@@ -821,7 +875,7 @@ impl MachineBodyBuilder<'_> {
         ExternalChiLowerError::with_span(message, source.span(), self.origins)
     }
 
-    fn lower_machine_body(&mut self) -> Result<Body, ExternalChiLowerError> {
+    pub(super) fn lower_machine_body(&mut self) -> Result<Body, ExternalChiLowerError> {
         let body_stmts = self
             .machine
             .body_stmts
@@ -2867,21 +2921,15 @@ impl MachineBodyBuilder<'_> {
                 (CallTarget::Machine(machine_id), meta)
             }
             ChiCallTarget::ImportedMachine(index) => {
-                let boundary_id =
-                    *self
-                        .imported_boundary_ids
-                        .get(index as usize)
-                        .ok_or_else(|| {
-                            self.fail(format!("invalid imported machine index {index}"), source)
-                        })?;
+                let target = self
+                    .imported_targets
+                    .get(index as usize)
+                    .ok_or_else(|| {
+                        self.fail(format!("invalid imported machine index {index}"), source)
+                    })?
+                    .clone();
                 let meta = self.imported_meta[index as usize].clone();
-                (
-                    CallTarget::Boundary {
-                        boundary: boundary_id,
-                        installed_interrupt: None,
-                    },
-                    meta,
-                )
+                (target, meta)
             }
         };
 

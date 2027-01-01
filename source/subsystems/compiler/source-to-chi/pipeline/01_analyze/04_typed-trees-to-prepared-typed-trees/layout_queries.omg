@@ -1,3 +1,10 @@
+use prepare_syntax_const_and_calls.omg as constants;
+use {syntax_trees_text}/expressions/values.omg as expressions;
+use {compiler_foundation}/numerics/arithmetic.omg as numeric;
+use static_arguments.omg as static_args;
+use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
+use {compiler_foundation}/language-core/bundled_files.omg as files;
+use prepare_syntax_test.omg as tests;
 // Fixed layouts use the static operand selected by preparation. As in
 // side_table_preparation/layout_queries.rs, unknown geometry stays deferred.
 use {psi_layouts_geometry}/geometry.omg as geom;
@@ -165,7 +172,7 @@ public machine fold(
                                 _ -> {
                                     let layout: |typed_syntax_side_table|::LayoutQueryResult = |typed_syntax_side_table|::primitive_layout_query(
                                         @typed.pool,
-                                        subject,
+                                        |typed_syntax_side_table|::scalar_carrier(@typed.pool, subject),
                                         alignment
                                     );
                                     match layout.known {
@@ -434,4 +441,89 @@ public machine is_deferred_layout_query_const(
         }
     };
     outcome
+}
+
+public machine test_classified_layout_queries()
+    satisfies |tests|::CallAndLayoutPrepareTests::run
+    crashes? Trap
+{
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |tests|::create_test_typed();
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = |tests|::create_test_resolved();
+    mutable tables: |trees|::SyntaxTreeTables = |tests|::create_test_tables();
+    mutable prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable = |tests|::create_test_prepared();
+    let word: u32 = |typed_syntax_side_table|::classified_scalar(@mutable typed.pool, |typed_syntax_side_table|::TYPE_U32, 0);
+    let truth: u32 = |typed_syntax_side_table|::classified_scalar(@mutable typed.pool, |typed_syntax_side_table|::TYPE_BOOL, 0);
+    let size: |prepared_syntax_side_table|::CallTarget = |prepared_syntax_side_table|::CallTarget::Layout { type_argument: 1, alignment: false };
+    let alignment: |prepared_syntax_side_table|::CallTarget = |prepared_syntax_side_table|::CallTarget::Layout { type_argument: 1, alignment: true };
+    let one: |prepared_syntax_side_table|::ConstValue = |prepared_syntax_side_table|::const_uint(1);
+    let plain: |constants|::IntegerRange = |constants|::integer_range(@typed, |typed_syntax_side_table|::TYPE_U32);
+    let classified: |constants|::IntegerRange = |constants|::integer_range(@typed, word);
+    |tests|::require_ok(|constants|::eval_binary_const(
+        |expressions|::BinaryOperator::Add,
+        |numeric|::ARITH_EXACT,
+        plain,
+        one,
+        one,
+        0,
+        0,
+        false,
+        @mutable prepared
+    ).u64_val == 2);
+    |tests|::require_ok(|constants|::eval_binary_const(
+        |expressions|::BinaryOperator::Add,
+        |numeric|::ARITH_EXACT,
+        classified,
+        one,
+        one,
+        0,
+        0,
+        false,
+        @mutable prepared
+    ).kind == |prepared_syntax_side_table|::CONST_NONE);
+    |typed_syntax_side_table|::static_types_set(@mutable typed, 0, word);
+    |tests|::require_ok(fold(@tables, @resolved, @typed, @prepared, size, true).u64_val == 4);
+    |tests|::require_ok(fold(@tables, @resolved, @typed, @prepared, alignment, true).u64_val == 4);
+    |typed_syntax_side_table|::static_types_set(@mutable typed, 0, truth);
+    |tests|::require_ok(fold(@tables, @resolved, @typed, @prepared, size, true).kind == |prepared_syntax_side_table|::CONST_NONE);
+    |tests|::require_ok(fold(@tables, @resolved, @typed, @prepared, alignment, true).kind == |prepared_syntax_side_table|::CONST_NONE);
+    |prepared_syntax_side_table|::prepared_syntax_side_table_release(move prepared);
+    |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+    |trees|::syntax_tree_tables_release(move tables);
+}
+
+public machine test_specialize_secrecy()
+    satisfies |tests|::SpecializationTests::run
+    crashes? Trap
+{
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |tests|::create_test_typed();
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = |tests|::create_test_resolved();
+    mutable tables: |trees|::SyntaxTreeTables = |tests|::create_test_tables();
+    mutable prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable = |tests|::create_test_prepared();
+    let owner: u32 = |tests|::add_root_symbol(@mutable resolved, |resolved_syntax_side_table|::KIND_DATA, "Secrecy", true, 0, 0, 0);
+    let ordinary: u32 = |tests|::add_symbol(@mutable resolved, |resolved_syntax_side_table|::KIND_VARIANT, owner, "Public", true, 0, 0, 0);
+    let protected_case: u32 = |tests|::add_symbol(@mutable resolved, |resolved_syntax_side_table|::KIND_VARIANT, owner, "Secret", true, 1, 0, 0);
+    let binder: u32 = |tests|::add_root_symbol(@mutable resolved, |resolved_syntax_side_table|::KIND_GENERIC_PARAM, "S", false, 0, 0, 0);
+    |tests|::require_ok(owner > 0 && ordinary > 0 && protected_case > 0 && binder > 0 && |typed_syntax_side_table|::ensure_symbol_len(
+        @mutable typed,
+        binder as u64
+    ));
+    let declared: u32 = |typed_syntax_side_table|::intern_type(@mutable typed.pool, |typed_syntax_side_table|::TY_KIND_DATA, owner, 0, 0);
+    |typed_syntax_side_table|::sym_types_set(@mutable typed, (binder - 1) as u64, declared);
+    let word: u32 = |typed_syntax_side_table|::TYPE_U32;
+    let formal: u32 = |typed_syntax_side_table|::classified_scalar(@mutable typed.pool, word, binder);
+    let protected_word: u32 = |typed_syntax_side_table|::classified_scalar(@mutable typed.pool, word, 0);
+    |tests|::require_ok(!|static_args|::match_current_param(@tables, @resolved, @typed, @prepared, 0, binder, formal, word).found);
+    |resolved_syntax_side_table|::core_vocabulary_set(
+        @mutable resolved,
+        (owner - 1) as u64,
+        |vocabulary|::core_vocabulary_classify_bundled(|files|::BF_CORE_SECRET, "Secrecy")
+    );
+    |tests|::require_ok(|static_args|::match_current_param(@tables, @resolved, @typed, @prepared, 0, binder, formal, word).symbol == ordinary);
+    |tests|::require_ok(|static_args|::match_current_param(@tables, @resolved, @typed, @prepared, 0, binder, formal, protected_word).symbol == protected_case);
+    |tests|::require_ok(!|static_args|::match_current_param(@tables, @resolved, @typed, @prepared, 0, binder, formal, |typed_syntax_side_table|::TYPE_U8).found);
+    |prepared_syntax_side_table|::prepared_syntax_side_table_release(move prepared);
+    |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+    |trees|::syntax_tree_tables_release(move tables);
 }

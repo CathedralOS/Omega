@@ -1,0 +1,523 @@
+// Public external Chi -> Omega Stage 06 (sole soundness checker) -> Stage 07
+// (`PSITERM\0` and `PSIART\0\0` v5) compilation entrypoints.
+//
+// Zero fixed-capacity arrays and zero `MAX_*` constants. Every failure
+// (malformed `CHI\0`, admission refusal, environment epoch mismatch, lowering
+// failure, Stage 06 soundness refusal, or Stage 07 publication error) fails
+// closed with `written == 0u64` and attributes the exact `ChiOrigin` (including
+// `guest_pc`, `op_index`, and `tag` bytes).
+
+use driver/external_chi/lower_bodies.omg as ext_lower;
+use driver/external_chi/origins.omg as ext_origins;
+use driver/extracted_handoff.omg as handoff_mod;
+use driver/program_waves.omg;
+use {checked_program}/checked_program_verdict.omg as cverdict;
+use {checked_program_to_psi}/production/build_requests.omg;
+use {checked_program_to_psi}/publish_canonical_psiart.omg as stage07;
+use {compiler_chi}/admission/admission.omg as chi_admission;
+use {compiler_chi}/admission/environment.omg as chi_env;
+use {compiler_chi}/vocabulary.omg as chi_vocab;
+use {compiler_chi}/wire/decoder.omg as chi_decoder;
+use {compiler_chi}/wire/limits.omg as chi_limits;
+use {compiler_chi}/wire/wire.omg as chi_wire;
+use {lowered_program_to_checked_program}/check_lowered.omg as checking;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public const CHI_COMPILE_OK: u8 = 0u8;
+public const CHI_COMPILE_ERR_DECODE: u8 = 1u8;
+public const CHI_COMPILE_ERR_ADMISSION: u8 = 2u8;
+public const CHI_COMPILE_ERR_ENV_MISMATCH: u8 = 3u8;
+public const CHI_COMPILE_ERR_LOWERING: u8 = 4u8;
+public const CHI_COMPILE_ERR_STAGE06_REFUSED: u8 = 5u8;
+public const CHI_COMPILE_ERR_STAGE07_PUBLISH: u8 = 6u8;
+public const CHI_COMPILE_ERR_CAPACITY: u8 = 7u8;
+public const CHI_COMPILE_ERR_OUTPUT_TOO_SMALL: u8 = 8u8;
+
+// Canonical `PSIART\0\0` v5 envelope header length when `has_debug == 0`:
+// 8 (magic) + 2 (version) + 8 (semantic_len) + 8 (opt_len) + 1 (has_debug)
+// + 8 (pub_len) + 8 (math_exports_len) = 43 bytes.
+const PSIART_V5_HEADER_NO_DEBUG: u64 = 43u64;
+const PSIART_INITIAL_SCRATCH_BYTES: u64 = 262144u64;
+
+public data ChiCompileOutcome [copy] {
+    status: u8;
+    written: u64;
+    entry_machine_id: u64;
+    decode_status: u8;
+    admission_code: u16;
+    lower_error: u8;
+    stage06_refusal_kind: u8;
+    stage07_status: u8;
+    has_origin: bool8;
+    origin: |chi_vocab|::ChiOrigin;
+    tag_len: u64;
+}
+
+machine empty_outcome(
+    status: u8
+) -> ChiCompileOutcome
+    reaches none
+{
+    ChiCompileOutcome {
+        status: status,
+        written: 0u64,
+        entry_machine_id: 0u64,
+        decode_status: 0u8,
+        admission_code: 0u16,
+        lower_error: 0u8,
+        stage06_refusal_kind: 0u8,
+        stage07_status: 0u8,
+        has_origin: false,
+        origin: |chi_vocab|::origin_none(),
+        tag_len: 0u64
+    }
+}
+
+machine copy_bytes_slice(
+    destination: @mutable [u8],
+    source: @[u8],
+    offset: u64
+) -> u64
+    requires offset <= source.length && source.length <= destination.length
+    terminates by source.length - offset
+    reaches none
+{
+    let outcome: u64 = match offset == source.length {
+        true -> source.length,
+        false -> {
+            destination[offset] = source[offset];
+            copy_bytes_slice(destination, source, offset + 1u64)
+        }
+    };
+    outcome
+}
+
+machine copy_tag_clamped(
+    tag_output: @mutable [u8],
+    source: @[u8]
+) -> u64
+    reaches none
+{
+    let count: u64 = match source.length <= tag_output.length {
+        true -> source.length,
+        false -> tag_output.length
+    };
+    copy_bytes_slice(tag_output, @source[0u64..count], 0u64)
+}
+
+machine read_u16_le(
+    bytes: @[u8],
+    offset: u64
+) -> u16
+    requires offset <= bytes.length && 2u64 <= bytes.length - offset
+    reaches none
+{
+    (bytes[offset] as u16) | ((bytes[offset + 1u64] as u16) << 8u16)
+}
+
+machine read_u64_le(
+    bytes: @[u8],
+    offset: u64
+) -> u64
+    requires offset <= bytes.length && 8u64 <= bytes.length - offset
+    reaches none
+{
+    (bytes[offset] as u64) | ((bytes[offset + 1u64] as u64) << 8u64) | ((bytes[offset + 2u64] as u64) << 16u64) | ((bytes[offset + 3u64] as u64) << 24u64) | ((bytes[offset + 4u64] as u64) << 32u64) | ((bytes[offset + 5u64] as u64) << 40u64) | ((bytes[offset + 6u64] as u64) << 48u64) | ((bytes[offset + 7u64] as u64) << 56u64)
+}
+
+machine has_psiart_v5_header(
+    bytes: @[u8]
+) -> bool8
+    reaches none
+{
+    bytes.length >= PSIART_V5_HEADER_NO_DEBUG && bytes[0u64] == 0x50u8 && bytes[1u64] == 0x53u8 && bytes[2u64] == 0x49u8 && bytes[3u64] == 0x41u8
+        && bytes[4u64] == 0x52u8 && bytes[5u64] == 0x54u8 && bytes[6u64] == 0x00u8 && bytes[7u64] == 0x00u8 && read_u16_le(bytes, 8u64) == 5u16
+        && bytes[26u64] == 0u8
+}
+
+machine has_psiterm_magic(
+    bytes: @[u8]
+) -> bool8
+    reaches none
+{
+    bytes.length >= 8u64 && bytes[0u64] == 0x50u8 && bytes[1u64] == 0x53u8 && bytes[2u64] == 0x49u8 && bytes[3u64] == 0x54u8 && bytes[4u64] == 0x45u8
+        && bytes[5u64] == 0x52u8 && bytes[6u64] == 0x4du8 && bytes[7u64] == 0x00u8
+}
+
+// Core driver shared by `compile_admitted_chi_to_psi` (`extract_psiterm == true`)
+// and `compile_admitted_chi_to_psiart` (`extract_psiterm == false`).
+machine compile_admitted_chi_core(
+    admitted: @|chi_admission|::AdmittedChi,
+    environment: @|chi_env|::ReceivingEnvironment,
+    output: @mutable [u8],
+    tag_output: @mutable [u8],
+    extract_psiterm: bool8
+) -> ChiCompileOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ChiCompileOutcome = match |ext_origins|::origin_table_create() {
+        |ext_origins|::ChiOriginTableOutcome::Failed -> empty_outcome(CHI_COMPILE_ERR_CAPACITY),
+        |ext_origins|::ChiOriginTableOutcome::Ok { table as created_origins } -> {
+            mutable origins: |ext_origins|::ChiOriginTable = move created_origins;
+            let result: ChiCompileOutcome = match |handoff_mod|::extracted_chi_handoff_create() {
+                |handoff_mod|::ExtractedChiHandoffCreateOutcome::Failed -> empty_outcome(CHI_COMPILE_ERR_CAPACITY),
+                |handoff_mod|::ExtractedChiHandoffCreateOutcome::Ok { handoff as created_handoff } -> {
+                    mutable handoff: |handoff_mod|::ExtractedChiHandoff = move created_handoff;
+                    let lower_res: |ext_lower|::LowerAdmittedOutcome = |ext_lower|::lower_admitted_chi_to_handoff(
+                        admitted,
+                        environment,
+                        @mutable handoff,
+                        @mutable origins
+                    );
+                    let compiled: ChiCompileOutcome = match !lower_res.ok {
+                        true -> {
+                            let status: u8 = match lower_res.error_code == |ext_lower|::LOWER_ERR_ENV_MISMATCH {
+                                true -> CHI_COMPILE_ERR_ENV_MISMATCH,
+                                false -> CHI_COMPILE_ERR_LOWERING
+                            };
+                            let has_orig: bool8 = lower_res.origin.kind != |chi_vocab|::ORIGIN_NONE;
+                            let resolved: |ext_origins|::ChiOriginResolved = |ext_origins|::ChiOriginResolved {
+                                found: has_orig,
+                                origin: lower_res.origin,
+                                tag_offset: lower_res.tag_offset,
+                                tag_len: lower_res.tag_len
+                            };
+                            let tag_bytes: @[u8] = |ext_origins|::origin_table_tag_bytes(@origins, resolved);
+                            let copied_tag: u64 = copy_tag_clamped(tag_output, tag_bytes);
+                            ChiCompileOutcome {
+                                status: status,
+                                written: 0u64,
+                                entry_machine_id: 0u64,
+                                decode_status: 0u8,
+                                admission_code: 0u16,
+                                lower_error: lower_res.error_code,
+                                stage06_refusal_kind: 0u8,
+                                stage07_status: 0u8,
+                                has_origin: has_orig,
+                                origin: lower_res.origin,
+                                tag_len: copied_tag
+                            }
+                        },
+                        false -> run_stage06_and_stage07(@mutable handoff, @origins, output, tag_output, extract_psiterm)
+                    };
+                    |handoff_mod|::extracted_chi_handoff_release(move handoff);
+                    compiled
+                }
+            };
+            |ext_origins|::origin_table_release(move origins);
+            result
+        }
+    };
+    outcome
+
+    machine run_stage06_and_stage07(
+        handoff: @mutable |handoff_mod|::ExtractedChiHandoff,
+        origins: @|ext_origins|::ChiOriginTable,
+        out_bytes: @mutable [u8],
+        tag_out: @mutable [u8],
+        extract_semantic: bool8
+    ) -> ChiCompileOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let scratch_len: u64 = match out_bytes.length +| 1024u64 > PSIART_INITIAL_SCRATCH_BYTES {
+            true -> out_bytes.length +| 1024u64,
+            false -> PSIART_INITIAL_SCRATCH_BYTES
+        };
+        let outcome: ChiCompileOutcome = match |checking|::machine_check_scratch_create() {
+            |checking|::MachineCheckScratchCreateOutcome::Failed -> empty_outcome(CHI_COMPILE_ERR_CAPACITY),
+            |checking|::MachineCheckScratchCreateOutcome::Ok { scratch as initial_checker } -> {
+                mutable checker: |checking|::MachineCheckScratch = move initial_checker;
+                let res: ChiCompileOutcome = match |cverdict|::verdict_create() {
+                    |cverdict|::VerdictCreateOutcome::Failed -> empty_outcome(CHI_COMPILE_ERR_CAPACITY),
+                    |cverdict|::VerdictCreateOutcome::Ok { verdict as initial_verdict } -> {
+                        mutable checked: |cverdict|::CheckedProgramVerdict = move initial_verdict;
+                        let pub_res: ChiCompileOutcome = publish_with_arenas(
+                            handoff,
+                            origins,
+                            @mutable checker,
+                            @mutable checked,
+                            out_bytes,
+                            tag_out,
+                            extract_semantic,
+                            scratch_len
+                        );
+                        |cverdict|::verdict_release(move checked);
+                        pub_res
+                    }
+                };
+                |checking|::machine_check_scratch_release(move checker);
+                res
+            }
+        };
+        outcome
+    }
+
+    machine publish_with_arenas(
+        handoff: @mutable |handoff_mod|::ExtractedChiHandoff,
+        origins: @|ext_origins|::ChiOriginTable,
+        checker: @mutable |checking|::MachineCheckScratch,
+        checked: @mutable |cverdict|::CheckedProgramVerdict,
+        out_bytes: @mutable [u8],
+        tag_out: @mutable [u8],
+        extract_semantic: bool8,
+        scratch_len: u64
+    ) -> ChiCompileOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable custody: |stage07|::CanonicalPublicationCustody = |stage07|::default_portable_publication_custody();
+        custody.package_key = handoff.program.types.publication.product_package.digest;
+        let outcome: ChiCompileOutcome = match |stage07|::create_arena() {
+            |stage07|::CreateArenaOutcome::Failed -> empty_outcome(CHI_COMPILE_ERR_CAPACITY),
+            |stage07|::CreateArenaOutcome::Ok { arena as initial_pub } -> {
+                mutable publication: |stage07|::CanonicalPublishArena = move initial_pub;
+                let res: ChiCompileOutcome = match |build_requests|::companion_name_pools_create() {
+                    |build_requests|::CompanionNamePoolsOutcome::Failed -> empty_outcome(CHI_COMPILE_ERR_CAPACITY),
+                    |build_requests|::CompanionNamePoolsOutcome::Ok { pools as initial_names } -> {
+                        mutable names: |build_requests|::CompanionNamePools = move initial_names;
+                        let inner: ChiCompileOutcome = match |dynamic_buffer|::allocate::<u8>(scratch_len) {
+                            |dynamic_buffer|::CreateOutcome::Failed -> empty_outcome(CHI_COMPILE_ERR_CAPACITY),
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as created_scratch } -> {
+                                mutable psiart_buf: |dynamic_buffer|::DynamicBuffer<u8> = move created_scratch;
+                                let sized: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable psiart_buf, scratch_len);
+                                let step: ChiCompileOutcome = match !sized {
+                                    true -> empty_outcome(CHI_COMPILE_ERR_CAPACITY),
+                                    false -> {
+                                        let scratch_mut: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable psiart_buf);
+                                        let wave_outcome: |program_waves|::ExtractedOutcome = |program_waves|::publish_handoff(
+                                            handoff,
+                                            checker,
+                                            checked,
+                                            @custody,
+                                            @mutable publication,
+                                            @mutable names,
+                                            scratch_mut
+                                        );
+                                        match wave_outcome {
+                                            |program_waves|::ExtractedOutcome::WaveLoadFailed -> empty_outcome(CHI_COMPILE_ERR_STAGE06_REFUSED),
+                                            |program_waves|::ExtractedOutcome::VerificationFailed -> {
+                                                let refusal: |cverdict|::CheckRefusal = checked.refusal;
+                                                let resolved: |ext_origins|::ChiOriginResolved = |ext_origins|::origin_table_resolve_refusal(
+                                                    origins,
+                                                    @handoff.program,
+                                                    refusal
+                                                );
+                                                let tag_slice: @[u8] = |ext_origins|::origin_table_tag_bytes(origins, resolved);
+                                                let copied_tag: u64 = copy_tag_clamped(tag_out, tag_slice);
+                                                ChiCompileOutcome {
+                                                    status: CHI_COMPILE_ERR_STAGE06_REFUSED,
+                                                    written: 0u64,
+                                                    entry_machine_id: 0u64,
+                                                    decode_status: 0u8,
+                                                    admission_code: 0u16,
+                                                    lower_error: 0u8,
+                                                    stage06_refusal_kind: refusal.kind,
+                                                    stage07_status: 0u8,
+                                                    has_origin: resolved.found,
+                                                    origin: resolved.origin,
+                                                    tag_len: copied_tag
+                                                }
+                                            },
+                                            |program_waves|::ExtractedOutcome::Refused { status } -> {
+                                                mutable err: ChiCompileOutcome = empty_outcome(CHI_COMPILE_ERR_STAGE07_PUBLISH);
+                                                err.stage07_status = status;
+                                                err
+                                            },
+                                            |program_waves|::ExtractedOutcome::Published { artifact } -> {
+                                                let written_len: u64 = artifact.result.written;
+                                                let scratch_view: @[u8] = |dynamic_buffer|::as_slice::<u8>(@psiart_buf);
+                                                finalize_published_bytes(
+                                                    scratch_view,
+                                                    written_len,
+                                                    artifact.result.entry_machine_id,
+                                                    out_bytes,
+                                                    extract_semantic
+                                                )
+                                            }
+                                        }
+                                    }
+                                };
+                                |dynamic_buffer|::release::<u8>(move psiart_buf);
+                                step
+                            }
+                        };
+                        |build_requests|::companion_name_pools_release(move names);
+                        inner
+                    }
+                };
+                |stage07|::release_arena(move publication);
+                res
+            }
+        };
+        outcome
+    }
+
+    machine finalize_published_bytes(
+        scratch_view: @[u8],
+        written_len: u64,
+        entry_machine_id: u64,
+        out_bytes: @mutable [u8],
+        extract_semantic: bool8
+    ) -> ChiCompileOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: ChiCompileOutcome = match written_len < PSIART_V5_HEADER_NO_DEBUG || written_len > scratch_view.length {
+            true -> empty_outcome(CHI_COMPILE_ERR_STAGE07_PUBLISH),
+            false -> {
+                let psiart_slice: @[u8] = @scratch_view[0u64..written_len];
+                match |stage07|::verify_canonical_psiart_v4_bytes(psiart_slice) == 0u64 || !has_psiart_v5_header(psiart_slice) {
+                    true -> empty_outcome(CHI_COMPILE_ERR_STAGE07_PUBLISH),
+                    false ->
+                        match !extract_semantic {
+                            true ->
+                                match written_len > out_bytes.length {
+                                    true -> empty_outcome(CHI_COMPILE_ERR_OUTPUT_TOO_SMALL),
+                                    false -> {
+                                        let copied: u64 = copy_bytes_slice(out_bytes, psiart_slice, 0u64);
+                                        ChiCompileOutcome {
+                                            status: CHI_COMPILE_OK,
+                                            written: copied,
+                                            entry_machine_id: entry_machine_id,
+                                            decode_status: 0u8,
+                                            admission_code: 0u16,
+                                            lower_error: 0u8,
+                                            stage06_refusal_kind: 0u8,
+                                            stage07_status: 0u8,
+                                            has_origin: false,
+                                            origin: |chi_vocab|::origin_none(),
+                                            tag_len: 0u64
+                                        }
+                                    }
+                                },
+                            false -> {
+                                let semantic_len: u64 = read_u64_le(psiart_slice, 10u64);
+                                match semantic_len == 0u64 || semantic_len > psiart_slice.length - PSIART_V5_HEADER_NO_DEBUG {
+                                    true -> empty_outcome(CHI_COMPILE_ERR_STAGE07_PUBLISH),
+                                    false -> {
+                                        let semantic_slice: @[u8] = @psiart_slice[PSIART_V5_HEADER_NO_DEBUG..PSIART_V5_HEADER_NO_DEBUG + semantic_len];
+                                        match !has_psiterm_magic(semantic_slice) {
+                                            true -> empty_outcome(CHI_COMPILE_ERR_STAGE07_PUBLISH),
+                                            false ->
+                                                match semantic_len > out_bytes.length {
+                                                    true -> empty_outcome(CHI_COMPILE_ERR_OUTPUT_TOO_SMALL),
+                                                    false -> {
+                                                        let copied: u64 = copy_bytes_slice(out_bytes, semantic_slice, 0u64);
+                                                        ChiCompileOutcome {
+                                                            status: CHI_COMPILE_OK,
+                                                            written: copied,
+                                                            entry_machine_id: entry_machine_id,
+                                                            decode_status: 0u8,
+                                                            admission_code: 0u16,
+                                                            lower_error: 0u8,
+                                                            stage06_refusal_kind: 0u8,
+                                                            stage07_status: 0u8,
+                                                            has_origin: false,
+                                                            origin: |chi_vocab|::origin_none(),
+                                                            tag_len: 0u64
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Lowers an admitted `AdmittedChi` through Omega Stage 06 (the sole soundness
+// checker) and Stage 07, writing canonical `PSITERM\0` bytes into `psi_output`.
+public machine compile_admitted_chi_to_psi(
+    admitted: @|chi_admission|::AdmittedChi,
+    environment: @|chi_env|::ReceivingEnvironment,
+    psi_output: @mutable [u8],
+    tag_output: @mutable [u8]
+) -> ChiCompileOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    compile_admitted_chi_core(admitted, environment, psi_output, tag_output, true)
+}
+
+// Decodes `CHI\0` wire bytes, admits them against `environment`, and compiles
+// through Omega Stage 06 -> Stage 07, writing canonical `PSITERM\0` bytes into
+// `psi_output`.
+public machine compile_chi_bytes_to_psi(
+    chi_bytes: @[u8],
+    environment: @|chi_env|::ReceivingEnvironment,
+    psi_output: @mutable [u8],
+    tag_output: @mutable [u8]
+) -> ChiCompileOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let limits_cfg: |chi_limits|::ChiDecodeLimits = |chi_wire|::wire_default_limits();
+    let outcome: ChiCompileOutcome = match |chi_wire|::wire_decode_and_admit(chi_bytes, @limits_cfg, environment) {
+        |chi_decoder|::ChiDecodeAndAdmitOutcome::DecodeFailed { error } -> {
+            mutable err: ChiCompileOutcome = empty_outcome(CHI_COMPILE_ERR_DECODE);
+            err.decode_status = error.status;
+            err
+        },
+        |chi_decoder|::ChiDecodeAndAdmitOutcome::AdmissionRefused { refusal } -> {
+            mutable err: ChiCompileOutcome = empty_outcome(CHI_COMPILE_ERR_ADMISSION);
+            err.admission_code = refusal.code;
+            err.has_origin = refusal.origin.kind != |chi_vocab|::ORIGIN_NONE;
+            err.origin = refusal.origin;
+            err
+        },
+        |chi_decoder|::ChiDecodeAndAdmitOutcome::Admitted { chi } -> {
+            let compiled: ChiCompileOutcome = compile_admitted_chi_core(@chi, environment, psi_output, tag_output, true);
+            |chi_admission|::release_admitted_chi(move chi);
+            compiled
+        }
+    };
+    outcome
+}
+
+// Lowers an admitted `AdmittedChi` through Omega Stage 06 -> Stage 07, writing
+// the full canonical `PSIART\0\0` v5 envelope into `psiart_output`.
+public machine compile_admitted_chi_to_psiart(
+    admitted: @|chi_admission|::AdmittedChi,
+    environment: @|chi_env|::ReceivingEnvironment,
+    psiart_output: @mutable [u8],
+    tag_output: @mutable [u8]
+) -> ChiCompileOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    compile_admitted_chi_core(admitted, environment, psiart_output, tag_output, false)
+}
+
+// Decodes `CHI\0` wire bytes, admits them against `environment`, and compiles
+// through Omega Stage 06 -> Stage 07, writing the full `PSIART\0\0` v5 envelope.
+public machine compile_chi_bytes_to_psiart(
+    chi_bytes: @[u8],
+    environment: @|chi_env|::ReceivingEnvironment,
+    psiart_output: @mutable [u8],
+    tag_output: @mutable [u8]
+) -> ChiCompileOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let limits_cfg: |chi_limits|::ChiDecodeLimits = |chi_wire|::wire_default_limits();
+    let outcome: ChiCompileOutcome = match |chi_wire|::wire_decode_and_admit(chi_bytes, @limits_cfg, environment) {
+        |chi_decoder|::ChiDecodeAndAdmitOutcome::DecodeFailed { error } -> {
+            mutable err: ChiCompileOutcome = empty_outcome(CHI_COMPILE_ERR_DECODE);
+            err.decode_status = error.status;
+            err
+        },
+        |chi_decoder|::ChiDecodeAndAdmitOutcome::AdmissionRefused { refusal } -> {
+            mutable err: ChiCompileOutcome = empty_outcome(CHI_COMPILE_ERR_ADMISSION);
+            err.admission_code = refusal.code;
+            err.has_origin = refusal.origin.kind != |chi_vocab|::ORIGIN_NONE;
+            err.origin = refusal.origin;
+            err
+        },
+        |chi_decoder|::ChiDecodeAndAdmitOutcome::Admitted { chi } -> {
+            let compiled: ChiCompileOutcome = compile_admitted_chi_core(@chi, environment, psiart_output, tag_output, false);
+            |chi_admission|::release_admitted_chi(move chi);
+            compiled
+        }
+    };
+    outcome
+}

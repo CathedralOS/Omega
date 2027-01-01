@@ -82,6 +82,7 @@ machine plan_exports(
 }
 
 machine encode(
+    static_data: @[u8],
     function_count: u64,
     export_count: u64,
     state: @mutable |emit|::WasmWorkspace,
@@ -123,7 +124,7 @@ machine encode(
         },
         false -> {}
     };
-    transition cursor.status == |leb128|::CODEC_OK {
+    let code: |leb128|::EncodeResult = match cursor.status == |leb128|::CODEC_OK {
         true ->
             |module_codec|::encode_code_section(
                 output_bytes,
@@ -136,5 +137,41 @@ machine encode(
                 operations_pool
             ),
         false -> cursor
-    }
+    };
+    let outcome: |leb128|::EncodeResult = match {
+        code.status != |leb128|::CODEC_OK || static_data.length == 0 -> code,
+        section_scratch.length < 6 -> |leb128|::EncodeResult { status: |leb128|::CODEC_ERR_BUFFER_TOO_SMALL, .. },
+        _ -> {
+            // One active segment at NULL_GUARD_END in memory zero.
+            section_scratch[0] = 1;
+            section_scratch[1] = 0;
+            let address: |leb128|::EncodeResult = match state.memory {
+                |emit|::LinearMemory::Absent -> |leb128|::EncodeResult { status: |leb128|::CODEC_ERR_BUFFER_TOO_SMALL, .. },
+                |emit|::LinearMemory::Private { layout } ->
+                    match layout.is_memory64 {
+                        true -> {
+                            section_scratch[2] = 0x42;
+                            |leb128|::encode_i64_bits(section_scratch, 3, |arena|::NULL_GUARD_END)
+                        },
+                        false -> {
+                            section_scratch[2] = 0x41;
+                            |leb128|::encode_i32_bits(section_scratch, 3, |arena|::NULL_GUARD_END as u32)
+                        }
+                    }
+            };
+            match address.status == |leb128|::CODEC_OK && address.next_cursor < section_scratch.length {
+                false -> |leb128|::EncodeResult { status: |leb128|::CODEC_ERR_BUFFER_TOO_SMALL, .. },
+                true -> {
+                    section_scratch[address.next_cursor] = 0x0B;
+                    let payload: |leb128|::EncodeResult = |leb128|::encode_name_bytes(section_scratch, address.next_cursor + 1, static_data);
+                    match payload.status == |leb128|::CODEC_OK && payload.next_cursor <= section_scratch.length {
+                        false -> payload,
+                        true ->
+                            |leb128|::encode_section(output_bytes, code.next_cursor, |module_codec|::SECTION_ID_DATA, @section_scratch[..payload.next_cursor])
+                    }
+                }
+            }
+        }
+    };
+    outcome
 }

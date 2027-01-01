@@ -378,8 +378,16 @@ impl<'a> Reviewer<'a> {
         }
         if self.context.engine == crate::ExecutionEngine::Psi
             && self.context.permission_policy.is_none()
-            && terminal_semantics::hosted_program_launcher(self.context.input.module(), declaration)
-                .is_some()
+            && (terminal_semantics::hosted_program_launcher(
+                self.context.input.module(),
+                declaration,
+            )
+            .is_some()
+                || terminal_semantics::hosted_compiler_invocation(
+                    self.context.input.module(),
+                    declaration,
+                )
+                .is_some())
         {
             return Ok(());
         }

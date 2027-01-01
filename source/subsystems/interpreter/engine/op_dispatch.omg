@@ -4,6 +4,7 @@ use engine/byte_and_elem_ops.omg;
 use engine/content_and_access_ops.omg as content_ops;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use engine.omg;
+use engine/secret_operations.omg as secrets;
 use engine/indexing.omg;
 use engine/packed_simd_ops.omg;
 use engine/paths_and_views.omg as paths;
@@ -204,6 +205,10 @@ machine exec_op_payload(
     let place_result_type: u64 = site.structural_type;
     let multiplicity: u8 = site.multiplicity;
     let outcome: |engine|::OpOutcome = match tag {
+        161u8 -> |secrets|::select_scalar(reader, semantic, interpreter, site),
+        162u8 -> |secrets|::classify(reader, semantic, summary, tables, interpreter, site),
+        163u8 -> |secrets|::classify(reader, semantic, summary, tables, interpreter, site),
+        164u8 -> |secrets|::reclassify_storage(reader, semantic, summary, tables, structural_types, interpreter, site),
         // 1: IntegerConstant
         1u8 -> {
             let st_r: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
@@ -274,7 +279,7 @@ machine exec_op_payload(
         // 9: BooleanNot
         9u8 -> {
             let aid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
-            let got: |storage|::ScalarLookupResult = |storage|::frame_get_scalar(interpreter, aid.value);
+            let got: |storage|::ScalarLookupResult = |storage|::frame_read_classified(interpreter, aid.value);
             match aid.status == |codec|::CODEC_OK && got.found && has_scalar_result {
                 false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 14u8 }),
                 true ->
@@ -291,7 +296,7 @@ machine exec_op_payload(
         // 19: IntegerBitwiseNot
         19u8 -> {
             let aid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
-            let got: |storage|::ScalarLookupResult = |storage|::frame_get_scalar(interpreter, aid.value);
+            let got: |storage|::ScalarLookupResult = |storage|::frame_read_classified(interpreter, aid.value);
             let compact_ok: bool8 = |scalar_values|::is_supported_int_carrier(scalar_result_type.sub_tag, scalar_result_type.width_bits);
             let wide_ok: bool8 = |scalar_values|::is_wide_only_int_carrier(scalar_result_type.sub_tag, scalar_result_type.width_bits);
             match {
@@ -334,7 +339,7 @@ machine exec_op_payload(
         // 20: IntegerWiden, 21: IntegerExactCast
         20u8 -> {
             let aid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
-            let got: |storage|::ScalarLookupResult = |storage|::frame_get_scalar(interpreter, aid.value);
+            let got: |storage|::ScalarLookupResult = |storage|::frame_read_classified(interpreter, aid.value);
             match aid.status == |codec|::CODEC_OK && got.found && has_scalar_result {
                 false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 18u8 }),
                 true -> {
@@ -357,7 +362,7 @@ machine exec_op_payload(
                 true -> |wire|::read_id(reader, semantic),
                 false -> |wire|::ReadU64Result { status: operand_id.status, value: 0u64 }
             };
-            let operand_lookup: |storage|::ScalarLookupResult = |storage|::frame_get_scalar(interpreter, operand_id.value);
+            let operand_lookup: |storage|::ScalarLookupResult = |storage|::frame_read_classified(interpreter, operand_id.value);
             let payload_valid: bool8 = obligation_id.status == |codec|::CODEC_OK && reader.offset == site.payload_end && operand_lookup.found
                 && has_scalar_result && scalar_result_type.tag == |places|::SCALAR_INTEGER;
             match payload_valid {
@@ -1312,8 +1317,8 @@ machine exec_op_payload(
                         true -> |wire|::read_id(reader, semantic),
                         false -> |wire|::ReadU64Result { status: right_argument.status, value: 0u64 }
                     };
-                    let left_lookup: |storage|::ScalarLookupResult = |storage|::frame_get_scalar(interpreter, left_argument.value);
-                    let right_lookup: |storage|::ScalarLookupResult = |storage|::frame_get_scalar(interpreter, right_argument.value);
+                    let left_lookup: |storage|::ScalarLookupResult = |storage|::frame_read_classified(interpreter, left_argument.value);
+                    let right_lookup: |storage|::ScalarLookupResult = |storage|::frame_read_classified(interpreter, right_argument.value);
                     let left_is_int: bool8 = left_lookup.val.tag == |scalar_values|::VAL_INT || left_lookup.val.tag == |scalar_values|::VAL_WIDE_INT;
                     let right_is_int: bool8 = right_lookup.val.tag == |scalar_values|::VAL_INT || right_lookup.val.tag == |scalar_values|::VAL_WIDE_INT;
                     let obligation_operands_ok: bool8 = !has_obligation || (scalar_result_type.tag == |places|::SCALAR_INTEGER && left_is_int && right_is_int);

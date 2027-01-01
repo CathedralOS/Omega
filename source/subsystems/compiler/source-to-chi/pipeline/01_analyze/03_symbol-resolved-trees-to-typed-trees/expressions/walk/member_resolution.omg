@@ -1,3 +1,4 @@
+use secret.omg as secrecy_rules;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {omega}/language/core/collections/slice.omg as slice_ops;
 use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
@@ -856,7 +857,7 @@ machine has_variant_membership_candidate(
                         |exprs|::ExpressionNode::Membership { .. } -> true,
                         |exprs|::ExpressionNode::Binary { expression } ->
                             match expression.operator in |exprs|::BinaryOperator::And && !expression.negation {
-                                false -> false,
+                                false -> expression.operator in |exprs|::BinaryOperator::Equal || expression.operator in |exprs|::BinaryOperator::NotEqual,
                                 true ->
                                     match |dynamic_buffer|::allocate_zeroed::<|relocation|::PageHandle>(0u64) {
                                         |dynamic_buffer|::CreateOutcome::Failed -> false,
@@ -927,7 +928,7 @@ machine has_variant_membership_candidate(
                                             },
                                             false -> {}
                                         };
-                                        false
+                                        expression.operator in |exprs|::BinaryOperator::Equal || expression.operator in |exprs|::BinaryOperator::NotEqual
                                     },
                                     |exprs|::ExpressionNode::Name { .. } -> false,
                                     |exprs|::ExpressionNode::Integer { .. } -> false,
@@ -1022,7 +1023,8 @@ machine is_narrowable_binding(
     symbol != |resolved_syntax_side_table|::SYMBOL_NONE && slot < (resolved.symbol_count as u64) && slot < resolved.symbol_kind.length && (|resolved_syntax_side_table|::symbol_kind_get(
         resolved,
         slot
-    ) == |resolved_syntax_side_table|::KIND_LOCAL || |resolved_syntax_side_table|::symbol_kind_get(resolved, slot) == |resolved_syntax_side_table|::KIND_PARAMETER)
+    ) == |resolved_syntax_side_table|::KIND_LOCAL || |resolved_syntax_side_table|::symbol_kind_get(resolved, slot) == |resolved_syntax_side_table|::KIND_PARAMETER
+        || |resolved_syntax_side_table|::symbol_kind_get(resolved, slot) == |resolved_syntax_side_table|::KIND_GENERIC_PARAM)
 }
 
 machine narrowed_place_valid(
@@ -1367,7 +1369,13 @@ machine push_guard_narrowings(
                                                         )
                                                 };
                                             },
-                                            false -> {}
+                                            false -> {
+                                                match (expression.operator in |exprs|::BinaryOperator::Equal || expression.operator in |exprs|::BinaryOperator::NotEqual)
+                                                        && slot < resolved.expr_syms.length && |resolved_syntax_side_table|::expr_syms_get(resolved, slot) == 0 {
+                                                    true -> narrow_secrecy_guard(tables, resolved, typed, expression, narrow_state, overflow_entries),
+                                                    false -> {}
+                                                };
+                                            }
                                         },
                                     |exprs|::ExpressionNode::Name { .. } -> {},
                                     |exprs|::ExpressionNode::Integer { .. } -> {},
@@ -1403,6 +1411,102 @@ machine push_guard_narrowings(
 // Always opens a narrowing frame so every WORK_NARROW_PUSH_PATTERN pairs 1:1
 // with WORK_NARROW_POP. Records the matched variant head for a destructure
 // pattern before its pattern guard, arm guard, and arm body run.
+// Equality with either case fixes the const parameter for this guard.
+// Inequality selects the other case only on the installed two-case enum.
+machine narrow_secrecy_guard(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    expression: |exprs|::TableBinaryExpression,
+    narrow_state: @mutable VariantNarrowInline,
+    overflow_entries: @mutable |dynamic_buffer|::DynamicBuffer<VariantNarrowEntry>
+) {
+    let reversed: bool8 = secrecy_pattern(resolved, expression.right, expression.left);
+    let subject: |relocation|::PageHandle = match reversed {
+        true -> expression.right,
+        false -> expression.left
+    };
+    let value: |relocation|::PageHandle = match reversed {
+        true -> expression.left,
+        false -> expression.right
+    };
+    let equal: bool8 = (expression.operator in |exprs|::BinaryOperator::Equal) != expression.negation;
+    let variant: u32 = expression_symbol(resolved, value);
+    match secrecy_pattern(resolved, subject, value) && variant > 0 && (variant as u64) <= resolved.symbol_parent.length {
+        true -> {
+            let owner: u32 = |resolved_syntax_side_table|::symbol_parent_get(resolved, (variant - 1) as u64);
+            let public_case: u32 = |typed_syntax_side_table|::secrecy_case(resolved, owner, false);
+            let secret_case: u32 = |typed_syntax_side_table|::secrecy_case(resolved, owner, true);
+            match variant == public_case || variant == secret_case {
+                true -> {
+                    let selected: u32 = match (variant == public_case) == equal {
+                        true -> public_case,
+                        false -> secret_case
+                    };
+                    record_narrowed_subject(tables, resolved, typed, subject, selected, narrow_state, overflow_entries);
+                },
+                false -> {}
+            };
+        },
+        false -> {}
+    };
+}
+
+machine expression_symbol(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    handle: |relocation|::PageHandle
+) -> u32 {
+    let index: u64 = handle.arena_index as u64;
+    let outcome: u32 = match index > 0 && index <= resolved.expr_syms.length {
+        true -> |resolved_syntax_side_table|::expr_syms_get(resolved, index - 1),
+        false -> 0
+    };
+    outcome
+}
+
+machine secrecy_pattern(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    original: |relocation|::PageHandle,
+    value: |relocation|::PageHandle
+) -> bool8 {
+    |type_declarations|::lookup_symbol_kind(resolved, expression_symbol(resolved, original)) == |resolved_syntax_side_table|::KIND_GENERIC_PARAM
+        && |type_declarations|::lookup_symbol_kind(resolved, expression_symbol(resolved, value)) == |resolved_syntax_side_table|::KIND_VARIANT
+}
+
+machine refined_scalar(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    original: u32,
+    inline_entries: @[VariantNarrowEntry],
+    overflow_entries: @[VariantNarrowEntry],
+    remaining: u64,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+) -> u32
+    terminates by remaining
+{
+    let index: u64 = remaining -| 1;
+    let outcome: u32 = match {
+        remaining == 0 || original == 0 -> original,
+        index >= inline_entries.length && index - inline_entries.length >= overflow_entries.length -> 0,
+        _ -> {
+            let entry: VariantNarrowEntry = match index < inline_entries.length {
+                true -> inline_entries[index],
+                false -> overflow_entries[index - inline_entries.length]
+            };
+            let target: |secrecy_rules|::ScalarModality = |secrecy_rules|::secrecy_variant_from_symbol(resolved, entry.variant_symbol);
+            let parameter: u32 = expression_symbol(resolved, entry.receiver_expr);
+            let refined: u32 = match parameter == 0 || target in |secrecy_rules|::ScalarModality::Invalid {
+                true -> original,
+                false -> {
+                    let active: [|secrecy_rules|::SecrecyRefinement; 1] = [|secrecy_rules|::SecrecyRefinement { parameter: parameter, target: target }];
+                    |secrecy_rules|::refine_type_with_active_secrecy(@mutable typed.pool, original, @active[..])
+                }
+            };
+            refined_scalar(resolved, refined, inline_entries, overflow_entries, index, typed)
+        }
+    };
+    outcome
+}
+
 machine push_pattern_narrowing(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
@@ -1440,7 +1544,8 @@ machine push_pattern_narrowing(
                         },
                         false -> {}
                     },
-                |exprs|::MatchPattern::Value { .. } -> {},
+                |exprs|::MatchPattern::Value { value } ->
+                    record_narrowed_subject(tables, resolved, typed, subject_handle, expression_symbol(resolved, value), narrow_state, overflow_entries),
                 |exprs|::MatchPattern::Wildcard -> {}
             }
     };

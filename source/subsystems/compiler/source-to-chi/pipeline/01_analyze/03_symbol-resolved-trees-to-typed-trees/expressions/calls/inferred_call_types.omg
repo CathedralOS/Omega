@@ -1,3 +1,4 @@
+use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {stage03_typing_queries}/result_types.omg as results;
 // expressions/result_types.rs::instantiate_declared_call_result keeps
@@ -62,16 +63,23 @@ public machine complete_arguments(
                 let binding: u32 = |symbols|::find_child_by_decl_and_kind(resolved, owner, slot as u32, |symbols|::KIND_GENERIC_PARAM);
                 let direct: u32 = match offset < |types|::type_data_c(@typed.pool, written) {
                     true -> operand(@typed.pool, |types|::type_data_b(@typed.pool, written), offset),
-                    false -> infer(tables, typed, signature, binding, arguments, 0)
+                    false -> infer(tables, resolved, typed, signature, binding, arguments, 0)
                 };
-                let selected: u32 = match direct == |types|::TYPE_NONE && binding != 0 {
-                    true -> infer_const_from_array_equation(tables, resolved, owner, parameters, start, offset, binding, typed),
-                    false -> direct
+                let returned: u32 = |types|::type_data_c(@typed.pool, signature);
+                let contextual: u32 = match direct == 0 && destination != 0 && |types|::classified(@typed.pool, returned) {
+                    true -> |types|::inferred_secrecy(resolved, typed, returned, destination, binding),
+                    false -> 0
+                };
+                let selected: u32 = match {
+                    direct != 0 || binding == 0 -> direct,
+                    contextual == 0 -> infer_const_from_array_equation(tables, resolved, owner, parameters, start, offset, binding, typed),
+                    |type_declarations|::lookup_symbol_kind(resolved, contextual) == |symbols|::KIND_GENERIC_PARAM ->
+                        |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_PARAM, contextual, 0, 0),
+                    _ -> |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, contextual, 0, 0)
                 };
                 // A literal can use the destination only when this exact
                 // parameter is also the result. Stage 05 lands and range-checks
                 // the literal against the instantiated formal.
-                let returned: u32 = |types|::type_data_c(@typed.pool, signature);
                 let returns_this_binder: bool8 = |types|::type_kind(@typed.pool, returned) == |types|::TY_KIND_GENERIC_PARAM && |types|::type_data_a(
                     @typed.pool,
                     returned
@@ -98,8 +106,13 @@ public machine complete_arguments(
                     bool_dest_ok -> destination,
                     _ -> selected
                 };
+                let forwarded_secrecy: bool8 = |types|::type_kind(@typed.pool, value) == |types|::TY_KIND_GENERIC_PARAM && |types|::secret_declaration(
+                    resolved,
+                    |types|::type_data_a(@typed.pool, |type_declarations|::get_sym_type(typed, binding)),
+                    |vocabulary|::SECRET_SECRECY
+                ) && |type_declarations|::get_sym_type(typed, binding) == |type_declarations|::get_sym_type(typed, |types|::type_data_a(@typed.pool, value));
                 match {
-                    binding == 0 || (!bool_dest_ok && !closed(@typed.pool, value) && |types|::structured_argument(resolved, @typed.pool, value) == |types|::TYPE_NONE) ->
+                    binding == 0 || (!bool_dest_ok && !forwarded_secrecy && !closed(@typed.pool, value) && |types|::structured_argument(resolved, @typed.pool, value) == |types|::TYPE_NONE) ->
                         false,
                     !|types|::append_type_arg(@mutable typed.pool, value) -> {
                         |types|::record_refusal(typed, |types|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0);
@@ -527,6 +540,7 @@ public machine binding_with_extent(
 
 machine infer(
     tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @mutable |types|::TypedSyntaxSideTable,
     signature: u32,
     binder: u32,
@@ -551,9 +565,20 @@ machine infer(
                             let type_id: u32 = argument_type(tables, typed, argument_value.arena_index);
                             let found: BindingOutcome = binding_with_extent(@typed.pool, binder, formal, type_id);
                             match {
+                                |types|::classified(@typed.pool, formal) && |types|::type_data_c(@typed.pool, formal) == binder && binder != 0 -> {
+                                    let choice: u32 = |types|::inferred_secrecy(resolved, typed, formal, type_id, binder);
+                                    match {
+                                        choice == 0 -> infer(tables, resolved, typed, signature, binder, arguments, offset + 1),
+                                        |type_declarations|::lookup_symbol_kind(resolved, choice) == |symbols|::KIND_GENERIC_PARAM ->
+                                            |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_PARAM, choice, 0, 0),
+                                        _ -> |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, choice, 0, 0)
+                                    }
+                                },
+                                |types|::classified(@typed.pool, formal) && |types|::type_kind(@typed.pool, |types|::scalar_carrier(@typed.pool, formal)) == |types|::TY_KIND_GENERIC_PARAM && |types|::type_data_a(@typed.pool, |types|::scalar_carrier(@typed.pool, formal)) == binder ->
+                                    |types|::scalar_carrier(@typed.pool, type_id),
                                 found.has_u64_extent -> |types|::intern_u64_argument(@mutable typed.pool, found.u64_extent),
                                 found.type_id != |results|::RESULT_ABSENT -> found.type_id,
-                                _ -> infer(tables, typed, signature, binder, arguments, offset + 1)
+                                _ -> infer(tables, resolved, typed, signature, binder, arguments, offset + 1)
                             }
                         }
                     }

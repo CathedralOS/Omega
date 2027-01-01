@@ -27,6 +27,15 @@ pub use entry::{EstablishedEntry, establish as establish_host_entry, establish_p
 pub use host_imports::HostContext;
 
 pub use host_imports::clock::{TerminalClockEnvironment, TerminalClockSnapshot};
+pub use host_imports::compiler_invocation::{
+    CompilerChiInput, CompilerChiOrigin, CompilerDiagnosticRecord, CompilerDiagnosticSeverity,
+    CompilerInMemoryChiExpr, CompilerInMemoryChiExprNode, CompilerInMemoryChiMachine,
+    CompilerInMemoryChiModule, CompilerInMemoryChiOverflowPolicy, CompilerInMemoryChiScalarType,
+    CompilerInMemoryChiSecrecy, CompilerInMemoryChiStmt, CompilerInMemoryChiStmtNode,
+    CompilerInMemoryChiType, CompilerInvocationHost, CompilerInvocationOutcome, CompilerStatusCode,
+    CompilerTargetArchitecture, CompilerTargetEnvironment, CompilerTargetOperatingSystem,
+    TerminalCompilerInvocationDelegation,
+};
 pub use host_imports::program_launch::{
     DEFAULT_RUNTIME_PROGRAM_TIMEOUT_MS, MAX_RUNTIME_PROGRAM_TIMEOUT_MS, RuntimeProgramGrant,
     RuntimeProgramLaunchTable, TerminalProgramLaunchDelegation,
@@ -126,6 +135,7 @@ pub struct TerminalRuntimeRequest<'program> {
     pub standard_input: Option<TerminalStandardInput<'program>>, // Explicit finite replay stream; `None` supplies no stdin capability.
     pub clock: Option<TerminalClockEnvironment>,
     pub program_launch: TerminalProgramLaunchDelegation,
+    pub compiler_invocation: TerminalCompilerInvocationDelegation<'program>,
     pub guest_arguments: Vec<std::sync::Arc<str>>,
     /// `None` runs an artifact this host trusts; see [`TerminalRuntimeContainment`].
     pub containment: Option<TerminalRuntimeContainment<'program>>,
@@ -461,6 +471,7 @@ pub(crate) fn execute_installed_with_analysis<'program>(
     )?
     .with_output_limits(request.output_limits)
     .with_program_launch(request.program_launch)
+    .with_compiler_invocation(request.compiler_invocation)
     .with_guest_arguments(request.guest_arguments)
     .with_stream_to_host_stdio(stream_to_host_stdio)
     .with_allocation_account(request.containment.map(|containment| containment.account));
@@ -621,6 +632,11 @@ fn require_containable(
     {
         return Err(refuse(
             "an untrusted guest cannot access native providers or services",
+        ));
+    }
+    if request.compiler_invocation.is_granted() {
+        return Err(refuse(
+            "an untrusted guest cannot access host CompilerInvocation",
         ));
     }
     if !matches!(
@@ -1001,6 +1017,7 @@ mod containment_tests {
             standard_input: None,
             clock: None,
             program_launch: TerminalProgramLaunchDelegation::Unprovided,
+            compiler_invocation: TerminalCompilerInvocationDelegation::Unprovided,
             guest_arguments: Vec::new(),
             containment: Some(containment),
         }

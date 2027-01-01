@@ -2,6 +2,8 @@
 // that same module and derives WIT from its exported function signature.
 use {native_abstract_operations}/abstract_operation_program.omg;
 use {native_machine_forms}/entry.omg as publication;
+use lowering/operations/byte_predicate.omg;
+use lowering/const_data.omg;
 use integer_arithmetic.omg as arithmetic;
 use lowering/scalar/arithmetic.omg as arith_expose;
 use lowering/scalar/peephole.omg;
@@ -53,6 +55,8 @@ public const WASM_COMPILE_ERR_OUTPUT_BUFFER_TOO_SMALL: u8 = 15u8;
 public const WASM_COMPILE_ERR_INVALID_EXPORT_NAME: u8 = 16u8;
 public const WASM_COMPILE_ERR_SHADOW_STACK_CYCLE: u8 = 17u8;
 public const WASM_COMPILE_ERR_SHADOW_STACK_OVERFLOW: u8 = 18u8;
+const WASM_COMPILE_ERR_WIDE_INTEGER_CONSTANT: u8 = 19u8;
+const WASM_COMPILE_ERR_SECRET_VALUES: u8 = 20u8;
 public const WASM_SHADOW_STACK_RESERVE_BYTES: u64 = 1048576u64; // 1 MiB (16 Wasm pages)
 
 // WebAssembly binary format uses 32-bit unsigned indices for functions, types, locals, and ops.
@@ -708,6 +712,8 @@ machine accumulate_frame_slot(
 }
 
 machine scan_block_ops_needs(
+    actions: @[|const_data|::Action],
+    base: u64,
     operations: @[|abstract_operation_program|::AbstractOperationEntry],
     operation_index: u64,
     is_memory64: bool8,
@@ -727,9 +733,11 @@ machine scan_block_ops_needs(
             let is_utf8: bool8 = is_scan && operation.immediate_magnitude == (|abstract_operation_program|::SCAN_PRED_VALID_UTF8 as u64);
             let next_loop: bool8 = acc.need_loop_cursor || kind == |abstract_operation_program|::ADMIT_OP_BYTE_SEQUENCE_EQUAL || is_loop_scan;
             let next_utf8: bool8 = acc.need_utf8_lead || is_utf8;
-            match kind == |abstract_operation_program|::ADMIT_OP_FRAME_ADDRESS {
+            match kind == |abstract_operation_program|::ADMIT_OP_FRAME_ADDRESS && !(|const_data|::action_at(actions, base +| operation_index) in |const_data|::Action::Elided) {
                 false ->
                     scan_block_ops_needs(
+                        actions,
+                        base,
                         operations,
                         operation_index + 1u64,
                         is_memory64,
@@ -750,6 +758,8 @@ machine scan_block_ops_needs(
                                 true -> FunctionScratchNeeds { ok: false, .. },
                                 false ->
                                     scan_block_ops_needs(
+                                        actions,
+                                        base,
                                         operations,
                                         operation_index + 1u64,
                                         is_memory64,
@@ -770,6 +780,7 @@ machine scan_block_ops_needs(
 }
 
 machine scan_block_range_needs(
+    actions: @[|const_data|::Action],
     abstract_blocks: @[|abstract_operation_program|::AbstractBlockEntry],
     abstract_operations: @[|abstract_operation_program|::AbstractOperationEntry],
     block_index: u64,
@@ -789,8 +800,8 @@ machine scan_block_range_needs(
             match base > abstract_operations.length || count > abstract_operations.length - base {
                 true -> FunctionScratchNeeds { ok: false, .. },
                 false -> {
-                    let next_acc: FunctionScratchNeeds = scan_block_ops_needs(@abstract_operations[base..base + count], 0u64, is_memory64, acc);
-                    scan_block_range_needs(abstract_blocks, abstract_operations, block_index + 1u64, block_end, is_memory64, next_acc)
+                    let next_acc: FunctionScratchNeeds = scan_block_ops_needs(actions, base, @abstract_operations[base..base + count], 0u64, is_memory64, acc);
+                    scan_block_range_needs(actions, abstract_blocks, abstract_operations, block_index + 1u64, block_end, is_memory64, next_acc)
                 }
             }
         }
@@ -844,6 +855,7 @@ machine reserve_scratch_local(
 }
 
 machine bind_function_locals(
+    actions: @[|const_data|::Action],
     program: @|abstract_operation_program|::AbstractOperationProgram,
     ab_functions: @[|abstract_operation_program|::AbstractFunctionEntry],
     ab_blocks: @[|abstract_operation_program|::AbstractBlockEntry],
@@ -874,6 +886,7 @@ machine bind_function_locals(
             FunctionBindingsPlan { status: WASM_COMPILE_ERR_CAPACITY_EXCEEDED, .. },
         _ -> {
             let needs: FunctionScratchNeeds = scan_block_range_needs(
+                actions,
                 ab_blocks,
                 ab_operations,
                 start,
@@ -1217,6 +1230,7 @@ machine compare_integers(
 
 // Lowers a single scalar Psi operation into canonical Wasm instructions in `ops_pool`.
 machine lower_scalar_operation_to_wasm(
+    action: |const_data|::Action,
     operands: @[u32],
     operation: |abstract_operation_program|::AbstractOperationEntry,
     binding_count: u64,
@@ -1543,23 +1557,50 @@ machine lower_scalar_operation_to_wasm(
         },
         kind == |abstract_operation_program|::ADMIT_OP_LOAD_FIELD ->
             emit_load_field_op(ops_pool, operations_cursor, workspace.memory, @operation, binding_count, bindings),
+        kind == |abstract_operation_program|::ADMIT_OP_STORE_FIELD && (action in |const_data|::Action::Elided) -> operations_cursor,
         kind == |abstract_operation_program|::ADMIT_OP_STORE_FIELD ->
             emit_store_field_op(ops_pool, operations_cursor, workspace.memory, @operation, binding_count, bindings),
-        kind == |abstract_operation_program|::ADMIT_OP_FRAME_ADDRESS ->
-            emit_frame_address_op(
-                ops_pool,
-                operations_cursor,
-                workspace.memory,
-                @operation,
-                binding_count,
-                bindings,
-                has_frame,
-                frame_pointer_local,
-                frame_size,
-                frame_cursor
-            ),
+        kind == |abstract_operation_program|::ADMIT_OP_FRAME_ADDRESS -> {
+            let destination: LocalBinding = lookup_value_binding(bindings, binding_count, operation.result_value_id);
+            match action {
+                |const_data|::Action::Elided { address } -> {
+                    match destination.value_id == 0 || destination.val_type != |atomics|::VALTYPE_I64 || address == 0 {
+                        true -> ops_pool.length + 3u64,
+                        false -> {
+                            let value: u64 = integer_constant(ops_pool, operations_cursor, true, address);
+                            push_wasm_op(ops_pool, value, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_SET, destination.local_index))
+                        }
+                    }
+                },
+                _ -> {
+                    let allocated: u64 = emit_frame_address_op(
+                        ops_pool,
+                        operations_cursor,
+                        workspace.memory,
+                        @operation,
+                        binding_count,
+                        bindings,
+                        has_frame,
+                        frame_pointer_local,
+                        frame_size,
+                        frame_cursor
+                    );
+                    match allocated <= ops_pool.length {
+                        false -> allocated,
+                        true ->
+                            match action {
+                                |const_data|::Action::Ordinary -> allocated,
+                                |const_data|::Action::Elided { address as _ } -> ops_pool.length + 3u64,
+                                |const_data|::Action::ZeroFill { length } -> initialize_frame(ops_pool, allocated, workspace.memory, destination, 0, length),
+                                |const_data|::Action::CopyFromStatic { address, length } ->
+                                    initialize_frame(ops_pool, allocated, workspace.memory, destination, address, length)
+                            }
+                    }
+                }
+            }
+        },
         kind == |abstract_operation_program|::ADMIT_OP_SCAN_BYTE_SEQUENCE ->
-            emit_scan_byte_sequence_op(
+            |byte_predicate|::emit_scan_byte_sequence_op(
                 ops_pool,
                 operations_cursor,
                 workspace.memory,
@@ -1627,33 +1668,6 @@ machine lower_scalar_operation_to_wasm(
                     operations,
                     cursor
                 )
-        };
-        outcome
-    }
-
-    machine emit_checked_addr_operand(
-        operations: @mutable [|atomics|::WasmOp],
-        cursor: u64,
-        base: LocalBinding,
-        is_memory64: bool8
-    ) -> u64
-        requires operations.length <= WASM_INDEX_LIMIT && cursor <= operations.length + 1u64
-        ensures operations.length <= WASM_INDEX_LIMIT && result <= operations.length + 1u64
-    {
-        let outcome: u64 = match {
-            !|float_and_minmax|::is_int_val_type(base.val_type) -> operations.length + 1u64,
-            is_memory64 -> push_integer_operand(operations, cursor, base, true),
-            base.val_type == |atomics|::VALTYPE_I32 -> push_wasm_op(operations, cursor, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, base.local_index)),
-            _ -> {
-                let s0: u64 = push_wasm_op(operations, cursor, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, base.local_index));
-                let s1: u64 = push_wasm_op(operations, s0, |atomics|::wasm_op_i64(|atomics|::OP_I64_CONST, 0xFFFFFFFFu64));
-                let s2: u64 = push_wasm_op(operations, s1, |atomics|::wasm_op_simple(|atomics|::OP_I64_GT_U));
-                let s3: u64 = push_wasm_op(operations, s2, |atomics|::wasm_op_block(|atomics|::OP_IF, |atomics|::BLOCK_EMPTY));
-                let s4: u64 = push_wasm_op(operations, s3, |atomics|::wasm_op_simple(|atomics|::OP_UNREACHABLE));
-                let s5: u64 = push_wasm_op(operations, s4, |atomics|::wasm_op_simple(|atomics|::OP_END));
-                let s6: u64 = push_wasm_op(operations, s5, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, base.local_index));
-                push_wasm_op(operations, s6, |atomics|::wasm_op_simple(|atomics|::OP_I32_WRAP_I64))
-            }
         };
         outcome
     }
@@ -1765,51 +1779,6 @@ machine lower_scalar_operation_to_wasm(
         outcome
     }
 
-    machine addr_add_op(
-        is_memory64: bool8
-    ) -> u8 {
-        transition is_memory64 {
-            true -> |atomics|::OP_I64_ADD,
-            false -> |atomics|::OP_I32_ADD
-        }
-    }
-
-    machine addr_sub_op(
-        is_memory64: bool8
-    ) -> u8 {
-        transition is_memory64 {
-            true -> |atomics|::OP_I64_SUB,
-            false -> |atomics|::OP_I32_SUB
-        }
-    }
-
-    machine addr_ne_op(
-        is_memory64: bool8
-    ) -> u8 {
-        transition is_memory64 {
-            true -> |atomics|::OP_I64_NE,
-            false -> |atomics|::OP_I32_NE
-        }
-    }
-
-    machine addr_lt_u_op(
-        is_memory64: bool8
-    ) -> u8 {
-        transition is_memory64 {
-            true -> |atomics|::OP_I64_LT_U,
-            false -> |atomics|::OP_I32_LT_U
-        }
-    }
-
-    machine addr_eqz_op(
-        is_memory64: bool8
-    ) -> u8 {
-        transition is_memory64 {
-            true -> |atomics|::OP_I64_EQZ,
-            false -> |atomics|::OP_I32_EQZ
-        }
-    }
-
     machine emit_frame_address_op(
         operations: @mutable [|atomics|::WasmOp],
         cursor: u64,
@@ -1895,281 +1864,6 @@ machine lower_scalar_operation_to_wasm(
         push_wasm_op(operations, widened, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_SET, destination_local))
     }
 
-    machine emit_utf8_fail_if(
-        operations: @mutable [|atomics|::WasmOp],
-        cursor: u64,
-        destination_local: u32,
-        fail_depth: u32
-    ) -> u64
-        requires operations.length <= WASM_INDEX_LIMIT && cursor <= operations.length + 1u64
-        ensures operations.length <= WASM_INDEX_LIMIT && result <= operations.length + 1u64
-    {
-        let s0: u64 = push_wasm_op(operations, cursor, |atomics|::wasm_op_block(|atomics|::OP_IF, |atomics|::BLOCK_EMPTY));
-        let s1: u64 = push_wasm_op(operations, s0, |atomics|::wasm_op_u32(|atomics|::OP_I32_CONST, 0u32));
-        let s2: u64 = push_wasm_op(operations, s1, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_SET, destination_local));
-        let s3: u64 = push_wasm_op(operations, s2, |atomics|::wasm_op_u32(|atomics|::OP_BR, fail_depth));
-        push_wasm_op(operations, s3, |atomics|::wasm_op_simple(|atomics|::OP_END))
-    }
-
-    machine emit_utf8_load_byte(
-        operations: @mutable [|atomics|::WasmOp],
-        cursor: u64,
-        pointer: LocalBinding,
-        cursor_local: u32,
-        byte_offset: u64,
-        is_memory64: bool8
-    ) -> u64
-        requires operations.length <= WASM_INDEX_LIMIT && cursor <= operations.length + 1u64
-        ensures operations.length <= WASM_INDEX_LIMIT && result <= operations.length + 1u64
-    {
-        let s0: u64 = emit_checked_addr_operand(operations, cursor, pointer, is_memory64);
-        let s1: u64 = push_wasm_op(operations, s0, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, cursor_local));
-        let s2: u64 = push_wasm_op(operations, s1, |atomics|::wasm_op_simple(addr_add_op(is_memory64)));
-        push_wasm_op(operations, s2, |atomics|::wasm_op_mem(|atomics|::OP_I32_LOAD8_U, 0u32, byte_offset))
-    }
-
-    machine emit_utf8_check_rem(
-        operations: @mutable [|atomics|::WasmOp],
-        cursor: u64,
-        byte_length: LocalBinding,
-        cursor_local: u32,
-        destination_local: u32,
-        needed: u64,
-        is_memory64: bool8
-    ) -> u64
-        requires operations.length <= WASM_INDEX_LIMIT && cursor <= operations.length + 1u64
-        ensures operations.length <= WASM_INDEX_LIMIT && result <= operations.length + 1u64
-    {
-        let s0: u64 = emit_checked_addr_operand(operations, cursor, byte_length, is_memory64);
-        let s1: u64 = push_wasm_op(operations, s0, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, cursor_local));
-        let s2: u64 = push_wasm_op(operations, s1, |atomics|::wasm_op_simple(addr_sub_op(is_memory64)));
-        let s3: u64 = integer_constant(operations, s2, is_memory64, needed);
-        let s4: u64 = push_wasm_op(operations, s3, |atomics|::wasm_op_simple(addr_lt_u_op(is_memory64)));
-        emit_utf8_fail_if(operations, s4, destination_local, 4u32)
-    }
-
-    machine emit_utf8_check_cont(
-        operations: @mutable [|atomics|::WasmOp],
-        cursor: u64,
-        pointer: LocalBinding,
-        cursor_local: u32,
-        destination_local: u32,
-        byte_offset: u64,
-        is_memory64: bool8
-    ) -> u64
-        requires operations.length <= WASM_INDEX_LIMIT && cursor <= operations.length + 1u64
-        ensures operations.length <= WASM_INDEX_LIMIT && result <= operations.length + 1u64
-    {
-        let s0: u64 = emit_utf8_load_byte(operations, cursor, pointer, cursor_local, byte_offset, is_memory64);
-        let s1: u64 = push_wasm_op(operations, s0, |atomics|::wasm_op_u32(|atomics|::OP_I32_CONST, 0xC0u32));
-        let s2: u64 = push_wasm_op(operations, s1, |atomics|::wasm_op_simple(|atomics|::OP_I32_AND));
-        let s3: u64 = push_wasm_op(operations, s2, |atomics|::wasm_op_u32(|atomics|::OP_I32_CONST, 0x80u32));
-        let s4: u64 = push_wasm_op(operations, s3, |atomics|::wasm_op_simple(|atomics|::OP_I32_NE));
-        emit_utf8_fail_if(operations, s4, destination_local, 4u32)
-    }
-
-    machine emit_utf8_check_b1_bound(
-        operations: @mutable [|atomics|::WasmOp],
-        cursor: u64,
-        pointer: LocalBinding,
-        cursor_local: u32,
-        lead_local: u32,
-        destination_local: u32,
-        lead_match: u32,
-        bound: u32,
-        reject_when_below: bool8,
-        is_memory64: bool8
-    ) -> u64
-        requires operations.length <= WASM_INDEX_LIMIT && cursor <= operations.length + 1u64
-        ensures operations.length <= WASM_INDEX_LIMIT && result <= operations.length + 1u64
-    {
-        let s0: u64 = push_wasm_op(operations, cursor, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, lead_local));
-        let s1: u64 = push_wasm_op(operations, s0, |atomics|::wasm_op_u32(|atomics|::OP_I32_CONST, lead_match));
-        let s2: u64 = push_wasm_op(operations, s1, |atomics|::wasm_op_simple(|atomics|::OP_I32_EQ));
-        let s3: u64 = emit_utf8_load_byte(operations, s2, pointer, cursor_local, 1u64, is_memory64);
-        let s4: u64 = push_wasm_op(operations, s3, |atomics|::wasm_op_u32(|atomics|::OP_I32_CONST, bound));
-        let s5: u64 = push_wasm_op(operations, s4, |atomics|::wasm_op_simple(|atomics|::OP_I32_LT_U));
-        let s6: u64 = match reject_when_below {
-            true -> s5,
-            false -> push_wasm_op(operations, s5, |atomics|::wasm_op_simple(|atomics|::OP_I32_EQZ))
-        };
-        let s7: u64 = push_wasm_op(operations, s6, |atomics|::wasm_op_simple(|atomics|::OP_I32_AND));
-        emit_utf8_fail_if(operations, s7, destination_local, 4u32)
-    }
-
-    machine emit_utf8_advance(
-        operations: @mutable [|atomics|::WasmOp],
-        cursor: u64,
-        cursor_local: u32,
-        step: u64,
-        is_memory64: bool8
-    ) -> u64
-        requires operations.length <= WASM_INDEX_LIMIT && cursor <= operations.length + 1u64
-        ensures operations.length <= WASM_INDEX_LIMIT && result <= operations.length + 1u64
-    {
-        let s0: u64 = push_wasm_op(operations, cursor, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, cursor_local));
-        let s1: u64 = integer_constant(operations, s0, is_memory64, step);
-        let s2: u64 = push_wasm_op(operations, s1, |atomics|::wasm_op_simple(addr_add_op(is_memory64)));
-        let s3: u64 = push_wasm_op(operations, s2, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_SET, cursor_local));
-        let s4: u64 = push_wasm_op(operations, s3, |atomics|::wasm_op_u32(|atomics|::OP_BR, 1u32));
-        push_wasm_op(operations, s4, |atomics|::wasm_op_simple(|atomics|::OP_END))
-    }
-
-    machine emit_utf8_lead_range(
-        operations: @mutable [|atomics|::WasmOp],
-        cursor: u64,
-        lead_local: u32,
-        base_byte: u32,
-        span: u32
-    ) -> u64
-        requires operations.length <= WASM_INDEX_LIMIT && cursor <= operations.length + 1u64
-        ensures operations.length <= WASM_INDEX_LIMIT && result <= operations.length + 1u64
-    {
-        let s0: u64 = push_wasm_op(operations, cursor, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, lead_local));
-        let s1: u64 = push_wasm_op(operations, s0, |atomics|::wasm_op_u32(|atomics|::OP_I32_CONST, base_byte));
-        let s2: u64 = push_wasm_op(operations, s1, |atomics|::wasm_op_simple(|atomics|::OP_I32_SUB));
-        let s3: u64 = push_wasm_op(operations, s2, |atomics|::wasm_op_u32(|atomics|::OP_I32_CONST, span));
-        let s4: u64 = push_wasm_op(operations, s3, |atomics|::wasm_op_simple(|atomics|::OP_I32_LE_U));
-        push_wasm_op(operations, s4, |atomics|::wasm_op_block(|atomics|::OP_IF, |atomics|::BLOCK_EMPTY))
-    }
-
-    machine emit_scan_utf8_op(
-        operations: @mutable [|atomics|::WasmOp],
-        cursor: u64,
-        dst: LocalBinding,
-        pointer: LocalBinding,
-        byte_length: LocalBinding,
-        cursor_local: u32,
-        lead_local: u32,
-        is_memory64: bool8
-    ) -> u64
-        requires operations.length <= WASM_INDEX_LIMIT && cursor <= operations.length
-        ensures operations.length <= WASM_INDEX_LIMIT && result <= operations.length + 1u64
-    {
-        let s0: u64 = push_wasm_op(operations, cursor, |atomics|::wasm_op_u32(|atomics|::OP_I32_CONST, 1u32));
-        let s1: u64 = push_wasm_op(operations, s0, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_SET, dst.local_index));
-        let s2: u64 = push_wasm_op(operations, s1, |atomics|::wasm_op_block(|atomics|::OP_BLOCK, |atomics|::BLOCK_EMPTY));
-        let s3: u64 = emit_checked_addr_operand(operations, s2, byte_length, is_memory64);
-        let s4: u64 = push_wasm_op(operations, s3, |atomics|::wasm_op_simple(addr_eqz_op(is_memory64)));
-        let s5: u64 = push_wasm_op(operations, s4, |atomics|::wasm_op_u32(|atomics|::OP_BR_IF, 0u32));
-        let s6: u64 = integer_constant(operations, s5, is_memory64, 0u64);
-        let s7: u64 = push_wasm_op(operations, s6, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_SET, cursor_local));
-        let s8: u64 = push_wasm_op(operations, s7, |atomics|::wasm_op_block(|atomics|::OP_LOOP, |atomics|::BLOCK_EMPTY));
-        let cursor_after_block_2: u64 = push_wasm_op(operations, s8, |atomics|::wasm_op_block(|atomics|::OP_BLOCK, |atomics|::BLOCK_EMPTY));
-        let s10: u64 = emit_utf8_load_byte(operations, cursor_after_block_2, pointer, cursor_local, 0u64, is_memory64);
-        let s11: u64 = push_wasm_op(operations, s10, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_TEE, lead_local));
-        let s12: u64 = push_wasm_op(operations, s11, |atomics|::wasm_op_u32(|atomics|::OP_I32_CONST, 0x80u32));
-        let s13: u64 = push_wasm_op(operations, s12, |atomics|::wasm_op_simple(|atomics|::OP_I32_LT_U));
-        let s14: u64 = push_wasm_op(operations, s13, |atomics|::wasm_op_block(|atomics|::OP_IF, |atomics|::BLOCK_EMPTY));
-        let s15: u64 = emit_utf8_advance(operations, s14, cursor_local, 1u64, is_memory64);
-        let s16: u64 = emit_utf8_lead_range(operations, s15, lead_local, 0xC2u32, 0x1Du32);
-        let s17: u64 = emit_utf8_check_rem(operations, s16, byte_length, cursor_local, dst.local_index, 2u64, is_memory64);
-        let s18: u64 = emit_utf8_check_cont(operations, s17, pointer, cursor_local, dst.local_index, 1u64, is_memory64);
-        let s19: u64 = emit_utf8_advance(operations, s18, cursor_local, 2u64, is_memory64);
-        let s20: u64 = emit_utf8_lead_range(operations, s19, lead_local, 0xE0u32, 0x0Fu32);
-        let s21: u64 = emit_utf8_check_rem(operations, s20, byte_length, cursor_local, dst.local_index, 3u64, is_memory64);
-        let s22: u64 = emit_utf8_check_cont(operations, s21, pointer, cursor_local, dst.local_index, 1u64, is_memory64);
-        let s23: u64 = emit_utf8_check_b1_bound(operations, s22, pointer, cursor_local, lead_local, dst.local_index, 0xE0u32, 0xA0u32, true, is_memory64);
-        let s24: u64 = emit_utf8_check_b1_bound(operations, s23, pointer, cursor_local, lead_local, dst.local_index, 0xEDu32, 0xA0u32, false, is_memory64);
-        let s25: u64 = emit_utf8_check_cont(operations, s24, pointer, cursor_local, dst.local_index, 2u64, is_memory64);
-        let s26: u64 = emit_utf8_advance(operations, s25, cursor_local, 3u64, is_memory64);
-        let s27: u64 = emit_utf8_lead_range(operations, s26, lead_local, 0xF0u32, 0x04u32);
-        let s28: u64 = emit_utf8_check_rem(operations, s27, byte_length, cursor_local, dst.local_index, 4u64, is_memory64);
-        let s29: u64 = emit_utf8_check_cont(operations, s28, pointer, cursor_local, dst.local_index, 1u64, is_memory64);
-        let s30: u64 = emit_utf8_check_b1_bound(operations, s29, pointer, cursor_local, lead_local, dst.local_index, 0xF0u32, 0x90u32, true, is_memory64);
-        let s31: u64 = emit_utf8_check_b1_bound(operations, s30, pointer, cursor_local, lead_local, dst.local_index, 0xF4u32, 0x90u32, false, is_memory64);
-        let s32: u64 = emit_utf8_check_cont(operations, s31, pointer, cursor_local, dst.local_index, 2u64, is_memory64);
-        let s33: u64 = emit_utf8_check_cont(operations, s32, pointer, cursor_local, dst.local_index, 3u64, is_memory64);
-        let s34: u64 = emit_utf8_advance(operations, s33, cursor_local, 4u64, is_memory64);
-        let s35: u64 = push_wasm_op(operations, s34, |atomics|::wasm_op_u32(|atomics|::OP_I32_CONST, 0u32));
-        let s36: u64 = push_wasm_op(operations, s35, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_SET, dst.local_index));
-        let s37: u64 = push_wasm_op(operations, s36, |atomics|::wasm_op_u32(|atomics|::OP_BR, 2u32));
-        let s38: u64 = push_wasm_op(operations, s37, |atomics|::wasm_op_simple(|atomics|::OP_END));
-        let s39: u64 = emit_checked_addr_operand(operations, s38, byte_length, is_memory64);
-        let s40: u64 = push_wasm_op(operations, s39, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, cursor_local));
-        let s41: u64 = push_wasm_op(operations, s40, |atomics|::wasm_op_simple(addr_ne_op(is_memory64)));
-        let s42: u64 = push_wasm_op(operations, s41, |atomics|::wasm_op_u32(|atomics|::OP_BR_IF, 0u32));
-        let s43: u64 = push_wasm_op(operations, s42, |atomics|::wasm_op_simple(|atomics|::OP_END));
-        push_wasm_op(operations, s43, |atomics|::wasm_op_simple(|atomics|::OP_END))
-    }
-
-    machine emit_scan_byte_sequence_op(
-        operations: @mutable [|atomics|::WasmOp],
-        cursor: u64,
-        memory: LinearMemory,
-        op: @|abstract_operation_program|::AbstractOperationEntry,
-        value_binding_count: u64,
-        value_bindings: @[LocalBinding],
-        has_cursor: bool8,
-        cursor_local: u32,
-        has_lead: bool8,
-        lead_local: u32
-    ) -> u64
-        requires operations.length <= WASM_INDEX_LIMIT && value_binding_count <= WASM_INDEX_LIMIT && cursor <= operations.length
-        ensures operations.length <= WASM_INDEX_LIMIT && result <= operations.length + 3u64
-    {
-        let destination: LocalBinding = lookup_value_binding(value_bindings, value_binding_count, op.result_value_id);
-        let pointer: LocalBinding = lookup_value_binding(value_bindings, value_binding_count, op.left_value_id);
-        let byte_length: LocalBinding = lookup_value_binding(value_bindings, value_binding_count, op.right_value_id);
-        let pred: u64 = op.immediate_magnitude;
-        let outcome: u64 = match {
-            destination.value_id == 0u64 || pointer.value_id == 0u64 || byte_length.value_id == 0u64 -> operations.length + 2u64,
-            destination.val_type != |atomics|::VALTYPE_I32 || !|float_and_minmax|::is_int_val_type(pointer.val_type) || !|float_and_minmax|::is_int_val_type(byte_length.val_type) ->
-                operations.length + 3u64,
-            pred == (|abstract_operation_program|::SCAN_PRED_NON_EMPTY as u64) -> {
-                let wide: bool8 = byte_length.val_type == |atomics|::VALTYPE_I64;
-                let s0: u64 = push_wasm_op(operations, cursor, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, byte_length.local_index));
-                let s1: u64 = integer_constant(operations, s0, wide, 0u64);
-                let s2: u64 = push_wasm_op(operations, s1, |atomics|::wasm_op_simple(addr_ne_op(wide)));
-                store_integer_result(operations, s2, destination)
-            },
-            pred != (|abstract_operation_program|::SCAN_PRED_NO_NUL as u64) && pred != (|abstract_operation_program|::SCAN_PRED_ASCII_ONLY as u64) && pred != (|abstract_operation_program|::SCAN_PRED_VALID_UTF8 as u64) ->
-                operations.length + 3u64,
-            !has_cursor -> operations.length + 3u64,
-            pred == (|abstract_operation_program|::SCAN_PRED_VALID_UTF8 as u64) && !has_lead -> operations.length + 3u64,
-            _ ->
-                match memory {
-                    LinearMemory::Absent -> operations.length + 3u64,
-                    LinearMemory::Private { layout } ->
-                        match pred == (|abstract_operation_program|::SCAN_PRED_VALID_UTF8 as u64) {
-                            true -> emit_scan_utf8_op(operations, cursor, destination, pointer, byte_length, cursor_local, lead_local, layout.is_memory64),
-                            false -> {
-                                let is_mem64: bool8 = layout.is_memory64;
-                                let s0: u64 = push_wasm_op(operations, cursor, |atomics|::wasm_op_u32(|atomics|::OP_I32_CONST, 1u32));
-                                let s1: u64 = push_wasm_op(operations, s0, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_SET, destination.local_index));
-                                let s2: u64 = push_wasm_op(operations, s1, |atomics|::wasm_op_block(|atomics|::OP_BLOCK, |atomics|::BLOCK_EMPTY));
-                                let s3: u64 = emit_checked_addr_operand(operations, s2, byte_length, is_mem64);
-                                let s4: u64 = push_wasm_op(operations, s3, |atomics|::wasm_op_simple(addr_eqz_op(is_mem64)));
-                                let s5: u64 = push_wasm_op(operations, s4, |atomics|::wasm_op_u32(|atomics|::OP_BR_IF, 0u32));
-                                let s6: u64 = integer_constant(operations, s5, is_mem64, 0u64);
-                                let s7: u64 = push_wasm_op(operations, s6, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_SET, cursor_local));
-                                let s8: u64 = push_wasm_op(operations, s7, |atomics|::wasm_op_block(|atomics|::OP_LOOP, |atomics|::BLOCK_EMPTY));
-                                let s9: u64 = emit_utf8_load_byte(operations, s8, pointer, cursor_local, 0u64, is_mem64);
-                                let s10: u64 = match pred == (|abstract_operation_program|::SCAN_PRED_NO_NUL as u64) {
-                                    true -> push_wasm_op(operations, s9, |atomics|::wasm_op_simple(|atomics|::OP_I32_EQZ)),
-                                    false -> {
-                                        let m0: u64 = push_wasm_op(operations, s9, |atomics|::wasm_op_u32(|atomics|::OP_I32_CONST, 0x80u32));
-                                        push_wasm_op(operations, m0, |atomics|::wasm_op_simple(|atomics|::OP_I32_AND))
-                                    }
-                                };
-                                let s11: u64 = emit_utf8_fail_if(operations, s10, destination.local_index, 2u32);
-                                let s12: u64 = push_wasm_op(operations, s11, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, cursor_local));
-                                let s13: u64 = integer_constant(operations, s12, is_mem64, 1u64);
-                                let s14: u64 = push_wasm_op(operations, s13, |atomics|::wasm_op_simple(addr_add_op(is_mem64)));
-                                let s15: u64 = push_wasm_op(operations, s14, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_SET, cursor_local));
-                                let s16: u64 = emit_checked_addr_operand(operations, s15, byte_length, is_mem64);
-                                let s17: u64 = push_wasm_op(operations, s16, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, cursor_local));
-                                let s18: u64 = push_wasm_op(operations, s17, |atomics|::wasm_op_simple(addr_ne_op(is_mem64)));
-                                let s19: u64 = push_wasm_op(operations, s18, |atomics|::wasm_op_u32(|atomics|::OP_BR_IF, 0u32));
-                                let s20: u64 = push_wasm_op(operations, s19, |atomics|::wasm_op_simple(|atomics|::OP_END));
-                                push_wasm_op(operations, s20, |atomics|::wasm_op_simple(|atomics|::OP_END))
-                            }
-                        }
-                }
-        };
-        outcome
-    }
-
     machine emit_byte_sequence_equal_op(
         operations_arguments: @[u32],
         operations: @mutable [|atomics|::WasmOp],
@@ -2251,10 +1945,10 @@ machine lower_scalar_operation_to_wasm(
         let s12: u64 = integer_constant(operations, s11, is_memory64, 0u64);
         let s13: u64 = push_wasm_op(operations, s12, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_SET, cursor_local));
         let s14: u64 = push_wasm_op(operations, s13, |atomics|::wasm_op_block(|atomics|::OP_LOOP, |atomics|::BLOCK_EMPTY));
-        let s15: u64 = emit_utf8_load_byte(operations, s14, pointer_a, cursor_local, 0u64, is_memory64);
-        let s16: u64 = emit_utf8_load_byte(operations, s15, pointer_b, cursor_local, 0u64, is_memory64);
+        let s15: u64 = |byte_predicate|::emit_utf8_load_byte(operations, s14, pointer_a, cursor_local, 0u64, is_memory64);
+        let s16: u64 = |byte_predicate|::emit_utf8_load_byte(operations, s15, pointer_b, cursor_local, 0u64, is_memory64);
         let s17: u64 = push_wasm_op(operations, s16, |atomics|::wasm_op_simple(|atomics|::OP_I32_NE));
-        let s18: u64 = emit_utf8_fail_if(operations, s17, dst.local_index, 2u32);
+        let s18: u64 = |byte_predicate|::emit_utf8_fail_if(operations, s17, dst.local_index, 2u32);
         let s19: u64 = push_wasm_op(operations, s18, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, cursor_local));
         let s20: u64 = integer_constant(operations, s19, is_memory64, 1u64);
         let s21: u64 = push_wasm_op(operations, s20, |atomics|::wasm_op_simple(addr_add_op(is_memory64)));
@@ -2486,6 +2180,7 @@ machine decode_op_status(
 }
 
 machine lower_block_operations_loop(
+    actions: @[|const_data|::Action],
     instructions: @[|abstract_operation_program|::AbstractOperationEntry],
     operands: @[u32],
     abs_first_operation: u64,
@@ -2524,6 +2219,7 @@ machine lower_block_operations_loop(
             let abs_operation_index: u64 = abs_first_operation + operation_offset;
             let operation: |abstract_operation_program|::AbstractOperationEntry = instructions[abs_operation_index];
             let next_cursor: u64 = lower_scalar_operation_to_wasm(
+                |const_data|::action_at(actions, abs_operation_index),
                 operands,
                 operation,
                 binding_count,
@@ -2546,6 +2242,7 @@ machine lower_block_operations_loop(
                 true -> next_cursor,
                 false ->
                     lower_block_operations_loop(
+                        actions,
                         instructions,
                         operands,
                         abs_first_operation,
@@ -3038,9 +2735,13 @@ public machine validate_function_wasm_ops(
             kind == |atomics|::OP_LOCAL_SET || kind == |atomics|::OP_GLOBAL_SET -> |validator|::stack_pop_expect(@stack_values[..], @ctrl_frames[..], stack, ty),
             kind == |atomics|::OP_LOCAL_TEE || kind == |atomics|::OP_MEMORY_GROW ->
                 check_unary_op(stack, ty, ty, function_types, value_type_pool, locals_pool, operations_pool, stack_values, ctrl_frames),
-            kind == |atomics|::OP_MEMORY_COPY -> {
+            kind == |atomics|::OP_MEMORY_COPY || kind == |atomics|::OP_MEMORY_FILL -> {
                 let length: |validator|::StackCheckerState = |validator|::stack_pop_expect(@stack_values[..], @ctrl_frames[..], stack, ty);
-                let source: |validator|::StackCheckerState = |validator|::stack_pop_expect(@stack_values[..], @ctrl_frames[..], length, ty);
+                let source_type: u8 = match kind == |atomics|::OP_MEMORY_FILL {
+                    true -> |atomics|::VALTYPE_I32,
+                    false -> ty
+                };
+                let source: |validator|::StackCheckerState = |validator|::stack_pop_expect(@stack_values[..], @ctrl_frames[..], length, source_type);
                 |validator|::stack_pop_expect(@stack_values[..], @ctrl_frames[..], source, ty)
             },
             _ -> mismatch(stack)
@@ -3070,6 +2771,8 @@ public machine validate_function_wasm_ops(
             LinearMemory::Absent -> mismatch(stack),
             LinearMemory::Private { layout } -> {
                 let valid: bool8 = match operation.kind {
+                    |atomics|::OP_MEMORY_FILL ->
+                        operation.imm0 == 0 && operation.imm_len == 1 && operation.prefix == |atomics|::PREFIX_MISC_FC && operation.subopcode == |atomics|::SUBOP_MEMORY_FILL,
                     |atomics|::OP_MEMORY_COPY ->
                         operation.imm0 == 0 && operation.imm1 == 0 && operation.imm_len == 2 && operation.prefix == |atomics|::PREFIX_MISC_FC
                             && operation.subopcode == 10,
@@ -3581,7 +3284,7 @@ public machine validate_function_wasm_ops(
         let is_frame: bool8 = kind == |atomics|::OP_LOOP || kind == |atomics|::OP_BLOCK || kind == |atomics|::OP_IF;
         let is_local: bool8 = kind == |atomics|::OP_LOCAL_GET || kind == |atomics|::OP_LOCAL_SET || kind == |atomics|::OP_LOCAL_TEE;
         let is_memory: bool8 = kind == |atomics|::OP_GLOBAL_GET || kind == |atomics|::OP_GLOBAL_SET || kind == |atomics|::OP_MEMORY_SIZE || kind == |atomics|::OP_MEMORY_GROW
-            || kind == |atomics|::OP_MEMORY_COPY;
+            || kind == |atomics|::OP_MEMORY_COPY || kind == |atomics|::OP_MEMORY_FILL;
         let outcome: |validator|::StackCheckerState = match {
             is_frame -> open_frame(checker_state, instruction, function_types, value_type_pool, locals_pool, operations_pool, stack_values, ctrl_frames),
             is_local -> {
@@ -4029,6 +3732,7 @@ machine compact_opt_and_validate_function(
 // Determine the reachable scopes before assigning locals. Only the
 // dispatch fallback reserves a local for a program counter.
 machine lower_one_machine_to_wasm(
+    actions: @[|const_data|::Action],
     program: @|abstract_operation_program|::AbstractOperationProgram,
     abstract_functions: @[|abstract_operation_program|::AbstractFunctionEntry],
     abstract_blocks: @[|abstract_operation_program|::AbstractBlockEntry],
@@ -4133,6 +3837,7 @@ machine lower_one_machine_to_wasm(
     };
     let has_memory: bool8 = (workspace.memory in LinearMemory::Private) == true;
     let plan: FunctionBindingsPlan = bind_function_locals(
+        actions,
         program,
         abstract_functions,
         abstract_blocks,
@@ -4203,6 +3908,7 @@ machine lower_one_machine_to_wasm(
                     };
                     mutable frame_cursor: u64 = 0u64;
                     let body: OpCursorResult = lower_blocks(
+                        actions,
                         program,
                         abstract_functions,
                         abstract_blocks,
@@ -4275,6 +3981,7 @@ machine lower_one_machine_to_wasm(
 }
 
 machine lower_blocks(
+    actions: @[|const_data|::Action],
     program: @|abstract_operation_program|::AbstractOperationProgram,
     abstract_functions: @[|abstract_operation_program|::AbstractFunctionEntry],
     abstract_blocks: @[|abstract_operation_program|::AbstractBlockEntry],
@@ -4333,6 +4040,7 @@ machine lower_blocks(
                     OpCursorResult { status: WASM_COMPILE_ERR_UNSUPPORTED_PSI_SHAPE, .. },
                 _ -> {
                     let raw: u64 = lower_block_operations_loop(
+                        actions,
                         @abstract_operations[..],
                         @ab_arguments[..],
                         start,
@@ -4386,6 +4094,7 @@ machine lower_blocks(
                                     };
                                     let close: u64 = brackets(operations_pool, exit.next_ops_cursor, flow, flow_scopes, 0, ends, false);
                                     lower_blocks(
+                                        actions,
                                         program,
                                         abstract_functions,
                                         abstract_blocks,
@@ -5263,6 +4972,7 @@ public machine verify_shadow_stack_wcsu(
 }
 
 machine collect_shadow_stack_edges(
+    actions: @[|const_data|::Action],
     summary: @|abstract_operation_program|::AbstractOperationProgram,
     ab_functions: @[|abstract_operation_program|::AbstractFunctionEntry],
     ab_blocks: @[|abstract_operation_program|::AbstractBlockEntry],
@@ -5291,6 +5001,7 @@ machine collect_shadow_stack_edges(
             match bstart <= ab_blocks.length && blen <= ab_blocks.length - bstart {
                 true -> {
                     let needs: FunctionScratchNeeds = scan_block_range_needs(
+                        actions,
                         ab_blocks,
                         ab_operations,
                         bstart,
@@ -5325,6 +5036,7 @@ machine collect_shadow_stack_edges(
                 false -> {}
             };
             collect_shadow_stack_edges(
+                actions,
                 summary,
                 ab_functions,
                 ab_blocks,
@@ -5493,6 +5205,7 @@ machine collect_shadow_stack_edges(
 }
 
 machine verify_program_shadow_stack_wcsu(
+    actions: @[|const_data|::Action],
     summary: @|abstract_operation_program|::AbstractOperationProgram,
     abstract_functions: @[|abstract_operation_program|::AbstractFunctionEntry],
     abstract_blocks: @[|abstract_operation_program|::AbstractBlockEntry],
@@ -5529,6 +5242,7 @@ machine verify_program_shadow_stack_wcsu(
                         LinearMemory::Private { layout } -> layout.is_memory64
                     };
                     collect_shadow_stack_edges(
+                        actions,
                         summary,
                         abstract_functions,
                         abstract_blocks,
@@ -6501,6 +6215,32 @@ machine alloc_flow_buffers(
     outcome
 }
 
+// Wasm has no admitted DIT/DOIT timing model. Check every function
+// before any local optimization can erase a classification operation.
+machine target_refusal(
+    operations: @[|abstract_operation_program|::AbstractOperationEntry],
+    index: u64,
+    refusal: u8
+) -> u8
+    requires index <= operations.length
+    terminates by operations.length - index
+{
+    let outcome: u8 = match index == operations.length {
+        true -> refusal,
+        false -> {
+            let operation: |abstract_operation_program|::AbstractOperationEntry = operations[index];
+            match {
+                |abstract_operation_program|::is_secret_oblivious_op(operation.operation_kind) -> WASM_COMPILE_ERR_SECRET_VALUES,
+                // integer_type returns INVALID for widths outside the admitted 1..64 range.
+                operation.operation_kind == |abstract_operation_program|::ADMIT_OP_CONST_INT && operation.result_scalar_type == |abstract_operation_program|::SCALAR_TYPE_INVALID ->
+                    target_refusal(operations, index + 1, WASM_COMPILE_ERR_WIDE_INTEGER_CONSTANT),
+                _ -> target_refusal(operations, index + 1, refusal)
+            }
+        }
+    };
+    outcome
+}
+
 public machine emit_program(
     mode: CoreEntry,
     export_name_bytes: @[u8],
@@ -6517,50 +6257,104 @@ public machine emit_program(
 ) -> CompiledWasmModule
     reaches |virtual_memory|::OsPageMemory
 {
-    workspace.memory = match mode {
-        CoreEntry::Function -> LinearMemory::Absent,
-        CoreEntry::Process { memory64 } -> LinearMemory::Private {
-                layout: |arena|::finalize_memory_layout(memory64, false, false, 0, 0)
-            },
-        CoreEntry::Component { surface as _ } -> LinearMemory::Private {
-                layout: |arena|::finalize_memory_layout(false, false, false, 0, 0)
-            }
+    let refusal: u8 = match {
+        summary.refusal_code == |abstract_operation_program|::ADMIT_REFUSAL_SECRET_LEAK -> WASM_COMPILE_ERR_SECRET_VALUES,
+        summary.operation_count > ab_operations.length || summary.operation_count > WASM_INDEX_LIMIT -> WASM_COMPILE_ERR_UNSUPPORTED_PSI_SHAPE,
+        _ -> target_refusal(@ab_operations[..summary.operation_count], 0, WASM_COMPILE_OK)
     };
     workspace.machine_func_count = 0u64;
     let outcome: CompiledWasmModule = match {
+        refusal != WASM_COMPILE_OK -> failed_module(refusal, |validator|::VALIDATE_OK),
         export_name_bytes.length == 0 || export_name_bytes.length > WASM_INDEX_LIMIT - 32u64 ->
             failed_module(WASM_COMPILE_ERR_INVALID_EXPORT_NAME, |validator|::VALIDATE_OK),
         !summary.admitted || summary.target_arch != |abstract_operation_program|::TARGET_ARCH_WASM || summary.function_count == 0 || summary.function_count > WASM_INDEX_LIMIT - 2u64 || ab_functions.length < summary.function_count ->
             failed_module(WASM_COMPILE_ERR_UNSUPPORTED_PSI_SHAPE, |validator|::VALIDATE_OK),
         _ -> {
-            match alloc_core_buffers(
-                    summary.function_count,
-                    summary.scalar_types.count,
-                    summary.operation_count,
-                    summary.block_count,
-                    summary.arguments.count,
-                    summary.bindings.count,
-                    export_name_bytes.length,
-                    wasm_output.length,
-                    ab_operations
-                ) {
-                CoreAllocOutcome::Failed -> failed_module(WASM_COMPILE_ERR_CAPACITY_EXCEEDED, |validator|::VALIDATE_OK),
-                CoreAllocOutcome::Ok { bufs as core_bufs } ->
-                    emit_program_with_core(
-                        mode,
-                        export_name_bytes,
-                        summary,
-                        ab_functions,
-                        ab_blocks,
-                        ab_terminators,
-                        ab_operations,
-                        ab_bindings,
-                        ab_arguments,
-                        ab_types,
-                        workspace,
-                        wasm_output,
-                        move core_bufs
-                    )
+            let count: u64 = summary.operation_count;
+            let capacity: u64 = clamp_u64(
+                clamp_u64(wasm_output.length, 16777216u64),
+                clamped_mul8(clamped_mul2(clamp_u64(count, WASM_INDEX_LIMIT), WASM_INDEX_LIMIT), WASM_INDEX_LIMIT)
+            );
+            match |dynamic_buffer|::allocate_zeroed::<|const_data|::Action>(count) {
+                |dynamic_buffer|::CreateOutcome::Failed -> failed_module(WASM_COMPILE_ERR_CAPACITY_EXCEEDED, |validator|::VALIDATE_OK),
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as action_storage } -> {
+                    mutable plan: |dynamic_buffer|::DynamicBuffer<|const_data|::Action> = move action_storage;
+                    let actions: @mutable [|const_data|::Action] = |dynamic_buffer|::as_mut_slice::<|const_data|::Action>(@mutable plan);
+                    let result_module: CompiledWasmModule = match |dynamic_buffer|::allocate_zeroed::<u8>(capacity) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> failed_module(WASM_COMPILE_ERR_CAPACITY_EXCEEDED, |validator|::VALIDATE_OK),
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as byte_storage } -> {
+                            mutable data_buffer: |dynamic_buffer|::DynamicBuffer<u8> = move byte_storage;
+                            let storage: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable data_buffer);
+                            let used: u64 = match (mode in CoreEntry::Function) || storage.length > WASM_INDEX_LIMIT {
+                                true -> 0,
+                                false ->
+                                    |const_data|::pre_intern(
+                                        @ab_functions[..summary.function_count],
+                                        ab_blocks,
+                                        ab_terminators,
+                                        ab_operations,
+                                        actions,
+                                        storage,
+                                        0,
+                                        0
+                                    )
+                            };
+                            let compiled: CompiledWasmModule = match used <= storage.length && used <= 16777216u64 {
+                                false -> failed_module(WASM_COMPILE_ERR_CAPACITY_EXCEEDED, |validator|::VALIDATE_OK),
+                                true -> {
+                                    let static_data: @[u8] = @storage[..used];
+                                    workspace.memory = match mode {
+                                        CoreEntry::Function -> LinearMemory::Absent,
+                                        CoreEntry::Process { memory64 } ->
+                                            LinearMemory::Private {
+                                                layout: |arena|::finalize_memory_layout(memory64, false, false, 0, used)
+                                            },
+                                        CoreEntry::Component { surface as _ } ->
+                                            LinearMemory::Private {
+                                                layout: |arena|::finalize_memory_layout(false, false, false, 0, used)
+                                            }
+                                    };
+
+                                    match alloc_core_buffers(
+                                            summary.function_count,
+                                            summary.scalar_types.count,
+                                            summary.operation_count,
+                                            summary.block_count,
+                                            summary.arguments.count,
+                                            summary.bindings.count,
+                                            export_name_bytes.length,
+                                            wasm_output.length,
+                                            ab_operations
+                                        ) {
+                                        CoreAllocOutcome::Failed -> failed_module(WASM_COMPILE_ERR_CAPACITY_EXCEEDED, |validator|::VALIDATE_OK),
+                                        CoreAllocOutcome::Ok { bufs as core_bufs } ->
+                                            emit_program_with_core(
+                                                static_data,
+                                                @actions[..],
+                                                mode,
+                                                export_name_bytes,
+                                                summary,
+                                                ab_functions,
+                                                ab_blocks,
+                                                ab_terminators,
+                                                ab_operations,
+                                                ab_bindings,
+                                                ab_arguments,
+                                                ab_types,
+                                                workspace,
+                                                wasm_output,
+                                                move core_bufs
+                                            )
+                                    }
+                                }
+                            };
+                            |dynamic_buffer|::release::<u8>(move data_buffer);
+                            compiled
+                        }
+                    };
+                    |dynamic_buffer|::release::<|const_data|::Action>(move plan);
+                    result_module
+                }
             }
         }
     };
@@ -6568,6 +6362,8 @@ public machine emit_program(
 }
 
 machine emit_program_with_core(
+    static_data: @[u8],
+    actions: @[|const_data|::Action],
     mode: CoreEntry,
     export_name_bytes: @[u8],
     summary: @|abstract_operation_program|::AbstractOperationProgram,
@@ -6593,6 +6389,8 @@ machine emit_program_with_core(
         },
         FlowAllocOutcome::Ok { bufs as flow_bufs } ->
             emit_program_bound(
+                static_data,
+                actions,
                 mode,
                 export_name_bytes,
                 summary,
@@ -6653,6 +6451,8 @@ machine finish_compiled_wasm_module(
 }
 
 machine emit_program_bound(
+    static_data: @[u8],
+    actions: @[|const_data|::Action],
     mode: CoreEntry,
     export_name_bytes: @[u8],
     summary: @|abstract_operation_program|::AbstractOperationProgram,
@@ -6747,6 +6547,7 @@ machine emit_program_bound(
                 !found || index >= summary.function_count -> failed_module(WASM_COMPILE_ERR_MISSING_ENTRY_MACHINE, |validator|::VALIDATE_OK),
                 _ -> {
                     let wcsu_error: u8 = verify_program_shadow_stack_wcsu(
+                        actions,
                         summary,
                         abstract_functions,
                         abstract_blocks,
@@ -6764,6 +6565,7 @@ machine emit_program_bound(
                         true -> failed_module(wcsu_error, |validator|::VALIDATE_OK),
                         false -> {
                             let lower_all: LowerFunctionResult = lower_all_machines_with_opt(
+                                actions,
                                 summary,
                                 abstract_functions,
                                 abstract_blocks,
@@ -6867,6 +6669,7 @@ machine emit_program_bound(
                                         true -> failed_module(WASM_COMPILE_ERR_INVALID_EXPORT_NAME, |validator|::VALIDATE_OK),
                                         false -> {
                                             let encode_result: |leb128|::EncodeResult = |core_module|::encode(
+                                                static_data,
                                                 emitted_count,
                                                 exports,
                                                 workspace,
@@ -6936,6 +6739,7 @@ machine emit_program_bound(
 }
 
 machine lower_all_machines_with_opt(
+    actions: @[|const_data|::Action],
     summary: @|abstract_operation_program|::AbstractOperationProgram,
     abstract_functions: @[|abstract_operation_program|::AbstractFunctionEntry],
     abstract_blocks: @[|abstract_operation_program|::AbstractBlockEntry],
@@ -7012,6 +6816,7 @@ machine lower_all_machines_with_opt(
                     let read_counts: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable read_buffer);
                     let removed_mask: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable mask_buffer);
                     let result: LowerFunctionResult = lower_all_machines_with_local_opt(
+                        actions,
                         read_capacity,
                         summary,
                         abstract_functions,
@@ -7066,6 +6871,7 @@ machine lower_all_machines_with_opt(
 }
 
 machine lower_all_machines_with_local_opt(
+    actions: @[|const_data|::Action],
     slot_capacity: u64,
     summary: @|abstract_operation_program|::AbstractOperationProgram,
     abstract_functions: @[|abstract_operation_program|::AbstractFunctionEntry],
@@ -7145,6 +6951,7 @@ machine lower_all_machines_with_local_opt(
                     let opt_slots: @mutable [|peephole|::LocalPropSlot] = |dynamic_buffer|::as_mut_slice::<|peephole|::LocalPropSlot>(@mutable slot_buffer);
                     let opt_scopes: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable scope_buffer);
                     let result: LowerFunctionResult = lower_all_machines_with_reductions(
+                        actions,
                         summary,
                         abstract_functions,
                         abstract_blocks,
@@ -7200,6 +7007,7 @@ machine lower_all_machines_with_local_opt(
 }
 
 machine lower_all_machines_with_reductions(
+    actions: @[|const_data|::Action],
     summary: @|abstract_operation_program|::AbstractOperationProgram,
     abstract_functions: @[|abstract_operation_program|::AbstractFunctionEntry],
     abstract_blocks: @[|abstract_operation_program|::AbstractBlockEntry],
@@ -7287,6 +7095,7 @@ machine lower_all_machines_with_reductions(
                     let red_terms: @mutable [|reductions|::ReductionTerm] = |dynamic_buffer|::as_mut_slice::<|reductions|::ReductionTerm>(@mutable term_buffer);
                     let red_output_operations: @mutable [|atomics|::WasmOp] = |dynamic_buffer|::as_mut_slice::<|atomics|::WasmOp>(@mutable red_operations_buffer);
                     let result: LowerFunctionResult = lower_all_machines_loop(
+                        actions,
                         summary,
                         abstract_functions,
                         abstract_blocks,
@@ -8215,6 +8024,7 @@ machine expose_arithmetic_across_functions(
 }
 
 machine lower_all_machines_loop(
+    actions: @[|const_data|::Action],
     summary: @|abstract_operation_program|::AbstractOperationProgram,
     abstract_functions: @[|abstract_operation_program|::AbstractFunctionEntry],
     abstract_blocks: @[|abstract_operation_program|::AbstractBlockEntry],
@@ -8295,6 +8105,7 @@ machine lower_all_machines_loop(
             },
         false -> {
             let one_result: LowerFunctionResult = lower_one_machine_to_wasm(
+                actions,
                 summary,
                 abstract_functions,
                 abstract_blocks,
@@ -8354,6 +8165,7 @@ machine lower_all_machines_loop(
                         has_name: false
                     };
                     lower_all_machines_loop(
+                        actions,
                         summary,
                         abstract_functions,
                         abstract_blocks,
@@ -8711,6 +8523,94 @@ machine emit_component_with_name(
                     result
                 }
             }
+        }
+    };
+    outcome
+}
+
+machine emit_checked_addr_operand(
+    operations: @mutable [|atomics|::WasmOp],
+    cursor: u64,
+    base: LocalBinding,
+    is_memory64: bool8
+) -> u64
+    requires operations.length <= WASM_INDEX_LIMIT && cursor <= operations.length + 1u64
+    ensures operations.length <= WASM_INDEX_LIMIT && result <= operations.length + 1u64
+{
+    let outcome: u64 = match {
+        !|float_and_minmax|::is_int_val_type(base.val_type) -> operations.length + 1u64,
+        is_memory64 -> push_integer_operand(operations, cursor, base, true),
+        base.val_type == |atomics|::VALTYPE_I32 -> push_wasm_op(operations, cursor, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, base.local_index)),
+        _ -> {
+            let s0: u64 = push_wasm_op(operations, cursor, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, base.local_index));
+            let s1: u64 = push_wasm_op(operations, s0, |atomics|::wasm_op_i64(|atomics|::OP_I64_CONST, 0xFFFFFFFFu64));
+            let s2: u64 = push_wasm_op(operations, s1, |atomics|::wasm_op_simple(|atomics|::OP_I64_GT_U));
+            let s3: u64 = push_wasm_op(operations, s2, |atomics|::wasm_op_block(|atomics|::OP_IF, |atomics|::BLOCK_EMPTY));
+            let s4: u64 = push_wasm_op(operations, s3, |atomics|::wasm_op_simple(|atomics|::OP_UNREACHABLE));
+            let s5: u64 = push_wasm_op(operations, s4, |atomics|::wasm_op_simple(|atomics|::OP_END));
+            let s6: u64 = push_wasm_op(operations, s5, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, base.local_index));
+            push_wasm_op(operations, s6, |atomics|::wasm_op_simple(|atomics|::OP_I32_WRAP_I64))
+        }
+    };
+    outcome
+}
+
+machine addr_add_op(
+    is_memory64: bool8
+) -> u8 {
+    transition is_memory64 {
+        true -> |atomics|::OP_I64_ADD,
+        false -> |atomics|::OP_I32_ADD
+    }
+}
+
+machine addr_ne_op(
+    is_memory64: bool8
+) -> u8 {
+    transition is_memory64 {
+        true -> |atomics|::OP_I64_NE,
+        false -> |atomics|::OP_I32_NE
+    }
+}
+
+machine addr_eqz_op(
+    is_memory64: bool8
+) -> u8 {
+    transition is_memory64 {
+        true -> |atomics|::OP_I64_EQZ,
+        false -> |atomics|::OP_I32_EQZ
+    }
+}
+
+machine initialize_frame(
+    operations: @mutable [|atomics|::WasmOp],
+    cursor: u64,
+    memory: LinearMemory,
+    destination: LocalBinding,
+    address: u64,
+    length: u64
+) -> u64
+    requires operations.length <= WASM_INDEX_LIMIT && cursor <= operations.length
+    ensures operations.length <= WASM_INDEX_LIMIT && result <= operations.length + 3u64
+{
+    let outcome: u64 = match memory {
+        LinearMemory::Absent -> operations.length + 3u64,
+        LinearMemory::Private { layout } -> {
+            let target: u64 = emit_checked_addr_operand(operations, cursor, destination, layout.is_memory64);
+            let source: u64 = integer_constant(operations, target, address != 0 && layout.is_memory64, address);
+            let size: u64 = integer_constant(operations, source, layout.is_memory64, length);
+            let bulk: |atomics|::WasmOp = match address == 0 {
+                true ->
+                    |atomics|::WasmOp {
+                        kind: |atomics|::OP_MEMORY_FILL,
+                        prefix: |atomics|::PREFIX_MISC_FC,
+                        subopcode: |atomics|::SUBOP_MEMORY_FILL,
+                        imm_len: 1,
+                        ..
+                    },
+                false -> |atomics|::wasm_op_memory_copy(0, 0)
+            };
+            push_wasm_op(operations, size, bulk)
         }
     };
     outcome

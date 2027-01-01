@@ -46,6 +46,7 @@ macro_rules! import_signature_via_clone {
 
 #[path = "clock/clock.rs"]
 pub(super) mod clock;
+pub(super) mod compiler_invocation;
 mod embedding;
 #[path = "filesystem/filesystem.rs"]
 mod filesystem;
@@ -200,7 +201,10 @@ impl HostBoundarySelections {
             }
         }
         for declaration in &program.module().interfaces.boundary_machines {
-            if terminal_semantics::hosted_program_launcher(program.module(), declaration).is_some()
+            if (terminal_semantics::hosted_program_launcher(program.module(), declaration)
+                .is_some()
+                || terminal_semantics::hosted_compiler_invocation(program.module(), declaration)
+                    .is_some())
                 && !selections.imports.contains(&declaration.id)
             {
                 selections.imports.push(declaration.id);
@@ -487,6 +491,7 @@ pub struct HostContext<'host> {
     host_directory: Option<std::sync::Arc<std::path::Path>>, // Set only for `HostDirectory`; also sets the native sponsor's cwd.
     mapped_directories: Option<platform_custody::directory_mappings::DirectoryMappings>, // Set only for `Mapped`; mutually exclusive with native sponsor.
     program_launch: program_launch::TerminalProgramLaunchDelegation,
+    compiler_invocation: compiler_invocation::TerminalCompilerInvocationDelegation<'host>,
     guest_arguments: Option<Vec<std::sync::Arc<str>>>,
     allocations: std::sync::Arc<std::sync::Mutex<allocation::AllocationValues>>, // Shared emulated heap/VM allocation table; charged to containment account when present.
 }
@@ -504,6 +509,14 @@ impl<'host> HostContext<'host> {
         program_launch: program_launch::TerminalProgramLaunchDelegation,
     ) -> Self {
         self.program_launch = program_launch;
+        self
+    }
+
+    pub(crate) fn with_compiler_invocation(
+        mut self,
+        compiler_invocation: compiler_invocation::TerminalCompilerInvocationDelegation<'host>,
+    ) -> Self {
+        self.compiler_invocation = compiler_invocation;
         self
     }
 
@@ -591,6 +604,8 @@ impl<'host> HostContext<'host> {
             host_directory,
             mapped_directories,
             program_launch: program_launch::TerminalProgramLaunchDelegation::Unprovided,
+            compiler_invocation:
+                compiler_invocation::TerminalCompilerInvocationDelegation::Unprovided,
             guest_arguments: None,
             output: buffered_output::BufferedStreams::new(None),
             input: input.map(|reader| std::sync::Arc::new(std::sync::Mutex::new(reader))),
@@ -764,6 +779,17 @@ pub(super) fn bind<'host>(
                 declaration,
                 &context.program_launch,
                 context.mapped_directories.as_ref(),
+            )?
+        {
+            instance.bind_import(*slot, adapter)?;
+            installed.synchronous.push(*slot);
+            continue;
+        }
+        if let Some(declaration) = instance.import(*slot)
+            && let Some(adapter) = compiler_invocation::CompilerInvocationImport::admit(
+                program,
+                declaration,
+                context.compiler_invocation,
             )?
         {
             instance.bind_import(*slot, adapter)?;

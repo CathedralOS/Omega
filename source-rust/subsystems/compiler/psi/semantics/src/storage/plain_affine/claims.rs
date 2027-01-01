@@ -803,6 +803,68 @@ mod claims_plan_table_tests {
     }
 
     #[test]
+    fn projected_entry_sum_requires_one_complete_original_field() {
+        let input = PlaceId::new(1).unwrap();
+        let temporary = PlaceId::new(2).unwrap();
+        let field = |index| Path::Field(terminal_psi::TerminalIdentityIndex(index));
+        let first = semantic_vocabulary::StructuralCaseId::new(1).unwrap();
+        let second = semantic_vocabulary::StructuralCaseId::new(2).unwrap();
+        let expected: [Arc<[Path]>; 2] = [
+            Arc::from([Path::Case(first), field(3)]),
+            Arc::from([Path::Case(second), field(3)]),
+        ];
+        let entries: Vec<_> = (0..4)
+            .map(|index| {
+                let mut path = vec![field(1 + index / 2)];
+                path.extend_from_slice(&expected[(index % 2) as usize]);
+                EntryClaim {
+                    input,
+                    path: path.into(),
+                    claim: ClaimId::new(u64::from(index) + 1).unwrap(),
+                }
+            })
+            .collect();
+        let mut state = ClaimsState {
+            claim_ids: entries.iter().map(|row| row.claim).collect(),
+            place_ids: Arc::from([input, temporary]),
+            ..Default::default()
+        };
+        for row in &entries {
+            state
+                .put(ClaimLocation {
+                    identity: row.claim,
+                    place: input,
+                    path: row.path.to_vec(),
+                })
+                .unwrap();
+        }
+        let mut source = StructuralArgument::whole(input, StructuralAccess::Owned);
+        source.path = vec![field(1)].into();
+        assert!(state.matches_entry_projection(&source, &entries, &expected));
+        state.relocate_from(&source, temporary, &[]).unwrap();
+        let moved = StructuralArgument::whole(temporary, StructuralAccess::Owned);
+        assert!(state.matches_entry_projection(&moved, &entries, &expected));
+        let mut wrong_case = entries.clone();
+        wrong_case[1].path = vec![field(1), Path::Case(first), field(3)].into();
+        assert!(!state.matches_entry_projection(&moved, &wrong_case, &expected));
+        state.select_case(temporary, &[], first);
+        assert!(!state.matches_entry_projection(&moved, &entries, &expected));
+        assert_eq!(state.at(input).count(), 2);
+        assert_eq!(
+            state.at(temporary).next().unwrap().identity,
+            entries[0].claim
+        );
+        // Same paths, but the second claim came from the sibling field.
+        let mut sibling = StructuralArgument::whole(input, StructuralAccess::Owned);
+        sibling.path = vec![field(2), Path::Case(second)].into();
+        state
+            .relocate_from(&sibling, temporary, &[Path::Case(second)])
+            .unwrap();
+        assert_eq!(state.at(temporary).count(), 2);
+        assert!(!state.matches_entry_projection(&moved, &entries, &expected));
+    }
+
+    #[test]
     fn selecting_a_known_result_filters_claims_even_with_one_payload_case() {
         let inactive = semantic_vocabulary::StructuralCaseId::new(1).unwrap();
         let active = semantic_vocabulary::StructuralCaseId::new(2).unwrap();

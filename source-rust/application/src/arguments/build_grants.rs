@@ -2,10 +2,11 @@
 use package_compilation::build_execution::{BuildNetworkInvocation, BuildProgramInvocation};
 use std::ffi::OsStr;
 
-// Shared parser for `--run-allow ProgramLaunch`.
+// Shared parser for `--run-allow ProgramLaunch` and `--run-allow CompilerInvocation`.
 #[derive(Default)]
 pub(super) struct RunProgramGrantArguments {
-    pub(super) allow: bool,
+    pub(super) allow_program_launch: bool,
+    pub(super) allow_compiler_invocation: bool,
 }
 
 impl RunProgramGrantArguments {
@@ -16,17 +17,26 @@ impl RunProgramGrantArguments {
     ) -> Result<bool, String> {
         if argument.to_str() == Some("--run-allow") {
             let name = super::take_text(arguments, "--run-allow")?;
-            if name == "ProgramLaunch" {
-                super::set_flag(&mut self.allow, "--run-allow ProgramLaunch")?;
-                return Ok(true);
+            match name.as_str() {
+                "ProgramLaunch" => {
+                    super::set_flag(&mut self.allow_program_launch, "--run-allow ProgramLaunch")?;
+                    return Ok(true);
+                }
+                "CompilerInvocation" => {
+                    super::set_flag(
+                        &mut self.allow_compiler_invocation,
+                        "--run-allow CompilerInvocation",
+                    )?;
+                    return Ok(true);
+                }
+                _ => return Err(format!("unsupported runtime Product service `{name}`")),
             }
-            return Err(format!("unsupported runtime Product service `{name}`"));
         }
         Ok(false)
     }
 
-    pub(super) fn finish(self) -> bool {
-        self.allow
+    pub(super) fn finish(self) -> (bool, bool) {
+        (self.allow_program_launch, self.allow_compiler_invocation)
     }
 }
 

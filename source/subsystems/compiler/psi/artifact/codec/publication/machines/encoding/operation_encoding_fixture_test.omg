@@ -1,9 +1,24 @@
 // Shared test helpers for extended and packed/descriptor operation encoding tests.
 
+use {compiler_foundation}/semantic-records/source/identity.omg as abi_identity;
+use integer_evidence.omg as evidence;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/codecs/machines/structural_cases.omg as cases;
+use {psi_artifact_wire}/codecs/sections/structure/target_record_writer.omg as target_wire;
 use {psi_declaration_encoding}/error.omg as declaration_error;
 use {psi_declaration_encoding}/declarations/places.omg as declaration_places;
 use {psi_declaration_encoding}/tags.omg as declaration_tags;
 use {psi_declaration_encoding}/wire.omg as declaration_wire;
+use {psi_wire_block_wire}/block_wire.omg;
+use {psi_wire_service_schema_wire}/service_schema_wire.omg as entry_wire;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
+use publication/machines/graph/recursive_calls.omg;
+use publication/providers/calling_policy_requests.omg as policies;
+use publication/providers/provider_selections.omg as providers;
+use publication/providers/target_records.omg;
+use publication/sections/entries/entry_signatures.omg;
+use publication/sections/entries/program_interfaces.omg as interfaces;
+use publication/sections/tables/semantic_extension_tables_access.omg as access;
 use {psi_artifact_wire}/codecs/sections/structure/machine_body/operation_kinds.omg as operation_decode;
 use {psi_artifact_wire}/codecs/sections/structure/machine_body/body_fields.omg as machine_body_fields;
 use {psi_artifact_wire}/codecs/sections/structure/machine_body_catalog.omg;
@@ -170,4 +185,378 @@ public machine require_extended_rejected(
     let valid: bool8 = |extended_operation_encoding|::validate_extended_struct_op(input, operation);
     let encode_status: u8 = |extended_operation_encoding|::encode_struct_op_extended(input, artifact, @mutable writer, operation);
     require_ok(!valid && encode_status != |declaration_error|::CODEC_OK && writer.offset == 0u64 && artifact[0] == 0xAAu8 && artifact[1] == 0xBBu8);
+}
+
+public machine require_secrecy_operations_round_trip_and_fail_closed(
+    input: @mutable |canonical_publish|::CanonicalPublishInput
+)
+    requires input.path_segs.length >= 2 && input.struct_ids.length >= 2 && input.struct_args.length >= 4
+    crashes? Trap
+{
+    |canonical_publish|::reset_publish_input(input);
+    input.path_seg_count = 1u64;
+    input.path_segs[0] = |canonical_publish|::PublishedPathSeg { tag: |declaration_places|::SEG_FIELD, field_index: 3u32, .. };
+    input.struct_arg_count = 4u64;
+    input.struct_args[0] = |canonical_publish|::PublishedStructArg {
+        place_id: 50u64,
+        access: |declaration_tags|::ACCESS_SHARED_BORROW,
+        first_seg: 0u32,
+        seg_count: 1u32
+    };
+    input.struct_args[1] = |canonical_publish|::PublishedStructArg {
+        place_id: 51u64,
+        access: |declaration_tags|::ACCESS_OWNED,
+        first_seg: 0u32,
+        seg_count: 0u32
+    };
+    input.struct_args[2] = |canonical_publish|::PublishedStructArg {
+        place_id: 52u64,
+        access: |declaration_tags|::ACCESS_MUTABLE_BORROW,
+        first_seg: 0u32,
+        seg_count: 0u32
+    };
+    input.struct_args[3] = |canonical_publish|::PublishedStructArg {
+        place_id: 0u64,
+        access: |declaration_tags|::ACCESS_SHARED_BORROW,
+        first_seg: 0u32,
+        seg_count: 0u32
+    };
+
+    mutable artifact: [u8; 64];
+
+    // 161: ScalarSelect (tag + 3 non-zero value IDs = 25 bytes).
+    let select_ok: |canonical_publish|::PublishedStructOp = |canonical_publish|::PublishedStructOp {
+        op_tag: |extended_operation_encoding|::OP_SCALAR_SELECT,
+        result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
+        id_a: 10u64,
+        id_b: 11u64,
+        id_c: 12u64,
+        ..
+    };
+    require_extended_round_trip(@($input), @mutable artifact[..], select_ok, 25u64);
+    require_ok(artifact[0] == 161u8 && artifact[1] == 10u8 && artifact[9] == 11u8 && artifact[17] == 12u8);
+    // Negative twins for 161: zero condition/when_true/when_false, stray id_d, wrong result kind.
+    mutable select_bad: |canonical_publish|::PublishedStructOp = select_ok;
+    select_bad.id_a = 0u64;
+    require_extended_rejected(@($input), @mutable artifact[..], select_bad);
+    select_bad = select_ok;
+    select_bad.id_b = 0u64;
+    require_extended_rejected(@($input), @mutable artifact[..], select_bad);
+    select_bad = select_ok;
+    select_bad.id_c = 0u64;
+    require_extended_rejected(@($input), @mutable artifact[..], select_bad);
+    select_bad = select_ok;
+    select_bad.id_d = 99u64;
+    require_extended_rejected(@($input), @mutable artifact[..], select_bad);
+    select_bad = select_ok;
+    select_bad.result_kind = |block_wire|::TAG_OP_RESULT_UNIT;
+    require_extended_rejected(@($input), @mutable artifact[..], select_bad);
+
+    // 162: ScalarClassify (tag + 1 non-zero value ID = 9 bytes).
+    let classify_ok: |canonical_publish|::PublishedStructOp = |canonical_publish|::PublishedStructOp {
+        op_tag: |extended_operation_encoding|::OP_SCALAR_CLASSIFY,
+        result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
+        id_a: 20u64,
+        ..
+    };
+    require_extended_round_trip(@($input), @mutable artifact[..], classify_ok, 9u64);
+    require_ok(artifact[0] == 162u8 && artifact[1] == 20u8);
+    mutable classify_bad: |canonical_publish|::PublishedStructOp = classify_ok;
+    classify_bad.id_a = 0u64;
+    require_extended_rejected(@($input), @mutable artifact[..], classify_bad);
+    classify_bad = classify_ok;
+    classify_bad.id_b = 1u64;
+    require_extended_rejected(@($input), @mutable artifact[..], classify_bad);
+    classify_bad = classify_ok;
+    classify_bad.result_kind = |block_wire|::TAG_OP_RESULT_STRUCTURAL;
+    require_extended_rejected(@($input), @mutable artifact[..], classify_bad);
+
+    // 163: ScalarDeclassify (tag + value ID + optional service ID = 10 or 18 bytes).
+    let declassify_with_service: |canonical_publish|::PublishedStructOp = |canonical_publish|::PublishedStructOp {
+        op_tag: |extended_operation_encoding|::OP_SCALAR_DECLASSIFY,
+        result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
+        flag: true,
+        id_a: 30u64,
+        id_b: 7u64,
+        ..
+    };
+    require_extended_round_trip(@($input), @mutable artifact[..], declassify_with_service, 18u64);
+    require_ok(artifact[0] == 163u8 && artifact[1] == 30u8 && artifact[9] == 1u8 && artifact[10] == 7u8);
+
+    let declassify_without_service: |canonical_publish|::PublishedStructOp = |canonical_publish|::PublishedStructOp {
+        op_tag: |extended_operation_encoding|::OP_SCALAR_DECLASSIFY,
+        result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
+        flag: false,
+        id_a: 31u64,
+        id_b: 0u64,
+        ..
+    };
+    require_extended_round_trip(@($input), @mutable artifact[..], declassify_without_service, 10u64);
+    require_ok(artifact[0] == 163u8 && artifact[1] == 31u8 && artifact[9] == 0u8);
+
+    // Negative twins for 163: present flag with zero service ID, absent flag with stray service ID, zero value ID, wrong variant flag.
+    mutable declassify_bad: |canonical_publish|::PublishedStructOp = declassify_with_service;
+    declassify_bad.id_b = 0u64;
+    require_extended_rejected(@($input), @mutable artifact[..], declassify_bad);
+    declassify_bad = declassify_without_service;
+    declassify_bad.id_b = 7u64;
+    require_extended_rejected(@($input), @mutable artifact[..], declassify_bad);
+    declassify_bad = declassify_with_service;
+    declassify_bad.id_a = 0u64;
+    require_extended_rejected(@($input), @mutable artifact[..], declassify_bad);
+    declassify_bad = declassify_with_service;
+    declassify_bad.has_service = true;
+    require_extended_rejected(@($input), @mutable artifact[..], declassify_bad);
+    declassify_bad = declassify_with_service;
+    declassify_bad.result_kind = |block_wire|::TAG_OP_RESULT_UNIT;
+    require_extended_rejected(@($input), @mutable artifact[..], declassify_bad);
+
+    // 164: ReclassifyStorage (tag + StructuralArgument: SharedBorrow with path = 19 bytes, Owned whole = 14 bytes).
+    let reclassify_shared: |canonical_publish|::PublishedStructOp = |canonical_publish|::PublishedStructOp {
+        op_tag: |extended_operation_encoding|::OP_RECLASSIFY_STORAGE,
+        result_kind: |block_wire|::TAG_OP_RESULT_STRUCTURAL,
+        first_a: 0u32,
+        count_a: 1u32,
+        ..
+    };
+    require_extended_round_trip(@($input), @mutable artifact[..], reclassify_shared, 19u64);
+    require_ok(artifact[0] == 164u8 && artifact[1] == 50u8 && artifact[9] == |declaration_tags|::ACCESS_SHARED_BORROW);
+
+    let reclassify_owned: |canonical_publish|::PublishedStructOp = |canonical_publish|::PublishedStructOp {
+        op_tag: |extended_operation_encoding|::OP_RECLASSIFY_STORAGE,
+        result_kind: |block_wire|::TAG_OP_RESULT_STRUCTURAL,
+        first_a: 1u32,
+        count_a: 1u32,
+        ..
+    };
+    require_extended_round_trip(@($input), @mutable artifact[..], reclassify_owned, 14u64);
+    require_ok(artifact[0] == 164u8 && artifact[1] == 51u8 && artifact[9] == |declaration_tags|::ACCESS_OWNED);
+
+    // Negative twins for 164: mutable borrow access, zero place ID, out-of-range arg index, wrong result kind.
+    mutable reclassify_bad: |canonical_publish|::PublishedStructOp = reclassify_shared;
+    reclassify_bad.first_a = 2u32;
+    require_extended_rejected(@($input), @mutable artifact[..], reclassify_bad);
+    reclassify_bad = reclassify_shared;
+    reclassify_bad.first_a = 3u32;
+    require_extended_rejected(@($input), @mutable artifact[..], reclassify_bad);
+    reclassify_bad = reclassify_shared;
+    reclassify_bad.first_a = 9u32;
+    require_extended_rejected(@($input), @mutable artifact[..], reclassify_bad);
+    reclassify_bad = reclassify_shared;
+    reclassify_bad.result_kind = |block_wire|::TAG_OP_RESULT_SCALAR;
+    require_extended_rejected(@($input), @mutable artifact[..], reclassify_bad);
+}
+
+data MinimalSecrecyInputStorage {
+    rec_components: [|recursive_calls|::Component; 0];
+    rec_members: [|recursive_calls|::Member; 0];
+    rec_calls: [|recursive_calls|::Site; 0];
+    calling_bindings: [|access|::CallingSignatureEntry; 0];
+    calling_abis: [|policies|::Abi; 0];
+    calling_operands: [|abi_identity|::CallingStaticOperandView; 0];
+    calling_parameters: [|policies|::Parameter; 0];
+    calling_requests: [|policies|::Request; 0];
+    calling_instances: [|policies|::Instance; 0];
+    calling_signatures: [u64; 0];
+    calling_refusals: [|entry_wire|::ByteSpan; 0];
+    schemas: [|interfaces|::ServiceSchema; 0];
+    entries: [|interfaces|::EntryContract; 0];
+    providers: [|providers|::Selection; 0];
+    surface_names: [|entry_wire|::ByteSpan; 0];
+    entry_catalog_rows: [|entry_signatures|::Signature; 0];
+    block_rows: [|scalar|::ScalarBlock; 0];
+    block_params: [|scalar|::ScalarValue; 0];
+    block_cases: [|cases|::Table; 0];
+    sum_case_ids: [u64; 0];
+    sum_case_bare: [bool8; 0];
+    sum_atom_buf: [u8; 0];
+    sum_atoms: [|canonical_publish|::SumReqSpan; 0];
+    sum_disj_buf: [u8; 0];
+    sum_spans: [|canonical_publish|::SumReqSpan; 0];
+    sum_roots: [u32; 0];
+    machines: [|canonical_publish|::PublishedMachineSpec; 0];
+    params: [|canonical_publish|::PublishedParameter; 0];
+    ops: [|scalar|::ScalarOperation; 0];
+    args: [u64; 0];
+    name_pool: [u8; 0];
+    layout_records: [|target_records|::Record; 0];
+    layout_targets: [|target_wire|::RecordRealization; 0];
+    layout_schema_fields: [|target_wire|::SchemaField; 0];
+    layout_storage: [|target_wire|::RequiredStorage; 0];
+    layout_retired: [u64; 0];
+    layout_fragments: [|types|::BitFragmentRec; 0];
+    structural_types: [|canonical_publish|::PublishedStructuralTypeSpec; 0];
+    structural_cleanup_consumers: [u64; 0];
+    requirement_lists: [|canonical_publish|::StructuralRequirementList; 0];
+    requirement_bytes: [u8; 0];
+    structural_fields: [|canonical_publish|::PublishedStructuralField; 0];
+    structural_field_erased_type_starts: [u64; 0];
+    structural_field_erased_type_lens: [u64; 0];
+    structural_cases: [|canonical_publish|::PublishedStructuralCase; 0];
+    structural_referents: [|canonical_publish|::PublishedStructuralReferentSpec; 0];
+    structural_domains: [|canonical_publish|::PublishedStructuralDomainSpec; 0];
+    domain_prereqs: [u64; 0];
+    domain_routes: [|canonical_publish|::PublishedStructuralDomainRoute; 0];
+    services: [|canonical_publish|::PublishedServiceSpec; 0];
+    service_parents: [u64; 0];
+    root_service_reach_concrete: [u64; 0];
+    boundary_machines: [|canonical_publish|::PublishedBoundaryMachineSpec; 0];
+    boundary_parameter_types: [|entry_wire|::ByteSpan; 0];
+    boundary_param_order: [u8; 0];
+    boundary_scalar_params: [|declaration_places|::ScalarTypeWire; 0];
+    boundary_struct_params: [|canonical_publish|::PublishedBoundaryStructuralParam; 0];
+    boundary_requires: [|canonical_publish|::PublishedBoundaryDomainReq; 0];
+    boundary_service_ids: [u64; 0];
+    root_reach_deps: [|canonical_publish|::PublishedRootReachDependencySpec; 0];
+    root_reach_dep_bounds: [u64; 0];
+    machine_service_ids: [u64; 0];
+    ranked_components: [|canonical_publish|::PublishedRankedComponent; 0];
+    ranked_blocks: [|canonical_publish|::PublishedRankedBlock; 0];
+    ranked_edges: [|canonical_publish|::PublishedRankedEdge; 0];
+    rank_values: [|canonical_publish|::PublishedRankValue; 0];
+    external_exits: [|canonical_publish|::PublishedExternalExit; 0];
+    machine_param_order: [u8; 0];
+    structural_places: [|canonical_publish|::PublishedStructuralPlace; 0];
+    structural_params: [|canonical_publish|::PublishedStructuralParam; 0];
+    struct_ids: [u64; 2];
+    index_proofs: [|canonical_publish|::CheckedIndex; 0];
+    index_uses: [u32; 0];
+    path_segs: [|canonical_publish|::PublishedPathSeg; 2];
+    path_quals: [|canonical_publish|::PublishedPathQual; 0];
+    struct_args: [|canonical_publish|::PublishedStructArg; 4];
+    record_field_inits: [|canonical_publish|::PublishedRecordFieldInit; 0];
+    cleanup_actions: [|canonical_publish|::PublishedCleanupAction; 0];
+    struct_op_results: [|canonical_publish|::PublishedStructOpResult; 0];
+    struct_ops: [|canonical_publish|::PublishedStructOp; 0];
+    block_exts: [|canonical_publish|::PublishedBlockExt; 0];
+    case_succs: [|canonical_publish|::PublishedCaseSucc; 0];
+    evidence_seals: [|canonical_publish|::PublishedObligationSeal; 0];
+    evidence_payload_bytes: [u8; 0];
+    contract_requires: [|evidence|::ScalarContractProp; 0];
+    contract_ensures: [|evidence|::ScalarContractProp; 0];
+    machine_require_bytes: [u8; 0];
+    machine_require_spans: [|entry_wire|::ByteSpan; 0];
+    callable_contracts: [|canonical_publish|::PublishedCallableContract; 0];
+    callable_contract_params: [|scalar|::ScalarValue; 0];
+    callable_descriptors: [|canonical_publish|::PublishedMachineDescriptor; 0];
+    scalar_applications: [|canonical_publish|::PublishedScalarApplication; 0];
+}
+
+public machine run_secrecy_operation_encoding_tests()
+    crashes? Trap
+{
+    mutable storage: MinimalSecrecyInputStorage;
+    mutable input: |canonical_publish|::CanonicalPublishInput = |canonical_publish|::CanonicalPublishInput {
+        recursion: |recursive_calls|::Scope {
+            components: @mutable storage.rec_components[..],
+            members: @mutable storage.rec_members[..],
+            calls: @mutable storage.rec_calls[..],
+            ..
+        },
+        interfaces: |interfaces|::ProgramInterfaces {
+            calling: |policies|::CallingPolicies {
+                bindings: @mutable storage.calling_bindings[..],
+                abis: @mutable storage.calling_abis[..],
+                operands: @mutable storage.calling_operands[..],
+                parameters: @mutable storage.calling_parameters[..],
+                requests: @mutable storage.calling_requests[..],
+                instances: @mutable storage.calling_instances[..],
+                signatures: @mutable storage.calling_signatures[..],
+                refusals: @mutable storage.calling_refusals[..],
+                ..
+            },
+            schemas: @mutable storage.schemas[..],
+            entries: @mutable storage.entries[..],
+            providers: @mutable storage.providers[..],
+            surface_names: @mutable storage.surface_names[..],
+            entry_catalog_rows: @mutable storage.entry_catalog_rows[..],
+            ..
+        },
+        blocks: |canonical_publish|::PublishedBlocks {
+            rows: @mutable storage.block_rows[..],
+            params: @mutable storage.block_params[..],
+            cases: @mutable storage.block_cases[..],
+            ..
+        },
+        sum_req: |canonical_publish|::SumReqScratch {
+            case_ids: @mutable storage.sum_case_ids[..],
+            case_bare: @mutable storage.sum_case_bare[..],
+            atom_buf: @mutable storage.sum_atom_buf[..],
+            atoms: @mutable storage.sum_atoms[..],
+            disj_buf: @mutable storage.sum_disj_buf[..],
+            spans: @mutable storage.sum_spans[..],
+            roots: @mutable storage.sum_roots[..]
+        },
+        machines: @mutable storage.machines[..],
+        params: @mutable storage.params[..],
+        ops: @mutable storage.ops[..],
+        args: @mutable storage.args[..],
+        name_pool: @mutable storage.name_pool[..],
+        layouts: |target_records|::Layouts {
+            records: @mutable storage.layout_records[..],
+            targets: @mutable storage.layout_targets[..],
+            schema_fields: @mutable storage.layout_schema_fields[..],
+            storage: @mutable storage.layout_storage[..],
+            retired: @mutable storage.layout_retired[..],
+            fragments: @mutable storage.layout_fragments[..],
+            ..
+        },
+        structural_types: @mutable storage.structural_types[..],
+        structural_cleanup_consumers: @mutable storage.structural_cleanup_consumers[..],
+        requirement_lists: @mutable storage.requirement_lists[..],
+        requirement_bytes: @mutable storage.requirement_bytes[..],
+        structural_fields: @mutable storage.structural_fields[..],
+        structural_field_erased_type_starts: @mutable storage.structural_field_erased_type_starts[..],
+        structural_field_erased_type_lens: @mutable storage.structural_field_erased_type_lens[..],
+        structural_cases: @mutable storage.structural_cases[..],
+        structural_referents: @mutable storage.structural_referents[..],
+        structural_domains: @mutable storage.structural_domains[..],
+        domain_prereqs: @mutable storage.domain_prereqs[..],
+        domain_routes: @mutable storage.domain_routes[..],
+        services: @mutable storage.services[..],
+        service_parents: @mutable storage.service_parents[..],
+        root_service_reach_concrete: @mutable storage.root_service_reach_concrete[..],
+        boundary_machines: @mutable storage.boundary_machines[..],
+        boundary_parameter_types: @mutable storage.boundary_parameter_types[..],
+        boundary_param_order: @mutable storage.boundary_param_order[..],
+        boundary_scalar_params: @mutable storage.boundary_scalar_params[..],
+        boundary_struct_params: @mutable storage.boundary_struct_params[..],
+        boundary_requires: @mutable storage.boundary_requires[..],
+        boundary_service_ids: @mutable storage.boundary_service_ids[..],
+        root_reach_deps: @mutable storage.root_reach_deps[..],
+        root_reach_dep_bounds: @mutable storage.root_reach_dep_bounds[..],
+        machine_service_ids: @mutable storage.machine_service_ids[..],
+        ranked_components: @mutable storage.ranked_components[..],
+        ranked_blocks: @mutable storage.ranked_blocks[..],
+        ranked_edges: @mutable storage.ranked_edges[..],
+        rank_values: @mutable storage.rank_values[..],
+        external_exits: @mutable storage.external_exits[..],
+        machine_param_order: @mutable storage.machine_param_order[..],
+        structural_places: @mutable storage.structural_places[..],
+        structural_params: @mutable storage.structural_params[..],
+        struct_ids: @mutable storage.struct_ids[..],
+        index_proofs: @mutable storage.index_proofs[..],
+        index_uses: @mutable storage.index_uses[..],
+        path_segs: @mutable storage.path_segs[..],
+        path_quals: @mutable storage.path_quals[..],
+        struct_args: @mutable storage.struct_args[..],
+        record_field_inits: @mutable storage.record_field_inits[..],
+        cleanup_actions: @mutable storage.cleanup_actions[..],
+        struct_op_results: @mutable storage.struct_op_results[..],
+        struct_ops: @mutable storage.struct_ops[..],
+        block_exts: @mutable storage.block_exts[..],
+        case_succs: @mutable storage.case_succs[..],
+        evidence_seals: @mutable storage.evidence_seals[..],
+        evidence_payload_bytes: @mutable storage.evidence_payload_bytes[..],
+        contract_requires: @mutable storage.contract_requires[..],
+        contract_ensures: @mutable storage.contract_ensures[..],
+        machine_require_bytes: @mutable storage.machine_require_bytes[..],
+        machine_require_spans: @mutable storage.machine_require_spans[..],
+        callable_contracts: @mutable storage.callable_contracts[..],
+        callable_contract_params: @mutable storage.callable_contract_params[..],
+        callable_descriptors: @mutable storage.callable_descriptors[..],
+        scalar_applications: @mutable storage.scalar_applications[..],
+        ..
+    };
+    require_secrecy_operations_round_trip_and_fail_closed(@mutable input);
 }

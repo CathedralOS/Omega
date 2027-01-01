@@ -4,6 +4,7 @@ pub(crate) struct RunArguments {
     pub(crate) build_directories: platform_custody::directory_mappings::DirectoryMappings, // Mapped only into root Build evaluation; refused for saved `.psi`.
     pub(crate) run_directories: platform_custody::directory_mappings::DirectoryMappings, // Mapped into runtime Product execution; empty falls back to cwd at `/`.
     pub(crate) run_allow_program_launch: bool, // Runtime-only `ProgramLaunch` ceiling, never exposed to `build.omg`.
+    pub(crate) run_allow_compiler_invocation: bool, // Runtime-only `CompilerInvocation` ceiling, never exposed to `build.omg`.
     pub(crate) profile_name: Option<String>,
     pub(crate) build_arguments: Vec<String>, // Forwarded to root Build between `--build-args` and `--`.
     pub(crate) guest_arguments: Vec<String>, // Forwarded verbatim to the guest program after `--`.
@@ -18,7 +19,7 @@ pub(crate) struct RunArguments {
 
 macro_rules! run_help {
     (synopsis) => {
-        "omega run [--profile <name>] [--tests [--group <ExactGroup>]... [--tag <ExactTag>]... [--exclude-tag <ExactTag>]...] [--build-directories-readonly <host::/guest>]... [--build-directories-readwrite <host::/guest>]... [--run-directories-readonly <host::/guest>]... [--run-directories-readwrite <host::/guest>]... [--run-allow ProgramLaunch] [--psi-work-budget <positive-u64>] [--build-input <path>]... [--optional-build-input <path>]... [--target <name>] [--trusted-artifact <manifest-id>] [--max-psi-input-bytes <bytes>] <root.omg|program.psi> [--build-args <build-arg>...] [-- <guest-arg>...]"
+        "omega run [--profile <name>] [--tests [--group <ExactGroup>]... [--tag <ExactTag>]... [--exclude-tag <ExactTag>]...] [--build-directories-readonly <host::/guest>]... [--build-directories-readwrite <host::/guest>]... [--run-directories-readonly <host::/guest>]... [--run-directories-readwrite <host::/guest>]... [--run-allow ProgramLaunch|CompilerInvocation]... [--psi-work-budget <positive-u64>] [--build-input <path>]... [--optional-build-input <path>]... [--target <name>] [--trusted-artifact <manifest-id>] [--max-psi-input-bytes <bytes>] <root.omg|program.psi> [--build-args <build-arg>...] [-- <guest-arg>...]"
     };
     (host_packages) => {
         "For saved Psi, OMEGA_HOST_PACKAGE_LOCK selects an absolute path to the host's reviewed omega.lock. Set OMEGA_HOST_PACKAGE_LOCK_BLAKE3 to its approved BLAKE3 digest."
@@ -36,7 +37,7 @@ pub(super) const USAGE: &str = concat!(
     run_help!(work_budget),
     "\n",
     run_help!(host_packages),
-    "\nomega run lowers Omega source to Psi and interprets it, or interprets a saved Psi program. Both forms mount the working directory read/write at / unless --run-directories-* mappings replace it, with no host filesystem fallback or native provider. Without --trusted-artifact, saved Psi also runs under contained resource, output and wait limits.\n--run-allow ProgramLaunch grants program launch from mapped Product directories exclusively to the runtime Product, never to build.omg.\nOn source runs, --build-args forwards arguments to the root Build up to `--`. Arguments after `--` are passed to the guest program's command line.\n--target selects the target environment for interpretation.",
+    "\nomega run lowers Omega source to Psi and interprets it, or interprets a saved Psi program. Both forms mount the working directory read/write at / unless --run-directories-* mappings replace it, with no host filesystem fallback or native provider. Without --trusted-artifact, saved Psi also runs under contained resource, output and wait limits.\n--run-allow ProgramLaunch grants program launch from mapped Product directories exclusively to the runtime Product, never to build.omg.\n--run-allow CompilerInvocation grants explicit offline `{omega}/compiler/compiler.omg` invocation exclusively to the runtime Product, never to build.omg.\nOn source runs, --build-args forwards arguments to the root Build up to `--`. Arguments after `--` are passed to the guest program's command line.\n--target selects the target environment for interpretation.",
 );
 
 pub(super) fn parse_arguments(
@@ -123,7 +124,7 @@ pub(super) fn parse_arguments(
     if help {
         return Ok(None);
     }
-    let run_allow_program_launch = run_programs.finish();
+    let (run_allow_program_launch, run_allow_compiler_invocation) = run_programs.finish();
     let main_path = main_path.ok_or_else(|| "missing root Omega source path".to_owned())?;
     let build_inputs = if build_inputs.is_empty() {
         None
@@ -164,6 +165,7 @@ pub(super) fn parse_arguments(
         build_directories,
         run_directories,
         run_allow_program_launch,
+        run_allow_compiler_invocation,
         profile_name,
         build_arguments: build_arguments.unwrap_or_default(),
         guest_arguments,

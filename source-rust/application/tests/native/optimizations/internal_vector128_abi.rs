@@ -77,16 +77,17 @@ fn run_vector128_case(
         );
     }
 
+    let macos_executable = scratch_directory
+        .path()
+        .join(output_directory("macos_arm64"))
+        .join(product_name);
+    if let Some(check_disassembly) = check_macos_arm64_disassembly {
+        let disassembly = native_binary::disassemble_macos_macho_text(&macos_executable);
+        check_disassembly(&disassembly);
+    }
+
     if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        let executable_path = scratch_directory
-            .path()
-            .join(output_directory("macos_arm64"))
-            .join(product_name);
-        project::assert_executable_exit(&executable_path, 0, "macos_arm64 run");
-        if let Some(check_disassembly) = check_macos_arm64_disassembly {
-            let disassembly = native_binary::disassemble_macos_macho_text(&executable_path);
-            check_disassembly(&disassembly);
-        }
+        project::assert_executable_exit(&macos_executable, 0, "macos_arm64 run");
     } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         let executable_path = scratch_directory
             .path()

@@ -157,6 +157,8 @@ fn execute_psi(root: &Path) -> terminal_runtime::TerminalRuntimeObservation {
                 remaining_wait_nanoseconds: 60_000_000_000,
             }),
             program_launch: terminal_runtime::TerminalProgramLaunchDelegation::Unprovided,
+            compiler_invocation:
+                terminal_runtime::TerminalCompilerInvocationDelegation::Unprovided,
             guest_arguments: Vec::new(),
             containment: Some(terminal_runtime::TerminalRuntimeContainment {
                 artifact: &contained,
