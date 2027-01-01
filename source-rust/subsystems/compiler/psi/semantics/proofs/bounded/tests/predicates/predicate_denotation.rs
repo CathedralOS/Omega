@@ -475,3 +475,48 @@ fn ieee_and_mathematical_integer_atoms_are_preserved_without_new_laws() {
             .unwrap();
     }
 }
+
+#[test]
+fn boolean_equality_across_distinct_boolean_carriers_stays_well_typed() {
+    let unsized_id = value_id(1);
+    let byte_id = value_id(2);
+    let bit_id = value_id(3);
+    let unsized_ty = ScalarType::UnsizedBoolean;
+    let byte_ty = ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
+    let bit_ty = ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::new(1).unwrap());
+    let context = PropositionContext::from_value_types([
+        (unsized_id, unsized_ty),
+        (byte_id, byte_ty),
+        (bit_id, bit_ty),
+    ])
+    .unwrap();
+    let unsized_term = ScalarTerm::value(unsized_id, unsized_ty);
+    let byte_term = ScalarTerm::value(byte_id, byte_ty);
+    let bit_term = ScalarTerm::value(bit_id, bit_ty);
+
+    for (left, right) in [
+        (unsized_term.clone(), byte_term.clone()),
+        (bit_term.clone(), byte_term.clone()),
+        (unsized_term.clone(), bit_term.clone()),
+    ] {
+        let wrapped = Proposition::Equal(
+            left.clone(),
+            bool_eq(right.clone(), ScalarTerm::Boolean(true)),
+        );
+        let checked_wrapped = check_predicate_denotations(&context, &wrapped, &[], &[]).unwrap();
+        context
+            .validate(checked_wrapped.goal())
+            .expect("wrapped cross-carrier boolean equality must normalize to a valid proposition");
+
+        let direct = observe(bool_eq(left, right), true);
+        let checked_direct = check_predicate_denotations(&context, &direct, &[], &[]).unwrap();
+        context
+            .validate(checked_direct.goal())
+            .expect("direct cross-carrier BooleanEqual must not collapse into mismatched Equal");
+        assert!(
+            matches!(checked_direct.goal(), Proposition::Disjunction(_)),
+            "expected biconditional disjunction, got {:?}",
+            checked_direct.goal()
+        );
+    }
+}

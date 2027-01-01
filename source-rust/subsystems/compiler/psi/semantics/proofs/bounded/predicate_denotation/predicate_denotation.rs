@@ -614,7 +614,13 @@ fn boolean_equality(
     if let ScalarTerm::Boolean(value) = right {
         return boolean(left, positive == *value, budget, depth + 1);
     }
-    if positive && boolean_atom(left) && boolean_atom(right) {
+    if positive
+        && boolean_atom(left)
+        && boolean_atom(right)
+        && (left.scalar_type() == right.scalar_type()
+            || !matches!(left, ScalarTerm::Value { .. })
+            || !matches!(right, ScalarTerm::Value { .. }))
+    {
         return Ok(equality(left.clone(), right.clone()));
     }
     let same_true = connective(

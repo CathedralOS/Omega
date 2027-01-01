@@ -993,10 +993,24 @@ impl<'a> Storage<'a> {
             return Ok(None);
         };
         let observed = match answer {
-            CaseAnswer::Named(name) => ScalarTerm::value(
-                name,
-                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-            ),
+            CaseAnswer::Named(name) => {
+                let name_type = tables
+                    .values
+                    .get(name)
+                    .map(|row| row.scalar_type)
+                    .unwrap_or(ScalarType::BooleanBits(
+                        semantic_vocabulary::BooleanWidth::BYTE,
+                    ));
+                let named = ScalarTerm::value(name, name_type);
+                if result.scalar_type == name_type {
+                    named
+                } else {
+                    ScalarTerm::BooleanEqual {
+                        left: Box::new(named),
+                        right: Box::new(ScalarTerm::Boolean(true)),
+                    }
+                }
+            }
             CaseAnswer::Holds(truth) => ScalarTerm::Boolean(truth),
         };
         Ok(Some(Proposition::Equal(

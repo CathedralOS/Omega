@@ -1162,6 +1162,122 @@ fn excluded_allocation_cases_establish_only_the_guarded_payloads() {
 }
 
 #[test]
+fn sum_case_membership_across_boolean_carriers_preserves_join_and_later_guards() {
+    let source = r#"
+public data Kind [copy] {
+    case PureLiteral;
+    case Regex;
+    case Teddy;
+}
+
+public data Holder [copy] {
+    kind: Kind;
+    flag: bool8;
+}
+
+machine need_bounds(
+    first: u64,
+    second: u64
+) -> u64
+    requires first <= 10u64 && second <= 20u64
+    reaches none
+{
+    first + second
+}
+
+machine need_pure(
+    holder: @Holder
+) -> u64
+    requires holder.kind in Kind::PureLiteral
+    reaches none
+{
+    1u64
+}
+
+machine need_either(
+    flag_a: bool,
+    flag_b: bool
+) -> u64
+    requires !flag_a || flag_b
+    reaches none
+{
+    2u64
+}
+
+public machine test_unsized_bool_and_not_with_sum(
+    first: u64,
+    second: u64,
+    holder: @Holder
+) -> u64
+    reaches none
+{
+    let eligible: bool8 = first <= 10u64 && second <= 20u64 && !(holder.kind in Kind::Teddy);
+    let out: u64 = match !eligible {
+        true -> 0u64,
+        false -> need_bounds(first, second)
+    };
+    out
+}
+
+public machine test_bool1_and_unsized_after_sum_join(
+    holder: @Holder,
+    flag_a: bool,
+    flag_b: bool,
+    left_value: u64,
+    right_value: u64
+) -> u64
+    reaches none
+{
+    let is_pure_bit: bool1 = holder.kind in Kind::PureLiteral;
+    let first_choice: u64 = match is_pure_bit {
+        true -> need_pure(holder) +| left_value,
+        false -> right_value
+    };
+    let second_choice: u64 = match (holder.kind in Kind::PureLiteral) && holder.flag {
+        true -> need_pure(holder) +| first_choice,
+        false -> first_choice
+    };
+    let out: u64 = match !flag_a || flag_b {
+        true -> need_either(flag_a, flag_b) +| second_choice,
+        false -> 0u64
+    };
+    out
+}
+
+public machine main() -> u64
+    reaches none
+{
+    let holder: Holder = Holder { kind: Kind::PureLiteral, flag: true };
+    test_unsized_bool_and_not_with_sum(5u64, 6u64, @holder)
+        +| test_bool1_and_unsized_after_sum_join(@holder, false, true, 3u64, 4u64)
+}
+"#;
+    check_additive_pipeline(source).expect(
+        "sum-case membership across bool, bool1, and bool8 must preserve join and guard facts",
+    );
+
+    // Negative twin 1: dropping the upper bound on `second` at the caller must still be refused.
+    let unguarded_bounds = source.replace(
+        "first <= 10u64 && second <= 20u64 && !(holder.kind in Kind::Teddy)",
+        "first <= 10u64 && !(holder.kind in Kind::Teddy)",
+    );
+    assert_pipeline_refuses(
+        &unguarded_bounds,
+        "cannot prove requires contract for call need_bounds",
+    );
+
+    // Negative twin 2: calling `need_pure` on the false arm of a `bool1` membership test must be refused.
+    let inverted_pure = source.replace(
+        "true -> need_pure(holder) +| left_value,\n        false -> right_value",
+        "true -> left_value,\n        false -> need_pure(holder) +| right_value",
+    );
+    assert_pipeline_refuses(
+        &inverted_pure,
+        "cannot prove requires contract for call need_pure",
+    );
+}
+
+#[test]
 fn owned_sum_field_preserves_guarded_claims_until_dispatch() {
     let fixtures =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/data_layout");
