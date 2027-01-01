@@ -1,0 +1,25 @@
+data Ticket [linear] { value: u64; }
+data Pages {
+    case One(root: Ticket);
+    case Two(first: Ticket, second: Ticket);
+}
+data Storage [linear] { pages: Pages; }
+machine consume(ticket: Ticket) -> u64 {
+    let { value } = move ticket;
+    value
+}
+machine release(storage: Storage) -> u64 {
+    let { pages } = move storage;
+    let result: u64 = match pages {
+        Pages::One { root } -> consume(move root),
+        Pages::Two { first, second } -> consume(move first) +% consume(move second)
+    };
+    result
+}
+machine main() crashes? Trap {
+    let first: u64 = release(Storage { pages: Pages::One { root: Ticket { value: 11u64 } } });
+    let second: u64 = release(Storage { pages: Pages::Two { first: Ticket { value: 7u64 }, second: Ticket { value: 13u64 } } });
+    transition first == 11u64 && second == 20u64 { true -> ok(), false -> bad() }
+    machine ok() {}
+    machine bad() crashes Trap { crash Trap; }
+}

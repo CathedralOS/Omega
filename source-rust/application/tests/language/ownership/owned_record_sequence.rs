@@ -39,6 +39,11 @@ fn assert_both(name: &str) {
 }
 
 #[test]
+fn moving_a_guarded_sum_field_preserves_only_the_dispatched_payload() {
+    assert_both("guarded_field");
+}
+
+#[test]
 fn an_owned_record_sequence_survives_return_and_by_value_transfer_natively() {
     assert_both("owned_record_sequence");
 }
