@@ -1,0 +1,287 @@
+use linux/kernel.omg;
+use {omega}/language/core/process/program_launch.omg as authority;
+use {omega}/language/core/collections/slice.omg;
+use {bounded_process_capture_and_syscalls}/capture_and_syscalls.omg as policy;
+
+// Paths refer to the decoded message. The original input index selects
+// in-N even after rows have been sorted by path.
+public data Path [copy] {
+    start: u64;
+    end: u64;
+    input: bool8;
+    index: u64;
+}
+
+machine less(
+    pool: @[u8],
+    left: Path,
+    right: Path
+) -> bool8 {
+    let value: bool8 = match left.start <= left.end && left.end <= pool.length && right.start <= right.end && right.end <= pool.length {
+        false -> false,
+        true -> {
+            let order: i8 = |slice|::bytes_compare(@pool[left.start..left.end], @pool[right.start..right.end]);
+            order < 0 || (order == 0 && left.input && !right.input)
+        }
+    };
+    value
+}
+
+machine sift(
+    pool: @[u8],
+    rows: @mutable [Path],
+    count: u64,
+    parent: u64
+) -> bool8
+    requires count <= rows.length && parent <= count
+    terminates by count - parent
+{
+    let done: bool8 = match parent < count / 2 && parent < count && parent <= 9223372036854775807u64 {
+        false -> true,
+        true -> {
+            let first: u64 = parent * 2 + 1;
+            match first < count {
+                true -> {
+                    let child: u64 = match first + 1 < count && less(pool, rows[first], rows[first + 1]) {
+                        true -> first + 1,
+                        false -> first
+                    };
+                    match child < count && child > parent && less(pool, rows[parent], rows[child]) {
+                        true -> {
+                            let top: Path = rows[parent];
+                            rows[parent] = rows[child];
+                            rows[child] = top;
+                            sift(pool, rows, count, child)
+                        },
+                        false -> true
+                    }
+                },
+                false -> true
+            }
+        }
+    };
+    done
+}
+
+machine heap(
+    pool: @[u8],
+    rows: @mutable [Path],
+    remaining: u64
+) -> bool8
+    requires remaining <= rows.length
+    terminates by remaining
+{
+    let done: bool8 = match remaining > 0 {
+        true -> {
+            match sift(pool, rows, rows.length, remaining - 1) {
+                true -> heap(pool, rows, remaining - 1),
+                false -> false
+            }
+        },
+        false -> true
+    };
+    done
+}
+
+machine order_paths(
+    pool: @[u8],
+    rows: @mutable [Path],
+    remaining: u64
+) -> bool8
+    requires remaining <= rows.length
+    terminates by remaining
+{
+    let done: bool8 = match remaining > 1 {
+        true -> {
+            let last: Path = rows[remaining - 1];
+            rows[remaining - 1] = rows[0];
+            rows[0] = last;
+            match sift(pool, rows, remaining - 1, 0) {
+                true -> order_paths(pool, rows, remaining - 1),
+                false -> false
+            }
+        },
+        false -> true
+    };
+    done
+}
+
+machine valid(
+    pool: @[u8],
+    rows: @[Path],
+    index: u64
+) -> bool8
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    let ok: bool8 = match index == rows.length {
+        true -> true,
+        false -> {
+            let path: Path = rows[index];
+            match {
+                path.start > path.end || path.end > pool.length -> false,
+                !|policy|::is_valid_private_relative_path(@pool[path.start..path.end]) -> false,
+                _ -> valid(pool, rows, index + 1)
+            }
+        }
+    };
+    ok
+}
+
+machine prepare(
+    pool: @[u8],
+    rows: @mutable [Path]
+) -> bool8 {
+    valid(pool, rows, 0) && heap(pool, rows, rows.length / 2) && order_paths(pool, rows, rows.length)
+}
+
+machine parents<const Io: |kernel|::Kernel>(
+    path: @mutable [u8; 4096],
+    length: u64,
+    index: u64
+) -> bool8
+    requires index <= length && length < 4096
+    reaches |authority|::ProgramLaunch
+    terminates by length - index
+{
+    let ok: bool8 = match {
+        index == length -> true,
+        path[index] != 47u8 -> parents::<Io>(path, length, index + 1),
+        _ -> {
+            path[index] = 0u8;
+            let made: i32 = Io::mkdirat(-100, address_of(@path[0]) as u64, 493u32);
+            path[index] = 47u8;
+            match made == 0 || made == -17 {
+                true -> parents::<Io>(path, length, index + 1),
+                false -> false
+            }
+        }
+    };
+    ok
+}
+
+machine input_name(
+    name: @mutable [u8; 24],
+    number: u64,
+    end: u64
+) -> u64
+    requires end <= 23 && end >= 4
+    terminates by end
+{
+    name[end - 1] = 48u8 + (number % 10) as u8;
+    let start: u64 = match {
+        number < 10 -> {
+            name[end - 4] = 105u8;
+            name[end - 3] = 110u8;
+            name[end - 2] = 45u8;
+            end - 4
+        },
+        end > 4 -> input_name(name, number / 10, end - 1),
+        _ -> 24
+    };
+    start
+}
+
+machine transfer<const Io: |kernel|::Kernel>(
+    source: i32,
+    destination: i32,
+    buffer: @mutable [u8],
+    remaining: u64
+) -> u64
+    reaches |authority|::ProgramLaunch
+    terminates by remaining
+{
+    let count: i64 = Io::read(source, buffer);
+    let result_bytes: u64 = match {
+        count == 0 -> remaining,
+        count < 0 -> 67108865,
+        _ -> {
+            let read: u64 = count as u64;
+            match read > 0 && read <= buffer.length && read <= remaining && Io::write(destination, @buffer[..read]) == count {
+                true -> transfer::<Io>(source, destination, buffer, remaining - read),
+                false -> 67108865
+            }
+        }
+    };
+    result_bytes
+}
+
+machine materialize<const Io: |kernel|::Kernel>(
+    directory: i32,
+    path: u64,
+    index: u64,
+    writable: bool8,
+    remaining: u64
+) -> u64
+    reaches |authority|::ProgramLaunch
+{
+    mutable name: [u8; 24];
+    let start: u64 = input_name(@mutable name, index, 23);
+    let result_bytes: u64 = match start < name.length {
+        false -> 67108865,
+        true -> {
+            let source: i32 = Io::openat(directory, address_of(@name[start]) as u64, 655360, 0u32);
+            let destination: i32 = Io::openat(-100, path, 524481, 420u32);
+            match source >= 3 && destination >= 3 {
+                false -> 67108865,
+                true -> {
+                    mutable buffer: [u8; 4096];
+                    let left: u64 = transfer::<Io>(source, destination, @mutable buffer[..], remaining);
+                    let closed: i32 = Io::close(source);
+                    let saved: i32 = Io::close(destination);
+                    match {
+                        left > remaining || closed != 0 || saved != 0 -> 67108865,
+                        writable -> left,
+                        Io::mount(path, path, 0, 4096, 0) != 0 || Io::mount(0, path, 0, 4143, 0) != 0 -> 67108865,
+                        _ -> left
+                    }
+                }
+            }
+        }
+    };
+    result_bytes
+}
+
+machine install<const Io: |kernel|::Kernel>(
+    directory: i32,
+    pool: @[u8],
+    rows: @[Path],
+    index: u64,
+    remaining: u64
+) -> bool8
+    requires index <= rows.length
+    reaches |authority|::ProgramLaunch
+    terminates by rows.length - index
+{
+    let ok: bool8 = match index == rows.length {
+        true -> true,
+        false -> {
+            let row: Path = rows[index];
+            let length: u64 = row.end -| row.start;
+            mutable name: [u8; 4096];
+            match {
+                length == 0 || length >= name.length || !|slice|::copy_bytes_range(pool, @mutable name[..], row.start, 0, length) -> false,
+                !parents::<Io>(@mutable name, length, 0) -> false,
+                !row.input -> install::<Io>(directory, pool, rows, index + 1, remaining),
+                _ -> {
+                    let writable: bool8 = match index + 1 < rows.length {
+                        false -> false,
+                        true -> {
+                            let next: Path = rows[index + 1];
+                            !next.input && next.start <= next.end && next.end <= pool.length && |slice|::bytes_equal(
+                                @name[..length],
+                                @pool[next.start..next.end]
+                            )
+                        }
+                    };
+                    let left: u64 = materialize::<Io>(directory, address_of(@name[0]) as u64, row.index, writable, remaining);
+                    match left <= remaining {
+                        true -> install::<Io>(directory, pool, rows, index + 1, left),
+                        false -> false
+                    }
+                }
+            }
+        }
+    };
+    ok
+}

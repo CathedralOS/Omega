@@ -5,6 +5,8 @@ use {wire}/codec_bytes.omg as wire;
 use {backend_target}/target_profile.omg as profile;
 use {cli_options}/compile.omg;
 use {compiler_build_settings}/optimization_requests.omg;
+use {product_publication}/output.omg as publication;
+use {product_publication}/apple.omg;
 use {product_publication}/alpha.omg as tape;
 use {product_publication}/output_directory.omg as output;
 use {product_publication}/components_wasm.omg as names;
@@ -36,6 +38,8 @@ public data Directory {
     optimization_report: |optimization_requests|::OptimizationReport;
     // Native rows retain the selected executable leaf after the lease marker.
     // Other rows hold the explicit Psi path or preparation diagnostic.
+    layout: |output|::NativeLayout;
+    name_length: u64;
     leaf_length: u64;
     storage: [u8; 16896];
 }
@@ -107,6 +111,8 @@ machine prepare_all(
                 false -> ""
             };
             directories.rows[index].target = id;
+            directories.rows[index].layout = |output|::NativeLayout::Executable;
+            directories.rows[index].name_length = 0;
             directories.rows[index].leaf_length = 0;
             directories.rows[index].optimization_report = |optimization_requests|::OptimizationReport::Suppressed;
             match {
@@ -207,37 +213,44 @@ machine reserved_device(
 }
 
 // Copy out of the final plan before the next target reuses its manifest pool.
-public machine name_application(
+public machine name_product(
     row: @mutable Directory,
-    name: @[u8]
+    name: @[u8],
+    intent: u8,
+    shared: bool8
 ) -> bool8 {
     let windows: bool8 = row.target == |profile|::PROFILE_WINDOWS_X64 || row.target == |profile|::PROFILE_WINDOWS_ARM64;
+    let mac: bool8 = row.target == |profile|::PROFILE_MACOS_X64 || row.target == |profile|::PROFILE_MACOS_ARM64;
+    let ios: bool8 = |profile|::macho_platform_is_ios(|profile|::profile_macho_platform(row.target));
     let host: u8 = |hosted|::HostTarget::profile();
     let windows_host: bool8 = host == |profile|::PROFILE_WINDOWS_X64 || host == |profile|::PROFILE_WINDOWS_ARM64;
-    let suffix: @[u8] = match {
-        windows -> ".exe",
-        |profile|::profile_is_wasm(row.target) -> ".wasm",
-        _ -> ""
+    let bundle: bool8 = (mac || ios) && |publication|::apple_application(intent, ios, shared);
+    let layout: |output|::NativeLayout = match {
+        bundle && ios -> |output|::NativeLayout::IosApplication,
+        bundle -> |output|::NativeLayout::MacApplication,
+        |profile|::profile_is_wasm(row.target) -> |output|::NativeLayout::Wasm,
+        windows && shared -> |output|::NativeLayout::SharedPe,
+        windows -> |output|::NativeLayout::WindowsExecutable,
+        shared && (mac || ios) -> |output|::NativeLayout::SharedMachO,
+        shared && (row.target == |profile|::PROFILE_LINUX_ARM64 || row.target == |profile|::PROFILE_LINUX_X64) -> |output|::NativeLayout::SharedElf,
+        _ -> |output|::NativeLayout::Executable
     };
     let selected: bool8 = match row.destination {
         Destination::Native { marker_end,.. } ->
             match {
+                shared && layout in |output|::NativeLayout::Executable -> false,
                 !|declarations|::project_name_is_valid(name) -> false,
                 (windows || windows_host) && reserved_device(name) -> false,
                 marker_end > row.storage.length -> false,
                 _ -> {
-                    let stem: |wire|::WriteResult = |wire|::write_bytes(@mutable row.storage[..], marker_end, name);
-                    match stem.ok && stem.next_pos <= row.storage.length {
+                    let leaf: |names|::WriteNameResult = |output|::product_leaf(layout, name, windows_host, @mutable row.storage[marker_end..]);
+                    match leaf.ok && leaf.len > 0 && leaf.len <= row.storage.length - marker_end {
                         false -> false,
                         true -> {
-                            let leaf: |wire|::WriteResult = |wire|::write_bytes(@mutable row.storage[..], stem.next_pos, suffix);
-                            match leaf.ok && leaf.next_pos > marker_end && leaf.next_pos <= row.storage.length {
-                                false -> false,
-                                true -> {
-                                    row.leaf_length = leaf.next_pos - marker_end;
-                                    true
-                                }
-                            }
+                            row.layout = layout;
+                            row.name_length = name.length;
+                            row.leaf_length = leaf.len;
+                            true
                         }
                     }
                 }
@@ -245,6 +258,12 @@ public machine name_application(
         _ -> false
     };
     selected
+}
+
+public machine is_bundle(
+    row: @Directory
+) -> bool8 {
+    row.layout in |output|::NativeLayout::MacApplication || row.layout in |output|::NativeLayout::IosApplication
 }
 
 // Stage the image beside its destination while this invocation owns the directory.
@@ -745,6 +764,19 @@ machine install_mapped_dynamic(
     outcome
 }
 
+machine matches_flat_product(
+    layout: |output|::NativeLayout,
+    mapped: @MappedExecutable,
+    length: u64
+) -> bool8 {
+    let image: @[u8] = mapped_executable_slice(mapped);
+    let matches: bool8 = match length <= image.length {
+        false -> false,
+        true -> |output|::flat_image_matches(layout, @image[..length])
+    };
+    matches
+}
+
 public machine install_mapped_executable(
     row: @Directory,
     output: MappedExecutable,
@@ -761,7 +793,7 @@ public machine install_mapped_executable(
     let installed: bool8 = match row.destination {
         Destination::Native { file as _, directory_end, marker_end as _ } ->
             match directory_end > 0 && directory_end <= row.storage.length && length > 0 && length <= output.capacity && length <= 9223372036854775807u64
-                    && wit_length <= length {
+                    && wit_length <= length && matches_flat_product(row.layout, @output, length) {
                 false -> {
                     blocks? discard_mapped_executable(row, move output);
                     false
@@ -1252,4 +1284,203 @@ machine stage(
         }
     };
     outcome
+}
+
+// Validate the signature on the mapped bytes before creating any package.
+machine signed_application(
+    mapped: @MappedExecutable,
+    length: u64,
+    identifier: @[u8]
+) -> bool8 {
+    let image: @[u8] = mapped_executable_slice(mapped);
+    let result: bool8 = match length <= image.length {
+        true -> |apple|::signature_matches(@image[..length], identifier),
+        false -> false
+    };
+    result
+}
+
+public machine install_bundle(
+    row: @Directory,
+    identifier: @[u8],
+    output: MappedExecutable,
+    length: u64,
+    wit_length: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let leaf: @[u8] = native_leaf(row);
+    let directory_end: u64 = match row.destination {
+        Destination::Native { directory_end as end,.. } -> end,
+        _ -> 0
+    };
+    let installed: bool8 = match {
+        !is_bundle(row) || wit_length != 0 || directory_end == 0 || directory_end > row.storage.length || row.name_length == 0 || row.name_length >= leaf.length || leaf.length - row.name_length <= 5 || length == 0 || length > 9223372036854775807u64 || length > mapped_executable_slice(@output).length -> {
+            blocks? discard_mapped_executable(row, move output);
+            false
+        },
+        !signed_application(@output, length, identifier) -> {
+            blocks? discard_mapped_executable(row, move output);
+            |stderr|::ErrorConsole::write_line("omega: Apple application CodeDirectory identifier does not match the retained build identifier");
+            false
+        },
+        _ -> {
+            let stride: u64 = directory_end +| leaf.length +| 64;
+            let capacity: u64 = stride *| 5 +| 1024 +| row.name_length *| 2 +| identifier.length;
+            match |dynamic_buffer|::allocate_zeroed::<u8>(capacity) {
+                |dynamic_buffer|::CreateOutcome::<u8>::Failed -> {
+                    blocks? discard_mapped_executable(row, move output);
+                    false
+                },
+                |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as allocation } -> {
+                    mutable scratch: |dynamic_buffer|::DynamicBuffer<u8> = move allocation;
+                    let result: bool8 = blocks? prepare_bundle(
+                        row,
+                        identifier,
+                        move output,
+                        length,
+                        @row.storage[..directory_end],
+                        leaf,
+                        stride,
+                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable scratch)
+                    );
+                    |dynamic_buffer|::release::<u8>(move scratch);
+                    result
+                }
+            }
+        }
+    };
+    match !installed {
+        true -> |stderr|::ErrorConsole::write_line("omega: could not publish Apple application package"),
+        false -> {}
+    };
+    installed
+}
+
+machine prepare_bundle(
+    row: @Directory,
+    identifier: @[u8],
+    output: MappedExecutable,
+    length: u64,
+    directory: @[u8],
+    leaf: @[u8],
+    stride: u64,
+    scratch: @mutable [u8]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let host: u8 = |hosted|::HostTarget::profile();
+    let windows: bool8 = host == |profile|::PROFILE_WINDOWS_X64 || host == |profile|::PROFILE_WINDOWS_ARM64;
+    let plan: |output|::BundlePlan = |output|::plan_bundle(directory, leaf, row.name_length, identifier, row.target, windows, stride, scratch);
+    let result: bool8 = match plan.rendered > 0 && plan.inner_length > 0 && plan.pending <= stride && plan.staging <= stride && plan.executable <= stride
+            && plan.plist <= stride && plan.final_path <= stride && stride <= 3689348814741910323 && stride * 5 <= scratch.length && plan.rendered <= scratch.length - stride * 5 {
+        false -> {
+            blocks? discard_mapped_executable(row, move output);
+            false
+        },
+        true ->
+            blocks? commit_bundle(
+                row,
+                move output,
+                length,
+                |output|::bundle_part(@scratch[..], 0, plan.pending),
+                |output|::bundle_part(@scratch[..], stride, plan.staging),
+                |output|::bundle_part(@scratch[..], stride * 2, plan.executable),
+                |output|::bundle_part(@scratch[..], stride * 3, plan.plist),
+                |output|::bundle_part(@scratch[..], stride * 4, plan.final_path),
+                |output|::bundle_part(@scratch[..], stride * 5, plan.rendered),
+                plan.inner_length,
+                windows,
+                host == |profile|::PROFILE_MACOS_X64 || host == |profile|::PROFILE_MACOS_ARM64
+            )
+    };
+    result
+}
+
+machine commit_bundle(
+    row: @Directory,
+    output: MappedExecutable,
+    length: u64,
+    pending: @[u8],
+    staging: @[u8],
+    executable: @[u8],
+    plist: @[u8],
+    final_path: @[u8],
+    contents: @[u8],
+    inner_length: u64,
+    windows: bool8,
+    macos: bool8
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let result: bool8 = match pending.length > 0 && staging.length > 0 && plist.length > 0 && contents.length > 0 && length > 0 && length <= 9223372036854775807u64
+            && executable.length > row.name_length && inner_length < final_path.length && |bytes|::no_nul(pending) && |bytes|::no_nul(staging)
+            && |bytes|::no_nul(executable) && |bytes|::no_nul(plist) && |bytes|::no_nul(final_path) {
+        false -> {
+            blocks? discard_mapped_executable(row, move output);
+            false
+        },
+        true ->
+            match blocks? |filesystem|::Filesystem::create_dir(staging as + |paths|::Path) {
+                |filesystem|::UnitResult::Error { .. } -> {
+                    blocks? discard_mapped_executable(row, move output);
+                    false
+                },
+                |filesystem|::UnitResult::Ok -> {
+                    let ready: bool8 = match blocks? ensure_parent(@executable[..executable.length - row.name_length - 1]) {
+                        true -> blocks? stage(plist, false, contents),
+                        false -> false
+                    };
+                    let staged: bool8 = match ready {
+                        true -> blocks? finalize_mapped_file(pending, executable, move output, length, 0, !windows, macos),
+                        false -> {
+                            blocks? discard_mapped_executable(row, move output);
+                            false
+                        }
+                    };
+                    let root: @[u8] = @final_path[..final_path.length - inner_length];
+                    let installed: bool8 = match staged && |bytes|::no_nul(root) {
+                        false -> false,
+                        true -> {
+                            let clear: bool8 = match blocks? |filesystem|::Filesystem::symlink_metadata(root as + |paths|::Path) {
+                                |filesystem|::MetadataResult::Error { kind } -> kind in |filesystem|::ErrorKind::NotFound,
+                                |filesystem|::MetadataResult::Ok { meta } ->
+                                    match |filesystem|::metadata_is_dir(@meta) {
+                                        false -> false,
+                                        true -> blocks? |filesystem|::Filesystem::remove_dir_all(root as + |paths|::Path) in |filesystem|::UnitResult::Ok
+                                    }
+                            };
+                            match clear {
+                                false -> false,
+                                true ->
+                                    blocks? |filesystem|::Filesystem::rename(staging as + |paths|::Path, root as + |paths|::Path) in |filesystem|::UnitResult::Ok
+                            }
+                        }
+                    };
+                    match installed {
+                        true -> {
+                            |console|::Console::write("published native output to ");
+                            |console|::Console::write_line(final_path);
+                        },
+                        false -> {
+                            _ = blocks? |filesystem|::Filesystem::remove_dir_all(staging as + |paths|::Path);
+                        }
+                    };
+                    installed
+                }
+            }
+    };
+    result
 }

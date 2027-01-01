@@ -1689,6 +1689,8 @@ public data Publication [linear] {
     build_plan: u32;
     request_protocol: u32;
     filesystem_protocol: u32;
+    program_protocol: u32;
+    program_result: u32;
     selection_protocol: u32;
     selection_receiver: u32;
     selection_target: u32;
@@ -2054,6 +2056,8 @@ public machine publication_create(
                                             build_plan: 0u32,
                                             request_protocol: 0u32,
                                             filesystem_protocol: 0u32,
+                                            program_protocol: 0u32,
+                                            program_result: 0u32,
                                             selection_protocol: 0u32,
                                             selection_receiver: 0u32,
                                             selection_target: 0u32,
@@ -2101,6 +2105,8 @@ public machine publication_release(
         build_plan as _,
         request_protocol as _,
         filesystem_protocol as _,
+        program_protocol as _,
+        program_result as _,
         selection_protocol as _,
         selection_receiver as _,
         selection_target as _,
@@ -2165,6 +2171,8 @@ public machine publication_clear(
     facts.build_plan = 0u32;
     facts.request_protocol = 0u32;
     facts.filesystem_protocol = 0u32;
+    facts.program_protocol = 0u32;
+    facts.program_result = 0u32;
     facts.selection_protocol = 0u32;
     facts.selection_receiver = 0u32;
     facts.selection_target = 0u32;

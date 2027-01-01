@@ -1,0 +1,283 @@
+// The sponsor owns the only deadline. PID 1 reaps the guest and the
+// namespace dies on supervisor exit, including an externally killed sponsor.
+use linux/kernel.omg;
+use {omega}/language/core/process/program_launch.omg as authority;
+
+machine launch<const Io: |kernel|::Kernel>(
+    image: @[u8],
+    request: @[u8],
+    status: @mutable [u8; 18],
+    timeout_ms: u64
+) -> i32
+    reaches |authority|::ProgramLaunch
+    blocks?
+    terminates?
+{
+    mutable random: [u8; 16];
+    mutable path: [u8; 44] = "/tmp/omega-00000000000000000000000000000000\0";
+    let directory: u64 = address_of(@path[0]) as u64;
+    let outcome: i32 = match {
+        timeout_ms == 0 || timeout_ms > 60000 || Io::getrandom(@mutable random, 16, 0u32) != 16 -> -1,
+        !spell(@random, @mutable path, 0) || Io::mkdirat(-100, directory, 448u32) != 0 -> -1,
+        _ -> {
+            let root: i32 = Io::openat(-100, directory, 720896, 0u32);
+            let result_code: i32 = match root >= 0 {
+                false -> -1,
+                true -> {
+                    let executable: [u8; 6] = "image\0";
+                    let message: [u8; 8] = "request\0";
+                    let reply: [u8; 7] = "status\0";
+                    let mount_point: [u8; 13] = "private-root\0";
+                    let image_path: u64 = address_of(@executable[0]) as u64;
+                    let request_path: u64 = address_of(@message[0]) as u64;
+                    let status_path: u64 = address_of(@reply[0]) as u64;
+                    let code: i32 = match stage::<Io>(root, image_path, image, true) && stage::<Io>(root, request_path, request, false) {
+                        false -> -1,
+                        true -> blocks? start::<Io>(directory, root, status_path, status, timeout_ms)
+                    };
+                    let cleaned: bool8 = remove::<Io>(root, image_path, 0) && remove::<Io>(root, request_path, 0) && remove::<Io>(root, status_path, 0)
+                        && remove::<Io>(root, address_of(@mount_point[0]) as u64, 512);
+                    let closed: i32 = Io::close(root);
+                    match cleaned && closed == 0 {
+                        true -> code,
+                        false -> -1
+                    }
+                }
+            };
+            match Io::unlinkat(-100, directory, 512) == 0 {
+                true -> result_code,
+                false -> -1
+            }
+        }
+    };
+    outcome
+}
+
+machine remove<const Io: |kernel|::Kernel>(
+    root: i32,
+    name: u64,
+    flags: i32
+) -> bool8
+    reaches |authority|::ProgramLaunch
+{
+    let removed: i32 = Io::unlinkat(root, name, flags);
+    removed == 0 || removed == -2
+}
+
+machine spell(
+    random: @[u8; 16],
+    path: @mutable [u8; 44],
+    index: u64
+) -> bool8
+    requires index <= 16
+    terminates by 16 - index
+{
+    let hex: [u8; 16] = "0123456789abcdef";
+    let ok: bool8 = match index == 16 {
+        true -> true,
+        false -> {
+            let value: u64 = random[index] as u64;
+            let high: u64 = value / 16;
+            let low: u64 = value % 16;
+            match high < 16 && low < 16 {
+                true -> {
+                    path[11 + index * 2] = hex[high];
+                    path[12 + index * 2] = hex[low];
+                    spell(random, path, index + 1)
+                },
+                false -> false
+            }
+        }
+    };
+    ok
+}
+
+machine stage<const Io: |kernel|::Kernel>(
+    root: i32,
+    path: u64,
+    bytes: @[u8],
+    executable: bool8
+) -> bool8
+    reaches |authority|::ProgramLaunch
+{
+    let descriptor: i32 = Io::openat(root, path, 524481, 384u32);
+    let ok: bool8 = match descriptor >= 0 {
+        false -> false,
+        true -> {
+            let count: i64 = Io::write(descriptor, bytes);
+            let saved: bool8 = count >= 0 && (count as u64) == bytes.length && (!executable || Io::fchmod(descriptor, 320u32) == 0);
+            Io::close(descriptor) == 0 && saved
+        }
+    };
+    ok
+}
+
+machine start<const Io: |kernel|::Kernel>(
+    directory: u64,
+    root: i32,
+    path: u64,
+    status: @mutable [u8; 18],
+    timeout_ms: u64
+) -> i32
+    reaches |authority|::ProgramLaunch
+    blocks?
+    terminates?
+{
+    mutable pair: [i32; 2];
+    let outcome: i32 = match Io::socketpair(1, 526338, 0, @mutable pair) == 0 {
+        false -> -1,
+        true -> {
+            let sender: i32 = Io::fcntl(pair[1], 1030, 5);
+            _ = Io::close(pair[1]);
+            let parent: i32 = Io::getpid();
+            let child: i32 = match sender >= 5 && parent > 0 {
+                true -> Io::clone_fork(17, 0, 0, 0, 0),
+                false -> -1
+            };
+            let result_code: i32 = match {
+                child == 0 -> {
+                    _ = execute::<Io>(parent, sender, directory);
+                    _ = Io::exit_group(127);
+                    -1
+                },
+                child > 0 -> {
+                    _ = Io::close(sender);
+                    let waited: i32 = blocks? wait::<Io>(child, timeout_ms);
+                    match waited == 1 {
+                        true -> read_status::<Io>(root, path, status, pair[0]),
+                        false -> waited
+                    }
+                },
+                _ -> {
+                    match sender >= 0 {
+                        true -> {
+                            _ = Io::close(sender);
+                        },
+                        false -> {}
+                    };
+                    -1
+                }
+            };
+            _ = Io::close(pair[0]);
+            result_code
+        }
+    };
+    outcome
+}
+
+// Descriptor 3 carries the observation. Descriptor 4 names this exact
+// compiler image even if the caller replaces its original executable.
+machine execute<const Io: |kernel|::Kernel>(
+    parent: i32,
+    sender: i32,
+    directory: u64
+) -> i32
+    reaches |authority|::ProgramLaunch
+{
+    let current: [u8; 15] = "/proc/self/exe\0";
+    let worker: i32 = Io::openat(-100, address_of(@current[0]) as u64, 524288, 0u32);
+    let outcome: i32 = match {
+        worker < 0 || Io::prctl(1, 9, 0, 0, 0) != 0 || Io::getppid() != parent -> -1,
+        Io::close_range(3u32, 4294967295u32, 4u32) != 0 -> -1,
+        worker != 4 && Io::dup3(worker, 4, 0) != 4 -> -1,
+        worker == 4 && Io::fcntl(4, 2, 0) != 0 -> -1,
+        Io::dup3(sender, 3, 0) != 3 -> -1,
+        _ -> {
+            let arg_0: [u8; 17] = "/usr/bin/unshare\0";
+            let arg_1: [u8; 7] = "--user\0";
+            let arg_2: [u8; 16] = "--map-root-user\0";
+            let arg_3: [u8; 6] = "--pid\0";
+            let arg_4: [u8; 7] = "--fork\0";
+            let arg_5: [u8; 18] = "--kill-child=KILL\0";
+            let arg_6: [u8; 6] = "--net\0";
+            let arg_7: [u8; 6] = "--ipc\0";
+            let arg_8: [u8; 6] = "--uts\0";
+            let arg_9: [u8; 8] = "--mount\0";
+            let arg_10: [u8; 3] = "--\0";
+            let arg_11: [u8; 16] = "/proc/self/fd/4\0";
+            let arg_12: [u8; 31] = "--omega-private-program-worker\0";
+            let argv: [u64; 15] = [
+                address_of(@arg_0[0]) as u64,
+                address_of(@arg_1[0]) as u64,
+                address_of(@arg_2[0]) as u64,
+                address_of(@arg_3[0]) as u64,
+                address_of(@arg_4[0]) as u64,
+                address_of(@arg_5[0]) as u64,
+                address_of(@arg_6[0]) as u64,
+                address_of(@arg_7[0]) as u64,
+                address_of(@arg_8[0]) as u64,
+                address_of(@arg_9[0]) as u64,
+                address_of(@arg_10[0]) as u64,
+                address_of(@arg_11[0]) as u64,
+                address_of(@arg_12[0]) as u64,
+                directory,
+                0u64
+            ];
+            let environment: [u64; 1] = [0u64];
+            Io::execveat(-100, argv[0], address_of(@argv[0]) as u64, address_of(@environment[0]) as u64, 0)
+        }
+    };
+    outcome
+}
+
+machine wait<const Io: |kernel|::Kernel>(
+    child: i32,
+    timeout_ms: u64
+) -> i32
+    requires child > 0
+    reaches |authority|::ProgramLaunch
+    blocks?
+    terminates?
+{
+    let pidfd: i32 = Io::pidfd_open(child, 0u32);
+    mutable events: [i32; 2] = [pidfd, 1i32];
+    mutable deadline: [u64; 2] = [timeout_ms / 1000, (timeout_ms % 1000) * 1000000];
+    let ready: i32 = match pidfd >= 0 {
+        false -> -1,
+        true -> {
+            let result_code: i32 = Io::ppoll(@mutable events, 1, @mutable deadline, 0, 8);
+            _ = Io::close(pidfd);
+            result_code
+        }
+    };
+    match ready != 1 {
+        true -> {
+            _ = Io::kill(child, 9);
+        },
+        false -> {}
+    };
+    mutable status: [i32; 1];
+    let reaped: i32 = Io::wait4(child, @mutable status, 0, 0);
+    let outcome: i32 = match {
+        reaped != child -> -1,
+        ready == 0 -> 0,
+        ready != 1 || status[0] != 0 -> -1,
+        _ -> 1
+    };
+    outcome
+}
+
+machine read_status<const Io: |kernel|::Kernel>(
+    root: i32,
+    path: u64,
+    status: @mutable [u8; 18],
+    socket: i32
+) -> i32
+    reaches |authority|::ProgramLaunch
+{
+    let descriptor: i32 = Io::openat(root, path, 655360, 0u32);
+    let outcome: i32 = match descriptor >= 0 {
+        false -> -1,
+        true -> {
+            let count: i64 = Io::read(descriptor, @mutable status[..]);
+            _ = Io::close(descriptor);
+            mutable marker: [u8; 1];
+            match {
+                count != 13 && count != 17 -> -1,
+                status[12] != 1u8 && (Io::read(socket, @mutable marker[..]) != 1 || marker[0] != 82u8) -> -1,
+                _ -> count as i32
+            }
+        }
+    };
+    outcome
+}

@@ -750,6 +750,7 @@ public data ResolvedSyntaxSideTable [linear] {
     build_payloads: BuildPayloadSymbols;
     request_protocol: u32;
     filesystem_protocol: u32;
+    program_module: u32;
     selection_protocol: u32;
     selection_receiver: u32;
     selection_module: u32;
@@ -10358,6 +10359,7 @@ machine reset_common_state(
     resolved.operator_heads = zero_value::<[u32; |semantics|::OP_COUNT]>();
     resolved.has_file_selection = false;
     resolved.product_package = |provenance|::package_key_zero();
+    resolved.program_module = SYMBOL_NONE;
     resolved.imported_file_count = 0;
     resolved.entry_end = 0;
     resolved.shared_end = 0;
@@ -10656,6 +10658,7 @@ public machine init_side_table(
     resolved.operator_heads = zero_value::<[u32; |semantics|::OP_COUNT]>();
     resolved.has_file_selection = false;
     resolved.product_package = |provenance|::package_key_zero();
+    resolved.program_module = SYMBOL_NONE;
     resolved.imported_file_count = 0;
     resolved.entry_end = 0;
     resolved.shared_end = 0;
@@ -11340,6 +11343,13 @@ public machine retain_file(
             match duplicate(@files[..count], file, 0) {
                 true -> false,
                 false -> {
+                    // Only custody-verified toolchain files may supply Build program authority.
+                    match file.owner in FileOwner::Toolchain && name_equals(@resolved.names, file.filename, "build/program.omg") {
+                        true -> {
+                            resolved.program_module = file.scope;
+                        },
+                        false -> {}
+                    };
                     imported_files_set(resolved, count, file);
                     resolved.imported_file_count = count + 1;
                     true
@@ -11651,6 +11661,9 @@ public data BuildNames [copy] {
     member_windows_x86_64: u32;
     member_write_line: u32;
     member_write_log: u32;
+    type_launcher: u32;
+    type_run_result: u32;
+    member_launch_program: u32;
     member_x86_deployment_features: u32;
 }
 
@@ -11882,6 +11895,9 @@ public machine intern_build_names(
     names.member_windows_arm64 = intern_name(pool, "windows_arm64");
     names.member_windows_x86_64 = intern_name(pool, "windows_x86_64");
     names.member_write_line = intern_name(pool, "write_line");
+    names.type_launcher = intern_name(pool, "Launcher");
+    names.type_run_result = intern_name(pool, "RunResult");
+    names.member_launch_program = intern_name(pool, "launch_program");
     names.member_write_log = intern_name(pool, "write_log");
     names.member_x86_deployment_features = intern_name(pool, "x86_deployment_features");
 }

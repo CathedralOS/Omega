@@ -483,3 +483,25 @@ public machine test_interpreter_lookup_fast_paths_and_scoped_field_scans(
     |fixtures|::require_ok(r11.start == 3u64 && r11.end == 4u64);
     |fixtures|::require_ok(|storage|::lookup_field_target_type(@bufs.vm, 11u64, |storage|::empty_path(), 30u32) == 303u64);
 }
+
+public machine test_variant_reply_requires_current_call_and_nonzero_case(
+    bufs: @mutable |fixtures|::EngineTestBufs
+)
+    satisfies AggregateResultTests::run
+    terminates?
+    crashes? Trap
+{
+    let call: |requests|::Pending = |requests|::Pending {
+        aggregate: true,
+        result_tag: |tags|::CALL_RESULT_STRUCTURAL,
+        structural_count: 2,
+        result_type: 11,
+        serial: 17,
+        ..
+    };
+    |fixtures|::require_ok(|requests|::answers(call, |requests|::Response::Variant { serial: 17, result_type: 11, ordinal: 1u8, status: 143u32 }));
+    |fixtures|::require_ok(!|requests|::answers(call, |requests|::Response::Variant { serial: 16, result_type: 11, ordinal: 1u8, status: 143u32 }));
+    |fixtures|::require_ok(!|requests|::answers(call, |requests|::Response::Variant { serial: 17, result_type: 11, ordinal: 0u8, status: 0u32 }));
+    |fixtures|::require_ok(!|requests|::answers(call, |requests|::Response::Variant { serial: 17, result_type: 11, ordinal: 4u8, status: 143u32 }));
+    |fixtures|::require_ok(!|requests|::answers(call, |requests|::Response::Fields { serial: 17, result_type: 11 }));
+}

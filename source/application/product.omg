@@ -19,6 +19,19 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Application { name: "omega" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/evaluation/authority/program" }));
+    let worker_reach: [BoundaryServiceReference; 9] = [
+        Build::service::<|program_launch|::ProgramLaunch>(builder),
+        Build::service::<|process_authority|::ProcessArguments>(builder),
+        Build::service::<|virtual_memory|::OsPageMemory>(builder),
+        Build::service::<|filesystem_authority|::FilesystemContentRead>(builder),
+        Build::service::<|filesystem_authority|::DirectoryEnumeration>(builder),
+        Build::service::<|filesystem_authority|::FilesystemContentWrite>(builder),
+        Build::service::<|filesystem_authority|::FilesystemMetadataMutation>(builder),
+        Build::service::<|filesystem_authority|::FilesystemNamespaceMutation>(builder),
+        Build::service::<|filesystem_authority|::FilesystemMetadataQuery>(builder)
+    ];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "project_build/entry/host/program" }), @worker_reach[..]);
     let vm_reach: [BoundaryServiceReference; 1] = [Build::service::<|virtual_memory|::OsPageMemory>(builder)];
     _ = Build::dependency(
         builder,

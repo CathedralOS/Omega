@@ -157,6 +157,7 @@ public data Reply [copy] {
 // and a unit acknowledgement never creates a destination.
 public data Response [copy] {
     case Opaque(reply: Reply);
+    case Variant(serial: u64, result_type: u64, ordinal: u8, status: u32);
     case Fields(serial: u64, result_type: u64);
     case ScopedReference(serial: u64, result_type: u64);
     case Unsigned(serial: u64, value: u64);
@@ -172,9 +173,13 @@ machine answers(
         Response::ScopedReference { serial, result_type } ->
             call.scoped_reference && !call.aggregate && call.result_tag == |tags|::CALL_RESULT_STRUCTURAL && call.serial == serial && result_type != 0
                 && call.result_type == result_type,
+        Response::Variant { serial, result_type, ordinal, status } ->
+            call.aggregate && !call.scoped_reference && call.structural_count == 2 && call.scalar_count == 0 && call.result_tag == |tags|::CALL_RESULT_STRUCTURAL
+                && call.serial == serial && result_type != 0 && result_type == call.result_type && ordinal >= 1u8 && ordinal <= 4u8 && (ordinal == 1u8
+                || status == 0u32),
         Response::Fields { serial, result_type } ->
-            !call.scoped_reference && call.aggregate && call.result_tag == |tags|::CALL_RESULT_STRUCTURAL && call.serial == serial && result_type != 0
-                && result_type == call.result_type,
+            !call.scoped_reference && call.aggregate && call.structural_count == 0 && call.result_tag == |tags|::CALL_RESULT_STRUCTURAL && call.serial == serial
+                && result_type != 0 && result_type == call.result_type,
         Response::Opaque { reply } ->
             !call.scoped_reference && !call.aggregate && call.result_tag == |tags|::CALL_RESULT_STRUCTURAL && reply.serial == call.serial && reply.identity != 0
                 && call.result_type != 0 && reply.result_type == call.result_type,
@@ -389,7 +394,7 @@ machine accepts_result(
     result_tag: u8,
     type_id: u64
 ) -> bool8 {
-    result_matches(semantic, row, result_tag, type_id, |tags|::MULTIPLICITY_UNRESTRICTED, false)
+    result_matches(semantic, row, result_tag, type_id, |tags|::MULTIPLICITY_UNRESTRICTED, false, false)
 }
 
 // A record answer is nullary. A fresh mutable loan consumes a single
@@ -400,14 +405,18 @@ machine result_matches(
     result_tag: u8,
     type_id: u64,
     multiplicity: u8,
-    scoped_reference: bool8
+    scoped_reference: bool8,
+    variant: bool8
 ) -> bool8 {
     let outcome: bool8 = match {
         multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED && multiplicity != |tags|::MULTIPLICITY_AFFINE -> false,
         scoped_reference && multiplicity != |tags|::MULTIPLICITY_AFFINE -> false,
-        multiplicity == |tags|::MULTIPLICITY_AFFINE && (result_tag != |tags|::CALL_RESULT_STRUCTURAL || row.structural_parameter_count != 0) -> false,
+        variant && (scoped_reference || result_tag != |tags|::CALL_RESULT_STRUCTURAL || row.structural_parameter_count != 2 || row.parameter_count != 2 || row.scalar_parameter_count != 0) ->
+            false,
+        !variant && multiplicity == |tags|::MULTIPLICITY_AFFINE && (result_tag != |tags|::CALL_RESULT_STRUCTURAL || row.structural_parameter_count != 0) ->
+            false,
         scoped_reference && (row.parameter_count != 1 || row.scalar_parameter_count != 1) -> false,
-        !scoped_reference && multiplicity == |tags|::MULTIPLICITY_AFFINE && (row.parameter_count != 0 || row.scalar_parameter_count != 0) -> false,
+        !variant && !scoped_reference && multiplicity == |tags|::MULTIPLICITY_AFFINE && (row.parameter_count != 0 || row.scalar_parameter_count != 0) -> false,
         row.has_declaration || row.has_numeric_intrinsic || row.has_attachment || row.has_result_lifetimes -> false,
         row.role != |calling|::BOUNDARY_ROLE_CALLABLE || row.requirement_kind != |calling|::BOUNDARY_REQUIREMENT_TRAIT -> false,
         row.completion != |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN || row.unconditional_termination -> false,

@@ -1,0 +1,261 @@
+use {omega}/language/core/collections/slice.omg;
+use {build_authority_program}/ipc_codec.omg as ipc;
+use {bounded_process}/linux/worker.omg;
+use {bounded_process}/linux/private_files.omg as files;
+use {wire}/cursor.omg;
+use {wire}/codec_bytes.omg as wire;
+use {omega}/language/core/authority/filesystem_authority.omg as fs;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/process/program_launch.omg as authority;
+use {system}/arguments/arguments.omg as argv;
+use {system}/filesystem/filesystem.omg;
+use {system}/filesystem/filesystem_host.omg as paths;
+use {system}/virtual_memory/dynamic_buffer.omg as buffers;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+public data Dispatch [copy] {
+    case Ordinary;
+    case Failed;
+    case Completed;
+}
+
+// Probe argv without consuming the public command cursor. A malformed private
+// invocation never enters ordinary CLI parsing.
+public machine dispatch(
+) -> Dispatch
+    reaches |process|::ProcessArguments + |authority|::ProgramLaunch + |vm|::OsPageMemory + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |fs|::FilesystemMetadataQuery
+    blocks?
+    terminates?
+{
+    mutable flag: [u8; 30];
+    let requested: bool8 = match |argv|::ProcessArgumentReader::read_argument(1, @mutable flag[..]) {
+        |argv|::ArgumentRead::Ok { length } -> length <= flag.length && |slice|::bytes_equal(@flag[..length], "--omega-private-program-worker"),
+        _ -> false
+    };
+    let outcome: Dispatch = match requested {
+        false -> Dispatch::Ordinary,
+        true -> {
+            mutable path: [u8; 4096];
+            match |argv|::ProcessArgumentReader::read_argument(2, @mutable path[..]) {
+                |argv|::ArgumentRead::Ok { length } ->
+                    match {
+                        length == 0 || length >= path.length -> Dispatch::Failed,
+                        !(|argv|::ProcessArgumentReader::read_argument(3, @mutable flag[..]) in |argv|::ArgumentRead::End) -> Dispatch::Failed,
+                        _ -> {
+                            path[length] = 0u8;
+                            match |worker|::Supervisor::enter(@path[..length + 1]) && blocks? supervise() {
+                                true -> Dispatch::Completed,
+                                false -> Dispatch::Failed
+                            }
+                        }
+                    },
+                _ -> Dispatch::Failed
+            }
+        }
+    };
+    outcome
+}
+
+machine supervise(
+) -> bool8
+    reaches |authority|::ProgramLaunch + |vm|::OsPageMemory + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |fs|::FilesystemMetadataQuery
+    blocks?
+    terminates?
+{
+    let outcome: bool8 = match blocks? |filesystem|::Filesystem::symlink_metadata("request" as + |paths|::Path) {
+        |filesystem|::MetadataResult::Error { .. } -> false,
+        |filesystem|::MetadataResult::Ok { meta } ->
+            match meta.length >= 29 && |filesystem|::metadata_is_file(@meta) {
+                false -> false,
+                true -> {
+                    let length: u64 = meta.length as u64;
+                    match |buffers|::allocate_zeroed::<u8>(length + 1) {
+                        |buffers|::CreateOutcome::<u8>::Failed -> false,
+                        |buffers|::CreateOutcome::<u8>::Ok { buffer as owned } -> {
+                            mutable message: |buffers|::DynamicBuffer<u8> = move owned;
+                            let completed: bool8 = blocks? receive(|buffers|::as_mut_slice::<u8>(@mutable message), length);
+                            |buffers|::release::<u8>(move message);
+                            completed
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+machine receive(
+    message: @mutable [u8],
+    length: u64
+) -> bool8
+    reaches |authority|::ProgramLaunch + |vm|::OsPageMemory + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |fs|::FilesystemMetadataQuery
+    blocks?
+    terminates?
+{
+    let outcome: bool8 = match blocks? |filesystem|::Filesystem::read_all("request" as + |paths|::Path, message, message.length) {
+        |filesystem|::IoResult::Error { .. } -> false,
+        |filesystem|::IoResult::Ok { count } ->
+            match count == length && count < message.length {
+                false -> false,
+                true -> {
+                    let request: |ipc|::Request = |ipc|::decode_request(@message[..count]);
+                    let status: |ipc|::SupervisorStatus = match {
+                        !request.valid -> |ipc|::SupervisorStatus::Invalid,
+                        _ -> blocks? stage(request, @mutable message[..count])
+                    };
+                    mutable reply: [u8; 17];
+                    let used: u64 = |ipc|::encode_status(status, @mutable reply[..]);
+                    match used > 0 && used <= reply.length {
+                        false -> false,
+                        true -> blocks? |filesystem|::Filesystem::write_all("status" as + |paths|::Path, @reply[..used]) in |filesystem|::UnitResult::Ok
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+machine stage(
+    request: |ipc|::Request,
+    message: @mutable [u8]
+) -> |ipc|::SupervisorStatus
+    reaches |authority|::ProgramLaunch + |vm|::OsPageMemory
+    blocks?
+    terminates?
+{
+    let result_status: |ipc|::SupervisorStatus = match |buffers|::allocate_zeroed::<|files|::Path>(request.inputs.count +| request.outputs.count) {
+        |buffers|::CreateOutcome::<|files|::Path>::Failed -> |ipc|::SupervisorStatus::Invalid,
+        |buffers|::CreateOutcome::<|files|::Path>::Ok { buffer as owned } -> {
+            mutable storage: |buffers|::DynamicBuffer<|files|::Path> = move owned;
+            let paths: @mutable [|files|::Path] = |buffers|::as_mut_slice::<|files|::Path>(@mutable storage);
+            mutable inputs: |cursor|::Cursor = |cursor|::Cursor { offset: request.inputs.start };
+            mutable outputs: |cursor|::Cursor = |cursor|::Cursor { offset: request.outputs.start };
+            let status: |ipc|::SupervisorStatus = match {
+                !index_files(message, paths, @mutable inputs, true, 0, 0, request.inputs.count) -> |ipc|::SupervisorStatus::Invalid,
+                !index_files(message, paths, @mutable outputs, false, request.inputs.count, 0, request.outputs.count) -> |ipc|::SupervisorStatus::Invalid,
+                _ -> blocks? prepare(request, paths, message)
+            };
+            |buffers|::release::<|files|::Path>(move storage);
+            status
+        }
+    };
+    result_status
+}
+
+machine index_files(
+    message: @[u8],
+    paths: @mutable [|files|::Path],
+    reader: @mutable |cursor|::Cursor,
+    input: bool8,
+    start: u64,
+    index: u64,
+    count: u64
+) -> bool8
+    requires index <= count
+    terminates by count - index
+{
+    let slot: u64 = start +| index;
+    let valid: bool8 = match {
+        index == count -> true,
+        slot >= paths.length -> false,
+        _ -> {
+            let field: |cursor|::TakeRangeResult = |ipc|::next_field(message, reader);
+            paths[slot] = |files|::Path {
+                start: field.start,
+                end: field.end,
+                index: index,
+                input: input
+            };
+            match field.ok {
+                true -> index_files(message, paths, reader, input, start, index + 1, count),
+                false -> false
+            }
+        }
+    };
+    valid
+}
+
+machine prepare(
+    request: |ipc|::Request,
+    paths: @mutable [|files|::Path],
+    message: @mutable [u8]
+) -> |ipc|::SupervisorStatus
+    reaches |authority|::ProgramLaunch + |vm|::OsPageMemory
+    blocks?
+    terminates?
+{
+    let result_status: |ipc|::SupervisorStatus = match |buffers|::allocate_zeroed::<u64>(request.arguments.count +| 1) {
+        |buffers|::CreateOutcome::<u64>::Failed -> |ipc|::SupervisorStatus::Invalid,
+        |buffers|::CreateOutcome::<u64>::Ok { buffer as owned } -> {
+            mutable offsets: |buffers|::DynamicBuffer<u64> = move owned;
+            let ready: bool8 = |ipc|::pack(message, request.arguments, |buffers|::as_mut_slice::<u64>(@mutable offsets));
+            let outcome: |ipc|::SupervisorStatus = match ready {
+                false -> |ipc|::SupervisorStatus::StartFailed,
+                true ->
+                    match |buffers|::allocate_zeroed::<u64>(request.arguments.count +| 2) {
+                        |buffers|::CreateOutcome::<u64>::Failed -> |ipc|::SupervisorStatus::Invalid,
+                        |buffers|::CreateOutcome::<u64>::Ok { buffer as allocation } -> {
+                            mutable pointers: |buffers|::DynamicBuffer<u64> = move allocation;
+                            let completion: |worker|::Completion = blocks? |worker|::Supervisor::run(
+                                message,
+                                |buffers|::as_slice::<u64>(@offsets),
+                                |buffers|::as_mut_slice::<u64>(@mutable pointers),
+                                paths,
+                                request.socket,
+                                request.probe
+                            );
+                            |buffers|::release::<u64>(move pointers);
+                            match completion {
+                                |worker|::Completion::Refused -> |ipc|::SupervisorStatus::Invalid,
+                                |worker|::Completion::Started { status } -> |ipc|::SupervisorStatus::Exited { code: status },
+                                |worker|::Completion::StartFailed -> |ipc|::SupervisorStatus::StartFailed,
+                                |worker|::Completion::AbnormalExit -> |ipc|::SupervisorStatus::AbnormalExit
+                            }
+                        }
+                    }
+            };
+            |buffers|::release::<u64>(move offsets);
+            outcome
+        }
+    };
+    result_status
+}
+
+public machine run_staged(
+    image: @[u8],
+    request: @[u8],
+    timeout_ms: u64
+) -> |ipc|::SupervisorStatus
+    reaches |authority|::ProgramLaunch
+    blocks?
+    terminates?
+{
+    mutable reply: [u8; 18];
+    let count: i32 = blocks? |worker|::Supervisor::launch(image, request, @mutable reply, timeout_ms);
+    let status: |ipc|::SupervisorStatus = match {
+        count == 0 -> |ipc|::SupervisorStatus::TimedOut,
+        count < 0 || count > 17 -> |ipc|::SupervisorStatus::Invalid,
+        _ -> |ipc|::decode_status(@reply[..count as u64])
+    };
+    status
+}
+
+public machine require_host(
+) -> bool8
+    reaches |authority|::ProgramLaunch
+    blocks?
+    terminates?
+{
+    mutable message: [u8; 29];
+    let empty: [@[u8]; 0] = [];
+    let request: |wire|::WriteResult = |ipc|::encode_request(@empty[..], @empty[..], @empty[..], 3i32, true, @mutable message[..]);
+    let ok: bool8 = match request.ok && request.next_pos == message.length {
+        false -> false,
+        true ->
+            match blocks? run_staged("", @message[..], 3000) {
+                |ipc|::SupervisorStatus::Exited { code } -> code == 0u32,
+                _ -> false
+            }
+    };
+    ok
+}

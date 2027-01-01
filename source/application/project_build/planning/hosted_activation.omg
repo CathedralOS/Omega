@@ -1,6 +1,18 @@
 // Hosted filesystem request handling for Build interpreter activations.
 // Kept separate from `activation.omg` so standalone Alpha builds do not
 // transitively import hosted `DirectoryHost` adapters under `commands/run/`.
+use {omega}/language/core/authority/process_authority.omg as process;
+use {system}/console/stderr.omg;
+use {hosted_build_program}/grants.omg;
+use {hosted_build_program}/worker.omg;
+use {build_authority_program}/program.omg as images;
+use {build_authority_program}/ipc_codec.omg as ipc;
+use {build_entry}/host/bindings/selected_requests.omg as selected;
+use {platform_custody}/directories/directory_mappings.omg as mounts;
+use {system}/virtual_memory/dynamic_buffer.omg as pool;
+use {omega}/language/core/process/program_launch.omg;
+use {backend_target}/target_profile.omg as targets;
+use project_build/inputs/host_target.omg as hosted;
 use commands/run/directories.omg as mapped;
 use commands/run/files.omg as file_requests;
 use commands/run/open_files.omg as handles;
@@ -89,4 +101,169 @@ public machine answer_files(
         };
         outcome
     }
+}
+
+public machine native_host(
+) -> u8 {
+    let profile: u8 = |hosted|::HostTarget::profile();
+    transition {
+        profile == |targets|::PROFILE_LINUX_X64 -> |images|::HOST_X64,
+        profile == |targets|::PROFILE_LINUX_ARM64 -> |images|::HOST_ARM64,
+        _ -> 0u8
+    }
+}
+
+public machine collect(
+    installation: @|mapped|::Installation,
+    table: @mutable |grants|::Table
+) -> bool8
+    reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch
+    blocks?
+    terminates?
+{
+    let ok: bool8 = match {
+        table.host == 0u8 || !blocks? |worker|::require_host() -> false,
+        _ ->
+            match installation {
+                |mapped|::Installation::Absent -> false,
+                |mapped|::Installation::Ready { roots } ->
+                    blocks? collect_roots(
+                        table,
+                        |pool|::as_slice::<|mounts|::MountEntry>(@roots.entries),
+                        |pool|::as_slice::<u8>(@roots.paths),
+                        roots.header.count,
+                        0
+                    )
+            }
+    };
+    ok
+}
+
+machine collect_roots(
+    table: @mutable |grants|::Table,
+    entries: @[|mounts|::MountEntry],
+    paths: @[u8],
+    count: u64,
+    index: u64
+) -> bool8
+    reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+{
+    let ok: bool8 = match {
+        count > entries.length || index > count -> false,
+        index == count -> true,
+        _ -> {
+            let row: |mounts|::MountEntry = entries[index];
+            match {
+                row.backing_id > 2147483647 || row.guest_start > paths.length || row.guest_len > paths.length - row.guest_start -> false,
+                !blocks? |grants|::collect(table, row.backing_id as i32, @paths[row.guest_start..row.guest_start + row.guest_len]) -> false,
+                _ -> blocks? collect_roots(table, entries, paths, count, index + 1)
+            }
+        }
+    };
+    ok
+}
+
+machine run_program(
+    installation: @|mapped|::Installation,
+    table: @|grants|::Table,
+    semantic: @[u8],
+    vm: @|storage|::InterpreterState
+) -> |ipc|::SupervisorStatus
+    reaches |process|::StandardError + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+{
+    let invalid: |ipc|::SupervisorStatus = |ipc|::SupervisorStatus::Invalid;
+    let result: |ipc|::SupervisorStatus = match |pool|::allocate_zeroed::<u8>(0) {
+        |pool|::CreateOutcome::<u8>::Failed -> invalid,
+        |pool|::CreateOutcome::<u8>::Ok { buffer as allocated } -> {
+            mutable message: |pool|::DynamicBuffer<u8> = move allocated;
+            let length: u64 = |storage|::tmp_place_at(vm, 0).binding.len;
+            let end: u64 = |selected|::capture_launch(semantic, vm, @mutable message);
+            let output: @mutable [u8] = |pool|::as_mut_slice::<u8>(@mutable message);
+            let status: |ipc|::SupervisorStatus = match {
+                end == 0 -> |ipc|::SupervisorStatus::StartFailed,
+                length > end || end > output.length || !|ipc|::seal_cli_request(@mutable output[length..end]) -> invalid,
+                _ ->
+                    match installation {
+                        |mapped|::Installation::Absent -> invalid,
+                        |mapped|::Installation::Ready { roots } -> {
+                            let path: |mounts|::ResolveResult = |mapped|::locate(roots, @output[..length]);
+                            match path.status == |mounts|::MAP_OK && path.backing_id <= 2147483647 {
+                                false -> invalid,
+                                true -> blocks? |grants|::launch(table, path.backing_id as i32, @output[..length], @output[length..end], 60000)
+                            }
+                        }
+                    }
+            };
+            match status in |ipc|::SupervisorStatus::Invalid && length <= output.length && end >= length {
+                true -> {
+                    |stderr|::ErrorConsole::write("omega: Build ProgramLaunch has no usable confined grant for ");
+                    |stderr|::ErrorConsole::write_line(@output[..length]);
+                },
+                false -> {}
+            };
+            |pool|::release::<u8>(move message);
+            status
+        }
+    };
+    result
+}
+
+public machine answer_launch(
+    result: |receiver|::Invocation,
+    roots: @|mapped|::Installation,
+    table: @|grants|::Table,
+    artifact: @[u8],
+    publication: @|frontend|::ApplicationPublicationWorkspace,
+    execution: @mutable |activation|::InterpreterWorkspace,
+    decoded: @|decode|::Storage,
+    buffers: @mutable |installed|::SessionBuffers,
+    vm: @mutable |storage|::InterpreterState
+) -> |receiver|::Invocation
+    reaches |process|::StandardError + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+{
+    let length: u64 = execution.published_length;
+    let tables: @[|catalog|::ModuleCatalogTables] = |decode|::tables_slice(decoded);
+    let sites: @|build_publication|::Sites = |build_publication|::sites(publication);
+    let answer: |receiver|::Invocation = match {
+        length == 0 || length > artifact.length || tables.length == 0 || !|receiver|::launch_ready(result, sites, @execution.dependencies, vm) ->
+            |receiver|::Invocation::InvalidReceiver,
+        _ -> {
+            let status: |ipc|::SupervisorStatus = blocks? run_program(roots, table, |catalog|::semantic(@tables[0]), vm);
+            mutable value: u32 = 0u32;
+            let ordinal: u8 = match status {
+                |ipc|::SupervisorStatus::Invalid -> 0u8,
+                |ipc|::SupervisorStatus::Exited { code } -> {
+                    value = code;
+                    1u8
+                },
+                |ipc|::SupervisorStatus::StartFailed -> 2u8,
+                |ipc|::SupervisorStatus::AbnormalExit -> 3u8,
+                |ipc|::SupervisorStatus::TimedOut -> 4u8
+            };
+            match ordinal == 0u8 {
+                true -> |receiver|::Invocation::InvalidReceiver,
+                false ->
+                    |receiver|::after_launch(
+                        result,
+                        ordinal,
+                        value,
+                        @artifact[..length],
+                        sites,
+                        @mutable execution.dependencies,
+                        buffers,
+                        |decode|::identities(decoded),
+                        @tables[0],
+                        vm,
+                        @mutable execution.product_text[..]
+                    )
+            }
+        }
+    };
+    answer
 }

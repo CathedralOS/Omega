@@ -813,6 +813,7 @@ machine request_member(
         name == names.member_resolve_output -> |frozen|::RequestMember::FilesystemResolveOutput,
         name == names.member_forward_directory -> |frozen|::RequestMember::FilesystemForwardDirectory,
         name == names.member_can_complete -> |frozen|::RequestMember::FilesystemCanComplete,
+        name == names.member_launch_program -> |frozen|::RequestMember::LaunchProgram,
         name == names.member_write_log -> |frozen|::RequestMember::WriteLog,
         _ -> |frozen|::RequestMember::Other
     }
@@ -941,6 +942,25 @@ machine freeze_publication(
     output.publication.selection_protocol = resolved.selection_protocol;
     output.publication.request_protocol = resolved.request_protocol;
     output.publication.filesystem_protocol = resolved.filesystem_protocol;
+    output.publication.program_protocol = 0;
+    output.publication.program_result = 0;
+    match resolved.program_module != 0 {
+        true -> {
+            output.publication.program_protocol = |declarations|::find_child_by_name_and_kind(
+                resolved,
+                resolved.program_module,
+                resolved.build_names.type_launcher,
+                |declarations|::KIND_TRAIT
+            );
+            output.publication.program_result = |declarations|::find_child_by_name_and_kind(
+                resolved,
+                resolved.program_module,
+                resolved.build_names.type_run_result,
+                |declarations|::KIND_DATA
+            );
+        },
+        false -> {}
+    };
     output.publication.selection_receiver = resolved.selection_receiver;
     output.publication.selection_target = resolved.selection_target;
     output.publication.product_package = resolved.product_package;

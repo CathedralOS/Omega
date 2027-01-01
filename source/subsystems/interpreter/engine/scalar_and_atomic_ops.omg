@@ -1,5 +1,6 @@
 // Scalar arithmetic, literals, IEEE floats, atomics, and numeric boundaries.
 use engine.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use engine/indexing.omg;
 use engine/paths_and_views.omg as paths;
 use {compiler_foundation}/language-core/machine/cpu_features.omg as cpu;
@@ -774,7 +775,7 @@ machine eval_atomic_rmw_value(
     outcome
 }
 
-data AtomicOnceCaseSpec [copy] {
+data ScalarCaseSpec [copy] {
     ok: bool8;
     case_id: u64;
     field_identity: u32;
@@ -790,13 +791,13 @@ data AtomicOnceOutcomeSpec [copy] {
     exchanged_field_identity: u32;
 }
 
-machine decode_once_outcome_case(
+machine decode_scalar_case(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     expect_field: bool8,
     cell_type: |places|::ScalarTypeWire
-) -> AtomicOnceCaseSpec {
-    let invalid: AtomicOnceCaseSpec = AtomicOnceCaseSpec {
+) -> ScalarCaseSpec {
+    let invalid: ScalarCaseSpec = ScalarCaseSpec {
         ok: false,
         case_id: 0u64,
         field_identity: 0u32,
@@ -815,9 +816,9 @@ machine decode_once_outcome_case(
         true -> |wire|::read_u32(reader, semantic),
         false -> |wire|::ReadU32Result { status: name_s, value: 0u32 }
     };
-    let outcome: AtomicOnceCaseSpec = match {
+    let outcome: ScalarCaseSpec = match {
         field_count.status != |codec|::CODEC_OK -> invalid,
-        !expect_field && field_count.value == 0u32 -> AtomicOnceCaseSpec {
+        !expect_field && field_count.value == 0u32 -> ScalarCaseSpec {
                 ok: true,
                 case_id: case_id.value,
                 field_identity: 0u32,
@@ -834,7 +835,7 @@ machine decode_once_outcome_case(
                     match field.field_type {
                         |sfield|::FieldType::Scalar { value as field_ty } ->
                             match scalar_types_equal(field_ty, cell_type) {
-                                true -> AtomicOnceCaseSpec {
+                                true -> ScalarCaseSpec {
                                         ok: true,
                                         case_id: case_id.value,
                                         field_identity: field.header.identity,
@@ -889,19 +890,19 @@ machine resolve_atomic_once_outcome(
                     match count.status == |codec|::CODEC_OK && count.value == 3u32 {
                         false -> invalid,
                         true -> {
-                            let c0: AtomicOnceCaseSpec = decode_once_outcome_case(@mutable case_reader, bounded, true, cell_type);
-                            let c1: AtomicOnceCaseSpec = match c0.ok {
-                                true -> decode_once_outcome_case(@mutable case_reader, bounded, !observing, cell_type),
-                                false -> AtomicOnceCaseSpec {
+                            let c0: ScalarCaseSpec = decode_scalar_case(@mutable case_reader, bounded, true, cell_type);
+                            let c1: ScalarCaseSpec = match c0.ok {
+                                true -> decode_scalar_case(@mutable case_reader, bounded, !observing, cell_type),
+                                false -> ScalarCaseSpec {
                                         ok: false,
                                         case_id: 0u64,
                                         field_identity: 0u32,
                                         has_field: false
                                     }
                             };
-                            let c2: AtomicOnceCaseSpec = match c1.ok {
-                                true -> decode_once_outcome_case(@mutable case_reader, bounded, true, cell_type),
-                                false -> AtomicOnceCaseSpec {
+                            let c2: ScalarCaseSpec = match c1.ok {
+                                true -> decode_scalar_case(@mutable case_reader, bounded, true, cell_type),
+                                false -> ScalarCaseSpec {
                                         ok: false,
                                         case_id: 0u64,
                                         field_identity: 0u32,
@@ -1551,4 +1552,111 @@ machine exec_c_numeric_boundary(
         _ -> |engine|::yield_op(|engine|::RunEvent::Unavailable)
     };
     selected_outcome
+}
+
+// Resolve the exact sum declaration before a host observes a request.
+// A status sum has a zero case, one unsigned payload, and three
+// fieldless completions. Only nonzero cases can be supplied by the host.
+machine status_case(
+    semantic: @[u8],
+    rows: @[|structural|::StructuralRow],
+    type_id: u64,
+    ordinal: u8
+) -> ScalarCaseSpec {
+    let found: |storage|::IndexLookupResult = |indexing|::find_structural_row_loop(rows, type_id, 0);
+    let invalid: ScalarCaseSpec = ScalarCaseSpec { .. };
+    let outcome: ScalarCaseSpec = match {
+        !found.found || found.index >= rows.length || ordinal == 0u8 || ordinal > 4u8 -> invalid,
+        _ -> {
+            let row: |structural|::StructuralRow = rows[found.index];
+            match {
+                row.header.shape.shape_tag != |structural_type_wire|::TAG_SUM || row.case_count != 5 || row.clause_count != 0 || row.header.shape.declares_requires || row.header.has_nominal_cleanup || row.header.has_erased_lifetimes || row.header.quotient_carrier != 0 || row.header.owns_linear_claim ->
+                    invalid,
+                row.cases_start > row.payload_end || row.payload_end > semantic.length -> invalid,
+                _ -> {
+                    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.cases_start };
+                    let bounded: @[u8] = @semantic[..row.payload_end];
+                    let count: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, bounded);
+                    match count.status == |codec|::CODEC_OK && count.value == 5u32 {
+                        false -> invalid,
+                        true -> scan(bounded, @mutable reader, 0u8, ordinal, invalid)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine scan(
+        semantic: @[u8],
+        reader: @mutable |wire|::WireReader,
+        index: u8,
+        ordinal: u8,
+        selected: ScalarCaseSpec
+    ) -> ScalarCaseSpec
+        requires index <= 5u8
+        terminates by 5u8 - index
+    {
+        let result_case: ScalarCaseSpec = match index == 5u8 {
+            true -> selected,
+            false -> {
+                let item: ScalarCaseSpec = decode_scalar_case(reader, semantic, index == 1u8, status_type());
+                let next: ScalarCaseSpec = match index == ordinal {
+                    true -> item,
+                    false -> selected
+                };
+                match item.ok && item.case_id != 0 {
+                    false -> ScalarCaseSpec { .. },
+                    true -> scan(semantic, reader, index + 1u8, ordinal, next)
+                }
+            }
+        };
+        result_case
+    }
+}
+
+machine status_type(
+) -> |places|::ScalarTypeWire {
+    |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_INTEGER,
+        sub_tag: |places|::INT_WIRE_UNSIGNED,
+        width_bits: 32,
+        ..
+    }
+}
+
+machine supply_status(
+    semantic: @[u8],
+    rows: @[|structural|::StructuralRow],
+    type_id: u64,
+    place: u64,
+    ordinal: u8,
+    status: u32,
+    vm: @mutable |storage|::InterpreterState
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let selected: ScalarCaseSpec = status_case(semantic, rows, type_id, ordinal);
+    let outcome: bool8 = match {
+        !selected.ok || place == 0 || |storage|::frame_get_place(vm, place).found -> false,
+        _ -> {
+            let root: u64 = |storage|::fresh_root_id(vm);
+            let binding: |storage|::PlaceBinding = |storage|::PlaceBinding {
+                access: |tags|::ACCESS_OWNED,
+                kind: |storage|::PLACE_HOME,
+                layout: |storage|::plain_layout(),
+                root_id: root,
+                type_id: type_id,
+                path: |storage|::empty_path(),
+                ..
+            };
+            root != 0 && |storage|::case_set(vm, root, |storage|::empty_path(), selected.case_id) && (!selected.has_field || |storage|::cell_set(
+                vm,
+                root,
+                |storage|::single_seg_path(|storage|::SEG_KIND_CASE_FIELD, selected.field_identity as u64),
+                |scalar_values|::int_val_from_type(status_type(), status as u64, 0)
+            )) && |storage|::frame_set_place(vm, place, binding)
+        }
+    };
+    outcome
 }

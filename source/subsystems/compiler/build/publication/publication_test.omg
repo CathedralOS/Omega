@@ -1,3 +1,9 @@
+use apple.omg;
+use {omega}/language/core/cryptography/sha256.omg;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {image_macho}/code_signature.omg as signature;
+use {image_macho}/isa.omg;
+use {backend_target}/target_profile.omg as profile;
 use {omega}/language/core/collections/slice.omg;
 use alpha.omg as alpha_publication;
 use compile_report.omg;
@@ -550,4 +556,161 @@ public machine test_compile_report_line_formatting_and_refusals()
         "catalog-intrinsic (isa: baseline, controls: canonical-controls)"
     ).status == |compile_report|::REPORT_ERR_BUFFER_SMALL);
     expect(|compile_report|::format_linux_exit_return_line(@mutable buffer[0u64..21u64], 0u64, 0u64).status == |compile_report|::REPORT_ERR_BUFFER_SMALL);
+}
+
+public machine test_native_publication_layouts()
+    satisfies PublicationTests::run
+    crashes? Trap
+{
+    mutable destination: [u8; 64];
+    expect(!|output_model|::apple_application(|output_model|::INTENT_NONE, true, false));
+    expect(!|output_model|::apple_application(|output_model|::INTENT_GUI, true, true));
+    expect(|output_model|::apple_application(|output_model|::INTENT_CLI, true, false));
+    expect(!|output_model|::apple_application(|output_model|::INTENT_CLI, false, false));
+    let leaf_0: |components_wasm|::WriteNameResult = |output_directory|::product_leaf(
+        |output_directory|::NativeLayout::MacApplication,
+        "demo",
+        false,
+        @mutable destination[..]
+    );
+    expect_write_matches(leaf_0, @destination[..], "demo.app/Contents/MacOS/demo");
+    let leaf_1: |components_wasm|::WriteNameResult = |output_directory|::product_leaf(
+        |output_directory|::NativeLayout::IosApplication,
+        "demo",
+        false,
+        @mutable destination[..]
+    );
+    expect_write_matches(leaf_1, @destination[..], "demo.app/demo");
+    let leaf_2: |components_wasm|::WriteNameResult = |output_directory|::product_leaf(
+        |output_directory|::NativeLayout::SharedElf,
+        "demo",
+        false,
+        @mutable destination[..]
+    );
+    expect_write_matches(leaf_2, @destination[..], "libdemo.so");
+    let leaf_3: |components_wasm|::WriteNameResult = |output_directory|::product_leaf(
+        |output_directory|::NativeLayout::SharedPe,
+        "demo",
+        false,
+        @mutable destination[..]
+    );
+    expect_write_matches(leaf_3, @destination[..], "demo.dll");
+    let leaf_4: |components_wasm|::WriteNameResult = |output_directory|::product_leaf(
+        |output_directory|::NativeLayout::SharedMachO,
+        "demo",
+        false,
+        @mutable destination[..]
+    );
+    expect_write_matches(leaf_4, @destination[..], "libdemo.dylib");
+    let leaf_5: |components_wasm|::WriteNameResult = |output_directory|::product_leaf(
+        |output_directory|::NativeLayout::Wasm,
+        "demo",
+        false,
+        @mutable destination[..]
+    );
+    expect_write_matches(leaf_5, @destination[..], "demo.wasm");
+    expect(!|output_directory|::product_leaf(|output_directory|::NativeLayout::MacApplication, "demo", false, @mutable destination[..12]).ok);
+}
+
+public machine test_refuse_executable_under_shared_library_name()
+    satisfies PublicationTests::run
+    crashes? Trap
+{
+    mutable image: [u8; 64];
+    image[0] = 127u8;
+    image[1] = 69u8;
+    image[2] = 76u8;
+    image[3] = 70u8;
+    image[4] = 2u8;
+    image[5] = 1u8;
+    image[16] = 3u8;
+    expect(|output_directory|::flat_image_matches(|output_directory|::NativeLayout::SharedElf, @image[..]));
+    image[24] = 1u8;
+    expect(!|output_directory|::flat_image_matches(|output_directory|::NativeLayout::SharedElf, @image[..]));
+    expect(!|output_directory|::flat_image_matches(|output_directory|::NativeLayout::SharedPe, @image[..]));
+    expect(!|output_directory|::flat_image_matches(|output_directory|::NativeLayout::SharedMachO, @image[..]));
+}
+
+public machine test_platform_plists()
+    satisfies PublicationTests::run
+    crashes? Trap
+{
+    mutable scratch: [u8; 1024];
+    let mac: u64 = |apple|::render_plist(|profile|::PROFILE_MACOS_X64, "demo", "org.demo", @mutable scratch[..]);
+    let device: u64 = |apple|::render_plist(|profile|::PROFILE_IOS_ARM64, "demo", "org.demo", @mutable scratch[..]);
+    let simulator: u64 = |apple|::render_plist(|profile|::PROFILE_IOS_ARM64_SIMULATOR, "demo", "org.demo", @mutable scratch[..]);
+    expect(mac > 0 && device > mac && simulator == device +| 7);
+    expect(!|apple|::signature_matches(@scratch[..], "org.demo"));
+    expect(|apple|::render_plist(|profile|::PROFILE_IOS_ARM64, "demo", "", @mutable scratch[..]) == 0);
+    expect(|apple|::render_plist(|profile|::PROFILE_LINUX_X64, "demo", "org.demo", @mutable scratch[..]) == 0);
+    expect(|apple|::render_plist(|profile|::PROFILE_MACOS_ARM64, "demo", "org.demo", @mutable scratch[..16]) == 0);
+}
+
+public machine test_staged_application_paths()
+    satisfies PublicationTests::run
+    crashes? Trap
+{
+    mutable scratch: [u8; 2048];
+    let mac: |output_directory|::BundlePlan = |output_directory|::plan_bundle(
+        "out",
+        "demo.app/Contents/MacOS/demo",
+        4,
+        "org.demo",
+        |profile|::PROFILE_MACOS_ARM64,
+        false,
+        128,
+        @mutable scratch[..]
+    );
+    expect(mac.rendered > 0 && mac.inner_length == 20);
+    expect(|slice|::bytes_equal(|output_directory|::bundle_part(@scratch[..], 256, mac.executable), "out/.omega-app.pending/Contents/MacOS/demo"));
+    expect(|slice|::bytes_equal(|output_directory|::bundle_part(@scratch[..], 384, mac.plist), "out/.omega-app.pending/Contents/Info.plist"));
+    expect(|slice|::bytes_equal(|output_directory|::bundle_part(@scratch[..], 512, mac.final_path), "out/demo.app/Contents/MacOS/demo"));
+    let ios: |output_directory|::BundlePlan = |output_directory|::plan_bundle(
+        "out",
+        "demo.app\\demo",
+        4,
+        "org.demo",
+        |profile|::PROFILE_IOS_ARM64,
+        true,
+        128,
+        @mutable scratch[..]
+    );
+    expect(ios.rendered > 0 && ios.inner_length == 5);
+    expect(|slice|::bytes_equal(|output_directory|::bundle_part(@scratch[..], 256, ios.executable), "out\\.omega-app.pending\\demo"));
+    expect(|slice|::bytes_equal(|output_directory|::bundle_part(@scratch[..], 384, ios.plist), "out\\.omega-app.pending\\Info.plist"));
+    expect(|output_directory|::plan_bundle("out", "demo.app/demo", 4, "org.demo", |profile|::PROFILE_IOS_ARM64, false, 128, @mutable scratch[..640]).rendered == 0);
+}
+
+public machine test_bundle_uses_the_signed_identifier()
+    satisfies PublicationTests::run
+    crashes? Trap
+{
+    mutable header: [u8; 48];
+    mutable image: [u8; 1024];
+    mutable digest: |sha256|::Sha256;
+    let size: u64 = |signature|::code_signature_size(48, 8, |isa|::MACHO_ISA_AARCH64);
+    expect(size > 0 && size <= 976);
+    |bytes|::store_u32_le(@mutable header[..], 0, 0xfeedfacfu32);
+    |bytes|::store_u32_le(@mutable header[..], 4, 0x0100000cu32);
+    |bytes|::store_u32_le(@mutable header[..], 12, 2u32);
+    |bytes|::store_u32_le(@mutable header[..], 16, 1u32);
+    |bytes|::store_u32_le(@mutable header[..], 20, 16u32);
+    |bytes|::store_u32_le(@mutable header[..], 32, 29u32);
+    |bytes|::store_u32_le(@mutable header[..], 36, 16u32);
+    |bytes|::store_u32_le(@mutable header[..], 40, 48u32);
+    |bytes|::store_u32_le(@mutable header[..], 44, size as u32);
+    expect(|slice|::copy_bytes_range(@header[..], @mutable image[..], 0, 0, 48));
+    let written: u64 = |signature|::write_ad_hoc_code_signature(
+        @mutable digest,
+        @header[..],
+        48,
+        "org.demo",
+        |isa|::MACHO_ISA_AARCH64,
+        true,
+        @mutable image[48..]
+    );
+    expect(written == size);
+    expect(|apple|::signature_matches(@image[..48 + size], "org.demo"));
+    expect(!|apple|::signature_matches(@image[..48 + size], "org.other"));
+    expect(!|apple|::signature_matches(@image[..48], "org.demo"));
 }

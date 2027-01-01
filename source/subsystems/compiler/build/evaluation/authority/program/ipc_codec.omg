@@ -1,125 +1,304 @@
-// Canonical little-endian IPC frame header codec for confined Build program workers.
-// Mirrors `source-rust/subsystems/compiler/build/evaluation/authority/program/ipc_codec.rs`.
+// Linux supervisor wire contract. Arguments, input paths and output paths
+// are three counted lists. Only arguments are UTF-8, paths are OS bytes.
+use {wire}/codec_bytes.omg as wire;
+use {wire}/cursor.omg;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
 
-public const IPC_MAGIC: u32 = 0x4f4d4950u32;
-public const IPC_VERSION: u16 = 1u16;
-public const IPC_HEADER_BYTES: u64 = 16u64;
-public const IPC_MAX_PAYLOAD_BYTES: u32 = 1048576u32;
-
-public const IPC_KIND_LAUNCH: u8 = 1u8;
-public const IPC_KIND_RESULT: u8 = 2u8;
-
-public const IPC_OK: u8 = 0u8;
-public const IPC_ERR_BUFFER_TOO_SMALL: u8 = 1u8;
-public const IPC_ERR_BAD_MAGIC: u8 = 2u8;
-public const IPC_ERR_BAD_VERSION: u8 = 3u8;
-public const IPC_ERR_BAD_KIND: u8 = 4u8;
-public const IPC_ERR_PAYLOAD_LIMIT: u8 = 5u8;
-
-public data IpcFrameHeader [copy] {
-    kind: u8;
-    payload_length: u32;
-    request_id: u32;
+public data SupervisorStatus [copy] {
+    case Invalid;
+    case Exited(code: u32);
+    case StartFailed;
+    case AbnormalExit;
+    case TimedOut;
 }
 
-public data IpcHeaderDecodeOutcome [copy] {
-    ok: bool8;
-    status: u8;
-    header: IpcFrameHeader;
+public machine decode_status(
+    encoded: @[u8]
+) -> SupervisorStatus {
+    let magic: [u8; 8] = [79u8, 77u8, 71u8, 66u8, 83u8, 84u8, 83u8, 0u8];
+    mutable reader: |cursor|::Cursor = |cursor|::cursor_new();
+    let header: |cursor|::HeaderResult = |cursor|::decode_header(encoded, @mutable reader, @magic, 1u32);
+    let tag: |cursor|::ReadU8Result = |cursor|::cursor_byte(encoded, @mutable reader);
+    let status: SupervisorStatus = match {
+        header.status != |cursor|::HEADER_OK || !tag.ok -> SupervisorStatus::Invalid,
+        tag.value == 0u8 && encoded.length == 17 -> SupervisorStatus::Exited { code: |bytes|::load_u32_le(encoded, 13) },
+        encoded.length != 13 -> SupervisorStatus::Invalid,
+        tag.value == 1u8 -> SupervisorStatus::StartFailed,
+        tag.value == 2u8 -> SupervisorStatus::AbnormalExit,
+        tag.value == 3u8 -> SupervisorStatus::TimedOut,
+        _ -> SupervisorStatus::Invalid
+    };
+    status
 }
 
-machine write_le_u16(
-    out: @mutable [u8],
-    offset: u64,
-    value: u16
-)
-    requires out.length >= 2u64 && offset <= out.length - 2u64
-{
-    out[offset] = (value & 255u16) as u8;
-    out[offset + 1u64] = ((value >> 8u16) & 255u16) as u8;
-}
-
-machine write_le_u32(
-    out: @mutable [u8],
-    offset: u64,
-    value: u32
-)
-    requires out.length >= 4u64 && offset <= out.length - 4u64
-{
-    out[offset] = (value & 255u32) as u8;
-    out[offset + 1u64] = ((value >> 8u32) & 255u32) as u8;
-    out[offset + 2u64] = ((value >> 16u32) & 255u32) as u8;
-    out[offset + 3u64] = ((value >> 24u32) & 255u32) as u8;
-}
-
-machine read_le_u16(
-    bytes: @[u8],
-    offset: u64
-) -> u16
-    requires bytes.length >= 2u64 && offset <= bytes.length - 2u64
-{
-    (bytes[offset] as u16) | ((bytes[offset + 1u64] as u16) << 8u16)
-}
-
-machine read_le_u32(
-    bytes: @[u8],
-    offset: u64
-) -> u32
-    requires bytes.length >= 4u64 && offset <= bytes.length - 4u64
-{
-    (bytes[offset] as u32) | ((bytes[offset + 1u64] as u32) << 8u32) | ((bytes[offset + 2u64] as u32) << 16u32) | ((bytes[offset + 3u64] as u32) << 24u32)
-}
-
-public machine encode_ipc_frame_header(
-    header: IpcFrameHeader,
-    out: @mutable [u8]
-) -> u8 {
-    let outcome: u8 = match {
-        out.length < IPC_HEADER_BYTES -> IPC_ERR_BUFFER_TOO_SMALL,
-        header.kind != IPC_KIND_LAUNCH && header.kind != IPC_KIND_RESULT -> IPC_ERR_BAD_KIND,
-        header.payload_length > IPC_MAX_PAYLOAD_BYTES -> IPC_ERR_PAYLOAD_LIMIT,
-        _ -> {
-            write_le_u32(out, 0u64, IPC_MAGIC);
-            write_le_u16(out, 4u64, IPC_VERSION);
-            out[6] = header.kind;
-            out[7] = 0u8;
-            write_le_u32(out, 8u64, header.payload_length);
-            write_le_u32(out, 12u64, header.request_id);
-            IPC_OK
+machine write_fields(
+    output: @mutable [u8],
+    prior: |wire|::WriteResult,
+    fields: @[@[u8]],
+    arguments: bool8
+) -> |wire|::WriteResult {
+    let result: |wire|::WriteResult = match prior.ok && fields.length <= 4294967295u64 {
+        false -> |wire|::WriteResult { .. },
+        true -> {
+            let count: |wire|::WriteResult = |wire|::write_u32(output, prior.next_pos, fields.length as u32);
+            append(output, count, fields, arguments, 0)
         }
     };
-    outcome
+    result
+
+    machine append(
+        output: @mutable [u8],
+        prior: |wire|::WriteResult,
+        fields: @[@[u8]],
+        arguments: bool8,
+        index: u64
+    ) -> |wire|::WriteResult
+        requires index <= fields.length
+        terminates by fields.length - index
+    {
+        let result: |wire|::WriteResult = match {
+            !prior.ok || index == fields.length -> prior,
+            fields[index].length > 4294967295u64 || (arguments && !|bytes|::valid_utf8(fields[index])) -> |wire|::WriteResult { .. },
+            _ -> {
+                let size: |wire|::WriteResult = |wire|::write_u32(output, prior.next_pos, fields[index].length as u32);
+                match size.ok {
+                    false -> size,
+                    true -> {
+                        let payload: |wire|::WriteResult = |wire|::write_bytes(output, size.next_pos, fields[index]);
+                        append(output, payload, fields, arguments, index + 1)
+                    }
+                }
+            }
+        };
+        result
+    }
 }
 
-public machine decode_ipc_frame_header(
-    bytes: @[u8]
-) -> IpcHeaderDecodeOutcome {
-    let empty: IpcFrameHeader = IpcFrameHeader { kind: 0u8, payload_length: 0u32, request_id: 0u32 };
-    let outcome: IpcHeaderDecodeOutcome = match bytes.length < IPC_HEADER_BYTES {
-        true -> IpcHeaderDecodeOutcome { ok: false, status: IPC_ERR_BUFFER_TOO_SMALL, header: empty },
+machine request_header(
+    output: @mutable [u8]
+) -> |wire|::WriteResult {
+    let magic: [u8; 8] = [79u8, 77u8, 71u8, 66u8, 82u8, 69u8, 81u8, 0u8];
+    |wire|::encode_header(output, 0, @magic, 1u32)
+}
+
+// The suspended Build has already written the counted argument list.
+// CLI grants have no per-program staged paths.
+public machine seal_cli_request(
+    output: @mutable [u8]
+) -> bool8 {
+    let valid: bool8 = match output.length < 29 {
+        true -> false,
+        false ->
+            request_header(output).ok && |wire|::write_u64(output, output.length - 13, 0).ok && |wire|::write_u32(output, output.length - 5, 3u32).ok
+                && |wire|::write_byte(output, output.length - 1, 0u8).ok
+    };
+    valid
+}
+
+public machine encode_request(
+    arguments: @[@[u8]],
+    inputs: @[@[u8]],
+    outputs: @[@[u8]],
+    observation_socket: i32,
+    admission_probe: bool8,
+    output: @mutable [u8]
+) -> |wire|::WriteResult {
+    let result: |wire|::WriteResult = match output.length < 29 || observation_socket < 3i32 {
+        true -> |wire|::WriteResult { .. },
         false -> {
-            let magic: u32 = read_le_u32(bytes, 0u64);
-            let version: u16 = read_le_u16(bytes, 4u64);
-            let kind: u8 = bytes[6];
-            let payload_length: u32 = read_le_u32(bytes, 8u64);
-            let request_id: u32 = read_le_u32(bytes, 12u64);
-            match {
-                magic != IPC_MAGIC -> IpcHeaderDecodeOutcome { ok: false, status: IPC_ERR_BAD_MAGIC, header: empty },
-                version != IPC_VERSION -> IpcHeaderDecodeOutcome { ok: false, status: IPC_ERR_BAD_VERSION, header: empty },
-                kind != IPC_KIND_LAUNCH && kind != IPC_KIND_RESULT -> IpcHeaderDecodeOutcome { ok: false, status: IPC_ERR_BAD_KIND, header: empty },
-                payload_length > IPC_MAX_PAYLOAD_BYTES -> IpcHeaderDecodeOutcome { ok: false, status: IPC_ERR_PAYLOAD_LIMIT, header: empty },
-                _ ->
-                    IpcHeaderDecodeOutcome {
-                        ok: true,
-                        status: IPC_OK,
-                        header: IpcFrameHeader {
-                            kind: kind,
-                            payload_length: payload_length,
-                            request_id: request_id
-                        }
+            let version: |wire|::WriteResult = request_header(output);
+            let args_end: |wire|::WriteResult = write_fields(output, version, arguments, true);
+            let inputs_end: |wire|::WriteResult = write_fields(output, args_end, inputs, false);
+            let outputs_end: |wire|::WriteResult = write_fields(output, inputs_end, outputs, false);
+            match version.ok && outputs_end.ok {
+                false -> |wire|::WriteResult { .. },
+                true -> {
+                    let socket: |wire|::WriteResult = |wire|::write_u32(output, outputs_end.next_pos, observation_socket as u32);
+                    let probe: u8 = match admission_probe {
+                        true -> 1u8,
+                        false -> 0u8
+                    };
+                    match socket.ok {
+                        true -> |wire|::write_byte(output, socket.next_pos, probe),
+                        false -> socket
                     }
+                }
             }
         }
     };
-    outcome
+    result
+}
+
+// The request retains three ranges over one immutable message. Validate
+// every field before the supervisor opens a staged image or input.
+public data FieldList [copy] {
+    valid: bool8;
+    start: u64;
+    count: u64;
+}
+public data Request [copy] {
+    valid: bool8;
+    arguments: FieldList;
+    inputs: FieldList;
+    outputs: FieldList;
+    socket: i32;
+    probe: bool8;
+}
+
+public machine next_field(
+    encoded: @[u8],
+    reader: @mutable |cursor|::Cursor
+) -> |cursor|::TakeRangeResult {
+    let size: |cursor|::ReadU64Result = |cursor|::cursor_counted(encoded, reader, 1);
+    let field: |cursor|::TakeRangeResult = match size.ok {
+        true -> |cursor|::cursor_take(encoded, reader, size.value),
+        false -> |cursor|::TakeRangeResult { .. }
+    };
+    field
+}
+
+machine read_list(
+    encoded: @[u8],
+    reader: @mutable |cursor|::Cursor,
+    arguments: bool8
+) -> FieldList {
+    let count: |cursor|::ReadU64Result = |cursor|::cursor_counted(encoded, reader, 4);
+    let start: u64 = reader.offset;
+    let valid: bool8 = count.ok && scan(encoded, reader, arguments, count.value);
+    FieldList { valid: valid, start: start, count: count.value }
+
+    machine scan(
+        encoded: @[u8],
+        reader: @mutable |cursor|::Cursor,
+        arguments: bool8,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let valid: bool8 = match remaining == 0 {
+            true -> true,
+            false -> {
+                let field: |cursor|::TakeRangeResult = next_field(encoded, reader);
+                match {
+                    !field.ok || field.start > field.end || field.end > encoded.length -> false,
+                    arguments && !|bytes|::valid_utf8(@encoded[field.start..field.end]) -> false,
+                    _ -> scan(encoded, reader, arguments, remaining - 1)
+                }
+            }
+        };
+        valid
+    }
+}
+
+public machine decode_request(
+    encoded: @[u8]
+) -> Request {
+    let magic: [u8; 8] = [79u8, 77u8, 71u8, 66u8, 82u8, 69u8, 81u8, 0u8];
+    mutable reader: |cursor|::Cursor;
+    let header: |cursor|::HeaderResult = |cursor|::decode_header(encoded, @mutable reader, @magic, 1u32);
+    let args: FieldList = read_list(encoded, @mutable reader, true);
+    let inputs: FieldList = read_list(encoded, @mutable reader, false);
+    let outputs: FieldList = read_list(encoded, @mutable reader, false);
+    let socket: |cursor|::ReadI32Result = |cursor|::cursor_i32(encoded, @mutable reader);
+    let probe: |cursor|::ReadU8Result = |cursor|::cursor_byte(encoded, @mutable reader);
+    let valid: bool8 = header.status == |cursor|::HEADER_OK && args.valid && inputs.valid && outputs.valid && socket.ok && socket.value >= 3i32
+        && probe.ok && probe.value <= 1u8 && reader.offset == encoded.length;
+    Request {
+        valid: valid,
+        arguments: args,
+        inputs: inputs,
+        outputs: outputs,
+        socket: socket.value,
+        probe: probe.value == 1u8
+    }
+}
+
+public machine encode_status(
+    status: SupervisorStatus,
+    output: @mutable [u8]
+) -> u64 {
+    let magic: [u8; 8] = [79u8, 77u8, 71u8, 66u8, 83u8, 84u8, 83u8, 0u8];
+    let header: |wire|::WriteResult = |wire|::encode_header(output, 0, @magic, 1u32);
+    let length: u64 = match header.ok && output.length >= 13 {
+        false -> 0,
+        true ->
+            match status {
+                SupervisorStatus::Invalid -> 0,
+                SupervisorStatus::Exited { code } -> {
+                    output[12] = 0u8;
+                    let result_code: |wire|::WriteResult = |wire|::write_u32(output, 13, code);
+                    match result_code.ok {
+                        true -> 17,
+                        false -> 0
+                    }
+                },
+                SupervisorStatus::StartFailed -> {
+                    output[12] = 1u8;
+                    13
+                },
+                SupervisorStatus::AbnormalExit -> {
+                    output[12] = 2u8;
+                    13
+                },
+                SupervisorStatus::TimedOut -> {
+                    output[12] = 3u8;
+                    13
+                }
+            }
+    };
+    length
+}
+
+// The message is private. Reuse its header for argv[0] and the next
+// length prefix for each terminator, after reading all field offsets.
+public machine pack(
+    message: @mutable [u8],
+    arguments: FieldList,
+    offsets: @mutable [u64]
+) -> bool8 {
+    mutable reader: |cursor|::Cursor = |cursor|::Cursor { offset: arguments.start };
+    let name: |wire|::WriteResult = |wire|::write_bytes(message, 0, "program\0");
+    let valid: bool8 = match offsets.length > 0 && offsets.length - 1 == arguments.count && name.ok && message.length > 0 {
+        false -> false,
+        true -> {
+            offsets[0] = 0;
+            message[message.length - 1] = 0u8;
+            fields(message, @mutable reader, offsets, 1)
+        }
+    };
+    valid
+
+    machine fields(
+        message: @mutable [u8],
+        reader: @mutable |cursor|::Cursor,
+        offsets: @mutable [u64],
+        index: u64
+    ) -> bool8
+        requires index <= offsets.length
+        terminates by offsets.length - index
+    {
+        let ok: bool8 = match index == offsets.length {
+            true -> true,
+            false -> {
+                let prefix: u64 = reader.offset;
+                let field: |cursor|::TakeRangeResult = next_field(message, reader);
+                match {
+                    !field.ok || prefix >= message.length || field.start > field.end || field.end >= message.length -> false,
+                    !|bytes|::no_nul(@message[field.start..field.end]) -> false,
+                    _ -> {
+                        offsets[index] = field.start;
+                        message[prefix] = 0u8;
+                        match index + 1 == offsets.length {
+                            true -> {
+                                message[field.end] = 0u8;
+                                true
+                            },
+                            false -> fields(message, reader, offsets, index + 1)
+                        }
+                    }
+                }
+            }
+        };
+        ok
+    }
 }

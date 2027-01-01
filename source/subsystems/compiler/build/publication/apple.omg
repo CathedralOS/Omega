@@ -1,0 +1,36 @@
+use {backend_native_artifact}/publication/package_publication.omg as packages;
+use {backend_native_artifact}/publication/publication_and_identities.omg as identities;
+use {image_macho}/code_signature.omg as signature;
+use {backend_target}/target_profile.omg as profile;
+
+public machine signature_matches(
+    image: @[u8],
+    identifier: @[u8]
+) -> bool8 {
+    let encoded: |signature|::IdentifierSpanResult = |signature|::parse_code_signature_identifier(image);
+    let valid: bool8 = match encoded.found && encoded.start <= image.length && encoded.len <= image.length - encoded.start && |profile|::validate_application_identifier(identifier) == |profile|::APP_ID_OK {
+        true -> |profile|::bytes_eq(@image[encoded.start..encoded.start + encoded.len], identifier),
+        false -> false
+    };
+    valid
+}
+
+public machine render_plist(
+    target: u8,
+    name: @[u8],
+    identifier: @[u8],
+    destination: @mutable [u8]
+) -> u64 {
+    let rendered: |identities|::EncodeResult = match {
+        name.length == 0 || |profile|::validate_application_identifier(identifier) != |profile|::APP_ID_OK -> |identities|::EncodeResult { .. },
+        target == |profile|::PROFILE_MACOS_ARM64 || target == |profile|::PROFILE_MACOS_X64 -> |packages|::render_info_plist_bytes(name, identifier, destination),
+        target == |profile|::PROFILE_IOS_ARM64 || target == |profile|::PROFILE_IOS_ARM64_SIMULATOR ->
+            |packages|::render_ios_info_plist_bytes(name, identifier, target == |profile|::PROFILE_IOS_ARM64_SIMULATOR, destination),
+        _ -> |identities|::EncodeResult { .. }
+    };
+    let length: u64 = match rendered.ok && rendered.len <= destination.length {
+        true -> rendered.len,
+        false -> 0
+    };
+    length
+}

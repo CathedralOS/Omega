@@ -1338,8 +1338,15 @@ machine run_build_log_and_filesystem_twins(
         machine_id: 1,
         operation_id: 5,
         boundary_id: 5,
-        request: |source|::Request::WriteLog
+        request: |source|::Request::LaunchProgram
     };
+    |fixtures|::check(|installed|::install_reason(companion, 2, @fingerprint, session, session_buffers) == 18u8);
+    |installed|::configure_build_grants(session, false, true);
+    |fixtures|::check(|installed|::install(companion, 2, @fingerprint, session, session_buffers));
+    |fixtures|::check(session.host.allow_program_launch && !session.host.allow_network);
+    |fixtures|::check(|installed|::install_reason(companion, 2, @fingerprint, session, session_buffers) == 18u8);
+    |fixtures|::check(!session.host.allow_program_launch);
+    companion.calls[4].request = |source|::Request::WriteLog;
     |fixtures|::check(|installed|::install(companion, 2, @fingerprint, session, session_buffers));
     session.host.roots.active = true;
     session.host.roots.owner.invocation = session.host.registrations.owner.activation_id;
@@ -1360,6 +1367,7 @@ machine run_build_log_and_filesystem_twins(
     let site_can: |requests|::Site = extra_calls[3];
     let site_log: |requests|::Site = extra_calls[4];
 
+    check_launch_arguments(vm);
     // Semantic slices: [0..13]="generated.omg", [13..22]="../escape", [22..32]="hello log!"
     let extra_sem: @[u8] = "generated.omg../escapehello log!";
     |fixtures|::set_tmp_place(vm, 0, |storage|::PlaceBinding { kind: |storage|::PLACE_HOME, access: |tags|::ACCESS_SHARED_BORROW, root_id: 2, type_id: 7,.. });
@@ -1615,4 +1623,48 @@ public machine test_aud5_boundary_and_representation_pairing(
     // Negative twin: unpaired PrepareUnsafe still fails closed with reason 13.
     buffers.companion.calls[0].request = |source|::Request::PrepareUnsafe { occurrence: 1u32, atom: 1u8 };
     |fixtures|::check(|installed|::install_reason(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers) == 13u8);
+}
+
+machine check_launch_arguments(
+    vm: @mutable |storage|::InterpreterState
+)
+    reaches |virtual_memory|::OsPageMemory
+    terminates?
+    crashes? Trap
+{
+    let path: |storage|::PlaceBinding = |storage|::PlaceBinding {
+        kind: |storage|::PLACE_BYTES_SEMANTIC,
+        access: |tags|::ACCESS_SHARED_BORROW,
+        len: 5,
+        ..
+    };
+    let list: |storage|::PlaceBinding = |storage|::PlaceBinding {
+        kind: |storage|::PLACE_ELEM_VIEW,
+        access: |tags|::ACCESS_SHARED_BORROW,
+        root_id: 12,
+        offset: 1,
+        len: 2,
+        ..
+    };
+    |fixtures|::set_tmp_place(vm, 0, path);
+    |fixtures|::set_tmp_place(vm, 1, list);
+    mutable argument: |storage|::PlaceBinding = path;
+    argument.offset = 5;
+    argument.len = 0;
+    |fixtures|::check(|storage|::byte_field_set(vm, 12, |storage|::path_append(list.path, |storage|::SEG_KIND_INDEX, 1), argument));
+    argument.len = 3;
+    |fixtures|::check(|storage|::byte_field_set(vm, 12, |storage|::path_append(list.path, |storage|::SEG_KIND_INDEX, 2), argument));
+    match |dynamic_buffer|::allocate_zeroed::<u8>(0) {
+        |dynamic_buffer|::CreateOutcome::<u8>::Failed -> {
+            crash Trap;
+        },
+        |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as allocated } -> {
+            mutable buffer: |dynamic_buffer|::DynamicBuffer<u8> = move allocated;
+            |fixtures|::check(|selected|::capture_launch("/toola b", vm, @mutable buffer) == 45);
+            let captured: @[u8] = |dynamic_buffer|::as_slice::<u8>(@buffer);
+            |fixtures|::check(captured.length >= 45 && captured[17] == 2u8 && captured[21] == 0u8 && captured[25] == 3u8 && captured[30] == 32u8);
+            |fixtures|::check(|selected|::capture_launch("/toola\0b", vm, @mutable buffer) == 0);
+            |dynamic_buffer|::release::<u8>(move buffer);
+        }
+    };
 }
