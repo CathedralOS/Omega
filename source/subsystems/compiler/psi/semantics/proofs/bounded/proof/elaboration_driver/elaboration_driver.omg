@@ -14,6 +14,10 @@ Includes winning zero-allocation designs:
 - Upfront arity and conjunct-conclusion validation in `ConjunctionIntroduction`.
 */
 
+use {psi_proof_admission}/floating_point/float_meaning_and_denotation.omg as floats;
+use {psi_proof_admission}/floating_point/ieee_order_chains.omg as order;
+use {proof_admission_bounded_denotation_core}/bounded_denotation_core.omg as denotation;
+
 public const INVALID_NODE: u32 = 4294967295u32;
 public const INVALID_TERM: u32 = 4294967295u32;
 
@@ -24,6 +28,9 @@ public const PROP_CONJUNCTION: u8 = 3u8;
 public const PROP_DISJUNCTION: u8 = 4u8;
 public const PROP_INT_MATH_REMAINDER_ZERO: u8 = 5u8;
 public const PROP_INTEGER_FLOAT_EXACT: u8 = 6u8;
+public const PROP_IEEE_FLOAT_INTEGER_EXACT: u8 = 7u8;
+public const PROP_IEEE_FLOAT_COMPARISON: u8 = 8u8;
+public const PROP_FLOAT_MEANING: u8 = 9u8;
 
 public const RULE_ASSUMPTION: u8 = 0u8;
 public const RULE_SEMANTIC_AXIOM: u8 = 1u8;
@@ -38,6 +45,9 @@ public const RULE_EQUALITY_SYMMETRY: u8 = 9u8;
 public const RULE_EQUALITY_TRANSITIVITY: u8 = 10u8;
 public const RULE_INT_MATH_REMAINDER_ZERO: u8 = 11u8;
 public const RULE_INTEGER_FLOAT_EXACT: u8 = 12u8;
+public const RULE_FLOAT_INTEGER_CONVERSION: u8 = 13u8;
+public const RULE_FLOAT_MEANING_NORMALIZATION: u8 = 14u8;
+public const RULE_IEEE_FLOAT_ORDER_CHAIN: u8 = 15u8;
 
 public const TERM_VAR: u8 = 0u8;
 public const TERM_TWO_ZERO: u8 = 1u8;
@@ -55,6 +65,9 @@ public const TERM_TRANS: u8 = 12u8;
 public const TERM_SHIFT: u8 = 13u8;
 public const TERM_MATH_REMAINDER_ZERO: u8 = 14u8;
 public const TERM_INTEGER_FLOAT_EXACT: u8 = 15u8;
+public const TERM_FLOAT_INTEGER_CONVERSION: u8 = 16u8;
+public const TERM_FLOAT_MEANING_NORMALIZATION: u8 = 17u8;
+public const TERM_IEEE_FLOAT_ORDER_CHAIN: u8 = 18u8;
 
 public const IEEE_FMT_BINARY32: u8 = 0u8;
 public const IEEE_FMT_BINARY64: u8 = 1u8;
@@ -63,6 +76,8 @@ public const THEORY_TIER_NONE: u8 = 0u8;
 public const THEORY_TIER_CORE: u8 = 1u8;
 public const THEORY_TIER_ORDER: u8 = 2u8;
 public const THEORY_TIER_STANDARD: u8 = 3u8;
+
+public const THEORY_TIER_IEEE_ARITH: u8 = 7u8;
 
 public const ELAB_OK: u8 = 0u8;
 public const ELAB_ERR_DEPTH_LIMIT: u8 = 1u8;
@@ -281,6 +296,9 @@ public machine rule_required_theory_tier(
         10u8 -> THEORY_TIER_NONE,
         11u8 -> THEORY_TIER_STANDARD,
         12u8 -> THEORY_TIER_STANDARD,
+        13u8 -> THEORY_TIER_IEEE_ARITH,
+        14u8 -> THEORY_TIER_IEEE_ARITH,
+        15u8 -> THEORY_TIER_IEEE_ARITH,
         _ -> THEORY_TIER_NONE
     }
 }
@@ -299,6 +317,9 @@ public machine prop_required_theory_tier(
         4u8 -> THEORY_TIER_NONE,
         5u8 -> THEORY_TIER_CORE,
         6u8 -> THEORY_TIER_STANDARD,
+        7u8 -> THEORY_TIER_IEEE_ARITH,
+        8u8 -> THEORY_TIER_IEEE_ARITH,
+        9u8 -> THEORY_TIER_IEEE_ARITH,
         _ -> THEORY_TIER_NONE
     }
 }
@@ -714,12 +735,8 @@ machine props_equal_loop(
             let right: u32 = stack_b[next_top];
             match left == right {
                 true ->
-                    match (left as u64) < props.length && props[left as u64].kind <= PROP_INTEGER_FLOAT_EXACT {
-                        true ->
-                            match props[left as u64].kind == PROP_INTEGER_FLOAT_EXACT && !decode_integer_float_exact_prop(props[left as u64], prop_lists).valid {
-                                true -> PropsEqualResult { ok: true, equal: false },
-                                false -> props_equal_loop(props, prop_lists, stack_a, stack_b, next_top, rem_expansions)
-                            },
+                    match (left as u64) < props.length && valid_prop_descriptor(props[left as u64], prop_lists) {
+                        true -> props_equal_loop(props, prop_lists, stack_a, stack_b, next_top, rem_expansions),
                         false -> PropsEqualResult { ok: true, equal: false }
                     },
                 false -> {
@@ -751,6 +768,21 @@ machine props_equal_loop(
                                             },
                                         6u8 ->
                                             match int_float_exact_props_equal(pa, pb, prop_lists) {
+                                                true -> props_equal_loop(props, prop_lists, stack_a, stack_b, next_top, rem_expansions),
+                                                false -> PropsEqualResult { ok: true, equal: false }
+                                            },
+                                        7u8 ->
+                                            match float_props_equal(pa, pb, prop_lists) {
+                                                true -> props_equal_loop(props, prop_lists, stack_a, stack_b, next_top, rem_expansions),
+                                                false -> PropsEqualResult { ok: true, equal: false }
+                                            },
+                                        8u8 ->
+                                            match float_props_equal(pa, pb, prop_lists) {
+                                                true -> props_equal_loop(props, prop_lists, stack_a, stack_b, next_top, rem_expansions),
+                                                false -> PropsEqualResult { ok: true, equal: false }
+                                            },
+                                        9u8 ->
+                                            match float_props_equal(pa, pb, prop_lists) {
                                                 true -> props_equal_loop(props, prop_lists, stack_a, stack_b, next_top, rem_expansions),
                                                 false -> PropsEqualResult { ok: true, equal: false }
                                             },
@@ -819,11 +851,9 @@ public machine props_equal_slice(
     reaches none
 {
     let outcome: PropsEqualResult = match left == right {
-        true ->
-            PropsEqualResult {
+        true -> PropsEqualResult {
                 ok: true,
-                equal: (left as u64) < props.length && props[left as u64].kind <= PROP_INTEGER_FLOAT_EXACT && (props[left as u64].kind != PROP_INTEGER_FLOAT_EXACT
-                    || decode_integer_float_exact_prop(props[left as u64], prop_lists).valid)
+                equal: (left as u64) < props.length && valid_prop_descriptor(props[left as u64], prop_lists)
             },
         false ->
             match stack_a.length == 0u64 || stack_b.length == 0u64 {
@@ -1180,6 +1210,9 @@ machine regular_child_count(
         10u8 -> 2u32,
         11u8 -> node.child_slice_len,
         12u8 -> 0u32,
+        13u8 -> node.child_slice_len,
+        14u8 -> node.child_slice_len,
+        15u8 -> node.child_slice_len,
         _ -> 0u32
     }
 }
@@ -1191,7 +1224,8 @@ machine regular_child_at(
 ) -> u32
     reaches none
 {
-    let outcome: u32 = match node.rule == RULE_CONJUNCTION_INTRO || node.rule == RULE_INT_MATH_REMAINDER_ZERO {
+    let outcome: u32 = match node.rule == RULE_CONJUNCTION_INTRO || node.rule == RULE_INT_MATH_REMAINDER_ZERO || (node.rule >= RULE_FLOAT_INTEGER_CONVERSION
+            && node.rule <= RULE_IEEE_FLOAT_ORDER_CHAIN) {
         true -> {
             let index: u64 = (node.child_slice_start as u64) + (cursor as u64);
             match index < child_lists.length {
@@ -1573,6 +1607,317 @@ machine finish_integer_float_exact_node(
     outcome
 }
 
+// IEEE comparisons use slice_start for the format and slice_len for the
+// comparison kind. Exactness uses the same fields for format and signedness.
+// Meaning equations index one shared node table in prop_lists (start, count).
+machine float_fact(
+    prop: PropDesc
+) -> |denotation|::FloatFact {
+    |denotation|::FloatFact {
+        exact: prop.kind == PROP_IEEE_FLOAT_INTEGER_EXACT,
+        format_id: prop.slice_start,
+        detail: prop.slice_len,
+        left: prop.lhs,
+        right: prop.rhs
+    }
+}
+
+machine valid_float_prop(
+    prop: PropDesc,
+    words: @[u32]
+) -> bool8 {
+    let valid: bool8 = match prop.kind {
+        7u8 -> |denotation|::bdc_valid_float_fact(float_fact(prop), words),
+        8u8 -> |denotation|::bdc_valid_float_fact(float_fact(prop), words),
+        9u8 ->
+            prop.lhs < prop.slice_len && prop.rhs < prop.slice_len && prop.slice_len <= 65535u32 && (prop.slice_start as u64) + (prop.slice_len as u64) * 5u64 <= words.length,
+        _ -> false
+    };
+    valid
+}
+
+machine valid_prop_descriptor(
+    prop: PropDesc,
+    words: @[u32]
+) -> bool8 {
+    let valid: bool8 = match {
+        prop.kind < PROP_INTEGER_FLOAT_EXACT -> true,
+        prop.kind == PROP_INTEGER_FLOAT_EXACT -> decode_integer_float_exact_prop(prop, words).valid,
+        _ -> valid_float_prop(prop, words)
+    };
+    valid
+}
+
+machine float_props_equal(
+    left: PropDesc,
+    right: PropDesc,
+    words: @[u32]
+) -> bool8 {
+    let equal: bool8 = match {
+        left.kind != right.kind -> false,
+        left.kind == PROP_FLOAT_MEANING ->
+            valid_float_prop(left, words) && left.lhs == right.lhs && left.rhs == right.rhs && left.slice_start == right.slice_start && left.slice_len == right.slice_len,
+        _ -> |denotation|::bdc_float_facts_equal(float_fact(left), float_fact(right), words)
+    };
+    equal
+}
+
+machine float_child(
+    props: @[PropDesc],
+    nodes: @[ProofNodeDesc],
+    children: @[u32],
+    node: ProofNodeDesc,
+    cursor: u32
+) -> PropDesc {
+    let child: u64 = regular_child_at(node, children, cursor) as u64;
+    let prop: PropDesc = match child < nodes.length && (nodes[child].conclusion as u64) < props.length {
+        true -> props[nodes[child].conclusion as u64],
+        false -> PropDesc {
+                kind: 255u8,
+                lhs: 0u32,
+                rhs: 0u32,
+                slice_start: 0u32,
+                slice_len: 0u32
+            }
+    };
+    prop
+}
+
+machine ieee_edge(
+    prop: PropDesc
+) -> |order|::IeeeOrderEdge {
+    |order|::IeeeOrderEdge {
+        kind: (prop.slice_len & 255u32) as u8,
+        format_id: (prop.slice_start & 255u32) as u8,
+        left: prop.lhs,
+        right: prop.rhs
+    }
+}
+
+machine meaning_equation(
+    prop: PropDesc
+) -> |floats|::FloatMeaningEq {
+    |floats|::FloatMeaningEq {
+        left: (prop.lhs & 65535u32) as u16,
+        right: (prop.rhs & 65535u32) as u16
+    }
+}
+
+// Rows contain kind/format/op bytes, packed operands a/b, operand c,
+// then the low and high literal words. Reject noncanonical or cyclic rows.
+machine decode_meaning_nodes(
+    words: @[u32],
+    start: u64,
+    source: @mutable [|floats|::FloatMeaningNode],
+    index: u64
+) -> bool8
+    requires index <= source.length && source.length <= 65535u64 && start <= 4294967295u64
+    terminates by source.length - index
+{
+    let offset: u64 = start + index * 5u64;
+    let valid: bool8 = match {
+        index == source.length -> true,
+        offset + 4u64 >= words.length -> false,
+        _ -> {
+            let tag: u32 = words[offset];
+            let operands: u32 = words[offset + 1u64];
+            let third: u32 = words[offset + 2u64];
+            let kind: u8 = (tag & 255u32) as u8;
+            let format_id: u8 = ((tag >> 8u32) & 255u32) as u8;
+            let operation: u8 = ((tag >> 16u32) & 255u32) as u8;
+            let first: u16 = (operands & 65535u32) as u16;
+            let second: u16 = (operands >> 16u32) as u16;
+            match tag > 16777215u32 || third > 65535u32 || format_id > 1u8 || kind > 2u8 || (kind == |floats|::FM_VAL_LIT && format_id == 0u8
+                    && words[offset + 4u64] != 0u32) || (kind == |floats|::FM_VAL_APP && (operation > 3u8 || (first as u64) >= index || (operation != 0u8
+                    && (second as u64) >= index) || (operation == 3u8 && (third as u64) >= index))) {
+                true -> false,
+                false -> {
+                    source[index] = |floats|::FloatMeaningNode {
+                        kind: kind,
+                        fmt: format_id,
+                        op: operation,
+                        a: first,
+                        b: second,
+                        c: third as u16,
+                        lit_bits: (words[offset + 3u64] as u64) | ((words[offset + 4u64] as u64) << 32u32)
+                    };
+                    decode_meaning_nodes(words, start, source, index + 1u64)
+                }
+            }
+        }
+    };
+    valid
+}
+
+machine collect_float_premises(
+    props: @[PropDesc],
+    words: @[u32],
+    nodes: @[ProofNodeDesc],
+    children: @[u32],
+    node: ProofNodeDesc,
+    goal: PropDesc,
+    equations: @mutable [|floats|::FloatMeaningEq],
+    edges: @mutable [|order|::IeeeOrderEdge],
+    cursor: u32
+) -> bool8
+    requires cursor <= node.child_slice_len
+    terminates by node.child_slice_len - cursor
+{
+    let index: u64 = cursor as u64;
+    let valid: bool8 = match cursor == node.child_slice_len {
+        true -> true,
+        false -> {
+            let prop: PropDesc = float_child(props, nodes, children, node, cursor);
+            let accepted: bool8 = match {
+                prop.kind != goal.kind || !valid_float_prop(prop, words) -> false,
+                prop.kind == PROP_IEEE_FLOAT_COMPARISON && index < edges.length -> {
+                    edges[index] = ieee_edge(prop);
+                    true
+                },
+                prop.kind == PROP_FLOAT_MEANING && index < equations.length && prop.slice_start == goal.slice_start && prop.slice_len == goal.slice_len -> {
+                    equations[index] = meaning_equation(prop);
+                    true
+                },
+                _ -> false
+            };
+            accepted && collect_float_premises(props, words, nodes, children, node, goal, equations, edges, cursor + 1u32)
+        }
+    };
+    valid
+}
+
+machine finish_float_node(
+    props: @[PropDesc],
+    words: @[u32],
+    nodes: @[ProofNodeDesc],
+    children: @[u32],
+    terms: @mutable [TermNode],
+    term_count: @mutable [u32],
+    node: ProofNodeDesc,
+    ev0: u32,
+    ev1: u32,
+    out_term: @mutable [u32],
+    source_nodes: @mutable [|floats|::FloatMeaningNode],
+    meaning_nodes: @mutable [|floats|::FloatMeaningNode],
+    classes: @mutable [|floats|::MeaningClass],
+    equations: @mutable [|floats|::FloatMeaningEq],
+    edges: @mutable [|order|::IeeeOrderEdge]
+) -> u8
+    requires term_count.length >= 1u64 && out_term.length >= 1u64
+    reaches none
+{
+    let count: u64 = node.child_slice_len as u64;
+    let status: u8 = match {
+        (node.conclusion as u64) >= props.length -> ELAB_ERR_RULE_CONCLUSION_MISMATCH,
+        node.index_param != 0u32 || (node.child_slice_start as u64) + count > children.length -> ELAB_ERR_RULE_PREMISE_MISMATCH,
+        count > 0u64 && ev0 == INVALID_TERM -> ELAB_ERR_POOL_OVERFLOW,
+        _ -> {
+            let goal: PropDesc = props[node.conclusion as u64];
+            let size: u64 = goal.slice_len as u64;
+            let conversion: bool8 = node.rule == RULE_FLOAT_INTEGER_CONVERSION;
+            let meaning: bool8 = node.rule == RULE_FLOAT_MEANING_NORMALIZATION;
+            let expected: bool8 = match {
+                conversion -> goal.kind == PROP_IEEE_FLOAT_COMPARISON || goal.kind == PROP_IEEE_FLOAT_INTEGER_EXACT,
+                meaning -> goal.kind == PROP_FLOAT_MEANING,
+                _ -> node.rule == RULE_IEEE_FLOAT_ORDER_CHAIN && goal.kind == PROP_IEEE_FLOAT_COMPARISON
+            };
+            match {
+                !expected || !valid_float_prop(goal, words) -> ELAB_ERR_RULE_CONCLUSION_MISMATCH,
+                conversion && (count == 0u64 || count > 2u64) -> ELAB_ERR_RULE_PREMISE_MISMATCH,
+                meaning && (size > source_nodes.length || size > meaning_nodes.length || classes.length < meaning_nodes.length || count > equations.length) ->
+                    ELAB_ERR_POOL_OVERFLOW,
+                node.rule == RULE_IEEE_FLOAT_ORDER_CHAIN && count > edges.length -> ELAB_ERR_POOL_OVERFLOW,
+                !conversion && !collect_float_premises(props, words, nodes, children, node, goal, equations, edges, 0u32) -> ELAB_ERR_RULE_PREMISE_MISMATCH,
+                _ -> {
+                    let built: u32 = match {
+                        conversion -> {
+                            let premise: PropDesc = float_child(props, nodes, children, node, 0u32);
+                            match {
+                                !valid_float_prop(premise, words) -> INVALID_TERM,
+                                count == 1u64 && premise.kind == PROP_IEEE_FLOAT_INTEGER_EXACT -> {
+                                    let projection: u32 = |denotation|::bdc_float_integer_conversion_projection(float_fact(goal), float_fact(premise), words);
+                                    match projection <= 2u32 {
+                                        false -> INVALID_TERM,
+                                        true -> {
+                                            let tail: u32 = project_snd_loop(terms, term_count, ev0, projection);
+                                            match tail == INVALID_TERM {
+                                                true -> INVALID_TERM,
+                                                false -> alloc_term(terms, term_count, TermNode { kind: TERM_FST, a: tail, b: 0u32, c: 0u32 })
+                                            }
+                                        }
+                                    }
+                                },
+                                count == 2u64 && premise.kind == PROP_IEEE_FLOAT_COMPARISON -> {
+                                    let computed: PropDesc = float_child(props, nodes, children, node, 1u32);
+                                    match computed.kind == goal.kind && valid_float_prop(computed, words) && |denotation|::bdc_check_float_integer_conversion(
+                                            float_fact(goal),
+                                            float_fact(premise),
+                                            float_fact(computed),
+                                            words
+                                        ) {
+                                        true ->
+                                            alloc_term(terms, term_count, TermNode { kind: TERM_FLOAT_INTEGER_CONVERSION, a: node.conclusion, b: ev0, c: ev1 }),
+                                        false -> INVALID_TERM
+                                    }
+                                },
+                                _ -> INVALID_TERM
+                            }
+                        },
+                        meaning && size <= source_nodes.length && size <= 65535u64 && count <= equations.length -> {
+                            match decode_meaning_nodes(words, goal.slice_start as u64, @mutable source_nodes[..size], 0u64) && |denotation|::bdc_check_float_meaning_normalization(
+                                    @source_nodes[..size],
+                                    @equations[..count],
+                                    meaning_equation(goal),
+                                    meaning_nodes,
+                                    classes
+                                ) {
+                                true ->
+                                    alloc_term(
+                                        terms,
+                                        term_count,
+                                        TermNode {
+                                            kind: TERM_FLOAT_MEANING_NORMALIZATION,
+                                            a: node.conclusion,
+                                            b: ev0,
+                                            c: node.child_slice_len
+                                        }
+                                    ),
+                                false -> INVALID_TERM
+                            }
+                        },
+                        node.rule == RULE_IEEE_FLOAT_ORDER_CHAIN && count <= edges.length -> {
+                            match |denotation|::bdc_check_ieee_float_order_chain(ieee_edge(goal), @edges[..count]) {
+                                true ->
+                                    alloc_term(
+                                        terms,
+                                        term_count,
+                                        TermNode {
+                                            kind: TERM_IEEE_FLOAT_ORDER_CHAIN,
+                                            a: node.conclusion,
+                                            b: ev0,
+                                            c: node.child_slice_len
+                                        }
+                                    ),
+                                false -> INVALID_TERM
+                            }
+                        },
+                        _ -> INVALID_TERM
+                    };
+                    match {
+                        built != INVALID_TERM -> {
+                            out_term[0u64] = built;
+                            ELAB_OK
+                        },
+                        (term_count[0u64] as u64) >= terms.length -> ELAB_ERR_POOL_OVERFLOW,
+                        _ -> ELAB_ERR_RULE_PREMISE_MISMATCH
+                    }
+                }
+            }
+        }
+    };
+    status
+}
+
 machine finish_regular_node(
     props: @[PropDesc],
     prop_lists: @[u32],
@@ -1595,7 +1940,12 @@ machine finish_regular_node(
     out_term: @mutable [u32],
     eq_max_expansions: u32,
     eq_stack_a: @mutable [u32],
-    eq_stack_b: @mutable [u32]
+    eq_stack_b: @mutable [u32],
+    source_nodes: @mutable [|floats|::FloatMeaningNode],
+    meaning_nodes: @mutable [|floats|::FloatMeaningNode],
+    classes: @mutable [|floats|::MeaningClass],
+    equations: @mutable [|floats|::FloatMeaningEq],
+    edges: @mutable [|order|::IeeeOrderEdge]
 ) -> u8
     requires term_count.length >= 1u64 && out_term.length >= 1u64 && ambient_assumptions.length <= 65536u64 && axioms.length <= 65536u64
     reaches none
@@ -2011,7 +2361,28 @@ machine finish_regular_node(
         },
         11u8 -> finish_math_remainder_zero_node(props, nodes, child_lists, terms, term_count, node, ev0, out_term),
         12u8 -> finish_integer_float_exact_node(props, prop_lists, terms, term_count, node, out_term),
-        _ -> ELAB_ERR_RULE_CONCLUSION_MISMATCH
+        _ ->
+            match node.rule == RULE_FLOAT_INTEGER_CONVERSION || node.rule == RULE_FLOAT_MEANING_NORMALIZATION || node.rule == RULE_IEEE_FLOAT_ORDER_CHAIN {
+                true ->
+                    finish_float_node(
+                        props,
+                        prop_lists,
+                        nodes,
+                        child_lists,
+                        terms,
+                        term_count,
+                        node,
+                        ev0,
+                        ev1,
+                        out_term,
+                        source_nodes,
+                        meaning_nodes,
+                        classes,
+                        equations,
+                        edges
+                    ),
+                false -> ELAB_ERR_RULE_CONCLUSION_MISMATCH
+            }
     };
     outcome
 }
@@ -2062,6 +2433,11 @@ machine drive_loop(
     eq_max_expansions: u32,
     eq_stack_a: @mutable [u32],
     eq_stack_b: @mutable [u32],
+    source_nodes: @mutable [|floats|::FloatMeaningNode],
+    meaning_nodes: @mutable [|floats|::FloatMeaningNode],
+    classes: @mutable [|floats|::MeaningClass],
+    equations: @mutable [|floats|::FloatMeaningEq],
+    edges: @mutable [|order|::IeeeOrderEdge],
     current_is_case: bool8,
     cur_node_id: u32,
     cur_case_prop_start: u32,
@@ -2153,6 +2529,11 @@ machine drive_loop(
                                 eq_max_expansions,
                                 eq_stack_a,
                                 eq_stack_b,
+                                source_nodes,
+                                meaning_nodes,
+                                classes,
+                                equations,
+                                edges,
                                 false,
                                 branch0,
                                 0u32,
@@ -2210,6 +2591,11 @@ machine drive_loop(
                                         eq_max_expansions,
                                         eq_stack_a,
                                         eq_stack_b,
+                                        source_nodes,
+                                        meaning_nodes,
+                                        classes,
+                                        equations,
+                                        edges,
                                         row.term_id,
                                         row.uses_local,
                                         pending_len,
@@ -2278,6 +2664,11 @@ machine drive_loop(
                                                         eq_max_expansions,
                                                         eq_stack_a,
                                                         eq_stack_b,
+                                                        source_nodes,
+                                                        meaning_nodes,
+                                                        classes,
+                                                        equations,
+                                                        edges,
                                                         shifted,
                                                         false,
                                                         pending_len,
@@ -2390,6 +2781,11 @@ machine drive_loop(
                                                                                 eq_max_expansions,
                                                                                 eq_stack_a,
                                                                                 eq_stack_b,
+                                                                                source_nodes,
+                                                                                meaning_nodes,
+                                                                                classes,
+                                                                                equations,
+                                                                                edges,
                                                                                 false,
                                                                                 position.child0,
                                                                                 0u32,
@@ -2474,6 +2870,11 @@ machine drive_loop(
                                                                         eq_max_expansions,
                                                                         eq_stack_a,
                                                                         eq_stack_b,
+                                                                        source_nodes,
+                                                                        meaning_nodes,
+                                                                        classes,
+                                                                        equations,
+                                                                        edges,
                                                                         false,
                                                                         position.child0,
                                                                         0u32,
@@ -2521,7 +2922,12 @@ machine drive_loop(
                                                                         out_term,
                                                                         eq_max_expansions,
                                                                         eq_stack_a,
-                                                                        eq_stack_b
+                                                                        eq_stack_b,
+                                                                        source_nodes,
+                                                                        meaning_nodes,
+                                                                        classes,
+                                                                        equations,
+                                                                        edges
                                                                     );
                                                                     match finish_regular_node_status != ELAB_OK {
                                                                         true ->
@@ -2571,6 +2977,11 @@ machine drive_loop(
                                                                                 eq_max_expansions,
                                                                                 eq_stack_a,
                                                                                 eq_stack_b,
+                                                                                source_nodes,
+                                                                                meaning_nodes,
+                                                                                classes,
+                                                                                equations,
+                                                                                edges,
                                                                                 target,
                                                                                 uses_local,
                                                                                 pending_len,
@@ -2650,6 +3061,11 @@ machine drive_loop(
                                                                                 eq_max_expansions,
                                                                                 eq_stack_a,
                                                                                 eq_stack_b,
+                                                                                source_nodes,
+                                                                                meaning_nodes,
+                                                                                classes,
+                                                                                equations,
+                                                                                edges,
                                                                                 false,
                                                                                 first_child,
                                                                                 0u32,
@@ -2711,6 +3127,11 @@ machine unwind_loop(
     eq_max_expansions: u32,
     eq_stack_a: @mutable [u32],
     eq_stack_b: @mutable [u32],
+    source_nodes: @mutable [|floats|::FloatMeaningNode],
+    meaning_nodes: @mutable [|floats|::FloatMeaningNode],
+    classes: @mutable [|floats|::MeaningClass],
+    equations: @mutable [|floats|::FloatMeaningEq],
+    edges: @mutable [|order|::IeeeOrderEdge],
     value: u32,
     value_uses_local: bool8,
     pending_length: u32,
@@ -2761,9 +3182,13 @@ machine unwind_loop(
                                     match proof_id_u64 < nodes.length && child_cursor < INVALID_TERM {
                                         false -> fail_outcome(ELAB_ERR_POOL_OVERFLOW, steps, term_count[0u64], ambient_hits, exact_hits, depth, roster_len),
                                         true -> {
-                                            let ev0: u32 = match child_cursor == 0u32 {
-                                                true -> value,
-                                                false -> frame.ev0
+                                            let position: ProofNodeDesc = nodes[proof_id_u64];
+                                            // Retain the entire ordered proof spine even past the three inline slots.
+                                            let ev0: u32 = match {
+                                                child_cursor == 0u32 -> value,
+                                                frame.ev0 != INVALID_TERM && (position.rule == RULE_FLOAT_MEANING_NORMALIZATION || position.rule == RULE_IEEE_FLOAT_ORDER_CHAIN) ->
+                                                    alloc_term(terms, term_count, TermNode { kind: TERM_PAIR, a: frame.ev0, b: value, c: 0u32 }),
+                                                _ -> frame.ev0
                                             };
                                             let ev1: u32 = match child_cursor == 1u32 {
                                                 true -> value,
@@ -2775,7 +3200,6 @@ machine unwind_loop(
                                             };
                                             let combined_local: bool8 = frame.uses_local || value_uses_local;
                                             let next_cursor: u32 = child_cursor + 1u32;
-                                            let position: ProofNodeDesc = nodes[proof_id_u64];
                                             match next_cursor < frame.child_total {
                                                 true -> {
                                                     let next_child: u32 = regular_child_at(position, child_lists, next_cursor);
@@ -2822,6 +3246,11 @@ machine unwind_loop(
                                                         eq_max_expansions,
                                                         eq_stack_a,
                                                         eq_stack_b,
+                                                        source_nodes,
+                                                        meaning_nodes,
+                                                        classes,
+                                                        equations,
+                                                        edges,
                                                         false,
                                                         next_child,
                                                         0u32,
@@ -2864,7 +3293,12 @@ machine unwind_loop(
                                                         out_term,
                                                         eq_max_expansions,
                                                         eq_stack_a,
-                                                        eq_stack_b
+                                                        eq_stack_b,
+                                                        source_nodes,
+                                                        meaning_nodes,
+                                                        classes,
+                                                        equations,
+                                                        edges
                                                     );
                                                     match finish_regular_node_status != ELAB_OK {
                                                         true ->
@@ -2913,6 +3347,11 @@ machine unwind_loop(
                                                                 eq_max_expansions,
                                                                 eq_stack_a,
                                                                 eq_stack_b,
+                                                                source_nodes,
+                                                                meaning_nodes,
+                                                                classes,
+                                                                equations,
+                                                                edges,
                                                                 done_term,
                                                                 combined_local,
                                                                 top_idx,
@@ -3028,6 +3467,11 @@ machine unwind_loop(
                                                                         eq_max_expansions,
                                                                         eq_stack_a,
                                                                         eq_stack_b,
+                                                                        source_nodes,
+                                                                        meaning_nodes,
+                                                                        classes,
+                                                                        equations,
+                                                                        edges,
                                                                         lam,
                                                                         true,
                                                                         top_idx,
@@ -3140,6 +3584,11 @@ machine unwind_loop(
                                                                                 eq_max_expansions,
                                                                                 eq_stack_a,
                                                                                 eq_stack_b,
+                                                                                source_nodes,
+                                                                                meaning_nodes,
+                                                                                classes,
+                                                                                equations,
+                                                                                edges,
                                                                                 true,
                                                                                 INVALID_NODE,
                                                                                 disj_prop.slice_start,
@@ -3221,6 +3670,11 @@ machine unwind_loop(
                                                         eq_max_expansions,
                                                         eq_stack_a,
                                                         eq_stack_b,
+                                                        source_nodes,
+                                                        meaning_nodes,
+                                                        classes,
+                                                        equations,
+                                                        edges,
                                                         value,
                                                         true,
                                                         top_idx,
@@ -3327,6 +3781,11 @@ machine unwind_loop(
                                                                 eq_max_expansions,
                                                                 eq_stack_a,
                                                                 eq_stack_b,
+                                                                source_nodes,
+                                                                meaning_nodes,
+                                                                classes,
+                                                                equations,
+                                                                edges,
                                                                 false,
                                                                 branch1,
                                                                 0u32,
@@ -3415,6 +3874,11 @@ machine unwind_loop(
                                                                 eq_max_expansions,
                                                                 eq_stack_a,
                                                                 eq_stack_b,
+                                                                source_nodes,
+                                                                meaning_nodes,
+                                                                classes,
+                                                                equations,
+                                                                edges,
                                                                 true,
                                                                 INVALID_NODE,
                                                                 case_prop_start + 1u32,
@@ -3492,6 +3956,11 @@ machine unwind_loop(
                                                 eq_max_expansions,
                                                 eq_stack_a,
                                                 eq_stack_b,
+                                                source_nodes,
+                                                meaning_nodes,
+                                                classes,
+                                                equations,
+                                                edges,
                                                 elim,
                                                 true,
                                                 top_idx,
@@ -3518,7 +3987,7 @@ machine unwind_loop(
     outcome
 }
 
-public machine elaborate_proof_dag_slice(
+public machine elaborate_with_float_scratch(
     props: @[PropDesc],
     prop_lists: @[u32],
     nodes: @[ProofNodeDesc],
@@ -3536,7 +4005,12 @@ public machine elaborate_proof_dag_slice(
     remaining_fuel: u64,
     eq_max_expansions: u32,
     eq_stack_a: @mutable [u32],
-    eq_stack_b: @mutable [u32]
+    eq_stack_b: @mutable [u32],
+    source_nodes: @mutable [|floats|::FloatMeaningNode],
+    meaning_nodes: @mutable [|floats|::FloatMeaningNode],
+    classes: @mutable [|floats|::MeaningClass],
+    equations: @mutable [|floats|::FloatMeaningEq],
+    edges: @mutable [|order|::IeeeOrderEdge]
 ) -> ElaborationOutcome
     reaches none
 {
@@ -3576,6 +4050,11 @@ public machine elaborate_proof_dag_slice(
                         eq_max_expansions,
                         eq_stack_a,
                         eq_stack_b,
+                        source_nodes,
+                        meaning_nodes,
+                        classes,
+                        equations,
+                        edges,
                         false,
                         root_node,
                         0u32,
@@ -3598,4 +4077,60 @@ public machine elaborate_proof_dag_slice(
         }
     };
     outcome
+}
+
+public machine elaborate_proof_dag_slice(
+    props: @[PropDesc],
+    prop_lists: @[u32],
+    nodes: @[ProofNodeDesc],
+    child_lists: @[u32],
+    ambient_assumptions: @[u32],
+    axioms: @[u32],
+    root_node: u32,
+    terms: @mutable [TermNode],
+    pending: @mutable [PendingFrame],
+    local_roster: @mutable [u32],
+    local_positions: @mutable [u32],
+    scoped_cache: @mutable [ScopedCacheRow],
+    ambient_cache: @mutable [AmbientCacheRow],
+    max_steps: u64,
+    remaining_fuel: u64,
+    eq_max_expansions: u32,
+    eq_stack_a: @mutable [u32],
+    eq_stack_b: @mutable [u32]
+) -> ElaborationOutcome
+    reaches none
+{
+    // Small stack workspace for the verifier. Larger tables use the same
+    // driver with caller-owned slices through elaborate_with_float_scratch.
+    mutable source_nodes: [|floats|::FloatMeaningNode; 32];
+    mutable meaning_nodes: [|floats|::FloatMeaningNode; 64];
+    mutable classes: [|floats|::MeaningClass; 64];
+    mutable equations: [|floats|::FloatMeaningEq; 32];
+    mutable edges: [|order|::IeeeOrderEdge; 32];
+    elaborate_with_float_scratch(
+        props,
+        prop_lists,
+        nodes,
+        child_lists,
+        ambient_assumptions,
+        axioms,
+        root_node,
+        terms,
+        pending,
+        local_roster,
+        local_positions,
+        scoped_cache,
+        ambient_cache,
+        max_steps,
+        remaining_fuel,
+        eq_max_expansions,
+        eq_stack_a,
+        eq_stack_b,
+        @mutable source_nodes[..],
+        @mutable meaning_nodes[..],
+        @mutable classes[..],
+        @mutable equations[..],
+        @mutable edges[..]
+    )
 }

@@ -14,6 +14,8 @@
 // `logical_and_boolean_denotation`, `transport_rewrite`, and
 // `vocabulary_and_data_subjects`).
 
+use {psi_proof_admission}/floating_point/float_meaning_and_denotation.omg as floats;
+use {psi_proof_admission}/floating_point/ieee_order_chains.omg as order;
 use denotation/bounds_and_multiple_remainder.omg;
 use subjects/flat_set_and_tier_scan.omg as bdc_fsts;
 use denotation/ieee_and_numerals.omg;
@@ -298,4 +300,205 @@ public machine bdc_plan_integer_float_exact_witness(
 public machine bdc_integer_float_exact_required_tier(
 ) -> |bdc_fsts|::IntegerTheoryTier {
     |bdc_fsts|::IntegerTheoryTier::Standard
+}
+
+// Each rule also scans its premises. These are the local tier contributions.
+public machine bdc_float_integer_conversion_required_tier(
+) -> |bdc_fsts|::IntegerTheoryTier {
+    |bdc_fsts|::IntegerTheoryTier::IeeeArith
+}
+
+public machine bdc_float_meaning_normalization_required_tier(
+) -> |bdc_fsts|::IntegerTheoryTier {
+    |bdc_fsts|::IntegerTheoryTier::IeeeArith
+}
+
+public machine bdc_ieee_float_order_chain_required_tier(
+) -> |bdc_fsts|::IntegerTheoryTier {
+    |bdc_fsts|::IntegerTheoryTier::IeeeArith
+}
+
+public machine bdc_check_float_meaning_normalization(
+    source: @[|floats|::FloatMeaningNode],
+    premises: @[|floats|::FloatMeaningEq],
+    goal: |floats|::FloatMeaningEq,
+    nodes: @mutable [|floats|::FloatMeaningNode],
+    classes: @mutable [|floats|::MeaningClass]
+) -> bool8 {
+    |floats|::check_float_meaning_congruence(source, premises, goal, nodes, classes) == |floats|::FM_OK
+}
+
+public machine bdc_check_ieee_float_order_chain(
+    goal: |order|::IeeeOrderEdge,
+    premises: @[|order|::IeeeOrderEdge]
+) -> bool8 {
+    goal.format_id <= |floats|::FMT_F64 && |order|::check_ieee_order_chain(goal, premises) == |order|::IEEE_OK
+}
+
+// Exact facts carry the target width in right and signedness in detail.
+// Comparison facts carry scalar handles in both operands and the comparison in detail.
+// A literal handle has bit 31 set and indexes two little-endian words.
+public data FloatFact [copy] {
+    exact: bool8;
+    format_id: u32;
+    detail: u32;
+    left: u32;
+    right: u32;
+}
+
+public const FLOAT_LITERAL_TAG: u32 = 2147483648u32;
+public const NO_PROJECTION: u32 = 4294967295u32;
+
+machine valid_operand(
+    handle: u32,
+    format_id: u32,
+    words: @[u32]
+) -> bool8 {
+    let start: u64 = (handle & 2147483647u32) as u64;
+    handle < FLOAT_LITERAL_TAG || (start + 1u64 < words.length && (format_id == 1u32 || words[start + 1u64] == 0u32))
+}
+
+public machine bdc_valid_float_fact(
+    fact: FloatFact,
+    words: @[u32]
+) -> bool8 {
+    fact.format_id <= 1u32 && valid_operand(fact.left, fact.format_id, words) && match fact.exact {
+        true -> fact.detail <= 1u32 && fact.right > 0u32 && fact.right <= 65535u32,
+        false -> fact.detail <= 3u32 && valid_operand(fact.right, fact.format_id, words)
+    }
+}
+
+machine literal_bits(
+    handle: u32,
+    words: @[u32]
+) -> u64 {
+    let start: u64 = (handle & 2147483647u32) as u64;
+    let bits: u64 = match handle >= FLOAT_LITERAL_TAG && start + 1u64 < words.length {
+        true -> (words[start] as u64) | ((words[start + 1u64] as u64) << 32u32),
+        false -> 0u64
+    };
+    bits
+}
+
+machine same_operand(
+    left: u32,
+    right: u32,
+    words: @[u32]
+) -> bool8 {
+    left == right || (left >= FLOAT_LITERAL_TAG && right >= FLOAT_LITERAL_TAG && literal_bits(left, words) == literal_bits(right, words))
+}
+
+// Substitution can reverse canonical operand order for == and !=.
+public machine bdc_float_facts_equal(
+    first: FloatFact,
+    second: FloatFact,
+    words: @[u32]
+) -> bool8 {
+    let equal: bool8 = match {
+        first.format_id != second.format_id || first.exact != second.exact || first.detail != second.detail || !bdc_valid_float_fact(first, words) || !bdc_valid_float_fact(second, words) ->
+            false,
+        first.exact -> first.right == second.right && same_operand(first.left, second.left, words),
+        same_operand(first.left, second.left, words) && same_operand(first.right, second.right, words) -> true,
+        _ -> (first.detail == 2u32 || first.detail == 3u32) && same_operand(first.left, second.right, words) && same_operand(first.right, second.left, words)
+    };
+    equal
+}
+
+// Wire order in float_integer_conditions is self-equality, upper, lower.
+// For signed carriers -2^exponent - 1 rounds to the minimum once the
+// exponent reaches the precision. That changes the lower test to <=.
+public machine bdc_float_integer_conversion_projection(
+    goal: FloatFact,
+    premise: FloatFact,
+    words: @[u32]
+) -> u32 {
+    let result_index: u32 = match !premise.exact || goal.exact || goal.format_id != premise.format_id || !bdc_valid_float_fact(premise, words)
+            || !bdc_valid_float_fact(goal, words) || premise.right < premise.detail {
+        true -> NO_PROJECTION,
+        false -> {
+            let exponent: u32 = premise.right - premise.detail;
+            let binary32: bool8 = premise.format_id == 0u32;
+            let fraction: u32 = match binary32 {
+                true -> 23u32,
+                false -> 52u32
+            };
+            let bias: u64 = match binary32 {
+                true -> 127u64,
+                false -> 1023u64
+            };
+            let sign: u64 = match binary32 {
+                true -> 2147483648u64,
+                false -> 9223372036854775808u64
+            };
+            let biased: u64 = match (exponent as u64) > bias {
+                true -> bias * 2u64 + 1u64,
+                false -> bias + (exponent as u64)
+            };
+            let upper: u64 = (biased & 2047u64) << fraction;
+            let inclusive: bool8 = premise.detail == 1u32 && exponent > fraction;
+            let lower: u64 = match {
+                premise.detail == 0u32 -> sign | (bias << fraction),
+                exponent == 0u32 -> sign | ((bias + 1u64) << fraction),
+                exponent <= fraction -> sign | upper | (1u64 << (fraction - exponent)),
+                _ -> sign | upper
+            };
+            let lower_kind: u32 = match inclusive {
+                true -> 1u32,
+                false -> 0u32
+            };
+            match {
+                goal.detail == 2u32 && same_operand(goal.left, premise.left, words) && same_operand(goal.right, premise.left, words) -> 0u32,
+                goal.detail == 0u32 && same_operand(goal.left, premise.left, words) && literal_bits(goal.right, words) == upper -> 1u32,
+                goal.detail == lower_kind && same_operand(goal.right, premise.left, words) && literal_bits(goal.left, words) == lower -> 2u32,
+                _ -> NO_PROJECTION
+            }
+        }
+    };
+    result_index
+}
+
+// The computed premise proves the substituted fact independently. The
+// equality only licenses transport across a unique finite nonzero encoding.
+public machine bdc_check_float_integer_conversion(
+    goal: FloatFact,
+    equality: FloatFact,
+    computed: FloatFact,
+    words: @[u32]
+) -> bool8 {
+    let flipped: bool8 = equality.right < FLOAT_LITERAL_TAG;
+    let subject: u32 = match flipped {
+        true -> equality.right,
+        false -> equality.left
+    };
+    let literal: u32 = match flipped {
+        true -> equality.left,
+        false -> equality.right
+    };
+    let bits: u64 = literal_bits(literal, words);
+    let finite: bool8 = match equality.format_id {
+        0u32 -> |floats|::is_finite_nonzero_f32((bits & 4294967295u64) as u32),
+        1u32 -> |floats|::is_finite_nonzero_f64(bits),
+        _ -> false
+    };
+    let replace_left: bool8 = goal.left == subject;
+    let replace_right: bool8 = !goal.exact && goal.right == subject;
+    let left: u32 = match replace_left {
+        true -> literal,
+        false -> goal.left
+    };
+    let right: u32 = match replace_right {
+        true -> literal,
+        false -> goal.right
+    };
+    let substituted: FloatFact = FloatFact {
+        exact: goal.exact,
+        format_id: goal.format_id,
+        detail: goal.detail,
+        left: left,
+        right: right
+    };
+    finite && !equality.exact && equality.detail == 2u32 && subject < FLOAT_LITERAL_TAG && goal.format_id == equality.format_id && bdc_valid_float_fact(
+        equality,
+        words
+    ) && (replace_left || replace_right) && bdc_float_facts_equal(substituted, computed, words)
 }
