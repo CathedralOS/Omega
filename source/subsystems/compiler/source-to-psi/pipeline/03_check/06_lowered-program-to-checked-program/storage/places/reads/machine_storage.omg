@@ -3376,7 +3376,43 @@ machine push_walk_item(
     }
 }
 
+// Canonicalizes a symbolic proposition's `root_place` (`PlaceId` when `places`
+// is populated, or synthetic `local_id` in unit tests with an empty `PlaceTable`)
+// into `StoreLog`'s `local_id` coordinate space, pushing any `PlaceTable`
+// projection prefix into `store_log.segments`.
+machine push_canonical_place_prefix(
+    places: @|lp_bind|::PlaceTable,
+    raw_root_place: u64,
+    store_log: @mutable |s_log|::StoreLog
+) -> |s_log|::PlacePathSpan
+    reaches |virtual_memory|::OsPageMemory
+{
+    let log_mark: u64 = store_log.segments.length;
+    let exact_id: u32 = |sb_terms|::handle(raw_root_place);
+    let has_table_entry: bool8 = exact_id != 0u32 && |lp_bind|::place_table_get(places, exact_id).found;
+    let outcome: |s_log|::PlacePathSpan = match has_table_entry {
+        true -> {
+            let resolved: |s_log|::PlacePathSpan = push_place_table_path_into_log(places, store_log, exact_id);
+            match resolved.root_place != 0u64 {
+                true -> resolved,
+                false -> |s_log|::PlacePathSpan {
+                        root_place: raw_root_place,
+                        seg_start: |sb_terms|::handle(log_mark),
+                        seg_len: 0u32
+                    }
+            }
+        },
+        false -> |s_log|::PlacePathSpan {
+                root_place: raw_root_place,
+                seg_start: |sb_terms|::handle(log_mark),
+                seg_len: 0u32
+            }
+    };
+    outcome
+}
+
 machine push_watched_extent_path_segments(
+    places: @|lp_bind|::PlaceTable,
     arena: @|sa|::SymbolicPropArena,
     root_place: u64,
     span_start: u32,
@@ -3392,10 +3428,17 @@ machine push_watched_extent_path_segments(
     let outcome: bool8 = match root_place == 0u64 || s_start > src_segs.length || s_len > src_segs.length - s_start {
         true -> false,
         false -> {
-            let log_mark: u64 = store_log.segments.length;
+            let base: |s_log|::PlacePathSpan = push_canonical_place_prefix(places, root_place, store_log);
             let pushed_segs: bool8 = copy_extent_loop(src_segs, s_start, s_len, 0u64, @mutable store_log.segments);
-            let already_extent: bool8 = s_len > 0u64 && src_segs[s_start + s_len - 1u64].kind == |st|::PROJ_EXTENT;
-            let pushed_ext: bool8 = match !pushed_segs || already_extent {
+            let tail_extent: bool8 = match s_len > 0u64 {
+                true -> src_segs[s_start + s_len - 1u64].kind == |st|::PROJ_EXTENT,
+                false -> {
+                    let all_segs: @[|s_log|::LoggedSegment] = |db|::as_slice::<|s_log|::LoggedSegment>(@store_log.segments);
+                    let b_end: u64 = (base.seg_start as u64) +| (base.seg_len as u64);
+                    base.seg_len > 0u32 && b_end > 0u64 && (b_end - 1u64) < all_segs.length && all_segs[b_end - 1u64].kind == |s_log|::LOG_SEG_EXTENT
+                }
+            };
+            let pushed_ext: bool8 = match !pushed_segs || tail_extent {
                 true -> pushed_segs,
                 false ->
                     |db|::push_in_place::<|s_log|::LoggedSegment>(
@@ -3403,14 +3446,14 @@ machine push_watched_extent_path_segments(
                         |s_log|::LoggedSegment { kind: |s_log|::LOG_SEG_EXTENT, value: 0u64, extra: 0u64 }
                     )
             };
-            let total_len: u64 = match already_extent {
+            let extra_len: u64 = match tail_extent {
                 true -> s_len,
                 false -> s_len +| 1u64
             };
             let path: |s_log|::PlacePathSpan = |s_log|::PlacePathSpan {
-                root_place: root_place,
-                seg_start: |sb_terms|::handle(log_mark),
-                seg_len: |sb_terms|::handle(total_len)
+                root_place: base.root_place,
+                seg_start: base.seg_start,
+                seg_len: |sb_terms|::handle((base.seg_len as u64) +| extra_len)
             };
             let has_rt: bool8 = |s_log|::path_has_runtime_index(|db|::as_slice::<|s_log|::LoggedSegment>(@store_log.segments), path);
             pushed_ext && |db|::push_in_place::<|s_log|::BackingSpan>(out_watched, |s_log|::direct_backing(path, has_rt))
@@ -3444,6 +3487,7 @@ machine push_watched_extent_path_segments(
 }
 
 machine push_watched_path_segments(
+    places: @|lp_bind|::PlaceTable,
     arena: @|sa|::SymbolicPropArena,
     root_place: u64,
     span_start: u32,
@@ -3459,12 +3503,12 @@ machine push_watched_path_segments(
     let outcome: bool8 = match root_place == 0u64 || s_start > src_segs.length || s_len > src_segs.length - s_start {
         true -> false,
         false -> {
-            let log_mark: u64 = store_log.segments.length;
+            let base: |s_log|::PlacePathSpan = push_canonical_place_prefix(places, root_place, store_log);
             let pushed_segs: bool8 = copy_loop(src_segs, s_start, s_len, 0u64, @mutable store_log.segments);
             let path: |s_log|::PlacePathSpan = |s_log|::PlacePathSpan {
-                root_place: root_place,
-                seg_start: |sb_terms|::handle(log_mark),
-                seg_len: span_len
+                root_place: base.root_place,
+                seg_start: base.seg_start,
+                seg_len: |sb_terms|::handle((base.seg_len as u64) +| s_len)
             };
             let has_rt: bool8 = |s_log|::path_has_runtime_index(|db|::as_slice::<|s_log|::LoggedSegment>(@store_log.segments), path);
             pushed_segs && |db|::push_in_place::<|s_log|::BackingSpan>(out_watched, |s_log|::direct_backing(path, has_rt))
@@ -3498,6 +3542,7 @@ machine push_watched_path_segments(
 }
 
 machine push_watched_read_steps(
+    places: @|lp_bind|::PlaceTable,
     arena: @|sa|::SymbolicPropArena,
     root_place: u64,
     span_start: u32,
@@ -3514,12 +3559,12 @@ machine push_watched_read_steps(
     let outcome: bool8 = match root_place == 0u64 || s_start > src_steps.length || s_len > src_steps.length - s_start {
         true -> false,
         false -> {
-            let log_mark: u64 = store_log.segments.length;
+            let base: |s_log|::PlacePathSpan = push_canonical_place_prefix(places, root_place, store_log);
             let pushed_steps: bool8 = copy_steps(arena, src_steps, s_start, s_len, 0u64, @mutable store_log.segments, work);
             let path: |s_log|::PlacePathSpan = |s_log|::PlacePathSpan {
-                root_place: root_place,
-                seg_start: |sb_terms|::handle(log_mark),
-                seg_len: span_len
+                root_place: base.root_place,
+                seg_start: base.seg_start,
+                seg_len: |sb_terms|::handle((base.seg_len as u64) +| s_len)
             };
             let has_rt: bool8 = |s_log|::path_has_runtime_index(|db|::as_slice::<|s_log|::LoggedSegment>(@store_log.segments), path);
             pushed_steps && |db|::push_in_place::<|s_log|::BackingSpan>(out_watched, |s_log|::direct_backing(path, has_rt))
@@ -3560,6 +3605,7 @@ machine push_watched_read_steps(
 }
 
 machine collect_current_watched_backings(
+    places: @|lp_bind|::PlaceTable,
     arena: @|sa|::SymbolicPropArena,
     prop_id: u32,
     store_log: @mutable |s_log|::StoreLog,
@@ -3573,7 +3619,7 @@ machine collect_current_watched_backings(
     let total_budget: u64 = (arena.props.prop_nodes.length +| arena.scalars.scalar_nodes.length +| arena.maths.math_nodes.length +| 32u64) *| 4u64;
     let outcome: bool8 = match prop_id == 0u32 || !push_walk_item(work, WALK_ITEM_PROP, prop_id) {
         true -> false,
-        false -> walk_loop(arena, store_log, out_watched, work, total_budget)
+        false -> walk_loop(places, arena, store_log, out_watched, work, total_budget)
     };
     outcome
 
@@ -3623,7 +3669,9 @@ machine collect_current_watched_backings(
     }
 
     machine walk_identity_operand(
+        pl: @|lp_bind|::PlaceTable,
         a: @|sa|::SymbolicPropArena,
+        log_mut: @mutable |s_log|::StoreLog,
         op_id: u32,
         watched: @mutable |db|::DynamicBuffer<|s_log|::BackingSpan>,
         queue: @mutable |db|::DynamicBuffer<u64>
@@ -3638,15 +3686,19 @@ machine collect_current_watched_backings(
                     |sa|::IDENTITY_OP_FORMAL -> true,
                     |sa|::IDENTITY_OP_SCALAR -> push_walk_item(queue, WALK_ITEM_SCALAR, |sb_terms|::handle(lk.row.primary_id)),
                     |sa|::IDENTITY_OP_PLACE ->
-                        lk.row.primary_id != 0u64 && |db|::push_in_place::<|s_log|::BackingSpan>(
-                            watched,
-                            |s_log|::direct_backing(|s_log|::direct_place_path(lk.row.primary_id), false)
-                        ),
+                        match lk.row.primary_id != 0u64 {
+                            false -> false,
+                            true -> {
+                                let p: |s_log|::PlacePathSpan = push_canonical_place_prefix(pl, lk.row.primary_id, log_mut);
+                                let rt: bool8 = |s_log|::path_has_runtime_index(|db|::as_slice::<|s_log|::LoggedSegment>(@log_mut.segments), p);
+                                |db|::push_in_place::<|s_log|::BackingSpan>(watched, |s_log|::direct_backing(p, rt))
+                            }
+                        },
                     |sa|::IDENTITY_OP_APPLY -> {
                         let args: @[u32] = |db|::as_slice::<u32>(@a.cold.identity_children);
                         let s: u64 = lk.row.arg_start as u64;
                         let l: u64 = lk.row.arg_len as u64;
-                        s <= args.length && l <= args.length - s && walk_apply_args(a, args, s, l, 0u64, watched, queue)
+                        s <= args.length && l <= args.length - s && walk_apply_args(pl, a, log_mut, args, s, l, 0u64, watched, queue)
                     },
                     _ -> false
                 }
@@ -3654,7 +3706,9 @@ machine collect_current_watched_backings(
         outcome
 
         machine walk_apply_args(
+            pl_tab: @|lp_bind|::PlaceTable,
             ar: @|sa|::SymbolicPropArena,
+            lmut: @mutable |s_log|::StoreLog,
             args: @[u32],
             start: u64,
             len: u64,
@@ -3677,17 +3731,21 @@ machine collect_current_watched_backings(
                                 |sa|::IDENTITY_OP_FORMAL -> true,
                                 |sa|::IDENTITY_OP_SCALAR -> push_walk_item(q, WALK_ITEM_SCALAR, |sb_terms|::handle(arg_lk.row.primary_id)),
                                 |sa|::IDENTITY_OP_PLACE ->
-                                    arg_lk.row.primary_id != 0u64 && |db|::push_in_place::<|s_log|::BackingSpan>(
-                                        w,
-                                        |s_log|::direct_backing(|s_log|::direct_place_path(arg_lk.row.primary_id), false)
-                                    ),
+                                    match arg_lk.row.primary_id != 0u64 {
+                                        false -> false,
+                                        true -> {
+                                            let ap: |s_log|::PlacePathSpan = push_canonical_place_prefix(pl_tab, arg_lk.row.primary_id, lmut);
+                                            let art: bool8 = |s_log|::path_has_runtime_index(|db|::as_slice::<|s_log|::LoggedSegment>(@lmut.segments), ap);
+                                            |db|::push_in_place::<|s_log|::BackingSpan>(w, |s_log|::direct_backing(ap, art))
+                                        }
+                                    },
                                 |sa|::IDENTITY_OP_APPLY -> false,
                                 _ -> false
                             }
                     };
                     match !step_ok {
                         true -> false,
-                        false -> walk_apply_args(ar, args, start, len, offset + 1u64, w, q)
+                        false -> walk_apply_args(pl_tab, ar, lmut, args, start, len, offset + 1u64, w, q)
                     }
                 }
             };
@@ -3724,6 +3782,7 @@ machine collect_current_watched_backings(
     }
 
     machine walk_loop(
+        pl_tab: @|lp_bind|::PlaceTable,
         a: @|sa|::SymbolicPropArena,
         log_mut: @mutable |s_log|::StoreLog,
         watched: @mutable |db|::DynamicBuffer<|s_log|::BackingSpan>,
@@ -3766,6 +3825,7 @@ machine collect_current_watched_backings(
                                                 let fl: |sa|::FloatFieldLookup = |sa|::symbolic_arena_get_float_field(a, n.a);
                                                 let fr: |sa|::FloatFieldLookup = |sa|::symbolic_arena_get_float_field(a, n.b);
                                                 let lok: bool8 = fl.found && (fl.row.version == |st|::PLACE_VERSION_ENTRY || push_watched_path_segments(
+                                                    pl_tab,
                                                     a,
                                                     fl.row.root_place,
                                                     fl.row.path_start,
@@ -3774,6 +3834,7 @@ machine collect_current_watched_backings(
                                                     watched
                                                 ));
                                                 lok && fr.found && (fr.row.version == |st|::PLACE_VERSION_ENTRY || push_watched_path_segments(
+                                                    pl_tab,
                                                     a,
                                                     fr.row.root_place,
                                                     fr.row.path_start,
@@ -3785,6 +3846,7 @@ machine collect_current_watched_backings(
                                             n.kind == |sa|::PROP_NODE_CASE -> {
                                                 let cs: |sa|::CaseSubjectLookup = |sa|::symbolic_arena_get_case_subject(a, n.a);
                                                 cs.found && push_watched_path_segments(
+                                                    pl_tab,
                                                     a,
                                                     cs.row.root_place,
                                                     cs.row.path_start,
@@ -3796,6 +3858,7 @@ machine collect_current_watched_backings(
                                             n.kind == |sa|::PROP_NODE_CONTENT -> {
                                                 let cl: |sa|::ContentConservationLookup = |sa|::symbolic_arena_get_content(a, n.a);
                                                 let lok: bool8 = cl.found && (cl.row.left_version == |st|::PLACE_VERSION_ENTRY || push_watched_path_segments(
+                                                    pl_tab,
                                                     a,
                                                     cl.row.left_place,
                                                     cl.row.left_path_start,
@@ -3804,6 +3867,7 @@ machine collect_current_watched_backings(
                                                     watched
                                                 ));
                                                 lok && (cl.row.right_version == |st|::PLACE_VERSION_ENTRY || push_watched_path_segments(
+                                                    pl_tab,
                                                     a,
                                                     cl.row.right_place,
                                                     cl.row.right_path_start,
@@ -3826,12 +3890,8 @@ machine collect_current_watched_backings(
                                             },
                                             n.kind == |sa|::PROP_NODE_IDENTITY -> {
                                                 let id_lk: |sa|::IdentityLookup = |sa|::symbolic_arena_get_identity(a, n.a);
-                                                id_lk.found && walk_identity_operand(a, id_lk.row.left_operand_id, watched, queue) && walk_identity_operand(
-                                                    a,
-                                                    id_lk.row.right_operand_id,
-                                                    watched,
-                                                    queue
-                                                )
+                                                id_lk.found && walk_identity_operand(pl_tab, a, log_mut, id_lk.row.left_operand_id, watched, queue)
+                                                    && walk_identity_operand(pl_tab, a, log_mut, id_lk.row.right_operand_id, watched, queue)
                                             },
                                             n.kind == |sa|::PROP_NODE_UNIVERSAL -> {
                                                 let u_lk: |sa|::UniversalLookup = |sa|::symbolic_arena_get_universal(a, n.a);
@@ -3855,6 +3915,7 @@ machine collect_current_watched_backings(
                                             k == |st|::SCALAR_KIND_BOOLEAN_FIELD || k == |st|::SCALAR_KIND_INTEGER_FIELD || k == |st|::SCALAR_KIND_IEEE_FLOAT_FIELD -> {
                                                 let cold: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(a, sn.a);
                                                 cold.found && (cold.row.sub_tag == |st|::PLACE_VERSION_ENTRY || push_watched_path_segments(
+                                                    pl_tab,
                                                     a,
                                                     cold.row.primary_id,
                                                     cold.row.span_start,
@@ -3883,6 +3944,7 @@ machine collect_current_watched_backings(
                                                             },
                                                             false ->
                                                                 push_watched_read_steps(
+                                                                    pl_tab,
                                                                     a,
                                                                     cold.row.primary_id,
                                                                     cold.row.span_start,
@@ -3897,6 +3959,7 @@ machine collect_current_watched_backings(
                                             k == |st|::SCALAR_KIND_VIEW_EXTENT -> {
                                                 let cold: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(a, sn.a);
                                                 cold.found && push_watched_extent_path_segments(
+                                                    pl_tab,
                                                     a,
                                                     cold.row.primary_id,
                                                     cold.row.span_start,
@@ -3908,10 +3971,18 @@ machine collect_current_watched_backings(
                                             k == |st|::SCALAR_KIND_BYTE_SEQUENCE_PREDICATE -> {
                                                 let cold: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(a, sn.a);
                                                 let ch: @[u32] = |db|::as_slice::<u32>(@a.scalars.cold_children);
-                                                cold.found && cold.row.primary_id != 0u64 && |db|::push_in_place::<|s_log|::BackingSpan>(
-                                                    watched,
-                                                    |s_log|::direct_backing(|s_log|::direct_place_path(cold.row.primary_id), false)
-                                                ) && push_walk_item(queue, WALK_ITEM_SCALAR, cold.row.secondary_id) && (cold.row.span_start as u64) <= ch.length
+                                                match cold.found && cold.row.primary_id != 0u64 {
+                                                    false -> false,
+                                                    true -> {
+                                                        let bp: |s_log|::PlacePathSpan = push_canonical_place_prefix(pl_tab, cold.row.primary_id, log_mut);
+                                                        let brt: bool8 = |s_log|::path_has_runtime_index(
+                                                            |db|::as_slice::<|s_log|::LoggedSegment>(@log_mut.segments),
+                                                            bp
+                                                        );
+                                                        |db|::push_in_place::<|s_log|::BackingSpan>(watched, |s_log|::direct_backing(bp, brt))
+                                                    }
+                                                }
+                                                && push_walk_item(queue, WALK_ITEM_SCALAR, cold.row.secondary_id) && (cold.row.span_start as u64) <= ch.length
                                                     && (cold.row.span_len as u64) <= ch.length - (cold.row.span_start as u64) && push_u32_scalars(
                                                     ch,
                                                     cold.row.span_start as u64,
@@ -3956,7 +4027,7 @@ machine collect_current_watched_backings(
                         };
                         match !step_ok {
                             true -> false,
-                            false -> walk_loop(a, log_mut, watched, queue, remaining - 1u64)
+                            false -> walk_loop(pl_tab, a, log_mut, watched, queue, remaining - 1u64)
                         }
                     }
                 }
@@ -4184,6 +4255,7 @@ public machine prop_storage_unchanged_at(
         false -> {
             let seg_mark: u64 = ctx.store_log.segments.length;
             let extracted: bool8 = collect_current_watched_backings(
+                @program.wave_tables.places,
                 arena,
                 prop_id,
                 @mutable ctx.store_log,
@@ -4210,6 +4282,7 @@ public machine prop_storage_unchanged_at(
 // ANY write anywhere in `ctx.store_log` (safe to assume on non-retractable
 // `DominatorTrailState` across the whole machine without risking stale leaks!).
 public machine prop_is_write_invariant_in_machine(
+    places: @|lp_bind|::PlaceTable,
     arena: @|sa|::SymbolicPropArena,
     ctx: @mutable MachineStorageContext,
     prop_id: u32
@@ -4221,6 +4294,7 @@ public machine prop_is_write_invariant_in_machine(
         false -> {
             let seg_mark: u64 = ctx.store_log.segments.length;
             let extracted: bool8 = collect_current_watched_backings(
+                places,
                 arena,
                 prop_id,
                 @mutable ctx.store_log,
