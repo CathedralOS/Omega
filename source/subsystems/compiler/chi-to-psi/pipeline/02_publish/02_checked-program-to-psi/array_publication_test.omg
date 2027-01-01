@@ -224,6 +224,10 @@ machine check_array_binding(
         @mutable arenas
     );
     |fixture|::check(reloaded.error_code == 0);
+    let qualification: |lowered|::LoweredInst = |lowered|::insts_at(@program, 6);
+    mutable malformed: |lowered|::LoweredInst = qualification;
+    malformed.arg_b = 9u32;
+    |fixture|::check(|lowered|::set_insts_at(@mutable program, 6, malformed));
     |fixture|::check(|places|::emit_place(
         @program.types.publication,
         @program.types,
@@ -237,7 +241,7 @@ machine check_array_binding(
         @mutable workspace,
         @mutable arenas
     ).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
-    |checked|::set_literal_domain(@mutable verdict, 6, 9);
+    |fixture|::check(|lowered|::set_insts_at(@mutable program, 6, qualification));
     |fixture|::check(|places|::emit_place(
         @program.types.publication,
         @program.types,

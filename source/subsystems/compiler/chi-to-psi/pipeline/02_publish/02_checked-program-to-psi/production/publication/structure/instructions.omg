@@ -23,7 +23,6 @@ use production/publication/places/atomic_access.omg;
 use production/publication/places/native_borrows.omg;
 use production/publication/places/hardware_ops.omg;
 use production/machines/machine_results.omg;
-use production/values/constructors.omg;
 use production/values/index_evidence.omg;
 use production/values/returned_borrow.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
@@ -520,12 +519,12 @@ machine emit_one_inst(
         |lowered_ir|::OP_MOD -> emit_arithmetic_op(typed, verdict, program, original, instruction_slot, state, workspace, arenas),
         |lowered_ir|::OP_SHL -> emit_arithmetic_op(typed, verdict, program, original, instruction_slot, state, workspace, arenas),
         |lowered_ir|::OP_SHR -> emit_arithmetic_op(typed, verdict, program, original, instruction_slot, state, workspace, arenas),
-        |lowered_ir|::OP_EQ -> emit_comparison_op(typed, program, original, instruction_slot, state, workspace, arenas),
-        |lowered_ir|::OP_NE -> emit_comparison_op(typed, program, original, instruction_slot, state, workspace, arenas),
-        |lowered_ir|::OP_LT -> emit_comparison_op(typed, program, original, instruction_slot, state, workspace, arenas),
-        |lowered_ir|::OP_LE -> emit_comparison_op(typed, program, original, instruction_slot, state, workspace, arenas),
-        |lowered_ir|::OP_GT -> emit_comparison_op(typed, program, original, instruction_slot, state, workspace, arenas),
-        |lowered_ir|::OP_GE -> emit_comparison_op(typed, program, original, instruction_slot, state, workspace, arenas),
+        |lowered_ir|::OP_EQ -> emit_comparison_op(resolved, verdict, typed, program, original, instruction_slot, state, workspace, arenas),
+        |lowered_ir|::OP_NE -> emit_comparison_op(resolved, verdict, typed, program, original, instruction_slot, state, workspace, arenas),
+        |lowered_ir|::OP_LT -> emit_comparison_op(resolved, verdict, typed, program, original, instruction_slot, state, workspace, arenas),
+        |lowered_ir|::OP_LE -> emit_comparison_op(resolved, verdict, typed, program, original, instruction_slot, state, workspace, arenas),
+        |lowered_ir|::OP_GT -> emit_comparison_op(resolved, verdict, typed, program, original, instruction_slot, state, workspace, arenas),
+        |lowered_ir|::OP_GE -> emit_comparison_op(resolved, verdict, typed, program, original, instruction_slot, state, workspace, arenas),
         |lowered_ir|::OP_LOG_AND -> emit_logical_op(typed, original, instruction_slot, state, workspace, arenas),
         |lowered_ir|::OP_LOG_OR -> emit_logical_op(typed, original, instruction_slot, state, workspace, arenas),
         |lowered_ir|::OP_BORROW ->
@@ -2725,6 +2724,8 @@ machine emit_arithmetic_op(
 }
 
 machine emit_comparison_op(
+    resolved: @|resolved_table|::Publication,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
     typed: @|typed_table|::LoweredTypes,
     program: @|lowered_ir|::LoweredProgram,
     instruction: |lowered_ir|::LoweredInst,
@@ -2732,7 +2733,9 @@ machine emit_comparison_op(
     state: @mutable |block_state|::MachineBlockState,
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
     arenas: @mutable |arenas_mod|::Stage07TranslationArenas
-) {
+)
+    requires inst_slot <= 2147483647u64
+{
     let opcode: u8 = instruction.op;
     let left_code: u16 = |value_bindings|::lookup_remapped_code(|arenas_mod|::val_types_slice(arenas), instruction.arg_a);
     let right_code: u16 = |value_bindings|::lookup_remapped_code(|arenas_mod|::val_types_slice(arenas), instruction.arg_b);
@@ -2809,7 +2812,7 @@ machine emit_comparison_op(
                     apply_next_state(state, next);
                 },
                 workspace.value_places_dirty && (opcode == |lowered_ir|::OP_EQ || opcode == |lowered_ir|::OP_NE) && left_code == 0u16 && right_code == 0u16 && is_fieldless_case_equality(typed, program, instruction) ->
-                    emit_fieldless_case_equality(typed, program, instruction, inst_slot, state, workspace, arenas),
+                    emit_fieldless_case_equality(resolved, verdict, typed, program, instruction, inst_slot, state, workspace, arenas),
                 left_code == 4u16 || left_code == 5u16 -> emit_float_compare(typed, instruction, inst_slot, state, workspace, arenas),
                 opcode == |lowered_ir|::OP_NE -> {
                     let current: |block_state|::MachineBlockState = $state;
@@ -2856,6 +2859,8 @@ machine is_fieldless_case_equality(
 }
 
 machine emit_fieldless_case_equality(
+    resolved: @|resolved_table|::Publication,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
     typed: @|typed_table|::LoweredTypes,
     program: @|lowered_ir|::LoweredProgram,
     instruction: |lowered_ir|::LoweredInst,
@@ -2863,7 +2868,9 @@ machine emit_fieldless_case_equality(
     state: @mutable |block_state|::MachineBlockState,
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
     arenas: @mutable |arenas_mod|::Stage07TranslationArenas
-) {
+)
+    requires inst_slot <= 2147483647u64
+{
     let left_slot: u64 = (instruction.arg_a as u64) -| 1u64;
     let right_slot: u64 = (instruction.arg_b as u64) -| 1u64;
     let left_inst: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, left_slot);
@@ -2877,8 +2884,8 @@ machine emit_fieldless_case_equality(
         true -> right_inst,
         false -> left_inst
     };
-    let subject_place: |projection|::Place = |arenas_mod|::value_places_at(arenas, subject_slot);
-    let subject_place_id: u64 = |projection|::whole(subject_place);
+    // A nested pattern can compare a projected field. Use the same path
+    // and case identity as an explicit membership test.
     let case_test_inst: |lowered_ir|::LoweredInst = |lowered_ir|::LoweredInst {
         op: |lowered_ir|::OP_CASE_TEST,
         type_id: instruction.type_id,
@@ -2886,55 +2893,41 @@ machine emit_fieldless_case_equality(
         imm_u64: case_inst.imm_u64,
         ..
     };
-    let case_member_id: u64 = |constructors|::case_identity(typed, program, @arenas.storage_types, @workspace.input, case_test_inst);
-    let result_scalar_type: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id as u32);
-    let negate_result: bool8 = instruction.op == |lowered_ir|::OP_NE;
-    let target_slot: u64 = workspace.input.op_count;
-    let struct_index: u64 = workspace.input.struct_op_count;
-    match {
-        subject_place_id == 0u64 || subject_place.access == |declaration|::ACCESS_WRITE_ONLY_BORROW || case_member_id == 0u64 || !|scalar_body|::is_boolean(result_scalar_type) -> {
-            state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
-        },
-        workspace.input.ops.length < 2u64 || target_slot >= workspace.input.ops.length - 1u64 || struct_index >= workspace.input.struct_ops.length -> {
-            state.error_code = |publisher|::CANONICAL_PUB_CAPACITY;
-        },
-        _ -> {
-            let match_value_id: u64 = state.next_value_id;
-            workspace.input.struct_ops[struct_index] = |canonical_publish|::PublishedStructOp {
-                op_tag: |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP,
-                result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
-                id_a: subject_place_id,
-                id_b: case_member_id,
-                ..
-            };
-            workspace.input.struct_op_count = struct_index + 1u64;
-            workspace.input.ops[target_slot] = |scalar_body|::ScalarOperation {
-                id: state.next_op_id,
-                result: |scalar_body|::ScalarValue { id: match_value_id, scalar_type: result_scalar_type },
-                kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
-                constant: struct_index,
-                ..
-            };
-            workspace.input.op_count = target_slot + 1u64;
-            advance_op_and_value(state, true, true);
-            match negate_result {
+    let current: |block_state|::MachineBlockState = $state;
+    let next: |block_state|::MachineBlockState = |places|::emit_projection(
+        resolved,
+        verdict,
+        typed,
+        program,
+        inst_slot,
+        case_test_inst,
+        current,
+        workspace,
+        arenas
+    );
+    apply_next_state(state, next);
+    match next.error_code == |publisher|::CANONICAL_PUB_OK && instruction.op == |lowered_ir|::OP_NE {
+        false -> {},
+        true -> {
+            let target: u64 = workspace.input.op_count;
+            match target >= workspace.input.ops.length {
                 true -> {
-                    let negated_value_id: u64 = state.next_value_id;
-                    workspace.input.ops[target_slot + 1u64] = |scalar_body|::ScalarOperation {
-                        id: state.next_op_id,
-                        result: |scalar_body|::ScalarValue { id: negated_value_id, scalar_type: result_scalar_type },
-                        kind: |scalar_body|::BOOLEAN_NOT,
-                        left: match_value_id,
-                        ..
-                    };
-                    workspace.input.op_count = target_slot + 2u64;
-                    |arenas_mod|::set_val_remap(arenas, inst_slot, negated_value_id);
-                    |arenas_mod|::set_val_types(arenas, inst_slot, |value_bindings|::pack_scalar_type(result_scalar_type));
-                    advance_op_and_value(state, true, true);
+                    state.error_code = |publisher|::CANONICAL_PUB_CAPACITY;
                 },
                 false -> {
-                    |arenas_mod|::set_val_remap(arenas, inst_slot, match_value_id);
-                    |arenas_mod|::set_val_types(arenas, inst_slot, |value_bindings|::pack_scalar_type(result_scalar_type));
+                    workspace.input.ops[target] = |scalar_body|::ScalarOperation {
+                        id: state.next_op_id,
+                        result: |scalar_body|::ScalarValue {
+                            id: state.next_value_id,
+                            scalar_type: |storage|::scalar_type_for_type_id(typed, instruction.type_id as u32)
+                        },
+                        kind: |scalar_body|::BOOLEAN_NOT,
+                        left: current.next_value_id,
+                        ..
+                    };
+                    workspace.input.op_count = target + 1u64;
+                    |arenas_mod|::set_val_remap(arenas, inst_slot, state.next_value_id);
+                    advance_op_and_value(state, true, true);
                 }
             };
         }

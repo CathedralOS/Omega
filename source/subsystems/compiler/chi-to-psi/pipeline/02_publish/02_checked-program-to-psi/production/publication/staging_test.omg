@@ -169,11 +169,13 @@ public machine checked_borrow_tag_preserves_the_field_path()
     );
     let cast: |lowered|::LoweredInst = |lowered|::insts_at(@program, 1);
     mutable state: |block_state|::MachineBlockState = |fixture|::fresh_state();
-    |checked|::set_literal_domain(@mutable verdict, 1, 4u32);
-    |instructions|::emit_cast_op(@resolved, @typed, @verdict, @program, cast, 1, 0, 0, 0, @mutable state, @mutable workspace, @mutable arenas);
+    mutable malformed: |lowered|::LoweredInst = cast;
+    malformed.arg_b = 4u32;
+    |fixture|::check(|lowered|::set_insts_at(@mutable program, 1, malformed));
+    |instructions|::emit_cast_op(@resolved, @typed, @verdict, @program, malformed, 1, 0, 0, 0, @mutable state, @mutable workspace, @mutable arenas);
     |fixture|::check(state.error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND && |translation|::value_places_at(@arenas, 1).id == 0);
     state = |fixture|::fresh_state();
-    |checked|::set_literal_domain(@mutable verdict, 1, 3u32);
+    |fixture|::check(|lowered|::set_insts_at(@mutable program, 1, cast));
     |instructions|::emit_cast_op(@resolved, @typed, @verdict, @program, cast, 1, 0, 0, 0, @mutable state, @mutable workspace, @mutable arenas);
     let tagged: |projection|::Place = |translation|::value_places_at(@arenas, 1);
     |fixture|::check(state.error_code == |publisher|::CANONICAL_PUB_OK && tagged.id == 7 && tagged.storage == storage_id);
