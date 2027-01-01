@@ -3,6 +3,12 @@
 use {system}/virtual_memory/dynamic_buffer.omg as db;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use simd_kernels.omg as kernels;
+use translation.omg;
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as kinds;
+use {lowered_program_names}/proofs/symbolic_arena.omg as arena;
+use {lowered_program_names}/values/values.omg as origins;
+use {stage06_proof_known}/facts.omg;
+use {stage06_proof_known}/known.omg;
 
 public trait IntervalTests {
     machine run()
@@ -222,4 +228,110 @@ public machine math_sub_u64_nine_lanes_and_bad_tail()
     |db|::truncate::<u64>(@mutable batch.limits, 8u64);
     expect(!|kernels|::check_math_sub_u64_batch_simd(@mutable batch).valid && batch.proved.length == 0u64);
     |kernels|::release_interval_batch(move batch);
+}
+
+machine intern_noise_scalars(
+    storage: @mutable |arena|::SymbolicPropArena,
+    u64_sc: u32,
+    u64_int: u32,
+    cursor: u32,
+    limit: u32
+)
+    requires cursor <= limit
+    terminates by limit - cursor
+    reaches |vm|::OsPageMemory
+{
+    let done: bool8 = cursor == limit;
+    match done {
+        true -> {},
+        false -> {
+            let v: u32 = |arena|::symbolic_arena_intern_scalar_value(storage, cursor +| 10u32, u64_sc);
+            let k: u32 = |arena|::symbolic_arena_intern_scalar_int(storage, u64_int, (cursor as u64) + 1u64, false);
+            _ = |arena|::symbolic_arena_intern_scalar_binary(storage, |kinds|::SCALAR_KIND_EXACT_ADD, v, k, u64_int);
+        }
+    };
+    transition done {
+        true -> {},
+        false -> intern_noise_scalars(storage, u64_sc, u64_int, cursor + 1u32, limit)
+    }
+}
+
+public machine test_order_scratch_epoch_sparse_closure_and_ondemand_twins()
+    satisfies IntervalTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    match |arena|::symbolic_arena_create() {
+        |arena|::SymbolicPropArenaCreateOutcome::Failed -> expect(false),
+        |arena|::SymbolicPropArenaCreateOutcome::Ok { arena as raw_arena } -> {
+            mutable storage: |arena|::SymbolicPropArena = move raw_arena;
+            let u64_int: u32 = |arena|::symbolic_arena_intern_int_type(
+                @mutable storage,
+                |arena|::IntTypeRow {
+                    carrier: |origins|::INT_CARRIER_FIXED,
+                    sign: |origins|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    bits: 64u16
+                }
+            );
+            let u64_sc: u32 = |arena|::symbolic_arena_intern_scalar_type(
+                @mutable storage,
+                |arena|::ScalarTypeRow {
+                    kind: |origins|::SCALAR_TYPE_INTEGER,
+                    int_carrier: |origins|::INT_CARRIER_FIXED,
+                    int_sign: |origins|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    float_format: |origins|::IEEE_FMT_NONE,
+                    int_bits: 64u16,
+                    callable_contract_id: 0u64
+                }
+            );
+            // Populate 400 unrelated background scalar expressions (1,200 nodes) to
+            // exercise sparse order closure + O(1) epoch-stamped OrderScratch reuse.
+            intern_noise_scalars(@mutable storage, u64_sc, u64_int, 0u32, 400u32);
+            let x: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 1u32, u64_sc);
+            let one: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, u64_int, 1u64, false);
+            let ten: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, u64_int, 10u64, false);
+            let eleven: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, u64_int, 11u64, false);
+            let hundred: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, u64_int, 100u64, false);
+            let hundred_one: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, u64_int, 101u64, false);
+            let x_plus_1: u32 = |arena|::symbolic_arena_intern_scalar_binary(@mutable storage, |kinds|::SCALAR_KIND_EXACT_ADD, x, one, u64_int);
+            let x_le_10: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, x, ten);
+            let x_le_100: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, x, hundred);
+            let goal_le_11: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, x_plus_1, eleven);
+            let goal_le_10: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, x_plus_1, ten);
+            let goal_le_101: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, x_plus_1, hundred_one);
+            let empty_roots: [u32; 0] = [];
+            let ep1_assump: [u32; 1] = [x_le_10];
+            let ep2_assump: [u32; 1] = [x_le_100];
+
+            mutable known_ctx: |facts|::Known = |facts|::create_known();
+            mutable known_scratch: |facts|::KnownScratch = |facts|::create_scratch();
+            mutable order_cache: |translation|::OrderScratch = |translation|::create_order_scratch();
+
+            // Epoch 1: x <= 10 => x + 1 <= 11 proved on-demand (x + 1 is outside cache.orders!),
+            // while x + 1 <= 10 is refused fail-closed.
+            expect(|known|::prepare(@mutable storage, @ep1_assump[..], @empty_roots[..], @mutable known_ctx, @mutable known_scratch));
+            expect(|translation|::build_translated_order_facts(@mutable storage, @known_ctx, @mutable known_scratch, @mutable order_cache));
+            expect(|translation|::direct_order_endpoints_prove(@mutable storage, @known_ctx, @mutable known_scratch, @mutable order_cache, goal_le_11));
+            expect(!|translation|::direct_order_endpoints_prove(@mutable storage, @known_ctx, @mutable known_scratch, @mutable order_cache, goal_le_10));
+
+            // Epoch 2 on the exact same OrderScratch with weaker premise x <= 100:
+            // Epoch 1's x <= 10 must NEVER leak across O(1) epoch clear!
+            expect(|known|::prepare(@mutable storage, @ep2_assump[..], @empty_roots[..], @mutable known_ctx, @mutable known_scratch));
+            expect(|translation|::build_translated_order_facts(@mutable storage, @known_ctx, @mutable known_scratch, @mutable order_cache));
+            expect(!|translation|::direct_order_endpoints_prove(@mutable storage, @known_ctx, @mutable known_scratch, @mutable order_cache, goal_le_11));
+            expect(|translation|::direct_order_endpoints_prove(@mutable storage, @known_ctx, @mutable known_scratch, @mutable order_cache, goal_le_101));
+
+            // Full materialization via prepare_bounds (reach.omg path) agrees with on-demand bounds.
+            expect(|translation|::prepare_bounds(@storage, @mutable order_cache));
+            let xb: |translation|::IntegerAffineBound = |translation|::scalar_bound(@order_cache, x);
+            let sum_b: |translation|::IntegerAffineBound = |translation|::scalar_bound(@order_cache, x_plus_1);
+            expect(xb.upper.valid && !xb.upper.negative && xb.upper.magnitude == 100u64);
+            expect(sum_b.upper.valid && !sum_b.upper.negative && sum_b.upper.magnitude == 101u64);
+
+            |translation|::release_order_scratch(move order_cache);
+            |facts|::release_scratch(move known_scratch);
+            |facts|::release_known(move known_ctx);
+            |arena|::symbolic_arena_release(move storage);
+        }
+    };
 }

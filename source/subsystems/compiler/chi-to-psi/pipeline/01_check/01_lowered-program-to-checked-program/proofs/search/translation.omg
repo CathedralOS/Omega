@@ -1008,15 +1008,47 @@ public data IntegerAffineBound [copy] {
 public data OrderScratch [linear] {
     scalar_bounds: |db|::DynamicBuffer<IntegerAffineBound>;
     math_bounds: |db|::DynamicBuffer<IntegerAffineBound>;
+    scalar_bound_epochs: |db|::DynamicBuffer<u32>;
+    math_bound_epochs: |db|::DynamicBuffer<u32>;
     value_scalar_heads: |db|::DynamicBuffer<u32>;
+    value_head_epochs: |db|::DynamicBuffer<u32>;
     value_scalar_next: |db|::DynamicBuffer<u32>;
+    active_scalars: |db|::DynamicBuffer<u32>;
+    active_maths: |db|::DynamicBuffer<u32>;
+    work_scalars: |db|::DynamicBuffer<u64>;
+    work_maths: |db|::DynamicBuffer<u64>;
     orders: |db|::DynamicBuffer<TranslatedOrderFact>;
     inputs: |db|::DynamicBuffer<u32>;
     sources: |db|::DynamicBuffer<u32>;
     forms: |affine|::NormalForms;
     graph: |paths|::OrderGraph;
+    bound_epoch: u32;
     prepared: bool8;
     value_index_ready: bool8;
+    sparse_bounds_ready: bool8;
+    full_bounds_ready: bool8;
+    full_scalars_len: u64;
+    full_maths_len: u64;
+}
+
+machine zero_u32_slice_loop(
+    rows: @mutable [u32],
+    pos: u64
+)
+    requires pos <= rows.length
+    terminates by rows.length - pos
+    reaches none
+{
+    match pos < rows.length {
+        true -> {
+            rows[pos] = 0u32;
+        },
+        false -> {}
+    };
+    transition pos == rows.length {
+        true -> {},
+        false -> zero_u32_slice_loop(rows, pos + 1u64)
+    }
 }
 
 public machine create_order_scratch(
@@ -1027,15 +1059,27 @@ public machine create_order_scratch(
     OrderScratch {
         scalar_bounds: |facts|::empty::<IntegerAffineBound>(),
         math_bounds: |facts|::empty::<IntegerAffineBound>(),
+        scalar_bound_epochs: |facts|::empty::<u32>(),
+        math_bound_epochs: |facts|::empty::<u32>(),
         value_scalar_heads: |facts|::empty::<u32>(),
+        value_head_epochs: |facts|::empty::<u32>(),
         value_scalar_next: |facts|::empty::<u32>(),
+        active_scalars: |facts|::empty::<u32>(),
+        active_maths: |facts|::empty::<u32>(),
+        work_scalars: |facts|::empty::<u64>(),
+        work_maths: |facts|::empty::<u64>(),
         orders: |facts|::empty::<TranslatedOrderFact>(),
         inputs: |facts|::empty::<u32>(),
         sources: |facts|::empty::<u32>(),
         forms: |affine|::create_normal_forms(),
         graph: |paths|::create_order_graph(),
+        bound_epoch: 1u32,
         prepared: false,
-        value_index_ready: false
+        value_index_ready: false,
+        sparse_bounds_ready: false,
+        full_bounds_ready: false,
+        full_scalars_len: 0u64,
+        full_maths_len: 0u64
     }
 }
 
@@ -1047,20 +1091,39 @@ public machine release_order_scratch(
     let {
         scalar_bounds,
         math_bounds,
+        scalar_bound_epochs,
+        math_bound_epochs,
         value_scalar_heads,
+        value_head_epochs,
         value_scalar_next,
+        active_scalars,
+        active_maths,
+        work_scalars,
+        work_maths,
         orders,
         inputs,
         sources,
         forms,
         graph,
+        bound_epoch as _,
         prepared as _,
-        value_index_ready as _
+        value_index_ready as _,
+        sparse_bounds_ready as _,
+        full_bounds_ready as _,
+        full_scalars_len as _,
+        full_maths_len as _
     } = move owned;
     |db|::release::<IntegerAffineBound>(move scalar_bounds);
     |db|::release::<IntegerAffineBound>(move math_bounds);
+    |db|::release::<u32>(move scalar_bound_epochs);
+    |db|::release::<u32>(move math_bound_epochs);
     |db|::release::<u32>(move value_scalar_heads);
+    |db|::release::<u32>(move value_head_epochs);
     |db|::release::<u32>(move value_scalar_next);
+    |db|::release::<u32>(move active_scalars);
+    |db|::release::<u32>(move active_maths);
+    |db|::release::<u64>(move work_scalars);
+    |db|::release::<u64>(move work_maths);
     |affine|::release_normal_forms(move forms);
     |paths|::release_order_graph(move graph);
     |db|::release::<TranslatedOrderFact>(move orders);
@@ -1073,10 +1136,21 @@ public machine clear_order_scratch(
 )
     reaches none
 {
-    |db|::clear::<IntegerAffineBound>(@mutable storage.scalar_bounds);
-    |db|::clear::<IntegerAffineBound>(@mutable storage.math_bounds);
-    |db|::clear::<u32>(@mutable storage.value_scalar_heads);
-    |db|::clear::<u32>(@mutable storage.value_scalar_next);
+    match storage.bound_epoch == 4294967295u32 {
+        true -> {
+            zero_u32_slice_loop(|db|::as_mut_slice::<u32>(@mutable storage.scalar_bound_epochs), 0u64);
+            zero_u32_slice_loop(|db|::as_mut_slice::<u32>(@mutable storage.math_bound_epochs), 0u64);
+            zero_u32_slice_loop(|db|::as_mut_slice::<u32>(@mutable storage.value_head_epochs), 0u64);
+            storage.bound_epoch = 1u32;
+        },
+        false -> {
+            storage.bound_epoch = storage.bound_epoch + 1u32;
+        }
+    };
+    |db|::clear::<u32>(@mutable storage.active_scalars);
+    |db|::clear::<u32>(@mutable storage.active_maths);
+    |db|::clear::<u64>(@mutable storage.work_scalars);
+    |db|::clear::<u64>(@mutable storage.work_maths);
     |db|::clear::<TranslatedOrderFact>(@mutable storage.orders);
     |db|::clear::<u32>(@mutable storage.inputs);
     |db|::clear::<u32>(@mutable storage.sources);
@@ -1084,6 +1158,10 @@ public machine clear_order_scratch(
     |paths|::clear_order_graph(@mutable storage.graph);
     storage.prepared = false;
     storage.value_index_ready = false;
+    storage.sparse_bounds_ready = false;
+    storage.full_bounds_ready = false;
+    storage.full_scalars_len = 0u64;
+    storage.full_maths_len = 0u64;
 }
 
 public machine trim_order_scratch(
@@ -1092,10 +1170,25 @@ public machine trim_order_scratch(
     reaches |vm|::OsPageMemory
 {
     clear_order_scratch(storage);
+    |db|::clear::<IntegerAffineBound>(@mutable storage.scalar_bounds);
+    |db|::clear::<IntegerAffineBound>(@mutable storage.math_bounds);
+    |db|::clear::<u32>(@mutable storage.scalar_bound_epochs);
+    |db|::clear::<u32>(@mutable storage.math_bound_epochs);
+    |db|::clear::<u32>(@mutable storage.value_scalar_heads);
+    |db|::clear::<u32>(@mutable storage.value_head_epochs);
+    |db|::clear::<u32>(@mutable storage.value_scalar_next);
+    storage.bound_epoch = 1u32;
     |facts|::trim_column::<IntegerAffineBound>(@mutable storage.scalar_bounds, |tables|::PROVER_RETAINED_EXACT_TRIM);
     |facts|::trim_column::<IntegerAffineBound>(@mutable storage.math_bounds, |tables|::PROVER_RETAINED_EXACT_TRIM);
+    |facts|::trim_column::<u32>(@mutable storage.scalar_bound_epochs, |tables|::PROVER_RETAINED_EXACT_TRIM);
+    |facts|::trim_column::<u32>(@mutable storage.math_bound_epochs, |tables|::PROVER_RETAINED_EXACT_TRIM);
     |facts|::trim_column::<u32>(@mutable storage.value_scalar_heads, |tables|::PROVER_RETAINED_EXACT_TRIM);
+    |facts|::trim_column::<u32>(@mutable storage.value_head_epochs, |tables|::PROVER_RETAINED_EXACT_TRIM);
     |facts|::trim_column::<u32>(@mutable storage.value_scalar_next, |tables|::PROVER_RETAINED_EXACT_TRIM);
+    |facts|::trim_column::<u32>(@mutable storage.active_scalars, |tables|::PROVER_RETAINED_EXACT_TRIM);
+    |facts|::trim_column::<u32>(@mutable storage.active_maths, |tables|::PROVER_RETAINED_EXACT_TRIM);
+    |facts|::trim_column::<u64>(@mutable storage.work_scalars, |tables|::PROVER_RETAINED_EXACT_TRIM);
+    |facts|::trim_column::<u64>(@mutable storage.work_maths, |tables|::PROVER_RETAINED_EXACT_TRIM);
     |facts|::trim_column::<TranslatedOrderFact>(@mutable storage.orders, |tables|::PROVER_RETAINED_EXACT_TRIM);
     |facts|::trim_column::<u32>(@mutable storage.inputs, |tables|::PROVER_RETAINED_EXACT_TRIM);
     |facts|::trim_column::<u32>(@mutable storage.sources, |tables|::PROVER_RETAINED_EXACT_TRIM);
@@ -1717,26 +1810,26 @@ machine quotient_or_remainder_order(
             let r_quot: bool8 = right_math.node.kind == |kinds|::MATH_KIND_QUOTIENT;
             match {
                 l_rem -> {
-                    let div_b: IntegerAffineBound = mathematical_bound(cache, left_math.node.a);
-                    let mod_b: IntegerAffineBound = mathematical_bound(cache, left_math.node.b);
+                    let div_b: IntegerAffineBound = eval_math_bound(storage, cache, left_math.node.a);
+                    let mod_b: IntegerAffineBound = eval_math_bound(storage, cache, left_math.node.b);
                     let valid_args: bool8 = math_bound_nonneg(div_b) && math_bound_positive(mod_b);
                     valid_args && (node.b == left_math.node.b || (!strict && node.b == left_math.node.a))
                 },
                 r_rem -> {
-                    let div_b: IntegerAffineBound = mathematical_bound(cache, right_math.node.a);
-                    let mod_b: IntegerAffineBound = mathematical_bound(cache, right_math.node.b);
+                    let div_b: IntegerAffineBound = eval_math_bound(storage, cache, right_math.node.a);
+                    let mod_b: IntegerAffineBound = eval_math_bound(storage, cache, right_math.node.b);
                     math_bound_nonneg(div_b) && math_bound_positive(mod_b) && math_literal_le_zero(storage, node.a, strict)
                 },
                 l_quot -> {
-                    let div_b: IntegerAffineBound = mathematical_bound(cache, left_math.node.a);
-                    let mod_b: IntegerAffineBound = mathematical_bound(cache, left_math.node.b);
+                    let div_b: IntegerAffineBound = eval_math_bound(storage, cache, left_math.node.a);
+                    let mod_b: IntegerAffineBound = eval_math_bound(storage, cache, left_math.node.b);
                     let valid_args: bool8 = math_bound_nonneg(div_b) && math_bound_positive(mod_b);
                     let strict_shrink: bool8 = div_b.lower.magnitude > 0u64 && mod_b.lower.magnitude >= 2u64;
                     valid_args && node.b == left_math.node.a && (!strict || strict_shrink)
                 },
                 r_quot -> {
-                    let div_b: IntegerAffineBound = mathematical_bound(cache, right_math.node.a);
-                    let mod_b: IntegerAffineBound = mathematical_bound(cache, right_math.node.b);
+                    let div_b: IntegerAffineBound = eval_math_bound(storage, cache, right_math.node.a);
+                    let mod_b: IntegerAffineBound = eval_math_bound(storage, cache, right_math.node.b);
                     math_bound_nonneg(div_b) && math_bound_positive(mod_b) && math_literal_le_zero(storage, node.a, strict)
                 },
                 _ -> false
@@ -2516,12 +2609,14 @@ machine bitwise_image(
     outcome
 }
 
-machine read_bound(
+machine read_bound_ep(
     rows: @[IntegerAffineBound],
+    epochs: @[u32],
+    epoch: u32,
     handle: u32
 ) -> IntegerAffineBound {
     let index: u64 = handle as u64;
-    transition index != 0u64 && index < rows.length {
+    transition index != 0u64 && index < rows.length && index < epochs.length && epochs[index] == epoch {
         true -> rows[index],
         false -> IntegerAffineBound { .. }
     }
@@ -2531,14 +2626,291 @@ public machine scalar_bound(
     cache: @OrderScratch,
     term: u32
 ) -> IntegerAffineBound {
-    read_bound(|db|::as_slice::<IntegerAffineBound>(@cache.scalar_bounds), term)
+    read_bound_ep(|db|::as_slice::<IntegerAffineBound>(@cache.scalar_bounds), |db|::as_slice::<u32>(@cache.scalar_bound_epochs), cache.bound_epoch, term)
 }
 
 public machine mathematical_bound(
     cache: @OrderScratch,
     term: u32
 ) -> IntegerAffineBound {
-    read_bound(|db|::as_slice::<IntegerAffineBound>(@cache.math_bounds), term)
+    read_bound_ep(|db|::as_slice::<IntegerAffineBound>(@cache.math_bounds), |db|::as_slice::<u32>(@cache.math_bound_epochs), cache.bound_epoch, term)
+}
+
+data PendingBound [copy] {
+    handle: u32;
+    stage: u8;
+    left: IntegerAffineBound;
+}
+
+machine eval_scalar_bound_step(
+    storage: @|arena|::SymbolicPropArena,
+    rows: @[IntegerAffineBound],
+    epochs: @[u32],
+    epoch: u32,
+    stack: @mutable [PendingBound],
+    height: u64,
+    last: IntegerAffineBound,
+    fuel: u64
+) -> IntegerAffineBound
+    terminates by fuel
+    reaches none
+{
+    let outcome: IntegerAffineBound = match {
+        height == 0u64 -> last,
+        height > stack.length || fuel == 0u64 -> IntegerAffineBound { .. },
+        _ -> {
+            let idx: u64 = height - 1u64;
+            let frame: PendingBound = stack[idx];
+            let handle: u32 = frame.handle;
+            let hidx: u64 = handle as u64;
+            let cached: bool8 = hidx != 0u64 && hidx < rows.length && hidx < epochs.length && epochs[hidx] == epoch;
+            match {
+                frame.stage == 0u8 && cached -> eval_scalar_bound_step(storage, rows, epochs, epoch, stack, idx, rows[hidx], fuel - 1u64),
+                _ -> {
+                    let entry: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(storage, handle);
+                    let node: |arena|::ScalarTermNode = entry.node;
+                    let value_type: |terms|::Carrier = |terms|::carrier(storage, handle);
+                    let integer: |arena|::IntTypeRow = value_type.integer;
+                    let valid: bool8 = entry.found && value_type.valid && value_type.kind == |terms|::INTEGER;
+                    let cast: bool8 = node.kind == |kinds|::SCALAR_KIND_INTEGER_WIDEN || node.kind == |kinds|::SCALAR_KIND_INTEGER_EXACT_CAST;
+                    let is_unary: bool8 = valid && ((cast && |terms|::same(|terms|::from_int_type(storage, node.b), |terms|::carrier(storage, node.a)))
+                        || (node.kind == |kinds|::SCALAR_KIND_INTEGER_BITWISE_NOT && |terms|::same(value_type, |terms|::carrier(storage, node.a))));
+                    let is_binary_kind: bool8 = valid && (|terms|::binary(node.kind) || node.kind == |kinds|::SCALAR_KIND_INTEGER_BITWISE_AND
+                        || node.kind == |kinds|::SCALAR_KIND_INTEGER_BITWISE_OR || node.kind == |kinds|::SCALAR_KIND_INTEGER_BITWISE_XOR || |terms|::shift(node.kind));
+                    let count_type: |terms|::Carrier = match is_binary_kind {
+                        true -> |terms|::carrier(storage, node.b),
+                        false -> |terms|::Carrier { .. }
+                    };
+                    let pair: |arena|::IntTypePairLookup = match is_binary_kind && |terms|::shift(node.kind) {
+                        true -> |arena|::symbolic_arena_get_int_type_pair(storage, node.aux),
+                        false -> |arena|::IntTypePairLookup { found: false, row: |arena|::IntTypePairRow { .. } }
+                    };
+                    let right_matches: bool8 = match |terms|::shift(node.kind) {
+                        true -> pair.found && |terms|::same(|terms|::from_int_type(storage, pair.row.count_type_id), count_type),
+                        false -> |terms|::same(value_type, count_type)
+                    };
+                    let is_binary: bool8 = is_binary_kind && right_matches && |terms|::same(value_type, |terms|::carrier(storage, node.a));
+                    match {
+                        !valid -> eval_scalar_bound_step(storage, rows, epochs, epoch, stack, idx, IntegerAffineBound { .. }, fuel - 1u64),
+                        |terms|::integer_literal(node.kind) ->
+                            eval_scalar_bound_step(storage, rows, epochs, epoch, stack, idx, exact_literal(|terms|::literal(storage, handle)), fuel - 1u64),
+                        !is_unary && !is_binary -> eval_scalar_bound_step(storage, rows, epochs, epoch, stack, idx, carrier_bound(integer), fuel - 1u64),
+                        frame.stage == 0u8 && height < stack.length -> {
+                            stack[idx].stage = 1u8;
+                            stack[height] = PendingBound { handle: node.a, stage: 0u8, left: IntegerAffineBound { .. } };
+                            eval_scalar_bound_step(storage, rows, epochs, epoch, stack, height + 1u64, last, fuel - 1u64)
+                        },
+                        frame.stage == 0u8 -> eval_scalar_bound_step(storage, rows, epochs, epoch, stack, idx, carrier_bound(integer), fuel - 1u64),
+                        frame.stage == 1u8 && is_binary && height < stack.length -> {
+                            stack[idx].stage = 2u8;
+                            stack[idx].left = last;
+                            stack[height] = PendingBound { handle: node.b, stage: 0u8, left: IntegerAffineBound { .. } };
+                            eval_scalar_bound_step(storage, rows, epochs, epoch, stack, height + 1u64, last, fuel - 1u64)
+                        },
+                        frame.stage == 1u8 && is_binary -> eval_scalar_bound_step(storage, rows, epochs, epoch, stack, idx, carrier_bound(integer), fuel - 1u64),
+                        frame.stage == 1u8 && is_unary -> {
+                            let res: IntegerAffineBound = match cast {
+                                true -> tighten(carrier_bound(integer), last),
+                                false -> tighten(carrier_bound(integer), bitwise_not_bound(integer, last))
+                            };
+                            eval_scalar_bound_step(storage, rows, epochs, epoch, stack, idx, res, fuel - 1u64)
+                        },
+                        frame.stage == 2u8 && is_binary -> {
+                            let mapped: IntegerAffineBound = image(node.kind, integer, count_type.integer, frame.left, last);
+                            eval_scalar_bound_step(storage, rows, epochs, epoch, stack, idx, tighten(carrier_bound(integer), mapped), fuel - 1u64)
+                        },
+                        _ -> eval_scalar_bound_step(storage, rows, epochs, epoch, stack, idx, carrier_bound(integer), fuel - 1u64)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine eval_scalar_bound_compound(
+    storage: @|arena|::SymbolicPropArena,
+    rows: @[IntegerAffineBound],
+    epochs: @[u32],
+    epoch: u32,
+    handle: u32
+) -> IntegerAffineBound
+    reaches none
+{
+    mutable stack: [PendingBound; 16];
+    stack[0u64] = PendingBound { handle: handle, stage: 0u8, left: IntegerAffineBound { .. } };
+    eval_scalar_bound_step(storage, rows, epochs, epoch, @mutable stack[..], 1u64, IntegerAffineBound { .. }, 4096u64)
+}
+
+machine eval_scalar_bound(
+    storage: @|arena|::SymbolicPropArena,
+    cache: @OrderScratch,
+    handle: u32
+) -> IntegerAffineBound
+    reaches none
+{
+    let rows: @[IntegerAffineBound] = |db|::as_slice::<IntegerAffineBound>(@cache.scalar_bounds);
+    let epochs: @[u32] = |db|::as_slice::<u32>(@cache.scalar_bound_epochs);
+    let index: u64 = handle as u64;
+    let outcome: IntegerAffineBound = match {
+        index == 0u64 -> IntegerAffineBound { .. },
+        index < rows.length && index < epochs.length && epochs[index] == cache.bound_epoch -> rows[index],
+        _ -> {
+            let entry: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(storage, handle);
+            let node: |arena|::ScalarTermNode = entry.node;
+            let value_type: |terms|::Carrier = |terms|::carrier(storage, handle);
+            let valid: bool8 = entry.found && value_type.valid && value_type.kind == |terms|::INTEGER;
+            let is_comp: bool8 = node.kind == |kinds|::SCALAR_KIND_INTEGER_WIDEN || node.kind == |kinds|::SCALAR_KIND_INTEGER_EXACT_CAST || node.kind == |kinds|::SCALAR_KIND_INTEGER_BITWISE_NOT
+                || |terms|::binary(node.kind) || node.kind == |kinds|::SCALAR_KIND_INTEGER_BITWISE_AND || node.kind == |kinds|::SCALAR_KIND_INTEGER_BITWISE_OR
+                || node.kind == |kinds|::SCALAR_KIND_INTEGER_BITWISE_XOR || |terms|::shift(node.kind);
+            match {
+                !valid -> IntegerAffineBound { .. },
+                |terms|::integer_literal(node.kind) -> exact_literal(|terms|::literal(storage, handle)),
+                !is_comp -> carrier_bound(value_type.integer),
+                _ -> eval_scalar_bound_compound(storage, rows, epochs, cache.bound_epoch, handle)
+            }
+        }
+    };
+    outcome
+}
+
+machine eval_math_bound_step(
+    storage: @|arena|::SymbolicPropArena,
+    cache: @OrderScratch,
+    rows: @[IntegerAffineBound],
+    epochs: @[u32],
+    epoch: u32,
+    stack: @mutable [PendingBound],
+    height: u64,
+    last: IntegerAffineBound,
+    fuel: u64
+) -> IntegerAffineBound
+    terminates by fuel
+    reaches none
+{
+    let outcome: IntegerAffineBound = match {
+        height == 0u64 -> last,
+        height > stack.length || fuel == 0u64 -> IntegerAffineBound { .. },
+        _ -> {
+            let idx: u64 = height - 1u64;
+            let frame: PendingBound = stack[idx];
+            let handle: u32 = frame.handle;
+            let hidx: u64 = handle as u64;
+            let cached: bool8 = hidx != 0u64 && hidx < rows.length && hidx < epochs.length && epochs[hidx] == epoch;
+            match {
+                frame.stage == 0u8 && cached -> eval_math_bound_step(storage, cache, rows, epochs, epoch, stack, idx, rows[hidx], fuel - 1u64),
+                _ -> {
+                    let entry: |arena|::MathNodeLookup = |arena|::symbolic_arena_get_math(storage, handle);
+                    let node: |arena|::MathTermNode = entry.node;
+                    let is_bin: bool8 = entry.found && node.kind >= |kinds|::MATH_KIND_ADD && node.kind <= |kinds|::MATH_KIND_REMAINDER;
+                    match {
+                        !entry.found -> eval_math_bound_step(storage, cache, rows, epochs, epoch, stack, idx, IntegerAffineBound { .. }, fuel - 1u64),
+                        node.kind == |kinds|::MATH_KIND_LITERAL ->
+                            eval_math_bound_step(
+                                storage,
+                                cache,
+                                rows,
+                                epochs,
+                                epoch,
+                                stack,
+                                idx,
+                                exact_literal(|terms|::math_literal(storage, handle)),
+                                fuel - 1u64
+                            ),
+                        node.kind == |kinds|::MATH_KIND_EMBED ->
+                            eval_math_bound_step(storage, cache, rows, epochs, epoch, stack, idx, eval_scalar_bound(storage, cache, node.a), fuel - 1u64),
+                        node.kind == |kinds|::MATH_KIND_VALUE ->
+                            eval_math_bound_step(
+                                storage,
+                                cache,
+                                rows,
+                                epochs,
+                                epoch,
+                                stack,
+                                idx,
+                                carrier_bound(|terms|::from_int_type(storage, node.a).integer),
+                                fuel - 1u64
+                            ),
+                        !is_bin -> eval_math_bound_step(storage, cache, rows, epochs, epoch, stack, idx, IntegerAffineBound { .. }, fuel - 1u64),
+                        frame.stage == 0u8 && height < stack.length -> {
+                            stack[idx].stage = 1u8;
+                            stack[height] = PendingBound { handle: node.a, stage: 0u8, left: IntegerAffineBound { .. } };
+                            eval_math_bound_step(storage, cache, rows, epochs, epoch, stack, height + 1u64, last, fuel - 1u64)
+                        },
+                        frame.stage == 1u8 && height < stack.length -> {
+                            stack[idx].stage = 2u8;
+                            stack[idx].left = last;
+                            stack[height] = PendingBound { handle: node.b, stage: 0u8, left: IntegerAffineBound { .. } };
+                            eval_math_bound_step(storage, cache, rows, epochs, epoch, stack, height + 1u64, last, fuel - 1u64)
+                        },
+                        frame.stage == 2u8 ->
+                            eval_math_bound_step(storage, cache, rows, epochs, epoch, stack, idx, math_image(node.kind, frame.left, last), fuel - 1u64),
+                        _ -> eval_math_bound_step(storage, cache, rows, epochs, epoch, stack, idx, IntegerAffineBound { .. }, fuel - 1u64)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine eval_math_bound_compound(
+    storage: @|arena|::SymbolicPropArena,
+    cache: @OrderScratch,
+    rows: @[IntegerAffineBound],
+    epochs: @[u32],
+    epoch: u32,
+    handle: u32
+) -> IntegerAffineBound
+    reaches none
+{
+    mutable stack: [PendingBound; 16];
+    stack[0u64] = PendingBound { handle: handle, stage: 0u8, left: IntegerAffineBound { .. } };
+    eval_math_bound_step(storage, cache, rows, epochs, epoch, @mutable stack[..], 1u64, IntegerAffineBound { .. }, 4096u64)
+}
+
+machine eval_math_bound(
+    storage: @|arena|::SymbolicPropArena,
+    cache: @OrderScratch,
+    handle: u32
+) -> IntegerAffineBound
+    reaches none
+{
+    let rows: @[IntegerAffineBound] = |db|::as_slice::<IntegerAffineBound>(@cache.math_bounds);
+    let epochs: @[u32] = |db|::as_slice::<u32>(@cache.math_bound_epochs);
+    let index: u64 = handle as u64;
+    let outcome: IntegerAffineBound = match {
+        index == 0u64 -> IntegerAffineBound { .. },
+        index < rows.length && index < epochs.length && epochs[index] == cache.bound_epoch -> rows[index],
+        _ -> {
+            let entry: |arena|::MathNodeLookup = |arena|::symbolic_arena_get_math(storage, handle);
+            let node: |arena|::MathTermNode = entry.node;
+            match {
+                !entry.found -> IntegerAffineBound { .. },
+                node.kind == |kinds|::MATH_KIND_LITERAL -> exact_literal(|terms|::math_literal(storage, handle)),
+                node.kind == |kinds|::MATH_KIND_EMBED -> eval_scalar_bound(storage, cache, node.a),
+                node.kind == |kinds|::MATH_KIND_VALUE -> carrier_bound(|terms|::from_int_type(storage, node.a).integer),
+                node.kind >= |kinds|::MATH_KIND_ADD && node.kind <= |kinds|::MATH_KIND_REMAINDER ->
+                    eval_math_bound_compound(storage, cache, rows, epochs, cache.bound_epoch, handle),
+                _ -> IntegerAffineBound { .. }
+            }
+        }
+    };
+    outcome
+}
+
+machine eval_integer_affine_bound(
+    storage: @|arena|::SymbolicPropArena,
+    cache: @OrderScratch,
+    term: |facts|::Term
+) -> IntegerAffineBound
+    reaches none
+{
+    transition term.domain {
+        |facts|::SCALAR -> eval_scalar_bound(storage, cache, term.handle),
+        |facts|::MATH -> eval_math_bound(storage, cache, term.handle),
+        _ -> IntegerAffineBound { .. }
+    }
 }
 
 machine improved(
@@ -2549,27 +2921,39 @@ machine improved(
         || (current.within_carrier && !previous.within_carrier)
 }
 
-machine update_bound(
+machine update_bound_ep(
     rows: @mutable [IntegerAffineBound],
+    epochs: @mutable [u32],
+    epoch: u32,
     handle: u32,
     candidate: IntegerAffineBound
 ) -> bool8 {
     let index: u64 = handle as u64;
-    let changed: bool8 = match index != 0u64 && index < rows.length {
+    let changed: bool8 = match index != 0u64 && index < rows.length && index < epochs.length {
         false -> false,
-        true -> {
-            let previous: IntegerAffineBound = rows[index];
-            let current: IntegerAffineBound = tighten(previous, candidate);
-            rows[index] = current;
-            improved(previous, current)
-        }
+        true ->
+            match epochs[index] == epoch {
+                false -> {
+                    epochs[index] = epoch;
+                    rows[index] = candidate;
+                    improved(IntegerAffineBound { .. }, candidate)
+                },
+                true -> {
+                    let previous: IntegerAffineBound = rows[index];
+                    let current: IntegerAffineBound = tighten(previous, candidate);
+                    rows[index] = current;
+                    improved(previous, current)
+                }
+            }
     };
     changed
 }
 
-machine scalar_image(
+machine scalar_image_ep(
     storage: @|arena|::SymbolicPropArena,
     rows: @[IntegerAffineBound],
+    epochs: @[u32],
+    epoch: u32,
     handle: u32
 ) -> IntegerAffineBound {
     let entry: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(storage, handle);
@@ -2582,9 +2966,9 @@ machine scalar_image(
         !valid -> IntegerAffineBound { .. },
         |terms|::integer_literal(node.kind) -> exact_literal(|terms|::literal(storage, handle)),
         cast && |terms|::same(|terms|::from_int_type(storage, node.b), |terms|::carrier(storage, node.a)) ->
-            tighten(carrier_bound(integer), read_bound(rows, node.a)),
+            tighten(carrier_bound(integer), read_bound_ep(rows, epochs, epoch, node.a)),
         node.kind == |kinds|::SCALAR_KIND_INTEGER_BITWISE_NOT && |terms|::same(value_type, |terms|::carrier(storage, node.a)) ->
-            tighten(carrier_bound(integer), bitwise_not_bound(integer, read_bound(rows, node.a))),
+            tighten(carrier_bound(integer), bitwise_not_bound(integer, read_bound_ep(rows, epochs, epoch, node.a))),
         |terms|::binary(node.kind) || node.kind == |kinds|::SCALAR_KIND_INTEGER_BITWISE_AND || node.kind == |kinds|::SCALAR_KIND_INTEGER_BITWISE_OR || node.kind == |kinds|::SCALAR_KIND_INTEGER_BITWISE_XOR || |terms|::shift(node.kind) -> {
             let count_type: |terms|::Carrier = |terms|::carrier(storage, node.b);
             let pair: |arena|::IntTypePairLookup = |arena|::symbolic_arena_get_int_type_pair(storage, node.aux);
@@ -2594,7 +2978,7 @@ machine scalar_image(
             };
             let compatible_types: bool8 = right_matches && |terms|::same(value_type, |terms|::carrier(storage, node.a));
             let mapped: IntegerAffineBound = match compatible_types {
-                true -> image(node.kind, integer, count_type.integer, read_bound(rows, node.a), read_bound(rows, node.b)),
+                true -> image(node.kind, integer, count_type.integer, read_bound_ep(rows, epochs, epoch, node.a), read_bound_ep(rows, epochs, epoch, node.b)),
                 false -> IntegerAffineBound { .. }
             };
             tighten(carrier_bound(integer), mapped)
@@ -2604,66 +2988,88 @@ machine scalar_image(
     result_bound
 }
 
-machine map_scalars(
-    storage: @|arena|::SymbolicPropArena,
-    rows: @mutable [IntegerAffineBound],
-    position: u64,
-    changed: bool8
-) -> bool8
-    requires position <= rows.length
-    terminates by rows.length - position
-{
-    let handle: u32 = match position <= 4294967295u64 {
-        true -> position as u32,
-        false -> 0u32
-    };
-    let candidate: IntegerAffineBound = scalar_image(storage, @rows[..], handle);
-    let progress: bool8 = position < rows.length && update_bound(rows, handle, candidate);
-    transition {
-        position == rows.length -> changed,
-        _ -> map_scalars(storage, rows, position + 1u64, changed || progress)
-    }
-}
-
-machine map_math(
+machine math_image_ep(
     storage: @|arena|::SymbolicPropArena,
     scalars: @[IntegerAffineBound],
-    rows: @mutable [IntegerAffineBound],
-    position: u64,
-    changed: bool8
-) -> bool8
-    requires position <= rows.length
-    terminates by rows.length - position
-{
-    let handle: u32 = match position <= 4294967295u64 {
-        true -> position as u32,
-        false -> 0u32
-    };
+    scalar_epochs: @[u32],
+    rows: @[IntegerAffineBound],
+    math_epochs: @[u32],
+    epoch: u32,
+    handle: u32
+) -> IntegerAffineBound {
     let entry: |arena|::MathNodeLookup = |arena|::symbolic_arena_get_math(storage, handle);
     let node: |arena|::MathTermNode = entry.node;
     let candidate: IntegerAffineBound = match {
         !entry.found -> IntegerAffineBound { .. },
         node.kind == |kinds|::MATH_KIND_LITERAL -> exact_literal(|terms|::math_literal(storage, handle)),
-        node.kind == |kinds|::MATH_KIND_EMBED -> read_bound(scalars, node.a),
+        node.kind == |kinds|::MATH_KIND_EMBED -> read_bound_ep(scalars, scalar_epochs, epoch, node.a),
         node.kind == |kinds|::MATH_KIND_VALUE -> carrier_bound(|terms|::from_int_type(storage, node.a).integer),
         node.kind >= |kinds|::MATH_KIND_ADD && node.kind <= |kinds|::MATH_KIND_REMAINDER ->
-            math_image(node.kind, read_bound(@rows[..], node.a), read_bound(@rows[..], node.b)),
+            math_image(node.kind, read_bound_ep(rows, math_epochs, epoch, node.a), read_bound_ep(rows, math_epochs, epoch, node.b)),
         _ -> IntegerAffineBound { .. }
     };
-    let progress: bool8 = position < rows.length && update_bound(rows, handle, candidate);
-    transition {
-        position == rows.length -> changed,
-        _ -> map_math(storage, scalars, rows, position + 1u64, changed || progress)
-    }
+    candidate
 }
 
-machine map_relation(
+machine map_active_scalars(
+    storage: @|arena|::SymbolicPropArena,
+    active: @[u32],
     rows: @mutable [IntegerAffineBound],
+    epochs: @mutable [u32],
+    epoch: u32,
+    position: u64,
+    changed: bool8
+) -> bool8
+    requires position <= active.length
+    terminates by active.length - position
+{
+    let outcome: bool8 = match position == active.length {
+        true -> changed,
+        false -> {
+            let handle: u32 = active[position];
+            let candidate: IntegerAffineBound = scalar_image_ep(storage, @rows[..], @epochs[..], epoch, handle);
+            let progress: bool8 = update_bound_ep(rows, epochs, epoch, handle, candidate);
+            map_active_scalars(storage, active, rows, epochs, epoch, position + 1u64, changed || progress)
+        }
+    };
+    outcome
+}
+
+machine map_active_maths(
+    storage: @|arena|::SymbolicPropArena,
+    active: @[u32],
+    scalars: @[IntegerAffineBound],
+    scalar_epochs: @[u32],
+    rows: @mutable [IntegerAffineBound],
+    math_epochs: @mutable [u32],
+    epoch: u32,
+    position: u64,
+    changed: bool8
+) -> bool8
+    requires position <= active.length
+    terminates by active.length - position
+{
+    let outcome: bool8 = match position == active.length {
+        true -> changed,
+        false -> {
+            let handle: u32 = active[position];
+            let candidate: IntegerAffineBound = math_image_ep(storage, scalars, scalar_epochs, @rows[..], @math_epochs[..], epoch, handle);
+            let progress: bool8 = update_bound_ep(rows, math_epochs, epoch, handle, candidate);
+            map_active_maths(storage, active, scalars, scalar_epochs, rows, math_epochs, epoch, position + 1u64, changed || progress)
+        }
+    };
+    outcome
+}
+
+machine map_relation_ep(
+    rows: @mutable [IntegerAffineBound],
+    epochs: @mutable [u32],
+    epoch: u32,
     node: |arena|::PropositionNode,
     source: u32
 ) -> bool8 {
-    let left: IntegerAffineBound = read_bound(@rows[..], node.a);
-    let right: IntegerAffineBound = read_bound(@rows[..], node.b);
+    let left: IntegerAffineBound = read_bound_ep(@rows[..], @epochs[..], epoch, node.a);
+    let right: IntegerAffineBound = read_bound_ep(@rows[..], @epochs[..], epoch, node.b);
     let strict: bool8 = strict_relation(node.kind);
     let equivalent: bool8 = equality_relation(node.kind);
     let lower: |terms|::Literal = neighbor(left.lower, strict, false);
@@ -2688,16 +3094,19 @@ machine map_relation(
         upper_source: source,
         ..
     };
-    let left_changed: bool8 = update_bound(rows, node.a, first);
-    let right_changed: bool8 = update_bound(rows, node.b, second);
+    let left_changed: bool8 = update_bound_ep(rows, epochs, epoch, node.a, first);
+    let right_changed: bool8 = update_bound_ep(rows, epochs, epoch, node.b, second);
     left_changed || right_changed
 }
 
-machine map_orders(
+machine map_orders_ep(
     storage: @|arena|::SymbolicPropArena,
     orders: @[TranslatedOrderFact],
     scalars: @mutable [IntegerAffineBound],
+    scalar_epochs: @mutable [u32],
     maths: @mutable [IntegerAffineBound],
+    math_epochs: @mutable [u32],
+    epoch: u32,
     remaining: u64,
     changed: bool8
 ) -> bool8
@@ -2710,21 +3119,190 @@ machine map_orders(
     let entry: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(storage, current.exposed);
     let progress: bool8 = match {
         !entry.found -> false,
-        |terms|::scalar_relation(entry.node.kind) -> map_relation(scalars, entry.node, current.index),
-        |terms|::math_relation(entry.node.kind) -> map_relation(maths, entry.node, current.index),
+        |terms|::scalar_relation(entry.node.kind) -> map_relation_ep(scalars, scalar_epochs, epoch, entry.node, current.index),
+        |terms|::math_relation(entry.node.kind) -> map_relation_ep(maths, math_epochs, epoch, entry.node, current.index),
         _ -> false
     };
     transition {
         remaining == 0u64 || remaining > orders.length -> changed,
-        _ -> map_orders(storage, orders, scalars, maths, remaining - 1u64, progress || changed)
+        _ -> map_orders_ep(storage, orders, scalars, scalar_epochs, maths, math_epochs, epoch, remaining - 1u64, progress || changed)
     }
 }
 
-// The arena is topological within each domain. Each pass propagates
-// through all expression nodes and then across relation edges. Stop as
-// soon as no evidence tightens an endpoint. A cyclic set cannot require
-// more than one visit per relation on a simple proof path.
-machine close_intervals(
+machine seed_order_endpoints_step(
+    storage: @|arena|::SymbolicPropArena,
+    cache: @mutable OrderScratch,
+    pos: u64,
+    total: u64
+) -> bool8
+    requires pos <= total
+    terminates by total - pos
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match pos == total {
+        true -> true,
+        false -> {
+            let orders_ro: @[TranslatedOrderFact] = |db|::as_slice::<TranslatedOrderFact>(@cache.orders);
+            let ok: bool8 = match pos < orders_ro.length {
+                false -> true,
+                true -> {
+                    let entry: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(storage, orders_ro[pos].exposed);
+                    match {
+                        !entry.found -> true,
+                        |terms|::scalar_relation(entry.node.kind) ->
+                            |db|::push_in_place::<u64>(@mutable cache.work_scalars, entry.node.a as u64) && |db|::push_in_place::<u64>(
+                                @mutable cache.work_scalars,
+                                entry.node.b as u64
+                            ),
+                        |terms|::math_relation(entry.node.kind) ->
+                            |db|::push_in_place::<u64>(@mutable cache.work_maths, entry.node.a as u64) && |db|::push_in_place::<u64>(
+                                @mutable cache.work_maths,
+                                entry.node.b as u64
+                            ),
+                        _ -> true
+                    }
+                }
+            };
+            match !ok {
+                true -> false,
+                false -> seed_order_endpoints_step(storage, cache, pos + 1u64, total)
+            }
+        }
+    };
+    outcome
+}
+
+machine collect_active_maths_loop(
+    storage: @|arena|::SymbolicPropArena,
+    cache: @mutable OrderScratch,
+    fuel: u64
+) -> bool8
+    terminates by fuel
+    reaches |vm|::OsPageMemory
+{
+    let len: u64 = cache.work_maths.length;
+    let outcome: bool8 = match {
+        len == 0u64 -> true,
+        fuel == 0u64 -> false,
+        _ -> {
+            let item: u64 = |db|::as_slice::<u64>(@cache.work_maths)[len - 1u64];
+            |db|::truncate::<u64>(@mutable cache.work_maths, len - 1u64);
+            let handle: u32 = (item & 4294967295u64) as u32;
+            let expanded: bool8 = (item >> 32u64) != 0u64;
+            let hidx: u64 = handle as u64;
+            let ok: bool8 = match handle == 0u32 || hidx >= cache.math_bound_epochs.length || hidx >= cache.math_bounds.length {
+                true -> true,
+                false ->
+                    match expanded {
+                        true -> |db|::push_in_place::<u32>(@mutable cache.active_maths, handle),
+                        false -> {
+                            let ep: u32 = cache.bound_epoch;
+                            let already: bool8 = |db|::as_slice::<u32>(@cache.math_bound_epochs)[hidx] == ep;
+                            match already {
+                                true -> true,
+                                false -> {
+                                    let m_ep_mut: @mutable [u32] = |db|::as_mut_slice::<u32>(@mutable cache.math_bound_epochs);
+                                    m_ep_mut[hidx] = ep;
+                                    let m_rows_mut: @mutable [IntegerAffineBound] = |db|::as_mut_slice::<IntegerAffineBound>(@mutable cache.math_bounds);
+                                    m_rows_mut[hidx] = IntegerAffineBound { .. };
+                                    let pushed_self: bool8 = |db|::push_in_place::<u64>(@mutable cache.work_maths, (handle as u64) | (1u64 << 32u64));
+                                    let entry: |arena|::MathNodeLookup = |arena|::symbolic_arena_get_math(storage, handle);
+                                    let node: |arena|::MathTermNode = entry.node;
+                                    match {
+                                        !pushed_self -> false,
+                                        !entry.found -> true,
+                                        node.kind == |kinds|::MATH_KIND_EMBED -> |db|::push_in_place::<u64>(@mutable cache.work_scalars, node.a as u64),
+                                        node.kind >= |kinds|::MATH_KIND_ADD && node.kind <= |kinds|::MATH_KIND_REMAINDER ->
+                                            |db|::push_in_place::<u64>(@mutable cache.work_maths, node.b as u64) && |db|::push_in_place::<u64>(
+                                                @mutable cache.work_maths,
+                                                node.a as u64
+                                            ),
+                                        _ -> true
+                                    }
+                                }
+                            }
+                        }
+                    }
+            };
+            match !ok {
+                true -> false,
+                false -> collect_active_maths_loop(storage, cache, fuel - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine collect_active_scalars_loop(
+    storage: @|arena|::SymbolicPropArena,
+    cache: @mutable OrderScratch,
+    fuel: u64
+) -> bool8
+    terminates by fuel
+    reaches |vm|::OsPageMemory
+{
+    let len: u64 = cache.work_scalars.length;
+    let outcome: bool8 = match {
+        len == 0u64 -> true,
+        fuel == 0u64 -> false,
+        _ -> {
+            let item: u64 = |db|::as_slice::<u64>(@cache.work_scalars)[len - 1u64];
+            |db|::truncate::<u64>(@mutable cache.work_scalars, len - 1u64);
+            let handle: u32 = (item & 4294967295u64) as u32;
+            let expanded: bool8 = (item >> 32u64) != 0u64;
+            let hidx: u64 = handle as u64;
+            let ok: bool8 = match handle == 0u32 || hidx >= cache.scalar_bound_epochs.length || hidx >= cache.scalar_bounds.length {
+                true -> true,
+                false ->
+                    match expanded {
+                        true -> |db|::push_in_place::<u32>(@mutable cache.active_scalars, handle),
+                        false -> {
+                            let ep: u32 = cache.bound_epoch;
+                            let already: bool8 = |db|::as_slice::<u32>(@cache.scalar_bound_epochs)[hidx] == ep;
+                            match already {
+                                true -> true,
+                                false -> {
+                                    let s_ep_mut: @mutable [u32] = |db|::as_mut_slice::<u32>(@mutable cache.scalar_bound_epochs);
+                                    s_ep_mut[hidx] = ep;
+                                    let s_rows_mut: @mutable [IntegerAffineBound] = |db|::as_mut_slice::<IntegerAffineBound>(@mutable cache.scalar_bounds);
+                                    s_rows_mut[hidx] = IntegerAffineBound { .. };
+                                    let pushed_self: bool8 = |db|::push_in_place::<u64>(@mutable cache.work_scalars, (handle as u64) | (1u64 << 32u64));
+                                    let entry: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(storage, handle);
+                                    let node: |arena|::ScalarTermNode = entry.node;
+                                    let unary_child: bool8 = node.kind == |kinds|::SCALAR_KIND_INTEGER_WIDEN || node.kind == |kinds|::SCALAR_KIND_INTEGER_EXACT_CAST
+                                        || node.kind == |kinds|::SCALAR_KIND_INTEGER_BITWISE_NOT;
+                                    let binary_child: bool8 = |terms|::binary(node.kind) || node.kind == |kinds|::SCALAR_KIND_INTEGER_BITWISE_AND
+                                        || node.kind == |kinds|::SCALAR_KIND_INTEGER_BITWISE_OR || node.kind == |kinds|::SCALAR_KIND_INTEGER_BITWISE_XOR
+                                        || |terms|::shift(node.kind);
+                                    match {
+                                        !pushed_self -> false,
+                                        !entry.found -> true,
+                                        unary_child -> |db|::push_in_place::<u64>(@mutable cache.work_scalars, node.a as u64),
+                                        binary_child ->
+                                            |db|::push_in_place::<u64>(@mutable cache.work_scalars, node.b as u64) && |db|::push_in_place::<u64>(
+                                                @mutable cache.work_scalars,
+                                                node.a as u64
+                                            ),
+                                        _ -> true
+                                    }
+                                }
+                            }
+                        }
+                    }
+            };
+            match !ok {
+                true -> false,
+                false -> collect_active_scalars_loop(storage, cache, fuel - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+// Fixed-point interval closure over ONLY the downward-closed order subgraph
+// (`active_scalars`, `active_maths`, `orders`). By monotonicity and topological
+// DAG order, bounds of nodes in the order subgraph never depend on nodes outside it.
+machine close_intervals_sparse(
     storage: @|arena|::SymbolicPropArena,
     cache: @mutable OrderScratch,
     remaining: u64
@@ -2732,29 +3310,45 @@ machine close_intervals(
     reaches none
     terminates by remaining
 {
-    _ = map_scalars(storage, |db|::as_mut_slice::<IntegerAffineBound>(@mutable cache.scalar_bounds), 0u64, false);
-    _ = map_math(
+    let ep: u32 = cache.bound_epoch;
+    _ = map_active_scalars(
         storage,
-        |db|::as_slice::<IntegerAffineBound>(@cache.scalar_bounds),
-        |db|::as_mut_slice::<IntegerAffineBound>(@mutable cache.math_bounds),
+        |db|::as_slice::<u32>(@cache.active_scalars),
+        |db|::as_mut_slice::<IntegerAffineBound>(@mutable cache.scalar_bounds),
+        |db|::as_mut_slice::<u32>(@mutable cache.scalar_bound_epochs),
+        ep,
         0u64,
         false
     );
-    let linked: bool8 = map_orders(
+    _ = map_active_maths(
+        storage,
+        |db|::as_slice::<u32>(@cache.active_maths),
+        |db|::as_slice::<IntegerAffineBound>(@cache.scalar_bounds),
+        |db|::as_slice::<u32>(@cache.scalar_bound_epochs),
+        |db|::as_mut_slice::<IntegerAffineBound>(@mutable cache.math_bounds),
+        |db|::as_mut_slice::<u32>(@mutable cache.math_bound_epochs),
+        ep,
+        0u64,
+        false
+    );
+    let linked: bool8 = map_orders_ep(
         storage,
         |db|::as_slice::<TranslatedOrderFact>(@cache.orders),
         |db|::as_mut_slice::<IntegerAffineBound>(@mutable cache.scalar_bounds),
+        |db|::as_mut_slice::<u32>(@mutable cache.scalar_bound_epochs),
         |db|::as_mut_slice::<IntegerAffineBound>(@mutable cache.math_bounds),
+        |db|::as_mut_slice::<u32>(@mutable cache.math_bound_epochs),
+        ep,
         cache.orders.length,
         false
     );
     transition {
         remaining == 0u64 || !linked -> {},
-        _ -> close_intervals(storage, cache, remaining - 1u64)
+        _ -> close_intervals_sparse(storage, cache, remaining - 1u64)
     }
 }
 
-machine index_value_scalars_step(
+machine index_active_value_scalars_step(
     storage: @|arena|::SymbolicPropArena,
     cache: @mutable OrderScratch,
     position: u64,
@@ -2767,13 +3361,21 @@ machine index_value_scalars_step(
     let outcome: bool8 = match position == limit {
         true -> true,
         false -> {
-            let handle: u32 = match position <= 4294967295u64 {
-                true -> position as u32,
+            let active_ro: @[u32] = |db|::as_slice::<u32>(@cache.active_scalars);
+            let handle: u32 = match position < active_ro.length {
+                true -> active_ro[position],
                 false -> 0u32
             };
-            let bound_slice: @[IntegerAffineBound] = |db|::as_slice::<IntegerAffineBound>(@cache.scalar_bounds);
-            let has_bound: bool8 = position < bound_slice.length && (bound_slice[position].lower.valid || bound_slice[position].upper.valid);
-            let entry: |arena|::ScalarNodeLookup = match has_bound && handle != 0u32 {
+            let hidx: u64 = handle as u64;
+            let ep: u32 = cache.bound_epoch;
+            let b: IntegerAffineBound = read_bound_ep(
+                |db|::as_slice::<IntegerAffineBound>(@cache.scalar_bounds),
+                |db|::as_slice::<u32>(@cache.scalar_bound_epochs),
+                ep,
+                handle
+            );
+            let has_bound: bool8 = handle != 0u32 && (b.lower.valid || b.upper.valid);
+            let entry: |arena|::ScalarNodeLookup = match has_bound {
                 true -> |arena|::symbolic_arena_get_scalar(storage, handle),
                 false -> |arena|::ScalarNodeLookup { found: false, node: |arena|::ScalarTermNode { .. } }
             };
@@ -2785,15 +3387,25 @@ machine index_value_scalars_step(
                         true -> false,
                         false -> {
                             let need_len: u64 = value_id + 1u64;
-                            let ensured: bool8 = |db|::ensure_len_zeroed_in_place::<u32>(@mutable cache.value_scalar_heads, need_len);
-                            match ensured && position < cache.value_scalar_next.length && value_id < cache.value_scalar_heads.length {
+                            let need_next: u64 = hidx + 1u64;
+                            let ensured: bool8 = |db|::ensure_len_zeroed_in_place::<u32>(@mutable cache.value_scalar_heads, need_len) && |db|::ensure_len_zeroed_in_place::<u32>(
+                                @mutable cache.value_head_epochs,
+                                need_len
+                            ) && |db|::ensure_len_zeroed_in_place::<u32>(@mutable cache.value_scalar_next, need_next);
+                            match ensured && hidx < cache.value_scalar_next.length && value_id < cache.value_scalar_heads.length && value_id < cache.value_head_epochs.length {
                                 false -> false,
                                 true -> {
-                                    let prev_head: u32 = |db|::as_slice::<u32>(@cache.value_scalar_heads)[value_id];
+                                    let prev_ep: u32 = |db|::as_slice::<u32>(@cache.value_head_epochs)[value_id];
+                                    let prev_head: u32 = match prev_ep == ep {
+                                        true -> |db|::as_slice::<u32>(@cache.value_scalar_heads)[value_id],
+                                        false -> 0u32
+                                    };
                                     let next_mut: @mutable [u32] = |db|::as_mut_slice::<u32>(@mutable cache.value_scalar_next);
-                                    next_mut[position] = prev_head;
+                                    next_mut[hidx] = prev_head;
                                     let heads_mut: @mutable [u32] = |db|::as_mut_slice::<u32>(@mutable cache.value_scalar_heads);
                                     heads_mut[value_id] = handle;
+                                    let head_ep_mut: @mutable [u32] = |db|::as_mut_slice::<u32>(@mutable cache.value_head_epochs);
+                                    head_ep_mut[value_id] = ep;
                                     true
                                 }
                             }
@@ -2803,28 +3415,126 @@ machine index_value_scalars_step(
             };
             match !step_ok {
                 true -> false,
-                false -> index_value_scalars_step(storage, cache, position + 1u64, limit)
+                false -> index_active_value_scalars_step(storage, cache, position + 1u64, limit)
             }
         }
     };
     outcome
 }
 
-machine rebuild_value_scalar_index(
+machine prepare_bounds_sparse(
     storage: @|arena|::SymbolicPropArena,
     cache: @mutable OrderScratch
 ) -> bool8
     reaches |vm|::OsPageMemory
 {
-    |db|::clear::<u32>(@mutable cache.value_scalar_heads);
-    |db|::clear::<u32>(@mutable cache.value_scalar_next);
-    let total_scalars: u64 = cache.scalar_bounds.length;
-    let sized: bool8 = |db|::ensure_len_zeroed_in_place::<u32>(@mutable cache.value_scalar_next, total_scalars);
-    let outcome: bool8 = match !sized {
+    let outcome: bool8 = match !cache.prepared {
         true -> false,
-        false -> index_value_scalars_step(storage, cache, 0u64, total_scalars)
+        false ->
+            match cache.sparse_bounds_ready {
+                true -> true,
+                false -> {
+                    let scalars: u64 = storage.scalars.scalar_nodes.length +| 1u64;
+                    let maths: u64 = storage.maths.math_nodes.length +| 1u64;
+                    let sized: bool8 = |db|::ensure_len_zeroed_in_place::<IntegerAffineBound>(@mutable cache.scalar_bounds, scalars) && |db|::ensure_len_zeroed_in_place::<u32>(
+                        @mutable cache.scalar_bound_epochs,
+                        scalars
+                    ) && |db|::ensure_len_zeroed_in_place::<IntegerAffineBound>(@mutable cache.math_bounds, maths) && |db|::ensure_len_zeroed_in_place::<u32>(
+                        @mutable cache.math_bound_epochs,
+                        maths
+                    );
+                    match !sized {
+                        true -> false,
+                        false -> {
+                            |db|::clear::<u32>(@mutable cache.active_scalars);
+                            |db|::clear::<u32>(@mutable cache.active_maths);
+                            |db|::clear::<u64>(@mutable cache.work_scalars);
+                            |db|::clear::<u64>(@mutable cache.work_maths);
+                            let order_count: u64 = cache.orders.length;
+                            let math_fuel: u64 = (maths *| 4u64) +| (order_count *| 4u64) +| 64u64;
+                            let scalar_fuel: u64 = (scalars *| 4u64) +| (maths *| 2u64) +| (order_count *| 4u64) +| 64u64;
+                            let collected: bool8 = seed_order_endpoints_step(storage, cache, 0u64, order_count) && collect_active_maths_loop(
+                                storage,
+                                cache,
+                                math_fuel
+                            ) && collect_active_scalars_loop(storage, cache, scalar_fuel);
+                            match !collected {
+                                true -> false,
+                                false -> {
+                                    close_intervals_sparse(storage, cache, order_count);
+                                    cache.value_index_ready = index_active_value_scalars_step(storage, cache, 0u64, cache.active_scalars.length);
+                                    cache.sparse_bounds_ready = true;
+                                    true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
     };
     outcome
+}
+
+machine materialize_remaining_scalars(
+    storage: @|arena|::SymbolicPropArena,
+    rows: @mutable [IntegerAffineBound],
+    epochs: @mutable [u32],
+    epoch: u32,
+    position: u64,
+    limit: u64
+)
+    requires position <= limit
+    terminates by limit - position
+    reaches none
+{
+    let done: bool8 = position == limit || position >= rows.length || position >= epochs.length;
+    match !done && epochs[position] != epoch {
+        true -> {
+            let handle: u32 = match position <= 4294967295u64 {
+                true -> position as u32,
+                false -> 0u32
+            };
+            rows[position] = scalar_image_ep(storage, @rows[..], @epochs[..], epoch, handle);
+            epochs[position] = epoch;
+        },
+        false -> {}
+    };
+    transition done {
+        true -> {},
+        false -> materialize_remaining_scalars(storage, rows, epochs, epoch, position + 1u64, limit)
+    }
+}
+
+machine materialize_remaining_maths(
+    storage: @|arena|::SymbolicPropArena,
+    scalars: @[IntegerAffineBound],
+    scalar_epochs: @[u32],
+    rows: @mutable [IntegerAffineBound],
+    math_epochs: @mutable [u32],
+    epoch: u32,
+    position: u64,
+    limit: u64
+)
+    requires position <= limit
+    terminates by limit - position
+    reaches none
+{
+    let done: bool8 = position == limit || position >= rows.length || position >= math_epochs.length;
+    match !done && math_epochs[position] != epoch {
+        true -> {
+            let handle: u32 = match position <= 4294967295u64 {
+                true -> position as u32,
+                false -> 0u32
+            };
+            rows[position] = math_image_ep(storage, scalars, scalar_epochs, @rows[..], @math_epochs[..], epoch, handle);
+            math_epochs[position] = epoch;
+        },
+        false -> {}
+    };
+    transition done {
+        true -> {},
+        false -> materialize_remaining_maths(storage, scalars, scalar_epochs, rows, math_epochs, epoch, position + 1u64, limit)
+    }
 }
 
 public machine prepare_bounds(
@@ -2833,18 +3543,47 @@ public machine prepare_bounds(
 ) -> bool8
     reaches |vm|::OsPageMemory
 {
+    let sparse_ok: bool8 = prepare_bounds_sparse(storage, cache);
     let scalars: u64 = storage.scalars.scalar_nodes.length +| 1u64;
     let maths: u64 = storage.maths.math_nodes.length +| 1u64;
-    let new_terms: bool8 = scalars > cache.scalar_bounds.length || maths > cache.math_bounds.length;
-    let ready: bool8 = cache.prepared && |db|::ensure_len_zeroed_in_place::<IntegerAffineBound>(@mutable cache.scalar_bounds, scalars) && |db|::ensure_len_zeroed_in_place::<IntegerAffineBound>(
+    let need_full: bool8 = !cache.full_bounds_ready || scalars > cache.full_scalars_len || maths > cache.full_maths_len;
+    let ready: bool8 = sparse_ok && (!need_full || (|db|::ensure_len_zeroed_in_place::<IntegerAffineBound>(@mutable cache.scalar_bounds, scalars)
+        && |db|::ensure_len_zeroed_in_place::<u32>(@mutable cache.scalar_bound_epochs, scalars) && |db|::ensure_len_zeroed_in_place::<IntegerAffineBound>(
         @mutable cache.math_bounds,
         maths
-    );
-    let rounds: u64 = cache.orders.length;
-    match ready && new_terms {
+    ) && |db|::ensure_len_zeroed_in_place::<u32>(@mutable cache.math_bound_epochs, maths)));
+    match ready && need_full {
         true -> {
-            close_intervals(storage, cache, rounds);
-            cache.value_index_ready = rebuild_value_scalar_index(storage, cache);
+            let ep: u32 = cache.bound_epoch;
+            let start_s: u64 = match cache.full_bounds_ready && cache.full_scalars_len > 0u64 && cache.full_scalars_len <= scalars {
+                true -> cache.full_scalars_len,
+                false -> 1u64
+            };
+            let start_m: u64 = match cache.full_bounds_ready && cache.full_maths_len > 0u64 && cache.full_maths_len <= maths {
+                true -> cache.full_maths_len,
+                false -> 1u64
+            };
+            materialize_remaining_scalars(
+                storage,
+                |db|::as_mut_slice::<IntegerAffineBound>(@mutable cache.scalar_bounds),
+                |db|::as_mut_slice::<u32>(@mutable cache.scalar_bound_epochs),
+                ep,
+                start_s,
+                scalars
+            );
+            materialize_remaining_maths(
+                storage,
+                |db|::as_slice::<IntegerAffineBound>(@cache.scalar_bounds),
+                |db|::as_slice::<u32>(@cache.scalar_bound_epochs),
+                |db|::as_mut_slice::<IntegerAffineBound>(@mutable cache.math_bounds),
+                |db|::as_mut_slice::<u32>(@mutable cache.math_bound_epochs),
+                ep,
+                start_m,
+                maths
+            );
+            cache.full_bounds_ready = true;
+            cache.full_scalars_len = scalars;
+            cache.full_maths_len = maths;
         },
         false -> {}
     };
@@ -3014,42 +3753,6 @@ machine add_intervals(
     }
 }
 
-machine tighten_value_scalar_bounds(
-    storage: @|arena|::SymbolicPropArena,
-    scalars: @[IntegerAffineBound],
-    value_id: u32,
-    integer: |arena|::IntTypeRow,
-    position: u64,
-    current: IntegerAffineBound
-) -> IntegerAffineBound
-    requires position <= scalars.length
-    terminates by scalars.length - position
-{
-    let outcome: IntegerAffineBound = match position == scalars.length {
-        true -> current,
-        false -> {
-            let handle: u32 = match position <= 4294967295u64 {
-                true -> position as u32,
-                false -> 0u32
-            };
-            let entry: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(storage, handle);
-            let matches: bool8 = entry.found && entry.node.kind == |kinds|::SCALAR_KIND_VALUE && entry.node.a == value_id;
-            let next: IntegerAffineBound = match matches {
-                false -> current,
-                true -> {
-                    let c: |terms|::Carrier = |terms|::carrier(storage, handle);
-                    match c.valid && c.kind == |terms|::INTEGER && c.integer.carrier == integer.carrier && c.integer.sign == integer.sign && c.integer.bits == integer.bits {
-                        true -> tighten(current, scalars[position]),
-                        false -> current
-                    }
-                }
-            };
-            tighten_value_scalar_bounds(storage, scalars, value_id, integer, position + 1u64, next)
-        }
-    };
-    outcome
-}
-
 machine tighten_value_scalar_bounds_indexed(
     storage: @|arena|::SymbolicPropArena,
     scalars: @[IntegerAffineBound],
@@ -3077,6 +3780,48 @@ machine tighten_value_scalar_bounds_indexed(
     outcome
 }
 
+machine tighten_value_scalar_bounds_ep(
+    storage: @|arena|::SymbolicPropArena,
+    scalars: @[IntegerAffineBound],
+    epochs: @[u32],
+    epoch: u32,
+    value_id: u32,
+    integer: |arena|::IntTypeRow,
+    position: u64,
+    current: IntegerAffineBound
+) -> IntegerAffineBound
+    requires position <= scalars.length
+    terminates by scalars.length - position
+{
+    let outcome: IntegerAffineBound = match position == scalars.length {
+        true -> current,
+        false -> {
+            let handle: u32 = match position <= 4294967295u64 {
+                true -> position as u32,
+                false -> 0u32
+            };
+            let live: bool8 = position < epochs.length && epochs[position] == epoch;
+            let entry: |arena|::ScalarNodeLookup = match live {
+                true -> |arena|::symbolic_arena_get_scalar(storage, handle),
+                false -> |arena|::ScalarNodeLookup { found: false, node: |arena|::ScalarTermNode { .. } }
+            };
+            let matches: bool8 = entry.found && entry.node.kind == |kinds|::SCALAR_KIND_VALUE && entry.node.a == value_id;
+            let next: IntegerAffineBound = match matches {
+                false -> current,
+                true -> {
+                    let c: |terms|::Carrier = |terms|::carrier(storage, handle);
+                    match c.valid && c.kind == |terms|::INTEGER && c.integer.carrier == integer.carrier && c.integer.sign == integer.sign && c.integer.bits == integer.bits {
+                        true -> tighten(current, scalars[position]),
+                        false -> current
+                    }
+                }
+            };
+            tighten_value_scalar_bounds_ep(storage, scalars, epochs, epoch, value_id, integer, position + 1u64, next)
+        }
+    };
+    outcome
+}
+
 machine atom_interval_bound(
     storage: @|arena|::SymbolicPropArena,
     cache: @OrderScratch,
@@ -3085,8 +3830,8 @@ machine atom_interval_bound(
     let handle: u32 = (atom & 4294967295u64) as u32;
     let domain: u8 = ((atom >> 32u64) & 255u64) as u8;
     let outcome: IntegerAffineBound = match {
-        domain == |facts|::SCALAR -> scalar_bound(cache, handle),
-        domain == |facts|::MATH -> mathematical_bound(cache, handle),
+        domain == |facts|::SCALAR -> eval_scalar_bound(storage, cache, handle),
+        domain == |facts|::MATH -> eval_math_bound(storage, cache, handle),
         domain == 0u8 -> {
             let integer: |arena|::IntTypeRow = |arena|::IntTypeRow {
                 carrier: ((atom >> 58u64) & 63u64) as u8,
@@ -3095,11 +3840,13 @@ machine atom_interval_bound(
             };
             let base: IntegerAffineBound = carrier_bound(integer);
             let scalars_ro: @[IntegerAffineBound] = |db|::as_slice::<IntegerAffineBound>(@cache.scalar_bounds);
+            let ep: u32 = cache.bound_epoch;
             match cache.value_index_ready {
                 true -> {
                     let heads_ro: @[u32] = |db|::as_slice::<u32>(@cache.value_scalar_heads);
+                    let head_ep_ro: @[u32] = |db|::as_slice::<u32>(@cache.value_head_epochs);
                     let value_slot: u64 = handle as u64;
-                    match value_slot < heads_ro.length {
+                    match value_slot < heads_ro.length && value_slot < head_ep_ro.length && head_ep_ro[value_slot] == ep {
                         false -> base,
                         true ->
                             tighten_value_scalar_bounds_indexed(
@@ -3113,7 +3860,7 @@ machine atom_interval_bound(
                             )
                     }
                 },
-                false -> tighten_value_scalar_bounds(storage, scalars_ro, handle, integer, 0u64, base)
+                false -> tighten_value_scalar_bounds_ep(storage, scalars_ro, |db|::as_slice::<u32>(@cache.scalar_bound_epochs), ep, handle, integer, 0u64, base)
             }
         },
         _ -> IntegerAffineBound { .. }
@@ -3891,7 +4638,7 @@ machine scalar_bound_strictly_positive(
 ) -> bool8
     terminates by hops
 {
-    let b: IntegerAffineBound = integer_affine_bound(cache, |facts|::Term { domain: |facts|::SCALAR, handle: term_id });
+    let b: IntegerAffineBound = eval_scalar_bound(storage, cache, term_id);
     let direct: bool8 = (b.lower.valid && !b.lower.negative && b.lower.magnitude >= 1u64) || facts_have_strict_positive(storage, fact_rows, term_id, 0u64);
     let outcome: bool8 = match direct || hops == 0u64 {
         true -> direct,
@@ -3943,8 +4690,8 @@ machine floor_terms_le_via_right(
 ) -> bool8
     terminates by hops_r
 {
-    let lb: IntegerAffineBound = integer_affine_bound(cache, |facts|::Term { domain: |facts|::SCALAR, handle: left_term });
-    let rb: IntegerAffineBound = integer_affine_bound(cache, |facts|::Term { domain: |facts|::SCALAR, handle: right_term });
+    let lb: IntegerAffineBound = eval_scalar_bound(storage, cache, left_term);
+    let rb: IntegerAffineBound = eval_scalar_bound(storage, cache, right_term);
     let direct: bool8 = left_term == right_term || endpoints_prove(lb, rb, |arena|::PROP_NODE_LESS_OR_EQUAL) || facts_have_le_or_eq(
         storage,
         fact_rows,
@@ -4127,8 +4874,8 @@ machine unsigned_multiply_monotonicity_proves(
                     match rhs_lk.found && rhs_lk.node.kind == |kinds|::SCALAR_KIND_EXACT_MULTIPLY {
                         false -> false,
                         true -> {
-                            let a_b: IntegerAffineBound = integer_affine_bound(cache, |facts|::Term { domain: |facts|::SCALAR, handle: rhs_lk.node.a });
-                            let b_b: IntegerAffineBound = integer_affine_bound(cache, |facts|::Term { domain: |facts|::SCALAR, handle: rhs_lk.node.b });
+                            let a_b: IntegerAffineBound = eval_scalar_bound(storage, cache, rhs_lk.node.a);
+                            let b_b: IntegerAffineBound = eval_scalar_bound(storage, cache, rhs_lk.node.b);
                             let a_nonneg: bool8 = a_b.lower.valid && !a_b.lower.negative;
                             let b_nonneg: bool8 = b_b.lower.valid && !b_b.lower.negative;
                             let a_ge1: bool8 = a_nonneg && a_b.lower.magnitude >= 1u64;
@@ -4156,8 +4903,8 @@ machine unsigned_multiply_monotonicity_proves(
                     match rhs_mlk.found && rhs_mlk.node.kind == |kinds|::MATH_KIND_MULTIPLY {
                         false -> false,
                         true -> {
-                            let a_b: IntegerAffineBound = integer_affine_bound(cache, |facts|::Term { domain: |facts|::MATH, handle: rhs_mlk.node.a });
-                            let b_b: IntegerAffineBound = integer_affine_bound(cache, |facts|::Term { domain: |facts|::MATH, handle: rhs_mlk.node.b });
+                            let a_b: IntegerAffineBound = eval_math_bound(storage, cache, rhs_mlk.node.a);
+                            let b_b: IntegerAffineBound = eval_math_bound(storage, cache, rhs_mlk.node.b);
                             let a_nonneg: bool8 = a_b.lower.valid && !a_b.lower.negative;
                             let b_nonneg: bool8 = b_b.lower.valid && !b_b.lower.negative;
                             let a_ge1: bool8 = a_nonneg && a_b.lower.magnitude >= 1u64;
@@ -4429,9 +5176,9 @@ machine direct_policy_or_divide_bound_mode(
         false -> |facts|::MATH
     };
     let compatible: bool8 = |terms|::math_relation(node.kind) || |terms|::valid_relation(storage, node);
-    let ready: bool8 = entry.found && compatible && prepare_bounds(storage, cache);
-    let left: IntegerAffineBound = integer_affine_bound(@$cache, |facts|::Term { domain: domain, handle: node.a });
-    let right: IntegerAffineBound = integer_affine_bound(@$cache, |facts|::Term { domain: domain, handle: node.b });
+    let ready: bool8 = entry.found && compatible && prepare_bounds_sparse(storage, cache);
+    let left: IntegerAffineBound = eval_integer_affine_bound(storage, @$cache, |facts|::Term { domain: domain, handle: node.a });
+    let right: IntegerAffineBound = eval_integer_affine_bound(storage, @$cache, |facts|::Term { domain: domain, handle: node.b });
     ready && (wide_literal_endpoints_prove(storage, domain, node.a, node.b, left, right, node.kind) || (full && (affine_premise_bound_proves(
         storage,
         cache,
@@ -4462,9 +5209,9 @@ public machine direct_policy_or_divide_bound(
         false -> |facts|::MATH
     };
     let compatible: bool8 = |terms|::math_relation(node.kind) || |terms|::valid_relation(storage, node);
-    let ready: bool8 = entry.found && compatible && prepare_bounds(storage, cache);
-    let left: IntegerAffineBound = integer_affine_bound(@$cache, |facts|::Term { domain: domain, handle: node.a });
-    let right: IntegerAffineBound = integer_affine_bound(@$cache, |facts|::Term { domain: domain, handle: node.b });
+    let ready: bool8 = entry.found && compatible && prepare_bounds_sparse(storage, cache);
+    let left: IntegerAffineBound = eval_integer_affine_bound(storage, @$cache, |facts|::Term { domain: domain, handle: node.a });
+    let right: IntegerAffineBound = eval_integer_affine_bound(storage, @$cache, |facts|::Term { domain: domain, handle: node.b });
     ready && (wide_literal_endpoints_prove(storage, domain, node.a, node.b, left, right, node.kind) || affine_premise_bound_proves(
         storage,
         cache,
@@ -4496,13 +5243,13 @@ public machine direct_order_endpoints_prove(
         context,
         scratch,
         cache
-    )) && prepare_bounds(@$storage, cache);
+    )) && prepare_bounds_sparse(@$storage, cache);
     let left: IntegerAffineBound = match ready {
-        true -> integer_affine_bound(@$cache, |facts|::Term { domain: domain, handle: node.a }),
+        true -> eval_integer_affine_bound(@$storage, @$cache, |facts|::Term { domain: domain, handle: node.a }),
         false -> IntegerAffineBound { .. }
     };
     let right: IntegerAffineBound = match ready {
-        true -> integer_affine_bound(@$cache, |facts|::Term { domain: domain, handle: node.b }),
+        true -> eval_integer_affine_bound(@$storage, @$cache, |facts|::Term { domain: domain, handle: node.b }),
         false -> IntegerAffineBound { .. }
     };
     ready && wide_literal_endpoints_prove(@$storage, domain, node.a, node.b, left, right, node.kind)
@@ -4526,6 +5273,74 @@ public machine inconsistent_orders(
 public data OrderScratchCreateOutcome {
     case Ok(scratch: OrderScratch);
     case Failed;
+}
+
+data OrderAuxBuffers [linear] {
+    scalar_bound_epochs: |db|::DynamicBuffer<u32>;
+    math_bound_epochs: |db|::DynamicBuffer<u32>;
+    value_head_epochs: |db|::DynamicBuffer<u32>;
+    active_scalars: |db|::DynamicBuffer<u32>;
+    active_maths: |db|::DynamicBuffer<u32>;
+    work_scalars: |db|::DynamicBuffer<u64>;
+    work_maths: |db|::DynamicBuffer<u64>;
+}
+
+data OrderAuxBuffersOutcome {
+    case Ok(aux: OrderAuxBuffers);
+    case Failed;
+}
+
+machine try_create_order_aux_buffers(
+) -> OrderAuxBuffersOutcome
+    reaches |vm|::OsPageMemory
+{
+    let outcome: OrderAuxBuffersOutcome = match |facts|::try_alloc_quad_empty::<u32, u32, u32, u32>() {
+        |facts|::BufferQuadOutcome::<u32, u32, u32, u32>::Failed -> OrderAuxBuffersOutcome::Failed,
+        |facts|::BufferQuadOutcome::<u32, u32, u32, u32>::Ok { quad as q_u32 } ->
+            match |db|::allocate::<u32>(0u64) {
+                |db|::CreateOutcome::<u32>::Failed -> {
+                    |facts|::release_quad::<u32, u32, u32, u32>(move q_u32);
+                    OrderAuxBuffersOutcome::Failed
+                },
+                |db|::CreateOutcome::<u32>::Ok { buffer as active_maths } ->
+                    match |db|::allocate::<u64>(0u64) {
+                        |db|::CreateOutcome::<u64>::Failed -> {
+                            |db|::release::<u32>(move active_maths);
+                            |facts|::release_quad::<u32, u32, u32, u32>(move q_u32);
+                            OrderAuxBuffersOutcome::Failed
+                        },
+                        |db|::CreateOutcome::<u64>::Ok { buffer as work_scalars } ->
+                            match |db|::allocate::<u64>(0u64) {
+                                |db|::CreateOutcome::<u64>::Failed -> {
+                                    |db|::release::<u64>(move work_scalars);
+                                    |db|::release::<u32>(move active_maths);
+                                    |facts|::release_quad::<u32, u32, u32, u32>(move q_u32);
+                                    OrderAuxBuffersOutcome::Failed
+                                },
+                                |db|::CreateOutcome::<u64>::Ok { buffer as work_maths } -> {
+                                    let {
+                                        first as scalar_bound_epochs,
+                                        second as math_bound_epochs,
+                                        third as value_head_epochs,
+                                        fourth as active_scalars
+                                    } = move q_u32;
+                                    OrderAuxBuffersOutcome::Ok {
+                                        aux: OrderAuxBuffers {
+                                            scalar_bound_epochs: move scalar_bound_epochs,
+                                            math_bound_epochs: move math_bound_epochs,
+                                            value_head_epochs: move value_head_epochs,
+                                            active_scalars: move active_scalars,
+                                            active_maths: move active_maths,
+                                            work_scalars: move work_scalars,
+                                            work_maths: move work_maths
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+    };
+    outcome
 }
 
 public machine try_create_order_scratch(
@@ -4574,29 +5389,62 @@ public machine try_create_order_scratch(
                                                     |facts|::release_quad::<IntegerAffineBound, IntegerAffineBound, TranslatedOrderFact, u32>(move q1);
                                                     OrderScratchCreateOutcome::Failed
                                                 },
-                                                |db|::CreateOutcome::<u32>::Ok { buffer as value_scalar_next } -> {
-                                                    let {
-                                                        first as scalar_bounds,
-                                                        second as math_bounds,
-                                                        third as orders,
-                                                        fourth as inputs
-                                                    } = move q1;
-                                                    OrderScratchCreateOutcome::Ok {
-                                                        scratch: OrderScratch {
-                                                            scalar_bounds: move scalar_bounds,
-                                                            math_bounds: move math_bounds,
-                                                            value_scalar_heads: move value_scalar_heads,
-                                                            value_scalar_next: move value_scalar_next,
-                                                            orders: move orders,
-                                                            inputs: move inputs,
-                                                            sources: move sources,
-                                                            forms: move forms,
-                                                            graph: move graph,
-                                                            prepared: false,
-                                                            value_index_ready: false
+                                                |db|::CreateOutcome::<u32>::Ok { buffer as value_scalar_next } ->
+                                                    match try_create_order_aux_buffers() {
+                                                        OrderAuxBuffersOutcome::Failed -> {
+                                                            |db|::release::<u32>(move value_scalar_next);
+                                                            |db|::release::<u32>(move value_scalar_heads);
+                                                            |paths|::release_order_graph(move graph);
+                                                            |affine|::release_normal_forms(move forms);
+                                                            |db|::release::<u32>(move sources);
+                                                            |facts|::release_quad::<IntegerAffineBound, IntegerAffineBound, TranslatedOrderFact, u32>(move q1);
+                                                            OrderScratchCreateOutcome::Failed
+                                                        },
+                                                        OrderAuxBuffersOutcome::Ok { aux } -> {
+                                                            let {
+                                                                first as scalar_bounds,
+                                                                second as math_bounds,
+                                                                third as orders,
+                                                                fourth as inputs
+                                                            } = move q1;
+                                                            let {
+                                                                scalar_bound_epochs,
+                                                                math_bound_epochs,
+                                                                value_head_epochs,
+                                                                active_scalars,
+                                                                active_maths,
+                                                                work_scalars,
+                                                                work_maths
+                                                            } = move aux;
+                                                            OrderScratchCreateOutcome::Ok {
+                                                                scratch: OrderScratch {
+                                                                    scalar_bounds: move scalar_bounds,
+                                                                    math_bounds: move math_bounds,
+                                                                    scalar_bound_epochs: move scalar_bound_epochs,
+                                                                    math_bound_epochs: move math_bound_epochs,
+                                                                    value_scalar_heads: move value_scalar_heads,
+                                                                    value_head_epochs: move value_head_epochs,
+                                                                    value_scalar_next: move value_scalar_next,
+                                                                    active_scalars: move active_scalars,
+                                                                    active_maths: move active_maths,
+                                                                    work_scalars: move work_scalars,
+                                                                    work_maths: move work_maths,
+                                                                    orders: move orders,
+                                                                    inputs: move inputs,
+                                                                    sources: move sources,
+                                                                    forms: move forms,
+                                                                    graph: move graph,
+                                                                    bound_epoch: 1u32,
+                                                                    prepared: false,
+                                                                    value_index_ready: false,
+                                                                    sparse_bounds_ready: false,
+                                                                    full_bounds_ready: false,
+                                                                    full_scalars_len: 0u64,
+                                                                    full_maths_len: 0u64
+                                                                }
+                                                            }
                                                         }
                                                     }
-                                                }
                                             }
                                     }
                             }

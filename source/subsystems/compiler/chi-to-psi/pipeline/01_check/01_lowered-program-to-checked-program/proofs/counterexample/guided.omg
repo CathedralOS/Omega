@@ -24,6 +24,12 @@ public data Assignment [copy] {
     upper: u128;
     raw: u128;
     fixed_bits: u128;
+    init_domain: Domain;
+    next_active: u64;
+    next_read: u64;
+    read_handle: u32;
+    active: bool8;
+    is_read: bool8;
 }
 
 data Atom [copy] {
@@ -337,7 +343,7 @@ data Pending [copy] {
     left: Atom;
 }
 
-machine scalar(
+machine scalar_compound(
     arena: @|symbolic|::SymbolicPropArena,
     model: @[Assignment],
     read_base: u64,
@@ -349,6 +355,47 @@ machine scalar(
     mutable stack: [Pending; 12];
     stack[0u64] = Pending { handle: handle, stage: 0u8, left: unknown() };
     scalar_step(arena, model, read_base, @mutable stack[..], 1u64, depth as u64, unknown(), 12288u64)
+}
+
+machine scalar(
+    arena: @|symbolic|::SymbolicPropArena,
+    model: @[Assignment],
+    read_base: u64,
+    handle: u32,
+    depth: u32
+) -> Atom
+    reaches none
+{
+    let lookup: |symbolic|::ScalarNodeLookup = match depth == 0u32 {
+        true -> |symbolic|::ScalarNodeLookup { found: false, node: |symbolic|::ScalarTermNode { .. } },
+        false -> |symbolic|::symbolic_arena_get_scalar(arena, handle)
+    };
+    let node: |symbolic|::ScalarTermNode = lookup.node;
+    let outcome: Atom = match {
+        !lookup.found -> unknown(),
+        node.kind == |terms|::SCALAR_KIND_BOOLEAN -> boolean_value(node.flags != 0u16),
+        node.kind == |terms|::SCALAR_KIND_INTEGER ->
+            literal(integer_type(arena, node.a), (node.b as u128) | ((node.aux as u128) <<% 32u128), node.flags != 0u16),
+        node.kind == |terms|::SCALAR_KIND_VALUE && (node.a as u64) <= read_base -> assigned(model, node.a as u64, scalar_type(arena, node.b)),
+        node.kind == |terms|::SCALAR_KIND_STRUCTURAL_READ -> {
+            let cold: |symbolic|::ScalarColdLookup = |symbolic|::symbolic_arena_get_scalar_cold(arena, node.a);
+            match cold.found && cold.row.kind == node.kind {
+                true -> assigned(model, read_base +| (handle as u64), scalar_type(arena, cold.row.secondary_id)),
+                false -> unknown()
+            }
+        },
+        node.kind == |terms|::SCALAR_KIND_WIDE_INTEGER -> {
+            let cold: |symbolic|::ScalarColdLookup = |symbolic|::symbolic_arena_get_scalar_cold(arena, node.a);
+            match cold.found && cold.row.primary_id < 4294967295u64 {
+                true -> wide_literal(arena, (cold.row.primary_id + 1u64) as u32, integer_type(arena, cold.row.secondary_id)),
+                false -> unknown()
+            }
+        },
+        node.kind >= |terms|::SCALAR_KIND_BOOLEAN_NOT && node.kind <= |terms|::SCALAR_KIND_SATURATING_MULTIPLY ->
+            scalar_compound(arena, model, read_base, handle, depth),
+        _ -> unknown()
+    };
+    outcome
 }
 
 machine scalar_step(
@@ -458,7 +505,7 @@ machine math_binary(
     outcome
 }
 
-machine math_term(
+machine math_term_compound(
     arena: @|symbolic|::SymbolicPropArena,
     model: @[Assignment],
     read_base: u64,
@@ -470,6 +517,35 @@ machine math_term(
     mutable stack: [Pending; 12];
     stack[0u64] = Pending { handle: handle, stage: 0u8, left: unknown() };
     math_term_step(arena, model, read_base, @mutable stack[..], 1u64, depth as u64, unknown(), 12288u64)
+}
+
+machine math_term(
+    arena: @|symbolic|::SymbolicPropArena,
+    model: @[Assignment],
+    read_base: u64,
+    handle: u32,
+    depth: u32
+) -> Atom
+    reaches none
+{
+    let lookup: |symbolic|::MathNodeLookup = match depth == 0u32 {
+        true -> |symbolic|::MathNodeLookup { found: false, node: |symbolic|::MathTermNode { .. } },
+        false -> |symbolic|::symbolic_arena_get_math(arena, handle)
+    };
+    let node: |symbolic|::MathTermNode = lookup.node;
+    let domain: Domain = integer_domain(|values|::INT_CARRIER_FIXED, |values|::SYMBOLIC_INT_SIGN_SIGNED, 128u16);
+    let outcome: Atom = match {
+        !lookup.found -> unknown(),
+        node.kind == |terms|::MATH_KIND_LITERAL && node.flags == |symbolic|::MATH_LIT_INLINE ->
+            literal(domain, (node.a as u128) | ((node.b as u128) <<% 32u128), node.sign_flag != 0u8),
+        node.kind == |terms|::MATH_KIND_LITERAL && node.flags == |symbolic|::MATH_LIT_WIDE -> wide_literal(arena, node.a, domain),
+        node.kind == |terms|::MATH_KIND_VALUE && (node.b as u64) <= read_base -> math_value(assigned(model, node.b as u64, integer_type(arena, node.a))),
+        node.kind == |terms|::MATH_KIND_EMBED -> math_value(scalar(arena, model, read_base, node.a, 12u32)),
+        node.kind == |terms|::MATH_KIND_ADD || node.kind == |terms|::MATH_KIND_SUBTRACT || node.kind == |terms|::MATH_KIND_MULTIPLY ->
+            math_term_compound(arena, model, read_base, handle, depth),
+        _ -> unknown()
+    };
+    outcome
 }
 
 machine math_term_step(
@@ -556,50 +632,32 @@ machine initialize_slot(
                 true -> domain.mask,
                 false -> 0u128
             };
-            model[slot] = Assignment {
-                domain: domain,
-                lower: 0u128,
-                upper: domain.mask,
-                raw: start ^ domain.sign_bit,
-                fixed_bits: 0u128
-            };
+            model[slot].domain = domain;
+            model[slot].lower = 0u128;
+            model[slot].upper = domain.mask;
+            model[slot].raw = start ^ domain.sign_bit;
+            model[slot].fixed_bits = 0u128;
         },
         false -> {}
     };
 }
 
-machine initialize(
-    arena: @|symbolic|::SymbolicPropArena,
+machine initialize_active(
     model: @mutable [Assignment],
-    read_base: u64,
-    remaining: u64,
-    upper: bool8
+    slot: u64,
+    upper: bool8,
+    remaining: u64
 ) -> bool8
     terminates by remaining
     reaches none
 {
-    let completed: bool8 = match remaining > 0u64 && remaining <= 4294967295u64 {
-        false -> true,
-        true -> {
-            let handle: u32 = remaining as u32;
-            let scalar_node: |symbolic|::ScalarNodeLookup = |symbolic|::symbolic_arena_get_scalar(arena, handle);
-            let math_node: |symbolic|::MathNodeLookup = |symbolic|::symbolic_arena_get_math(arena, handle);
-            match scalar_node.found && scalar_node.node.kind == |terms|::SCALAR_KIND_VALUE && (scalar_node.node.a as u64) <= read_base {
-                true -> initialize_slot(model, scalar_node.node.a as u64, scalar_type(arena, scalar_node.node.b), upper),
-                false -> {}
-            };
-            match scalar_node.found && scalar_node.node.kind == |terms|::SCALAR_KIND_STRUCTURAL_READ {
-                true -> {
-                    let cold: |symbolic|::ScalarColdLookup = |symbolic|::symbolic_arena_get_scalar_cold(arena, scalar_node.node.a);
-                    initialize_slot(model, read_base +| remaining, scalar_type(arena, cold.row.secondary_id), upper);
-                },
-                false -> {}
-            };
-            match math_node.found && math_node.node.kind == |terms|::MATH_KIND_VALUE && (math_node.node.b as u64) <= read_base {
-                true -> initialize_slot(model, math_node.node.b as u64, integer_type(arena, math_node.node.a), upper),
-                false -> {}
-            };
-            initialize(arena, model, read_base, remaining - 1u64, upper)
+    let completed: bool8 = match remaining == 0u64 || slot == 0u64 || slot >= model.length {
+        true -> true,
+        false -> {
+            let dom: Domain = model[slot].init_domain;
+            let next_slot: u64 = model[slot].next_active;
+            initialize_slot(model, slot, dom, upper);
+            initialize_active(model, next_slot, upper, remaining - 1u64)
         }
     };
     completed
@@ -654,26 +712,29 @@ machine path_relation(
     outcome
 }
 
-machine consistent_read(
+machine consistent_read_active(
     arena: @|symbolic|::SymbolicPropArena,
     model: @mutable [Assignment],
     read_base: u64,
     read: |symbolic|::ScalarColdRow,
     value: Atom,
-    remaining: u32
+    other_slot: u64,
+    remaining: u64
 ) -> bool8
     terminates by remaining
     reaches none
 {
-    let outcome: bool8 = match remaining == 0u32 {
+    let outcome: bool8 = match remaining == 0u64 || other_slot == 0u64 || other_slot >= model.length {
         true -> true,
         false -> {
-            let lookup: |symbolic|::ScalarNodeLookup = |symbolic|::symbolic_arena_get_scalar(arena, remaining);
+            let other_handle: u32 = model[other_slot].read_handle;
+            let next_other: u64 = model[other_slot].next_read;
+            let lookup: |symbolic|::ScalarNodeLookup = |symbolic|::symbolic_arena_get_scalar(arena, other_handle);
             let consistent: bool8 = match lookup.found && lookup.node.kind == |terms|::SCALAR_KIND_STRUCTURAL_READ {
                 false -> lookup.found,
                 true -> {
                     let other: |symbolic|::ScalarColdLookup = |symbolic|::symbolic_arena_get_scalar_cold(arena, lookup.node.a);
-                    let candidate: Atom = scalar(arena, @model[..], read_base, remaining, 1u32);
+                    let candidate: Atom = scalar(arena, @model[..], read_base, other_handle, 1u32);
                     let same_root: bool8 = other.row.primary_id == read.primary_id && other.row.sub_tag == read.sub_tag && other.row.span_len == read.span_len
                         && compatible(candidate.domain, value.domain);
                     match same_root {
@@ -699,7 +760,7 @@ machine consistent_read(
                 }
             };
             match consistent {
-                true -> consistent_read(arena, model, read_base, read, value, remaining - 1u32),
+                true -> consistent_read_active(arena, model, read_base, read, value, next_other, remaining - 1u64),
                 false -> false
             }
         }
@@ -707,29 +768,40 @@ machine consistent_read(
     outcome
 }
 
-machine reads_hold(
+machine reads_hold_active(
     arena: @|symbolic|::SymbolicPropArena,
     model: @mutable [Assignment],
     read_base: u64,
-    remaining: u32
+    cur_slot: u64,
+    remaining: u64
 ) -> bool8
     terminates by remaining
     reaches none
 {
-    let outcome: bool8 = match remaining == 0u32 {
+    let outcome: bool8 = match remaining == 0u64 || cur_slot == 0u64 || cur_slot >= model.length {
         true -> true,
         false -> {
-            let lookup: |symbolic|::ScalarNodeLookup = |symbolic|::symbolic_arena_get_scalar(arena, remaining);
+            let handle: u32 = model[cur_slot].read_handle;
+            let next_slot: u64 = model[cur_slot].next_read;
+            let lookup: |symbolic|::ScalarNodeLookup = |symbolic|::symbolic_arena_get_scalar(arena, handle);
             let valid: bool8 = match lookup.found && lookup.node.kind == |terms|::SCALAR_KIND_STRUCTURAL_READ {
                 false -> lookup.found,
                 true -> {
                     let cold: |symbolic|::ScalarColdLookup = |symbolic|::symbolic_arena_get_scalar_cold(arena, lookup.node.a);
-                    let value: Atom = scalar(arena, @model[..], read_base, remaining, 1u32);
-                    cold.found && cold.row.span_len > 0u32 && value.domain.mask != 0u128 && consistent_read(arena, model, read_base, cold.row, value, remaining)
+                    let value: Atom = scalar(arena, @model[..], read_base, handle, 1u32);
+                    cold.found && cold.row.span_len > 0u32 && value.domain.mask != 0u128 && consistent_read_active(
+                        arena,
+                        model,
+                        read_base,
+                        cold.row,
+                        value,
+                        cur_slot,
+                        remaining
+                    )
                 }
             };
             match valid {
-                true -> reads_hold(arena, model, read_base, remaining - 1u32),
+                true -> reads_hold_active(arena, model, read_base, next_slot, remaining - 1u64),
                 false -> false
             }
         }
@@ -1142,6 +1214,28 @@ public data Clause [copy] {
     actual: u8;
     forced: u8;
     wanted: u8;
+    visit_state: u8;
+    parent_stack: u32;
+    child_cursor: u32;
+    next_active: u32;
+    prev_active: u32;
+}
+
+data ActiveGraph [copy] {
+    prop_head: u32;
+    prop_tail: u32;
+    prop_count: u64;
+    model_head: u64;
+    model_count: u64;
+    read_head: u64;
+    read_count: u64;
+    has_disjunction: bool8;
+    aborted: bool8;
+}
+
+data SlotFrame [copy] {
+    handle: u32;
+    depth: u32;
 }
 
 machine observed(
@@ -1216,14 +1310,13 @@ machine case_fact(
 
 // Interval facts guide arm selection only. A forced arm still needs
 // a successful concrete evaluation before it can witness a counterexample.
-machine interval_truth(
+machine interval_truth_atoms(
     arena: @|symbolic|::SymbolicPropArena,
     model: @[Assignment],
-    read_base: u64,
-    node: |symbolic|::PropositionNode
+    node: |symbolic|::PropositionNode,
+    left: Atom,
+    right: Atom
 ) -> u8 {
-    let left: Atom = scalar(arena, model, read_base, node.a, 12u32);
-    let right: Atom = scalar(arena, model, read_base, node.b, 12u32);
     let simple: bool8 = (left.slot > 0u64 || is_literal(arena, node.a, false)) && (right.slot > 0u64 || is_literal(arena, node.b, false));
     let lower_left: u128 = endpoint(model, left, false);
     let upper_left: u128 = endpoint(model, left, true);
@@ -1277,65 +1370,566 @@ machine choose_arm(
     outcome
 }
 
-machine evaluate(
+machine register_model_slot(
+    model: @mutable [Assignment],
+    slot: u64,
+    domain: Domain,
+    is_read: bool8,
+    read_handle: u32,
+    graph: ActiveGraph
+) -> ActiveGraph
+    reaches none
+{
+    let out_graph: ActiveGraph = match slot == 0u64 || slot >= model.length {
+        true -> graph,
+        false -> {
+            mutable next_graph: ActiveGraph = graph;
+            match !model[slot].active {
+                true -> {
+                    model[slot].active = true;
+                    model[slot].init_domain = domain;
+                    model[slot].next_active = next_graph.model_head;
+                    next_graph.model_head = slot;
+                    next_graph.model_count = next_graph.model_count +| 1u64;
+                },
+                false ->
+                    match model[slot].init_domain.mask == 0u128 && domain.mask != 0u128 {
+                        true -> {
+                            model[slot].init_domain = domain;
+                        },
+                        false -> {}
+                    }
+            };
+            match is_read && !model[slot].is_read {
+                true -> {
+                    model[slot].is_read = true;
+                    model[slot].read_handle = read_handle;
+                    model[slot].next_read = next_graph.read_head;
+                    next_graph.read_head = slot;
+                    next_graph.read_count = next_graph.read_count +| 1u64;
+                },
+                false -> {}
+            };
+            next_graph
+        }
+    };
+    out_graph
+}
+
+machine push_read_index_steps(
+    arena: @|symbolic|::SymbolicPropArena,
+    cold: |symbolic|::ScalarColdRow,
+    stack: @mutable [SlotFrame],
+    height: u64,
+    child_depth: u32,
+    step_idx: u32
+) -> u64
+    terminates by cold.span_len -| step_idx
+    reaches none
+{
+    let out_height: u64 = match step_idx >= cold.span_len || height >= stack.length {
+        true -> height,
+        false -> {
+            let step: |symbolic|::ReadStepLookup = |symbolic|::symbolic_arena_read_step_at(arena, cold, step_idx);
+            let next_height: u64 = match step.found && step.row.proj_kind == |terms|::PROJ_INDEX {
+                true -> {
+                    stack[height] = SlotFrame { handle: step.row.index_term_id, depth: child_depth };
+                    height + 1u64
+                },
+                false -> height
+            };
+            push_read_index_steps(arena, cold, stack, next_height, child_depth, step_idx + 1u32)
+        }
+    };
+    out_height
+}
+
+machine collect_scalar_slots_step(
+    arena: @|symbolic|::SymbolicPropArena,
+    model: @mutable [Assignment],
+    read_base: u64,
+    stack: @mutable [SlotFrame],
+    height: u64,
+    graph: ActiveGraph,
+    fuel: u64
+) -> ActiveGraph
+    terminates by fuel
+    reaches none
+{
+    let out_graph: ActiveGraph = match height == 0u64 || height > stack.length || fuel == 0u64 {
+        true -> graph,
+        false -> {
+            let idx: u64 = height - 1u64;
+            let frame: SlotFrame = stack[idx];
+            let lookup: |symbolic|::ScalarNodeLookup = match frame.depth == 0u32 {
+                true -> |symbolic|::ScalarNodeLookup { found: false, node: |symbolic|::ScalarTermNode { .. } },
+                false -> |symbolic|::symbolic_arena_get_scalar(arena, frame.handle)
+            };
+            let node: |symbolic|::ScalarTermNode = lookup.node;
+            let compound: bool8 = lookup.found && (node.kind >= |terms|::SCALAR_KIND_BOOLEAN_NOT && node.kind <= |terms|::SCALAR_KIND_SATURATING_MULTIPLY
+                && node.kind != |terms|::SCALAR_KIND_INTEGER);
+            let binary: bool8 = node.b != 0u32 && node.kind != |terms|::SCALAR_KIND_INTEGER_EXACT_CAST && node.kind != |terms|::SCALAR_KIND_INTEGER_WIDEN;
+            match {
+                !lookup.found -> collect_scalar_slots_step(arena, model, read_base, stack, idx, graph, fuel - 1u64),
+                node.kind == |terms|::SCALAR_KIND_VALUE && (node.a as u64) <= read_base -> {
+                    let g1: ActiveGraph = register_model_slot(model, node.a as u64, scalar_type(arena, node.b), false, 0u32, graph);
+                    collect_scalar_slots_step(arena, model, read_base, stack, idx, g1, fuel - 1u64)
+                },
+                node.kind == |terms|::SCALAR_KIND_STRUCTURAL_READ -> {
+                    let cold: |symbolic|::ScalarColdLookup = |symbolic|::symbolic_arena_get_scalar_cold(arena, node.a);
+                    let slot: u64 = read_base +| (frame.handle as u64);
+                    let already_read: bool8 = slot > 0u64 && slot < model.length && model[slot].is_read;
+                    let g1: ActiveGraph = match cold.found && cold.row.kind == node.kind {
+                        true -> register_model_slot(model, slot, scalar_type(arena, cold.row.secondary_id), true, frame.handle, graph),
+                        false -> graph
+                    };
+                    let next_h: u64 = match !already_read && cold.found && cold.row.kind == node.kind {
+                        true -> push_read_index_steps(arena, cold.row, stack, idx, 12u32, 0u32),
+                        false -> idx
+                    };
+                    collect_scalar_slots_step(arena, model, read_base, stack, next_h, g1, fuel - 1u64)
+                },
+                compound && frame.depth > 1u32 -> {
+                    let child_d: u32 = frame.depth - 1u32;
+                    stack[idx] = SlotFrame { handle: node.a, depth: child_d };
+                    let h1: u64 = idx + 1u64;
+                    let h2: u64 = match binary && h1 < stack.length {
+                        true -> {
+                            stack[h1] = SlotFrame { handle: node.b, depth: child_d };
+                            h1 + 1u64
+                        },
+                        false -> h1
+                    };
+                    collect_scalar_slots_step(arena, model, read_base, stack, h2, graph, fuel - 1u64)
+                },
+                _ -> collect_scalar_slots_step(arena, model, read_base, stack, idx, graph, fuel - 1u64)
+            }
+        }
+    };
+    out_graph
+}
+
+machine collect_scalar_slots(
+    arena: @|symbolic|::SymbolicPropArena,
+    model: @mutable [Assignment],
+    read_base: u64,
+    handle: u32,
+    graph: ActiveGraph
+) -> ActiveGraph
+    reaches none
+{
+    let lookup: |symbolic|::ScalarNodeLookup = |symbolic|::symbolic_arena_get_scalar(arena, handle);
+    let node: |symbolic|::ScalarTermNode = lookup.node;
+    let out_graph: ActiveGraph = match {
+        !lookup.found -> graph,
+        node.kind == |terms|::SCALAR_KIND_VALUE && (node.a as u64) <= read_base ->
+            register_model_slot(model, node.a as u64, scalar_type(arena, node.b), false, 0u32, graph),
+        node.kind == |terms|::SCALAR_KIND_BOOLEAN || node.kind == |terms|::SCALAR_KIND_INTEGER || node.kind == |terms|::SCALAR_KIND_WIDE_INTEGER -> graph,
+        _ -> {
+            mutable stack: [SlotFrame; 32];
+            stack[0u64] = SlotFrame { handle: handle, depth: 12u32 };
+            collect_scalar_slots_step(arena, model, read_base, @mutable stack[..], 1u64, graph, 12288u64)
+        }
+    };
+    out_graph
+}
+
+machine collect_math_slots_step(
+    arena: @|symbolic|::SymbolicPropArena,
+    model: @mutable [Assignment],
+    read_base: u64,
+    stack: @mutable [SlotFrame],
+    height: u64,
+    graph: ActiveGraph,
+    fuel: u64
+) -> ActiveGraph
+    terminates by fuel
+    reaches none
+{
+    let out_graph: ActiveGraph = match height == 0u64 || height > stack.length || fuel == 0u64 {
+        true -> graph,
+        false -> {
+            let idx: u64 = height - 1u64;
+            let frame: SlotFrame = stack[idx];
+            let lookup: |symbolic|::MathNodeLookup = match frame.depth == 0u32 {
+                true -> |symbolic|::MathNodeLookup { found: false, node: |symbolic|::MathTermNode { .. } },
+                false -> |symbolic|::symbolic_arena_get_math(arena, frame.handle)
+            };
+            let node: |symbolic|::MathTermNode = lookup.node;
+            let compound: bool8 = lookup.found && (node.kind == |terms|::MATH_KIND_ADD || node.kind == |terms|::MATH_KIND_SUBTRACT || node.kind == |terms|::MATH_KIND_MULTIPLY);
+            match {
+                !lookup.found -> collect_math_slots_step(arena, model, read_base, stack, idx, graph, fuel - 1u64),
+                node.kind == |terms|::MATH_KIND_VALUE && (node.b as u64) <= read_base -> {
+                    let g1: ActiveGraph = register_model_slot(model, node.b as u64, integer_type(arena, node.a), false, 0u32, graph);
+                    collect_math_slots_step(arena, model, read_base, stack, idx, g1, fuel - 1u64)
+                },
+                node.kind == |terms|::MATH_KIND_EMBED -> {
+                    let g1: ActiveGraph = collect_scalar_slots(arena, model, read_base, node.a, graph);
+                    collect_math_slots_step(arena, model, read_base, stack, idx, g1, fuel - 1u64)
+                },
+                compound && frame.depth > 1u32 -> {
+                    let child_d: u32 = frame.depth - 1u32;
+                    stack[idx] = SlotFrame { handle: node.a, depth: child_d };
+                    let h1: u64 = idx + 1u64;
+                    let h2: u64 = match h1 < stack.length {
+                        true -> {
+                            stack[h1] = SlotFrame { handle: node.b, depth: child_d };
+                            h1 + 1u64
+                        },
+                        false -> h1
+                    };
+                    collect_math_slots_step(arena, model, read_base, stack, h2, graph, fuel - 1u64)
+                },
+                _ -> collect_math_slots_step(arena, model, read_base, stack, idx, graph, fuel - 1u64)
+            }
+        }
+    };
+    out_graph
+}
+
+machine collect_math_slots(
+    arena: @|symbolic|::SymbolicPropArena,
+    model: @mutable [Assignment],
+    read_base: u64,
+    handle: u32,
+    graph: ActiveGraph
+) -> ActiveGraph
+    reaches none
+{
+    let lookup: |symbolic|::MathNodeLookup = |symbolic|::symbolic_arena_get_math(arena, handle);
+    let node: |symbolic|::MathTermNode = lookup.node;
+    let out_graph: ActiveGraph = match {
+        !lookup.found || node.kind == |terms|::MATH_KIND_LITERAL -> graph,
+        node.kind == |terms|::MATH_KIND_VALUE && (node.b as u64) <= read_base ->
+            register_model_slot(model, node.b as u64, integer_type(arena, node.a), false, 0u32, graph),
+        node.kind == |terms|::MATH_KIND_EMBED -> collect_scalar_slots(arena, model, read_base, node.a, graph),
+        _ -> {
+            mutable stack: [SlotFrame; 32];
+            stack[0u64] = SlotFrame { handle: handle, depth: 12u32 };
+            collect_math_slots_step(arena, model, read_base, @mutable stack[..], 1u64, graph, 12288u64)
+        }
+    };
+    out_graph
+}
+
+machine unwind_aborted_dfs(
+    clauses: @mutable [Clause],
+    cur: u32,
+    remaining: u64
+)
+    terminates by remaining
+    reaches none
+{
+    let slot: u64 = cur as u64;
+    let done: bool8 = remaining == 0u64 || cur == 0u32 || slot >= clauses.length;
+    let parent: u32 = match done {
+        true -> 0u32,
+        false -> {
+            let p: u32 = clauses[slot].parent_stack;
+            clauses[slot] = Clause { .. };
+            p
+        }
+    };
+    transition done {
+        true -> {},
+        false -> unwind_aborted_dfs(clauses, parent, remaining - 1u64)
+    }
+}
+
+// Intrusive post-order DFS over `clauses` collecting ONLY propositions reachable
+// from `(assumptions, axioms, goal)` in strictly bottom-up topological order
+// (`prop_head -> next_active -> prop_tail`), with zero heap allocation and zero
+// fixed-size DFS stack limits.
+machine collect_prop_dfs(
+    arena: @|symbolic|::SymbolicPropArena,
+    model: @mutable [Assignment],
+    read_base: u64,
+    clauses: @mutable [Clause],
+    count: u64,
+    cur: u32,
+    graph: ActiveGraph,
+    fuel: u64
+) -> ActiveGraph
+    terminates by fuel
+    reaches none
+{
+    let slot: u64 = cur as u64;
+    let out_graph: ActiveGraph = match {
+        cur == 0u32 || slot >= count || slot >= clauses.length -> graph,
+        fuel == 0u64 -> {
+            unwind_aborted_dfs(clauses, cur, count);
+            ActiveGraph {
+                prop_head: graph.prop_head,
+                prop_tail: graph.prop_tail,
+                prop_count: graph.prop_count,
+                model_head: graph.model_head,
+                model_count: graph.model_count,
+                read_head: graph.read_head,
+                read_count: graph.read_count,
+                has_disjunction: graph.has_disjunction,
+                aborted: true
+            }
+        },
+        _ -> {
+            let lookup: |symbolic|::PropNodeLookup = |symbolic|::symbolic_arena_get_prop(arena, cur);
+            let node: |symbolic|::PropositionNode = lookup.node;
+            let cursor: u32 = clauses[slot].child_cursor;
+            let is_nary: bool8 = lookup.found && (node.kind == |symbolic|::PROP_NODE_CONJUNCTION || node.kind == |symbolic|::PROP_NODE_DISJUNCTION);
+            let is_imp: bool8 = lookup.found && node.kind == |symbolic|::PROP_NODE_IMPLICATION;
+            let has_child: bool8 = (is_nary && cursor < node.b) || (is_imp && cursor < 2u32);
+            match has_child {
+                true -> {
+                    clauses[slot].child_cursor = cursor + 1u32;
+                    let child: u32 = match {
+                        is_nary -> {
+                            let m: |symbolic|::U32HandleLookup = |symbolic|::symbolic_arena_member_at(arena, node, cursor);
+                            match m.found {
+                                true -> m.handle,
+                                false -> 0u32
+                            }
+                        },
+                        cursor == 0u32 -> node.a,
+                        _ -> node.b
+                    };
+                    let cslot: u64 = child as u64;
+                    match child > 0u32 && child < cur && cslot < count && cslot < clauses.length && clauses[cslot].visit_state == 0u8 {
+                        true -> {
+                            clauses[cslot].visit_state = 1u8;
+                            clauses[cslot].parent_stack = cur;
+                            clauses[cslot].child_cursor = 0u32;
+                            collect_prop_dfs(arena, model, read_base, clauses, count, child, graph, fuel - 1u64)
+                        },
+                        false -> collect_prop_dfs(arena, model, read_base, clauses, count, cur, graph, fuel - 1u64)
+                    }
+                },
+                false -> {
+                    let parent: u32 = clauses[slot].parent_stack;
+                    clauses[slot].visit_state = 2u8;
+                    clauses[slot].parent_stack = 0u32;
+                    clauses[slot].child_cursor = 0u32;
+                    clauses[slot].prev_active = graph.prop_tail;
+                    clauses[slot].next_active = 0u32;
+                    let prev_tail_slot: u64 = graph.prop_tail as u64;
+                    match graph.prop_tail != 0u32 && prev_tail_slot < clauses.length {
+                        true -> {
+                            clauses[prev_tail_slot].next_active = cur;
+                        },
+                        false -> {}
+                    };
+                    let g_linked: ActiveGraph = ActiveGraph {
+                        prop_head: match graph.prop_head == 0u32 {
+                            true -> cur,
+                            false -> graph.prop_head
+                        },
+                        prop_tail: cur,
+                        prop_count: graph.prop_count +| 1u64,
+                        model_head: graph.model_head,
+                        model_count: graph.model_count,
+                        read_head: graph.read_head,
+                        read_count: graph.read_count,
+                        has_disjunction: graph.has_disjunction || (lookup.found && node.kind == |symbolic|::PROP_NODE_DISJUNCTION),
+                        aborted: graph.aborted
+                    };
+                    let g_slots: ActiveGraph = match lookup.found && node.kind >= |symbolic|::PROP_NODE_EQUAL && node.kind <= |symbolic|::PROP_NODE_MATH_LESS_OR_EQUAL {
+                        false -> g_linked,
+                        true ->
+                            match node.kind >= |symbolic|::PROP_NODE_MATH_EQUAL {
+                                true -> {
+                                    let g_a: ActiveGraph = collect_math_slots(arena, model, read_base, node.a, g_linked);
+                                    collect_math_slots(arena, model, read_base, node.b, g_a)
+                                },
+                                false -> {
+                                    let g_a: ActiveGraph = collect_scalar_slots(arena, model, read_base, node.a, g_linked);
+                                    collect_scalar_slots(arena, model, read_base, node.b, g_a)
+                                }
+                            }
+                    };
+                    collect_prop_dfs(arena, model, read_base, clauses, count, parent, g_slots, fuel - 1u64)
+                }
+            }
+        }
+    };
+    out_graph
+}
+
+machine collect_active_root(
+    arena: @|symbolic|::SymbolicPropArena,
+    model: @mutable [Assignment],
+    read_base: u64,
+    clauses: @mutable [Clause],
+    count: u64,
+    root: u32,
+    graph: ActiveGraph,
+    dfs_fuel: u64
+) -> ActiveGraph
+    reaches none
+{
+    let rslot: u64 = root as u64;
+    let out_graph: ActiveGraph = match graph.aborted || root == 0u32 || rslot >= count || rslot >= clauses.length || clauses[rslot].visit_state != 0u8 {
+        true -> graph,
+        false -> {
+            clauses[rslot].visit_state = 1u8;
+            clauses[rslot].parent_stack = 0u32;
+            clauses[rslot].child_cursor = 0u32;
+            collect_prop_dfs(arena, model, read_base, clauses, count, root, graph, dfs_fuel)
+        }
+    };
+    out_graph
+}
+
+machine collect_active_roots(
+    arena: @|symbolic|::SymbolicPropArena,
+    model: @mutable [Assignment],
+    read_base: u64,
+    clauses: @mutable [Clause],
+    count: u64,
+    roots: @[u32],
+    index: u64,
+    graph: ActiveGraph,
+    dfs_fuel: u64
+) -> ActiveGraph
+    requires index <= roots.length
+    terminates by roots.length - index
+    reaches none
+{
+    let out_graph: ActiveGraph = match index == roots.length || graph.aborted {
+        true -> graph,
+        false -> {
+            let next_g: ActiveGraph = collect_active_root(arena, model, read_base, clauses, count, roots[index], graph, dfs_fuel);
+            collect_active_roots(arena, model, read_base, clauses, count, roots, index + 1u64, next_g, dfs_fuel)
+        }
+    };
+    out_graph
+}
+
+machine cleanup_active_clauses(
+    clauses: @mutable [Clause],
+    cur: u32,
+    remaining: u64
+)
+    terminates by remaining
+    reaches none
+{
+    let slot: u64 = cur as u64;
+    let done: bool8 = remaining == 0u64 || cur == 0u32 || slot >= clauses.length;
+    let next_cur: u32 = match done {
+        true -> 0u32,
+        false -> {
+            let n: u32 = clauses[slot].next_active;
+            clauses[slot] = Clause { .. };
+            n
+        }
+    };
+    transition done {
+        true -> {},
+        false -> cleanup_active_clauses(clauses, next_cur, remaining - 1u64)
+    }
+}
+
+// Clears only the intrusive active/read links, preserving witness values in `model`
+// for callers/tests that inspect `model[slot].raw` after `found == true`.
+machine cleanup_active_model(
+    model: @mutable [Assignment],
+    slot: u64,
+    remaining: u64
+)
+    terminates by remaining
+    reaches none
+{
+    let done: bool8 = remaining == 0u64 || slot == 0u64 || slot >= model.length;
+    let next_slot: u64 = match done {
+        true -> 0u64,
+        false -> {
+            let n: u64 = model[slot].next_active;
+            model[slot].active = false;
+            model[slot].is_read = false;
+            model[slot].next_active = 0u64;
+            model[slot].next_read = 0u64;
+            model[slot].read_handle = 0u32;
+            model[slot].init_domain = invalid_domain();
+            n
+        }
+    };
+    transition done {
+        true -> {},
+        false -> cleanup_active_model(model, next_slot, remaining - 1u64)
+    }
+}
+
+machine evaluate_active(
     arena: @|symbolic|::SymbolicPropArena,
     assumptions: @[u32],
     axioms: @[u32],
     model: @[Assignment],
     read_base: u64,
     clauses: @mutable [Clause],
-    index: u64,
-    count: u64
+    cur: u32,
+    has_disjunction: bool8,
+    remaining: u64
 ) -> bool8
-    requires index <= count
-    terminates by count - index
+    terminates by remaining
     reaches none
 {
-    let completed: bool8 = match index < count && index < clauses.length && index <= 4294967295u64 {
-        false -> index == count,
-        true -> {
-            let lookup: |symbolic|::PropNodeLookup = |symbolic|::symbolic_arena_get_prop(arena, index as u32);
-            let node: |symbolic|::PropositionNode = lookup.node;
-            let actual: u8 = match {
-                !lookup.found -> UNKNOWN,
-                node.kind == |symbolic|::PROP_NODE_TRUTH -> HOLDS,
-                node.kind == |symbolic|::PROP_NODE_FALSEHOOD -> FAILS,
-                node.kind == |symbolic|::PROP_NODE_CASE -> {
-                    let known: u8 = case_fact(arena, assumptions, node, 0u64);
-                    match known == UNKNOWN {
-                        true -> case_fact(arena, axioms, node, 0u64),
-                        false -> known
-                    }
-                },
-                node.kind >= |symbolic|::PROP_NODE_EQUAL && node.kind <= |symbolic|::PROP_NODE_MATH_LESS_OR_EQUAL -> {
-                    let math: bool8 = node.kind >= |symbolic|::PROP_NODE_MATH_EQUAL;
-                    let left: Atom = operand(arena, model, read_base, node.a, math);
-                    let right: Atom = operand(arena, model, read_base, node.b, math);
-                    compare(node.kind, left, right)
-                },
-                node.kind == |symbolic|::PROP_NODE_CONJUNCTION || node.kind == |symbolic|::PROP_NODE_DISJUNCTION ->
-                    members(arena, @clauses[..], node, index, node.b, truth(node.kind == |symbolic|::PROP_NODE_CONJUNCTION), false),
-                node.kind == |symbolic|::PROP_NODE_IMPLICATION -> {
-                    let premise: u8 = observed(@clauses[..], node.a, index);
-                    let conclusion: u8 = observed(@clauses[..], node.b, index);
-                    match {
-                        premise == FAILS || conclusion == HOLDS -> HOLDS,
-                        premise == HOLDS && conclusion == FAILS -> FAILS,
+    let index: u64 = cur as u64;
+    let completed: bool8 = match cur == 0u32 {
+        true -> true,
+        false ->
+            match remaining == 0u64 || index >= clauses.length {
+                true -> false,
+                false -> {
+                    let next_cur: u32 = clauses[index].next_active;
+                    let lookup: |symbolic|::PropNodeLookup = |symbolic|::symbolic_arena_get_prop(arena, cur);
+                    let node: |symbolic|::PropositionNode = lookup.node;
+                    let is_rel: bool8 = lookup.found && node.kind >= |symbolic|::PROP_NODE_EQUAL && node.kind <= |symbolic|::PROP_NODE_MATH_LESS_OR_EQUAL;
+                    let is_math_rel: bool8 = is_rel && node.kind >= |symbolic|::PROP_NODE_MATH_EQUAL;
+                    let rel_left: Atom = match is_rel {
+                        true -> operand(arena, model, read_base, node.a, is_math_rel),
+                        false -> unknown()
+                    };
+                    let rel_right: Atom = match is_rel {
+                        true -> operand(arena, model, read_base, node.b, is_math_rel),
+                        false -> unknown()
+                    };
+                    let actual: u8 = match {
+                        !lookup.found -> UNKNOWN,
+                        node.kind == |symbolic|::PROP_NODE_TRUTH -> HOLDS,
+                        node.kind == |symbolic|::PROP_NODE_FALSEHOOD -> FAILS,
+                        node.kind == |symbolic|::PROP_NODE_CASE -> {
+                            let known: u8 = case_fact(arena, assumptions, node, 0u64);
+                            match known == UNKNOWN {
+                                true -> case_fact(arena, axioms, node, 0u64),
+                                false -> known
+                            }
+                        },
+                        is_rel -> compare(node.kind, rel_left, rel_right),
+                        node.kind == |symbolic|::PROP_NODE_CONJUNCTION || node.kind == |symbolic|::PROP_NODE_DISJUNCTION ->
+                            members(arena, @clauses[..], node, index, node.b, truth(node.kind == |symbolic|::PROP_NODE_CONJUNCTION), false),
+                        node.kind == |symbolic|::PROP_NODE_IMPLICATION -> {
+                            let premise: u8 = observed(@clauses[..], node.a, index);
+                            let conclusion: u8 = observed(@clauses[..], node.b, index);
+                            match {
+                                premise == FAILS || conclusion == HOLDS -> HOLDS,
+                                premise == HOLDS && conclusion == FAILS -> FAILS,
+                                _ -> UNKNOWN
+                            }
+                        },
                         _ -> UNKNOWN
-                    }
-                },
-                _ -> UNKNOWN
-            };
-            let forced: u8 = match {
-                node.kind == |symbolic|::PROP_NODE_TRUTH || node.kind == |symbolic|::PROP_NODE_FALSEHOOD || node.kind == |symbolic|::PROP_NODE_CASE -> actual,
-                node.kind >= |symbolic|::PROP_NODE_EQUAL && node.kind <= |symbolic|::PROP_NODE_LESS_OR_EQUAL -> interval_truth(arena, model, read_base, node),
-                node.kind == |symbolic|::PROP_NODE_CONJUNCTION || node.kind == |symbolic|::PROP_NODE_DISJUNCTION ->
-                    members(arena, @clauses[..], node, index, node.b, truth(node.kind == |symbolic|::PROP_NODE_CONJUNCTION), true),
-                _ -> UNKNOWN
-            };
-            clauses[index] = Clause { actual: actual, forced: forced, wanted: UNKNOWN };
-            evaluate(arena, assumptions, axioms, model, read_base, clauses, index + 1u64, count)
-        }
+                    };
+                    let forced: u8 = match {
+                        !has_disjunction -> UNKNOWN,
+                        node.kind == |symbolic|::PROP_NODE_TRUTH || node.kind == |symbolic|::PROP_NODE_FALSEHOOD || node.kind == |symbolic|::PROP_NODE_CASE ->
+                            actual,
+                        is_rel && !is_math_rel -> interval_truth_atoms(arena, model, node, rel_left, rel_right),
+                        node.kind == |symbolic|::PROP_NODE_CONJUNCTION || node.kind == |symbolic|::PROP_NODE_DISJUNCTION ->
+                            members(arena, @clauses[..], node, index, node.b, truth(node.kind == |symbolic|::PROP_NODE_CONJUNCTION), true),
+                        _ -> UNKNOWN
+                    };
+                    clauses[index].actual = actual;
+                    clauses[index].forced = forced;
+                    clauses[index].wanted = UNKNOWN;
+                    evaluate_active(arena, assumptions, axioms, model, read_base, clauses, next_cur, has_disjunction, remaining - 1u64)
+                }
+            }
     };
     completed
 }
@@ -1394,92 +1988,100 @@ machine mark_members(
     completed
 }
 
-// Traverse parents before children to push required truth values down the DAG.
+// Traverse reachable parents before children to push required truth values down the DAG.
 // An OR needs just one live arm. Rotate the choice on repair trials.
-machine guide(
+machine guide_active(
     arena: @|symbolic|::SymbolicPropArena,
     model: @mutable [Assignment],
     read_base: u64,
     clauses: @mutable [Clause],
-    index: u64,
+    cur: u32,
     trial: u32,
-    repair: bool8
+    repair: bool8,
+    remaining: u64
 ) -> bool8
-    terminates by index
+    terminates by remaining
     reaches none
 {
-    let completed: bool8 = match index > 0u64 && index < clauses.length && index <= 4294967295u64 {
-        false -> true,
-        true -> {
-            let lookup: |symbolic|::PropNodeLookup = |symbolic|::symbolic_arena_get_prop(arena, index as u32);
-            let node: |symbolic|::PropositionNode = lookup.node;
+    let index: u64 = cur as u64;
+    let completed: bool8 = match remaining == 0u64 || cur == 0u32 || index >= clauses.length {
+        true -> true,
+        false -> {
+            let prev_cur: u32 = clauses[index].prev_active;
             let wanted: u8 = clauses[index].wanted;
             let upper: bool8 = trial % 2u32 == 1u32;
-            match wanted != UNKNOWN && lookup.found {
+            match wanted != UNKNOWN {
                 false -> {},
-                true ->
-                    match {
-                        node.kind == |symbolic|::PROP_NODE_CONJUNCTION || node.kind == |symbolic|::PROP_NODE_DISJUNCTION -> {
-                            let all: bool8 = (node.kind == |symbolic|::PROP_NODE_CONJUNCTION) == (wanted == HOLDS);
-                            let length: u32 = node.b;
-                            match all {
-                                true -> {
-                                    _ = mark_members(arena, clauses, node, wanted, length);
-                                },
-                                false ->
-                                    match length > 0u32 && clauses[index].actual != wanted {
-                                        false -> {},
+                true -> {
+                    let lookup: |symbolic|::PropNodeLookup = |symbolic|::symbolic_arena_get_prop(arena, cur);
+                    let node: |symbolic|::PropositionNode = lookup.node;
+                    match lookup.found {
+                        false -> {},
+                        true ->
+                            match {
+                                node.kind == |symbolic|::PROP_NODE_CONJUNCTION || node.kind == |symbolic|::PROP_NODE_DISJUNCTION -> {
+                                    let all: bool8 = (node.kind == |symbolic|::PROP_NODE_CONJUNCTION) == (wanted == HOLDS);
+                                    let length: u32 = node.b;
+                                    match all {
                                         true -> {
-                                            let offset: u32 = match upper {
-                                                true -> (length - 1u32) -| ((trial / 2u32) % length),
-                                                false -> (trial / 2u32) % length
-                                            };
-                                            let selected: u32 = choose_arm(arena, @clauses[..], node, wanted, offset, length);
-                                            request(clauses, selected, wanted);
-                                        }
-                                    }
-                            };
-                        },
-                        node.kind == |symbolic|::PROP_NODE_IMPLICATION ->
-                            match wanted == FAILS {
-                                true -> {
-                                    request(clauses, node.a, HOLDS);
-                                    request(clauses, node.b, FAILS);
+                                            _ = mark_members(arena, clauses, node, wanted, length);
+                                        },
+                                        false ->
+                                            match length > 0u32 && clauses[index].actual != wanted {
+                                                false -> {},
+                                                true -> {
+                                                    let offset: u32 = match upper {
+                                                        true -> (length - 1u32) -| ((trial / 2u32) % length),
+                                                        false -> (trial / 2u32) % length
+                                                    };
+                                                    let selected: u32 = choose_arm(arena, @clauses[..], node, wanted, offset, length);
+                                                    request(clauses, selected, wanted);
+                                                }
+                                            }
+                                    };
                                 },
-                                false ->
-                                    match observed(@clauses[..], node.a, index) != FAILS {
-                                        true -> request(clauses, node.b, HOLDS),
+                                node.kind == |symbolic|::PROP_NODE_IMPLICATION ->
+                                    match wanted == FAILS {
+                                        true -> {
+                                            request(clauses, node.a, HOLDS);
+                                            request(clauses, node.b, FAILS);
+                                        },
+                                        false ->
+                                            match observed(@clauses[..], node.a, index) != FAILS {
+                                                true -> request(clauses, node.b, HOLDS),
+                                                false -> {}
+                                            }
+                                    },
+                                node.kind >= |symbolic|::PROP_NODE_EQUAL && node.kind <= |symbolic|::PROP_NODE_MATH_LESS_OR_EQUAL -> {
+                                    let math: bool8 = node.kind >= |symbolic|::PROP_NODE_MATH_EQUAL;
+                                    let left: Atom = operand(arena, @model[..], read_base, node.a, math);
+                                    let right: Atom = operand(arena, @model[..], read_base, node.b, math);
+                                    match !math && wanted == HOLDS && (node.kind == |symbolic|::PROP_NODE_LESS_THAN || node.kind == |symbolic|::PROP_NODE_LESS_OR_EQUAL) {
+                                        true -> gap_hint(arena, model, read_base, node, left, right, upper),
                                         false -> {}
-                                    }
-                            },
-                        node.kind >= |symbolic|::PROP_NODE_EQUAL && node.kind <= |symbolic|::PROP_NODE_MATH_LESS_OR_EQUAL -> {
-                            let math: bool8 = node.kind >= |symbolic|::PROP_NODE_MATH_EQUAL;
-                            let left: Atom = operand(arena, @model[..], read_base, node.a, math);
-                            let right: Atom = operand(arena, @model[..], read_base, node.b, math);
-                            match !math && wanted == HOLDS && (node.kind == |symbolic|::PROP_NODE_LESS_THAN || node.kind == |symbolic|::PROP_NODE_LESS_OR_EQUAL) {
-                                true -> gap_hint(arena, model, read_base, node, left, right, upper),
-                                false -> {}
-                            };
-                            let simple: bool8 = (left.slot > 0u64 || right.slot > 0u64) && (left.slot > 0u64 || is_literal(arena, node.a, math))
-                                && (right.slot > 0u64 || is_literal(arena, node.b, math));
-                            match simple || repair {
-                                true -> relation_hint(model, node.kind, left, right, wanted, upper),
-                                false -> {}
-                            };
-                            match repair && node.kind == |symbolic|::PROP_NODE_EQUAL && compare(node.kind, left, right) != wanted {
-                                true -> {
-                                    _ = expression_hint(arena, model, read_base, node.a, right, wanted == HOLDS, upper, 8u32);
-                                    _ = expression_hint(arena, model, read_base, node.b, left, wanted == HOLDS, upper, 8u32);
+                                    };
+                                    let simple: bool8 = (left.slot > 0u64 || right.slot > 0u64) && (left.slot > 0u64 || is_literal(arena, node.a, math))
+                                        && (right.slot > 0u64 || is_literal(arena, node.b, math));
+                                    match simple || repair {
+                                        true -> relation_hint(model, node.kind, left, right, wanted, upper),
+                                        false -> {}
+                                    };
+                                    match repair && node.kind == |symbolic|::PROP_NODE_EQUAL && compare(node.kind, left, right) != wanted {
+                                        true -> {
+                                            _ = expression_hint(arena, model, read_base, node.a, right, wanted == HOLDS, upper, 8u32);
+                                            _ = expression_hint(arena, model, read_base, node.b, left, wanted == HOLDS, upper, 8u32);
+                                        },
+                                        false -> {}
+                                    };
                                 },
-                                false -> {}
-                            };
-                        },
-                        _ -> {
-                            clauses[index].wanted = UNKNOWN;
-                        }
-                    }
+                                _ -> {
+                                    clauses[index].wanted = UNKNOWN;
+                                }
+                            }
+                    };
+                }
             };
-            guide(arena, model, read_base, clauses, index - 1u64, trial, repair)
+            guide_active(arena, model, read_base, clauses, prev_cur, trial, repair, remaining - 1u64)
         }
     };
     completed
@@ -1533,6 +2135,7 @@ machine try_model(
     read_base: u64,
     clauses: @mutable [Clause],
     count: u64,
+    graph: ActiveGraph,
     trial: u32,
     remaining: u64
 ) -> bool8
@@ -1540,16 +2143,15 @@ machine try_model(
     terminates by remaining
     reaches none
 {
-    let evaluated: bool8 = evaluate(arena, assumptions, axioms, @model[..], read_base, clauses, 1u64, count);
-    let length: u64 = |symbolic|::symbolic_arena_scalar_len(arena);
+    let evaluated: bool8 = evaluate_active(arena, assumptions, axioms, @model[..], read_base, clauses, graph.prop_head, graph.has_disjunction, graph.prop_count);
     let valid: bool8 = evaluated && observed(@clauses[..], goal, count) == FAILS && all_hold(@clauses[..], assumptions, 0u64, count) && all_hold(
         @clauses[..],
         axioms,
         0u64,
         count
     );
-    let consistent: bool8 = match valid && length <= 4294967295u64 {
-        true -> reads_hold(arena, model, read_base, length as u32),
+    let consistent: bool8 = match valid {
+        true -> reads_hold_active(arena, model, read_base, graph.read_head, graph.read_count),
         false -> false
     };
     let outcome: bool8 = match consistent {
@@ -1561,10 +2163,50 @@ machine try_model(
                     _ = mark_roots(clauses, assumptions, 0u64);
                     _ = mark_roots(clauses, axioms, 0u64);
                     request(clauses, goal, FAILS);
-                    _ = guide(arena, model, read_base, clauses, count - 1u64, trial, remaining <= 2u64);
-                    try_model(arena, assumptions, axioms, goal, model, read_base, clauses, count, trial, remaining - 1u64)
+                    _ = guide_active(arena, model, read_base, clauses, graph.prop_tail, trial, remaining <= 2u64, graph.prop_count);
+                    try_model(arena, assumptions, axioms, goal, model, read_base, clauses, count, graph, trial, remaining - 1u64)
                 }
             }
+    };
+    outcome
+}
+
+machine search_trials(
+    arena: @|symbolic|::SymbolicPropArena,
+    assumptions: @[u32],
+    axioms: @[u32],
+    goal: u32,
+    model: @mutable [Assignment],
+    read_base: u64,
+    clauses: @mutable [Clause],
+    count: u64,
+    graph: ActiveGraph,
+    trial: u32,
+    budget: u32,
+    fast: bool8
+) -> SearchResult
+    requires count >= 1u64
+    requires trial <= budget
+    terminates by budget - trial
+    reaches none
+{
+    let outcome: SearchResult = match trial == budget {
+        true -> SearchResult { found: false, trials: trial },
+        false -> {
+            _ = initialize_active(model, graph.model_head, trial % 2u32 == 1u32, graph.model_count);
+            let active_count: u64 = graph.prop_count +| 1u64;
+            let rounds: u64 = match {
+                fast -> 2u64,
+                active_count < 6u64 -> 8u64,
+                active_count > 32u64 -> 34u64,
+                _ -> active_count + 2u64
+            };
+            let found: bool8 = try_model(arena, assumptions, axioms, goal, model, read_base, clauses, count, graph, trial, rounds);
+            match found {
+                true -> SearchResult { found: true, trials: trial + 1u32 },
+                false -> search_trials(arena, assumptions, axioms, goal, model, read_base, clauses, count, graph, trial + 1u32, budget, fast)
+            }
+        }
     };
     outcome
 }
@@ -1578,39 +2220,24 @@ machine search(
     read_base: u64,
     clauses: @mutable [Clause],
     count: u64,
-    trial: u32,
     budget: u32,
     fast: bool8
 ) -> SearchResult
     requires count >= 1u64
-    requires trial <= budget
-    terminates by budget - trial
     reaches none
 {
-    let outcome: SearchResult = match trial == budget {
-        true -> SearchResult { found: false, trials: trial },
-        false -> {
-            let scalars: u64 = |symbolic|::symbolic_arena_scalar_len(arena);
-            let maths: u64 = |symbolic|::symbolic_arena_math_len(arena);
-            let length: u64 = match scalars > maths {
-                true -> scalars,
-                false -> maths
-            };
-            _ = initialize(arena, model, read_base, length, trial % 2u32 == 1u32);
-            let rounds: u64 = match {
-                fast -> 2u64,
-                count < 6u64 -> 8u64,
-                count > 32u64 -> 34u64,
-                _ -> count + 2u64
-            };
-            let found: bool8 = try_model(arena, assumptions, axioms, goal, model, read_base, clauses, count, trial, rounds);
-            match found {
-                true -> SearchResult { found: true, trials: trial + 1u32 },
-                false -> search(arena, assumptions, axioms, goal, model, read_base, clauses, count, trial + 1u32, budget, fast)
-            }
-        }
+    let dfs_fuel: u64 = (count *| 8u64) +| 65536u64;
+    let empty_g: ActiveGraph = ActiveGraph { .. };
+    let g1: ActiveGraph = collect_active_roots(arena, model, read_base, clauses, count, assumptions, 0u64, empty_g, dfs_fuel);
+    let g2: ActiveGraph = collect_active_roots(arena, model, read_base, clauses, count, axioms, 0u64, g1, dfs_fuel);
+    let graph: ActiveGraph = collect_active_root(arena, model, read_base, clauses, count, goal, g2, dfs_fuel);
+    let result: SearchResult = match graph.aborted {
+        true -> SearchResult { found: false, trials: 0u32 },
+        false -> search_trials(arena, assumptions, axioms, goal, model, read_base, clauses, count, graph, 0u32, budget, fast)
     };
-    outcome
+    cleanup_active_clauses(clauses, graph.prop_head, graph.prop_count);
+    cleanup_active_model(model, graph.model_head, graph.model_count);
+    result
 }
 
 // Bind value IDs directly in 1..=read_base and read terms at read_base + term ID.
@@ -1636,7 +2263,7 @@ public machine find_guided_scalar_counterexample(
         _ -> 2u32
     };
     transition lookup.found && count >= 1u64 && count <= clauses.length && read_base < model.length {
-        true -> search(arena, assumptions, axioms, goal, model, read_base, clauses, count, 0u32, budget, false),
+        true -> search(arena, assumptions, axioms, goal, model, read_base, clauses, count, budget, false),
         false -> SearchResult { found: false, trials: 0u32 }
     }
 }
@@ -1658,7 +2285,7 @@ public machine has_fast_scalar_counterexample(
     let outcome: bool8 = match goal != 0u32 && (goal as u64) < count && count >= 1u64 && count <= clauses.length && read_base < model.length {
         false -> false,
         true -> {
-            let witness: SearchResult = search(arena, assumptions, axioms, goal, model, read_base, clauses, count, 0u32, 2u32, true);
+            let witness: SearchResult = search(arena, assumptions, axioms, goal, model, read_base, clauses, count, 2u32, true);
             witness.found
         }
     };
