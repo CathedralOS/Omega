@@ -7053,6 +7053,174 @@ machine join_state_proves_bool_term(
     join_state_proves_bool_term_depth(arena, state, term_id, expected, 8u32)
 }
 
+data JoinMathPair [copy] {
+    left_math: u32;
+    right_math: u32;
+}
+
+machine join_math_is_binary(
+    kind: u8
+) -> bool8 {
+    kind == |st|::MATH_KIND_ADD || kind == |st|::MATH_KIND_SUBTRACT || kind == |st|::MATH_KIND_MULTIPLY || kind == |st|::MATH_KIND_SHIFT_LEFT
+        || kind == |st|::MATH_KIND_QUOTIENT || kind == |st|::MATH_KIND_REMAINDER
+}
+
+machine join_state_math_terms_equiv_loop(
+    arena: @|sa|::SymbolicPropArena,
+    state: @JoinRelState,
+    work: @mutable |dynamic_buffer|::DynamicBuffer<JoinMathPair>,
+    remaining_steps: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    terminates by remaining_steps
+{
+    let work_len: u64 = work.length;
+    let outcome: bool8 = match work_len == 0u64 {
+        true -> true,
+        false ->
+            match remaining_steps == 0u64 {
+                true -> false,
+                false -> {
+                    let top_index: u64 = work_len - 1u64;
+                    let items: @[JoinMathPair] = |dynamic_buffer|::as_slice::<JoinMathPair>(@$work);
+                    let pair: JoinMathPair = items[top_index];
+                    |dynamic_buffer|::truncate::<JoinMathPair>(work, top_index);
+                    let step_ok: bool8 = match pair.left_math == pair.right_math {
+                        true -> true,
+                        false -> {
+                            let left_lookup: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, pair.left_math);
+                            let right_lookup: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, pair.right_math);
+                            match !left_lookup.found || !right_lookup.found || left_lookup.node.kind != right_lookup.node.kind {
+                                true -> false,
+                                false -> {
+                                    let left_node: |sa|::MathTermNode = left_lookup.node;
+                                    let right_node: |sa|::MathTermNode = right_lookup.node;
+                                    match {
+                                        left_node.kind == |st|::MATH_KIND_LITERAL -> false,
+                                        left_node.kind == |st|::MATH_KIND_VALUE -> left_node.b == right_node.b,
+                                        left_node.kind == |st|::MATH_KIND_EMBED -> join_state_terms_equiv(arena, state, left_node.a, right_node.a),
+                                        join_math_is_binary(left_node.kind) ->
+                                            |dynamic_buffer|::push_in_place::<JoinMathPair>(
+                                                work,
+                                                JoinMathPair { left_math: left_node.a, right_math: right_node.a }
+                                            ) && |dynamic_buffer|::push_in_place::<JoinMathPair>(
+                                                work,
+                                                JoinMathPair { left_math: left_node.b, right_math: right_node.b }
+                                            ),
+                                        _ -> false
+                                    }
+                                }
+                            }
+                        }
+                    };
+                    match step_ok {
+                        false -> false,
+                        true -> join_state_math_terms_equiv_loop(arena, state, work, remaining_steps - 1u64)
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+machine join_state_math_terms_equiv(
+    arena: @|sa|::SymbolicPropArena,
+    state: @JoinRelState,
+    left_math: u32,
+    right_math: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match left_math == right_math {
+        true -> true,
+        false ->
+            match |dynamic_buffer|::allocate::<JoinMathPair>(8u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as work_init } -> {
+                    mutable work: |dynamic_buffer|::DynamicBuffer<JoinMathPair> = move work_init;
+                    let pushed: bool8 = |dynamic_buffer|::push_in_place::<JoinMathPair>(
+                        @mutable work,
+                        JoinMathPair { left_math: left_math, right_math: right_math }
+                    );
+                    let base_budget: u64 = sat_add_u64(|sa|::symbolic_arena_math_len(arena), 16u64);
+                    let result_ok: bool8 = pushed && join_state_math_terms_equiv_loop(arena, state, @mutable work, sat_add_u64(base_budget, base_budget));
+                    |dynamic_buffer|::release::<JoinMathPair>(move work);
+                    result_ok
+                }
+            }
+    };
+    outcome
+}
+
+machine join_state_math_atom_proves_goal(
+    arena: @|sa|::SymbolicPropArena,
+    state: @JoinRelState,
+    premise: |sa|::PropositionNode,
+    goal_kind: u8,
+    goal_left: u32,
+    goal_right: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match {
+        goal_kind == |sa|::PROP_NODE_MATH_EQUAL ->
+            premise.kind == |sa|::PROP_NODE_MATH_EQUAL && ((join_state_math_terms_equiv(arena, state, premise.a, goal_left) && join_state_math_terms_equiv(
+                arena,
+                state,
+                premise.b,
+                goal_right
+            )) || (join_state_math_terms_equiv(arena, state, premise.a, goal_right) && join_state_math_terms_equiv(arena, state, premise.b, goal_left))),
+        goal_kind == |sa|::PROP_NODE_MATH_LESS_THAN ->
+            premise.kind == |sa|::PROP_NODE_MATH_LESS_THAN && join_state_math_terms_equiv(arena, state, premise.a, goal_left) && join_state_math_terms_equiv(
+                arena,
+                state,
+                premise.b,
+                goal_right
+            ),
+        goal_kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL ->
+            ((premise.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL || premise.kind == |sa|::PROP_NODE_MATH_LESS_THAN) && join_state_math_terms_equiv(
+                arena,
+                state,
+                premise.a,
+                goal_left
+            ) && join_state_math_terms_equiv(arena, state, premise.b, goal_right)) || (premise.kind == |sa|::PROP_NODE_MATH_EQUAL && ((join_state_math_terms_equiv(
+                arena,
+                state,
+                premise.a,
+                goal_left
+            ) && join_state_math_terms_equiv(arena, state, premise.b, goal_right)) || (join_state_math_terms_equiv(arena, state, premise.a, goal_right)
+                && join_state_math_terms_equiv(arena, state, premise.b, goal_left)))),
+        _ -> false
+    };
+    outcome
+}
+
+machine join_state_proves_math_rel_via_atoms(
+    arena: @|sa|::SymbolicPropArena,
+    state: @JoinRelState,
+    atoms: @[u32],
+    goal_kind: u8,
+    goal_left: u32,
+    goal_right: u32,
+    cursor: u64
+) -> bool8
+    requires cursor <= atoms.length
+    reaches |virtual_memory|::OsPageMemory
+    terminates by atoms.length - cursor
+{
+    let outcome: bool8 = match cursor == atoms.length {
+        true -> false,
+        false -> {
+            let lookup: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, atoms[cursor]);
+            match lookup.found && join_state_math_atom_proves_goal(arena, state, lookup.node, goal_kind, goal_left, goal_right) {
+                true -> true,
+                false -> join_state_proves_math_rel_via_atoms(arena, state, atoms, goal_kind, goal_left, goal_right, cursor + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
 machine join_state_proves_atomic(
     arena: @|sa|::SymbolicPropArena,
     state: @JoinRelState,
@@ -7085,12 +7253,21 @@ machine join_state_proves_atomic(
                         state,
                         sa_id,
                         sb_id
-                    ))
+                    )) || join_state_math_terms_equiv(arena, state, gl.node.a, gl.node.b) || join_state_proves_math_rel_via_atoms(
+                        arena,
+                        state,
+                        atoms_ro,
+                        |sa|::PROP_NODE_MATH_EQUAL,
+                        gl.node.a,
+                        gl.node.b,
+                        0u64
+                    )
                 },
                 gl.node.kind == |sa|::PROP_NODE_MATH_LESS_THAN -> {
                     let sa_id: u32 = join_unwrap_math_embed(arena, gl.node.a);
                     let sb_id: u32 = join_unwrap_math_embed(arena, gl.node.b);
-                    sa_id != |sa|::SYMBOLIC_NONE && sb_id != |sa|::SYMBOLIC_NONE && join_state_proves_order(arena, state, sa_id, sb_id, true)
+                    (sa_id != |sa|::SYMBOLIC_NONE && sb_id != |sa|::SYMBOLIC_NONE && join_state_proves_order(arena, state, sa_id, sb_id, true))
+                        || join_state_proves_math_rel_via_atoms(arena, state, atoms_ro, |sa|::PROP_NODE_MATH_LESS_THAN, gl.node.a, gl.node.b, 0u64)
                 },
                 gl.node.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL -> {
                     let sa_id: u32 = join_unwrap_math_embed(arena, gl.node.a);
@@ -7101,7 +7278,15 @@ machine join_state_proves_atomic(
                         sa_id,
                         sb_id,
                         false
-                    ))
+                    )) || join_state_math_terms_equiv(arena, state, gl.node.a, gl.node.b) || join_state_proves_math_rel_via_atoms(
+                        arena,
+                        state,
+                        atoms_ro,
+                        |sa|::PROP_NODE_MATH_LESS_OR_EQUAL,
+                        gl.node.a,
+                        gl.node.b,
+                        0u64
+                    )
                 },
                 _ -> false
             }
@@ -7221,31 +7406,8 @@ machine join_subsumes_atomic(
                             join_state_terms_equiv(arena, state, pn.a, gn.a) && join_state_terms_equiv(arena, state, pn.b, gn.b),
                         pn.kind == |sa|::PROP_NODE_LESS_OR_EQUAL && gn.kind == |sa|::PROP_NODE_LESS_OR_EQUAL ->
                             join_state_terms_equiv(arena, state, pn.a, gn.a) && join_state_terms_equiv(arena, state, pn.b, gn.b),
-                        pn.kind == |sa|::PROP_NODE_MATH_EQUAL && gn.kind == |sa|::PROP_NODE_MATH_EQUAL -> {
-                            let pa: u32 = join_unwrap_math_embed(arena, pn.a);
-                            let pb: u32 = join_unwrap_math_embed(arena, pn.b);
-                            let ga: u32 = join_unwrap_math_embed(arena, gn.a);
-                            let gb: u32 = join_unwrap_math_embed(arena, gn.b);
-                            (pn.a == gn.b && pn.b == gn.a) || (pa != |sa|::SYMBOLIC_NONE && pb != |sa|::SYMBOLIC_NONE && ga != |sa|::SYMBOLIC_NONE
-                                && gb != |sa|::SYMBOLIC_NONE && ((join_state_terms_equiv(arena, state, pa, ga) && join_state_terms_equiv(arena, state, pb, gb))
-                                || (join_state_terms_equiv(arena, state, pa, gb) && join_state_terms_equiv(arena, state, pb, ga))))
-                        },
-                        pn.kind == |sa|::PROP_NODE_MATH_LESS_THAN && (gn.kind == |sa|::PROP_NODE_MATH_LESS_THAN || gn.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL) -> {
-                            let pa: u32 = join_unwrap_math_embed(arena, pn.a);
-                            let pb: u32 = join_unwrap_math_embed(arena, pn.b);
-                            let ga: u32 = join_unwrap_math_embed(arena, gn.a);
-                            let gb: u32 = join_unwrap_math_embed(arena, gn.b);
-                            (pn.a == gn.a && pn.b == gn.b) || (pa != |sa|::SYMBOLIC_NONE && pb != |sa|::SYMBOLIC_NONE && ga != |sa|::SYMBOLIC_NONE
-                                && gb != |sa|::SYMBOLIC_NONE && join_state_terms_equiv(arena, state, pa, ga) && join_state_terms_equiv(arena, state, pb, gb))
-                        },
-                        pn.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL && gn.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL -> {
-                            let pa: u32 = join_unwrap_math_embed(arena, pn.a);
-                            let pb: u32 = join_unwrap_math_embed(arena, pn.b);
-                            let ga: u32 = join_unwrap_math_embed(arena, gn.a);
-                            let gb: u32 = join_unwrap_math_embed(arena, gn.b);
-                            (pn.a == gn.a && pn.b == gn.b) || (pa != |sa|::SYMBOLIC_NONE && pb != |sa|::SYMBOLIC_NONE && ga != |sa|::SYMBOLIC_NONE
-                                && gb != |sa|::SYMBOLIC_NONE && join_state_terms_equiv(arena, state, pa, ga) && join_state_terms_equiv(arena, state, pb, gb))
-                        },
+                        (pn.kind == |sa|::PROP_NODE_MATH_EQUAL || pn.kind == |sa|::PROP_NODE_MATH_LESS_THAN || pn.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL) && (gn.kind == |sa|::PROP_NODE_MATH_EQUAL || gn.kind == |sa|::PROP_NODE_MATH_LESS_THAN || gn.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL) ->
+                            join_state_math_atom_proves_goal(arena, state, pn, gn.kind, gn.a, gn.b),
                         _ -> false
                     };
                     match direct_leaf {
