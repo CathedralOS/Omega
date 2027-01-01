@@ -728,6 +728,16 @@ public machine clear(
     session.host.registrations = |registrations|::Registrations { .. };
 }
 
+public machine configure_build_grants(
+    session: @mutable Session,
+    allow_network: bool8,
+    allow_program_launch: bool8
+)
+    reaches none
+{
+    |dependencies|::set_build_grants(@mutable session.host, allow_network, allow_program_launch);
+}
+
 machine same_fingerprint(
     left: @[u8; 32],
     right: @[u8; 32],

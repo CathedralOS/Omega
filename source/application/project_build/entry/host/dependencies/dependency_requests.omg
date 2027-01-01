@@ -851,9 +851,35 @@ public machine artifact_only(
     outcome
 }
 
+// Configure explicit Build grants (`--allow Network`, `--allow ProgramLaunch`)
+// on a cleared `Host` ceiling. Ungranted requests fail closed in `answer` and
+// `package_closure::retain_reach`.
+public machine set_build_grants(
+    host: @mutable Host,
+    allow_network: bool8,
+    allow_program_launch: bool8
+)
+    reaches none
+{
+    host.allow_network = allow_network;
+    host.allow_program_launch = allow_program_launch;
+}
+
+public machine grants_admit_dependency(
+    host: @Host,
+    dep: Dependency
+) -> bool8
+    reaches none
+{
+    let net_ok: bool8 = !dep.inherit_network || host.allow_network;
+    let prog_ok: bool8 = dep.program_count == 0u64 || host.allow_program_launch;
+    let remap_ok: bool8 = dep.remap_count == 0u64 || (host.allow_program_launch && dep.program_count > 0u64);
+    net_ok && prog_ok && remap_ok
+}
+
 // Record `Build::inherit_network()` as an issued `OPTION_NETWORK` option row.
-// Child custody enforcement stays fail-closed in `retain_reach` until network
-// grant forwarding is wired.
+// Child custody enforcement in `answer` and `package_closure::retain_reach`
+// admits the row only when `host.allow_network` is explicitly granted.
 public machine inherit_network(
     host: @mutable Host,
     vm: @|storage|::InterpreterState

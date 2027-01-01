@@ -12,6 +12,7 @@ use {pm_bundled_build_store}/catalog.omg;
 use {pm_bundled_build_store}/member.omg;
 use {wire}/record_views.omg as views;
 use host/dependencies/dependency_requests.omg as adapter;
+use host/dependencies/package_closure.omg as closure;
 use activation/receiver_inputs_test.omg as fixtures;
 use {build_host_requests}/registrations.omg;
 use {omega_interpreter}/record_requests.omg as requests;
@@ -786,4 +787,62 @@ public machine test_aud5_delegated_network_programs_and_remaps_require_parent_gr
     check(remapped_dependency.program_count == 1 && remapped_dependency.remap_count == 1);
     let r_grants: @[|sets|::RemappedProgramGrant] = |dependency_buffers|::remapped_grants_slice(@buffers.session_buffers.host_deps);
     check(host.remapped_count == 1 && r_grants.length >= 1u64 && r_grants[0].executable_digest_lo == 11u64 && r_grants[0].remap_to.offset == to_span.offset);
+}
+
+public machine test_build_grants_and_closure_admission_twins(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies DependencyRequestTests::run
+    crashes? Trap
+{
+    mutable host: |adapter|::Host = |adapter|::Host { .. };
+    let net_dep: |adapter|::Dependency = |adapter|::Dependency { source: |adapter|::Source::Bundled, inherit_network: true, .. };
+    let prog_dep: |adapter|::Dependency = |adapter|::Dependency { source: |adapter|::Source::Bundled, program_count: 1u64, .. };
+    let remap_dep: |adapter|::Dependency = |adapter|::Dependency {
+        source: |adapter|::Source::Bundled,
+        program_count: 1u64,
+        remap_count: 1u64,
+        ..
+    };
+    let orphan_remap_dep: |adapter|::Dependency = |adapter|::Dependency {
+        source: |adapter|::Source::Bundled,
+        program_count: 0u64,
+        remap_count: 1u64,
+        ..
+    };
+
+    // Fail-closed negative twins: default ungranted host refuses network, program, and remap.
+    check(!|adapter|::grants_admit_dependency(@host, net_dep));
+    check(!|adapter|::grants_admit_dependency(@host, prog_dep));
+    check(!|adapter|::grants_admit_dependency(@host, remap_dep));
+
+    // Positive twin: `--allow Network` admits inherit_network only, still refuses program launch.
+    |adapter|::set_build_grants(@mutable host, true, false);
+    check(|adapter|::grants_admit_dependency(@host, net_dep));
+    check(!|adapter|::grants_admit_dependency(@host, prog_dep));
+
+    // Positive + negative twin: `--allow ProgramLaunch` admits program + remap, still refuses orphan remap without program_count > 0.
+    |adapter|::set_build_grants(@mutable host, false, true);
+    check(!|adapter|::grants_admit_dependency(@host, net_dep));
+    check(|adapter|::grants_admit_dependency(@host, prog_dep));
+    check(|adapter|::grants_admit_dependency(@host, remap_dep));
+    check(!|adapter|::grants_admit_dependency(@host, orphan_remap_dep));
+
+    // Verify `package_closure::retain_reach` admits granted network dependency and refuses ungranted.
+    |adapter|::clear_host_buffers(@mutable buffers.session_buffers.host_bufs);
+    |dependency_buffers|::clear(@mutable buffers.session_buffers.host_deps);
+    check(|dynamic_buffer|::push_in_place::<|adapter|::Dependency>(@mutable buffers.session_buffers.host_bufs.dependencies, net_dep));
+    host.registrations.count = 1u64;
+
+    // Negative twin: ungranted network in retain_reach -> ADMISSION_NON_ORDINARY_DEPENDENCY.
+    |adapter|::set_build_grants(@mutable host, false, false);
+    mutable cl_deny: |closure|::Closure = |closure|::Closure { .. };
+    |closure|::retain_requests_scoped(@mutable cl_deny, @host, @buffers.session_buffers.host_bufs, @buffers.session_buffers.activation, true, false);
+    check(cl_deny.requires_admission && cl_deny.admission_reason == |closure|::ADMISSION_NON_ORDINARY_DEPENDENCY);
+
+    // Positive twin: granted network in retain_reach -> admitted cleanly.
+    |adapter|::set_build_grants(@mutable host, true, false);
+    mutable cl_ok: |closure|::Closure = |closure|::Closure { .. };
+    |closure|::retain_requests_scoped(@mutable cl_ok, @host, @buffers.session_buffers.host_bufs, @buffers.session_buffers.activation, true, false);
+    check(!cl_ok.requires_admission && cl_ok.admission_reason == |closure|::ADMISSION_NONE);
 }
