@@ -729,7 +729,7 @@ public machine test_interior_state_scan_reports_an_unreadable_configured_root()
     let root: @[u8] = |byte_buffer|::buffer_as_bytes(@scratch);
     mutable violations: |text_list|::TextList = |text_list|::text_list_create();
     blocks? |ratchet|::checking_interior_state_violations(root, @mutable violations);
-    require_equal_u64(|text_list|::text_list_count(@violations), 3u64);
+    require_equal_u64(|text_list|::text_list_count(@violations), 4u64);
 
     require_true(blocks? write_relative_file(
         root,
@@ -738,8 +738,13 @@ public machine test_interior_state_scan_reports_an_unreadable_configured_root()
     ));
     require_true(blocks? write_relative_file(
         root,
-        "source-rust/subsystems/compiler/source-to-chi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/clean.rs",
+        "source-rust/subsystems/compiler/source-to-chi/pipeline/02_extract/05_prepared-typed-trees-to-chi/clean.rs",
         "fn b() {}\n"
+    ));
+    require_true(blocks? write_relative_file(
+        root,
+        "source-rust/subsystems/compiler/chi-to-psi/pipeline/00_lower/00_chi-to-lowered-program/clean.rs",
+        "fn c() {}\n"
     ));
     require_true(blocks? write_relative_file(
         root,

@@ -97,7 +97,12 @@ pub(in super::super) fn close_and_check_target_dependency_reach(
         );
     let mut req_by_owner: Vec<_> = lowered_requirements
         .iter()
-        .map(|row| (row.requirement.owner, row.boundary))
+        .filter_map(|row| {
+            Some((
+                symbol_resolved_trees::side_table::SymbolId::new(row.requirement.owner_symbol)?,
+                row.boundary,
+            ))
+        })
         .collect();
     req_by_owner.sort_unstable_by_key(|&(owner, _)| owner);
     let imported_calls = if reach_policy.edges.is_empty() {

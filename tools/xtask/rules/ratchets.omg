@@ -244,8 +244,9 @@ machine checking_state_root(
 {
     transition root_index {
         0u64 -> "source-rust/subsystems/compiler/source-to-chi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees",
-        1u64 -> "source-rust/subsystems/compiler/source-to-chi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program",
-        2u64 -> "source-rust/subsystems/compiler/chi-to-psi/pipeline/01_check/01_lowered-program-to-checked-program",
+        1u64 -> "source-rust/subsystems/compiler/source-to-chi/pipeline/02_extract/05_prepared-typed-trees-to-chi",
+        2u64 -> "source-rust/subsystems/compiler/chi-to-psi/pipeline/00_lower/00_chi-to-lowered-program",
+        3u64 -> "source-rust/subsystems/compiler/chi-to-psi/pipeline/01_check/01_lowered-program-to-checked-program",
         _ -> ""
     }
 }
@@ -268,7 +269,7 @@ machine path_under_any_checking_root(
     path_under_dir(relative_path, checking_state_root(0u64)) || path_under_dir(relative_path, checking_state_root(1u64)) || path_under_dir(
         relative_path,
         checking_state_root(2u64)
-    )
+    ) || path_under_dir(relative_path, checking_state_root(3u64))
 }
 
 public machine release_all_ratchet_maps(
@@ -1675,7 +1676,7 @@ public machine checking_interior_state_violations(
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
     {
-        match directory_index >= 3u64 {
+        match directory_index >= 4u64 {
             true -> {},
             false -> {
                 let joined_directory: |byte_buffer|::ByteBuffer = |host_io|::path_join(repo_root, checking_state_root(directory_index));
@@ -1690,7 +1691,7 @@ public machine checking_interior_state_violations(
                 |byte_buffer|::buffer_release(move joined_directory);
             }
         };
-        transition directory_index >= 3u64 {
+        transition directory_index >= 4u64 {
             true -> {},
             false -> blocks? gather_checking_directories(repo_root, directory_index + 1u64, collected_files, output_violations)
         }
@@ -1882,7 +1883,7 @@ public machine compute_all_ratchet_counts(
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
     {
-        match root_index >= 3u64 {
+        match root_index >= 4u64 {
             true -> {},
             false -> {
                 let directory: @[u8] = checking_state_root(root_index);
@@ -1892,7 +1893,7 @@ public machine compute_all_ratchet_counts(
                 };
             }
         };
-        transition root_index >= 3u64 {
+        transition root_index >= 4u64 {
             true -> {},
             false -> blocks? check_interior_roots(repo_root, root_index + 1u64, violations)
         }

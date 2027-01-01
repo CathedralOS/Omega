@@ -23,18 +23,22 @@ use artifacts::compile_timings::{BoundaryCounts, StageMeta, source as stages};
 use checked_program_to_psi::{
     AcceptedTerminalSummary, PreparedTerminalPublication, ProducedTerminalProgram,
 };
+use chi_internal::handoff::{LoweredSideTableBodies, SideTableLoweredOutput};
+use chi_to_lowered_program::{
+    FinishedPreludeStorageLedger, SideTableFinishExtractedOptions, SideTableFinishRequest,
+    finish_extracted_side_table_bodies, finish_lowered_side_table_compilation,
+};
 use diagnostics::{Diagnostic, DiagnosticStage};
 use lowered_program_to_checked_program::{
     AcceptedAdvisories, CheckedPublication, PublicationJudgmentRequest, PublicationRejection,
     judge_publication, judge_publication_with_analyses, with_slow_check_timings,
 };
 use prepared_source::side_table::PreparedSideTable;
-use prepared_typed_trees_to_lowered_program::side_table_lowering::{
-    LoweredSideTableBodies, SideTableFinishRequest, SideTableLoweredOutput,
-    finish_lowered_side_table_compilation,
-};
-use prepared_typed_trees_to_lowered_program::{
-    SideTableLoweringInput, SideTableLoweringRequest, lower_side_table_compilation,
+use prepared_typed_trees_to_chi::{
+    BuildPreludeDeclarations, ClosedNativeSpecialization, PreparedProviderSelection,
+    SideTableCallingPolicySpec, SideTableEntryScope, SideTableExtractRequest,
+    SideTableLoweringInput, SideTableTarget, build_source_origin_map,
+    extract_side_table_bodies_with_tail_plan,
 };
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -147,6 +151,79 @@ pub(crate) fn lowering_diagnostics(refusal: terminal_check_tables::Refusal) -> V
     };
     diagnostic.source_span = refusal.source_span;
     DiagnosticStage::Lowering.attribute(vec![diagnostic])
+}
+
+/// Optional Build-prelude reuse handles supplied across extraction (`source-to-chi`)
+/// and lowering (`chi-to-psi`) for activations sharing one immutable `BuildPrelude`.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct BuildPreludeLoweringReuse<'a> {
+    pub declarations: Option<&'a BuildPreludeDeclarations>,
+    pub finished_storage: Option<&'a FinishedPreludeStorageLedger>,
+}
+
+/// Driver-level Stage 05 request spanning extraction (`prepared-typed-trees-to-chi`)
+/// and lowering (`chi-to-lowered-program`).
+#[derive(Default)]
+pub(crate) struct SideTableLoweringRequest<'a> {
+    pub sources: Option<&'a crate::source_inputs::SourceMap>,
+    pub target: SideTableTarget<'a>,
+    pub entry_scope: SideTableEntryScope,
+    pub extra_root_symbols: &'a [u32],
+    pub provider_conformance_symbols: &'a [(u32, bool)],
+    pub calling_policy_specs: &'a [SideTableCallingPolicySpec],
+    pub prepared_provider_selections: &'a [PreparedProviderSelection],
+    pub closed_native_specializations: &'a [ClosedNativeSpecialization],
+    pub selected_mathematical_exports:
+        &'a [terminal_check_tables::mathematics::MathematicalExportSelection],
+    pub publication: terminal_codec::TerminalPublication,
+    pub collect_mathematics: bool,
+    pub prelude_reuse: BuildPreludeLoweringReuse<'a>,
+}
+
+/// Runs Stage 05 extraction (`source-to-chi`) followed by Stage 00 lowering
+/// (`chi-to-psi`), recording any newly captured Build-prelude tail plan.
+pub(crate) fn lower_side_table_compilation(
+    input: SideTableLoweringInput<'_>,
+    request: SideTableLoweringRequest<'_>,
+) -> terminal_check_tables::Checked<SideTableLoweredOutput> {
+    let origin_map = request.sources.map(build_source_origin_map);
+    let extract_request = SideTableExtractRequest {
+        sources: request.sources,
+        target: request.target,
+        entry_scope: request.entry_scope,
+        extra_root_symbols: request.extra_root_symbols,
+        provider_conformance_symbols: request.provider_conformance_symbols,
+        calling_policy_specs: request.calling_policy_specs,
+        prepared_provider_selections: request.prepared_provider_selections,
+        closed_native_specializations: request.closed_native_specializations,
+        selected_mathematical_exports: request.selected_mathematical_exports,
+        publication: request.publication,
+        collect_mathematics: request.collect_mathematics,
+        prelude_declarations: request.prelude_reuse.declarations,
+    };
+    let (extracted, pending) = extract_side_table_bodies_with_tail_plan(input, &extract_request)?;
+    let bodies = finish_extracted_side_table_bodies(
+        extracted,
+        SideTableFinishExtractedOptions {
+            sources: origin_map.as_ref(),
+            prelude_ledger: request.prelude_reuse.finished_storage,
+        },
+    )?;
+    let mut output = finish_lowered_side_table_compilation(
+        bodies,
+        SideTableFinishRequest {
+            sources: origin_map.as_ref(),
+            prelude_ledger: request.prelude_reuse.finished_storage,
+        },
+    )?;
+    if let (Some(declarations), Some(pending), Some(captured)) = (
+        request.prelude_reuse.declarations,
+        pending,
+        output.captured_frozen_tail.take(),
+    ) {
+        declarations.record_tail_plan(pending, captured);
+    }
+    Ok(output)
 }
 
 /// Shared Stages `02 -> 07` driver bound to one [`FrontendMode`] and timing sink.

@@ -81,7 +81,7 @@ machine entry() -> u64 {
 }
 "#,
     );
-    crate::lowering::side_table_lowering::populate_side_table_proof_scope(
+    chi_to_lowered_program::populate_side_table_proof_scope(
         &mut input,
         semantic_vocabulary::compiler_evaluation::DeclarationCustody::UnownedUser,
         None,

@@ -1,7 +1,7 @@
 pub(crate) fn build_side_table_dependency_calls(
     elaboration: &terminal_check_tables::program::Elaboration,
     module: &terminal_psi::TerminalModule,
-    collected_calls: &[prepared_typed_trees_to_lowered_program::SideTableCallSite],
+    collected_calls: &[prepared_typed_trees_to_chi::SideTableCallSite],
     imports: &[crate::source_symbols::SourceScopedTopLevelBinding],
 ) -> Vec<lowered_source_publication::SourceDependencyCallSummary> {
     use semantic_vocabulary::{

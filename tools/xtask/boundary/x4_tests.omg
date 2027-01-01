@@ -165,7 +165,7 @@ machine test_static_tables(
         |support|::IndexLookup::Missing -> false
     };
     let source_pipeline_matched: bool8 = source_stage_matched && |linear_pipeline|::links_another_source_stage(
-        "source-rust/subsystems/compiler/source-to-chi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program",
+        "source-rust/subsystems/compiler/source-to-chi/pipeline/02_extract/05_prepared-typed-trees-to-chi",
         "source-rust/subsystems/compiler/source-to-chi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees"
     ) && |linear_pipeline|::forbidden_frontend(
         "source-rust/subsystems/compiler/source-to-chi/source-syntax",
@@ -1185,8 +1185,11 @@ public machine stage06_and_stage07_forbid_syntax_trees_and_source_symbol_table()
     ) && |linear_pipeline|::forbidden_frontend(|paths|::psi_stage_at(7u64), |paths|::frontend_at(3u64)) && |linear_pipeline|::forbidden_frontend(
         |paths|::psi_stage_at(7u64),
         source_symbol_table
-    ) && !|linear_pipeline|::forbidden_frontend(|paths|::psi_stage_at(7u64), checked_program) && !|linear_pipeline|::forbidden_frontend(
-        |paths|::psi_stage_at(7u64),
+    ) && |linear_pipeline|::forbidden_frontend(|paths|::psi_stage_at(8u64), |paths|::frontend_at(3u64)) && |linear_pipeline|::forbidden_frontend(
+        |paths|::psi_stage_at(8u64),
+        source_symbol_table
+    ) && !|linear_pipeline|::forbidden_frontend(|paths|::psi_stage_at(8u64), checked_program) && !|linear_pipeline|::forbidden_frontend(
+        |paths|::psi_stage_at(8u64),
         provider_choice_inputs
     );
     |x4_tests_helpers|::require_true(matched);

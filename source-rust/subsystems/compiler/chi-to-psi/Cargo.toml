@@ -12,6 +12,8 @@ checked-program = { path = "representations/checked-program" }
 checked-program-to-psi = { path = "pipeline/02_publish/02_checked-program-to-psi", default-features = false }
 chi = { path = "../chi", default-features = false }
 chi-admission = { path = "../chi/admission" }
+chi-internal = { path = "../chi/internal" }
+chi-to-lowered-program = { path = "pipeline/00_lower/00_chi-to-lowered-program" }
 chi-wire = { path = "../chi/wire" }
 lowered-program-to-checked-program = { path = "pipeline/01_check/01_lowered-program-to-checked-program" }
 lowered-source-publication = { path = "representations/lowered-source-publication", default-features = false }

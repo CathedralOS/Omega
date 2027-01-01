@@ -1,0 +1,37 @@
+[package]
+name = "chi-internal"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+autotests = false
+autoexamples = false
+autobenches = false
+
+[dependencies]
+access-admission = { path = "../../psi/access/validated-placements" }
+access-vocabulary = { path = "../../psi/access/policies" }
+application-identity = { path = "../../psi/identities/applications" }
+arena = { path = "../../../../foundation/arena" }
+bignum = { path = "../../../../foundation/bignum" }
+diagnostics = { path = "../../../../foundation/diagnostics" }
+language-core = { path = "../../foundation/language-core" }
+layout-plans = { path = "../../psi/layouts/geometry" }
+lowered-source-publication = { path = "../../chi-to-psi/representations/lowered-source-publication" }
+mathematical-kernel = { path = "../../psi/semantics/proofs/mathematical" }
+numeric-literals = { path = "../../foundation/numeric-literals" }
+numerics = { path = "../../foundation/numerics" }
+proof-admission = { path = "../../psi/semantics/proofs/bounded" }
+proof-applications = { path = "../../psi/proofs/applications" }
+schema-reflection = { path = "../../psi/types/reflection" }
+semantic-vocabulary = { path = "../../foundation/semantic-records" }
+service-surface = { path = "../../psi/interfaces/service-surface" }
+source-declarations = { path = "../../source-to-chi/representations/symbol-resolved-trees/declarations" }
+source-provenance = { path = "../../foundation/source-provenance" }
+source-text = { path = "../../../../foundation/source-text" }
+symbols = { path = "../../foundation/declaration-identity" }
+terminal-check-tables = { path = "../../chi-to-psi/representations/lowered-program" }
+terminal-codec = { path = "../../psi/artifact/codec" }
+terminal-psi = { path = "../../psi" }
+terminal-semantics = { path = "../../psi/semantics" }
+wire = { path = "../../../../foundation/wire" }
+worker-budget = { path = "../../foundation/worker-budget" }

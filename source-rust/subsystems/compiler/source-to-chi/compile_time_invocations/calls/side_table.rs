@@ -1,14 +1,13 @@
 // Plans closed compile-time calls and executes lowered entry specializations in `terminal_interpreter` over frozen side-tables.
 
+use crate::driver::frontend_pipeline::{SideTableLoweringRequest, lower_side_table_compilation};
 use artifacts::compile_timings::CompileTimings;
 use checked_program_to_psi::publish_checked_program;
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use lowered_program_to_checked_program::judge_publication;
 use prepared_source::side_table::SpecId;
-use prepared_typed_trees_to_lowered_program::side_table_lowering::PreparedProviderSelection;
-use prepared_typed_trees_to_lowered_program::{
-    SideTableEntryScope, SideTableLoweringInput, SideTableLoweringRequest,
-    lower_side_table_compilation,
+use prepared_typed_trees_to_chi::{
+    PreparedProviderSelection, SideTableEntryScope, SideTableLoweringInput,
 };
 use symbol_resolved_trees_to_typed_trees::LATE_CODE_LAYOUT_REASON;
 use terminal_check_tables::program::Elaboration;

@@ -41,8 +41,9 @@ use language_core::bundled_files::BundledFile;
 use lowered_program_to_checked_program::{AcceptedAdvisories, CheckedPublication, ProofWorkPolicy};
 use optimization::PsiOptimizationSelections;
 use prepared_source::side_table::SpecId;
-use prepared_typed_trees_to_lowered_program::{
-    SideTableEntryScope, SideTableLoweringInput, SideTableLoweringRequest,
+use prepared_typed_trees_to_chi::{
+    SideTableEntryScope, SideTableExtractRequest, SideTableLoweringInput, build_source_origin_map,
+    extract_side_table_bodies, extract_side_table_declaration_forms,
 };
 use syntax_trees_to_symbol_resolved_trees::{ResolutionRequest, resolve_to_side_table};
 use terminal_check_tables::{PreparedCompilation, RootPurpose, TerminalCompilation};
@@ -750,7 +751,8 @@ pub(crate) fn lower_syntax_with_pipeline(
     // Stage 05a: lower bodies and pre-extract post-storage metadata, compute
     // declaration forms, then drop frozen syntax and Stages 02–04 side-tables
     // before Stage 05b storage elaboration runs.
-    let (bodies, providers) = if let Some(files) = files.as_deref() {
+    let source_origin_map = files.as_deref().map(build_source_origin_map);
+    let bodies = if let Some(files) = files.as_deref() {
         let mut providers = Vec::new();
         let mut symbols = Vec::new();
         super::compile_product::collect_user_providers(
@@ -779,53 +781,39 @@ pub(crate) fn lower_syntax_with_pipeline(
                 "standalone providers require a program entry",
             )]);
         }
-        let bodies =
-            prepared_typed_trees_to_lowered_program::side_table_lowering::lower_side_table_bodies(
-                SideTableLoweringInput {
-                    syntax: &typed_program.ast,
-                    dense_index: &typed_program.dense_index,
-                    resolved: &typed_program.resolved,
-                    typed: &typed_program.typed,
-                    prepared: &prepared,
-                    entry_specialization: if providers.is_empty() {
-                        entry_specialization
-                    } else {
-                        entry
-                    },
+        let extracted = extract_side_table_bodies(
+            SideTableLoweringInput {
+                syntax: &typed_program.ast,
+                dense_index: &typed_program.dense_index,
+                resolved: &typed_program.resolved,
+                typed: &typed_program.typed,
+                prepared: &prepared,
+                entry_specialization: if providers.is_empty() {
+                    entry_specialization
+                } else {
+                    entry
                 },
-                SideTableLoweringRequest {
-                    sources: Some(files),
-                    entry_scope: SideTableEntryScope::ProductOrPrimaryFile,
-                    provider_conformance_symbols: &symbols,
-                    prepared_provider_selections: &providers,
-                    collect_mathematics: true,
-                    ..Default::default()
-                },
-            )
-            .map_err(lowering_diagnostics)?;
-        (bodies, providers)
+            },
+            &SideTableExtractRequest {
+                sources: Some(files),
+                entry_scope: SideTableEntryScope::ProductOrPrimaryFile,
+                provider_conformance_symbols: &symbols,
+                prepared_provider_selections: &providers,
+                collect_mathematics: true,
+                ..Default::default()
+            },
+        )
+        .map_err(lowering_diagnostics)?;
+        chi_to_lowered_program::finish_extracted_side_table_bodies(
+            extracted,
+            chi_to_lowered_program::SideTableFinishExtractedOptions {
+                sources: source_origin_map.as_ref(),
+                prelude_ledger: None,
+            },
+        )
+        .map_err(lowering_diagnostics)?
     } else {
-        let bodies =
-            prepared_typed_trees_to_lowered_program::side_table_lowering::lower_side_table_bodies(
-                SideTableLoweringInput {
-                    syntax: &typed_program.ast,
-                    dense_index: &typed_program.dense_index,
-                    resolved: &typed_program.resolved,
-                    typed: &typed_program.typed,
-                    prepared: &prepared,
-                    entry_specialization,
-                },
-                SideTableLoweringRequest {
-                    entry_scope: SideTableEntryScope::PrimaryFile,
-                    collect_mathematics: true,
-                    ..Default::default()
-                },
-            )
-            .map_err(lowering_diagnostics)?;
-        (bodies, Vec::new())
-    };
-    let declaration_forms =
-        prepared_typed_trees_to_lowered_program::lower_side_table_declaration_forms(
+        let extracted = extract_side_table_bodies(
             SideTableLoweringInput {
                 syntax: &typed_program.ast,
                 dense_index: &typed_program.dense_index,
@@ -834,29 +822,54 @@ pub(crate) fn lower_syntax_with_pipeline(
                 prepared: &prepared,
                 entry_specialization,
             },
-            prepared_typed_trees_to_lowered_program::SideTableTarget::default(),
+            &SideTableExtractRequest {
+                entry_scope: SideTableEntryScope::PrimaryFile,
+                collect_mathematics: true,
+                ..Default::default()
+            },
         )
-        .map_err(lowering_diagnostics);
+        .map_err(lowering_diagnostics)?;
+        chi_to_lowered_program::finish_extracted_side_table_bodies(
+            extracted,
+            chi_to_lowered_program::SideTableFinishExtractedOptions {
+                sources: source_origin_map.as_ref(),
+                prelude_ledger: None,
+            },
+        )
+        .map_err(lowering_diagnostics)?
+    };
+    let declaration_forms = extract_side_table_declaration_forms(
+        SideTableLoweringInput {
+            syntax: &typed_program.ast,
+            dense_index: &typed_program.dense_index,
+            resolved: &typed_program.resolved,
+            typed: &typed_program.typed,
+            prepared: &prepared,
+            entry_specialization,
+        },
+        prepared_typed_trees_to_chi::SideTableTarget::default(),
+    )
+    .and_then(chi_to_lowered_program::lower_extracted_declaration_forms)
+    .map_err(lowering_diagnostics);
     drop(prepared);
     drop(typed_program);
 
     let lowered = pipeline.stage05_finish_lowered(
         bodies,
-        prepared_typed_trees_to_lowered_program::side_table_lowering::SideTableFinishRequest {
-            sources: files.as_deref(),
-            prepared_provider_selections: &providers,
-            prelude_reuse: Default::default(),
+        chi_to_lowered_program::SideTableFinishRequest {
+            sources: source_origin_map.as_ref(),
+            prelude_ledger: None,
         },
         stats.prepared.machine_count,
         std::time::Duration::ZERO,
     )?;
     let mut elaboration = lowered.elaboration;
-    if let Some(files) = files.as_deref() {
+    if let Some(origin_map) = source_origin_map.as_ref() {
         // Resolve callable owners before dropping the standalone source map.
-        prepared_typed_trees_to_lowered_program::side_table_lowering::populate_side_table_proof_scope(
+        chi_to_lowered_program::populate_side_table_proof_scope(
             &mut elaboration,
             semantic_vocabulary::compiler_evaluation::DeclarationCustody::UnownedUser,
-            Some((&lowered.extra_roots, files)),
+            Some((&lowered.extra_roots, origin_map)),
         );
     }
     let mathematics = lowered.mathematics;

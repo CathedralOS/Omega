@@ -262,9 +262,9 @@ public machine text_reader(
 public const SHARED_PSI_COUNT: u64 = 2u64;
 public const PSI_CONSUMERS_COUNT: u64 = 4u64;
 public const PERMITTED_OWNERS_COUNT: u64 = 13u64;
-public const PSI_STAGES_COUNT: u64 = 8u64;
+public const PSI_STAGES_COUNT: u64 = 9u64;
 public const SOURCE_TO_CHI_STAGES_COUNT: u64 = 6u64;
-public const CHI_TO_PSI_STAGES_COUNT: u64 = 2u64;
+public const CHI_TO_PSI_STAGES_COUNT: u64 = 3u64;
 public const NATIVE_STAGES_COUNT: u64 = 5u64;
 public const FRONTEND_COUNT: u64 = 4u64;
 public const FRONTEND_OPERATIONS_COUNT: u64 = 2u64;
@@ -357,17 +357,18 @@ public machine psi_stage_at(
 ) -> @[u8]
     reaches none
 {
-    let items: [@[u8]; 8] = [
+    let items: [@[u8]; 9] = [
         frontend_at(0u64),
         frontend_at(1u64),
         "source-rust/subsystems/compiler/source-to-chi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees",
         "source-rust/subsystems/compiler/source-to-chi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees",
         "source-rust/subsystems/compiler/source-to-chi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees",
-        "source-rust/subsystems/compiler/source-to-chi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program",
+        "source-rust/subsystems/compiler/source-to-chi/pipeline/02_extract/05_prepared-typed-trees-to-chi",
+        "source-rust/subsystems/compiler/chi-to-psi/pipeline/00_lower/00_chi-to-lowered-program",
         "source-rust/subsystems/compiler/chi-to-psi/pipeline/01_check/01_lowered-program-to-checked-program",
         "source-rust/subsystems/compiler/chi-to-psi/pipeline/02_publish/02_checked-program-to-psi"
     ];
-    transition entry_index < 8u64 {
+    transition entry_index < 9u64 {
         true -> items[entry_index],
         false -> ""
     }

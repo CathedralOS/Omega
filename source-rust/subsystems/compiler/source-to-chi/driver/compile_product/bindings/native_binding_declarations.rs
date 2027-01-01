@@ -37,8 +37,8 @@ pub(in super::super) enum NativeBindingOrigin {
     },
 }
 
-use prepared_typed_trees_to_lowered_program::side_table_lowering::{
-    BoundaryRequirement, BoundaryServiceFact,
+use prepared_typed_trees_to_chi::side_table_lowering::{
+    BoundaryRequirement, BoundaryServiceFact, boundary_service_fact_from_trait,
 };
 use source_text::{SourceId, SourceSpan};
 use std::sync::Arc;
@@ -622,7 +622,7 @@ impl<'syntax> BoundaryServices<'syntax> {
         }
         let fact = &mut self.facts[index];
         if fact.is_none() {
-            *fact = Some(Arc::new(BoundaryServiceFact::new(
+            *fact = Some(Arc::new(boundary_service_fact_from_trait(
                 syntax,
                 self.dense,
                 self.resolved,
@@ -633,7 +633,7 @@ impl<'syntax> BoundaryServices<'syntax> {
         }
         let service = fact.as_ref().ok_or("missing boundary service")?.clone();
         service
-            .method(requirement)
+            .method(requirement.key())
             .ok_or("missing boundary method")?;
         let member = self
             .resolved
@@ -682,7 +682,7 @@ impl ResolvedRequirement {
             return identity;
         }
         self.service
-            .identity(self.requirement)
+            .identity(self.requirement.key())
             .expect("admitted boundary method")
     }
 }
@@ -1137,7 +1137,7 @@ mod side_table_commitment_tests {
             constants: Vec::new(),
             callbacks: Vec::new(),
             service: semantic_vocabulary::ServiceId::new(1).unwrap(),
-            requirement: collision.requirement,
+            requirement: collision.requirement.key(),
             boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
         }];
         assert_eq!(

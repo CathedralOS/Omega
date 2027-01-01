@@ -17,6 +17,7 @@ use checked_program_to_psi as production;
 use checked_program_to_psi::ProducedTerminalProgram;
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use prepared_source::ConstantRead;
+use prepared_typed_trees_to_chi::DeclaredBoundaryMethodExt;
 use semantic_vocabulary::PackageKeyIdentity;
 pub(super) mod imports;
 mod prelude;
@@ -403,7 +404,7 @@ impl SideTableBuildInterval {
             AdvisoryRequest, PublicationJudgmentRequest, VerifiedPreludeRequest,
         };
         use prepared_source::side_table::SpecId;
-        use prepared_typed_trees_to_lowered_program::SideTableLoweringInput;
+        use prepared_typed_trees_to_chi::SideTableLoweringInput;
         use syntax_trees::item::Item;
 
         let entry_item = match entry {
@@ -524,7 +525,7 @@ impl SideTableBuildInterval {
                 let declarations = appended_prefix
                     .as_deref()
                     .and_then(|prefix| prefix.lowered_declarations());
-                prepared_typed_trees_to_lowered_program::BuildPreludeLoweringReuse {
+                crate::driver::frontend_pipeline::BuildPreludeLoweringReuse {
                     declarations,
                     finished_storage: Some(shared.finished_prelude_storage()),
                 }
@@ -535,7 +536,7 @@ impl SideTableBuildInterval {
             timings,
         );
         // Stage 05: lower to canonical Terminal Psi and drop all frontend tables at the cliff.
-        let prepared_typed_trees_to_lowered_program::SideTableLoweredOutput {
+        let chi_internal::handoff::SideTableLoweredOutput {
             elaboration,
             calls: collected_calls,
             ..
@@ -548,7 +549,7 @@ impl SideTableBuildInterval {
                 prepared: &prepared,
                 entry_specialization: Some(entry_specialization),
             },
-            prepared_typed_trees_to_lowered_program::SideTableLoweringRequest {
+            crate::driver::frontend_pipeline::SideTableLoweringRequest {
                 sources: Some(files.as_ref()),
                 provider_conformance_symbols: &provider_conformance_symbols,
                 prepared_provider_selections: &prepared_provider_selections,
@@ -712,13 +713,11 @@ impl SideTableBuildInterval {
     ) -> Result<
         (
             Vec<(u32, bool)>,
-            Vec<
-                prepared_typed_trees_to_lowered_program::side_table_lowering::PreparedProviderSelection,
-            >,
+            Vec<prepared_typed_trees_to_chi::side_table_lowering::PreparedProviderSelection>,
         ),
         Vec<Diagnostic>,
-    >{
-        use prepared_typed_trees_to_lowered_program::side_table_lowering::{
+    > {
+        use prepared_typed_trees_to_chi::side_table_lowering::{
             DeclaredBoundaryMethod, PreparedProviderSelection,
         };
         use semantic_vocabulary::source_selections::ProductTarget;
@@ -862,7 +861,7 @@ impl SideTableBuildInterval {
 
     fn prepare_bodies(
         &self,
-        prepared_provider_selections: &[prepared_typed_trees_to_lowered_program::side_table_lowering::PreparedProviderSelection],
+        prepared_provider_selections: &[prepared_typed_trees_to_chi::side_table_lowering::PreparedProviderSelection],
         timings: &mut CompileTimings,
     ) -> Result<(prepared_source::side_table::PreparedSideTable, bool), Vec<Diagnostic>> {
         let program = &self.program;
@@ -900,12 +899,11 @@ impl SideTableBuildInterval {
         &self,
         prepared: &prepared_source::side_table::PreparedSideTable,
         provider_conformance_symbols: &[(u32, bool)],
-        prepared_provider_selections: &[prepared_typed_trees_to_lowered_program::side_table_lowering::PreparedProviderSelection],
+        prepared_provider_selections: &[prepared_typed_trees_to_chi::side_table_lowering::PreparedProviderSelection],
         timings: &mut CompileTimings,
     ) -> Result<LoweredBuildSubject, Vec<Diagnostic>> {
-        use prepared_typed_trees_to_lowered_program::{
-            SideTableLoweringInput, SideTableLoweringRequest,
-        };
+        use crate::driver::frontend_pipeline::SideTableLoweringRequest;
+        use prepared_typed_trees_to_chi::SideTableLoweringInput;
 
         let Self {
             program,

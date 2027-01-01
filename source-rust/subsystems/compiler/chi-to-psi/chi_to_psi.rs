@@ -9,6 +9,8 @@ pub use checked_program as checked;
 pub use checked_program_to_psi as publish;
 pub use chi;
 pub use chi_admission as admission;
+pub use chi_internal as internal;
+pub use chi_to_lowered_program as lower;
 pub use chi_wire as wire;
 pub use lowered_program_to_checked_program::{
     AutomaticDischargeMode, ProofSession, warm_integer_proof_prefix,

@@ -1,0 +1,170 @@
+// Read-side representation of value-indexed data families, their inductive
+// theorems, and running-machine evidence constructions and index-equality
+// obligations for the mathematical signature builder
+// (wiki/spec/proofs/inductive_profile.md, "Derived indexed families").
+
+use semantic_vocabulary::{
+    IntegerType, Proposition, StructuralCaseId, StructuralFieldId, StructuralTypeId,
+};
+use source_text::SourceSpan;
+use symbols::SymbolHandle;
+
+/// What a machine that runs does with evidence of indexed data: each value
+/// it builds, checked to be passed and held only at the index it has.
+#[derive(Debug, Clone)]
+pub struct EvidenceUse {
+    pub machine: SymbolHandle,
+    pub name: std::sync::Arc<str>,
+    /// The machine's value parameters, in declared order.
+    pub parameters: Vec<FamilyValue>,
+    /// What the machine requires of its value parameters: parameter `i` is
+    /// the scalar value numbered `i + 1`. A requirement about anything else
+    /// is left out; it is no hypothesis here.
+    pub requires: Vec<Proposition>,
+    pub constructions: Vec<Construction>,
+    pub index_equalities: Vec<IndexEquality>,
+}
+
+/// One index equality obligation between two computed indices of the same
+/// indexed family, proved via `LawProof::Integers`.
+#[derive(Debug, Clone)]
+pub struct IndexEquality {
+    pub left: EvidenceTerm,
+    pub right: EvidenceTerm,
+    pub source: Option<SourceSpan>,
+}
+
+/// One value of indexed data a machine builds with a case literal.
+#[derive(Debug, Clone)]
+pub struct Construction {
+    pub record: StructuralTypeId,
+    /// The case's position in the family.
+    pub case: usize,
+    /// The index the value is declared at.
+    pub at: Vec<EvidenceTerm>,
+    /// The payload values, in declared order.
+    pub payload: Vec<EvidenceTerm>,
+    pub source: Option<SourceSpan>,
+}
+
+/// An index or payload value where a running machine names evidence: one
+/// of the machine's own value parameters, a number, or integer arithmetic.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EvidenceTerm {
+    Parameter(u32),
+    Literal(i128),
+}
+
+/// A data declaration indexed by values, as the signature needs it.
+#[derive(Debug, Clone)]
+pub struct FamilyRecord {
+    pub record: StructuralTypeId,
+    pub declaration: SymbolHandle,
+    /// The declaration's value parameters, in declared order.
+    pub indices: Vec<FamilyValue>,
+    /// The declaration's type parameters, each with its position among all
+    /// the declared parameters. No clause of the family can say anything of
+    /// a value of such a type and no index depends on one, so the
+    /// signature's family leaves them out: forgetting the types and the
+    /// values of them maps every value of the declared data to a value of
+    /// that family at the same index, and a theorem about the indices holds
+    /// whatever the types are. That the types agree where evidence is built
+    /// or passed is typed preparation's check, as for any generic data.
+    pub types: Vec<(u32, SymbolHandle)>,
+    pub cases: Vec<FamilyCase>,
+    /// The declaration's `requires`: the value itself is the data subject,
+    /// and parameter `i` is the scalar value numbered `i + 1`.
+    pub requires: Vec<Proposition>,
+}
+
+/// An index of a family or a payload value of one of its cases.
+#[derive(Debug, Clone)]
+pub struct FamilyValue {
+    pub name: std::sync::Arc<str>,
+    pub domain: FamilyDomain,
+    /// The field of the case this value is, for a payload value.
+    pub field: Option<StructuralFieldId>,
+}
+
+/// What an index or a payload value of a family ranges over: an integer,
+/// or mathematical data (`data Lookup<C: Ctx, T: Ty>`, a derivation indexed
+/// by a context and a type).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FamilyDomain {
+    Integer(IntegerType),
+}
+
+impl FamilyValue {
+    /// The integer type the value holds, when it is an integer.
+    pub fn integer(&self) -> Option<IntegerType> {
+        match self.domain {
+            FamilyDomain::Integer(integer) => Some(integer),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct FamilyCase {
+    pub name: std::sync::Arc<str>,
+    pub case: StructuralCaseId,
+    /// The payload fields that are values, in declared order.
+    pub payload: Vec<FamilyValue>,
+    /// The payload fields that are values of the family itself, in declared
+    /// order.
+    pub children: Vec<FamilyChild>,
+}
+
+/// A value of the family held by one of its cases.
+#[derive(Debug, Clone)]
+pub struct FamilyChild {
+    /// The index the child sits at: one term per index of the family.
+    pub at: Vec<FamilyTerm>,
+}
+
+/// What a type argument of the family is, where a case or a formal names
+/// the family at arguments.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FamilyTerm {
+    /// The payload value at this position of the case that holds the child.
+    Payload(u32),
+}
+
+/// A theorem over a family, as the signature needs it.
+#[derive(Debug, Clone)]
+pub struct FamilyTheorem {
+    pub record: StructuralTypeId,
+    /// What the theorem guarantees of the indices: index `i` is the scalar
+    /// value numbered `i + 1`, as in the family's `requires`.
+    pub ensures: Vec<Proposition>,
+    /// Each `ensures` clause as authored. A theorem over a family indexed
+    /// by data states no contract of its own signature, so the signature's
+    /// names do not hold these.
+    pub ensures_text: Vec<crate::ClauseText>,
+    /// One per case of the family, in declared order.
+    pub cases: Vec<FamilyTheoremCase>,
+    /// What the theorem is ranked on. A theorem that cites itself has a rank.
+    pub rank: Option<FamilyRank>,
+}
+
+/// What a theorem over indexed data is ranked on (`terminates by ..`).
+/// termination.md, "Ranking": a ranking view may be "a proper subtree",
+/// and contracts.md, "Citation and induction": "Proof/compile-time
+/// recursion may rank on mathematical structure".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FamilyRank {
+    /// One of the family's indices, by position, of an unsigned type
+    /// (`terminates by Length`). Each cited child's value of it is shown
+    /// to be smaller.
+    Index(u32),
+}
+
+/// What a theorem's body does in one case of the family.
+#[derive(Debug, Clone, Default)]
+pub struct FamilyTheoremCase {
+    /// What the step this case calls requires, over the indices and this
+    /// case's payload, written as the family's `requires` write them.
+    pub requires: Vec<Proposition>,
+    /// For each child of the case, whether the step cites the theorem at it.
+    pub cited: Vec<bool>,
+    pub source: Option<SourceSpan>,
+}

@@ -9,11 +9,11 @@ pub(in crate::driver) fn collect_user_providers(
     subject: Option<semantic_vocabulary::PackageKeyIdentity>,
     provider_conformance_symbols: &mut Vec<(u32, bool)>,
     prepared_provider_selections: &mut Vec<
-        prepared_typed_trees_to_lowered_program::side_table_lowering::PreparedProviderSelection,
+        prepared_typed_trees_to_chi::side_table_lowering::PreparedProviderSelection,
     >,
 ) -> Result<(), Vec<Diagnostic>> {
-    use prepared_typed_trees_to_lowered_program::side_table_lowering::{
-        DeclaredBoundaryMethod, PreparedProviderSelection,
+    use prepared_typed_trees_to_chi::side_table_lowering::{
+        DeclaredBoundaryMethod, DeclaredBoundaryMethodExt, PreparedProviderSelection,
     };
     let mut boundary_trait_by_symbol: Option<
         arena::FlatFnvMap<u32, syntax_trees::item::ItemHandle>,

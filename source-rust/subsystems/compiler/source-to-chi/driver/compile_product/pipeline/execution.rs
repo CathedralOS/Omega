@@ -26,12 +26,16 @@ use super::super::{
 };
 
 use artifacts::compile_timings::StageMeta;
-use prepared_typed_trees_to_lowered_program::side_table_lowering::{
-    SideTableFinishRequest, extract_side_table_bodies, finish_extracted_side_table_bodies,
+use chi_internal::handoff::SideTableLoweredOutput;
+use chi_to_lowered_program::{
+    SideTableFinishExtractedOptions, SideTableFinishRequest, finish_extracted_side_table_bodies,
+    lower_extracted_declaration_forms,
 };
-use prepared_typed_trees_to_lowered_program::{
-    SideTableEntryScope, SideTableLoweredOutput, SideTableLoweringInput, SideTableLoweringRequest,
-    lower_side_table_declaration_forms_for_sources,
+use prepared_typed_trees_to_chi::side_table_lowering::extract_side_table_bodies;
+use prepared_typed_trees_to_chi::{
+    DeclaredBoundaryMethodExt, SideTableEntryScope, SideTableExtractRequest,
+    SideTableLoweringInput, build_source_origin_map,
+    extract_side_table_declaration_forms_for_sources,
 };
 use std::time::Instant;
 use terminal_check_tables::{PreparedCompilation, TerminalCompilation};
@@ -548,12 +552,11 @@ pub(in super::super) fn compile_product_for_extent_target(
         boundary_schema: &'a str,
         entry_schema: semantic_vocabulary::ProgramEntrySchema,
         semantic_arrival_requirement: &'a str,
-        physical_entry:
-            Option<prepared_typed_trees_to_lowered_program::side_table_lowering::PhysicalEntry>,
+        physical_entry: Option<prepared_typed_trees_to_chi::side_table_lowering::PhysicalEntry>,
         physical_parameters:
-            Vec<prepared_typed_trees_to_lowered_program::side_table_lowering::PhysicalEntryType>,
+            Vec<prepared_typed_trees_to_chi::side_table_lowering::PhysicalEntryType>,
         physical_result:
-            Option<prepared_typed_trees_to_lowered_program::side_table_lowering::PhysicalEntryType>,
+            Option<prepared_typed_trees_to_chi::side_table_lowering::PhysicalEntryType>,
         physical_source_digest: [u8; 32],
         policy_symbol_id: Option<u32>,
         calling_origin: Option<terminal_check_tables::program::CallingOrigin>,
@@ -692,7 +695,7 @@ pub(in super::super) fn compile_product_for_extent_target(
                 ]
             })?;
             Ok(
-                prepared_typed_trees_to_lowered_program::SideTableOpaqueRepresentationInput {
+                prepared_typed_trees_to_chi::SideTableOpaqueRepresentationInput {
                     opaque_symbol_id: selection.opaque_symbol.raw(),
                     carrier_type_reference: selection.witness.carrier_type_reference,
                     application,
@@ -708,7 +711,7 @@ pub(in super::super) fn compile_product_for_extent_target(
         .iter()
         .map(|target| &target.numeric_support)
         .collect();
-    let target = prepared_typed_trees_to_lowered_program::SideTableTarget {
+    let target = prepared_typed_trees_to_chi::SideTableTarget {
         numeric_support: &numeric_support,
         address_type: targets.address_model.map_or_else(
             semantic_vocabulary::IntegerType::supported_address_representation,
@@ -854,7 +857,7 @@ pub(in super::super) fn compile_product_for_extent_target(
     }
     let inspected_subject_roots = inspection_start..extra_root_symbols.len();
 
-    use prepared_typed_trees_to_lowered_program::side_table_lowering::{
+    use prepared_typed_trees_to_chi::side_table_lowering::{
         DeclaredBoundaryMethod, PreparedProviderSelection, SideTableCallingPolicySpec,
         calling_policy_spec_for_trait,
     };
@@ -1168,9 +1171,13 @@ pub(in super::super) fn compile_product_for_extent_target(
         .map_err(|reason| vec![Diagnostic::error(reason)])?;
         if let Some(members) = selected_operator_member {
             methods.retain(|method| {
+                let signature = syntax_trees::item::StateSignatureHandle::from_parts(
+                    method.requirement.signature_index,
+                    method.requirement.signature_generation,
+                );
                 typed
                     .resolved
-                    .boundary_member(method.requirement.signature)
+                    .boundary_member(signature)
                     .is_some_and(|symbol| members.contains(&symbol))
             });
         }
@@ -1226,7 +1233,7 @@ pub(in super::super) fn compile_product_for_extent_target(
                 .iter()
                 .filter(|entry| entry.target_name == target_name)
                 .filter_map(|entry| entry.physical_entry.as_ref())
-                .find(|physical| physical.method.owner == selection.subject.symbol)
+                .find(|physical| physical.method.owner_symbol == selection.subject.symbol.raw())
                 .cloned();
             let (subject_type_args, _, subject_type_arg_domains) = selection
                 .subject
@@ -1289,8 +1296,8 @@ pub(in super::super) fn compile_product_for_extent_target(
                 continue;
             }
             for method_a in &first.methods {
-                let inherited = method_a.requirement.owner.raw() != first.trait_symbol_id
-                    || method_a.requirement.owner.raw() != second.trait_symbol_id;
+                let inherited = method_a.requirement.owner_symbol != first.trait_symbol_id
+                    || method_a.requirement.owner_symbol != second.trait_symbol_id;
                 if inherited
                     && second
                         .methods
@@ -1322,7 +1329,7 @@ pub(in super::super) fn compile_product_for_extent_target(
     // target filtering so reached dependency bindings are still judged against
     // the lowered requirement set.
     let default_body_native_bindings: Vec<(
-        prepared_typed_trees_to_lowered_program::side_table_lowering::BoundaryRequirement,
+        prepared_typed_trees_to_chi::side_table_lowering::BoundaryRequirement,
         String,
         source_text::SourceSpan,
     )> = prepared_product
@@ -1353,7 +1360,7 @@ pub(in super::super) fn compile_product_for_extent_target(
     )?;
     let mut native_services = Vec::new();
     if !prepared_product.native_supplies.is_empty() {
-        use prepared_typed_trees_to_lowered_program::side_table_lowering::NativeServiceInput;
+        use prepared_typed_trees_to_chi::side_table_lowering::NativeServiceInput;
         // Local Build bindings need checked declarations even without a source
         // call. Captured bindings carry their producer's checked commitment.
         for supply in &prepared_product.native_supplies {
@@ -1713,7 +1720,7 @@ pub(in super::super) fn compile_product_for_extent_target(
         }
         if all_const_u64 && !const_overrides.is_empty() {
             let entry =
-                prepared_typed_trees_to_lowered_program::side_table_lowering::ClosedNativeSpecialization {
+                prepared_typed_trees_to_chi::side_table_lowering::ClosedNativeSpecialization {
                     requirement: supply.selection.resolved.requirement,
                     const_overrides,
                 };
@@ -1723,7 +1730,7 @@ pub(in super::super) fn compile_product_for_extent_target(
         }
     }
 
-    let product_target = prepared_typed_trees_to_lowered_program::SideTableTarget {
+    let product_target = prepared_typed_trees_to_chi::SideTableTarget {
         native_services: &native_services,
         ..target
     };
@@ -1745,7 +1752,7 @@ pub(in super::super) fn compile_product_for_extent_target(
     // `CheckTables`.
     let (declaration_forms, declaration_time) = {
         let started = Instant::now();
-        let forms = lower_side_table_declaration_forms_for_sources(
+        let forms = extract_side_table_declaration_forms_for_sources(
             SideTableLoweringInput {
                 syntax: &typed.ast,
                 dense_index: &typed.dense_index,
@@ -1757,6 +1764,7 @@ pub(in super::super) fn compile_product_for_extent_target(
             target,
             &declaration_user_sources,
         )
+        .and_then(lower_extracted_declaration_forms)
         .map_err(crate::driver::side_table_pipeline::lowering_diagnostics);
         (forms, started.elapsed())
     };
@@ -1801,7 +1809,7 @@ pub(in super::super) fn compile_product_for_extent_target(
         )
         .collect();
     let lower_a_start = Instant::now();
-    let lowering_request = SideTableLoweringRequest {
+    let lowering_request = SideTableExtractRequest {
         sources: Some(&source.parsed.files),
         target: product_target,
         entry_scope: if declaration_only && source.product.policy.include_core_runtime {
@@ -1865,14 +1873,15 @@ pub(in super::super) fn compile_product_for_extent_target(
                 && definition.type_parameters.is_empty())
             .then_some((file.path.as_ref(), file.source.as_ref(), span.span))
         };
-        let service_id_for = |owner| {
-            extracted.service_for_symbol(owner).or_else(|| {
+        let service_id_for = |owner: symbol_resolved_trees::side_table::SymbolId| {
+            extracted.service_for_symbol(owner.raw()).or_else(|| {
                 let (path, text, span) = toolchain_core_marker(owner)?;
                 extracted_service_owners
                     .iter()
                     .enumerate()
                     .find_map(|(index, candidate)| {
-                        let candidate_owner = (*candidate)?;
+                        let candidate_owner =
+                            symbol_resolved_trees::side_table::SymbolId::new((*candidate)?)?;
                         let (other_path, other_text, other_span) =
                             toolchain_core_marker(candidate_owner)?;
                         (path == other_path && span == other_span && text == other_text)
@@ -1984,8 +1993,15 @@ pub(in super::super) fn compile_product_for_extent_target(
         None
     };
 
-    let lowered_bodies = finish_extracted_side_table_bodies(extracted, &lowering_request)
-        .map_err(crate::driver::side_table_pipeline::lowering_diagnostics);
+    let source_origin_map = build_source_origin_map(&source.parsed.files);
+    let lowered_bodies = finish_extracted_side_table_bodies(
+        extracted,
+        SideTableFinishExtractedOptions {
+            sources: Some(&source_origin_map),
+            prelude_ledger: None,
+        },
+    )
+    .map_err(crate::driver::side_table_pipeline::lowering_diagnostics);
     let lower_a_elapsed = lower_a_start.elapsed();
     let lowered_bodies = match lowered_bodies {
         Ok(bodies) => bodies,
@@ -2018,9 +2034,8 @@ pub(in super::super) fn compile_product_for_extent_target(
     .stage05_finish_lowered(
         lowered_bodies,
         SideTableFinishRequest {
-            sources: Some(&source.parsed.files),
-            prepared_provider_selections: &prepared_provider_selections,
-            prelude_reuse: Default::default(),
+            sources: Some(&source_origin_map),
+            prelude_ledger: None,
         },
         prepared_bodies,
         lower_a_elapsed,
@@ -2102,10 +2117,12 @@ pub(in super::super) fn compile_product_for_extent_target(
             let policy_machine = entry
                 .policy_symbol_id
                 .and_then(|symbol| extra_root_machines.machine_for_symbol(symbol));
-            prepared_typed_trees_to_lowered_program::SideTableEntryContractInput {
+            prepared_typed_trees_to_chi::SideTableEntryContractInput {
                 target_name: entry.target_name,
                 entry_machine: match test_specs.first() {
-                    Some(&spec) => extra_root_machines.machine_for_spec(spec),
+                    Some(&spec) => {
+                        extra_root_machines.machine_for_spec_index(spec.zero_based_index())
+                    }
                     None => extra_root_machines.machine_for_symbol(entry.entry_symbol_id),
                 },
                 boundary_schema: entry.boundary_schema,
@@ -2124,15 +2141,19 @@ pub(in super::super) fn compile_product_for_extent_target(
             }
         })
         .collect();
-    elaboration =
-        prepared_typed_trees_to_lowered_program::side_table_lowering::attach_native_services(
-            elaboration,
-            &lowered_requirements,
-            product_target.native_services,
-            &extra_root_machines,
-            &source.parsed.files,
-        )
-        .map_err(|reason| vec![Diagnostic::error(reason)])?;
+    let native_service_attach: Vec<_> = product_target
+        .native_services
+        .iter()
+        .map(|input| input.to_attach_input(&source.parsed.files))
+        .collect();
+    elaboration = chi_to_lowered_program::attach_native_services(
+        elaboration,
+        &lowered_requirements,
+        &native_service_attach,
+        &extra_root_machines,
+        &source_origin_map,
+    )
+    .map_err(|reason| vec![Diagnostic::error(reason)])?;
     // Standalone inspection, entry policies and exports share the same
     // callable headers. Resolve each declaration in its own source before
     // falling back to the product's own custody for root user declarations.
@@ -2140,12 +2161,12 @@ pub(in super::super) fn compile_product_for_extent_target(
         semantic_vocabulary::compiler_evaluation::DeclarationCustody::UnownedUser,
         semantic_vocabulary::compiler_evaluation::DeclarationCustody::Package,
     );
-    prepared_typed_trees_to_lowered_program::side_table_lowering::populate_side_table_proof_scope(
+    chi_to_lowered_program::populate_side_table_proof_scope(
         &mut elaboration,
         fallback,
-        Some((&extra_root_machines, &source.parsed.files)),
+        Some((&extra_root_machines, &source_origin_map)),
     );
-    prepared_typed_trees_to_lowered_program::attach_side_table_program_entry_contracts(
+    chi_to_lowered_program::attach_side_table_program_entry_contracts(
         &mut elaboration,
         &entry_contract_inputs,
         target.address_type,
@@ -2249,7 +2270,7 @@ pub(in super::super) fn compile_product_for_extent_target(
         .into_iter()
         .map(|spec| {
             extra_root_machines
-                .machine_for_spec(spec)
+                .machine_for_spec_index(spec.zero_based_index())
                 .ok_or_else(|| vec![Diagnostic::error("lowering lost a registered test entry")])
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -2293,11 +2314,10 @@ pub(in super::super) fn compile_product_for_extent_target(
             Some((binding.slot.to_string(), machine_id, retained))
         })
         .collect();
-    let entry_arrivals =
-        prepared_typed_trees_to_lowered_program::build_side_table_entry_arrival_witnesses(
-            &elaboration,
-            &bound_entry_arrivals,
-        );
+    let entry_arrivals = chi_to_lowered_program::build_side_table_entry_arrival_witnesses(
+        &elaboration,
+        &bound_entry_arrivals,
+    );
     drop(entry_contract_inputs);
     drop(bound_entry_arrivals);
     let retired_roots = if let Some(declarations) = review_declarations {
@@ -2679,11 +2699,11 @@ pub(in super::super) fn compile_product_for_extent_target(
 fn validate_synchronization_progress_profile_admission(
     root_purpose: terminal_check_tables::RootPurpose,
     module: &terminal_psi::TerminalModule,
-    providers: &[prepared_typed_trees_to_lowered_program::side_table_lowering::PreparedProviderSelection],
+    providers: &[prepared_typed_trees_to_chi::side_table_lowering::PreparedProviderSelection],
     grants: &[super::super::policy::declaration_lookup::SideTableAuthoredRootGrant],
 ) -> Result<(), Vec<Diagnostic>> {
     use super::super::policy::declaration_lookup::SideTableRootGrantSubject;
-    use prepared_typed_trees_to_lowered_program::side_table_lowering::PreparedProviderSelection;
+    use prepared_typed_trees_to_chi::side_table_lowering::PreparedProviderSelection;
     if root_purpose != terminal_check_tables::RootPurpose::Execution {
         return Ok(());
     }

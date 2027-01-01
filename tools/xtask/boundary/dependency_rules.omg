@@ -289,7 +289,7 @@ public machine rule_allows_edge(
             |byte_buffer|::bytes_equal(dependency, |paths|::verified_optimization_input()) && (|byte_buffer|::bytes_equal(owner, |paths|::native_stage_at(0u64))
                 || |byte_buffer|::bytes_equal(owner, |native_stages|::target_lowering())),
         3u64 ->
-            |byte_buffer|::bytes_equal(dependency, |paths|::source_provider_publication()) && (|byte_buffer|::bytes_equal(owner, |paths|::psi_stage_at(7u64))
+            |byte_buffer|::bytes_equal(dependency, |paths|::source_provider_publication()) && (|byte_buffer|::bytes_equal(owner, |paths|::psi_stage_at(8u64))
                 || |byte_buffer|::bytes_equal(owner, |paths|::native_provider_demand())),
         5u64 ->
             (|byte_buffer|::bytes_equal(dependency, |paths|::text_reader()) && (|byte_buffer|::bytes_equal(owner, |paths|::package_manager())
@@ -313,7 +313,7 @@ public machine allowance_owner_at(
     let owners: [@[u8]; 15] = [
         |paths|::native_stage_at(0u64),
         |native_stages|::target_lowering(),
-        |paths|::psi_stage_at(7u64),
+        |paths|::psi_stage_at(8u64),
         |paths|::native_provider_demand(),
         |paths|::package_manager(),
         |paths|::source_operations(),
@@ -1165,11 +1165,15 @@ public machine pipeline_dependency_violations(
         reaches none
     {
         let owned: bool8 = match group_index {
-            0u64 -> |support|::under(path, |paths|::source_compiler()) || |support|::under(path, |paths|::chi_to_psi_root()),
+            0u64 ->
+                |support|::under(path, |paths|::source_compiler()) || |support|::under(path, |paths|::chi_to_psi_root()) || |support|::under(
+                    path,
+                    "source-rust/subsystems/compiler/chi/internal"
+                ),
             1u64 -> |support|::under(path, |paths|::shared_psi_at(0u64)) || |support|::under(path, |paths|::shared_psi_at(1u64)),
             2u64 -> |support|::under(path, |paths|::psi_records()) && !in_psi_consumers(path),
             3u64 -> |support|::under(path, |native_stages|::driver()),
-            4u64 -> |support|::under(path, |paths|::chi_root()),
+            4u64 -> |support|::under(path, |paths|::chi_root()) && !|support|::under(path, "source-rust/subsystems/compiler/chi/internal"),
             _ -> false
         };
         owned

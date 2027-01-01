@@ -2,8 +2,9 @@
 
 use crate::compile_product::source_targets::SourceTarget;
 use diagnostics::{Diagnostic, DriverRefusalKind};
-use prepared_typed_trees_to_lowered_program::side_table_lowering::{
-    PhysicalEntry, PhysicalEntryType, SideTableCallingPolicySpec, calling_policy_spec_for_trait,
+use prepared_typed_trees_to_chi::side_table_lowering::{
+    DeclaredBoundaryMethodExt, PhysicalEntry, PhysicalEntryType, SideTableCallingPolicySpec,
+    calling_policy_spec_for_trait,
 };
 use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
 use syntax_trees::item::{Item, ItemHandle};
@@ -41,7 +42,7 @@ impl SideTableEntryContractSchema {
         schema_path: &str,
         entry: semantic_vocabulary::ProgramEntrySourceContract,
     ) -> Result<EntryParents, &'static str> {
-        use prepared_typed_trees_to_lowered_program::side_table_lowering::DeclaredBoundaryMethod;
+        use prepared_typed_trees_to_chi::side_table_lowering::DeclaredBoundaryMethod;
         use syntax_trees::types::TypeReferenceNode;
         let Item::Trait(schema) = syntax.root_item(self.schema_item) else {
             return Err("selected entry schema is not a trait");

@@ -177,12 +177,16 @@ pub(in super::super) fn seal_function_field_services(
             return Err(invalid("function field lost its selected service"));
         };
         let previous = first.selection.resolved.service.commitment();
+        let application_keys: Vec<_> = applications
+            .iter()
+            .map(|(req, name)| (req.key(), name.clone()))
+            .collect();
         let sealed = Arc::new(
             first
                 .selection
                 .resolved
                 .service
-                .with_applications(&applications)
+                .with_applications(&application_keys)
                 .map_err(invalid)?,
         );
         for supply in std::iter::once(first).chain(selected) {
@@ -214,7 +218,7 @@ fn validate_function_field_owner_and_member(
     parameter: &syntax_trees::item::StateParameterNode,
     selector: &semantic_vocabulary::FunctionFieldBinding,
 ) -> Result<(), String> {
-    use prepared_typed_trees_to_lowered_program::side_table_lowering::declaration_identities;
+    use prepared_typed_trees_to_chi::side_table_lowering::declaration_identities;
     use symbol_resolved_trees::side_table::SymbolId;
     use syntax_trees::item::{DataMember, Item};
     use typed_trees::side_table::TypeKind;
@@ -284,7 +288,7 @@ fn validate_function_field_owner_and_member(
 pub(in super::super) fn complete_native_supplies(
     supplies: &[SideTableNativeBuildSupply],
     default_body_native_bindings: &[(
-        prepared_typed_trees_to_lowered_program::side_table_lowering::BoundaryRequirement,
+        prepared_typed_trees_to_chi::side_table_lowering::BoundaryRequirement,
         String,
         source_text::SourceSpan,
     )],
@@ -296,7 +300,7 @@ pub(in super::super) fn complete_native_supplies(
     for (requirement, identity, source_span) in default_body_native_bindings {
         if lowered_requirements
             .iter()
-            .any(|row| row.requirement == *requirement)
+            .any(|row| row.requirement == requirement.key())
         {
             return Err(vec![
                 Diagnostic::error(format!(
@@ -314,7 +318,7 @@ pub(in super::super) fn complete_native_supplies(
             let mut checked_commitment = None;
             for row in lowered_requirements
                 .iter()
-                .filter(|row| row.requirement == supply.selection.resolved.requirement)
+                .filter(|row| row.requirement == supply.selection.resolved.requirement.key())
             {
                 if !supply.selection.resolved.applied_operands.is_empty() {
                     let matches_operands = supply
@@ -367,7 +371,7 @@ pub(in super::super) fn complete_native_supplies(
                     .selection
                     .resolved
                     .service
-                    .identity(supply.selection.resolved.requirement)
+                    .identity(supply.selection.resolved.requirement.key())
             {
                 for schema in &summary.module().interfaces.service_schemas {
                     let surface = &schema.surface;

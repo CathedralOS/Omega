@@ -47,5 +47,6 @@ source-parser = { path = "../../../../source-to-chi/pipeline/00_ingest/01_tokens
 source-lexer = { path = "../../../../source-to-chi/pipeline/00_ingest/00_source-files-to-tokens" }
 syntax-trees = { path = "../../../../source-to-chi/representations/syntax-trees" }
 tokens = { path = "../../../../source-to-chi/representations/tokens" }
-prepared-typed-trees-to-lowered-program = { path = "../../../../source-to-chi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program", features = ["test-support"] }
+chi-to-lowered-program = { path = "../../00_lower/00_chi-to-lowered-program", features = ["test-support"] }
+prepared-typed-trees-to-chi = { path = "../../../../source-to-chi/pipeline/02_extract/05_prepared-typed-trees-to-chi", features = ["test-support"] }
 lowered-program-to-checked-program = { path = "../../01_check/01_lowered-program-to-checked-program", features = ["test-support"] }

@@ -22,7 +22,7 @@ use application_identity::type_identity::{
     vocabulary::{Label, NameForm, OwnerForm, TypeForm},
 };
 use member_types::{Qualification, member_type};
-use prepared_typed_trees_to_lowered_program::side_table_lowering::declaration_identities::{
+use prepared_typed_trees_to_chi::side_table_lowering::declaration_identities::{
     declaration_identity, source_path,
 };
 use source_admission::SourceOrigin;
