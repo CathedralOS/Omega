@@ -1859,15 +1859,15 @@ public machine test_packed_register_classes(
         crashes? Trap
     {
         mutable program: |lowered_ir|::LoweredProgram = create_seeded_program();
+        let classified: u32 = push_pool_type(
+            @mutable program.types.pool,
+            |lowered_types|::TY_KIND_CLASSIFIED_SCALAR,
+            |lowered_types|::TYPE_U32,
+            |lowered_types|::SECRECY_MODALITY_SECRET,
+            0u32
+        );
         let lane: u32 = match secret {
-            true ->
-                push_pool_type(
-                    @mutable program.types.pool,
-                    |lowered_types|::TY_KIND_CLASSIFIED_SCALAR,
-                    |lowered_types|::TYPE_U32,
-                    |lowered_types|::SECRECY_MODALITY_SECRET,
-                    0u32
-                ),
+            true -> classified,
             false -> |lowered_types|::TYPE_U32
         };
         let vector: u32 = push_array_type(@mutable program.types.pool, lane, 4u64);
