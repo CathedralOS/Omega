@@ -1391,12 +1391,10 @@ machine emit_hosted_image_impl(
                                             true -> |blocks|::clear_dead_cache(@mutable flags_dead_after_cache[..blen], 0u64),
                                             false -> {}
                                         };
-                                        let use_cfg_live: bool8 = !function.assembly_verbatim && prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64
-                                            && spill_slots == 0u64 && function.vec_spill_slot_count == 0u64 && function.callee_saved_vec_mask == 0u32
-                                            && blen >= 2u64 && blen <= 4294967294u64 && |selections|::opt_selections_contains(
-                                            ws.selections,
-                                            |catalog|::OPT_POST_ALLOC_PEEPHOLE
-                                        );
+                                        let preserve_verbatim: bool8 = function.assembly_verbatim || function.has_secret_registers;
+                                        let use_cfg_live: bool8 = !preserve_verbatim && prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64 && spill_slots == 0u64
+                                            && function.vec_spill_slot_count == 0u64 && function.callee_saved_vec_mask == 0u32 && blen >= 2u64
+                                            && blen <= 4294967294u64 && |selections|::opt_selections_contains(ws.selections, |catalog|::OPT_POST_ALLOC_PEEPHOLE);
                                         let cfg_live_len: u64 = match use_cfg_live {
                                             true ->
                                                 |blocks|::run_x86_64_cfg_live_out(
@@ -1441,7 +1439,7 @@ machine emit_hosted_image_impl(
                                                     bf_argument_rows,
                                                     profile,
                                                     is_entry_function,
-                                                    function.assembly_verbatim,
+                                                    preserve_verbatim,
                                                     frame_bytes,
                                                     spill_slots,
                                                     function.vec_spill_slot_count,
@@ -1487,7 +1485,7 @@ machine emit_hosted_image_impl(
                                                     bf_argument_rows,
                                                     profile,
                                                     is_entry_function,
-                                                    function.assembly_verbatim,
+                                                    preserve_verbatim,
                                                     frame_bytes,
                                                     spill_slots,
                                                     function.vec_spill_slot_count,
