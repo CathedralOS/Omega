@@ -33,5 +33,6 @@ machine build(
     // Post-allocation peephole passes for x86-64 and AArch64.
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../encoding-and-layout/post_alloc_opt/aarch64" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../encoding-and-layout/post_alloc_opt/x86_peephole" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../encoding-and-layout/layout/pgo-layout" }));
     _ = builder.tests.group::<|test|::HostedEmitPipelineTests::run>();
 }

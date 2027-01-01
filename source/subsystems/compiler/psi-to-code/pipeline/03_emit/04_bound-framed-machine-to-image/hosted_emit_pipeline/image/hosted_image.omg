@@ -24,6 +24,118 @@ use {compiler_foundation}/optimization-selections/selections.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use {image_pe}/unwind/unwind.omg as pe_unwind;
+use {pgo_layout}/branch_flip.omg as pgo_branch_flip;
+
+// PGO hot/cold conditional branch-sense inversion helpers wired to
+// `{pgo_layout}/branch_flip.omg` for hosted x86-64 and AArch64 layout.
+public data HostedPgoBranchFlip [copy] {
+    ok: bool8;
+    alternative_family: u8;
+    field: u8;
+    byte_length: u8;
+    bytes: [u8; 8];
+}
+
+public machine pgo_invert_branch_predicate(
+    predicate: u8
+) -> u8 {
+    |pgo_branch_flip|::invert_predicate(predicate)
+}
+
+public machine pgo_invert_aarch64_conditional_word(
+    instruction_word: u32
+) -> u32 {
+    let flipped: |pgo_branch_flip|::OptInstructionWord = |pgo_branch_flip|::invert_aarch64_cond_word(instruction_word);
+    let outcome: u32 = match flipped.some {
+        true -> flipped.word,
+        false -> 0u32
+    };
+    outcome
+}
+
+public machine pgo_invert_hosted_branch(
+    target_arch: u8,
+    alternative_family: u8,
+    alternative_variant: u32,
+    field: u8,
+    byte_length: u8,
+    bytes: [u8; 8]
+) -> HostedPgoBranchFlip {
+    let arch_valid: bool8 = target_arch == |bound_ir|::BOUND_ARCH_X86_64 || target_arch == |bound_ir|::BOUND_ARCH_AARCH64;
+    let outcome: HostedPgoBranchFlip = match !arch_valid {
+        true ->
+            HostedPgoBranchFlip {
+                ok: false,
+                alternative_family: 0u8,
+                field: |pgo_branch_flip|::FIELD_UNSUPPORTED,
+                byte_length: 0u8,
+                bytes: [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+            },
+        false -> {
+            let pgo_arch: u8 = match target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
+                true -> |pgo_branch_flip|::ARCH_X86_64,
+                false -> |pgo_branch_flip|::ARCH_AARCH64
+            };
+            let input_alt: |pgo_branch_flip|::EncodedBranchAlternative = |pgo_branch_flip|::EncodedBranchAlternative {
+                alternative_family: alternative_family,
+                alternative_variant: alternative_variant,
+                field: field,
+                byte_length: byte_length,
+                bytes: bytes
+            };
+            let flipped_predicate: u8 = |pgo_branch_flip|::invert_predicate(alternative_family);
+            let flipped_family: u8 = |pgo_branch_flip|::family_for_predicate(flipped_predicate);
+            let flipped: |pgo_branch_flip|::OptBranchAlternative = match flipped_family == |pgo_branch_flip|::FAMILY_INVALID {
+                true -> |pgo_branch_flip|::OptBranchAlternative { some: false, alternative: input_alt },
+                false -> |pgo_branch_flip|::invert_branch_alternative(pgo_arch, input_alt, flipped_family)
+            };
+            match flipped.some {
+                true ->
+                    HostedPgoBranchFlip {
+                        ok: true,
+                        alternative_family: flipped.alternative.alternative_family,
+                        field: flipped.alternative.field,
+                        byte_length: flipped.alternative.byte_length,
+                        bytes: flipped.alternative.bytes
+                    },
+                false ->
+                    HostedPgoBranchFlip {
+                        ok: false,
+                        alternative_family: 0u8,
+                        field: |pgo_branch_flip|::FIELD_UNSUPPORTED,
+                        byte_length: 0u8,
+                        bytes: [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+public machine pgo_record_fallthrough_guard(
+    guards: @mutable [u32],
+    count: u64,
+    instruction_id: u32
+) -> u64
+    requires count <= guards.length
+{
+    let res: |pgo_branch_flip|::OptOverrideCount = |pgo_branch_flip|::record_fallthrough_guard_sorted(guards, count, instruction_id);
+    let outcome: u64 = match res.ok {
+        true -> res.count,
+        false -> 18446744073709551615u64
+    };
+    outcome
+}
+
+public machine pgo_is_fallthrough_guard(
+    guards: @[u32],
+    count: u64,
+    instruction_id: u32
+) -> bool8
+    requires count <= guards.length
+{
+    |pgo_branch_flip|::is_fallthrough_guard_sorted(guards, count, instruction_id)
+}
 
 public machine emit_hosted_image(
     literal_bytes: @[u8],

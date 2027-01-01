@@ -78,6 +78,7 @@ public data VregAllocationState {
     result_storage_bytes: u16;
     indirect_result: bool8;
     hidden_result_register: u8;
+    spill_slot_base: u64;
     spill_slot_count: u64;
     allocated_vregs: u64;
     spilled_vregs: u64;
@@ -584,6 +585,7 @@ machine init_vreg_state(
     state.callee_saved_count = 0u64;
     state.outgoing_storage_bytes = 0;
     state.result_storage_bytes = 0;
+    state.spill_slot_base = 0u64;
     state.spill_slot_count = 0u64;
     state.allocated_vregs = 0u64;
     state.spilled_vregs = 0u64;
@@ -1402,6 +1404,138 @@ machine choose_slot(
         (choices & (1u64 << slot)) != 0 && permits_assignment(@blocked[slot * dimensions.words..slot * dimensions.words + dimensions.words], domain) && compatible(@occupants[slot * dimensions.words..slot * dimensions.words + dimensions.words], conflicts, 0, active) ->
             slot,
         _ -> choose_slot(dimensions, occupants, blocked, choices, domain, conflicts, active, slot + 1)
+    };
+    outcome
+}
+
+// Byte-range / interference-graph spill-slot lifetime coloring helpers
+// (mirrors `frame-admission/src/frame_layout/local_lifetimes.rs` disjoint slot overlay coloring).
+machine spill_domains_conflict(
+    dimensions: AllocationDimensions,
+    left_domain: u64,
+    right_domain: u64,
+    b_conflicts: @[u64]
+) -> bool8
+    requires dimensions.words > 0u64
+        && left_domain < dimensions.domains
+        && right_domain < dimensions.domains
+        && b_conflicts.length >= (dimensions.domains * dimensions.words)
+{
+    let outcome: bool8 = match left_domain == right_domain {
+        true -> true,
+        false -> {
+            let right_word: u64 = right_domain >> 6u64;
+            let left_word: u64 = left_domain >> 6u64;
+            match right_word >= dimensions.words || left_word >= dimensions.words {
+                true -> true,
+                false -> {
+                    let forward_index: u64 = (left_domain * dimensions.words) + right_word;
+                    let reverse_index: u64 = (right_domain * dimensions.words) + left_word;
+                    match forward_index >= b_conflicts.length || reverse_index >= b_conflicts.length {
+                        true -> true,
+                        false -> {
+                            let right_bit: u64 = 1u64 << (right_domain & 63u64);
+                            let left_bit: u64 = 1u64 << (left_domain & 63u64);
+                            let forward: bool8 = (b_conflicts[forward_index] & right_bit) != 0u64;
+                            let reverse: bool8 = (b_conflicts[reverse_index] & left_bit) != 0u64;
+                            forward || reverse
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine spill_slot_conflicts_with_domain(
+    dimensions: AllocationDimensions,
+    domain_count: u64,
+    domain: u64,
+    candidate_slot: u32,
+    b_vregs: @[u64],
+    b_defined: @[bool8],
+    b_assigned_spill: @[u32],
+    b_conflicts: @[u64],
+    other_domain: u64
+) -> bool8
+    requires dimensions.words > 0u64
+        && domain_count <= dimensions.domains
+        && domain < domain_count
+        && other_domain <= domain_count
+        && b_vregs.length >= dimensions.domains
+        && b_defined.length >= dimensions.
+    registers && b_assigned_spill.length >= dimensions.
+    registers && b_conflicts.length >= (dimensions.domains * dimensions.words)
+    terminates by domain_count - other_domain
+{
+    let outcome: bool8 = match other_domain >= domain_count {
+        true -> false,
+        false -> {
+            let other_vreg: u64 = b_vregs[other_domain];
+            let shares_slot: bool8 = other_vreg < dimensions.registers && b_defined[other_vreg] && b_assigned_spill[other_vreg] == candidate_slot;
+            match shares_slot && spill_domains_conflict(dimensions, domain, other_domain, b_conflicts) {
+                true -> true,
+                false ->
+                    spill_slot_conflicts_with_domain(
+                        dimensions,
+                        domain_count,
+                        domain,
+                        candidate_slot,
+                        b_vregs,
+                        b_defined,
+                        b_assigned_spill,
+                        b_conflicts,
+                        other_domain + 1u64
+                    )
+            }
+        }
+    };
+    outcome
+}
+
+machine find_reusable_spill_slot_step(
+    dimensions: AllocationDimensions,
+    domain_count: u64,
+    domain: u64,
+    candidate: u64,
+    upper_slot: u64,
+    b_vregs: @[u64],
+    b_defined: @[bool8],
+    b_assigned_spill: @[u32],
+    b_conflicts: @[u64]
+) -> u32
+    requires dimensions.words > 0u64
+        && domain_count <= dimensions.domains
+        && domain < domain_count
+        && candidate <= upper_slot + 1u64
+        && upper_slot < 4294967295u64
+        && b_vregs.length >= dimensions.domains
+        && b_defined.length >= dimensions.
+    registers && b_assigned_spill.length >= dimensions.
+    registers && b_conflicts.length >= (dimensions.domains * dimensions.words)
+    terminates by upper_slot + 1u64 - candidate
+{
+    let outcome: u32 = match candidate > upper_slot || candidate == 0u64 {
+        true -> |bound_ir|::SPILL_SLOT_NONE,
+        false -> {
+            let slot_id: u32 = candidate as u32;
+            match spill_slot_conflicts_with_domain(dimensions, domain_count, domain, slot_id, b_vregs, b_defined, b_assigned_spill, b_conflicts, 0u64) {
+                false -> slot_id,
+                true ->
+                    find_reusable_spill_slot_step(
+                        dimensions,
+                        domain_count,
+                        domain,
+                        candidate + 1u64,
+                        upper_slot,
+                        b_vregs,
+                        b_defined,
+                        b_assigned_spill,
+                        b_conflicts
+                    )
+            }
+        }
     };
     outcome
 }
@@ -4391,20 +4525,31 @@ machine allocate_destination_vreg(
                                     }
                                 },
                                 false -> {
-                                    // Fall back to an 8-byte stack spill slot.
-                                    // Zero is reserved. The final aligned size must also fit the target.
-                                    match state.spill_slot_count >= |bound_ir|::ALPHA_FRAME_SLOTS_LIMIT {
-                                        true -> OperandBinding {
-                                                ok: false,
-                                                preg: |bound_ir|::PHYS_REG_NONE,
-                                                spill_slot: |bound_ir|::SPILL_SLOT_NONE
-                                            },
-                                        false -> {
-                                            let next_slot: u32 = (state.spill_slot_count + 1u64) as u32;
-                                            state.spill_slot_count = state.spill_slot_count + 1u64;
+                                    // Fall back to an 8-byte stack spill slot, coloring onto an
+                                    // existing non-interfering spill slot above `spill_slot_base`
+                                    // when live ranges are proven disjoint in `b_conflicts`.
+                                    let can_color_spill: bool8 = dimensions.words > 0u64 && state.problem.domain_count <= dimensions.domains && domain < state.problem.domain_count
+                                        && state.spill_slot_base < state.spill_slot_count && state.spill_slot_count < 4294967295u64;
+                                    let reused_slot: u32 = match can_color_spill {
+                                        true ->
+                                            find_reusable_spill_slot_step(
+                                                dimensions,
+                                                state.problem.domain_count,
+                                                domain,
+                                                state.spill_slot_base + 1u64,
+                                                state.spill_slot_count,
+                                                @b_vregs[..],
+                                                @b_defined[..],
+                                                @b_assigned_spill[..],
+                                                @b_conflicts[..]
+                                            ),
+                                        false -> |bound_ir|::SPILL_SLOT_NONE
+                                    };
+                                    match reused_slot != |bound_ir|::SPILL_SLOT_NONE {
+                                        true -> {
                                             b_defined[virtual_register_id] = true;
                                             b_assigned_preg[virtual_register_id] = |bound_ir|::PHYS_REG_NONE;
-                                            b_assigned_spill[virtual_register_id] = next_slot;
+                                            b_assigned_spill[virtual_register_id] = reused_slot;
                                             match state.spilled_vregs < 18446744073709551615u64 {
                                                 true -> {
                                                     state.spilled_vregs = state.spilled_vregs + 1u64;
@@ -4414,9 +4559,37 @@ machine allocate_destination_vreg(
                                             OperandBinding {
                                                 ok: true,
                                                 preg: |bound_ir|::PHYS_REG_NONE,
-                                                spill_slot: next_slot
+                                                spill_slot: reused_slot
                                             }
-                                        }
+                                        },
+                                        false ->
+                                            // Zero is reserved. The final aligned size must also fit the target.
+                                            match state.spill_slot_count >= |bound_ir|::ALPHA_FRAME_SLOTS_LIMIT {
+                                                true -> OperandBinding {
+                                                        ok: false,
+                                                        preg: |bound_ir|::PHYS_REG_NONE,
+                                                        spill_slot: |bound_ir|::SPILL_SLOT_NONE
+                                                    },
+                                                false -> {
+                                                    let next_slot: u32 = (state.spill_slot_count + 1u64) as u32;
+                                                    state.spill_slot_count = state.spill_slot_count + 1u64;
+                                                    b_defined[virtual_register_id] = true;
+                                                    b_assigned_preg[virtual_register_id] = |bound_ir|::PHYS_REG_NONE;
+                                                    b_assigned_spill[virtual_register_id] = next_slot;
+                                                    match state.spilled_vregs < 18446744073709551615u64 {
+                                                        true -> {
+                                                            state.spilled_vregs = state.spilled_vregs + 1u64;
+                                                        },
+                                                        false -> {}
+                                                    };
+
+                                                    OperandBinding {
+                                                        ok: true,
+                                                        preg: |bound_ir|::PHYS_REG_NONE,
+                                                        spill_slot: next_slot
+                                                    }
+                                                }
+                                            }
                                     }
                                 }
                             }
@@ -10151,6 +10324,7 @@ machine allocate_with_session(
                                                 match state.has_calls {
                                                     true -> {
                                                         state.spill_slot_count = ((state.outgoing_storage_bytes as u64) + (state.result_storage_bytes as u64) + (output_prog.scalar_calls.shadow_bytes as u64) + 7u64) >> 3u64;
+                                                        state.spill_slot_base = state.spill_slot_count;
                                                     },
                                                     false -> {}
                                                 };
