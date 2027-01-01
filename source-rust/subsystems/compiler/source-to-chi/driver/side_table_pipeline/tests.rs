@@ -1104,6 +1104,20 @@ fn finite_service_ceiling_accepts_forwarded_imported_implementation() {
 }
 
 #[test]
+fn excluded_allocation_cases_establish_only_the_guarded_payloads() {
+    let source = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/data_layout/pass/excluded_allocation_cases/main.omg"
+    ));
+    check_additive_pipeline(source).expect("each remaining allocation is ready");
+    for missing in ["first", "second"] {
+        let guard = format!("{missing} in Allocation::Failed -> 0u64,");
+        let unguarded = source.replace(&guard, "");
+        assert_pipeline_refuses(&unguarded, "cannot prove selected case for payload access");
+    }
+}
+
+#[test]
 fn owned_sum_field_preserves_guarded_claims_until_dispatch() {
     let fixtures =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/data_layout");

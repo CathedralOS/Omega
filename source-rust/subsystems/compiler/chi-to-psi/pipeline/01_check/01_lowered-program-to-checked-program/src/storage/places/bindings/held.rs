@@ -113,9 +113,11 @@ impl Held<'_, '_> {
             };
             case_name(names, place, case).map(CaseAnswer::Named)
         };
-        match read(None, true)? {
+        // A boundary name still identifies the value after a negative
+        // membership test. It must not hide the excluded alternatives.
+        let boundary = match read(None, true)? {
             Reached::Case(selected) => return Ok(Some(CaseAnswer::Holds(selected == case))),
-            Reached::NamedCase { place, after } => return Ok(named(place, after)),
+            Reached::NamedCase { place, after } => Some((place, after)),
             Reached::Input(_)
             | Reached::InputProjection(_)
             | Reached::Cycle
@@ -131,8 +133,8 @@ impl Held<'_, '_> {
             | Reached::Unestablished
             | Reached::Open
             | Reached::PossiblyOpen
-            | Reached::Closed => {}
-        }
+            | Reached::Closed => None,
+        };
 
         let Shape::Typed(sum_type) = storage.shape(sum, concerns)? else {
             return Ok(None);
@@ -148,6 +150,9 @@ impl Held<'_, '_> {
         }
         for other in cases.iter().filter(|declared| declared.id != case) {
             if read(Some(other.id), true)? != Reached::ExcludedCase {
+                if let Some((place, after)) = boundary {
+                    return Ok(named(place, after));
+                }
                 // A case decision refines a boundary observation. When paths
                 // disagree on that refinement, their unchanged boundary can
                 // still identify the Boolean. Writes stay on the reaching walk.

@@ -1,0 +1,43 @@
+public data Allocation [copy] {
+    case Failed;
+    case Ready(storage: u64);
+}
+
+machine supply(
+    value: @mutable u64
+) -> u64 {
+    $value
+}
+
+public machine access(
+    first: @mutable Allocation,
+    second: @mutable Allocation
+) -> u64 {
+    let result_code: u64 = match {
+        first in Allocation::Failed -> 0u64,
+        second in Allocation::Failed -> 0u64,
+        _ -> supply(@mutable first.storage) +% supply(@mutable second.storage)
+    };
+    result_code
+}
+
+public machine main()
+    crashes? Trap
+{
+    mutable first: Allocation = Allocation::Ready { storage: 2u64 };
+    mutable second: Allocation = Allocation::Ready { storage: 3u64 };
+    let total: u64 = access(@mutable first, @mutable second);
+    transition total == 5u64 {
+        true -> done(),
+        false -> bad()
+    }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
