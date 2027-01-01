@@ -915,3 +915,260 @@ public machine join_query_scratch_release(
     |dynamic_buffer|::release::<u32>(move ext_nodes);
     |dynamic_buffer|::release::<u8>(move reach_buf);
 }
+
+// ============================================================================
+// O(1) atom set (`atom_ht`) and canonical math-relation index (`math_canon_ht`)
+// for Stage 06 `JoinRelState`. Eliminates O(|atoms|) linear scans in
+// `join_state_proves_math_rel_via_atoms` and `join_state_proves_atomic`.
+// ============================================================================
+
+public data JoinMathRelRow [copy] {
+    prop_kind: u8;
+    left_math: u32;
+    right_math: u32;
+}
+
+public machine node_ht_create_empty(
+) -> JoinNodeHashTableCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: JoinNodeHashTableCreateOutcome = match |dynamic_buffer|::allocate::<u32>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> JoinNodeHashTableCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as keys } ->
+            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move keys);
+                    JoinNodeHashTableCreateOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as vals } ->
+                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u32>(move vals);
+                            |dynamic_buffer|::release::<u32>(move keys);
+                            JoinNodeHashTableCreateOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as epochs } ->
+                            JoinNodeHashTableCreateOutcome::Ok {
+                                table: JoinNodeHashTable {
+                                    keys: move keys,
+                                    vals: move vals,
+                                    epochs: move epochs,
+                                    epoch: 1u32,
+                                    count: 0u64
+                                }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine comp_ht_create_empty(
+) -> JoinCompoundHashTableCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: JoinCompoundHashTableCreateOutcome = match |dynamic_buffer|::allocate::<u32>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> JoinCompoundHashTableCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as heads } ->
+            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move heads);
+                    JoinCompoundHashTableCreateOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as head_epochs } ->
+                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u32>(move head_epochs);
+                            |dynamic_buffer|::release::<u32>(move heads);
+                            JoinCompoundHashTableCreateOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as next } ->
+                            JoinCompoundHashTableCreateOutcome::Ok {
+                                table: JoinCompoundHashTable {
+                                    heads: move heads,
+                                    head_epochs: move head_epochs,
+                                    next: move next,
+                                    epoch: 1u32
+                                }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine node_ht_reset_for(
+    table: @mutable JoinNodeHashTable,
+    expected_count: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let want_cap: u64 = next_pow2_at_least(NODE_HT_MIN_CAP, expected_count *| 2u64 +| 1u64, 32u64);
+    let outcome: bool8 = match table.keys.length >= want_cap && table.keys.length == table.vals.length && table.keys.length == table.epochs.length {
+        true -> {
+            node_ht_clear(table);
+            true
+        },
+        false -> {
+            |dynamic_buffer|::clear::<u32>(@mutable table.keys);
+            |dynamic_buffer|::clear::<u32>(@mutable table.vals);
+            |dynamic_buffer|::clear::<u32>(@mutable table.epochs);
+            let ok: bool8 = |dynamic_buffer|::resize_fill_in_place::<u32>(@mutable table.keys, want_cap, 0u32) && |dynamic_buffer|::resize_fill_in_place::<u32>(
+                @mutable table.vals,
+                want_cap,
+                REL_IDX_NONE
+            ) && |dynamic_buffer|::resize_fill_in_place::<u32>(@mutable table.epochs, want_cap, 0u32);
+            match ok {
+                true -> {
+                    table.epoch = 1u32;
+                    table.count = 0u64;
+                    true
+                },
+                false -> false
+            }
+        }
+    };
+    outcome
+}
+
+public data JoinAtomMathIndex [linear] {
+    atom_ht: JoinNodeHashTable;
+    math_rel_rows: |dynamic_buffer|::DynamicBuffer<JoinMathRelRow>;
+    math_canon_ht: JoinCompoundHashTable;
+    math_complex_idxs: |dynamic_buffer|::DynamicBuffer<u32>;
+    comp_has_special: |dynamic_buffer|::DynamicBuffer<u8>;
+    node_has_out: |dynamic_buffer|::DynamicBuffer<u8>;
+    atom_ht_built: bool8;
+    math_ht_built: bool8;
+}
+
+public data JoinAtomMathIndexCreateOutcome {
+    case Ok(index: JoinAtomMathIndex);
+    case Failed;
+}
+
+public machine math_mix_hash(
+    tag: u64,
+    first: u64,
+    second: u64
+) -> u64
+    reaches none
+{
+    let h1: u64 = ((tag *% 0x9e37_79b9_7f4a_7c15u64) ^ first) *% 0xbf58_476d_1ce4_e5b9u64;
+    let h2: u64 = ((h1 ^ (h1 >> 30u64)) ^ second) *% 0x94d0_49bb_1331_11ebu64;
+    h2 ^ (h2 >> 31u64)
+}
+
+public machine math_pair_hash(
+    left_h: u64,
+    right_h: u64
+) -> u64
+    reaches none
+{
+    math_mix_hash(0x517c_c1b7_2722_0a95u64, left_h, right_h)
+}
+
+public machine atom_math_index_create(
+) -> JoinAtomMathIndexCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: JoinAtomMathIndexCreateOutcome = match node_ht_create_empty() {
+        JoinNodeHashTableCreateOutcome::Failed -> JoinAtomMathIndexCreateOutcome::Failed,
+        JoinNodeHashTableCreateOutcome::Ok { table as atom_ht } ->
+            match comp_ht_create_empty() {
+                JoinCompoundHashTableCreateOutcome::Failed -> {
+                    node_ht_release(move atom_ht);
+                    JoinAtomMathIndexCreateOutcome::Failed
+                },
+                JoinCompoundHashTableCreateOutcome::Ok { table as math_canon_ht } ->
+                    match |dynamic_buffer|::allocate::<JoinMathRelRow>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            comp_ht_release(move math_canon_ht);
+                            node_ht_release(move atom_ht);
+                            JoinAtomMathIndexCreateOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as math_rel_rows } ->
+                            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<JoinMathRelRow>(move math_rel_rows);
+                                    comp_ht_release(move math_canon_ht);
+                                    node_ht_release(move atom_ht);
+                                    JoinAtomMathIndexCreateOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as math_complex_idxs } ->
+                                    match |dynamic_buffer|::allocate::<u8>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<u32>(move math_complex_idxs);
+                                            |dynamic_buffer|::release::<JoinMathRelRow>(move math_rel_rows);
+                                            comp_ht_release(move math_canon_ht);
+                                            node_ht_release(move atom_ht);
+                                            JoinAtomMathIndexCreateOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as comp_has_special } ->
+                                            match |dynamic_buffer|::allocate::<u8>(0u64) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                    |dynamic_buffer|::release::<u8>(move comp_has_special);
+                                                    |dynamic_buffer|::release::<u32>(move math_complex_idxs);
+                                                    |dynamic_buffer|::release::<JoinMathRelRow>(move math_rel_rows);
+                                                    comp_ht_release(move math_canon_ht);
+                                                    node_ht_release(move atom_ht);
+                                                    JoinAtomMathIndexCreateOutcome::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as node_has_out } ->
+                                                    JoinAtomMathIndexCreateOutcome::Ok {
+                                                        index: JoinAtomMathIndex {
+                                                            atom_ht: move atom_ht,
+                                                            math_rel_rows: move math_rel_rows,
+                                                            math_canon_ht: move math_canon_ht,
+                                                            math_complex_idxs: move math_complex_idxs,
+                                                            comp_has_special: move comp_has_special,
+                                                            node_has_out: move node_has_out,
+                                                            atom_ht_built: false,
+                                                            math_ht_built: false
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine atom_math_index_release(
+    owned: JoinAtomMathIndex
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        atom_ht,
+        math_rel_rows,
+        math_canon_ht,
+        math_complex_idxs,
+        comp_has_special,
+        node_has_out,
+        atom_ht_built as _,
+        math_ht_built as _
+    } = move owned;
+    |dynamic_buffer|::release::<u8>(move node_has_out);
+    |dynamic_buffer|::release::<u8>(move comp_has_special);
+    |dynamic_buffer|::release::<u32>(move math_complex_idxs);
+    |dynamic_buffer|::release::<JoinMathRelRow>(move math_rel_rows);
+    comp_ht_release(move math_canon_ht);
+    node_ht_release(move atom_ht);
+}
+
+public machine atom_math_index_clear(
+    idx: @mutable JoinAtomMathIndex
+)
+    reaches none
+{
+    node_ht_clear(@mutable idx.atom_ht);
+    |dynamic_buffer|::clear::<JoinMathRelRow>(@mutable idx.math_rel_rows);
+    |dynamic_buffer|::clear::<u32>(@mutable idx.math_complex_idxs);
+    |dynamic_buffer|::clear::<u8>(@mutable idx.comp_has_special);
+    |dynamic_buffer|::clear::<u8>(@mutable idx.node_has_out);
+    idx.atom_ht_built = false;
+    idx.math_ht_built = false;
+}
