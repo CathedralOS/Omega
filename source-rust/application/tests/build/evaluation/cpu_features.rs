@@ -418,6 +418,67 @@ fn cpu_feature_obligations_cover_packed_instructions_and_calls() {
     }
 }
 
+#[test]
+fn joined_cpu_guards_prove_the_same_disjunction_through_bool_and_negation() {
+    let any =
+        "|x86|::cpu_supports(|x86|::Feature::Ssse3) || |arm|::cpu_supports(|arm|::Feature::Neon)";
+    let third = "|x86|::cpu_supports(|x86|::Feature::Popcnt)";
+    let build_source = r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "joined_guards" };
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+}"#;
+    // `cpu_supports` returns `bool8`, while these joins are unsized `bool`.
+    let negated = format!("match !({any}) {{ true -> 0u64, false -> vector(value) }}");
+    let ordered = format!("match {{ !({any}) -> 0u64, value > 7u64 -> 1u64, _ -> vector(value) }}");
+    let bound = "match found { false -> 0u64, true -> vector(value) }".to_owned();
+    let three =
+        format!("match !({any} || {third}) {{ true -> 0u64, false -> any_of_three(value) }}");
+    let inverted = negated.replace(
+        "true -> 0u64, false -> vector",
+        "false -> 0u64, true -> vector",
+    );
+    let inverted_bound = bound.replace(
+        "false -> 0u64, true -> vector",
+        "true -> 0u64, false -> vector",
+    );
+    let weaker = three.replace("any_of_three", "vector");
+    for (case_name, dispatch, expected_accepted) in [
+        ("negated", &negated, true),
+        ("ordered", &ordered, true),
+        ("bound", &bound, true),
+        ("three", &three, true),
+        ("inverted", &inverted, false),
+        ("inverted_bound", &inverted_bound, false),
+        ("weaker", &weaker, false),
+    ] {
+        let source = format!(
+            "use {{omega}}/language/core/hardware/x86_64.omg as x86;
+use {{omega}}/language/core/hardware/aarch64.omg as arm;
+machine vector(value: u64) -> u64 requires {any} {{ value }}
+machine any_of_three(value: u64) -> u64 requires {any} || {third} {{ value }}
+machine dispatch(value: u64) -> u64 {{
+    let found: bool = {any};
+    let outcome: u64 = {dispatch};
+    outcome
+}}
+machine main() {{ _ = dispatch(3u64); }}"
+        );
+        let (compiled, report) = project::check(
+            case_name,
+            &[("main.omg", &source), ("build.omg", build_source)],
+            CHECK_LINUX_X86_ARGS,
+        );
+        assert_eq!(compiled, expected_accepted, "{case_name}: {report}");
+        if !expected_accepted {
+            assert!(
+                report.contains("cannot prove requires contract for call vector"),
+                "{case_name}: {report}"
+            );
+        }
+    }
+}
+
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
 fn cpu_feature_dispatch_executes_the_expected_vector_or_fallback() {
