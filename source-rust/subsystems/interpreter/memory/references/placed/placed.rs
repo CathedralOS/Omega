@@ -610,18 +610,8 @@ impl TerminalExecution<'_> {
         correspondence: terminal_semantics::AccessRamCorrespondence,
         projected: &super::ResolvedStructuralProjection,
     ) -> Result<AccessReference, TerminalInterpretError> {
-        // A byte loan proves no stronger base alignment. Never infer alignment
-        // from the presentation, or invent a record allocation at the index.
         let scalar = correspondence.whole_scalar().ok_or(malformed())?;
         let length = correspondence.source_byte_length;
-        if correspondence.required_base.modulus() != 1
-            || projected
-                .byte_region
-                .as_ref()
-                .is_some_and(|region| region.byte_length as u64 != length)
-        {
-            return Err(malformed());
-        }
         let StructuralTypeShape::Record { fields, .. } =
             &self.structural_declaration(backing.structural_type)?.shape
         else {
@@ -638,11 +628,36 @@ impl TerminalExecution<'_> {
         let segment = terminal_psi::StructuralPathSegment::Field(field.identity);
         let (storage, observed) = match (projected.view_tip, &projected.byte_region) {
             (None, Some(region)) => {
+                // A byte loan proves no stronger base alignment. Never infer alignment
+                // from the presentation, or invent a record allocation at the index.
+                if correspondence.required_base.modulus() != 1
+                    || region.byte_length as u64 != length
+                {
+                    return Err(malformed());
+                }
                 self.captured_byte_region_access(backing, region, &[segment])?
             }
-            (Some(tip @ super::AggregateViewTip::Aggregate { view, .. }), None)
-                if view.byte_length == length =>
-            {
+            (
+                Some(
+                    tip @ super::AggregateViewTip::Aggregate {
+                        view,
+                        backing: backing_type,
+                    },
+                ),
+                None,
+            ) if view.byte_length == length => {
+                // A typed scalar/aggregate view proves the backing type's alignment
+                // at `view.byte_offset` (e.g. `@mutable u64 as @mutable U64Cell`).
+                let (_, alignment) = terminal_semantics::reference_storage_layout(
+                    self.structural_types(),
+                    backing_type,
+                )
+                .ok_or(malformed())?;
+                if alignment % correspondence.required_base.modulus() != 0
+                    || !correspondence.required_base.admits(view.byte_offset)
+                {
+                    return Err(malformed());
+                }
                 let (storage, observed, _) = self.aggregate_view_primitive_access(
                     &projected.value,
                     tip,
