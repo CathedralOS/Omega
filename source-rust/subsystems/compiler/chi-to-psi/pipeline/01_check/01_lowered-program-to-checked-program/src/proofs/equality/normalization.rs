@@ -22,9 +22,33 @@ pub(super) enum Definition {
     },
     /// Any other body: an abbreviation, unfolded where it is met.
     Abbreviation,
+    /// A hoisted quotient lift or projection wrapper (`scheme.lift`,
+    /// `scheme.project`, or `::lift_level_0`). Kept folded across Pass 1
+    /// (`FoldAll`) and Pass 2 (`FoldQuotientWrappers`) so equational rewrites
+    /// treat multi-argument lifted quotient operations as clean non-dependent
+    /// heads without duplicating arguments inside dependent `respects` proofs,
+    /// and unfolded in `lift_points` and Pass 3 (`UnfoldAll`) to expose
+    /// `scheme.lift(..., scheme.project(...))` beta-redexes.
+    QuotientWrapper,
     /// The kernel reduces recursors of generic and mutually recursive data
     /// on their own constructors, with the supplied universe parameters.
     KernelEncoding,
+}
+
+/// Which non-recursive definitions [`Definitions::get`] temporarily treats as
+/// opaque during [`prove_licensed`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum UnfoldingMode {
+    /// Pass 1: fold both user abbreviations and quotient wrappers.
+    FoldAll,
+    /// Pass 2: unfold user abbreviations while keeping quotient wrappers folded.
+    FoldQuotientWrappers,
+    /// Pass 3: fold user abbreviations while unfolding quotient wrappers so
+    /// `QUOTIENT_LIFT` beta-redexes reduce without unfolding representative
+    /// constructors like `sum_representative` / `product_representative`.
+    FoldAbbreviations,
+    /// Default / Pass 4: unfold both user abbreviations and quotient wrappers.
+    UnfoldAll,
 }
 
 pub(crate) fn spine(arena: &TermArena, term: TermHandle) -> (TermHandle, Vec<TermHandle>) {
@@ -50,11 +74,16 @@ fn spine_head(arena: &TermArena, mut term: TermHandle) -> TermHandle {
 pub(crate) struct Definitions(
     pub(super) Vec<Definition>,
     pub(super) Vec<(u32, PlainData)>,
-    /// Whether an abbreviation is for now left as its name: the first
-    /// attempt of [`prove_licensed`].
-    pub(super) std::cell::Cell<bool>,
+    /// Current unfolding mode toggled across the passes of [`prove_licensed`].
+    pub(super) std::cell::Cell<UnfoldingMode>,
     /// Whether any entry in `self.0` is `Definition::Abbreviation`.
     pub(super) bool,
+    /// Whether any entry in `self.0` is `Definition::QuotientWrapper`.
+    pub(super) bool,
+    /// Quotient scheme declarations when the signature declares a quotient.
+    pub(super) Option<proof_admission::QuotientScheme>,
+    /// Signature entry indices with `SignatureEntryKind::Quotient`.
+    pub(super) Vec<u32>,
 );
 
 impl Definitions {
@@ -80,16 +109,19 @@ impl Definitions {
         Self(
             defs,
             Vec::new(),
-            std::cell::Cell::new(false),
+            std::cell::Cell::new(UnfoldingMode::UnfoldAll),
             has_abbreviation,
+            false,
+            None,
+            Vec::new(),
         )
     }
 
     /// The compilation's mathematical signature, as stage 05 described each
     /// entry. Nothing is read off the shape of a term, except that quotient
-    /// lift/projection wrappers are marked `KernelEncoding` so Pass 1
-    /// (`as_written`) exposes `QUOTIENT_LIFT` redexes for `lift_points`
-    /// without unfolding representative record constructors.
+    /// lift/projection wrappers are marked `QuotientWrapper` so `lift_points`
+    /// and Pass 3 expose `QUOTIENT_LIFT` redexes while Passes 1 and 2 keep
+    /// lifted operations folded as clean non-dependent heads.
     pub(crate) fn of_signature(
         arena: &TermArena,
         declarations: &[proof_admission::Declaration],
@@ -101,8 +133,13 @@ impl Definitions {
             _ => None,
         };
         let mut has_abbreviation = false;
+        let mut has_quotient_wrapper = false;
+        let mut quotient_types = Vec::new();
         let mut defs: Vec<Definition> = Vec::with_capacity(entries.len());
         for (index, entry) in entries.iter().enumerate() {
+            if matches!(entry.kind, SignatureEntryKind::Quotient { .. }) {
+                quotient_types.push(index as u32);
+            }
             let def = match &entry.kind {
                 SignatureEntryKind::Encoding { data }
                     if shape(*data).is_some_and(|shape| shape.is_mutual())
@@ -160,7 +197,7 @@ impl Definitions {
                                             || declaration == scheme.project
                                             || (matches!(
                                                 defs.get(declaration as usize),
-                                                Some(Definition::KernelEncoding)
+                                                Some(Definition::QuotientWrapper)
                                             ) && entries
                                                 .get(declaration as usize)
                                                 .is_some_and(|target| {
@@ -170,7 +207,8 @@ impl Definitions {
                             })
                     });
                     if is_quotient_wrapper {
-                        Definition::KernelEncoding
+                        has_quotient_wrapper = true;
+                        Definition::QuotientWrapper
                     } else {
                         has_abbreviation = true;
                         Definition::Abbreviation
@@ -202,14 +240,32 @@ impl Definitions {
                     | SignatureEntryKind::Quotient { .. } => None,
                 })
                 .collect(),
-            std::cell::Cell::new(false),
+            std::cell::Cell::new(UnfoldingMode::UnfoldAll),
             has_abbreviation,
+            has_quotient_wrapper,
+            quotients,
+            quotient_types,
         )
     }
 
     pub(super) fn get(&self, declaration: u32) -> &Definition {
         match self.0.get(declaration as usize) {
-            Some(Definition::Abbreviation) if self.2.get() => &Definition::Opaque,
+            Some(Definition::Abbreviation)
+                if matches!(
+                    self.2.get(),
+                    UnfoldingMode::FoldAll | UnfoldingMode::FoldAbbreviations
+                ) =>
+            {
+                &Definition::Opaque
+            }
+            Some(Definition::QuotientWrapper)
+                if matches!(
+                    self.2.get(),
+                    UnfoldingMode::FoldAll | UnfoldingMode::FoldQuotientWrappers
+                ) =>
+            {
+                &Definition::Opaque
+            }
             Some(definition) => definition,
             None => &Definition::Opaque,
         }
@@ -219,10 +275,108 @@ impl Definitions {
         self.3
     }
 
+    pub(super) fn has_quotient_wrappers(&self) -> bool {
+        self.4
+    }
+
+    pub(super) fn unfolding_mode(&self) -> UnfoldingMode {
+        self.2.get()
+    }
+
+    pub(super) fn set_unfolding_mode(&self, mode: UnfoldingMode) {
+        self.2.set(mode);
+    }
+
+    /// Whether `goal` is a `Term::Id` over a quotient carrier (`Real`, etc.),
+    /// either as a named `SignatureEntryKind::Quotient` constant or an applied
+    /// `scheme.quotient`.
+    pub(super) fn is_quotient_equality_goal(&self, arena: &TermArena, goal: TermHandle) -> bool {
+        let Term::Id { ty, .. } = arena.get(goal) else {
+            return false;
+        };
+        let Term::Constant { declaration, .. } = arena.get(spine_head(arena, ty)) else {
+            return false;
+        };
+        self.5.is_some_and(|scheme| declaration == scheme.quotient) || self.6.contains(&declaration)
+    }
+
+    /// Returns `citations` with `scheme.lift_beta` reduction equations removed.
+    /// Passes that keep `QuotientWrapper`s folded (`FoldAll`,
+    /// `FoldQuotientWrappers`) cannot apply `lift_beta` and must not normalize
+    /// them (which would unfold `zero_representative`/`one_representative`).
+    pub(super) fn filter_out_lift_beta(
+        &self,
+        arena: &TermArena,
+        citations: &[TermHandle],
+    ) -> Vec<TermHandle> {
+        let Some(scheme) = self.5 else {
+            return citations.to_vec();
+        };
+        citations
+            .iter()
+            .copied()
+            .filter(|&citation| {
+                !matches!(
+                    arena.get(spine_head(arena, citation)),
+                    Term::Constant { declaration, .. } if declaration == scheme.lift_beta
+                )
+            })
+            .collect()
+    }
+
+    /// Whether `goal`'s computational endpoints directly reference any
+    /// `Definition::Abbreviation` declaration (ignoring quotient type/relation
+    /// arguments inside `scheme.project` / `scheme.lift`).
+    pub(super) fn mentions_abbreviation(&self, arena: &TermArena, goal: TermHandle) -> bool {
+        let mut stack = if let Term::Id { left, right, .. } = arena.get(goal) {
+            vec![left, right]
+        } else {
+            vec![goal]
+        };
+        let mut visited = std::collections::HashSet::new();
+        const MAX_SCAN_NODES: usize = 4096;
+        while let Some(node) = stack.pop() {
+            if !visited.insert(node) {
+                continue;
+            }
+            if visited.len() > MAX_SCAN_NODES {
+                return true;
+            }
+            if let Some(scheme) = self.5 {
+                let (head, args) = spine(arena, node);
+                if let Term::Constant { declaration, .. } = arena.get(head) {
+                    if declaration == scheme.project && args.len() == 3 {
+                        stack.push(args[2]);
+                        continue;
+                    }
+                    if declaration == scheme.lift && args.len() >= 7 {
+                        stack.push(args[6]);
+                        for &extra in &args[7..] {
+                            stack.push(extra);
+                        }
+                        continue;
+                    }
+                }
+            }
+            if let Term::Constant { declaration, .. } = arena.get(node)
+                && matches!(
+                    self.0.get(declaration as usize),
+                    Some(Definition::Abbreviation)
+                )
+            {
+                return true;
+            }
+            for child in arena.get(node).children() {
+                stack.push(child);
+            }
+        }
+        false
+    }
+
     pub(crate) fn retains_in_whnf(&self, declaration: u32) -> bool {
         !matches!(
             self.get(declaration),
-            Definition::Abbreviation | Definition::KernelEncoding
+            Definition::Abbreviation | Definition::QuotientWrapper | Definition::KernelEncoding
         )
     }
 
@@ -257,6 +411,7 @@ impl Definitions {
             | Definition::Constructor { .. }
             | Definition::Recursion { .. }
             | Definition::Abbreviation
+            | Definition::QuotientWrapper
             | Definition::KernelEncoding => None,
         }
     }
@@ -579,7 +734,7 @@ pub(crate) fn normal(
         &|declaration| {
             !matches!(
                 definitions.get(declaration),
-                Definition::Abbreviation | Definition::KernelEncoding
+                Definition::Abbreviation | Definition::QuotientWrapper | Definition::KernelEncoding
             )
         },
     )?;
