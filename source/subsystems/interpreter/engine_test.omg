@@ -11413,8 +11413,23 @@ public machine test_declassification_authenticates_core_and_preserves_source(
         @mutable bufs.semantic[..],
         "nominal(toolchain-source-owner(32:758d647ae633a0f1d7a0422bc583d892dd065b95d4e28010daf84a0f90ab46dd),path(Declassification))"
     );
-    let trait_start: u64 = writer.offset;
+    let schema_start: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2);
+    _ = |wire|::write_string(@mutable writer, @mutable bufs.semantic[..], "");
     _ = |wire|::write_string(@mutable writer, @mutable bufs.semantic[..], "Declassification");
+    _ = |wire|::write_bool(@mutable writer, @mutable bufs.semantic[..], false);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+    _ = |wire|::write_bool(@mutable writer, @mutable bufs.semantic[..], false);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    let schema_end: u64 = writer.offset;
     mutable fixture: EntryFixture = begin_entry_block_at(bufs, writer, 10, 1);
     write_op_scalar_tag(@mutable fixture.writer, @mutable bufs.semantic[..], 101, 2, scalar_bool_type(), 163);
     _ = |wire|::write_id(@mutable fixture.writer, @mutable bufs.semantic[..], 1);
@@ -11422,7 +11437,7 @@ public machine test_declassification_authenticates_core_and_preserves_source(
     write_op_trailer(@mutable fixture.writer, @mutable bufs.semantic[..]);
     write_return_unit_terminator(@mutable fixture.writer, @mutable bufs.semantic[..], 901);
     let length: u64 = fixture.writer.offset;
-    require_ok(length <= bufs.semantic.length && declaration < length && length - declaration > 50 && trait_start <= length - 4);
+    require_ok(length <= bufs.semantic.length && declaration < length && length - declaration > 50);
     register_entry_machine(bufs, fixture.empty_params_offset, fixture.blocks_start, length);
     mutable summary: |module_inspection|::ModuleSummary = make_single_machine_summary(0, 3);
     summary.counts.service_count = 1;
@@ -11431,9 +11446,8 @@ public machine test_declassification_authenticates_core_and_preserves_source(
     bufs.tables.services[0].identity = 1;
     bufs.tables.service_schemas[0].application = 1;
     bufs.tables.service_schemas[0].declaration = 2;
-    bufs.tables.service_schemas[0].trait_text.start = trait_start + 4;
-    bufs.tables.service_schemas[0].trait_text.len = 16;
-    bufs.tables.service_schemas[0].marker_receiver = true;
+    bufs.tables.service_schemas[0].start = schema_start;
+    bufs.tables.service_schemas[0].end = schema_end;
     bufs.tables.service_schemas[0].receiver_count = 1;
     init_expect(bufs, length, @summary, 20, |engine|::INIT_OK);
     require_ok(|storage|::frame_set_scalar(@mutable bufs.vm, 1, |scalar_values|::bool_val(true)) && |storage|::mark_secret(@mutable bufs.vm, 1));

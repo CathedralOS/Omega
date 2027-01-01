@@ -1,4 +1,3 @@
-use {psi_wire_service_schema_wire}/methods/receiver.omg;
 // Sequential catalog readers for the provider, service-schema, opaque-representation,
 // and unoptimized-behavior sections of a published Psi semantic module
 // (`module_wire.rs` lines 208-216):
@@ -76,8 +75,6 @@ public data ServiceSchemaRow [copy] {
     identity_count: u64;
     has_trait_package: bool8;
     receiver_count: u64;
-    marker_receiver: bool8;
-    trait_text: |schema_wire|::ByteSpan;
     root_application: |schema_wire|::ByteSpan;
     first_requirement: |schema_wire|::ByteSpan;
     second_requirement: |schema_wire|::ByteSpan;
@@ -752,14 +749,6 @@ machine decode_service_schema_row(
             row.identity_count = read.header.identity_count as u64;
             row.has_trait_package = read.header.value.has_trait_package;
             row.receiver_count = read.header.value.receiver_count as u64;
-            let name: u64 = row.trait_name as u64;
-            row.trait_text = match name > 0 && name <= row.identity_count && name <= identity_scratch.length {
-                true -> identity_scratch[name - 1],
-                false -> |schema_wire|::ByteSpan { .. }
-            };
-            let receiver_row: |receiver|::Decoded = |receiver|::decode(bytes, read.header.offset);
-            row.marker_receiver = row.receiver_count == 1 && receiver_row.code == |schema_wire|::OK && !receiver_row.value.has_trait_package && receiver_row.value.trait_name == row.trait_name
-                && read.required_indices == 0;
             row.root_application = read.root_application;
             row.first_requirement = read.first_requirement;
             row.second_requirement = read.second_requirement;
