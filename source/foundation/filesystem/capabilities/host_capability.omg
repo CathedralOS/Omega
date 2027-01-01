@@ -13,6 +13,7 @@ use {system}/filesystem/filesystem_host.omg as sys_paths;
 use capabilities/capability_and_custody.omg;
 use files/file_publication.omg;
 use files/record_file.omg;
+use files/lock_file.omg;
 
 public const HOST_OK: u8 = 0u8;
 public const HOST_ERR_INVALID_ROOT: u8 = 1u8;
@@ -58,6 +59,7 @@ public data HostStatOutcome [copy] {
     modified_seconds: i64;
     has_identity: bool8;
     identity: |capability_and_custody|::ObjectIdentity;
+    windows_identity: |system_filesystem|::WindowsIdentityResult;
 }
 
 public data HostDirSummary [copy] {
@@ -349,6 +351,7 @@ machine stat_outcome_from_metadata(
                 nlink: meta.nlink,
                 modified_seconds: meta.modified_secs,
                 has_identity: identity.has_identity,
+                windows_identity: meta.windows_identity,
                 identity: identity
             }
         }
@@ -369,6 +372,7 @@ machine failed_stat_outcome(
         nlink: 0u64,
         modified_seconds: 0i64,
         has_identity: false,
+        windows_identity: |system_filesystem|::WindowsIdentityResult::Error { kind: os_error },
         identity: |capability_and_custody|::ObjectIdentity { has_identity: false, volume_id: 0u64, object_id: 0u64 }
     }
 }
@@ -2273,4 +2277,177 @@ public machine publish_exact_bytes_atomic(
         }
     };
     outcome
+}
+
+// Only a new handle gets its permissions changed. Portable open_with has no
+// mode parameter, so apply the private mode immediately after creation.
+machine private_lock_handle(
+    opened: HostOpenOutcome
+) -> HostOpenOutcome
+    blocks?
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation
+{
+    let permissions: |system_filesystem|::UnitResult = match blocks? |system_filesystem|::Filesystem::metadata(opened.file) {
+        |system_filesystem|::MetadataResult::Error { kind } -> |system_filesystem|::UnitResult::Error { kind: kind },
+        |system_filesystem|::MetadataResult::Ok { meta } ->
+            match meta.permissions {
+                |system_filesystem|::Permissions::Posix { mode as _ } ->
+                    blocks? |system_filesystem|::Filesystem::set_file_permissions(opened.file, |system_filesystem|::Permissions::Posix { mode: 384u32 }),
+                |system_filesystem|::Permissions::Default -> |system_filesystem|::UnitResult::Ok,
+                |system_filesystem|::Permissions::Readonly { value as _ } -> |system_filesystem|::UnitResult::Ok
+            }
+    };
+    let result: HostOpenOutcome = match permissions {
+        |system_filesystem|::UnitResult::Ok -> opened,
+        |system_filesystem|::UnitResult::Error { kind } -> {
+            _ = blocks? close_file(opened.file);
+            failed_open_outcome(HOST_ERR_OS_IO, kind)
+        }
+    };
+    result
+}
+
+public machine open_or_create_lock_file(
+    root: @[u8],
+    name: @[u8]
+) -> HostOpenOutcome
+    blocks?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+{
+    blocks? attempt(root, name, |lock_file|::MAXIMUM_OPEN_ATTEMPTS)
+
+    machine attempt(
+        root: @[u8],
+        name: @[u8],
+        remaining: u8
+    ) -> HostOpenOutcome
+        blocks?
+        terminates by remaining
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
+        mutable options: |capability_and_custody|::OpenOptionsSpec = |lock_file|::lock_options(true);
+        let created: HostOpenOutcome = blocks? open_file_with(root, name, @options);
+        let race: bool8 = created.status == HOST_ERR_OS_IO && created.os_error in |system_filesystem|::ErrorKind::AlreadyExists;
+        let result: HostOpenOutcome = match {
+            created.status == HOST_OK -> blocks? private_lock_handle(created),
+            race -> {
+                // Exclude special files before opening and verify the opened handle too.
+                let prior: HostStatOutcome = blocks? stat_path(root, name, false);
+                match {
+                    prior.status != HOST_OK -> failed_open_outcome(prior.status, prior.os_error),
+                    prior.file_type != |capability_and_custody|::FILE_TYPE_REGULAR ->
+                        failed_open_outcome(HOST_ERR_NOT_REGULAR, |system_filesystem|::ErrorKind::InvalidInput),
+                    _ -> {
+                        options = |lock_file|::lock_options(false);
+                        let existing: HostOpenOutcome = blocks? open_file_with(root, name, @options);
+                        match existing.status == HOST_OK {
+                            false -> existing,
+                            true -> {
+                                let checked: HostStatOutcome = blocks? stat_open_file(existing.file);
+                                match checked.status == HOST_OK && checked.file_type == |capability_and_custody|::FILE_TYPE_REGULAR {
+                                    true -> existing,
+                                    false -> {
+                                        _ = blocks? close_file(existing.file);
+                                        match checked.status == HOST_OK {
+                                            true -> failed_open_outcome(HOST_ERR_NOT_REGULAR, |system_filesystem|::ErrorKind::InvalidInput),
+                                            false -> failed_open_outcome(checked.status, checked.os_error)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> created
+        };
+        transition {
+            remaining > 1u8 && race && result.os_error in |system_filesystem|::ErrorKind::NotFound -> blocks? attempt(root, name, remaining - 1u8),
+            _ -> result
+        }
+    }
+}
+
+// Compare the retained handle to the current name, including both halves
+// of a Windows file ID. An unavailable identity cannot establish ownership.
+machine verify_lock_identity(
+    root: @[u8],
+    name: @[u8],
+    file: |system_filesystem|::File
+) -> HostUnitOutcome
+    blocks?
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+{
+    let handle: HostStatOutcome = blocks? stat_open_file(file);
+    let path: HostStatOutcome = blocks? stat_path(root, name, false);
+    let same: bool8 = match handle.windows_identity {
+        |system_filesystem|::WindowsIdentityResult::Ok { details as left } ->
+            match path.windows_identity {
+                |system_filesystem|::WindowsIdentityResult::Ok { details as right } ->
+                    left.volume_serial_number == right.volume_serial_number && left.file_id_low == right.file_id_low && left.file_id_high == right.file_id_high,
+                |system_filesystem|::WindowsIdentityResult::Error { .. } -> false
+            },
+        |system_filesystem|::WindowsIdentityResult::Error { .. } -> |capability_and_custody|::same_filesystem_object_identity(@handle.identity, @path.identity)
+    };
+    transition {
+        handle.status != HOST_OK -> HostUnitOutcome { status: handle.status, os_error: handle.os_error },
+        path.status != HOST_OK -> HostUnitOutcome { status: path.status, os_error: path.os_error },
+        !same || path.file_type != |capability_and_custody|::FILE_TYPE_REGULAR || handle.file_type != |capability_and_custody|::FILE_TYPE_REGULAR ->
+            HostUnitOutcome {
+                status: HOST_ERR_NOT_REGULAR,
+                os_error: |system_filesystem|::ErrorKind::InvalidInput
+            },
+        _ -> HostUnitOutcome {
+                status: HOST_OK,
+                os_error: |system_filesystem|::ErrorKind::Other
+            }
+    }
+}
+
+// Success transfers the locked handle to the caller. Closing it releases
+// the advisory lock. Never leave a descriptor open on contention or error.
+public machine try_acquire_lock_file(
+    root: @[u8],
+    name: @[u8]
+) -> HostOpenOutcome
+    blocks?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+{
+    let opened: HostOpenOutcome = blocks? open_or_create_lock_file(root, name);
+    let result: HostOpenOutcome = match opened.status == HOST_OK {
+        false -> opened,
+        true -> {
+            let before: HostUnitOutcome = blocks? verify_lock_identity(root, name, opened.file);
+            let locked: |system_filesystem|::TryLockResult = match before.status == HOST_OK {
+                true -> blocks? |system_filesystem|::Filesystem::try_lock(opened.file),
+                false -> |system_filesystem|::TryLockResult::Error { kind: before.os_error }
+            };
+            match locked {
+                |system_filesystem|::TryLockResult::Acquired -> {
+                    let after: HostUnitOutcome = blocks? verify_lock_identity(root, name, opened.file);
+                    match after.status == HOST_OK {
+                        true -> opened,
+                        false -> blocks? refuse(opened.file, after.os_error)
+                    }
+                },
+                |system_filesystem|::TryLockResult::WouldBlock -> blocks? refuse(opened.file, |system_filesystem|::ErrorKind::WouldBlock),
+                |system_filesystem|::TryLockResult::Unsupported -> blocks? refuse(opened.file, |system_filesystem|::ErrorKind::Unsupported),
+                |system_filesystem|::TryLockResult::InvalidInput -> blocks? refuse(opened.file, |system_filesystem|::ErrorKind::InvalidInput),
+                |system_filesystem|::TryLockResult::WriteZero -> blocks? refuse(opened.file, |system_filesystem|::ErrorKind::WriteZero),
+                |system_filesystem|::TryLockResult::Error { kind } -> blocks? refuse(opened.file, kind)
+            }
+        }
+    };
+    result
+
+    machine refuse(
+        file: |system_filesystem|::File,
+        kind: |system_filesystem|::ErrorKind
+    ) -> HostOpenOutcome
+        blocks?
+        reaches none
+    {
+        _ = blocks? close_file(file);
+        failed_open_outcome(HOST_ERR_OS_IO, kind)
+    }
 }
