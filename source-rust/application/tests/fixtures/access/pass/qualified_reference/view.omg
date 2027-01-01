@@ -1,0 +1,56 @@
+use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+
+public data Registers {
+    identification: u32;
+}
+public data RegistersStorage = |layout|::LayoutStorage<Registers, RegistersLayout>;
+public RegistersLayout satisfies |layout|::Layout<Registers> {
+    machine plan(
+        schema: |layout|::Schema,
+        target: |layout|::LayoutTarget
+    ) -> |layout|::LayoutPlan
+        reaches none
+    {
+        mutable entries: [|layout|::FieldEntry; 64];
+        entries[0] = |layout|::FieldEntry {
+            key: schema.fields[0].key,
+            representation: |layout|::FieldPlan::At { offset: 0 }
+        };
+        |layout|::LayoutPlan {
+            entries: entries,
+            entry_count: 1,
+            size_fixed: 4,
+            size_is_dynamic: false,
+            align: 4
+        }
+    }
+}
+
+public domain Registers::Mediated access Policy;
+Policy satisfies |layout|::AccessPolicy {
+    machine plan(
+        schema: |reflect|::TypeSchema
+    ) -> |layout|::AccessPlan
+        reaches none
+    {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::observe(
+            @mutable plan,
+            |reflect|::field(Registers::identification),
+            |layout|::FieldAccess::External {
+                read: |layout|::ExternalRead::Read,
+                write: false,
+                exposure: |layout|::Exposure::Exported
+            }
+        );
+        plan
+    }
+}
+
+public machine forward<'a>(
+    view: @'a mutable RegistersStorage in Mediated
+) -> @'a mutable RegistersStorage in Mediated {
+    view
+}

@@ -7,9 +7,44 @@ public machine validate_system_table(
     table: @|tables|::EfiSystemTable,
     minimum_revision: u32
 ) -> bool8 {
-    let storage: @[u8; 120] = table as @[u8; 120];
+    // Read through the declared layout. Include the explicit padding word in
+    // the checksum without reinterpreting the firmware borrow as an array.
+    mutable storage: [u8; 120];
+    write_u64_le(@mutable storage[..], 0, table.header.signature);
+    write_u64_le(@mutable storage[..], 8, (table.header.revision as u64) | ((table.header.header_size as u64) << 32u64));
+    write_u64_le(@mutable storage[..], 16, (table.header.crc32 as u64) | ((table.header.reserved as u64) << 32u64));
+    write_u64_le(@mutable storage[..], 24, table.firmware_vendor);
+    write_u64_le(@mutable storage[..], 32, (table.firmware_revision as u64) | ((table.reserved_padding as u64) << 32u64));
+    write_u64_le(@mutable storage[..], 40, table.console_in_handle);
+    write_u64_le(@mutable storage[..], 48, table.console_in);
+    write_u64_le(@mutable storage[..], 56, table.console_out_handle);
+    write_u64_le(@mutable storage[..], 64, table.console_out);
+    write_u64_le(@mutable storage[..], 72, table.standard_error_handle);
+    write_u64_le(@mutable storage[..], 80, table.standard_error);
+    write_u64_le(@mutable storage[..], 88, table.runtime_services);
+    write_u64_le(@mutable storage[..], 96, table.boot_services);
+    write_u64_le(@mutable storage[..], 104, table.number_of_table_entries);
+    write_u64_le(@mutable storage[..], 112, table.configuration_table);
     let bytes: @[u8] = storage[..];
     validate_table(bytes, 0x5453595320494249u64, minimum_revision, 120u32)
+}
+
+machine write_u64_le(
+    buf: @mutable [u8],
+    off: u64,
+    val: u64
+)
+    requires buf.length >= 8u64 && off <= buf.length - 8u64
+    reaches none
+{
+    buf[off] = (val & 0xffu64) as u8;
+    buf[off + 1u64] = ((val >> 8u64) & 0xffu64) as u8;
+    buf[off + 2u64] = ((val >> 16u64) & 0xffu64) as u8;
+    buf[off + 3u64] = ((val >> 24u64) & 0xffu64) as u8;
+    buf[off + 4u64] = ((val >> 32u64) & 0xffu64) as u8;
+    buf[off + 5u64] = ((val >> 40u64) & 0xffu64) as u8;
+    buf[off + 6u64] = ((val >> 48u64) & 0xffu64) as u8;
+    buf[off + 7u64] = ((val >> 56u64) & 0xffu64) as u8;
 }
 
 public machine validate_table(
@@ -29,7 +64,8 @@ public machine validate_table(
         minimum_revision: u32,
         minimum_size: u32
     ) -> bool8
-        requires bytes.length >= 24 {
+        requires bytes.length >= 24
+    {
         let signature_low: u32 = |integrity|::read_u32(bytes);
         let signature_high: u32 = |integrity|::read_u32(bytes[4..]);
         let actual_signature: u64 = (signature_low as u64) | ((signature_high as u64) << 32);
@@ -49,7 +85,8 @@ public machine validate_table(
         header_size: u64,
         expected_crc: u32
     ) -> bool8
-        requires header_size <= bytes.length {
+        requires header_size <= bytes.length
+    {
         let computed: u32 = |integrity|::table_crc(bytes[..header_size], 0, 0xFFFFFFFF, header_size);
         computed == expected_crc
     }

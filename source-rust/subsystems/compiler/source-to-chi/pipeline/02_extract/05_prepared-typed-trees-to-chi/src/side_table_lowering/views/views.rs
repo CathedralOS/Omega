@@ -176,7 +176,7 @@ pub(super) fn placed(
     let [schema_ref, layout_ref] = types.type_reference_handles(*arguments) else {
         return Err(fail());
     };
-    let TypeReferenceNode::Named(layout) = types.type_reference(*layout_ref) else {
+    let TypeReferenceNode::Named(_) = types.type_reference(*layout_ref) else {
         return Err(fail());
     };
     if context
@@ -191,7 +191,15 @@ pub(super) fn placed(
     {
         return Err(fail());
     }
-    let policy_identity = format!("side_table::{name}#{symbol}@{}", layout.as_str(syntax));
+    // Imported names may use different qualifiers for the same declarations.
+    // Key the view by the domain and layout symbols used to validate placement.
+    let layout_symbol = context
+        .resolved
+        .type_symbol(context.dense_index, *layout_ref)
+        .ok_or_else(fail)?
+        .raw();
+    let domain_name = definition.name.as_str(syntax);
+    let policy_identity = format!("side_table::{domain_name}#{symbol}@{layout_symbol}");
     if let Some(view) = context.views.iter().find(|view| {
         view.domain == domain && view.policy_identity.as_ref() == policy_identity.as_str()
     }) {
