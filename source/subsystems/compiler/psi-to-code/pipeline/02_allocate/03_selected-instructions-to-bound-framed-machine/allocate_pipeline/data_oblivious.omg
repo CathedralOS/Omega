@@ -1,0 +1,245 @@
+use {native_machine_forms}/opcodes.omg as forms;
+use {native_machine_forms}/arithmetic.omg;
+use {backend_target}/data_oblivious.omg as timing;
+use {backend_target}/target_profile.omg as profile;
+use {backend_target_x86_64}/model/data_oblivious.omg as x86;
+use {backend_target_aarch64}/model/data_oblivious.omg as arm;
+use {native_selected_instructions}/selected_instruction_program.omg as selected;
+use {bound_framed_machine}/bound_framed_machine_program.omg as bound;
+
+public data Admission [copy] {
+    status: u32;
+    site: u64;
+}
+
+machine architecture(
+    tag: u8
+) -> u8 {
+    transition tag {
+        |selected|::SEL_ARCH_X86_64 -> |profile|::ARCH_X86_64,
+        |selected|::SEL_ARCH_AARCH64 -> |profile|::ARCH_AARCH64,
+        |selected|::SEL_ARCH_ALPHA -> |profile|::ARCH_ALPHA,
+        _ -> |profile|::ARCH_INVALID
+    }
+}
+
+// Register zero denotes an absent operand. Trailing public words may be omitted.
+machine is_secret(
+    words: @[u64],
+    register: u64
+) -> bool8 {
+    let index: u64 = register >> 6u64;
+    register != 0u64 && index < words.length && (words[index] & (1u64 << (register & 63u64))) != 0u64
+}
+
+machine timing_form(
+    row: @|selected|::SelectedInstructionEntry
+) -> |timing|::TimingForm {
+    let outcome: |timing|::TimingForm = match row.opcode {
+        |forms|::OP_MOV_IMM64 -> |timing|::TimingForm::Move,
+        |forms|::OP_COPY_I64 -> |timing|::TimingForm::Move,
+        |forms|::OP_ZEXT_U8 -> |timing|::TimingForm::Move,
+        |forms|::OP_ZEXT_U16 -> |timing|::TimingForm::Move,
+        |forms|::OP_ZEXT_U32 -> |timing|::TimingForm::Move,
+        |forms|::OP_SEXT_I8 -> |timing|::TimingForm::Move,
+        |forms|::OP_SEXT_I16 -> |timing|::TimingForm::Move,
+        |forms|::OP_SEXT_I32 -> |timing|::TimingForm::Move,
+        |forms|::OP_EXTEND_INTEGER_WORD -> |timing|::TimingForm::Move,
+        |forms|::OP_CMP_RR -> |timing|::TimingForm::Compare,
+        |forms|::OP_CMP_RI -> |timing|::TimingForm::Compare,
+        |forms|::OP_CMP_ZERO -> |timing|::TimingForm::Compare,
+        |forms|::OP_TEST_RR -> |timing|::TimingForm::Compare,
+        |forms|::OP_TEST_RI -> |timing|::TimingForm::Compare,
+        |forms|::OP_MAT_BOOL -> |timing|::TimingForm::MaterializeBoolean,
+        |forms|::OP_CSEL -> |timing|::TimingForm::Select,
+        |forms|::OP_CALL_DIRECT -> |timing|::TimingForm::Call,
+        |forms|::OP_CALL_EXTERNAL -> |timing|::TimingForm::Call,
+        |forms|::OP_ADD_RR -> |timing|::TimingForm::Add,
+        |forms|::OP_ADD_RI -> |timing|::TimingForm::Add,
+        |forms|::OP_SUB_RR -> |timing|::TimingForm::Add,
+        |forms|::OP_SUB_RI -> |timing|::TimingForm::Add,
+        |forms|::OP_MUL_RR -> |timing|::TimingForm::Multiply,
+        |forms|::OP_MUL_RI -> |timing|::TimingForm::Multiply,
+        |forms|::OP_AND_RR -> |timing|::TimingForm::Bitwise,
+        |forms|::OP_AND_RI -> |timing|::TimingForm::Bitwise,
+        |forms|::OP_AND_MASK -> |timing|::TimingForm::Bitwise,
+        |forms|::OP_OR_RR -> |timing|::TimingForm::Bitwise,
+        |forms|::OP_OR_RI -> |timing|::TimingForm::Bitwise,
+        |forms|::OP_XOR_RR -> |timing|::TimingForm::Bitwise,
+        |forms|::OP_XOR_RI -> |timing|::TimingForm::Bitwise,
+        |forms|::OP_SHL_RI -> |timing|::TimingForm::ImmediateShift,
+        |forms|::OP_SHR_U_RI -> |timing|::TimingForm::ImmediateShift,
+        |forms|::OP_SHR_S_RI -> |timing|::TimingForm::ImmediateShift,
+        |forms|::OP_ROR_RI -> |timing|::TimingForm::ImmediateShift,
+        |forms|::OP_SHL_RR -> |timing|::TimingForm::ShiftLeft,
+        |forms|::OP_SHR_S_RR -> |timing|::TimingForm::ShiftRightSigned,
+        |forms|::OP_SHR_U_RR -> |timing|::TimingForm::ShiftRightUnsigned,
+        |forms|::OP_SHIFTED_ALU_RR -> |timing|::TimingForm::ShiftedAlu,
+        |forms|::OP_MUL_ADD_SHIFTED -> |timing|::TimingForm::MultiplyAddShifted,
+        |forms|::OP_UBFX -> |timing|::TimingForm::ExtractBits,
+        |forms|::OP_LOAD_MEM -> |timing|::TimingForm::Load,
+        |forms|::OP_STORE_MEM -> |timing|::TimingForm::Store,
+        |forms|::OP_REM_RR -> |timing|::TimingForm::Remainder,
+        |forms|::OP_TRAPPING_INTEGER -> |timing|::TimingForm::Trapping,
+        |forms|::OP_DIV_RR ->
+            match row.auxiliary_kind == |forms|::DIV_UNSIGNED {
+                true -> |timing|::TimingForm::UnsignedDivide,
+                false -> |timing|::TimingForm::SignedDivide
+            },
+        |forms|::OP_SATURATING_INTEGER ->
+            match row.saturating.operation == |arithmetic|::SAT_OP_DIVIDE || row.saturating.operation == |arithmetic|::SAT_OP_REMAINDER {
+                true -> |timing|::TimingForm::SaturatingDivideOrRemainder,
+                false -> |timing|::TimingForm::Unknown
+            },
+        |forms|::OP_BIT_OP ->
+            match row.auxiliary_kind {
+                |forms|::BIT_OP_SWAP_BYTES -> |timing|::TimingForm::Move,
+                |forms|::BIT_OP_COUNT_ONES -> |timing|::TimingForm::Bitwise,
+                |forms|::BIT_OP_LEADING_ZEROS -> |timing|::TimingForm::Bitwise,
+                |forms|::BIT_OP_TRAILING_ZEROS -> |timing|::TimingForm::Bitwise,
+                _ -> |timing|::TimingForm::Unknown
+            },
+        _ -> |timing|::TimingForm::Unknown
+    };
+    outcome
+}
+
+machine check_instruction(
+    model: |timing|::DataObliviousTimingModel,
+    row: @|selected|::SelectedInstructionEntry,
+    words: @[u64],
+    flags: bool8
+) -> |timing|::TimingDecision {
+    let operands: |timing|::SecretOperands = |timing|::SecretOperands {
+        left: is_secret(words, row.source_left_vreg as u64),
+        right: is_secret(words, row.source_right_vreg as u64),
+        third: is_secret(words, row.source_third_vreg as u64),
+        result: is_secret(words, row.destination_vreg as u64) || is_secret(words, row.high_result_vreg as u64)
+    };
+    let form: |timing|::TimingForm = timing_form(row);
+    transition model {
+        |timing|::DataObliviousTimingModel::X86_64Doit -> |x86|::check_x86_64_doit_instruction(form, operands, flags),
+        |timing|::DataObliviousTimingModel::Aarch64Dit -> |arm|::check_aarch64_dit_instruction(form, operands, flags),
+        |timing|::DataObliviousTimingModel::Unsupported -> |timing|::reject(|timing|::SecretTimingViolationKind::UnsupportedTargetArchitecture)
+    }
+}
+
+machine check_terminator(
+    row: @|selected|::SelectedTerminatorEntry,
+    words: @[u64],
+    flags: bool8
+) -> |timing|::TimingDecision {
+    let condition: bool8 = is_secret(words, row.condition_vreg);
+    transition row.terminator_kind {
+        |selected|::SEL_TERM_FUSED_CMP_BRANCH -> |timing|::check_branch(false, flags),
+        |selected|::SEL_TERM_COND_BRANCH -> |timing|::check_branch(condition, false),
+        |selected|::SEL_TERM_TEST_BIT_BRANCH -> |timing|::check_branch(condition, false),
+        |selected|::SEL_TERM_RETURN_UNIT -> |timing|::admit(flags),
+        |selected|::SEL_TERM_RETURN_VALUE -> |timing|::admit(flags),
+        |selected|::SEL_TERM_JUMP -> |timing|::admit(flags),
+        |selected|::SEL_TERM_CRASH -> |timing|::admit(flags),
+        _ -> |timing|::reject(|timing|::SecretTimingViolationKind::UnadmittedSecretInstruction)
+    }
+}
+
+machine check_block(
+    model: |timing|::DataObliviousTimingModel,
+    instructions: @[|selected|::SelectedInstructionEntry],
+    terminator: @|selected|::SelectedTerminatorEntry,
+    words: @[u64],
+    cursor: u64,
+    end: u64,
+    flags: bool8,
+    block: u64
+) -> Admission
+    requires cursor <= end && end <= instructions.length
+    terminates by end - cursor
+{
+    let outcome: Admission = match cursor < end {
+        false -> {
+            let decision: |timing|::TimingDecision = check_terminator(terminator, words, flags);
+            Admission {
+                status: |timing|::refusal_code(decision.violation),
+                site: block
+            }
+        },
+        true -> {
+            let decision: |timing|::TimingDecision = check_instruction(model, @instructions[cursor], words, flags);
+            let code: u32 = |timing|::refusal_code(decision.violation);
+            match code == 0u32 {
+                true -> check_block(model, instructions, terminator, words, cursor + 1u64, end, decision.secret_flags, block),
+                false -> Admission { status: code, site: cursor }
+            }
+        }
+    };
+    outcome
+}
+
+machine check_blocks(
+    model: |timing|::DataObliviousTimingModel,
+    blocks: @[|selected|::SelectedBlockEntry],
+    instructions: @[|selected|::SelectedInstructionEntry],
+    terminators: @[|selected|::SelectedTerminatorEntry],
+    words: @[u64],
+    cursor: u64,
+    end: u64
+) -> Admission
+    requires cursor <= end && end <=
+    blocks.length && end <= terminators.length
+    terminates by end - cursor
+{
+    let outcome: Admission = match cursor < end {
+        false -> Admission { status: |bound|::ALLOC_OK, site: 0u64 },
+        true -> {
+            let start: u64 = blocks[cursor].instructions_start;
+            let count: u64 = blocks[cursor].instructions_len;
+            match start <= instructions.length && count <= instructions.length - start {
+                false -> Admission { status: |bound|::ALLOC_REFUSAL_INVALID_SPAN, site: cursor },
+                true -> {
+                    let result: Admission = check_block(model, instructions, @terminators[cursor], words, start, start + count, false, cursor);
+                    match result.status == |bound|::ALLOC_OK {
+                        true -> check_blocks(model, blocks, instructions, terminators, words, cursor + 1u64, end),
+                        false -> result
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine has_secret_registers(
+    words: @[u64],
+    cursor: u64
+) -> bool8
+    requires cursor <= words.length
+    terminates by words.length - cursor
+{
+    transition {
+        cursor == words.length -> false,
+        words[cursor] != 0u64 -> true,
+        _ -> has_secret_registers(words, cursor + 1u64)
+    }
+}
+
+public machine verify_selected_function_data_oblivious(
+    target_arch: u8,
+    function: @|selected|::SelectedFunctionEntry,
+    blocks: @[|selected|::SelectedBlockEntry],
+    instructions: @[|selected|::SelectedInstructionEntry],
+    terminators: @[|selected|::SelectedTerminatorEntry],
+    words: @[u64]
+) -> Admission {
+    let model: |timing|::DataObliviousTimingModel = |timing|::for_architecture(architecture(target_arch));
+    let start: u64 = function.blocks_start;
+    let count: u64 = function.blocks_len;
+    let has_secrets: bool8 = has_secret_registers(words, 0u64);
+    let unsupported: u32 = |timing|::refusal_code(|timing|::SecretTimingViolationKind::UnsupportedTargetArchitecture);
+    transition {
+        !has_secrets -> Admission { status: |bound|::ALLOC_OK, site: 0u64 },
+        model in |timing|::DataObliviousTimingModel::Unsupported -> Admission { status: unsupported, site: function.machine_id },
+        start <= blocks.length && count <= blocks.length - start && start + count <= terminators.length ->
+            check_blocks(model, blocks, instructions, terminators, words, start, start + count),
+        _ -> Admission { status: |bound|::ALLOC_REFUSAL_INVALID_SPAN, site: start }
+    }
+}
