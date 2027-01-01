@@ -778,3 +778,113 @@ fn equality_cannot_observe_an_inaccessible_field() {
         "{report}"
     );
 }
+
+#[test]
+fn scalar_recast_to_aligned_external_cell_agrees_natively_and_in_psi() {
+    let source = r#"
+use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+
+data U64Cell [copy] {
+    value: u64;
+}
+
+U64CellLayout satisfies |layout|::Layout<U64Cell> {
+    public machine plan(
+        schema: |layout|::Schema,
+        target: |layout|::LayoutTarget
+    ) -> |layout|::LayoutPlan
+        reaches none
+    {
+        mutable entries: [|layout|::FieldEntry; 64];
+        entries[0] = |layout|::FieldEntry {
+            key: schema.fields[0].key,
+            representation: |layout|::FieldPlan::At { offset: 0 }
+        };
+        |layout|::LayoutPlan {
+            entries: entries,
+            entry_count: 1,
+            size_fixed: 8,
+            size_is_dynamic: false,
+            align: 8
+        }
+    }
+}
+
+U64CellAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+        reaches none
+    {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::observe(
+            @mutable plan,
+            |reflect|::field(U64Cell::value),
+            |layout|::FieldAccess::External {
+                read: |layout|::ExternalRead::Read,
+                write: true,
+                exposure: |layout|::Exposure::Exported
+            }
+        );
+        plan
+    }
+}
+
+data U64CellStorage = |layout|::LayoutStorage<U64Cell, U64CellLayout>;
+
+domain U64Cell::Observable
+    access U64CellAccess;
+
+machine write_u64_cell(
+    word: @mutable u64,
+    next: u64
+) -> u64
+    reaches none
+{
+    let cell: @mutable U64Cell = word as @mutable U64Cell;
+    let view: @mutable U64CellStorage in U64Cell::Observable =
+        |access|::view_mut::<U64Cell, U64CellStorage in U64Cell::Observable>(cell);
+    let before: u64 = |layout|::read::<|layout|::Accessor<u64>, u64>(@view.value);
+    |layout|::write::<|layout|::Accessor<u64>, u64>(@mutable view.value, next);
+    before
+}
+
+public machine main()
+    crashes? Trap
+    reaches none
+{
+    mutable value: u64 = 0x1122334455667788u64;
+    let prev: u64 = write_u64_cell(@mutable value, 0u64);
+    transition prev == 0x1122334455667788u64 && value == 0u64 {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}
+"#;
+    let build = r#"
+use main.omg as app;
+
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Application { name: "scalar_recast_cell" };
+    Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(plan, macos_arm64::ProgramEntry, |app|::main);
+}
+"#;
+    let scratch = program::project::stage(
+        "omega-scalar-recast-cell",
+        &[("build.omg", build), ("main.omg", source)],
+    );
+    let (psi_output, psi_report) = program::observations::run(&scratch, &["run"], &["build.omg"]);
+    assert!(psi_output.status.success(), "{psi_report}");
+
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_omega"));
+    command
+        .arg("build")
+        .arg("build.omg")
+        .current_dir(scratch.path());
+    let result = program::project::build_and_run_command(&mut command);
+    assert!(result.compiler.status.success(), "{:?}", result.compiler);
+    let compiled = result.execution.unwrap();
+    assert!(compiled.status.success(), "{compiled:?}");
+}
