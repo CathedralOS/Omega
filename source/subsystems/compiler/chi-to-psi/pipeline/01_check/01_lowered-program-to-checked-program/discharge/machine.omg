@@ -704,7 +704,7 @@ machine bind_invocation_actuals_for_call(
             let act_len: u64 = inv.actual_len as u64;
             match act_len == 0u64 {
                 true -> true,
-                false -> bind_actual_step(program, lowered_machine, arena, act_start, act_len, 0u64, bindings)
+                false -> bind_actual_step(program, lowered_machine, arena, wave_span, act_start, act_len, 0u64, bindings)
             }
         }
     };
@@ -714,6 +714,7 @@ machine bind_invocation_actuals_for_call(
         program: @|lp_ir|::LoweredProgram,
         lowered_machine: |lp_ir|::LoweredMachine,
         arena: @mutable |sa|::SymbolicPropArena,
+        wave_span: |sym_tables|::MachineWaveSpan,
         act_start: u64,
         act_len: u64,
         cursor: u64,
@@ -733,8 +734,14 @@ machine bind_invocation_actuals_for_call(
                     false -> {
                         let act: |lp_edges|::Actual = actuals[idx];
                         let formal_id: u32 = |prep|::u64_to_u32_clamped(cursor +| 1u64);
-                        let step_ok: bool8 = match act.kind == |lp_edges|::ACTUAL_VALUE && act.id > 0u64 && act.id <= 4294967295u64 {
-                            true -> {
+                        let step_ok: bool8 = match {
+                            act.id == 0u64 || act.id > 4294967295u64 -> false,
+                            act.kind == |lp_edges|::ACTUAL_PLACE -> {
+                                let start: u64 = wave_span.place_start as u64;
+                                act.id > start && act.id - start <= (wave_span.place_len as u64) && act.id <= program.wave_tables.places.nodes.length
+                                    && |subst|::subst_bindings_add_whole_place(bindings, formal_id as u64, act.id)
+                            },
+                            act.kind == |lp_edges|::ACTUAL_VALUE -> {
                                 let act_val_id: u32 = act.id as u32;
                                 let sty: u32 = resolve_scalar_type_for_wave_value(program, lowered_machine, arena, act_val_id);
                                 let term_id: u32 = match sty != |sa|::SYMBOLIC_NONE {
@@ -743,11 +750,11 @@ machine bind_invocation_actuals_for_call(
                                 };
                                 term_id != |sa|::SYMBOLIC_NONE && |subst|::subst_bindings_add_value(bindings, formal_id, sty, term_id)
                             },
-                            false -> true
+                            _ -> false
                         };
                         match step_ok {
                             false -> false,
-                            true -> bind_actual_step(program, lowered_machine, arena, act_start, act_len, cursor + 1u64, bindings)
+                            true -> bind_actual_step(program, lowered_machine, arena, wave_span, act_start, act_len, cursor + 1u64, bindings)
                         }
                     }
                 }
@@ -6845,8 +6852,8 @@ machine discharge_block_obligations_single_path(
                                             prover_pool
                                         )
                                 };
-                                // Prepare substitution bindings: ALWAYS clear first, apply explicit overrides
-                                // BEFORE identity bindings so forward lookup hits overrides first!
+                                // A catalog requirement names callee formals. Caller identity bindings could
+                                // capture a formal with the same numeric root before whole-place substitution.
                                 |subst|::subst_bindings_clear(@mutable prepared.subst_bindings);
                                 let has_presub_call: bool8 = obl_row.kind == |lp_obl|::OBL_CALL_REQUIREMENT && obl_row.aux_id != 0u64 && |sa|::symbolic_arena_get_prop(
                                     @$work_arena,
@@ -6861,7 +6868,7 @@ machine discharge_block_obligations_single_path(
                                             wave_span,
                                             obl_row.primary_id,
                                             @mutable prepared.subst_bindings
-                                        ) && populate_identity_subst_bindings(program, lowered_machine, wave_span, work_arena, @mutable prepared.subst_bindings),
+                                        ),
                                     obl_row.kind == |lp_obl|::OBL_NORMAL_GUARANTEE ->
                                         bind_return_edge_result(
                                             program,
