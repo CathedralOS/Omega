@@ -125,6 +125,16 @@ impl<'a> PublishedProduct<'a> {
         &self.stage
     }
 
+    /// Post-Stage 06 directional wire compatibility report for this Product,
+    /// when at least one `Build::require_wire_compatibility` demand executed.
+    pub fn wire_protocol_report(
+        &self,
+    ) -> Option<&source_compiler::compile_product::WireProtocolReport> {
+        self.publications
+            .iter()
+            .find_map(|publication| publication.compiled().wire_protocol_report.as_ref())
+    }
+
     pub fn program(
         &self,
         profile: TargetProfile,

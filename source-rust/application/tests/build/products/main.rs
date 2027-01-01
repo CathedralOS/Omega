@@ -18,6 +18,7 @@ mod support;
 
 mod build_product_queries;
 mod optimization_policy;
+mod wire_compatibility;
 
 #[path = "outputs/build_output_directory.rs"]
 mod build_output_directory;

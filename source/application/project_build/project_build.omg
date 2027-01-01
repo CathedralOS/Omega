@@ -11259,6 +11259,106 @@ machine publish_product(
     outcome
 }
 
+// Pre-failure publication hook for `<build_dir>/04_wire_protocols.txt`
+// (`wiki/spec/build/configuration.md#directional-wire-compatibility`):
+// writes the rendered directional wire compatibility report atomically via a
+// staged `.pending` file before unmet demands fail the build, and emits
+// nothing when no `Build::require_wire_compatibility` demands executed.
+public machine publish_wire_protocol_report_before_failure(
+    directory: @[u8],
+    windows: bool8,
+    has_wire_compatibility_demands: bool8,
+    report_bytes: @[u8]
+) -> bool8
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
+    blocks?
+    terminates?
+{
+    let outcome: bool8 = match !has_wire_compatibility_demands || report_bytes.length == 0u64 {
+        true -> true,
+        false -> {
+            mutable pending_path: [u8; 4096];
+            mutable final_path: [u8; 4096];
+            let separator: @[u8] = match windows {
+                true -> "\\",
+                false -> "/"
+            };
+            let dir_end: u64 = |source_tools|::append_bytes(@mutable final_path[..], 0u64, directory);
+            let sep_end: u64 = |source_tools|::append_bytes(@mutable final_path[..], dir_end, separator);
+            let final_end: u64 = |source_tools|::append_bytes(@mutable final_path[..], sep_end, "04_wire_protocols.txt");
+
+            let p_dir_end: u64 = |source_tools|::append_bytes(@mutable pending_path[..], 0u64, directory);
+            let p_sep_end: u64 = |source_tools|::append_bytes(@mutable pending_path[..], p_dir_end, separator);
+            let pending_end: u64 = |source_tools|::append_bytes(@mutable pending_path[..], p_sep_end, ".04_wire_protocols.txt.pending");
+
+            let final_slice: @[u8] = @final_path[..final_end];
+            let pending_slice: @[u8] = @pending_path[..pending_end];
+            let paths_valid: bool8 = directory.length > 0u64 && final_end == directory.length + 1u64 + 21u64 && pending_end == directory.length + 1u64 + 30u64
+                && |byte_obs|::no_nul(final_slice) && |byte_obs|::no_nul(pending_slice);
+            match paths_valid {
+                false -> false,
+                true -> blocks? write_and_rename_wire_report(pending_slice, final_slice, report_bytes)
+            }
+        }
+    };
+    outcome
+}
+
+machine write_and_rename_wire_report(
+    pending_path: @[u8],
+    final_path: @[u8],
+    report_bytes: @[u8]
+) -> bool8
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
+    blocks?
+    terminates?
+    requires |byte_obs|::no_nul(pending_path)
+    requires |byte_obs|::no_nul(final_path)
+{
+    let opened: |filesystem|::FileResult = blocks? |filesystem|::Filesystem::create(pending_path as + |fs_host|::Path);
+    let outcome: bool8 = match opened {
+        |filesystem|::FileResult::Ok { file } -> {
+            let wrote: bool8 = blocks? write_all_wire_report_bytes(file, report_bytes, 0u64);
+            let _closed: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::close(file);
+            match wrote {
+                false -> false,
+                true ->
+                    match blocks? |filesystem|::Filesystem::rename(pending_path as + |fs_host|::Path, final_path as + |fs_host|::Path) {
+                        |filesystem|::UnitResult::Ok -> true,
+                        _ -> false
+                    }
+            }
+        },
+        _ -> false
+    };
+    outcome
+}
+
+machine write_all_wire_report_bytes(
+    file: |filesystem|::File,
+    bytes: @[u8],
+    offset: u64
+) -> bool8
+    reaches |filesystem_authority|::FilesystemContentWrite
+    blocks?
+    terminates?
+    requires offset <= bytes.length
+{
+    let outcome: bool8 = match offset < bytes.length {
+        false -> true,
+        true ->
+            match blocks? |filesystem|::Filesystem::write(file, @bytes[offset..]) {
+                |filesystem|::CountResult::Ok { count } ->
+                    match count > 0u64 && offset + count <= bytes.length {
+                        true -> blocks? write_all_wire_report_bytes(file, bytes, offset + count),
+                        false -> false
+                    },
+                _ -> false
+            }
+    };
+    outcome
+}
+
 // Match save_shared_psi_with_quota. A failed target leaves no output,
 // and the first product determines the inclusive quota for the batch.
 public machine save_portable(

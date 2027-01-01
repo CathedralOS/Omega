@@ -57,6 +57,30 @@ use std::borrow::Cow;
 use std::path::Path;
 use std::sync::Arc;
 
+/// Canonical filename for the directional wire compatibility report
+/// (`wiki/spec/build/configuration.md#directional-wire-compatibility`).
+pub const WIRE_PROTOCOLS_REPORT_FILENAME: &str = "04_wire_protocols.txt";
+
+/// Atomically stages and installs `<build_dir>/04_wire_protocols.txt` via
+/// `platform_custody::file_publication`. Called before unmet wire-compatibility
+/// demands fail the build so operators always receive every directional fact
+/// and explanation on disk.
+pub fn publish_wire_protocol_report(
+    build_dir: &Path,
+    report_text: &str,
+) -> Result<std::path::PathBuf, String> {
+    std::fs::create_dir_all(build_dir).map_err(|error| {
+        format!(
+            "failed to create output directory {}: {error}",
+            build_dir.display()
+        )
+    })?;
+    let report_path = build_dir.join(WIRE_PROTOCOLS_REPORT_FILENAME);
+    let staged = stage_exact_bytes(&report_path, report_text.as_bytes(), false)?;
+    install_staged_files(&[staged])?;
+    Ok(report_path)
+}
+
 fn publish_psi(
     root: &Path,
     artifact: &terminal_codec::CanonicalTerminalArtifact,
@@ -545,5 +569,14 @@ mod tests {
 
         drop(spilled);
         assert!(!spilled_path.exists());
+    }
+
+    #[test]
+    fn wire_protocol_report_publishes_exact_bytes_atomically() {
+        let directory = TemporaryDirectory::create("wire-protocol-report-pub", false).unwrap();
+        let report_text = "# 04_wire_protocols.txt\ndemands: 1\n";
+        let path = super::publish_wire_protocol_report(directory.path(), report_text).unwrap();
+        assert_eq!(path, directory.path().join("04_wire_protocols.txt"));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), report_text);
     }
 }
