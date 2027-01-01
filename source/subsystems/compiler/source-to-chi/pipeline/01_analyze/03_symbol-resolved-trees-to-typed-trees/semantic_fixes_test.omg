@@ -1,3 +1,6 @@
+use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
+use {compiler_foundation}/language-core/intrinsics/sealed_intrinsics.omg as sealed;
+use types/secret.omg as secrecy;
 // Focused positive and negative tests for Wave 4 Stage 03 semantic fixes:
 // - `510b17db`: receiverless builtin `no_wrap` types as `TYPE_BOOL`
 // - `d0880c65`: `check_destructure` unwraps `LayoutStorage<T, ...>` carrier types
@@ -3321,4 +3324,170 @@ machine test_match_exhaustiveness_and_authored_assembly_refusal_twins()
     assert_ok(|pattern_checks_core|::classify_type_refusal_message_source(|typed_syntax_side_table|::TYPE_REFUSAL_VISITOR_PRECONDITION) == |pattern_checks_core|::REFUSAL_MSG_VISITOR_PRECONDITION);
     assert_ok(|pattern_checks_core|::classify_type_refusal_message_source(|typed_syntax_side_table|::TYPE_REFUSAL_INSPECTOR_PRECONDITION) == |pattern_checks_core|::REFUSAL_MSG_INSPECTOR_PRECONDITION);
     assert_ok(|pattern_checks_core|::classify_type_refusal_message_source(255u8) == |pattern_checks_core|::REFUSAL_MSG_UNKNOWN);
+}
+
+public machine test_classified_scalars()
+    satisfies SemanticFixesTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = make_typed();
+    let word: u32 = |typed_syntax_side_table|::TYPE_U32;
+    let flag: u32 = |typed_syntax_side_table|::TYPE_BOOL;
+    let byte_flag: u32 = |typed_syntax_side_table|::intern_boolean(@mutable typed.pool, 8);
+    let classified_word: u32 = |typed_syntax_side_table|::classified_scalar(@mutable typed.pool, word, 0);
+    let classified_flag: u32 = |typed_syntax_side_table|::classified_scalar(@mutable typed.pool, flag, 0);
+    let stored_flag: u32 = |typed_syntax_side_table|::classified_scalar(@mutable typed.pool, byte_flag, 0);
+    assert_ok(classified_word != 0 && classified_flag != 0 && stored_flag != 0);
+    assert_ok(!|type_declarations|::reject_unsized_boolean_storage(stored_flag, 0, 1, @mutable typed));
+    assert_ok(|type_declarations|::reject_unsized_boolean_storage(classified_flag, 0, 1, @mutable typed));
+    reset_refusal(@mutable typed);
+    assert_ok(|typed_syntax_side_table|::classified_scalar(@mutable typed.pool, classified_word, 0) == 0);
+    assert_ok(|typed_syntax_side_table|::classified_scalar(@mutable typed.pool, |typed_syntax_side_table|::TYPE_F32, 0) == 0);
+    assert_ok(|secrecy|::binary(@mutable typed.pool, |exprs|::BinaryOperator::Add, word, classified_word, 0) == classified_word);
+    assert_ok(|secrecy|::binary(@mutable typed.pool, |exprs|::BinaryOperator::BitwiseXor, classified_word, word, 0) == classified_word);
+    assert_ok(|secrecy|::binary(@mutable typed.pool, |exprs|::BinaryOperator::Equal, classified_word, word, 0) == classified_flag);
+    assert_ok(|secrecy|::binary(@mutable typed.pool, |exprs|::BinaryOperator::Divide, classified_word, word, 0) == 0);
+    assert_ok(|secrecy|::binary(@mutable typed.pool, |exprs|::BinaryOperator::Modulo, word, classified_word, 0) == 0);
+    assert_ok(|secrecy|::binary(@mutable typed.pool, |exprs|::BinaryOperator::ShiftLeft, classified_word, word, 0) == classified_word);
+    assert_ok(|secrecy|::binary(@mutable typed.pool, |exprs|::BinaryOperator::ShiftLeft, word, classified_word, 0) == 0);
+    assert_ok(|secrecy|::select_type(@mutable typed.pool, classified_flag, word, word, 0) == classified_word);
+    assert_ok(|secrecy|::select_type(@mutable typed.pool, classified_word, word, word, 0) == 0);
+    assert_ok(!|secrecy|::invalid_cast(@typed.pool, word, classified_word));
+    assert_ok(|secrecy|::invalid_cast(@typed.pool, classified_word, word));
+    let public_view: u32 = |typed_syntax_side_table|::intern_type(
+        @mutable typed.pool,
+        |typed_syntax_side_table|::TY_KIND_REFERENCE,
+        word,
+        |typed_syntax_side_table|::REF_ACCESS_SHARED,
+        0
+    );
+    let secret_view: u32 = |typed_syntax_side_table|::intern_type(
+        @mutable typed.pool,
+        |typed_syntax_side_table|::TY_KIND_REFERENCE,
+        classified_word,
+        |typed_syntax_side_table|::REF_ACCESS_SHARED,
+        0
+    );
+    let public_loan: u32 = |typed_syntax_side_table|::intern_type(
+        @mutable typed.pool,
+        |typed_syntax_side_table|::TY_KIND_REFERENCE,
+        word,
+        |typed_syntax_side_table|::REF_ACCESS_MUTABLE,
+        0
+    );
+    let secret_loan: u32 = |typed_syntax_side_table|::intern_type(
+        @mutable typed.pool,
+        |typed_syntax_side_table|::TY_KIND_REFERENCE,
+        classified_word,
+        |typed_syntax_side_table|::REF_ACCESS_MUTABLE,
+        0
+    );
+    assert_ok(!|secrecy|::invalid_cast(@typed.pool, public_view, secret_view));
+    assert_ok(|secrecy|::invalid_cast(@typed.pool, public_loan, secret_loan));
+    let first: u32 = |typed_syntax_side_table|::classified_scalar(@mutable typed.pool, word, 1);
+    let second: u32 = |typed_syntax_side_table|::classified_scalar(@mutable typed.pool, word, 2);
+    assert_ok(|secrecy|::binary(@mutable typed.pool, |exprs|::BinaryOperator::Add, first, first, 0) == first);
+    assert_ok(|secrecy|::binary(@mutable typed.pool, |exprs|::BinaryOperator::Add, first, second, 0) == 0);
+    |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+}
+
+public machine test_classified_decisions()
+    satisfies SemanticFixesTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = make_typed();
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = make_resolved();
+    mutable tables: |trees|::SyntaxTreeTables = make_tables();
+    let handle: |relocation|::PageHandle = make_test_handle(0);
+    tables.expressions.count = 1;
+    let flag: u32 = |typed_syntax_side_table|::TYPE_BOOL;
+    let classified_flag: u32 = |typed_syntax_side_table|::classified_scalar(@mutable typed.pool, flag, 0);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 0, flag);
+    |worklist|::check_bool_condition(@tables, @resolved, handle, @mutable typed);
+    |worklist|::check_subject(@tables, handle, @mutable typed);
+    assert_ok(|typed_syntax_side_table|::is_ok(@typed));
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 0, classified_flag);
+    |worklist|::check_bool_condition(@tables, @resolved, handle, @mutable typed);
+    assert_ok(typed.refusal.kind == |typed_syntax_side_table|::TYPE_REFUSAL_NON_BOOL_CONDITION);
+    reset_refusal(@mutable typed);
+    |worklist|::check_subject(@tables, handle, @mutable typed);
+    assert_ok(typed.refusal.kind == |typed_syntax_side_table|::TYPE_REFUSAL_TYPE_MISMATCH);
+    |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+    |trees|::syntax_tree_tables_release(move tables);
+    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+}
+
+public machine test_secrecy_application_and_refinement()
+    satisfies SemanticFixesTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = make_typed();
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = make_resolved();
+    mutable tables: |trees|::SyntaxTreeTables = make_tables();
+    let root: u32 = |resolved_syntax_side_table|::ROOT_SYMBOL;
+    let owner: u32 = named(@mutable resolved, root, |resolved_syntax_side_table|::KIND_DATA, "Secrecy");
+    let ordinary: u32 = named(@mutable resolved, owner, |resolved_syntax_side_table|::KIND_VARIANT, "Public");
+    let protected_case: u32 = named(@mutable resolved, owner, |resolved_syntax_side_table|::KIND_VARIANT, "Secret");
+    let target: u32 = named(@mutable resolved, root, |resolved_syntax_side_table|::KIND_MACHINE, "mix");
+    let binder: u32 = named(@mutable resolved, target, |resolved_syntax_side_table|::KIND_GENERIC_PARAM, "S");
+    assert_ok(owner > 0 && ordinary > 0 && protected_case > 0 && target > 0 && binder > 0);
+    let enumeration: u32 = |typed_syntax_side_table|::intern_type(@mutable typed.pool, |typed_syntax_side_table|::TY_KIND_DATA, owner, 0, 0);
+    let ordinary_argument: u32 = |typed_syntax_side_table|::intern_type(@mutable typed.pool, |typed_syntax_side_table|::TY_KIND_DATA, ordinary, 0, 0);
+    let protected_argument: u32 = |typed_syntax_side_table|::intern_type(@mutable typed.pool, |typed_syntax_side_table|::TY_KIND_DATA, protected_case, 0, 0);
+    let parameter: u32 = |typed_syntax_side_table|::intern_type(@mutable typed.pool, |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM, binder, 0, 0);
+    let word: u32 = |typed_syntax_side_table|::TYPE_U32;
+    assert_ok(|secrecy|::specialize(@resolved, word, ordinary_argument, @mutable typed) == 0);
+    reset_refusal(@mutable typed);
+    |resolved_syntax_side_table|::core_vocabulary_set(
+        @mutable resolved,
+        (owner - 1) as u64,
+        |vocabulary|::core_vocabulary_classify_bundled(|core_files|::BF_CORE_SECRET, "Secrecy")
+    );
+    |typed_syntax_side_table|::sym_types_set(@mutable typed, (binder - 1) as u64, enumeration);
+    |resolved_syntax_side_table|::type_parameters_set(@mutable resolved, (target -1) as u64, make_test_span(0, 1));
+    |resolved_syntax_side_table|::parameter_role_set(@mutable resolved, (binder - 1) as u64, |resolved_syntax_side_table|::PARAMETER_VALUE);
+    assert_ok(|secrecy|::specialize(@resolved, word, ordinary_argument, @mutable typed) == word);
+    let secret_word: u32 = |secrecy|::specialize(@resolved, word, protected_argument, @mutable typed);
+    let formal: u32 = |secrecy|::specialize(@resolved, word, parameter, @mutable typed);
+    assert_ok(secret_word != 0 && formal != 0 && formal != secret_word);
+    assert_ok(|secrecy|::specialize(@resolved, secret_word, ordinary_argument, @mutable typed) == 0);
+    assert_ok(typed.refusal.kind == |typed_syntax_side_table|::TYPE_REFUSAL_TYPE_MISMATCH);
+    reset_refusal(@mutable typed);
+    let base: u32 = typed.pool.args_count;
+    assert_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, formal));
+    let signature: u32 = |typed_syntax_side_table|::finish_signature(@mutable typed.pool, base, 1, formal);
+    tables.expressions.count = 1;
+    tables.expressions.handle_count = 1;
+    |exprs|::expr_expression_handles_set(@mutable tables.expressions, 0, make_test_handle(0));
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 0, |exprs|::ExpressionNode::Name { .. });
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 0, secret_word);
+    let span: |relocation|::PageHandleSpan = make_test_span(0, 1);
+    let instance: u32 = |inference|::complete_arguments(@tables, @resolved, target, span, signature, 0, 0, span, @mutable typed);
+    assert_ok(instance != 0 && |secrecy|::close_scalar(@resolved, instance, formal, @mutable typed) == secret_word);
+    |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 0, binder);
+    let refinements: [|members|::VariantNarrowEntry; 1] = [|members|::VariantNarrowEntry { receiver_expr: make_test_handle(0), owner_symbol: owner, variant_symbol: ordinary }];
+    let empty: [|members|::VariantNarrowEntry; 0] = [];
+    assert_ok(|members|::refined_scalar(@resolved, formal, @refinements[..], @empty[..], 1, @mutable typed) == word);
+    assert_ok(|members|::refined_scalar(@resolved, formal, @refinements[..], @empty[..], 0, @mutable typed) == formal);
+    let call: |exprs|::TableCallExpression = |exprs|::TableCallExpression { arguments: span, .. };
+    let release: u32 = |secrecy|::signature(@tables, call, |sealed|::SECRET_PRIM_DECLASSIFY, 0, @mutable typed);
+    assert_ok(|typed_syntax_side_table|::type_data_c(@typed.pool, release) == word);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 0, word);
+    assert_ok(|secrecy|::signature(@tables, call, |sealed|::SECRET_PRIM_DECLASSIFY, 0, @mutable typed) == 0);
+    |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+    |trees|::syntax_tree_tables_release(move tables);
+    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+
+    machine named(
+        resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        parent: u32,
+        kind: u8,
+        spelling: @[u8]
+    ) -> u32 {
+        let name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, spelling);
+        |resolved_syntax_side_table|::insert_symbol_raw(resolved, kind, parent, name, true, 0, 0, 0)
+    }
 }

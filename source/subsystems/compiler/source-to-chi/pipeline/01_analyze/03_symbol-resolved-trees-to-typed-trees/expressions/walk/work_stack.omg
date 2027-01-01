@@ -44,6 +44,7 @@ const WORK_PATTERN_EXPAND: u8 = 15;
 const WORK_PATTERN_FINISH: u8 = 16;
 const WORK_STMT_SPAN: u8 = 17;
 const WORK_BLOCK_STMT_SPAN: u8 = 18;
+const WORK_CHECK_SUBJECT: u8 = 22;
 
 public data ExprWorkItem = |typed_syntax_side_table|::ExprWorkItem;
 
@@ -386,6 +387,16 @@ machine push_struct_field_exprs(
     };
 }
 
+// Check the captured value once, even when all arms are wildcards.
+machine push_subject(
+    stack: @mutable ExprWorkStack,
+    subject: |relocation|::PageHandle,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+) {
+    push_expr_work(stack, WORK_CHECK_SUBJECT, subject, 0, 0, typed);
+    push_expr_work(stack, WORK_EXPR_EXPAND, subject, 0, 0, typed);
+}
+
 machine push_match_children(
     tables: @|trees|::SyntaxTreeTables,
     match_expression: |exprs|::TableMatchExpression,
@@ -427,7 +438,7 @@ machine push_match_children(
     {
         match offset < count && |typed_syntax_side_table|::is_ok(typed) {
             true -> {
-                push_expr_work(stack, WORK_EXPR_EXPAND, |exprs|::expr_subjects_get(@tables.expressions, base + offset).subject, 0u32, 0u32, typed);
+                push_subject(stack, |exprs|::expr_subjects_get(@tables.expressions, base + offset).subject, typed);
                 push_subjects(tables, base, offset + 1u64, count, stack, typed)
             },
             false -> {}
@@ -770,7 +781,7 @@ machine push_dispatch_children(
                 // Stage 01 copies the expression handle out of each transition capture.
                 let subject: |relocation|::PageHandle = |flow|::disp_subjects_get(@tables.statements.dispatches, base + offset);
                 match subject.arena_index != 0 {
-                    true -> push_expr_work(stack, WORK_EXPR_EXPAND, subject, 0, 0, typed),
+                    true -> push_subject(stack, subject, typed),
                     false -> |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
                 };
                 subj_loop(tables, base, offset + 1u64, count, stack, typed)
