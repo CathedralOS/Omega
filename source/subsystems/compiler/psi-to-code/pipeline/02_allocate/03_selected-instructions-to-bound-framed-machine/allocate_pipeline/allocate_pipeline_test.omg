@@ -2586,3 +2586,110 @@ public machine test_sysv_indirect_return_and_five_inputs_cross_a_call(
     |allocate_pipeline_test_support|::require_true(last.spill_slot != |bound_framed_machine_program|::SPILL_SLOT_NONE && last.spill_slot != transfer.source_right_spill_slot
         && last.spill_slot == bufs.bf_arg_rows[6].spill_slot);
 }
+
+// Positive and negative twin for stack-slot lifetime coloring:
+// Wave 1 keeps 7 values simultaneously live across a call on SysV AMD64
+// (exceeding the 5 callee-saved GPRs), forcing >= 2 overlapping spills onto
+// distinct spill slots (negative twin: interfering spills never alias).
+// Wave 2 repeats the same 7-value pressure after Wave 1 values are dead,
+// proving disjoint spilled lifetimes reuse Wave 1 spill slots so
+// `spill_slot_count < spilled_vreg_count` (positive twin).
+public machine test_spill_slot_lifetime_coloring_twins(
+    bufs: @mutable AllocateTestBuffers
+)
+    satisfies AllocatePipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    seed_add_and_call(bufs, |selected_instruction_program|::SEL_ARCH_X86_64);
+    bufs.si_functions[0].parameter_count = 0u64;
+    // Wave 1: v1..v7 live across call v8, reduced into v9..v15 (15 insts).
+    bufs.si_instructions[0] = |allocate_pipeline_test_support|::mov_imm64(1u16, 1u64);
+    bufs.si_instructions[1] = |allocate_pipeline_test_support|::mov_imm64(2u16, 2u64);
+    bufs.si_instructions[2] = |allocate_pipeline_test_support|::mov_imm64(3u16, 3u64);
+    bufs.si_instructions[3] = |allocate_pipeline_test_support|::mov_imm64(4u16, 4u64);
+    bufs.si_instructions[4] = |allocate_pipeline_test_support|::mov_imm64(5u16, 5u64);
+    bufs.si_instructions[5] = |allocate_pipeline_test_support|::mov_imm64(6u16, 6u64);
+    bufs.si_instructions[6] = |allocate_pipeline_test_support|::mov_imm64(7u16, 7u64);
+    bufs.si_instructions[7] = |allocate_pipeline_test_support|::call_direct(8u16, 2u64, 0u16, 0u16);
+    bufs.si_instructions[8] = |allocate_pipeline_test_support|::add_rr(9u16, 8u16, 1u16);
+    bufs.si_instructions[9] = |allocate_pipeline_test_support|::add_rr(10u16, 9u16, 2u16);
+    bufs.si_instructions[10] = |allocate_pipeline_test_support|::add_rr(11u16, 10u16, 3u16);
+    bufs.si_instructions[11] = |allocate_pipeline_test_support|::add_rr(12u16, 11u16, 4u16);
+    bufs.si_instructions[12] = |allocate_pipeline_test_support|::add_rr(13u16, 12u16, 5u16);
+    bufs.si_instructions[13] = |allocate_pipeline_test_support|::add_rr(14u16, 13u16, 6u16);
+    bufs.si_instructions[14] = |allocate_pipeline_test_support|::add_rr(15u16, 14u16, 7u16);
+    // Wave 2 (disjoint from v1..v7): v16..v22 live across call v23, reduced with v15 into v31.
+    bufs.si_instructions[15] = |allocate_pipeline_test_support|::mov_imm64(16u16, 16u64);
+    bufs.si_instructions[16] = |allocate_pipeline_test_support|::mov_imm64(17u16, 17u64);
+    bufs.si_instructions[17] = |allocate_pipeline_test_support|::mov_imm64(18u16, 18u64);
+    bufs.si_instructions[18] = |allocate_pipeline_test_support|::mov_imm64(19u16, 19u64);
+    bufs.si_instructions[19] = |allocate_pipeline_test_support|::mov_imm64(20u16, 20u64);
+    bufs.si_instructions[20] = |allocate_pipeline_test_support|::mov_imm64(21u16, 21u64);
+    bufs.si_instructions[21] = |allocate_pipeline_test_support|::mov_imm64(22u16, 22u64);
+    bufs.si_instructions[22] = |allocate_pipeline_test_support|::call_direct(23u16, 2u64, 0u16, 0u16);
+    bufs.si_instructions[23] = |allocate_pipeline_test_support|::add_rr(24u16, 23u16, 16u16);
+    bufs.si_instructions[24] = |allocate_pipeline_test_support|::add_rr(25u16, 24u16, 17u16);
+    bufs.si_instructions[25] = |allocate_pipeline_test_support|::add_rr(26u16, 25u16, 18u16);
+    bufs.si_instructions[26] = |allocate_pipeline_test_support|::add_rr(27u16, 26u16, 19u16);
+    bufs.si_instructions[27] = |allocate_pipeline_test_support|::add_rr(28u16, 27u16, 20u16);
+    bufs.si_instructions[28] = |allocate_pipeline_test_support|::add_rr(29u16, 28u16, 21u16);
+    bufs.si_instructions[29] = |allocate_pipeline_test_support|::add_rr(30u16, 29u16, 22u16);
+    bufs.si_instructions[30] = |allocate_pipeline_test_support|::add_rr(31u16, 30u16, 15u16);
+    bufs.si_blocks[0].instructions_len = 31u64;
+    bufs.selected.instruction_count = 31u64;
+    bufs.selected.vreg_count = 31u64;
+    bufs.si_terminators[0].condition_vreg = 31u64;
+    let status: u32 = allocate_program(bufs, |frame_protocol|::ABI_SYSV_AMD64);
+    |allocate_pipeline_test_support|::require_true(status == |bound_framed_machine_program|::ALLOC_OK && bufs.bound.admitted);
+    // Positive twin: >= 4 spilled vregs across the two waves, but coloring reuses Wave 1 slots.
+    |allocate_pipeline_test_support|::require_true(bufs.bound.spilled_vreg_count >= 4u64);
+    |allocate_pipeline_test_support|::require_true(bufs.bf_functions[0].spill_slot_count < bufs.bound.spilled_vreg_count);
+    // Negative twin: every pair of spilled vregs within Wave 1 (simultaneously live) has distinct slots.
+    |allocate_pipeline_test_support|::require_true(wave_spills_are_pairwise_distinct(@bufs.bf_instructions[0u64..7u64], 0u64));
+
+    machine wave_spills_are_pairwise_distinct(
+        wave: @[|bound_framed_machine_program|::BoundInstructionEntry],
+        left_index: u64
+    ) -> bool8
+        requires left_index <= wave.length
+        terminates by wave.length - left_index
+    {
+        let outcome: bool8 = match left_index >= wave.length {
+            true -> true,
+            false -> {
+                let left_slot: u32 = wave[left_index].destination_spill_slot;
+                let ok_pair: bool8 = match left_slot == |bound_framed_machine_program|::SPILL_SLOT_NONE {
+                    true -> true,
+                    false -> check_right(wave, left_slot, left_index + 1u64)
+                };
+                match ok_pair {
+                    false -> false,
+                    true -> wave_spills_are_pairwise_distinct(wave, left_index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_right(
+        wave: @[|bound_framed_machine_program|::BoundInstructionEntry],
+        left_slot: u32,
+        right_index: u64
+    ) -> bool8
+        requires right_index <= wave.length
+        terminates by wave.length - right_index
+    {
+        let outcome: bool8 = match right_index >= wave.length {
+            true -> true,
+            false -> {
+                let right_slot: u32 = wave[right_index].destination_spill_slot;
+                match right_slot != |bound_framed_machine_program|::SPILL_SLOT_NONE && right_slot == left_slot {
+                    true -> false,
+                    false -> check_right(wave, left_slot, right_index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}

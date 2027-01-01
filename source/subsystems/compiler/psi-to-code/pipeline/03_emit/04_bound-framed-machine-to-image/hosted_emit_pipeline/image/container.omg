@@ -5,6 +5,7 @@ use {native_image}/imports_and_thunks.omg;
 use hosted_emit_pipeline.omg as pipeline;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use {native_image_elf}/static_executable.omg as elf_static;
+use {native_image_elf}/dynamic/relocation.omg as elf_reloc;
 use {image_pe}/emit_pe.omg as pe_emit;
 use {image_pe}/headers.omg as pe_headers;
 use {image_pe}/imports/imports.omg as pe_imports;
@@ -1486,6 +1487,53 @@ public machine emit_container(
 
 // The public container entry can be called independently of batch encoding.
 // Validate even unused locators before choosing static or dynamic layout.
+
+// Mirrors `resolve_dynamic_relocations` (`image-elf/src/dynamic_executable.rs:148`)
+// via `{native_image_elf}/dynamic/relocation.omg`: validates every direct PLT call
+// placeholder (`e8 00 00 00 00` on x86-64; `00 00 00 94` on AArch64) and enforces
+// strictly non-overlapping sorted call-site spans before dynamic ELF emission.
+machine validate_elf_dynamic_call_sites_step(
+    arch: u8,
+    text: @[u8],
+    sites: @[|imports_and_thunks|::SlotCallSite],
+    site_index: u64,
+    has_previous: bool8,
+    previous_end: u64
+) -> bool8
+    requires site_index <= sites.length
+    terminates by sites.length - site_index
+{
+    let outcome: bool8 = match site_index >= sites.length {
+        true -> true,
+        false -> {
+            let site: |imports_and_thunks|::SlotCallSite = sites[site_index];
+            let start: u64 = site.text_offset as u64;
+            let reloc_offset: u64 = match arch == |target_profile_mod|::ARCH_X86_64 {
+                true -> start +| 1u64,
+                false -> start
+            };
+            let checked: |elf_reloc|::CallSiteResult = |elf_reloc|::validate_call_site(arch, text, reloc_offset, 4u64);
+            match checked.status != |elf_reloc|::RELOC_OK {
+                true -> false,
+                false ->
+                    match checked.relocation_offset > 18446744073709551615u64 - 4u64 || (has_previous && previous_end > checked.instruction_offset) {
+                        true -> false,
+                        false -> validate_elf_dynamic_call_sites_step(arch, text, sites, site_index + 1u64, true, checked.relocation_offset + 4u64)
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+public machine validate_elf_dynamic_call_sites_for_text(
+    arch: u8,
+    text: @[u8],
+    sites: @[|imports_and_thunks|::SlotCallSite]
+) -> bool8 {
+    validate_elf_dynamic_call_sites_step(arch, text, sites, 0u64, false, 0u64)
+}
+
 machine valid_linux_table(
     entries: @[|publication|::ExternalImportEntry],
     names: @[u8],
@@ -1543,7 +1591,8 @@ public machine emit_container_with_unwind(
             let elf_import_count: u64 = imports.count;
             let elf_slot_call_count: u64 = workspace.slot_call_count;
             match elf_import_count > import_entries.length || imports.name_len > import_names.length || elf_slot_call_count > slot_calls.length
-                    || !valid_linux_table(@import_entries[..elf_import_count], @import_names[..imports.name_len], 0) {
+                    || !valid_linux_table(@import_entries[..elf_import_count], @import_names[..imports.name_len], 0) || (elf_slot_call_count > 0u64
+                    && !validate_elf_dynamic_call_sites_for_text(native_target.architecture, text_slice, @slot_calls[..elf_slot_call_count])) {
                 true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, elf_import_count, selected_profile),
                 false -> {
                     let emitted: |elf_static|::StaticEmitResult = match elf_slot_call_count == 0 {

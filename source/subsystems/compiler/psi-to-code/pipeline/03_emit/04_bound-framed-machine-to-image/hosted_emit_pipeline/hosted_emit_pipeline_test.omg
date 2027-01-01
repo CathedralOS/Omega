@@ -20,6 +20,8 @@ use lowering/frames.omg;
 use {image_pe}/unwind/unwind.omg as pe_unwind;
 use {native_image_elf}/static_executable.omg as elf;
 use image/text_buffer.omg as text;
+use image/hosted_image.omg;
+use image/container.omg;
 use x86/x86_instructions.omg as x86;
 use arm64/arm64_instructions.omg as arm64;
 
@@ -887,4 +889,65 @@ public machine test_packed_round_operand_order()
     require_ok(read_le_u32(@bytes[..], 0u64) == 0x4ea01c03u32 && read_le_u32(@bytes[..], 4u64) == 0x5e024023u32);
     let triple: |text|::EncodeCursor = packed_encoding(|machine_forms|::OP_PACKED_INTEGER_TERNARY, true, 14u8, 0u64, @mutable bytes[..]);
     require_ok(triple.status == |emitter|::EMIT_OK && triple.text_len == 4u64 && read_le_u32(@bytes[..], 0u64) == 0xce010803u32);
+}
+
+public machine test_pgo_branch_flip_wiring_twins()
+    satisfies HostedEmitPipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // Positive twin: predicate inversion, x86-64 Jcc rel8 inversion (0x75 jne -> 0x74 je),
+    // AArch64 B.cond inversion (B.EQ -> B.NE), and fallthrough guard recording.
+    require_ok(|hosted_image|::pgo_invert_branch_predicate(0u8) == 1u8);
+    require_ok(|hosted_image|::pgo_invert_branch_predicate(4u8) == 5u8);
+    let x86_jne: [u8; 8] = [0x75u8, 0x10u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let x86_flipped: |hosted_image|::HostedPgoBranchFlip = |hosted_image|::pgo_invert_hosted_branch(|bound_ir|::BOUND_ARCH_X86_64, 0u8, 0u32, 0u8, 2u8, x86_jne);
+    require_ok(x86_flipped.ok && x86_flipped.byte_length == 2u8 && x86_flipped.bytes[0] == 0x74u8 && x86_flipped.bytes[1] == 0x10u8);
+    let a64_beq: u32 = 0x54000040u32;
+    let a64_bne: u32 = |hosted_image|::pgo_invert_aarch64_conditional_word(a64_beq);
+    require_ok(a64_bne == 0x54000041u32);
+    mutable guards: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let count1: u64 = |hosted_image|::pgo_record_fallthrough_guard(@mutable guards[..], 0u64, 42u32);
+    require_ok(count1 == 1u64 && |hosted_image|::pgo_is_fallthrough_guard(@guards[..], count1, 42u32));
+    require_ok(!|hosted_image|::pgo_is_fallthrough_guard(@guards[..], count1, 7u32));
+
+    // Negative twins: unknown predicate returns PRED_INVALID (255), unsupported arch fails closed.
+    require_ok(|hosted_image|::pgo_invert_branch_predicate(99u8) == 255u8);
+    let bad_arch: |hosted_image|::HostedPgoBranchFlip = |hosted_image|::pgo_invert_hosted_branch(|bound_ir|::BOUND_ARCH_ALPHA, 0u8, 0u32, 0u8, 2u8, x86_jne);
+    require_ok(!bad_arch.ok);
+    require_ok(|hosted_image|::pgo_invert_aarch64_conditional_word(0xd503201fu32) == 0u32);
+}
+
+public machine test_dynamic_elf_call_site_relocation_twins()
+    satisfies HostedEmitPipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // Positive twin: valid non-overlapping x86-64 `e8 00 00 00 00` call placeholders.
+    let valid_x86_text: [u8; 10] = [0xe8u8, 0u8, 0u8, 0u8, 0u8, 0xe8u8, 0u8, 0u8, 0u8, 0u8];
+    let valid_x86_sites: [|imports_and_thunks|::SlotCallSite; 2] = [
+        |imports_and_thunks|::SlotCallSite { text_offset: 0u32, import_index: 0u32 },
+        |imports_and_thunks|::SlotCallSite { text_offset: 5u32, import_index: 1u32 }
+    ];
+    require_ok(|container|::validate_elf_dynamic_call_sites_for_text(|target_profile_mod|::ARCH_X86_64, @valid_x86_text[..], @valid_x86_sites[..]));
+
+    // Positive twin: valid non-overlapping AArch64 `00 00 00 94` (`bl 0`) placeholders.
+    let valid_a64_text: [u8; 8] = [0u8, 0u8, 0u8, 0x94u8, 0u8, 0u8, 0u8, 0x94u8];
+    let valid_a64_sites: [|imports_and_thunks|::SlotCallSite; 2] = [
+        |imports_and_thunks|::SlotCallSite { text_offset: 0u32, import_index: 0u32 },
+        |imports_and_thunks|::SlotCallSite { text_offset: 4u32, import_index: 1u32 }
+    ];
+    require_ok(|container|::validate_elf_dynamic_call_sites_for_text(|target_profile_mod|::ARCH_AARCH64, @valid_a64_text[..], @valid_a64_sites[..]));
+
+    // Negative twin 1: corrupted non-zero call placeholder bytes fail closed.
+    let bad_placeholder_text: [u8; 5] = [0xe8u8, 1u8, 0u8, 0u8, 0u8];
+    let single_site: [|imports_and_thunks|::SlotCallSite; 1] = [|imports_and_thunks|::SlotCallSite { text_offset: 0u32, import_index: 0u32 }];
+    require_ok(!|container|::validate_elf_dynamic_call_sites_for_text(|target_profile_mod|::ARCH_X86_64, @bad_placeholder_text[..], @single_site[..]));
+
+    // Negative twin 2: overlapping/unsorted call sites fail closed.
+    let overlapping_sites: [|imports_and_thunks|::SlotCallSite; 2] = [
+        |imports_and_thunks|::SlotCallSite { text_offset: 5u32, import_index: 1u32 },
+        |imports_and_thunks|::SlotCallSite { text_offset: 0u32, import_index: 0u32 }
+    ];
+    require_ok(!|container|::validate_elf_dynamic_call_sites_for_text(|target_profile_mod|::ARCH_X86_64, @valid_x86_text[..], @overlapping_sites[..]));
 }
