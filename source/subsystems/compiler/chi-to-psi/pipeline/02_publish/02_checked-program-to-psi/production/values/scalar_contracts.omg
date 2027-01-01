@@ -1833,15 +1833,23 @@ machine emit_projected_param_interval(
     let outcome: bool8 = match !iv.valid || iv.unsatisfiable || (!iv.has_minimum && !iv.has_maximum) || !range.valid || value_id == 0u64 {
         true -> true,
         false -> {
-            let lo_val: i128 = match iv.has_minimum {
+            let raw_lo: i128 = match iv.has_minimum {
                 true -> iv.minimum,
                 false -> range.minimum
             };
-            let hi_val: i128 = match iv.has_maximum {
+            let raw_hi: i128 = match iv.has_maximum {
                 true -> iv.maximum,
                 false -> range.maximum
             };
-            match lo_val < range.minimum || hi_val > range.maximum || lo_val > hi_val {
+            let lo_val: i128 = match raw_lo < range.minimum {
+                true -> range.minimum,
+                false -> raw_lo
+            };
+            let hi_val: i128 = match raw_hi > range.maximum {
+                true -> range.maximum,
+                false -> raw_hi
+            };
+            match lo_val > hi_val {
                 true -> true,
                 false ->
                     match lo_val == hi_val {
@@ -2564,11 +2572,31 @@ public machine emit(
                             false -> |facts|::ScalarContractProp { .. }
                         }
                     },
+                    p.left_kind == |sym_tables|::CATALOG_SUBJECT_VALUE && p.right_kind == |sym_tables|::CATALOG_SUBJECT_VALUE -> {
+                        let lp: ResolvedParamVal = resolve_param_by_sym(program, param_start, param_count, p.left_id, arenas, 0u64);
+                        let rp: ResolvedParamVal = resolve_param_by_sym(program, param_start, param_count, p.right_id, arenas, 0u64);
+                        match lp.found && rp.found && lp.value_id != 0u64 && rp.value_id != 0u64 && |scalar|::same_type(lp.carrier, rp.carrier) {
+                            true ->
+                                |facts|::ScalarContractProp {
+                                    relation_tag: p.relation_tag,
+                                    left_value_id: lp.value_id,
+                                    right_value_id: rp.value_id,
+                                    carrier: lp.carrier,
+                                    ..
+                                },
+                            false -> |facts|::ScalarContractProp { .. }
+                        }
+                    },
                     _ -> |facts|::ScalarContractProp { .. }
                 };
                 let direct_body: bool8 = spec.block_ext_count == 0u32 && body_is_direct_literal_or_param(@$input, spec.first_block, spec.block_count, 0u64);
-                let step_ok: bool8 = match built.relation_tag != 0u8 && (ensure_prop_codec_verifiable(@$input, scratch, destination, spec, built)
-                        || direct_body) {
+                let step_ok: bool8 = match built.relation_tag != 0u8 && (ensure_prop_well_formed(@$input, spec, built) || ensure_prop_codec_verifiable(
+                        @$input,
+                        scratch,
+                        destination,
+                        spec,
+                        built
+                    ) || direct_body) {
                     false -> true,
                     true -> push_unique_ensure(input, first_ens, built)
                 };

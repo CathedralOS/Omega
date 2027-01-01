@@ -362,6 +362,101 @@ machine flip_crash_guard_rel(
     }
 }
 
+machine decode_catalog_scalar_literal(
+    arena: @|sa|::SymbolicPropArena,
+    term_id: u32
+) -> CatalogLit {
+    let lk: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term_id);
+    let outcome: CatalogLit = match lk.found {
+        false -> CatalogLit { .. },
+        true ->
+            match lk.node.kind {
+                |st|::SCALAR_KIND_INTEGER -> decode_catalog_int_literal(arena, term_id),
+                |st|::SCALAR_KIND_BOOLEAN ->
+                    CatalogLit {
+                        ok: true,
+                        value: match lk.node.a != 0u32 {
+                            true -> 1i128,
+                            false -> 0i128
+                        }
+                    },
+                _ -> CatalogLit { .. }
+            }
+    };
+    outcome
+}
+
+machine decode_not_equal_guard(
+    program: @|lowered_ir|::LoweredProgram,
+    parameter: u32,
+    literal: i128,
+    param_start: u64,
+    param_count: u64,
+    first_scalar: u64,
+    scalar_count: u64,
+    arenas: @|arenas_mod|::Stage07TranslationArenas,
+    input: @|canonical_publish|::CanonicalPublishInput
+) -> |canonical_publish|::PublishedCrashGuard {
+    let none: |canonical_publish|::PublishedCrashGuard = |canonical_publish|::PublishedCrashGuard { .. };
+    let local_slot: u64 = param_start +| (parameter as u64);
+    let outcome: |canonical_publish|::PublishedCrashGuard = match (parameter as u64) >= param_count || local_slot >= program.locals.length || !|arenas_mod|::contains_local(
+            arenas,
+            local_slot
+        ) {
+        true -> none,
+        false -> {
+            let carrier: |scalar_body|::ScalarType = |value_bindings|::unpack_scalar_type(|arenas_mod|::local_types_at(arenas, local_slot));
+            let range: |facts|::CarrierRange = |facts|::scalar_carrier_range(carrier);
+            match {
+                |scalar_body|::is_boolean(carrier) && (literal == 0i128 || literal == 1i128) ->
+                    decode_compare_guard(
+                        program,
+                        parameter,
+                        |canonical_publish|::CRASH_GUARD_EQ,
+                        match literal == 0i128 {
+                            true -> 1i128,
+                            false -> 0i128
+                        },
+                        param_start,
+                        param_count,
+                        first_scalar,
+                        scalar_count,
+                        arenas,
+                        input
+                    ),
+                range.valid && literal == range.minimum ->
+                    decode_compare_guard(
+                        program,
+                        parameter,
+                        |canonical_publish|::CRASH_GUARD_GT,
+                        literal,
+                        param_start,
+                        param_count,
+                        first_scalar,
+                        scalar_count,
+                        arenas,
+                        input
+                    ),
+                range.valid && literal == range.maximum ->
+                    decode_compare_guard(
+                        program,
+                        parameter,
+                        |canonical_publish|::CRASH_GUARD_LT,
+                        literal,
+                        param_start,
+                        param_count,
+                        first_scalar,
+                        scalar_count,
+                        arenas,
+                        input
+                    ),
+                _ -> none
+            }
+        }
+    };
+    outcome
+}
+
 machine decode_prop_guard(
     program: @|lowered_ir|::LoweredProgram,
     prop_id: u32,
@@ -372,92 +467,209 @@ machine decode_prop_guard(
     arenas: @|arenas_mod|::Stage07TranslationArenas,
     input: @|canonical_publish|::CanonicalPublishInput
 ) -> |canonical_publish|::PublishedCrashGuard {
-    let none: |canonical_publish|::PublishedCrashGuard = |canonical_publish|::PublishedCrashGuard { .. };
-    let arena: @|sa|::SymbolicPropArena = @program.symbolic_catalog.contract_props;
-    let raw_plk: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, prop_id);
-    let rhs_plk: |sa|::PropNodeLookup = match raw_plk.found && raw_plk.node.kind == |sa|::PROP_NODE_IMPLICATION {
-        true -> |sa|::symbolic_arena_get_prop(arena, raw_plk.node.b),
-        false -> |sa|::PropNodeLookup { .. }
-    };
-    let is_neg: bool8 = rhs_plk.found && rhs_plk.node.kind == |sa|::PROP_NODE_FALSEHOOD;
-    let plk: |sa|::PropNodeLookup = match is_neg {
-        true -> |sa|::symbolic_arena_get_prop(arena, raw_plk.node.a),
-        false -> raw_plk
-    };
-    let outcome: |canonical_publish|::PublishedCrashGuard = match !plk.found {
-        true -> none,
-        false -> {
-            let rel: u8 = match plk.node.kind {
-                |sa|::PROP_NODE_EQUAL ->
-                    match is_neg {
-                        true -> 255u8,
-                        false -> |canonical_publish|::CRASH_GUARD_EQ
+    decode_prop_guard_depth(program, prop_id, param_start, param_count, first_scalar, scalar_count, arenas, input, 8u64)
+
+    machine decode_prop_guard_depth(
+        program: @|lowered_ir|::LoweredProgram,
+        prop_id: u32,
+        param_start: u64,
+        param_count: u64,
+        first_scalar: u64,
+        scalar_count: u64,
+        arenas: @|arenas_mod|::Stage07TranslationArenas,
+        input: @|canonical_publish|::CanonicalPublishInput,
+        budget: u64
+    ) -> |canonical_publish|::PublishedCrashGuard
+        terminates by budget
+    {
+        let none: |canonical_publish|::PublishedCrashGuard = |canonical_publish|::PublishedCrashGuard { .. };
+        let arena: @|sa|::SymbolicPropArena = @program.symbolic_catalog.contract_props;
+        let raw_plk: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, prop_id);
+        let outcome: |canonical_publish|::PublishedCrashGuard = match !raw_plk.found || budget == 0u64 {
+            true -> none,
+            false ->
+                match raw_plk.node.kind {
+                    |sa|::PROP_NODE_CONJUNCTION -> {
+                        let a_lk: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, raw_plk.node.a);
+                        let b_lk: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, raw_plk.node.b);
+                        match {
+                            a_lk.found && a_lk.node.kind == |sa|::PROP_NODE_TRUTH ->
+                                decode_prop_guard_depth(
+                                    program,
+                                    raw_plk.node.b,
+                                    param_start,
+                                    param_count,
+                                    first_scalar,
+                                    scalar_count,
+                                    arenas,
+                                    input,
+                                    budget - 1u64
+                                ),
+                            b_lk.found && b_lk.node.kind == |sa|::PROP_NODE_TRUTH ->
+                                decode_prop_guard_depth(
+                                    program,
+                                    raw_plk.node.a,
+                                    param_start,
+                                    param_count,
+                                    first_scalar,
+                                    scalar_count,
+                                    arenas,
+                                    input,
+                                    budget - 1u64
+                                ),
+                            _ -> none
+                        }
                     },
-                |sa|::PROP_NODE_LESS_THAN ->
-                    match is_neg {
-                        true -> |canonical_publish|::CRASH_GUARD_GE,
-                        false -> |canonical_publish|::CRASH_GUARD_LT
+                    |sa|::PROP_NODE_DISJUNCTION -> {
+                        let a_lk: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, raw_plk.node.a);
+                        let b_lk: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, raw_plk.node.b);
+                        match {
+                            a_lk.found && a_lk.node.kind == |sa|::PROP_NODE_FALSEHOOD ->
+                                decode_prop_guard_depth(
+                                    program,
+                                    raw_plk.node.b,
+                                    param_start,
+                                    param_count,
+                                    first_scalar,
+                                    scalar_count,
+                                    arenas,
+                                    input,
+                                    budget - 1u64
+                                ),
+                            b_lk.found && b_lk.node.kind == |sa|::PROP_NODE_FALSEHOOD ->
+                                decode_prop_guard_depth(
+                                    program,
+                                    raw_plk.node.a,
+                                    param_start,
+                                    param_count,
+                                    first_scalar,
+                                    scalar_count,
+                                    arenas,
+                                    input,
+                                    budget - 1u64
+                                ),
+                            _ -> none
+                        }
                     },
-                |sa|::PROP_NODE_LESS_OR_EQUAL ->
-                    match is_neg {
-                        true -> |canonical_publish|::CRASH_GUARD_GT,
-                        false -> |canonical_publish|::CRASH_GUARD_LE
-                    },
-                _ -> 255u8
-            };
-            match rel == 255u8 {
-                true -> none,
-                false -> {
-                    let ll: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, plk.node.a);
-                    let rl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, plk.node.b);
-                    let l_lit: CatalogLit = decode_catalog_int_literal(arena, plk.node.a);
-                    let r_lit: CatalogLit = decode_catalog_int_literal(arena, plk.node.b);
-                    match {
-                        ll.found && ll.node.kind == |st|::SCALAR_KIND_VALUE && r_lit.ok -> {
-                            let p_off: u64 = find_param_offset_by_sym(program, param_start, param_count, ll.node.a, 0u64);
-                            match p_off < param_count && p_off <= 4294967295u64 {
-                                true ->
-                                    decode_compare_guard(
-                                        program,
-                                        p_off as u32,
-                                        rel,
-                                        r_lit.value,
-                                        param_start,
-                                        param_count,
-                                        first_scalar,
-                                        scalar_count,
-                                        arenas,
-                                        input
-                                    ),
-                                false -> none
+                    _ -> {
+                        let rhs_plk: |sa|::PropNodeLookup = match raw_plk.node.kind == |sa|::PROP_NODE_IMPLICATION {
+                            true -> |sa|::symbolic_arena_get_prop(arena, raw_plk.node.b),
+                            false -> |sa|::PropNodeLookup { .. }
+                        };
+                        let is_neg: bool8 = rhs_plk.found && rhs_plk.node.kind == |sa|::PROP_NODE_FALSEHOOD;
+                        let plk: |sa|::PropNodeLookup = match is_neg {
+                            true -> |sa|::symbolic_arena_get_prop(arena, raw_plk.node.a),
+                            false -> raw_plk
+                        };
+                        match !plk.found {
+                            true -> none,
+                            false -> {
+                                let is_ne: bool8 = is_neg && plk.node.kind == |sa|::PROP_NODE_EQUAL;
+                                let rel: u8 = match plk.node.kind {
+                                    |sa|::PROP_NODE_EQUAL ->
+                                        match is_neg {
+                                            true -> 255u8,
+                                            false -> |canonical_publish|::CRASH_GUARD_EQ
+                                        },
+                                    |sa|::PROP_NODE_LESS_THAN ->
+                                        match is_neg {
+                                            true -> |canonical_publish|::CRASH_GUARD_GE,
+                                            false -> |canonical_publish|::CRASH_GUARD_LT
+                                        },
+                                    |sa|::PROP_NODE_LESS_OR_EQUAL ->
+                                        match is_neg {
+                                            true -> |canonical_publish|::CRASH_GUARD_GT,
+                                            false -> |canonical_publish|::CRASH_GUARD_LE
+                                        },
+                                    _ -> 255u8
+                                };
+                                match rel == 255u8 && !is_ne {
+                                    true -> none,
+                                    false -> {
+                                        let ll: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, plk.node.a);
+                                        let rl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, plk.node.b);
+                                        let l_lit: CatalogLit = decode_catalog_scalar_literal(arena, plk.node.a);
+                                        let r_lit: CatalogLit = decode_catalog_scalar_literal(arena, plk.node.b);
+                                        match {
+                                            ll.found && ll.node.kind == |st|::SCALAR_KIND_VALUE && r_lit.ok -> {
+                                                let p_off: u64 = find_param_offset_by_sym(program, param_start, param_count, ll.node.a, 0u64);
+                                                match p_off < param_count && p_off <= 4294967295u64 {
+                                                    false -> none,
+                                                    true ->
+                                                        match is_ne {
+                                                            true ->
+                                                                decode_not_equal_guard(
+                                                                    program,
+                                                                    p_off as u32,
+                                                                    r_lit.value,
+                                                                    param_start,
+                                                                    param_count,
+                                                                    first_scalar,
+                                                                    scalar_count,
+                                                                    arenas,
+                                                                    input
+                                                                ),
+                                                            false ->
+                                                                decode_compare_guard(
+                                                                    program,
+                                                                    p_off as u32,
+                                                                    rel,
+                                                                    r_lit.value,
+                                                                    param_start,
+                                                                    param_count,
+                                                                    first_scalar,
+                                                                    scalar_count,
+                                                                    arenas,
+                                                                    input
+                                                                )
+                                                        }
+                                                }
+                                            },
+                                            rl.found && rl.node.kind == |st|::SCALAR_KIND_VALUE && l_lit.ok -> {
+                                                let p_off: u64 = find_param_offset_by_sym(program, param_start, param_count, rl.node.a, 0u64);
+                                                match p_off < param_count && p_off <= 4294967295u64 {
+                                                    false -> none,
+                                                    true ->
+                                                        match is_ne {
+                                                            true ->
+                                                                decode_not_equal_guard(
+                                                                    program,
+                                                                    p_off as u32,
+                                                                    l_lit.value,
+                                                                    param_start,
+                                                                    param_count,
+                                                                    first_scalar,
+                                                                    scalar_count,
+                                                                    arenas,
+                                                                    input
+                                                                ),
+                                                            false ->
+                                                                decode_compare_guard(
+                                                                    program,
+                                                                    p_off as u32,
+                                                                    flip_crash_guard_rel(rel),
+                                                                    l_lit.value,
+                                                                    param_start,
+                                                                    param_count,
+                                                                    first_scalar,
+                                                                    scalar_count,
+                                                                    arenas,
+                                                                    input
+                                                                )
+                                                        }
+                                                }
+                                            },
+                                            _ -> none
+                                        }
+                                    }
+                                }
                             }
-                        },
-                        rl.found && rl.node.kind == |st|::SCALAR_KIND_VALUE && l_lit.ok -> {
-                            let p_off: u64 = find_param_offset_by_sym(program, param_start, param_count, rl.node.a, 0u64);
-                            match p_off < param_count && p_off <= 4294967295u64 {
-                                true ->
-                                    decode_compare_guard(
-                                        program,
-                                        p_off as u32,
-                                        flip_crash_guard_rel(rel),
-                                        l_lit.value,
-                                        param_start,
-                                        param_count,
-                                        first_scalar,
-                                        scalar_count,
-                                        arenas,
-                                        input
-                                    ),
-                                false -> none
-                            }
-                        },
-                        _ -> none
+                        }
                     }
                 }
-            }
-        }
-    };
-    outcome
+        };
+        outcome
+    }
 }
 
 public machine resolve_crash_guards(

@@ -1,4 +1,8 @@
+use proof_ledger_publication.omg as ledger;
 use publish_canonical_psiart.omg as stage;
+use {checked_program}/checked_facts.omg as cfacts;
+use {checked_program}/checked_program_verdict.omg as cverdict;
+use {wire}/hashes/sha256.omg;
 use {psi_artifact_codec}/integer_evidence.omg as facts;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_codec}/publication/machines/graph/recursive_calls.omg;
@@ -182,4 +186,107 @@ public machine verify_appended_guarantee(
     mutable decoded: [|scalar|::ScalarOperation; 16];
     read_appended(workspace, bytes, @mutable decoded[..]);
     check(decoded[0].kind == |scalar|::INTEGER_CONSTANT && decoded[0].constant == 4);
+}
+
+// Positive + negative twin verifier for `account_publication_boundary_facts`
+// (Matrix 7.13) and `append_mode_a_proof_ledger_with_verdict_seals` (Matrix 7.12).
+public machine verify_boundary_accounting_and_verdict_seals_twins()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let done: bool8 = match |stage|::create_arena() {
+        |stage|::CreateArenaOutcome::Failed -> false,
+        |stage|::CreateArenaOutcome::Ok { arena as arena_in } -> {
+            mutable arena: |stage|::CanonicalPublishArena = move arena_in;
+            let ok: bool8 = run_with_arena(@mutable arena);
+            |stage|::release_arena(move arena);
+            ok
+        }
+    };
+    check(done);
+
+    machine run_with_arena(
+        arena: @mutable |stage|::CanonicalPublishArena
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        let ok: bool8 = match |cverdict|::verdict_create() {
+            |cverdict|::VerdictCreateOutcome::Failed -> false,
+            |cverdict|::VerdictCreateOutcome::Ok { verdict as verdict_in } -> {
+                mutable verdict: |cverdict|::CheckedProgramVerdict = move verdict_in;
+                verdict.admitted = true;
+                verdict.checked_machine_count = 1u32;
+
+                // 1. Positive twin: empty semantic_facts is clean.
+                let empty_acct: |cfacts|::BoundaryAccountingSummary = |stage|::account_publication_boundary_facts(@verdict, 1u64, arena);
+                check(empty_acct.is_clean && empty_acct.unexplained_loss == 0u64);
+
+                // 2. Positive twin: sealed fact with matching verdict.evidence_seals payload is preserved & clean.
+                let seal_payload: @[u8] = "real-stage06-seal-bytes";
+                mutable hasher: |sha256|::Sha256 = |sha256|::Sha256 { .. };
+                let seal_fp: [u8; 32] = |sha256|::sha256_digest(@mutable hasher, seal_payload);
+                check(|cfacts|::evidence_seal_list_push(@mutable verdict.evidence_seals, 1u32, 7u32, |cfacts|::EVIDENCE_SEALED_OBLIGATION, seal_payload));
+                check(|cfacts|::checked_semantic_facts_push_fact(
+                    @mutable verdict.semantic_facts,
+                    |cfacts|::CheckedFact {
+                        machine_id: 1u32,
+                        has_obligation: true,
+                        obligation_id: 7u64,
+                        fact_family: 0u8,
+                        evidence_kind: |cfacts|::EVIDENCE_SEALED_OBLIGATION,
+                        fingerprint: seal_fp,
+                        transport_kind: 0u8,
+                        closed_disposition: 0u8
+                    }
+                ));
+                let preserved_acct: |cfacts|::BoundaryAccountingSummary = |stage|::account_publication_boundary_facts(@verdict, 1u64, arena);
+                check(preserved_acct.is_clean && preserved_acct.preserved == 1u64 && preserved_acct.unexplained_loss == 0u64);
+
+                // 3. Negative twin: sealed fact with mismatched/missing seal fingerprint fails closed (`is_clean == false`).
+                mutable bad_fp: [u8; 32] = seal_fp;
+                bad_fp[0] = bad_fp[0] ^ 255u8;
+                check(|cfacts|::checked_semantic_facts_push_fact(
+                    @mutable verdict.semantic_facts,
+                    |cfacts|::CheckedFact {
+                        machine_id: 1u32,
+                        has_obligation: true,
+                        obligation_id: 99u64,
+                        fact_family: 0u8,
+                        evidence_kind: |cfacts|::EVIDENCE_SEALED_OBLIGATION,
+                        fingerprint: bad_fp,
+                        transport_kind: 0u8,
+                        closed_disposition: 0u8
+                    }
+                ));
+                let bad_acct: |cfacts|::BoundaryAccountingSummary = |stage|::account_publication_boundary_facts(@verdict, 1u64, arena);
+                check(!bad_acct.is_clean && bad_acct.unexplained_loss == 1u64);
+
+                // 4. Negative twin: append_mode_a_proof_ledger_with_verdict_seals fails closed on unadmitted verdict.
+                verdict.admitted = false;
+                let keys: [|ledger|::PublishedMachineKey; 1] = [|ledger|::PublishedMachineKey { .. }];
+                let reused: [u8; 1] = [0u8];
+                let matched: [u32; 1] = [0u32];
+                let ext_seals: [|ledger|::PublishedExternalSeal; 0] = [];
+                mutable comp_id: [u8; 32];
+                mutable out_buf: [u8; 64];
+                let refused: |ledger|::ModeALedgerAppendResult = |ledger|::append_mode_a_proof_ledger_with_verdict_seals(
+                    40u64,
+                    @comp_id,
+                    @verdict,
+                    @keys[..],
+                    @reused[..],
+                    @matched[..],
+                    @ext_seals[..],
+                    "",
+                    @mutable out_buf[..]
+                );
+                check(!refused.ok && refused.written == 0u64);
+
+                |cverdict|::verdict_release(move verdict);
+                true
+            }
+        };
+        ok
+    }
 }

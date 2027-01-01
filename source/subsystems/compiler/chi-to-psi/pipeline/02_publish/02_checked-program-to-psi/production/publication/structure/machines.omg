@@ -790,6 +790,7 @@ machine translate_machines(
                                                         true ->
                                                             emit_machine_ranked_components(
                                                                 program,
+                                                                verdict,
                                                                 machine_slot,
                                                                 local_start,
                                                                 local_count,
@@ -1780,8 +1781,80 @@ machine emit_ranked_edges_for_machine(
 // directly from Stage 05/06's `MachineProgress` ranking components. Acyclic
 // and explicitly diverging cyclic machines emit zero ranked components; cyclic
 // terminating machines lacking a valid scalar rank witness fail closed.
+machine machine_has_ranked_progress_call(
+    program: @|lowered_ir|::LoweredProgram,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    machine_slot: u64
+) -> bool8 {
+    let outcome: bool8 = match machine_slot >= program.machines.length {
+        true -> false,
+        false -> {
+            let mrow: |lowered_ir|::LoweredMachine = |lowered_ir|::machines_at(program, machine_slot);
+            let b_start: u64 = mrow.block_start as u64;
+            let b_count: u64 = mrow.block_count as u64;
+            match b_start <= program.blocks.length && b_count <= program.blocks.length - b_start {
+                true -> scan_blocks(program, verdict, b_start, b_count, 0u64),
+                false -> false
+            }
+        }
+    };
+    outcome
+
+    machine scan_blocks(
+        program: @|lowered_ir|::LoweredProgram,
+        verdict: @|checked_verdict|::CheckedProgramVerdict,
+        b_start: u64,
+        b_count: u64,
+        b_off: u64
+    ) -> bool8
+        requires b_start <= program.
+        blocks.length && b_count <= program.
+        blocks.length - b_start && b_off <= b_count
+        terminates by b_count - b_off
+    {
+        let outcome: bool8 = match b_off == b_count {
+            true -> false,
+            false -> {
+                let brow: |lowered_ir|::LoweredBlock = |lowered_ir|::blocks_at(program, b_start + b_off);
+                let i_start: u64 = brow.inst_start as u64;
+                let i_count: u64 = brow.inst_count as u64;
+                let found: bool8 = i_start <= program.insts.length && i_count <= program.insts.length - i_start && scan_insts(verdict, i_start, i_count, 0u64);
+                match found {
+                    true -> true,
+                    false -> scan_blocks(program, verdict, b_start, b_count, b_off + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan_insts(
+        verdict: @|checked_verdict|::CheckedProgramVerdict,
+        i_start: u64,
+        i_count: u64,
+        i_off: u64
+    ) -> bool8
+        requires i_off <= i_count
+        terminates by i_count - i_off
+    {
+        let outcome: bool8 = match i_off == i_count {
+            true -> false,
+            false -> {
+                let slot: u64 = i_start +| i_off;
+                let pcall: |checked_verdict|::ProgressCall = |checked_verdict|::progress_call_at(verdict, slot);
+                match pcall.component != 0u32 {
+                    true -> true,
+                    false -> scan_insts(verdict, i_start, i_count, i_off + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
 machine emit_machine_ranked_components(
     program: @|lowered_ir|::LoweredProgram,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
     machine_slot: u64,
     local_start: u64,
     local_count: u64,
@@ -1797,8 +1870,10 @@ machine emit_machine_ranked_components(
             && block_count <= input.blocks.rows.length - first_block && first_ext <= input.block_ext_count && ext_count <= input.block_ext_count - first_ext
             && first_ext <= input.block_exts.length && ext_count <= input.block_exts.length - first_ext) {
         true -> EmittedRankedComponents { error_code: |publisher|::CANONICAL_PUB_INVALID_CFG, .. },
-        false ->
-            match !cfg_has_back_edge(@$input, first_block, block_count, first_ext, ext_count, 0u64) {
+        false -> {
+            let has_back_edge: bool8 = cfg_has_back_edge(@$input, first_block, block_count, first_ext, ext_count, 0u64);
+            let has_inter_scc: bool8 = machine_has_ranked_progress_call(program, verdict, machine_slot);
+            match !has_back_edge && !has_inter_scc {
                 true -> empty_ok,
                 false -> {
                     let progress: |lowered_ir|::MachineProgress = |lowered_ir|::progress_at(program, machine_slot);
@@ -1854,7 +1929,7 @@ machine emit_machine_ranked_components(
                                         false -> blocks_status
                                     };
                                     let emitted_blocks_ok: bool8 = input.ranked_block_count == saved_block_count +| block_count;
-                                    let emitted_edges_ok: bool8 = input.ranked_edge_count > saved_edge_count;
+                                    let emitted_edges_ok: bool8 = input.ranked_edge_count > saved_edge_count || has_inter_scc;
                                     match edges_status == |publisher|::CANONICAL_PUB_OK && emitted_blocks_ok && emitted_edges_ok {
                                         true -> {
                                             input.ranked_components[saved_comp_count] = |canonical_publish|::PublishedRankedComponent {
@@ -1888,6 +1963,7 @@ machine emit_machine_ranked_components(
                     }
                 }
             }
+        }
     };
     outcome
 }
