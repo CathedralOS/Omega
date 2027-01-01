@@ -231,15 +231,16 @@ machine node_ht_insert_raw(
     epochs: @mutable [u32],
     epoch: u32,
     key: u32,
-    val: u32
+    val: u32,
+    replace_existing: bool8
 ) -> u8
     requires keys.length > 0u64 && keys.length == vals.length && keys.length == epochs.length && (keys.length & (keys.length - 1u64)) == 0u64
     reaches none
 {
-    // Returns: 0 = failed (full), 1 = inserted new, 2 = already existed (updated)
+    // Returns: 0 = failed (full), 1 = inserted new, 2 = already present
     let mask: u64 = keys.length - 1u64;
     let start: u64 = mix_u32_hash(key) & mask;
-    probe_ins(keys, vals, epochs, epoch, key, val, mask, start, keys.length)
+    probe_ins(keys, vals, epochs, epoch, key, val, replace_existing, mask, start, keys.length)
 
     machine probe_ins(
         keys: @mutable [u32],
@@ -248,6 +249,7 @@ machine node_ht_insert_raw(
         epoch: u32,
         key: u32,
         val: u32,
+        replace_existing: bool8,
         mask: u64,
         slot: u64,
         remaining: u64
@@ -258,7 +260,7 @@ machine node_ht_insert_raw(
     {
         transition remaining == 0u64 {
             true -> 0u8,
-            false -> step_ins(keys, vals, epochs, epoch, key, val, mask, slot, remaining)
+            false -> step_ins(keys, vals, epochs, epoch, key, val, replace_existing, mask, slot, remaining)
         }
 
         machine step_ins(
@@ -268,6 +270,7 @@ machine node_ht_insert_raw(
             epoch: u32,
             key: u32,
             val: u32,
+            replace_existing: bool8,
             mask: u64,
             slot: u64,
             remaining: u64
@@ -291,7 +294,7 @@ machine node_ht_insert_raw(
                     epochs[slot] = epoch;
                 },
                 false ->
-                    match is_same {
+                    match is_same && replace_existing {
                         true -> {
                             vals[slot] = val;
                         },
@@ -301,10 +304,74 @@ machine node_ht_insert_raw(
             transition {
                 is_empty -> 1u8,
                 is_same -> 2u8,
-                _ -> probe_ins(keys, vals, epochs, epoch, key, val, mask, next_slot, remaining - 1u64)
+                _ -> probe_ins(keys, vals, epochs, epoch, key, val, replace_existing, mask, next_slot, remaining - 1u64)
             }
         }
     }
+}
+
+data JoinNodeEntry [copy] {
+    key: u32;
+    value: u32;
+}
+
+// Save only occupied slots. Grow the three owned columns in place and
+// reinsert live entries directly, without cloning a second full table.
+machine collect_node_entries(
+    keys: @[u32],
+    values: @[u32],
+    epochs: @[u32],
+    epoch: u32,
+    entries: @mutable |dynamic_buffer|::DynamicBuffer<JoinNodeEntry>,
+    cursor: u64
+) -> bool8
+    requires cursor <= keys.length && keys.length == values.length && keys.length == epochs.length
+    terminates by keys.length - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let result: bool8 = match cursor == keys.length {
+        true -> true,
+        false -> {
+            let saved: bool8 = epochs[cursor] != epoch || |dynamic_buffer|::push_in_place::<JoinNodeEntry>(
+                entries,
+                JoinNodeEntry { key: keys[cursor], value: values[cursor] }
+            );
+            match saved {
+                false -> false,
+                true -> collect_node_entries(keys, values, epochs, epoch, entries, cursor + 1u64)
+            }
+        }
+    };
+    result
+}
+
+machine restore_node_entries(
+    entries: @[JoinNodeEntry],
+    keys: @mutable [u32],
+    values: @mutable [u32],
+    epochs: @mutable [u32],
+    cursor: u64
+) -> bool8
+    requires cursor <= entries.length
+        && keys.length > 0u64
+        && keys.length == values.length
+        && keys.length == epochs.length
+        && (keys.length & (keys.length - 1u64)) == 0u64
+    terminates by entries.length - cursor
+    reaches none
+{
+    let result: bool8 = match cursor == entries.length {
+        true -> true,
+        false -> {
+            let entry_row: JoinNodeEntry = entries[cursor];
+            let inserted: u8 = node_ht_insert_raw(keys, values, epochs, 1u32, entry_row.key, entry_row.value, false);
+            match inserted == 1u8 {
+                false -> false,
+                true -> restore_node_entries(entries, keys, values, epochs, cursor + 1u64)
+            }
+        }
+    };
+    result
 }
 
 machine node_ht_rehash_grow(
@@ -314,130 +381,48 @@ machine node_ht_rehash_grow(
     requires new_cap > 0u64 && (new_cap & (new_cap - 1u64)) == 0u64
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: bool8 = match |dynamic_buffer|::allocate::<u32>(new_cap) {
+    let result: bool8 = match |dynamic_buffer|::allocate::<JoinNodeEntry>(table.count) {
         |dynamic_buffer|::CreateOutcome::Failed -> false,
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as nk_init } ->
-            match |dynamic_buffer|::allocate::<u32>(new_cap) {
-                |dynamic_buffer|::CreateOutcome::Failed -> {
-                    |dynamic_buffer|::release::<u32>(move nk_init);
-                    false
-                },
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as nv_init } ->
-                    match |dynamic_buffer|::allocate::<u32>(new_cap) {
-                        |dynamic_buffer|::CreateOutcome::Failed -> {
-                            |dynamic_buffer|::release::<u32>(move nv_init);
-                            |dynamic_buffer|::release::<u32>(move nk_init);
-                            false
-                        },
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as ne_init } -> {
-                            mutable nk: |dynamic_buffer|::DynamicBuffer<u32> = move nk_init;
-                            mutable nv: |dynamic_buffer|::DynamicBuffer<u32> = move nv_init;
-                            mutable ne: |dynamic_buffer|::DynamicBuffer<u32> = move ne_init;
-                            let resized: bool8 = |dynamic_buffer|::resize_fill_in_place::<u32>(@mutable nk, new_cap, 0u32) && |dynamic_buffer|::resize_fill_in_place::<u32>(
-                                @mutable nv,
-                                new_cap,
-                                REL_IDX_NONE
-                            ) && |dynamic_buffer|::resize_fill_in_place::<u32>(@mutable ne, new_cap, 0u32);
-                            let migrated: bool8 = match !resized {
-                                true -> false,
-                                false -> {
-                                    let nk_s: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable nk);
-                                    let nv_s: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable nv);
-                                    let ne_s: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable ne);
-                                    let shapes_ok: bool8 = nk_s.length > 0u64 && nk_s.length == nv_s.length && nk_s.length == ne_s.length && (nk_s.length & (nk_s.length - 1u64)) == 0u64;
-                                    shapes_ok && migrate_all(
-                                        |dynamic_buffer|::as_slice::<u32>(@table.keys),
-                                        |dynamic_buffer|::as_slice::<u32>(@table.vals),
-                                        |dynamic_buffer|::as_slice::<u32>(@table.epochs),
-                                        table.epoch,
-                                        nk_s,
-                                        nv_s,
-                                        ne_s,
-                                        0u64
-                                    )
-                                }
-                            };
-                            let ok_swap: bool8 = match !migrated {
-                                true -> false,
-                                false -> {
-                                    |dynamic_buffer|::clear::<u32>(@mutable table.keys);
-                                    |dynamic_buffer|::clear::<u32>(@mutable table.vals);
-                                    |dynamic_buffer|::clear::<u32>(@mutable table.epochs);
-                                    let copied: bool8 = |dynamic_buffer|::extend_from_slice_in_place::<u32>(
-                                        @mutable table.keys,
-                                        |dynamic_buffer|::as_slice::<u32>(@nk)
-                                    ) && |dynamic_buffer|::extend_from_slice_in_place::<u32>(@mutable table.vals, |dynamic_buffer|::as_slice::<u32>(@nv))
-                                        && |dynamic_buffer|::extend_from_slice_in_place::<u32>(@mutable table.epochs, |dynamic_buffer|::as_slice::<u32>(@ne));
-                                    match copied {
-                                        true -> {
-                                            table.epoch = 1u32;
-                                            true
-                                        },
-                                        false -> false
-                                    }
-                                }
-                            };
-                            |dynamic_buffer|::release::<u32>(move ne);
-                            |dynamic_buffer|::release::<u32>(move nv);
-                            |dynamic_buffer|::release::<u32>(move nk);
-                            ok_swap
-                        }
-                    }
-            }
-    };
-    outcome
-
-    machine migrate_all(
-        old_keys: @[u32],
-        old_vals: @[u32],
-        old_epochs: @[u32],
-        old_epoch: u32,
-        new_keys: @mutable [u32],
-        new_vals: @mutable [u32],
-        new_epochs: @mutable [u32],
-        cursor: u64
-    ) -> bool8
-        requires cursor <= old_keys.length
-            && new_keys.length > 0u64
-            && new_keys.length == new_vals.length
-            && new_keys.length == new_epochs.length
-            && (new_keys.length & (new_keys.length - 1u64)) == 0u64
-        terminates by old_keys.length - cursor
-        reaches none
-    {
-        transition cursor == old_keys.length {
-            true -> true,
-            false -> step_m(old_keys, old_vals, old_epochs, old_epoch, new_keys, new_vals, new_epochs, cursor)
-        }
-
-        machine step_m(
-            old_keys: @[u32],
-            old_vals: @[u32],
-            old_epochs: @[u32],
-            old_epoch: u32,
-            new_keys: @mutable [u32],
-            new_vals: @mutable [u32],
-            new_epochs: @mutable [u32],
-            cursor: u64
-        ) -> bool8
-            requires cursor < old_keys.length
-                && new_keys.length > 0u64
-                && new_keys.length == new_vals.length
-                && new_keys.length == new_epochs.length
-                && (new_keys.length & (new_keys.length - 1u64)) == 0u64
-            terminates by old_keys.length - cursor
-            reaches none
-        {
-            let ok: bool8 = match cursor < old_vals.length && cursor < old_epochs.length && old_epochs[cursor] == old_epoch {
-                false -> true,
-                true -> node_ht_insert_raw(new_keys, new_vals, new_epochs, 1u32, old_keys[cursor], old_vals[cursor]) != 0u8
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as initial } -> {
+            mutable entries: |dynamic_buffer|::DynamicBuffer<JoinNodeEntry> = move initial;
+            let old_keys: @[u32] = |dynamic_buffer|::as_slice::<u32>(@table.keys);
+            let old_values: @[u32] = |dynamic_buffer|::as_slice::<u32>(@table.vals);
+            let old_epochs: @[u32] = |dynamic_buffer|::as_slice::<u32>(@table.epochs);
+            let saved: bool8 = old_keys.length == old_values.length && old_keys.length == old_epochs.length && collect_node_entries(
+                old_keys,
+                old_values,
+                old_epochs,
+                table.epoch,
+                @mutable entries,
+                0u64
+            );
+            let ready: bool8 = saved && entries.length == table.count && |dynamic_buffer|::ensure_capacity_in_place::<u32>(@mutable table.keys, new_cap)
+                && |dynamic_buffer|::ensure_capacity_in_place::<u32>(@mutable table.vals, new_cap) && |dynamic_buffer|::ensure_capacity_in_place::<u32>(
+                @mutable table.epochs,
+                new_cap
+            );
+            let restored: bool8 = match ready {
+                false -> false,
+                true -> {
+                    |dynamic_buffer|::clear::<u32>(@mutable table.epochs);
+                    let resized: bool8 = |dynamic_buffer|::resize_fill_in_place::<u32>(@mutable table.keys, new_cap, 0u32) && |dynamic_buffer|::resize_fill_in_place::<u32>(
+                        @mutable table.vals,
+                        new_cap,
+                        0u32
+                    ) && |dynamic_buffer|::resize_fill_in_place::<u32>(@mutable table.epochs, new_cap, 0u32);
+                    table.epoch = 1u32;
+                    let keys: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable table.keys);
+                    let values: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable table.vals);
+                    let epochs: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable table.epochs);
+                    resized && keys.length > 0u64 && keys.length == values.length && keys.length == epochs.length && (keys.length & (keys.length - 1u64)) == 0u64
+                        && restore_node_entries(|dynamic_buffer|::as_slice::<JoinNodeEntry>(@entries), keys, values, epochs, 0u64)
+                }
             };
-            transition !ok {
-                true -> false,
-                false -> migrate_all(old_keys, old_vals, old_epochs, old_epoch, new_keys, new_vals, new_epochs, cursor + 1u64)
-            }
+            |dynamic_buffer|::release::<JoinNodeEntry>(move entries);
+            restored
         }
-    }
+    };
+    result
 }
 
 public machine node_ht_insert(
@@ -447,9 +432,32 @@ public machine node_ht_insert(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
+    node_ht_put(table, key, val, true) != 0u8
+}
+
+// 0 = failure, 1 = new slot, 2 = existing slot (original index preserved).
+public machine node_ht_intern(
+    table: @mutable JoinNodeHashTable,
+    key: u32,
+    value: u32
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    node_ht_put(table, key, value, false)
+}
+
+machine node_ht_put(
+    table: @mutable JoinNodeHashTable,
+    key: u32,
+    val: u32,
+    replace_existing: bool8
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
     let cur_cap: u64 = table.keys.length;
     let need_grow: bool8 = cur_cap == 0u64 || (table.count +| 1u64) *| 2u64 >= cur_cap;
-    let grow_ok: bool8 = match !need_grow {
+    let existing: bool8 = need_grow && !replace_existing && node_ht_lookup(@$table, key) != REL_IDX_NONE;
+    let grow_ok: bool8 = match existing || !need_grow {
         true -> true,
         false -> {
             let next_cap: u64 = match cur_cap < NODE_HT_MIN_CAP {
@@ -459,23 +467,24 @@ public machine node_ht_insert(
             next_cap > 0u64 && (next_cap & (next_cap - 1u64)) == 0u64 && node_ht_rehash_grow(table, next_cap)
         }
     };
-    let outcome: bool8 = match !grow_ok {
-        true -> false,
-        false -> {
+    let outcome: u8 = match {
+        existing -> 2u8,
+        !grow_ok -> 0u8,
+        _ -> {
             let k_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable table.keys);
             let v_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable table.vals);
             let e_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable table.epochs);
             match k_mut.length > 0u64 && k_mut.length == v_mut.length && k_mut.length == e_mut.length && (k_mut.length & (k_mut.length - 1u64)) == 0u64 {
-                false -> false,
+                false -> 0u8,
                 true -> {
-                    let st: u8 = node_ht_insert_raw(k_mut, v_mut, e_mut, table.epoch, key, val);
+                    let st: u8 = node_ht_insert_raw(k_mut, v_mut, e_mut, table.epoch, key, val, replace_existing);
                     match st == 1u8 {
                         true -> {
                             table.count = table.count +| 1u64;
-                            true
                         },
-                        false -> st == 2u8
-                    }
+                        false -> {}
+                    };
+                    st
                 }
             }
         }
@@ -700,9 +709,6 @@ public machine comp_ht_next_at(
 
 public data JoinQueryScratch [linear] {
     reach_buf: |dynamic_buffer|::DynamicBuffer<u8>;
-    ext_nodes: |dynamic_buffer|::DynamicBuffer<u32>;
-    ext_consts: |dynamic_buffer|::DynamicBuffer<JoinConstNodeRow>;
-    ext_unsigned: |dynamic_buffer|::DynamicBuffer<u32>;
     prop_work: |dynamic_buffer|::DynamicBuffer<u64>;
     prop_eval: |dynamic_buffer|::DynamicBuffer<u8>;
     cong_work: |dynamic_buffer|::DynamicBuffer<u64>;
@@ -723,48 +729,17 @@ public machine join_query_scratch_create(
 {
     let outcome: JoinQueryScratchCreateOutcome = match |dynamic_buffer|::allocate::<u8>(64u64) {
         |dynamic_buffer|::CreateOutcome::Failed -> JoinQueryScratchCreateOutcome::Failed,
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as reach_buf } ->
-            match |dynamic_buffer|::allocate::<u32>(64u64) {
-                |dynamic_buffer|::CreateOutcome::Failed -> {
-                    |dynamic_buffer|::release::<u8>(move reach_buf);
-                    JoinQueryScratchCreateOutcome::Failed
-                },
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as ext_nodes } ->
-                    match |dynamic_buffer|::allocate::<JoinConstNodeRow>(16u64) {
-                        |dynamic_buffer|::CreateOutcome::Failed -> {
-                            |dynamic_buffer|::release::<u32>(move ext_nodes);
-                            |dynamic_buffer|::release::<u8>(move reach_buf);
-                            JoinQueryScratchCreateOutcome::Failed
-                        },
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as ext_consts } ->
-                            match |dynamic_buffer|::allocate::<u32>(32u64) {
-                                |dynamic_buffer|::CreateOutcome::Failed -> {
-                                    |dynamic_buffer|::release::<JoinConstNodeRow>(move ext_consts);
-                                    |dynamic_buffer|::release::<u32>(move ext_nodes);
-                                    |dynamic_buffer|::release::<u8>(move reach_buf);
-                                    JoinQueryScratchCreateOutcome::Failed
-                                },
-                                |dynamic_buffer|::CreateOutcome::Ok { buffer as ext_unsigned } ->
-                                    create_tail(move reach_buf, move ext_nodes, move ext_consts, move ext_unsigned)
-                            }
-                    }
-            }
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as reach_buf } -> create_tail(move reach_buf)
     };
     outcome
 
     machine create_tail(
-        reach_buf: |dynamic_buffer|::DynamicBuffer<u8>,
-        ext_nodes: |dynamic_buffer|::DynamicBuffer<u32>,
-        ext_consts: |dynamic_buffer|::DynamicBuffer<JoinConstNodeRow>,
-        ext_unsigned: |dynamic_buffer|::DynamicBuffer<u32>
+        reach_buf: |dynamic_buffer|::DynamicBuffer<u8>
     ) -> JoinQueryScratchCreateOutcome
         reaches |virtual_memory|::OsPageMemory
     {
         let outcome: JoinQueryScratchCreateOutcome = match |dynamic_buffer|::allocate::<u64>(16u64) {
             |dynamic_buffer|::CreateOutcome::Failed -> {
-                |dynamic_buffer|::release::<u32>(move ext_unsigned);
-                |dynamic_buffer|::release::<JoinConstNodeRow>(move ext_consts);
-                |dynamic_buffer|::release::<u32>(move ext_nodes);
                 |dynamic_buffer|::release::<u8>(move reach_buf);
                 JoinQueryScratchCreateOutcome::Failed
             },
@@ -772,9 +747,6 @@ public machine join_query_scratch_create(
                 match |dynamic_buffer|::allocate::<u8>(16u64) {
                     |dynamic_buffer|::CreateOutcome::Failed -> {
                         |dynamic_buffer|::release::<u64>(move prop_work);
-                        |dynamic_buffer|::release::<u32>(move ext_unsigned);
-                        |dynamic_buffer|::release::<JoinConstNodeRow>(move ext_consts);
-                        |dynamic_buffer|::release::<u32>(move ext_nodes);
                         |dynamic_buffer|::release::<u8>(move reach_buf);
                         JoinQueryScratchCreateOutcome::Failed
                     },
@@ -783,14 +755,11 @@ public machine join_query_scratch_create(
                             |dynamic_buffer|::CreateOutcome::Failed -> {
                                 |dynamic_buffer|::release::<u8>(move prop_eval);
                                 |dynamic_buffer|::release::<u64>(move prop_work);
-                                |dynamic_buffer|::release::<u32>(move ext_unsigned);
-                                |dynamic_buffer|::release::<JoinConstNodeRow>(move ext_consts);
-                                |dynamic_buffer|::release::<u32>(move ext_nodes);
                                 |dynamic_buffer|::release::<u8>(move reach_buf);
                                 JoinQueryScratchCreateOutcome::Failed
                             },
                             |dynamic_buffer|::CreateOutcome::Ok { buffer as cong_work } ->
-                                create_tail2(move reach_buf, move ext_nodes, move ext_consts, move ext_unsigned, move prop_work, move prop_eval, move cong_work)
+                                create_tail2(move reach_buf, move prop_work, move prop_eval, move cong_work)
                         }
                 }
         };
@@ -799,9 +768,6 @@ public machine join_query_scratch_create(
 
     machine create_tail2(
         reach_buf: |dynamic_buffer|::DynamicBuffer<u8>,
-        ext_nodes: |dynamic_buffer|::DynamicBuffer<u32>,
-        ext_consts: |dynamic_buffer|::DynamicBuffer<JoinConstNodeRow>,
-        ext_unsigned: |dynamic_buffer|::DynamicBuffer<u32>,
         prop_work: |dynamic_buffer|::DynamicBuffer<u64>,
         prop_eval: |dynamic_buffer|::DynamicBuffer<u8>,
         cong_work: |dynamic_buffer|::DynamicBuffer<u64>
@@ -813,9 +779,6 @@ public machine join_query_scratch_create(
                 |dynamic_buffer|::release::<u64>(move cong_work);
                 |dynamic_buffer|::release::<u8>(move prop_eval);
                 |dynamic_buffer|::release::<u64>(move prop_work);
-                |dynamic_buffer|::release::<u32>(move ext_unsigned);
-                |dynamic_buffer|::release::<JoinConstNodeRow>(move ext_consts);
-                |dynamic_buffer|::release::<u32>(move ext_nodes);
                 |dynamic_buffer|::release::<u8>(move reach_buf);
                 JoinQueryScratchCreateOutcome::Failed
             },
@@ -826,9 +789,6 @@ public machine join_query_scratch_create(
                         |dynamic_buffer|::release::<u64>(move cong_work);
                         |dynamic_buffer|::release::<u8>(move prop_eval);
                         |dynamic_buffer|::release::<u64>(move prop_work);
-                        |dynamic_buffer|::release::<u32>(move ext_unsigned);
-                        |dynamic_buffer|::release::<JoinConstNodeRow>(move ext_consts);
-                        |dynamic_buffer|::release::<u32>(move ext_nodes);
                         |dynamic_buffer|::release::<u8>(move reach_buf);
                         JoinQueryScratchCreateOutcome::Failed
                     },
@@ -840,9 +800,6 @@ public machine join_query_scratch_create(
                                 |dynamic_buffer|::release::<u64>(move cong_work);
                                 |dynamic_buffer|::release::<u8>(move prop_eval);
                                 |dynamic_buffer|::release::<u64>(move prop_work);
-                                |dynamic_buffer|::release::<u32>(move ext_unsigned);
-                                |dynamic_buffer|::release::<JoinConstNodeRow>(move ext_consts);
-                                |dynamic_buffer|::release::<u32>(move ext_nodes);
                                 |dynamic_buffer|::release::<u8>(move reach_buf);
                                 JoinQueryScratchCreateOutcome::Failed
                             },
@@ -855,9 +812,6 @@ public machine join_query_scratch_create(
                                         |dynamic_buffer|::release::<u64>(move cong_work);
                                         |dynamic_buffer|::release::<u8>(move prop_eval);
                                         |dynamic_buffer|::release::<u64>(move prop_work);
-                                        |dynamic_buffer|::release::<u32>(move ext_unsigned);
-                                        |dynamic_buffer|::release::<JoinConstNodeRow>(move ext_consts);
-                                        |dynamic_buffer|::release::<u32>(move ext_nodes);
                                         |dynamic_buffer|::release::<u8>(move reach_buf);
                                         JoinQueryScratchCreateOutcome::Failed
                                     },
@@ -865,9 +819,6 @@ public machine join_query_scratch_create(
                                         JoinQueryScratchCreateOutcome::Ok {
                                             scratch: JoinQueryScratch {
                                                 reach_buf: move reach_buf,
-                                                ext_nodes: move ext_nodes,
-                                                ext_consts: move ext_consts,
-                                                ext_unsigned: move ext_unsigned,
                                                 prop_work: move prop_work,
                                                 prop_eval: move prop_eval,
                                                 cong_work: move cong_work,
@@ -892,9 +843,6 @@ public machine join_query_scratch_release(
 {
     let {
         reach_buf,
-        ext_nodes,
-        ext_consts,
-        ext_unsigned,
         prop_work,
         prop_eval,
         cong_work,
@@ -910,9 +858,6 @@ public machine join_query_scratch_release(
     |dynamic_buffer|::release::<u64>(move cong_work);
     |dynamic_buffer|::release::<u8>(move prop_eval);
     |dynamic_buffer|::release::<u64>(move prop_work);
-    |dynamic_buffer|::release::<u32>(move ext_unsigned);
-    |dynamic_buffer|::release::<JoinConstNodeRow>(move ext_consts);
-    |dynamic_buffer|::release::<u32>(move ext_nodes);
     |dynamic_buffer|::release::<u8>(move reach_buf);
 }
 
