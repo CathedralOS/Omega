@@ -1,4 +1,5 @@
 use {omega}/build/dependency.omg;
+use classification_test.omg as classification;
 
 machine build(
     builder: @mutable BuildPlan
@@ -9,4 +10,5 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../psi/layouts/geometry" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../psi/semantics/default-integer-layouts" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../target" }));
+    _ = builder.tests.group::<|classification|::ClassificationTests::run>();
 }
