@@ -1604,17 +1604,34 @@ pub(in crate::wasm::lower) fn lower_operation(
                 .place_types
                 .insert(result.place, result.structural_type);
             context.record_place_ptr(result.place, output_instructions);
-            let (field_offset, _, _) =
+            let (field_offset, resolved_type, _) =
                 context.resolve_projection_addr(source.place, &source.path, output_instructions);
             if field_offset > 0 {
                 emit_addr_const(field_offset, context.is_memory64, output_instructions);
                 emit_addr_add(context.is_memory64, output_instructions);
             }
-            emit_memory_copy_const_len(
-                context.layouts.reference_layout.byte_size as u64,
-                context.is_memory64,
-                output_instructions,
-            );
+            let source_is_reference = resolved_type.is_some_and(|type_id| {
+                terminal_psi::find_structural_type(&context.body_plan.structural_types, type_id)
+                    .is_some_and(|decl| {
+                        matches!(
+                            decl.shape,
+                            terminal_psi::StructuralTypeShape::Reference { .. }
+                        )
+                    })
+            });
+            if source_is_reference {
+                emit_memory_copy_const_len(
+                    context.layouts.reference_layout.byte_size as u64,
+                    context.is_memory64,
+                    output_instructions,
+                );
+            } else {
+                emit_addr_store(
+                    u64::from(context.layouts.reference_layout.address_byte_offset),
+                    context.is_memory64,
+                    output_instructions,
+                );
+            }
         }
         AbstractOperation::EstablishReference { result, source, .. } => {
             context

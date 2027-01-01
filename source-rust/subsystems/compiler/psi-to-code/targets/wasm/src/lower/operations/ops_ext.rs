@@ -17,8 +17,8 @@ use terminal_psi::{RecordFieldInitializer, RecordFieldValue, StructuralArgument}
 use crate::wasm::codec::{BlockType, Instruction, MemArg, ValType};
 use crate::wasm::lower::scalar::scalar_to_val_type;
 use crate::wasm::lower::storage::{
-    emit_addr_add, emit_addr_const, emit_addr_load, emit_memory_copy_const_len, emit_scalar_store,
-    resolve_field_in_layout,
+    emit_addr_add, emit_addr_const, emit_addr_load, emit_addr_store, emit_memory_copy_const_len,
+    emit_scalar_load, emit_scalar_store, resolve_field_in_layout,
 };
 use crate::wasm::memory::{WasmLayouts, WasmTypeLayoutKind};
 
@@ -229,12 +229,31 @@ pub(in crate::wasm::lower) fn lower_boundary_call_inner(
                     output_instructions,
                 );
             }
+            target_vocabulary::CompilerBuiltinExecution::AccessLifecycle { operation, .. } => {
+                return lower_access_lifecycle(
+                    operation,
+                    structural_arguments,
+                    result,
+                    context,
+                    output_instructions,
+                );
+            }
+            target_vocabulary::CompilerBuiltinExecution::AccessorScalarAccess {
+                operation, ..
+            } => {
+                return lower_accessor_scalar_access(
+                    operation,
+                    arguments,
+                    structural_arguments,
+                    result,
+                    context,
+                    output_instructions,
+                );
+            }
             target_vocabulary::CompilerBuiltinExecution::FixedActivation(_)
                 if context.fixed_activations.contains_key(&boundary) => {}
             other @ target_vocabulary::CompilerBuiltinExecution::FixedActivation(_)
             | other @ target_vocabulary::CompilerBuiltinExecution::StaticInterrupt { .. }
-            | other @ target_vocabulary::CompilerBuiltinExecution::AccessLifecycle { .. }
-            | other @ target_vocabulary::CompilerBuiltinExecution::AccessorScalarAccess { .. }
             | other @ target_vocabulary::CompilerBuiltinExecution::HostedExitProcessI32
             | other
             @ target_vocabulary::CompilerBuiltinExecution::ProgramImageRetainedSuffixStart
@@ -1831,6 +1850,208 @@ pub(in crate::wasm::lower) fn resolve_slice_ptr_len(
     );
     output_instructions.push(Instruction::LocalSet(len_loc));
     (ptr_loc, len_loc)
+}
+
+fn lower_access_lifecycle(
+    operation: terminal_psi::TerminalAccessLifecycleOperation,
+    structural_arguments: &[StructuralArgument],
+    result: Option<&AbstractBoundaryResult>,
+    context: &mut FnLowerCtx<'_>,
+    output_instructions: &mut Vec<Instruction>,
+) -> Result<(), Vec<Diagnostic>> {
+    match operation {
+        terminal_psi::TerminalAccessLifecycleOperation::View => {
+            let Some(storage_argument) = structural_arguments.first() else {
+                return diag_err("access lifecycle view missing storage argument on Wasm target");
+            };
+            let Some(AbstractBoundaryResult::Structural(view_result)) = result else {
+                return diag_err(
+                    "access lifecycle view requires a structural reference result on Wasm target",
+                );
+            };
+            let storage_ptr = context.resolve_structural_arg_ptr(
+                storage_argument.place,
+                &storage_argument.path,
+                output_instructions,
+            );
+            context
+                .place_types
+                .insert(view_result.place, view_result.structural_type);
+            context.record_place_ptr(view_result.place, output_instructions);
+            output_instructions.push(Instruction::LocalGet(storage_ptr));
+            emit_addr_store(
+                u64::from(context.layouts.reference_layout.address_byte_offset),
+                context.is_memory64,
+                output_instructions,
+            );
+            Ok(())
+        }
+    }
+}
+
+fn lower_accessor_scalar_access(
+    operation: terminal_psi::TerminalAccessorKind,
+    arguments: &[ValueId],
+    structural_arguments: &[StructuralArgument],
+    result: Option<&AbstractBoundaryResult>,
+    context: &mut FnLowerCtx<'_>,
+    output_instructions: &mut Vec<Instruction>,
+) -> Result<(), Vec<Diagnostic>> {
+    let Some((accessor_argument, replacement_arguments)) = structural_arguments.split_first()
+    else {
+        return diag_err("accessor access missing target carrier argument on Wasm target");
+    };
+    let field_address_local = context.resolve_structural_arg_ptr(
+        accessor_argument.place,
+        &accessor_argument.path,
+        output_instructions,
+    );
+
+    let reads_old = match operation {
+        terminal_psi::TerminalAccessorKind::Read
+        | terminal_psi::TerminalAccessorKind::Take
+        | terminal_psi::TerminalAccessorKind::Swap => true,
+        terminal_psi::TerminalAccessorKind::Write => false,
+    };
+    let writes_new = match operation {
+        terminal_psi::TerminalAccessorKind::Write | terminal_psi::TerminalAccessorKind::Swap => {
+            true
+        }
+        terminal_psi::TerminalAccessorKind::Read | terminal_psi::TerminalAccessorKind::Take => {
+            false
+        }
+    };
+
+    match result {
+        Some(AbstractBoundaryResult::Scalar(scalar_result)) => {
+            if !reads_old || !replacement_arguments.is_empty() {
+                return diag_err("invalid scalar accessor access operand shape on Wasm target");
+            }
+            let scalar_type = scalar_result.scalar_type;
+            let result_val_type = scalar_to_val_type(scalar_type, context.is_memory64);
+            let destination_local = context.bind_value(scalar_result.value, result_val_type);
+            context
+                .value_scalars
+                .insert(scalar_result.value, scalar_type);
+            output_instructions.push(Instruction::LocalGet(field_address_local));
+            emit_scalar_load(scalar_type, 0, context.is_memory64, output_instructions);
+            output_instructions.push(Instruction::LocalSet(destination_local));
+            if writes_new {
+                let [replacement_value] = arguments else {
+                    return diag_err(
+                        "scalar accessor swap missing replacement value on Wasm target",
+                    );
+                };
+                output_instructions.push(Instruction::LocalGet(field_address_local));
+                context.push_arg_as_type(*replacement_value, result_val_type, output_instructions);
+                emit_scalar_store(scalar_type, 0, context.is_memory64, output_instructions);
+            } else if !arguments.is_empty() {
+                return diag_err(
+                    "scalar accessor read received unexpected value arguments on Wasm target",
+                );
+            }
+            Ok(())
+        }
+        Some(AbstractBoundaryResult::Structural(structural_result)) => {
+            if !reads_old || !arguments.is_empty() {
+                return diag_err("invalid structural accessor access operand shape on Wasm target");
+            }
+            let Some(layout) = context.layouts.get(structural_result.structural_type) else {
+                return diag_err("structural accessor access missing result layout on Wasm target");
+            };
+            let byte_size = layout.size;
+            context
+                .place_types
+                .insert(structural_result.place, structural_result.structural_type);
+            if byte_size > 0 {
+                context.record_place_ptr(structural_result.place, output_instructions);
+                output_instructions.push(Instruction::LocalGet(field_address_local));
+                emit_memory_copy_const_len(byte_size, context.is_memory64, output_instructions);
+            }
+            if writes_new {
+                let [replacement_argument] = replacement_arguments else {
+                    return diag_err(
+                        "structural accessor swap missing replacement argument on Wasm target",
+                    );
+                };
+                let replacement_ptr = context.resolve_structural_arg_ptr(
+                    replacement_argument.place,
+                    &replacement_argument.path,
+                    output_instructions,
+                );
+                if byte_size > 0 {
+                    output_instructions.push(Instruction::LocalGet(field_address_local));
+                    output_instructions.push(Instruction::LocalGet(replacement_ptr));
+                    emit_memory_copy_const_len(byte_size, context.is_memory64, output_instructions);
+                }
+            } else if !replacement_arguments.is_empty() {
+                return diag_err(
+                    "structural accessor read received unexpected replacement arguments on Wasm target",
+                );
+            }
+            Ok(())
+        }
+        None | Some(AbstractBoundaryResult::Unit) => {
+            if reads_old || !writes_new {
+                return diag_err("accessor access missing required result on Wasm target");
+            }
+            match (arguments, replacement_arguments) {
+                ([replacement_value], []) => {
+                    let Some(&scalar_type) = context.value_scalars.get(replacement_value) else {
+                        return diag_err(
+                            "scalar accessor write missing replacement scalar type on Wasm target",
+                        );
+                    };
+                    let val_type = scalar_to_val_type(scalar_type, context.is_memory64);
+                    output_instructions.push(Instruction::LocalGet(field_address_local));
+                    context.push_arg_as_type(*replacement_value, val_type, output_instructions);
+                    emit_scalar_store(scalar_type, 0, context.is_memory64, output_instructions);
+                    Ok(())
+                }
+                ([], [replacement_argument]) => {
+                    let (replacement_offset, replacement_type, _) = context
+                        .resolve_projection_addr(
+                            replacement_argument.place,
+                            &replacement_argument.path,
+                            output_instructions,
+                        );
+                    if replacement_offset > 0 {
+                        emit_addr_const(
+                            replacement_offset,
+                            context.is_memory64,
+                            output_instructions,
+                        );
+                        emit_addr_add(context.is_memory64, output_instructions);
+                    }
+                    let replacement_ptr = context.alloc_local(context.addr_ty);
+                    output_instructions.push(Instruction::LocalSet(replacement_ptr));
+                    let Some(type_id) = replacement_type else {
+                        return diag_err(
+                            "structural accessor write missing replacement type on Wasm target",
+                        );
+                    };
+                    let Some(layout) = context.layouts.get(type_id) else {
+                        return diag_err(
+                            "structural accessor write missing replacement layout on Wasm target",
+                        );
+                    };
+                    if layout.size > 0 {
+                        output_instructions.push(Instruction::LocalGet(field_address_local));
+                        output_instructions.push(Instruction::LocalGet(replacement_ptr));
+                        emit_memory_copy_const_len(
+                            layout.size,
+                            context.is_memory64,
+                            output_instructions,
+                        );
+                    }
+                    Ok(())
+                }
+                _ => diag_err(
+                    "accessor write received invalid replacement operand shape on Wasm target",
+                ),
+            }
+        }
+    }
 }
 
 #[cfg(test)]
