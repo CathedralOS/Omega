@@ -151,6 +151,8 @@ data ActiveLoanEntry [copy] {
     has_window: u8;
     win_lo: i128;
     win_hi: i128;
+    native_addr_local: u32;
+    native_addr_val: u32;
 }
 
 data LoanLinkRow [copy] {
@@ -1548,7 +1550,7 @@ machine trace_write_base_local(
             let ci: |lp_ir|::LoweredInst = insts[(val_id - 1u32) as u64];
             match {
                 ci.op == |lp_ir|::OP_LOAD_LOCAL || ci.op == |lp_ir|::OP_PARAM -> ci.arg_a,
-                ci.op == |lp_ir|::OP_BORROW || ci.op == |lp_ir|::OP_BORROW_AT || ci.op == |lp_ir|::OP_DEREF || ci.op == |lp_ir|::OP_UPGRADE_MUTABILITY || ci.op == |lp_ir|::OP_FIELD_READ || ci.op == |lp_ir|::OP_INDEX_READ || ci.op == |lp_ir|::OP_COLLECTION_WINDOW ->
+                ci.op == |lp_ir|::OP_BORROW || ci.op == |lp_ir|::OP_DEREF || ci.op == |lp_ir|::OP_UPGRADE_MUTABILITY || ci.op == |lp_ir|::OP_FIELD_READ || ci.op == |lp_ir|::OP_INDEX_READ || ci.op == |lp_ir|::OP_COLLECTION_WINDOW ->
                     trace_write_base_local(insts, ci.arg_a, steps - 1u32),
                 _ -> 0u32
             }
@@ -1797,7 +1799,7 @@ machine pass_insts(
                                 true -> inst_masks[idx],
                                 false -> 0u64
                             },
-                        op == |lp_ir|::OP_BORROW || op == |lp_ir|::OP_BORROW_AT || op == |lp_ir|::OP_DEREF || op == |lp_ir|::OP_UPGRADE_MUTABILITY || op == |lp_ir|::OP_FIELD_READ || op == |lp_ir|::OP_INDEX_READ || op == |lp_ir|::OP_COLLECTION_WINDOW || op == |lp_ir|::OP_CAST ->
+                        op == |lp_ir|::OP_BORROW || op == |lp_ir|::OP_BORROW_AT || op == |lp_ir|::OP_STORAGE_ADDRESS || op == |lp_ir|::OP_DEREF || op == |lp_ir|::OP_UPGRADE_MUTABILITY || op == |lp_ir|::OP_FIELD_READ || op == |lp_ir|::OP_INDEX_READ || op == |lp_ir|::OP_COLLECTION_WINDOW || op == |lp_ir|::OP_CAST ->
                             read_inst_mask(@$inst_masks, ci.arg_a, inst_base, inst_span),
                         op == |lp_ir|::OP_STRUCT_INIT || op == |lp_ir|::OP_CASE_INIT || op == |lp_ir|::OP_ARRAY_INIT ->
                             union_args_mask(program, @$inst_masks, ci.arg_a as u64, ci.arg_b as u64, 0u64, inst_base, inst_span, ALL_LOAN_PARAM_MASK, 0u64),
@@ -3622,6 +3624,10 @@ data MachineLoanBuffers [linear] {
     paths: |dynamic_buffer|::DynamicBuffer<PathNodeRow>;
     val_root_local: |dynamic_buffer|::DynamicBuffer<u32>;
     val_path_id: |dynamic_buffer|::DynamicBuffer<u32>;
+    val_addr_root_local: |dynamic_buffer|::DynamicBuffer<u32>;
+    val_addr_path_id: |dynamic_buffer|::DynamicBuffer<u32>;
+    local_addr_root_local: |dynamic_buffer|::DynamicBuffer<u32>;
+    local_addr_path_id: |dynamic_buffer|::DynamicBuffer<u32>;
     val_access: |dynamic_buffer|::DynamicBuffer<u8>;
     val_via_ref: |dynamic_buffer|::DynamicBuffer<u8>;
     val_is_read: |dynamic_buffer|::DynamicBuffer<u8>;
@@ -3650,6 +3656,10 @@ machine release_machine_loan_buffers(
         paths,
         val_root_local,
         val_path_id,
+        val_addr_root_local,
+        val_addr_path_id,
+        local_addr_root_local,
+        local_addr_path_id,
         val_access,
         val_via_ref,
         val_is_read,
@@ -3673,6 +3683,10 @@ machine release_machine_loan_buffers(
     |dynamic_buffer|::release::<u8>(move val_is_read);
     |dynamic_buffer|::release::<u8>(move val_via_ref);
     |dynamic_buffer|::release::<u8>(move val_access);
+    |dynamic_buffer|::release::<u32>(move local_addr_path_id);
+    |dynamic_buffer|::release::<u32>(move local_addr_root_local);
+    |dynamic_buffer|::release::<u32>(move val_addr_path_id);
+    |dynamic_buffer|::release::<u32>(move val_addr_root_local);
     |dynamic_buffer|::release::<u32>(move val_path_id);
     |dynamic_buffer|::release::<u32>(move val_root_local);
     |dynamic_buffer|::release::<PathNodeRow>(move paths);
@@ -3681,7 +3695,8 @@ machine release_machine_loan_buffers(
 
 machine allocate_machine_loan_buffers(
     block_count: u64,
-    inst_span: u64
+    inst_span: u64,
+    local_count: u64
 ) -> MachineLoanBuffersOutcome
     reaches |virtual_memory|::OsPageMemory
 {
@@ -3692,6 +3707,10 @@ machine allocate_machine_loan_buffers(
     let blk_alloc: u64 = match block_count == 0u64 {
         true -> 1u64,
         false -> block_count
+    };
+    let local_alloc: u64 = match local_count == 0u64 {
+        true -> 1u64,
+        false -> local_count
     };
     let outcome: MachineLoanBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<u8>(blk_alloc) {
         |dynamic_buffer|::CreateOutcome::<u8>::Failed -> MachineLoanBuffersOutcome::Failed,
@@ -3726,7 +3745,15 @@ machine allocate_machine_loan_buffers(
                                             MachineLoanBuffersOutcome::Failed
                                         },
                                         |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as val_access } ->
-                                            allocate_tail(span_alloc, move reachable, move paths, move val_root_local, move val_path_id, move val_access)
+                                            allocate_tail(
+                                                span_alloc,
+                                                local_alloc,
+                                                move reachable,
+                                                move paths,
+                                                move val_root_local,
+                                                move val_path_id,
+                                                move val_access
+                                            )
                                     }
                             }
                     }
@@ -3736,6 +3763,7 @@ machine allocate_machine_loan_buffers(
 
     machine allocate_tail(
         span_alloc: u64,
+        local_alloc: u64,
         reachable: |dynamic_buffer|::DynamicBuffer<u8>,
         paths: |dynamic_buffer|::DynamicBuffer<PathNodeRow>,
         val_root_local: |dynamic_buffer|::DynamicBuffer<u32>,
@@ -3792,6 +3820,7 @@ machine allocate_machine_loan_buffers(
                                     |dynamic_buffer|::CreateOutcome::<|sem_facts|::ValueBoundRow>::Ok { buffer as val_const_val } ->
                                         allocate_tail_two(
                                             span_alloc,
+                                            local_alloc,
                                             move reachable,
                                             move paths,
                                             move val_root_local,
@@ -3811,6 +3840,7 @@ machine allocate_machine_loan_buffers(
 
     machine allocate_tail_two(
         span_alloc: u64,
+        local_alloc: u64,
         reachable: |dynamic_buffer|::DynamicBuffer<u8>,
         paths: |dynamic_buffer|::DynamicBuffer<PathNodeRow>,
         val_root_local: |dynamic_buffer|::DynamicBuffer<u32>,
@@ -3922,26 +3952,163 @@ machine allocate_machine_loan_buffers(
                                                         MachineLoanBuffersOutcome::Failed
                                                     },
                                                     |dynamic_buffer|::CreateOutcome::<FieldWriteRecord>::Ok { buffer as field_writes } ->
-                                                        MachineLoanBuffersOutcome::Ok {
-                                                            buffers: MachineLoanBuffers {
-                                                                reachable: move reachable,
-                                                                paths: move paths,
-                                                                val_root_local: move val_root_local,
-                                                                val_path_id: move val_path_id,
-                                                                val_access: move val_access,
-                                                                val_via_ref: move val_via_ref,
-                                                                val_is_read: move val_is_read,
-                                                                val_const_valid: move val_const_valid,
-                                                                val_const_val: move val_const_val,
-                                                                val_origin_kind: move val_origin_kind,
-                                                                val_origin_local: move val_origin_local,
-                                                                loans: move loans,
-                                                                val_loan_links: move val_loan_links,
-                                                                local_loan_links: move local_loan_links,
-                                                                field_writes: move field_writes
-                                                            }
-                                                        }
+                                                        allocate_tail_addr(
+                                                            span_alloc,
+                                                            local_alloc,
+                                                            move reachable,
+                                                            move paths,
+                                                            move val_root_local,
+                                                            move val_path_id,
+                                                            move val_access,
+                                                            move val_via_ref,
+                                                            move val_is_read,
+                                                            move val_const_valid,
+                                                            move val_const_val,
+                                                            move val_origin_kind,
+                                                            move val_origin_local,
+                                                            move loans,
+                                                            move val_loan_links,
+                                                            move local_loan_links,
+                                                            move field_writes
+                                                        )
                                                 }
+                                        }
+                                }
+                        }
+                }
+        };
+        out
+    }
+
+    machine allocate_tail_addr(
+        span_alloc: u64,
+        local_alloc: u64,
+        reachable: |dynamic_buffer|::DynamicBuffer<u8>,
+        paths: |dynamic_buffer|::DynamicBuffer<PathNodeRow>,
+        val_root_local: |dynamic_buffer|::DynamicBuffer<u32>,
+        val_path_id: |dynamic_buffer|::DynamicBuffer<u32>,
+        val_access: |dynamic_buffer|::DynamicBuffer<u8>,
+        val_via_ref: |dynamic_buffer|::DynamicBuffer<u8>,
+        val_is_read: |dynamic_buffer|::DynamicBuffer<u8>,
+        val_const_valid: |dynamic_buffer|::DynamicBuffer<u8>,
+        val_const_val: |dynamic_buffer|::DynamicBuffer<|sem_facts|::ValueBoundRow>,
+        val_origin_kind: |dynamic_buffer|::DynamicBuffer<u8>,
+        val_origin_local: |dynamic_buffer|::DynamicBuffer<u32>,
+        loans: |dynamic_buffer|::DynamicBuffer<ActiveLoanEntry>,
+        val_loan_links: |dynamic_buffer|::DynamicBuffer<LoanLinkRow>,
+        local_loan_links: |dynamic_buffer|::DynamicBuffer<LoanLinkRow>,
+        field_writes: |dynamic_buffer|::DynamicBuffer<FieldWriteRecord>
+    ) -> MachineLoanBuffersOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let out: MachineLoanBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<u32>(span_alloc) {
+            |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                |dynamic_buffer|::release::<FieldWriteRecord>(move field_writes);
+                |dynamic_buffer|::release::<LoanLinkRow>(move local_loan_links);
+                |dynamic_buffer|::release::<LoanLinkRow>(move val_loan_links);
+                |dynamic_buffer|::release::<ActiveLoanEntry>(move loans);
+                |dynamic_buffer|::release::<u32>(move val_origin_local);
+                |dynamic_buffer|::release::<u8>(move val_origin_kind);
+                |dynamic_buffer|::release::<|sem_facts|::ValueBoundRow>(move val_const_val);
+                |dynamic_buffer|::release::<u8>(move val_const_valid);
+                |dynamic_buffer|::release::<u8>(move val_is_read);
+                |dynamic_buffer|::release::<u8>(move val_via_ref);
+                |dynamic_buffer|::release::<u8>(move val_access);
+                |dynamic_buffer|::release::<u32>(move val_path_id);
+                |dynamic_buffer|::release::<u32>(move val_root_local);
+                |dynamic_buffer|::release::<PathNodeRow>(move paths);
+                |dynamic_buffer|::release::<u8>(move reachable);
+                MachineLoanBuffersOutcome::Failed
+            },
+            |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as val_addr_root_local } ->
+                match |dynamic_buffer|::allocate_zeroed::<u32>(span_alloc) {
+                    |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                        |dynamic_buffer|::release::<u32>(move val_addr_root_local);
+                        |dynamic_buffer|::release::<FieldWriteRecord>(move field_writes);
+                        |dynamic_buffer|::release::<LoanLinkRow>(move local_loan_links);
+                        |dynamic_buffer|::release::<LoanLinkRow>(move val_loan_links);
+                        |dynamic_buffer|::release::<ActiveLoanEntry>(move loans);
+                        |dynamic_buffer|::release::<u32>(move val_origin_local);
+                        |dynamic_buffer|::release::<u8>(move val_origin_kind);
+                        |dynamic_buffer|::release::<|sem_facts|::ValueBoundRow>(move val_const_val);
+                        |dynamic_buffer|::release::<u8>(move val_const_valid);
+                        |dynamic_buffer|::release::<u8>(move val_is_read);
+                        |dynamic_buffer|::release::<u8>(move val_via_ref);
+                        |dynamic_buffer|::release::<u8>(move val_access);
+                        |dynamic_buffer|::release::<u32>(move val_path_id);
+                        |dynamic_buffer|::release::<u32>(move val_root_local);
+                        |dynamic_buffer|::release::<PathNodeRow>(move paths);
+                        |dynamic_buffer|::release::<u8>(move reachable);
+                        MachineLoanBuffersOutcome::Failed
+                    },
+                    |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as val_addr_path_id } ->
+                        match |dynamic_buffer|::allocate_zeroed::<u32>(local_alloc) {
+                            |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                                |dynamic_buffer|::release::<u32>(move val_addr_path_id);
+                                |dynamic_buffer|::release::<u32>(move val_addr_root_local);
+                                |dynamic_buffer|::release::<FieldWriteRecord>(move field_writes);
+                                |dynamic_buffer|::release::<LoanLinkRow>(move local_loan_links);
+                                |dynamic_buffer|::release::<LoanLinkRow>(move val_loan_links);
+                                |dynamic_buffer|::release::<ActiveLoanEntry>(move loans);
+                                |dynamic_buffer|::release::<u32>(move val_origin_local);
+                                |dynamic_buffer|::release::<u8>(move val_origin_kind);
+                                |dynamic_buffer|::release::<|sem_facts|::ValueBoundRow>(move val_const_val);
+                                |dynamic_buffer|::release::<u8>(move val_const_valid);
+                                |dynamic_buffer|::release::<u8>(move val_is_read);
+                                |dynamic_buffer|::release::<u8>(move val_via_ref);
+                                |dynamic_buffer|::release::<u8>(move val_access);
+                                |dynamic_buffer|::release::<u32>(move val_path_id);
+                                |dynamic_buffer|::release::<u32>(move val_root_local);
+                                |dynamic_buffer|::release::<PathNodeRow>(move paths);
+                                |dynamic_buffer|::release::<u8>(move reachable);
+                                MachineLoanBuffersOutcome::Failed
+                            },
+                            |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as local_addr_root_local } ->
+                                match |dynamic_buffer|::allocate_zeroed::<u32>(local_alloc) {
+                                    |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                                        |dynamic_buffer|::release::<u32>(move local_addr_root_local);
+                                        |dynamic_buffer|::release::<u32>(move val_addr_path_id);
+                                        |dynamic_buffer|::release::<u32>(move val_addr_root_local);
+                                        |dynamic_buffer|::release::<FieldWriteRecord>(move field_writes);
+                                        |dynamic_buffer|::release::<LoanLinkRow>(move local_loan_links);
+                                        |dynamic_buffer|::release::<LoanLinkRow>(move val_loan_links);
+                                        |dynamic_buffer|::release::<ActiveLoanEntry>(move loans);
+                                        |dynamic_buffer|::release::<u32>(move val_origin_local);
+                                        |dynamic_buffer|::release::<u8>(move val_origin_kind);
+                                        |dynamic_buffer|::release::<|sem_facts|::ValueBoundRow>(move val_const_val);
+                                        |dynamic_buffer|::release::<u8>(move val_const_valid);
+                                        |dynamic_buffer|::release::<u8>(move val_is_read);
+                                        |dynamic_buffer|::release::<u8>(move val_via_ref);
+                                        |dynamic_buffer|::release::<u8>(move val_access);
+                                        |dynamic_buffer|::release::<u32>(move val_path_id);
+                                        |dynamic_buffer|::release::<u32>(move val_root_local);
+                                        |dynamic_buffer|::release::<PathNodeRow>(move paths);
+                                        |dynamic_buffer|::release::<u8>(move reachable);
+                                        MachineLoanBuffersOutcome::Failed
+                                    },
+                                    |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as local_addr_path_id } ->
+                                        MachineLoanBuffersOutcome::Ok {
+                                            buffers: MachineLoanBuffers {
+                                                reachable: move reachable,
+                                                paths: move paths,
+                                                val_root_local: move val_root_local,
+                                                val_path_id: move val_path_id,
+                                                val_addr_root_local: move val_addr_root_local,
+                                                val_addr_path_id: move val_addr_path_id,
+                                                local_addr_root_local: move local_addr_root_local,
+                                                local_addr_path_id: move local_addr_path_id,
+                                                val_access: move val_access,
+                                                val_via_ref: move val_via_ref,
+                                                val_is_read: move val_is_read,
+                                                val_const_valid: move val_const_valid,
+                                                val_const_val: move val_const_val,
+                                                val_origin_kind: move val_origin_kind,
+                                                val_origin_local: move val_origin_local,
+                                                loans: move loans,
+                                                val_loan_links: move val_loan_links,
+                                                local_loan_links: move local_loan_links,
+                                                field_writes: move field_writes
+                                            }
                                         }
                                 }
                         }
@@ -4799,6 +4966,25 @@ machine build_provenance_and_loans(
                                             },
                                             false -> {}
                                         };
+                                        let larl_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@buffers.local_addr_root_local);
+                                        let lapid_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@buffers.local_addr_path_id);
+                                        let load_addr_rl: u32 = match lslot < larl_ro.length {
+                                            true -> larl_ro[lslot],
+                                            false -> 0u32
+                                        };
+                                        let load_addr_pid: u32 = match lslot < lapid_ro.length {
+                                            true -> lapid_ro[lslot],
+                                            false -> 0u32
+                                        };
+                                        let varl_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffers.val_addr_root_local);
+                                        let vapid_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffers.val_addr_path_id);
+                                        match load_addr_rl != 0u32 && idx < varl_mut.length && idx < vapid_mut.length {
+                                            true -> {
+                                                varl_mut[idx] = load_addr_rl;
+                                                vapid_mut[idx] = load_addr_pid;
+                                            },
+                                            false -> {}
+                                        };
                                         match !loc.is_mutable {
                                             true ->
                                                 match |lp_ir|::local_entry_range_at(program, l_start + lslot) {
@@ -4920,6 +5106,35 @@ machine build_provenance_and_loans(
                                                             false -> {}
                                                         };
                                                     },
+                                                    false -> {}
+                                                };
+                                                let varl_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@buffers.val_addr_root_local);
+                                                let vapid_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@buffers.val_addr_path_id);
+                                                let rhs_addr_rl: u32 = match rhs_idx < varl_ro.length {
+                                                    true -> varl_ro[rhs_idx],
+                                                    false -> 0u32
+                                                };
+                                                let rhs_addr_pid: u32 = match rhs_idx < vapid_ro.length {
+                                                    true -> vapid_ro[rhs_idx],
+                                                    false -> 0u32
+                                                };
+                                                let larl_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffers.local_addr_root_local);
+                                                let lapid_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffers.local_addr_path_id);
+                                                match rhs_addr_rl != 0u32 && lslot < larl_mut.length && lslot < lapid_mut.length {
+                                                    true ->
+                                                        match larl_mut[lslot] == 0u32 {
+                                                            true -> {
+                                                                larl_mut[lslot] = rhs_addr_rl;
+                                                                lapid_mut[lslot] = rhs_addr_pid;
+                                                            },
+                                                            false ->
+                                                                match larl_mut[lslot] == rhs_addr_rl && lapid_mut[lslot] != rhs_addr_pid {
+                                                                    true -> {
+                                                                        lapid_mut[lslot] = 0u32;
+                                                                    },
+                                                                    false -> {}
+                                                                }
+                                                        },
                                                     false -> {}
                                                 };
                                                 let vlinks_ro: @[LoanLinkRow] = |dynamic_buffer|::as_slice::<LoanLinkRow>(@buffers.val_loan_links);
@@ -5281,7 +5496,8 @@ machine build_provenance_and_loans(
                                                                 false -> 0u8
                                                             },
                                                             win_lo: win_lo,
-                                                            win_hi: win_hi
+                                                            win_hi: win_hi,
+                                                            ..
                                                         }
                                                     ) {
                                                     false -> false,
@@ -5341,14 +5557,16 @@ machine build_provenance_and_loans(
                                 }
                             },
                             op == |lp_ir|::OP_STORAGE_ADDRESS -> {
+                                // Address observation competes with active exclusive loans at this site,
+                                // but produces a plain scalar carrying no live loan (native_borrows.md).
+                                // Record address provenance separately so any downstream OP_BORROW_AT
+                                // still recovers the backing local for conflict and escape checks.
                                 let src_idx: u64 = map_inst_to_idx(inst.arg_a, inst_base, inst_span);
                                 match src_idx >= inst_span {
                                     true -> true,
                                     false -> {
                                         let rl_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@buffers.val_root_local);
                                         let pid_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@buffers.val_path_id);
-                                        let acc_ro: @[u8] = |dynamic_buffer|::as_slice::<u8>(@buffers.val_access);
-                                        let vr_ro: @[u8] = |dynamic_buffer|::as_slice::<u8>(@buffers.val_via_ref);
                                         let src_rl: u32 = match src_idx < rl_ro.length {
                                             true -> rl_ro[src_idx],
                                             false -> 0u32
@@ -5357,48 +5575,24 @@ machine build_provenance_and_loans(
                                             true -> pid_ro[src_idx],
                                             false -> 0u32
                                         };
-                                        let src_acc: u8 = match src_idx < acc_ro.length {
-                                            true -> acc_ro[src_idx],
-                                            false -> ACCESS_NONE
-                                        };
-                                        let src_vr: u8 = match src_idx < vr_ro.length {
-                                            true -> vr_ro[src_idx],
-                                            false -> 0u8
-                                        };
-                                        let rl_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffers.val_root_local);
-                                        let pid_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffers.val_path_id);
-                                        let acc_mut: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.val_access);
-                                        let vr_mut: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.val_via_ref);
-                                        match idx < rl_mut.length && idx < pid_mut.length && idx < acc_mut.length && idx < vr_mut.length {
+                                        let varl_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffers.val_addr_root_local);
+                                        let vapid_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffers.val_addr_path_id);
+                                        match idx < varl_mut.length && idx < vapid_mut.length {
                                             true -> {
-                                                rl_mut[idx] = src_rl;
-                                                pid_mut[idx] = src_pid;
-                                                acc_mut[idx] = src_acc;
-                                                vr_mut[idx] = src_vr;
+                                                varl_mut[idx] = src_rl;
+                                                vapid_mut[idx] = src_pid;
                                             },
                                             false -> {}
                                         };
-                                        let snap: u64 = |dynamic_buffer|::len::<LoanLinkRow>(@buffers.val_loan_links);
-                                        copy_links_within_same_buffer(
-                                            @mutable buffers.val_loan_links,
-                                            u64_to_u32_clamped(src_idx +| 1u64),
-                                            u64_to_u32_clamped(idx +| 1u64),
-                                            0u64,
-                                            snap
-                                        )
+                                        true
                                     }
                                 }
                             },
-                            op == |lp_ir|::OP_BORROW || op == |lp_ir|::OP_UPGRADE_MUTABILITY || op == |lp_ir|::OP_BORROW_AT -> {
+                            op == |lp_ir|::OP_BORROW || op == |lp_ir|::OP_UPGRADE_MUTABILITY -> {
                                 let src_idx: u64 = map_inst_to_idx(inst.arg_a, inst_base, inst_span);
-                                let loan_acc: u8 = match {
-                                    op == |lp_ir|::OP_UPGRADE_MUTABILITY -> ACCESS_MUTABLE,
-                                    op == |lp_ir|::OP_BORROW_AT ->
-                                        match res_access != ACCESS_NONE {
-                                            true -> res_access,
-                                            false -> ACCESS_SHARED
-                                        },
-                                    _ -> ref_access_to_u8(inst.arg_b)
+                                let loan_acc: u8 = match op == |lp_ir|::OP_UPGRADE_MUTABILITY {
+                                    true -> ACCESS_MUTABLE,
+                                    false -> ref_access_to_u8(inst.arg_b)
                                 };
                                 let src_rl: u32 = match src_idx < inst_span && src_idx < |dynamic_buffer|::len::<u32>(@buffers.val_root_local) {
                                     true -> |dynamic_buffer|::as_slice::<u32>(@buffers.val_root_local)[src_idx],
@@ -5477,6 +5671,83 @@ machine build_provenance_and_loans(
                                     }
                                 }
                             },
+                            op == |lp_ir|::OP_BORROW_AT -> {
+                                let src_idx: u64 = map_inst_to_idx(inst.arg_a, inst_base, inst_span);
+                                let loan_acc: u8 = match res_access != ACCESS_NONE {
+                                    true -> res_access,
+                                    false -> ACCESS_SHARED
+                                };
+                                let addr_rl: u32 = match src_idx < inst_span && src_idx < |dynamic_buffer|::len::<u32>(@buffers.val_addr_root_local) {
+                                    true -> |dynamic_buffer|::as_slice::<u32>(@buffers.val_addr_root_local)[src_idx],
+                                    false -> 0u32
+                                };
+                                let addr_pid: u32 = match src_idx < inst_span && src_idx < |dynamic_buffer|::len::<u32>(@buffers.val_addr_path_id) {
+                                    true -> |dynamic_buffer|::as_slice::<u32>(@buffers.val_addr_path_id)[src_idx],
+                                    false -> 0u32
+                                };
+                                let opaque_rl: u32 = match addr_rl == 0u32 && src_idx < inst_span && src_idx < |dynamic_buffer|::len::<u32>(@buffers.val_root_local) {
+                                    true -> |dynamic_buffer|::as_slice::<u32>(@buffers.val_root_local)[src_idx],
+                                    false -> 0u32
+                                };
+                                let rl_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffers.val_root_local);
+                                let pid_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffers.val_path_id);
+                                let acc_mut: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.val_access);
+                                let vr_mut: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.val_via_ref);
+                                let ok_mut: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.val_origin_kind);
+                                let ol_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffers.val_origin_local);
+                                match idx < rl_mut.length && idx < pid_mut.length && idx < acc_mut.length && idx < vr_mut.length && idx < ok_mut.length
+                                        && idx < ol_mut.length {
+                                    true -> {
+                                        rl_mut[idx] = addr_rl;
+                                        pid_mut[idx] = addr_pid;
+                                        acc_mut[idx] = loan_acc;
+                                        vr_mut[idx] = 1u8;
+                                        match addr_rl != 0u32 {
+                                            true -> {
+                                                ok_mut[idx] = ORIGIN_LOCAL;
+                                                ol_mut[idx] = addr_rl;
+                                            },
+                                            false -> {}
+                                        };
+                                    },
+                                    false -> {}
+                                };
+                                match emit_loans && (loan_acc == ACCESS_MUTABLE || loan_acc == ACCESS_WRITE) && addr_rl != 0u32 {
+                                    true -> {
+                                        mark_local_written(local_bounds, addr_rl, l_start, l_count);
+                                    },
+                                    false -> {}
+                                };
+                                match emit_loans {
+                                    false -> true,
+                                    true -> {
+                                        let next_lid: u64 = |dynamic_buffer|::len::<ActiveLoanEntry>(@buffers.loans) +| 1u64;
+                                        match next_lid <= 4294967294u64 && |dynamic_buffer|::push_in_place::<ActiveLoanEntry>(
+                                                @mutable buffers.loans,
+                                                ActiveLoanEntry {
+                                                    loan_id: next_lid as u32,
+                                                    create_block: block_slot,
+                                                    create_pos: (pos & 4294967295u64) as u32,
+                                                    create_inst: inst_id,
+                                                    root_local: addr_rl,
+                                                    path_id: addr_pid,
+                                                    access: loan_acc,
+                                                    carrier_val: inst_id,
+                                                    parent_loan_id: 0u32,
+                                                    native_addr_local: opaque_rl,
+                                                    native_addr_val: match addr_rl == 0u32 {
+                                                        true -> inst.arg_a,
+                                                        false -> 0u32
+                                                    },
+                                                    ..
+                                                }
+                                            ) {
+                                            false -> false,
+                                            true -> push_loan_link_unique(@mutable buffers.val_loan_links, u64_to_u32_clamped(idx +| 1u64), next_lid as u32)
+                                        }
+                                    }
+                                }
+                            },
                             op == |lp_ir|::OP_CAST -> {
                                 let src_idx: u64 = map_inst_to_idx(inst.arg_a, inst_base, inst_span);
                                 match src_idx >= inst_span {
@@ -5484,6 +5755,8 @@ machine build_provenance_and_loans(
                                     false -> {
                                         let rl_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@buffers.val_root_local);
                                         let pid_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@buffers.val_path_id);
+                                        let varl_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@buffers.val_addr_root_local);
+                                        let vapid_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@buffers.val_addr_path_id);
                                         let acc_ro: @[u8] = |dynamic_buffer|::as_slice::<u8>(@buffers.val_access);
                                         let vr_ro: @[u8] = |dynamic_buffer|::as_slice::<u8>(@buffers.val_via_ref);
                                         let ok_ro: @[u8] = |dynamic_buffer|::as_slice::<u8>(@buffers.val_origin_kind);
@@ -5494,6 +5767,14 @@ machine build_provenance_and_loans(
                                         };
                                         let src_pid: u32 = match src_idx < pid_ro.length {
                                             true -> pid_ro[src_idx],
+                                            false -> 0u32
+                                        };
+                                        let src_addr_rl: u32 = match src_idx < varl_ro.length {
+                                            true -> varl_ro[src_idx],
+                                            false -> 0u32
+                                        };
+                                        let src_addr_pid: u32 = match src_idx < vapid_ro.length {
+                                            true -> vapid_ro[src_idx],
                                             false -> 0u32
                                         };
                                         let src_acc: u8 = match src_idx < acc_ro.length {
@@ -5512,37 +5793,90 @@ machine build_provenance_and_loans(
                                             true -> ol_ro[src_idx],
                                             false -> 0u32
                                         };
-                                        let rl_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffers.val_root_local);
-                                        let pid_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffers.val_path_id);
-                                        let acc_mut: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.val_access);
-                                        let vr_mut: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.val_via_ref);
-                                        let ok_mut: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.val_origin_kind);
-                                        let ol_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffers.val_origin_local);
-                                        match idx < rl_mut.length && idx < pid_mut.length && idx < acc_mut.length && idx < vr_mut.length && idx < ok_mut.length
-                                                && idx < ol_mut.length {
+                                        let cast_has_ref: bool8 = type_contains_reference_depth(program, inst.type_id, 8u32);
+                                        let next_addr_rl: u32 = match {
+                                            src_addr_rl != 0u32 -> src_addr_rl,
+                                            !cast_has_ref && src_vr != 0u8 -> src_rl,
+                                            _ -> 0u32
+                                        };
+                                        let next_addr_pid: u32 = match {
+                                            src_addr_rl != 0u32 -> src_addr_pid,
+                                            !cast_has_ref && src_vr != 0u8 -> src_pid,
+                                            _ -> 0u32
+                                        };
+                                        let varl_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffers.val_addr_root_local);
+                                        let vapid_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffers.val_addr_path_id);
+                                        match next_addr_rl != 0u32 && idx < varl_mut.length && idx < vapid_mut.length {
                                             true -> {
-                                                rl_mut[idx] = src_rl;
-                                                pid_mut[idx] = src_pid;
-                                                acc_mut[idx] = match res_access != ACCESS_NONE {
-                                                    true -> res_access,
-                                                    false -> src_acc
-                                                };
-                                                vr_mut[idx] = src_vr;
-                                                ok_mut[idx] = src_ok;
-                                                ol_mut[idx] = src_ol;
+                                                varl_mut[idx] = next_addr_rl;
+                                                vapid_mut[idx] = next_addr_pid;
                                             },
                                             false -> {}
                                         };
-                                        let snap: u64 = |dynamic_buffer|::len::<LoanLinkRow>(@buffers.val_loan_links);
-                                        copy_links_within_same_buffer(
-                                            @mutable buffers.val_loan_links,
-                                            u64_to_u32_clamped(src_idx +| 1u64),
-                                            u64_to_u32_clamped(idx +| 1u64),
-                                            0u64,
-                                            snap
-                                        )
+                                        match !cast_has_ref {
+                                            true -> true,
+                                            false -> {
+                                                let rl_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffers.val_root_local);
+                                                let pid_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffers.val_path_id);
+                                                let acc_mut: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.val_access);
+                                                let vr_mut: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.val_via_ref);
+                                                let ok_mut: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.val_origin_kind);
+                                                let ol_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffers.val_origin_local);
+                                                match idx < rl_mut.length && idx < pid_mut.length && idx < acc_mut.length && idx < vr_mut.length
+                                                        && idx < ok_mut.length && idx < ol_mut.length {
+                                                    true -> {
+                                                        rl_mut[idx] = src_rl;
+                                                        pid_mut[idx] = src_pid;
+                                                        acc_mut[idx] = match res_access != ACCESS_NONE {
+                                                            true -> res_access,
+                                                            false -> src_acc
+                                                        };
+                                                        vr_mut[idx] = src_vr;
+                                                        ok_mut[idx] = src_ok;
+                                                        ol_mut[idx] = src_ol;
+                                                    },
+                                                    false -> {}
+                                                };
+                                                let snap: u64 = |dynamic_buffer|::len::<LoanLinkRow>(@buffers.val_loan_links);
+                                                copy_links_within_same_buffer(
+                                                    @mutable buffers.val_loan_links,
+                                                    u64_to_u32_clamped(src_idx +| 1u64),
+                                                    u64_to_u32_clamped(idx +| 1u64),
+                                                    0u64,
+                                                    snap
+                                                )
+                                            }
+                                        }
                                     }
                                 }
+                            },
+                            op == |lp_ir|::OP_ADD || op == |lp_ir|::OP_SUB -> {
+                                let a_idx: u64 = map_inst_to_idx(inst.arg_a, inst_base, inst_span);
+                                let b_idx: u64 = map_inst_to_idx(inst.arg_b, inst_base, inst_span);
+                                let varl_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@buffers.val_addr_root_local);
+                                let a_arl: u32 = match a_idx < varl_ro.length {
+                                    true -> varl_ro[a_idx],
+                                    false -> 0u32
+                                };
+                                let b_arl: u32 = match b_idx < varl_ro.length {
+                                    true -> varl_ro[b_idx],
+                                    false -> 0u32
+                                };
+                                let adj_rl: u32 = match {
+                                    a_arl != 0u32 && b_arl == 0u32 -> a_arl,
+                                    op == |lp_ir|::OP_ADD && b_arl != 0u32 && a_arl == 0u32 -> b_arl,
+                                    _ -> 0u32
+                                };
+                                let varl_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffers.val_addr_root_local);
+                                let vapid_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffers.val_addr_path_id);
+                                match adj_rl != 0u32 && idx < varl_mut.length && idx < vapid_mut.length {
+                                    true -> {
+                                        varl_mut[idx] = adj_rl;
+                                        vapid_mut[idx] = 0u32;
+                                    },
+                                    false -> {}
+                                };
+                                true
                             },
                             op == |lp_ir|::OP_STRUCT_INIT || op == |lp_ir|::OP_CASE_INIT || op == |lp_ir|::OP_ARRAY_INIT ->
                                 link_aggregate_args(
@@ -6290,17 +6624,8 @@ machine verify_mutability_write_and_escape(
             (op == |lp_ir|::OP_DEREF || op == |lp_ir|::OP_FIELD_READ || op == |lp_ir|::OP_INDEX_READ || op == |lp_ir|::OP_BYTE_WORD_READ || op == |lp_ir|::OP_COLLECTION_LENGTH) && a_acc == ACCESS_WRITE && (self_is_read || op == |lp_ir|::OP_BYTE_WORD_READ || op == |lp_ir|::OP_COLLECTION_LENGTH) ->
                 phase_fail(LOAN_PHASE_ERR_CONFLICT, block_id, inst_id, 0u32),
 
-            op == |lp_ir|::OP_BORROW || op == |lp_ir|::OP_BORROW_AT -> {
-                let req_acc: u8 = match op == |lp_ir|::OP_BORROW_AT {
-                    true -> {
-                        let r_acc: u8 = type_ref_access(program, inst.type_id);
-                        match r_acc != ACCESS_NONE {
-                            true -> r_acc,
-                            false -> ACCESS_SHARED
-                        }
-                    },
-                    false -> ref_access_to_u8(inst.arg_b)
-                };
+            op == |lp_ir|::OP_BORROW -> {
+                let req_acc: u8 = ref_access_to_u8(inst.arg_b);
                 let view_req: u64 = loan_access_to_view_access(req_acc);
                 let view_avail: u64 = loan_access_to_view_access(a_acc);
                 match {
@@ -7264,7 +7589,7 @@ machine verify_live_range_loans(
                             true -> acc_ro[a_idx],
                             false -> ACCESS_NONE
                         };
-                        match a_rl != loan.root_local {
+                        match loan.root_local == 0u32 || a_rl != loan.root_local {
                             true -> false,
                             false -> {
                                 let machines: @[|lp_ir|::LoweredMachine] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredMachine>(@program.machines);
@@ -7334,8 +7659,41 @@ machine verify_live_range_loans(
         let paths: @[PathNodeRow] = |dynamic_buffer|::as_slice::<PathNodeRow>(@buffers.paths);
         let rl_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@buffers.val_root_local);
         let pid_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@buffers.val_path_id);
+        let varl_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@buffers.val_addr_root_local);
+        let vapid_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@buffers.val_addr_path_id);
         let loan_is_excl: bool8 = loan.access == ACCESS_MUTABLE || loan.access == ACCESS_WRITE;
         let outcome: PhaseCheckResult = match {
+            loan.root_local == 0u32 ->
+                match op == |lp_ir|::OP_BORROW_AT {
+                    false -> phase_ok(),
+                    true -> {
+                        let self_use: bool8 = val_uses_loan(buffers, inst.arg_a, loan.loan_id, inst_base, inst_span);
+                        let a_idx: u64 = map_inst_to_idx(inst.arg_a, inst_base, inst_span);
+                        let a_addr_rl: u32 = match a_idx < varl_ro.length {
+                            true -> varl_ro[a_idx],
+                            false -> 0u32
+                        };
+                        let a_opaque_rl: u32 = match a_idx < rl_ro.length {
+                            true -> rl_ro[a_idx],
+                            false -> 0u32
+                        };
+                        let locals_ro: @[|lp_ir|::LoweredLocal] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredLocal>(@program.locals);
+                        let opaque_is_immut_local: bool8 = a_opaque_rl != 0u32 && ((a_opaque_rl - 1u32) as u64) < l_count && l_start +| ((a_opaque_rl - 1u32) as u64) < locals_ro.length
+                            && !locals_ro[l_start +| ((a_opaque_rl - 1u32) as u64)].is_mutable;
+                        let same_opaque: bool8 = a_addr_rl == 0u32 && ((loan.native_addr_val != 0u32 && inst.arg_a == loan.native_addr_val) || (loan.native_addr_local != 0u32
+                            && a_opaque_rl == loan.native_addr_local && opaque_is_immut_local));
+                        let r_acc: u8 = type_ref_access(program, inst.type_id);
+                        let new_acc: u8 = match r_acc != ACCESS_NONE {
+                            true -> r_acc,
+                            false -> ACCESS_SHARED
+                        };
+                        let new_is_excl: bool8 = new_acc == ACCESS_MUTABLE || new_acc == ACCESS_WRITE;
+                        match !self_use && same_opaque && (loan_is_excl || new_is_excl) {
+                            true -> phase_fail(LOAN_PHASE_ERR_CONFLICT, block_id, inst_id, 0u32),
+                            false -> phase_ok()
+                        }
+                    }
+                },
             op == |lp_ir|::OP_CALL || op == |lp_ir|::OP_BOUNDARY_CALL || op == |lp_ir|::OP_INDIRECT_CALL -> {
                 let machines: @[|lp_ir|::LoweredMachine] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredMachine>(@program.machines);
                 let callee_slot: u64 = match op == |lp_ir|::OP_CALL {
@@ -7508,13 +7866,29 @@ machine verify_live_range_loans(
                     inst_span
                 );
                 let a_idx: u64 = map_inst_to_idx(inst.arg_a, inst_base, inst_span);
-                let a_rl: u32 = match a_idx < rl_ro.length {
-                    true -> rl_ro[a_idx],
-                    false -> 0u32
+                let a_rl: u32 = match op == |lp_ir|::OP_BORROW_AT {
+                    true ->
+                        match a_idx < varl_ro.length {
+                            true -> varl_ro[a_idx],
+                            false -> 0u32
+                        },
+                    false ->
+                        match a_idx < rl_ro.length {
+                            true -> rl_ro[a_idx],
+                            false -> 0u32
+                        }
                 };
-                let a_pid: u32 = match a_idx < pid_ro.length {
-                    true -> pid_ro[a_idx],
-                    false -> 0u32
+                let a_pid: u32 = match op == |lp_ir|::OP_BORROW_AT {
+                    true ->
+                        match a_idx < vapid_ro.length {
+                            true -> vapid_ro[a_idx],
+                            false -> 0u32
+                        },
+                    false ->
+                        match a_idx < pid_ro.length {
+                            true -> pid_ro[a_idx],
+                            false -> 0u32
+                        }
                 };
                 let new_acc: u8 = match {
                     op == |lp_ir|::OP_UPGRADE_MUTABILITY -> ACCESS_MUTABLE,
@@ -7533,7 +7907,7 @@ machine verify_live_range_loans(
                     false -> phase_ok()
                 }
             },
-            op == |lp_ir|::OP_ATOMIC_OP && loan_is_excl -> {
+            (op == |lp_ir|::OP_ATOMIC_OP || op == |lp_ir|::OP_STORAGE_ADDRESS) && loan_is_excl -> {
                 let self_use: bool8 = val_uses_loan(buffers, inst.arg_a, loan.loan_id, inst_base, inst_span) || val_all_loans_disjoint_from_window(
                     buffers,
                     inst.arg_a,
@@ -10640,7 +11014,7 @@ public machine run_loan_phase_symbolic_with_cache(
                                 true -> bounds[2u64] - inst_base,
                                 false -> 0u64
                             };
-                            let alloc_out: MachineLoanBuffersOutcome = allocate_machine_loan_buffers(b_count, inst_span);
+                            let alloc_out: MachineLoanBuffersOutcome = allocate_machine_loan_buffers(b_count, inst_span, lowered_machine.local_count as u64);
                             match move alloc_out {
                                 MachineLoanBuffersOutcome::Failed ->
                                     LoanPhaseOutcome {

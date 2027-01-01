@@ -1160,7 +1160,7 @@ machine run_loan_phase_expect(
 
 machine build_borrow_at_mutability_program(
     program: @mutable |lpir|::LoweredProgram,
-    is_mutable_local: bool8
+    mutate_while_borrowed: bool8
 )
     reaches |vm|::OsPageMemory
     crashes? Trap
@@ -1170,7 +1170,7 @@ machine build_borrow_at_mutability_program(
     let u64_ty: u32 = |types|::TYPE_U64;
     let mut_ref_ty: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, u64_ty);
     let local_start: u32 = program.local_count;
-    let loc_id: u32 = |lpir|::append_local(program, 10u32, u64_ty, false, is_mutable_local);
+    let loc_id: u32 = |lpir|::append_local(program, 10u32, u64_ty, false, true);
     let b_id: u32 = |lpir|::append_block(program);
     |lpir|::begin_block_insts(program, b_id);
     let c0: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_CONST_UINT, u64_ty, 0u32, 0u32, 7u64);
@@ -1178,6 +1178,13 @@ machine build_borrow_at_mutability_program(
     let load_x: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_LOAD_LOCAL, u64_ty, loc_id, 0u32, 0u64);
     let addr_x: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_STORAGE_ADDRESS, u64_ty, load_x, 0u32, 0u64);
     let ref_x: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_BORROW_AT, mut_ref_ty, addr_x, |lpir|::VALUE_NONE, 0u64);
+    match mutate_while_borrowed {
+        true -> {
+            let c1: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_CONST_UINT, u64_ty, 0u32, 0u32, 9u64);
+            _ = |lpir|::append_inst(program, b_id, |lpir|::OP_STORE_LOCAL, |types|::TYPE_UNIT, loc_id, c1, 0u64);
+        },
+        false -> {}
+    };
     let val_x: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_DEREF, u64_ty, ref_x, 0u32, 0u64);
     |lpir|::set_block_terminator(program, b_id, |lpir|::TERM_RETURN, val_x, 0u32, 0u32, 0u32);
     require_ok(|lpir|::append_machine(
@@ -1300,11 +1307,11 @@ public machine test_p1_s06a_borrow_at_atomic_and_boundary_loan_twins()
 {
     mutable program: |lpir|::LoweredProgram = make_program();
 
-    // 6A.1: OP_BORROW_AT mutable over mutable local (PASS) vs immutable local (REFUSED).
-    build_borrow_at_mutability_program(@mutable program, true);
-    run_loan_phase_expect(@program, true, |cverdict|::CHECK_REFUSAL_NONE);
+    // 6A.1: OP_BORROW_AT over address_of(@local): clean read (PASS) vs conflicting local write while live (REFUSED).
     build_borrow_at_mutability_program(@mutable program, false);
-    run_loan_phase_expect(@program, false, |cverdict|::CHECK_REFUSAL_IMMUTABLE_STORE);
+    run_loan_phase_expect(@program, true, |cverdict|::CHECK_REFUSAL_NONE);
+    build_borrow_at_mutability_program(@mutable program, true);
+    run_loan_phase_expect(@program, false, |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT);
 
     // 6A.2: OP_ATOMIC_OP concurrent with shared loan (PASS) vs exclusive loan (REFUSED).
     build_atomic_vs_loan_program(@mutable program, false);
@@ -1382,5 +1389,151 @@ public machine test_boundary_call_shared_vs_mutable_sig_loan_twins()
     run_loan_phase_expect(@program, true, |cverdict|::CHECK_REFUSAL_NONE);
     build_boundary_sig_access_program(@mutable program, true);
     run_loan_phase_expect(@program, false, |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT);
+    |lpir|::lowered_program_release(move program);
+}
+
+// Regression twins for `FIX-S3-W1W2-LOANS-IMMUTABLE`:
+// 1. `OP_STORAGE_ADDRESS` (`address_of(@slab[0]) as u64`) must NOT retain a live shared loan
+//    in the resulting scalar address (`darwin_pack_and_fork_slab`), whereas observing a place's
+//    address while an exclusive loan is live MUST still fail closed (`CHECK_REFUSAL_LOAN_CONFLICT`).
+machine build_storage_address_loan_lifetime_program(
+    program: @mutable |lpir|::LoweredProgram,
+    exclusive_open_before_addr: bool8
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    |lpir|::init_lowered_program(program);
+    |fixture_types|::seed(@mutable program.types);
+    let u64_ty: u32 = |types|::TYPE_U64;
+    let shared_ref_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, u64_ty);
+    let mut_ref_ty: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, u64_ty);
+    let local_start: u32 = program.local_count;
+    let slab_id: u32 = |lpir|::append_local(program, 31u32, u64_ty, false, true);
+    let base_id: u32 = |lpir|::append_local(program, 32u32, u64_ty, false, false);
+    let b_id: u32 = |lpir|::append_block(program);
+    |lpir|::begin_block_insts(program, b_id);
+    let init_val: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_CONST_UINT, u64_ty, 0u32, 0u32, 1u64);
+    _ = |lpir|::append_inst(program, b_id, |lpir|::OP_STORE_LOCAL, |types|::TYPE_UNIT, slab_id, init_val, 0u64);
+    match exclusive_open_before_addr {
+        false -> {
+            let load_for_addr: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_LOAD_LOCAL, u64_ty, slab_id, 0u32, 0u64);
+            let shared_tmp: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_BORROW, shared_ref_ty, load_for_addr, |types|::REF_ACCESS_SHARED, 0u64);
+            let raw_addr: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_STORAGE_ADDRESS, u64_ty, shared_tmp, 0u32, 0u64);
+            let cast_addr: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_CAST, u64_ty, raw_addr, 0u32, 0u64);
+            _ = |lpir|::append_inst(program, b_id, |lpir|::OP_STORE_LOCAL, |types|::TYPE_UNIT, base_id, cast_addr, 0u64);
+            let load_for_mut: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_LOAD_LOCAL, u64_ty, slab_id, 0u32, 0u64);
+            let mut_loan: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_BORROW, mut_ref_ty, load_for_mut, |types|::REF_ACCESS_MUTABLE, 0u64);
+            let deref_mut: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_DEREF, u64_ty, mut_loan, 0u32, 0u64);
+            let load_base: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_LOAD_LOCAL, u64_ty, base_id, 0u32, 0u64);
+            let combined: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_ADD, u64_ty, deref_mut, load_base, 0u64);
+            |lpir|::set_block_terminator(program, b_id, |lpir|::TERM_RETURN, combined, 0u32, 0u32, 0u32);
+        },
+        true -> {
+            let load_for_mut: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_LOAD_LOCAL, u64_ty, slab_id, 0u32, 0u64);
+            let mut_loan: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_BORROW, mut_ref_ty, load_for_mut, |types|::REF_ACCESS_MUTABLE, 0u64);
+            let load_for_addr: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_LOAD_LOCAL, u64_ty, slab_id, 0u32, 0u64);
+            let raw_addr: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_STORAGE_ADDRESS, u64_ty, load_for_addr, 0u32, 0u64);
+            let deref_mut: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_DEREF, u64_ty, mut_loan, 0u32, 0u64);
+            let combined: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_ADD, u64_ty, raw_addr, deref_mut, 0u64);
+            |lpir|::set_block_terminator(program, b_id, |lpir|::TERM_RETURN, combined, 0u32, 0u32, 0u32);
+        }
+    };
+    require_ok(|lpir|::append_machine(
+        program,
+        |fixture|::row(6u32, u64_ty, |fixture|::frame(local_start, 0u32, 2u32), |fixture|::block_range(0u32, b_id, 1u32))
+    ) != |lpir|::MACHINE_NONE);
+}
+
+// 2. `OP_BORROW_AT` over an opaque immutable `u64` address (`invoke_shard` / `invoke_byte_shard`)
+//    must PASS (not refuse `CHECK_REFUSAL_IMMUTABLE_STORE` on the scalar address local), whereas:
+//    - overlapping shared + mutable `OP_BORROW_AT` on the same immutable opaque address MUST refuse
+//      (`CHECK_REFUSAL_LOAN_CONFLICT`), and
+//    - returning `OP_BORROW_AT(address_of(@local))` MUST refuse local escape (`CHECK_REFUSAL_LOAN_CONFLICT`).
+machine build_opaque_borrow_at_program(
+    program: @mutable |lpir|::LoweredProgram,
+    mode: u8
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    |lpir|::init_lowered_program(program);
+    |fixture_types|::seed(@mutable program.types);
+    let u64_ty: u32 = |types|::TYPE_U64;
+    let shared_ref_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, u64_ty);
+    let mut_ref_ty: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, u64_ty);
+    let local_start: u32 = program.local_count;
+    match {
+        mode == 0u8 -> {
+            // Positive: immutable `shard_addr: u64` param -> `OP_BORROW_AT(@mutable u64, shard_addr)` returned!
+            let addr_param: u32 = |lpir|::append_local(program, 41u32, u64_ty, true, false);
+            let b_id: u32 = |lpir|::append_block(program);
+            |lpir|::begin_block_insts(program, b_id);
+            let load_addr: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_LOAD_LOCAL, u64_ty, addr_param, 0u32, 0u64);
+            let mut_view: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_BORROW_AT, mut_ref_ty, load_addr, |lpir|::VALUE_NONE, 0u64);
+            |lpir|::set_block_terminator(program, b_id, |lpir|::TERM_RETURN, mut_view, 0u32, 0u32, 0u32);
+            require_ok(|lpir|::append_machine(
+                program,
+                |fixture|::row(7u32, mut_ref_ty, |fixture|::frame(local_start, 1u32, 1u32), |fixture|::block_range(0u32, b_id, 1u32))
+            ) != |lpir|::MACHINE_NONE);
+        },
+        mode == 1u8 -> {
+            // Negative A: overlapping shared + mutable `OP_BORROW_AT` on the same immutable opaque address param.
+            let addr_param: u32 = |lpir|::append_local(program, 42u32, u64_ty, true, false);
+            let b_id: u32 = |lpir|::append_block(program);
+            |lpir|::begin_block_insts(program, b_id);
+            let load_a1: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_LOAD_LOCAL, u64_ty, addr_param, 0u32, 0u64);
+            let shared_view: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_BORROW_AT, shared_ref_ty, load_a1, |lpir|::VALUE_NONE, 0u64);
+            let load_a2: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_LOAD_LOCAL, u64_ty, addr_param, 0u32, 0u64);
+            let mut_view: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_BORROW_AT, mut_ref_ty, load_a2, |lpir|::VALUE_NONE, 0u64);
+            let v1: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_DEREF, u64_ty, shared_view, 0u32, 0u64);
+            let v2: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_DEREF, u64_ty, mut_view, 0u32, 0u64);
+            let sum: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_ADD, u64_ty, v1, v2, 0u64);
+            |lpir|::set_block_terminator(program, b_id, |lpir|::TERM_RETURN, sum, 0u32, 0u32, 0u32);
+            require_ok(|lpir|::append_machine(
+                program,
+                |fixture|::row(8u32, u64_ty, |fixture|::frame(local_start, 1u32, 1u32), |fixture|::block_range(0u32, b_id, 1u32))
+            ) != |lpir|::MACHINE_NONE);
+        },
+        _ -> {
+            // Negative B: returning `OP_BORROW_AT(address_of(@local))` must fail closed as local storage escape.
+            let local_cell: u32 = |lpir|::append_local(program, 43u32, u64_ty, false, false);
+            let b_id: u32 = |lpir|::append_block(program);
+            |lpir|::begin_block_insts(program, b_id);
+            let init_v: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_CONST_UINT, u64_ty, 0u32, 0u32, 5u64);
+            _ = |lpir|::append_inst(program, b_id, |lpir|::OP_STORE_LOCAL, |types|::TYPE_UNIT, local_cell, init_v, 0u64);
+            let load_cell: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_LOAD_LOCAL, u64_ty, local_cell, 0u32, 0u64);
+            let addr_cell: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_STORAGE_ADDRESS, u64_ty, load_cell, 0u32, 0u64);
+            let esc_ref: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_BORROW_AT, shared_ref_ty, addr_cell, |lpir|::VALUE_NONE, 0u64);
+            |lpir|::set_block_terminator(program, b_id, |lpir|::TERM_RETURN, esc_ref, 0u32, 0u32, 0u32);
+            require_ok(|lpir|::append_machine(
+                program,
+                |fixture|::row(9u32, shared_ref_ty, |fixture|::frame(local_start, 0u32, 1u32), |fixture|::block_range(0u32, b_id, 1u32))
+            ) != |lpir|::MACHINE_NONE);
+        }
+    };
+}
+
+public machine test_w1w2_storage_address_and_borrow_at_twins()
+    satisfies PostcondAndRestorationTwinsTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lpir|::LoweredProgram = make_program();
+
+    // Bucket 1: OP_STORAGE_ADDRESS + OP_CAST does not retain a loan (PASS) vs exclusive live at OP_STORAGE_ADDRESS (REFUSED).
+    build_storage_address_loan_lifetime_program(@mutable program, false);
+    run_loan_phase_expect(@program, true, |cverdict|::CHECK_REFUSAL_NONE);
+    build_storage_address_loan_lifetime_program(@mutable program, true);
+    run_loan_phase_expect(@program, false, |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT);
+
+    // Bucket 2: OP_BORROW_AT over immutable opaque u64 address (PASS) vs equal-opaque overlap (REFUSED) vs local escape (REFUSED).
+    build_opaque_borrow_at_program(@mutable program, 0u8);
+    run_loan_phase_expect(@program, true, |cverdict|::CHECK_REFUSAL_NONE);
+    build_opaque_borrow_at_program(@mutable program, 1u8);
+    run_loan_phase_expect(@program, false, |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT);
+    build_opaque_borrow_at_program(@mutable program, 2u8);
+    run_loan_phase_expect(@program, false, |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT);
+
     |lpir|::lowered_program_release(move program);
 }
