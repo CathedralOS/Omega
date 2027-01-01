@@ -258,7 +258,7 @@ public machine test_lower_add_machine_to_ssa()
     mutable program: |lowered_program|::LoweredProgram = |support|::create_program();
     |support|::lower_spelled(source, @mutable tables, @resolved, @typed, @prepared, @parameters, @clauses, add_declaration, add_symbol, @mutable program);
     |support|::require_ok(|syntax_lowerer|::is_ok(@program));
-    |support|::require_ok(program.machine_count == 1u32);
+    |support|::require_ok(|lowered_program|::is_ok(@program) && program.machine_count == 1u32);
     |support|::require_ok(program.local_count == 2u32);
     |support|::require_ok(program.block_count == 1u32);
     // 2 OP_PARAM + 2 OP_LOAD_LOCAL + 1 OP_ADD = 5 instructions!
@@ -10366,6 +10366,99 @@ public machine test_field_occurrences_outgrow_their_small_table()
         |support|::require_ok(result.refusal == refusal);
         |support|::require_ok(result.recursive_result == recursive_result);
     }
+}
+
+// Empty-body non-boundary inductive machines with contract clauses (such as
+// `four_term_expansion` over `Nat`) must be lowered so Stage 06 verifies their
+// `ensures` obligations, whereas `boundary` inductive declarations stay skipped.
+public machine test_empty_body_inductive_contract_machine_is_lowered()
+    satisfies InductiveFieldTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = |support|::create_resolved();
+    let source: @[u8] = "Nat::BoundedDistance";
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |support|::create_typed();
+    mutable prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable = |support|::create_prepared();
+    mutable tables: |syntax_trees|::SyntaxTreeTables = |support|::create_raw_tables();
+    |syntax_trees|::clear(@mutable tables);
+    |support|::shrink_test_tables(@mutable tables);
+
+    let natural_symbol: u32 = |support|::declare_indexed_data(
+        @mutable resolved,
+        |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "Nat"),
+        0,
+        0,
+        3
+    );
+    let succ_symbol: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_VARIANT,
+        natural_symbol,
+        |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "Succ"),
+        true,
+        0,
+        0,
+        4
+    );
+    let previous_symbol: u32 = |support|::declare_indexed_field(
+        @mutable resolved,
+        succ_symbol,
+        |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "prev"),
+        0,
+        0,
+        4
+    );
+    let natural_type: u32 = |support|::intern_data_type(@mutable typed, natural_symbol);
+    |support|::require_ok(natural_symbol > 0u32 && previous_symbol > 0u32);
+    |typed_syntax_side_table|::sym_types_set(@mutable typed, (natural_symbol - 1u32) as u64, natural_type);
+    |typed_syntax_side_table|::sym_types_set(@mutable typed, (previous_symbol - 1u32) as u64, natural_type);
+
+    let lemma_symbol: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_MACHINE,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "four_term_expansion"),
+        false,
+        0,
+        0,
+        19
+    );
+    tables.text.sources[0].generation = 1u32;
+    let lemma_arg_start: u32 = typed.pool.args_count;
+    |support|::require_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, natural_type));
+    let lemma_signature: u32 = |support|::intern_machine_type(@mutable typed, lemma_arg_start, 1u32, |typed_syntax_side_table|::TYPE_UNIT);
+    |support|::require_ok(lemma_symbol > 0u32);
+    |typed_syntax_side_table|::sym_types_set(@mutable typed, (lemma_symbol - 1u32) as u64, lemma_signature);
+    let spec_id: u32 = |prepared_syntax_side_table|::register_monomorphic_spec(@mutable prepared, lemma_symbol, 0u32, false);
+    |support|::require_ok(spec_id != |prepared_syntax_side_table|::SPEC_NONE);
+
+    mutable parameters: |machine_declarations|::ParameterPage = |support|::create_parameters();
+    mutable clauses: |machine_declarations|::ClausePage = |support|::create_clauses();
+    clauses.used = 1u32;
+    |machine_declarations|::clause_items_set(
+        @mutable clauses,
+        0u64,
+        |machine_declarations|::OperationalClause { kind: |machine_declarations|::ClauseKind::Ensures, .. }
+    );
+    let clause_span: |relocation|::PageHandleSpan = |support|::make_span(0u64, 1u64);
+
+    // Positive twin: boundary inductive machine with clauses stays skipped (`machine_count == 0`).
+    let boundary_with_clauses: |machine_declarations|::Machine = |machine_declarations|::Machine { boundary: true, bodyless: true, clauses: clause_span, .. };
+    mutable program: |lowered_program|::LoweredProgram = |support|::create_program();
+    |lowered_program|::init_lowered_program(@mutable program);
+    |spelling_fixtures|::prepare(@mutable tables.spellings, source);
+    |syntax_lowerer|::lower_machine("", @tables, @resolved, @typed, @prepared, @parameters, @clauses, boundary_with_clauses, lemma_symbol, @mutable program);
+    |support|::require_ok(|lowered_program|::is_ok(@program) && program.machine_count == 0u32);
+
+    // Negative twin: non-boundary empty-body inductive machine with clauses is lowered (`machine_count == 1`),
+    // not silently skipped before Stage 06 contract verification.
+    let empty_body_with_clauses: |machine_declarations|::Machine = |machine_declarations|::Machine { boundary: false, bodyless: false, clauses: clause_span, .. };
+    |syntax_lowerer|::begin_lowered_program(@resolved, @typed, @mutable program);
+    |spelling_fixtures|::prepare(@mutable tables.spellings, source);
+    |syntax_lowerer|::lower_machine("", @tables, @resolved, @typed, @prepared, @parameters, @clauses, empty_body_with_clauses, lemma_symbol, @mutable program);
+    |support|::require_ok(program.machine_count == 1u32);
+
+    |support|::release_lower_stack(move tables, move resolved, move typed, move prepared, move parameters, move clauses, move program);
 }
 
 public machine test_inductive_fields_and_proof_only_boundaries()

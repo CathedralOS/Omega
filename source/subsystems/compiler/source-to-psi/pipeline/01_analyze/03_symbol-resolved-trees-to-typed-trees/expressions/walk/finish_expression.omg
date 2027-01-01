@@ -1002,6 +1002,11 @@ machine finish_expression_type_with_narrowing(
                                             |calls|::select_direct_call(tables, resolved, group, value, work.expected_domain, slot, span_start, span_end, typed),
                                         false -> group
                                     };
+                                    match raw_group == |resolved_syntax_side_table|::SYMBOL_NONE && callee_symbol != |resolved_syntax_side_table|::SYMBOL_NONE
+                                            && slot < typed.call_targets.length && |typed_syntax_side_table|::call_targets_get(typed, slot) == |resolved_syntax_side_table|::SYMBOL_NONE {
+                                        true -> |typed_syntax_side_table|::call_targets_set(typed, slot, callee_symbol),
+                                        false -> {}
+                                    };
                                     let callee_symbol_kind: u8 = match callee_symbol == call_symbol {
                                         true -> call_symbol_kind,
                                         false -> |type_declarations|::lookup_symbol_kind(resolved, callee_symbol)

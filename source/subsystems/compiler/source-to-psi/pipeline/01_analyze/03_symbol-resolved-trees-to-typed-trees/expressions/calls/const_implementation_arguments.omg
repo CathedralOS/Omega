@@ -272,7 +272,17 @@ public machine check(
                                     false -> |types|::record_refusal(typed, |types|::TYPE_REFUSAL_CONTRACT_MISMATCH, start, end, owner, provider)
                                 };
                             },
-                            false -> {}
+                            false ->
+                                match |declarations|::lookup_symbol_kind(resolved, provider) == |symbols|::KIND_MACHINE && formals.count == arguments.count {
+                                    true -> {
+                                        let formal: u64 = (formals.start.arena_index as u64) + (remaining as u64) -| 2;
+                                        match matches_nominal_callback(tables, resolved, formal, provider) {
+                                            true -> {},
+                                            false -> |types|::record_refusal(typed, |types|::TYPE_REFUSAL_CONTRACT_MISMATCH, start, end, owner, provider)
+                                        };
+                                    },
+                                    false -> {}
+                                }
                         };
                     },
                     |exprs|::StaticMachineArgument::TypeReference -> {},
@@ -702,4 +712,44 @@ machine scalar(
         };
         outcome
     }
+}
+
+machine matches_nominal_callback(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    formal: u64,
+    provider: u32
+) -> bool8 {
+    let outcome: bool8 = match formal >= tables.generics.types.length || formal >= (tables.generics.type_count as u64) || provider == 0u32 {
+        true -> true,
+        false ->
+            match |decl|::gen_types_get(@tables.generics, formal).kind {
+                |decl|::TypeParameterKind::Const { type_reference } -> {
+                    let ref_idx: u64 = type_reference.arena_index as u64;
+                    match ref_idx == 0u64 || ref_idx > resolved.type_syms.length {
+                        true -> true,
+                        false -> {
+                            let required: u32 = |symbols|::type_syms_get(resolved, ref_idx - 1u64);
+                            match |declarations|::lookup_symbol_kind(resolved, required) != |symbols|::KIND_STATE {
+                                true -> true,
+                                false -> {
+                                    let p_slot: u64 = (provider - 1u32) as u64;
+                                    match p_slot < resolved.machine_satisfies_requirement.length {
+                                        false -> false,
+                                        true -> |symbols|::machine_satisfies_requirement_get(resolved, p_slot) == required
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                |decl|::TypeParameterKind::Type -> true,
+                |decl|::TypeParameterKind::SomeType -> true,
+                |decl|::TypeParameterKind::Value { .. } -> true,
+                |decl|::TypeParameterKind::Proposition { .. } -> true,
+                |decl|::TypeParameterKind::Machine -> true,
+                |decl|::TypeParameterKind::InferredMachine -> true
+            }
+    };
+    outcome
 }

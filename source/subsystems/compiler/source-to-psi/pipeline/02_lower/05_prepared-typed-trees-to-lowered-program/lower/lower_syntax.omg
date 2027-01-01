@@ -10682,7 +10682,7 @@ machine lower_single_machine(
         !|lowered_program|::is_ok(program) -> {},
         |resolved_syntax_side_table|::body_deferred(resolved, machine_sym) ->
             |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, machine_sym),
-        is_proof_only_inductive_machine(tables, resolved, typed, machine_sym) -> {},
+        is_proof_only_inductive_machine(tables, resolved, typed, machine_sym) && !(declaration.statements.count == 0u32 && declaration.clauses.count > 0u32 && declaration.nested_machines.count == 0u32 && !declaration.bodyless && !declaration.boundary) -> {},
         |reflection_visitation|::is_reflection_visitation_primitive(resolved, machine_sym) -> {},
         // Check the declaration even if this generic has no applications.
         // An installed header is available to its own intrinsic reader. It
@@ -12113,7 +12113,8 @@ public machine lower_machine_with_core(
                 true -> program.service_edges.length,
                 false -> program.inst_count as u64
             };
-            match is_proof_only_inductive_machine(tables, resolved, typed, machine_sym) {
+            match is_proof_only_inductive_machine(tables, resolved, typed, machine_sym) && !(declaration.statements.count == 0u32 && declaration.clauses.count > 0u32
+                    && declaration.nested_machines.count == 0u32 && !declaration.bodyless && !declaration.boundary) {
                 true -> {},
                 false ->
                     match take_work_stack(val_map) {

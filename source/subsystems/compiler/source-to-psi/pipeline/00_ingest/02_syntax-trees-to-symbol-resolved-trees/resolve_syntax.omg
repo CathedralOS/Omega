@@ -4292,9 +4292,24 @@ public machine resolve_machine_header_with_stack(
             match owner != SYMBOL_NONE && |primitives|::is_ok(resolved) {
                 true -> {
                     let name: u32 = |primitives|::intern_identifier(source, @tables.type_references.generated_names, binding.requirement, resolved);
-                    match |resolved_syntax_side_table|::find_trait_member_by_name_and_kind(resolved, owner, name, |resolved_syntax_side_table|::KIND_STATE) == SYMBOL_NONE {
+                    let req_sym: u32 = |resolved_syntax_side_table|::find_trait_member_by_name_and_kind(
+                        resolved,
+                        owner,
+                        name,
+                        |resolved_syntax_side_table|::KIND_STATE
+                    );
+                    match req_sym == SYMBOL_NONE {
                         true -> |primitives|::record_refusal(resolved, REFUSAL_UNDECLARED_IDENTIFIER, span.start as u64, span.end as u64, owner, machine_sym),
-                        false -> {}
+                        false -> {
+                            let m_slot: u64 = (machine_sym as u64) -| 1u64;
+                            match machine_sym > 0u32 && m_slot < resolved.machine_satisfies_requirement.length {
+                                true -> {
+                                    |resolved_syntax_side_table|::machine_satisfies_requirement_set(resolved, m_slot, req_sym);
+                                    |resolved_syntax_side_table|::mark_cold(resolved, |resolved_syntax_side_table|::COLD_MACHINE_SATISFIES_REQUIREMENT, m_slot);
+                                },
+                                false -> {}
+                            };
+                        }
                     };
                 },
                 false -> {}
