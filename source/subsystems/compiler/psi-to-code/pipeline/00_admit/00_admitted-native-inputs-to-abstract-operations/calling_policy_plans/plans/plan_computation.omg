@@ -1,0 +1,207 @@
+use plans/opaque_movements.omg as movement;
+use {backend_calling_conventions}/plans/native_telescope.omg as telescope;
+use {backend_calling_conventions}/plans/call_plan_evaluation.omg as evaluation;
+use {backend_calling_conventions}/plans/callback_materializations.omg as callbacks;
+use {backend_calling_conventions}/plans/plan_identity.omg as identity;
+use {backend_calling_conventions}/vocabulary.omg as abi;
+use {backend_calling_conventions}/plans.omg as boundary;
+use {backend_calling_conventions}/boundary_values.omg as graph;
+use {compiler_foundation}/language-core/machine/native_arch.omg as arch;
+
+// The caller supplies slices of reusable arenas for one declaration. Publish
+// only the counted prefixes after all three validations succeed.
+public data Application [copy] {
+    error: u8;
+    projection: |telescope|::Projection;
+    entry: |boundary|::BoundaryEntryResult;
+}
+
+public const INVALID_TELESCOPE: u8 = 1;
+public const INVALID_CLASS: u8 = 2;
+public const INVALID_CALL: u8 = 3;
+public const INVALID_CALLBACK: u8 = 4;
+public const INVALID_STATE: u8 = 5;
+public const SPACE: u8 = 6;
+public const INVALID_MOVEMENT: u8 = 7;
+
+public machine evaluate_default(
+    policy: u8,
+    rows: @[|telescope|::Parameter],
+    formal_count: u64,
+    dispatch: bool8,
+    dispatch_id: u64,
+    shapes: @[|graph|::BoundaryValueShape],
+    fields: @[|graph|::BoundaryValueField],
+    has_result: bool8,
+    result_root: u16,
+    opaque_roots: @[u16],
+    carriers: @mutable [|movement|::Carrier],
+    binders: @[|callbacks|::CallbackBinderRequirement],
+    identities: @mutable [u64],
+    operands: @mutable [u64],
+    classified: @mutable [|abi|::ValueShape],
+    demands: @mutable [|callbacks|::NativeCallbackDemand],
+    materializations: @mutable [|identity|::CallbackMatRef],
+    parameters: @mutable [|identity|::PlacementRef],
+    locations: @mutable [|abi|::ValueLocation],
+    clobbers: @mutable [|arch|::MachineRegister],
+    ranges: @mutable [|evaluation|::ByteInterval],
+    stack: @mutable [|evaluation|::ByteInterval]
+) -> Application {
+    let projection: |telescope|::Projection = |telescope|::project(rows, formal_count, dispatch, dispatch_id, identities, operands);
+    let outcome: Application = match {
+        projection.error != 0 -> Application { error: INVALID_TELESCOPE, projection: projection, .. },
+        projection.passed > classified.length || projection.callbacks > demands.length || projection.callbacks > materializations.length || clobbers.length < 42 ->
+            Application { error: SPACE, .. },
+        _ -> {
+            let status: u8 = |telescope|::classify_parameters(rows, projection, shapes, fields, policy, classified, demands, materializations);
+            let result_shape: |abi|::OptValueShape = match has_result {
+                true -> |graph|::classify(shapes, fields, result_root, policy),
+                false -> |abi|::OptValueShape { .. }
+            };
+            match status != 0 || (has_result && !result_shape.some) {
+                true -> Application { error: INVALID_CLASS, .. },
+                false -> {
+                    mutable entry: |boundary|::BoundaryEntryResult = |boundary|::evaluate_ordinary_boundary_entry_plan(
+                        policy,
+                        @classified[..projection.passed],
+                        has_result,
+                        result_shape.shape,
+                        parameters,
+                        locations,
+                        clobbers,
+                        ranges,
+                        stack
+                    );
+                    let slots: [u64; 0] = [];
+                    |boundary|::canonicalize_callback_rows(@mutable materializations[..projection.callbacks]);
+                    entry.callback_error = |callbacks|::validate_callback_materializations(
+                        @materializations[..projection.callbacks],
+                        binders,
+                        @demands[..projection.callbacks],
+                        @slots[..]
+                    );
+                    let failure: u8 = match {
+                        entry.error != 0 -> INVALID_CALL,
+                        entry.callback_error != 0 -> INVALID_CALLBACK,
+                        !|movement|::validate_movements(opaque_roots, rows, projection, shapes, fields, has_result, result_root, carriers) -> INVALID_MOVEMENT,
+                        _ -> 0
+                    };
+                    Application { error: failure, projection: projection, entry: entry }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Validate an accepted, decoded result against the exact projected signature.
+// This path never substitutes the target's ordinary plan for an authored one.
+public machine validate_accepted(
+    call: |evaluation|::CallPlanSummary,
+    state: |abi|::StatePlan,
+    rows: @[|telescope|::Parameter],
+    formal_count: u64,
+    dispatch: bool8,
+    dispatch_id: u64,
+    shapes: @[|graph|::BoundaryValueShape],
+    fields: @[|graph|::BoundaryValueField],
+    has_result: bool8,
+    result_root: u16,
+    opaque_roots: @[u16],
+    carriers: @mutable [|movement|::Carrier],
+    binders: @[|callbacks|::CallbackBinderRequirement],
+    demands: @[|callbacks|::NativeCallbackDemand],
+    slots: @[u64],
+    materializations: @mutable [|identity|::CallbackMatRef],
+    parameters: @[|identity|::PlacementRef],
+    locations: @[|abi|::ValueLocation],
+    clobbers: @[|arch|::MachineRegister],
+    identities: @mutable [u64],
+    operands: @mutable [u64],
+    classified: @mutable [|abi|::ValueShape],
+    ranges: @mutable [|evaluation|::ByteInterval],
+    stack: @mutable [|evaluation|::ByteInterval]
+) -> Application {
+    let projection: |telescope|::Projection = |telescope|::project(rows, formal_count, dispatch, dispatch_id, identities, operands);
+    let outcome: Application = match {
+        projection.error != 0 -> Application { error: INVALID_TELESCOPE, projection: projection, .. },
+        call.error != 0 || call.param_count != projection.passed || parameters.length != call.param_count || call.has_result != has_result || call.loc_count != locations.length || call.clobber_count != clobbers.length ->
+            Application { error: INVALID_CALL, .. },
+        classified.length < projection.passed -> Application { error: SPACE, .. },
+        _ -> {
+            let valid: bool8 = check_parameters(rows, projection, shapes, fields, call.policy, parameters, classified, 0, 0);
+            let result_ok: bool8 = !has_result || |graph|::validate_abi_shape(shapes, fields, result_root, call.result.shape, call.policy);
+            match !valid || !result_ok {
+                true -> Application { error: INVALID_CLASS, .. },
+                false -> {
+                    mutable entry: |boundary|::BoundaryEntryResult = |boundary|::BoundaryEntryResult { call: call, state: state, .. };
+                    entry.call_error = |evaluation|::validate_call_plan_structure(
+                        call.policy,
+                        call.stack_alignment,
+                        call.entry_control,
+                        parameters,
+                        call.has_result,
+                        call.result,
+                        locations,
+                        clobbers,
+                        @classified[..projection.passed],
+                        has_result,
+                        call.result.shape,
+                        ranges,
+                        stack
+                    );
+                    |boundary|::canonicalize_callback_rows(materializations);
+                    entry.callback_error = |callbacks|::validate_callback_materializations(@materializations[..], binders, demands, slots);
+                    entry.state_error = |boundary|::validate_boundary_state_plan(call.policy, clobbers, state);
+                    let failure: u8 = match {
+                        entry.call_error != 0 -> INVALID_CALL,
+                        entry.callback_error != 0 -> INVALID_CALLBACK,
+                        entry.state_error != 0 -> INVALID_STATE,
+                        !|movement|::validate_movements(opaque_roots, rows, projection, shapes, fields, has_result, result_root, carriers) -> INVALID_MOVEMENT,
+                        _ -> 0
+                    };
+                    entry.error = failure;
+                    Application { error: failure, projection: projection, entry: entry }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine check_parameters(
+    rows: @[|telescope|::Parameter],
+    projection: |telescope|::Projection,
+    shapes: @[|graph|::BoundaryValueShape],
+    fields: @[|graph|::BoundaryValueField],
+    policy: u8,
+    parameters: @[|identity|::PlacementRef],
+    classified: @mutable [|abi|::ValueShape],
+    index: u64,
+    passed: u64
+) -> bool8
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    let valid: bool8 = match {
+        index == rows.length -> passed == parameters.length,
+        projection.dispatch && index == projection.omitted ->
+            check_parameters(rows, projection, shapes, fields, policy, parameters, classified, index + 1, passed),
+        passed >= parameters.length || passed >= classified.length -> false,
+        _ -> {
+            let row: |telescope|::Parameter = rows[index];
+            let shape: |abi|::ValueShape = parameters[passed].shape;
+            let agrees: bool8 = match row.callback {
+                true -> |abi|::shape_eq(shape, |abi|::shape_integer(row.pointer_size as u32, row.pointer_size)),
+                false -> |graph|::validate_abi_shape(shapes, fields, row.root, shape, policy)
+            };
+            classified[passed] = shape;
+            match agrees {
+                true -> check_parameters(rows, projection, shapes, fields, policy, parameters, classified, index + 1, passed + 1),
+                false -> false
+            }
+        }
+    };
+    valid
+}

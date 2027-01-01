@@ -1,0 +1,244 @@
+use {backend_calling_conventions}/plans/native_telescope.omg as telescope;
+use {backend_calling_conventions}/plans/callback_materializations.omg as callbacks;
+use {backend_calling_conventions}/plans/plan_identity.omg as identity;
+use {backend_calling_conventions}/boundary_values.omg as graph;
+use {system}/calling/calling.omg;
+use {backend_target}/target_profile.omg as targets;
+
+// The public policy value has no stride field. Retain the classified graph's
+// occurrence strides and check every other column against the staged value.
+machine same_class(
+    kind: |calling|::ValueClass,
+    node: |graph|::BoundaryValueShape
+) -> bool8 {
+    transition kind {
+        |calling|::ValueClass::Integer -> node.class_kind == |graph|::BV_CLASS_INTEGER,
+        |calling|::ValueClass::Float -> node.class_kind == |graph|::BV_CLASS_FLOAT,
+        |calling|::ValueClass::Reference -> node.class_kind == |graph|::BV_CLASS_REFERENCE,
+        |calling|::ValueClass::Record { first_field, field_count } ->
+            node.class_kind == |graph|::BV_CLASS_RECORD && first_field == (node.aux0 as u64) && field_count == (node.aux1 as u64),
+        |calling|::ValueClass::FixedArray { element, length } ->
+            node.class_kind == |graph|::BV_CLASS_FIXED_ARRAY && element == (node.aux0 as u64) && length == (node.aux1 as u64)
+    }
+}
+
+public machine same_graph(
+    signature: @|calling|::BoundarySignature,
+    shapes: @[|graph|::BoundaryValueShape],
+    fields: @[|graph|::BoundaryValueField]
+) -> bool8 {
+    signature.shape_count == shapes.length && signature.field_count == fields.length && (!signature.has_result || signature.result < shapes.length)
+        && check_shapes(signature, shapes, 0) && check_fields(signature, fields, 0)
+
+    machine check_shapes(
+        signature: @|calling|::BoundarySignature,
+        shapes: @[|graph|::BoundaryValueShape],
+        index: u64
+    ) -> bool8
+        requires index <= shapes.length
+        terminates by shapes.length - index
+    {
+        let valid: bool8 = match {
+            index == shapes.length -> true,
+            index >= 256 -> false,
+            _ -> {
+                let value: |calling|::ValueShape = signature.shapes[index];
+                let node: |graph|::BoundaryValueShape = shapes[index];
+                match value.byte_size == (node.byte_size as u64) && value.alignment == (node.alignment as u64) && same_class(value.class, node) {
+                    false -> false,
+                    true -> check_shapes(signature, shapes, index + 1)
+                }
+            }
+        };
+        valid
+    }
+
+    machine check_fields(
+        signature: @|calling|::BoundarySignature,
+        fields: @[|graph|::BoundaryValueField],
+        index: u64
+    ) -> bool8
+        requires index <= fields.length
+        terminates by fields.length - index
+    {
+        let valid: bool8 = match {
+            index == fields.length -> true,
+            index >= 256 -> false,
+            _ ->
+                match signature.fields[index].shape == (fields[index].shape as u64) && signature.fields[index].byte_offset == (fields[index].byte_offset as u64) {
+                    false -> false,
+                    true -> check_fields(signature, fields, index + 1)
+                }
+        };
+        valid
+    }
+}
+
+public machine native_rows(
+    signature: @|calling|::BoundarySignature,
+    target: |targets|::NativeTarget,
+    rows: @mutable [|telescope|::Parameter]
+) -> bool8 {
+    rows.length == signature.native_parameter_count && copy_rows(signature, target, rows, 0)
+
+    machine copy_rows(
+        signature: @|calling|::BoundarySignature,
+        target: |targets|::NativeTarget,
+        rows: @mutable [|telescope|::Parameter],
+        index: u64
+    ) -> bool8
+        requires index <= rows.length
+        terminates by rows.length - index
+    {
+        let valid: bool8 = match {
+            index == rows.length -> true,
+            index >= 32 -> false,
+            _ -> {
+                let value: |calling|::NativeParameterIdentity = signature.native_parameters[index];
+                mutable row: |telescope|::Parameter = |telescope|::Parameter { identity: value.identity, ordinal: value.native_ordinal, .. };
+                let matches: bool8 = match value.origin {
+                    |calling|::NativeParameterOrigin::SemanticFormal { formal_ordinal } ->
+                        match value.shape {
+                            |calling|::NativeParameterShape::TargetFunctionPointer { .. } -> false,
+                            |calling|::NativeParameterShape::Semantic { root } ->
+                                match formal_ordinal < signature.parameter_count && formal_ordinal < 32 && root < signature.shape_count && root <= 65535
+                                        && signature.parameters[formal_ordinal] == root {
+                                    true -> {
+                                        row.formal = formal_ordinal;
+                                        row.root = root as u16;
+                                        true
+                                    },
+                                    false -> false
+                                }
+                        },
+                    |calling|::NativeParameterOrigin::PrivateCallback { binder, requirement } ->
+                        match value.shape {
+                            |calling|::NativeParameterShape::Semantic { .. } -> false,
+                            |calling|::NativeParameterShape::TargetFunctionPointer { byte_size, alignment } ->
+                                match byte_size == target.pointer_size && alignment == target.pointer_alignment && byte_size == alignment && (byte_size == 4
+                                        || byte_size == 8) {
+                                    true -> {
+                                        row.callback = true;
+                                        row.binder = binder;
+                                        row.requirement = requirement;
+                                        row.pointer_size = byte_size as u16;
+                                        true
+                                    },
+                                    false -> false
+                                }
+                        }
+                };
+                rows[index] = row;
+                match matches {
+                    true -> copy_rows(signature, target, rows, index + 1),
+                    false -> false
+                }
+            }
+        };
+        valid
+    }
+}
+
+public machine copy_binders(
+    signature: @|calling|::BoundarySignature,
+    binders: @mutable [|callbacks|::CallbackBinderRequirement],
+    index: u64
+) -> bool8
+    requires index <= binders.length
+    terminates by binders.length - index
+{
+    let valid: bool8 = match {
+        index == binders.length -> index == signature.callback_binder_count,
+        index >= 64 -> false,
+        _ -> {
+            let row: |calling|::CallbackBinderIdentity = signature.callback_binders[index];
+            binders[index] = |callbacks|::CallbackBinderRequirement { binder: row.binder, requirement: row.requirement };
+            match row.binder != 0 && row.requirement != 0 {
+                true -> copy_binders(signature, binders, index + 1),
+                false -> false
+            }
+        }
+    };
+    valid
+}
+
+public data SlotEnd [copy] {
+    valid: bool8;
+    end: u64;
+}
+
+public machine copy_demands(
+    signature: @|calling|::BoundarySignature,
+    demands: @mutable [|callbacks|::NativeCallbackDemand],
+    slots: @mutable [u64],
+    index: u64,
+    start: u64
+) -> SlotEnd
+    requires index <= demands.length
+    terminates by demands.length - index
+{
+    let bad: SlotEnd = SlotEnd { .. };
+    let result: SlotEnd = match {
+        index == demands.length -> SlotEnd { valid: index == signature.callback_demand_count, end: start },
+        index >= 64 || start > slots.length -> bad,
+        _ -> {
+            let row: |calling|::NativeCallbackDemandIdentity = signature.callback_demands[index];
+            match row.requirement == 0 {
+                true -> bad,
+                false ->
+                    match row.destination {
+                        |calling|::NativePlace::Parameter { parameter } -> {
+                            demands[index] = |callbacks|::NativeCallbackDemand {
+                                requirement: row.requirement,
+                                destination: |callbacks|::place_parameter(parameter)
+                            };
+                            match parameter != 0 {
+                                true -> copy_demands(signature, demands, slots, index + 1, start),
+                                false -> bad
+                            }
+                        },
+                        |calling|::NativePlace::Field { parameter, layout, field_path, field_path_count } ->
+                            match parameter != 0 && layout != 0 && field_path_count > 0 && field_path_count <= 16 && field_path_count <= slots.length - start {
+                                false -> bad,
+                                true -> {
+                                    let end: u64 = start + field_path_count;
+                                    match end >= start && end <= slots.length && copy_path(@field_path[..field_path_count], @mutable slots[start..end], 0) {
+                                        false -> bad,
+                                        true -> {
+                                            demands[index] = |callbacks|::NativeCallbackDemand {
+                                                requirement: row.requirement,
+                                                destination: |callbacks|::place_field(parameter, layout, |identity|::SliceRange { start: start, end: end })
+                                            };
+                                            copy_demands(signature, demands, slots, index + 1, end)
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    };
+    result
+}
+
+machine copy_path(
+    path: @[u64],
+    output: @mutable [u64],
+    index: u64
+) -> bool8
+    requires index <= path.length
+    terminates by path.length - index
+{
+    let valid: bool8 = match {
+        index == path.length -> true,
+        index >= output.length -> false,
+        _ -> {
+            output[index] = path[index];
+            match path[index] != 0 {
+                true -> copy_path(path, output, index + 1),
+                false -> false
+            }
+        }
+    };
+    valid
+}

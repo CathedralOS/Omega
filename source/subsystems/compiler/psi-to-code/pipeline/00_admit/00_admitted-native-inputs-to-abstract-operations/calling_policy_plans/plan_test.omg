@@ -1,0 +1,602 @@
+use plans/opaque_movements.omg as movement;
+use {backend_calling_conventions}/plans/native_telescope.omg as telescope;
+use {backend_calling_conventions}/plans/call_plan_evaluation.omg as evaluation;
+use {backend_calling_conventions}/plans/callback_materializations.omg as callbacks;
+use {backend_calling_conventions}/plans/plan_identity.omg as identity;
+use {backend_calling_conventions}/vocabulary.omg as abi;
+use {backend_calling_conventions}/boundary_values.omg as graph;
+use {compiler_foundation}/language-core/machine/native_arch.omg as arch;
+use {backend_calling_conventions}/plans/borrowed_storage.omg as storage;
+use {backend_calling_conventions}/layout/terminal_layout.omg as layout;
+use plans/plan_computation.omg as computation;
+public trait PlanTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine nested_storage()
+    satisfies PlanTests::run
+    crashes? Trap
+{
+    mutable types: [|storage|::StorageType; 5];
+    mutable members: [|storage|::Member; 5];
+    mutable tags: [|storage|::CaseTag; 1];
+    mutable frames: [|storage|::Frame; 5];
+    mutable rows: [|storage|::Recipe; 6];
+    mutable active: [bool8; 5];
+    types[0] = |storage|::StorageType {
+        kind: |layout|::SHAPE_RECORD,
+        byte_size: 96,
+        alignment: 8,
+        first: 0,
+        end: 2,
+        ..
+    };
+    types[1] = |storage|::StorageType {
+        kind: |layout|::SHAPE_FIXED_ARRAY,
+        byte_size: 72,
+        alignment: 8,
+        first: 2,
+        end: 3,
+        literal_extent: true,
+        length: 3,
+        ..
+    };
+    types[2] = |storage|::StorageType {
+        kind: |layout|::SHAPE_MIXED,
+        byte_size: 24,
+        alignment: 8,
+        first: 3,
+        end: 5,
+        tagged: true,
+        tag_offset: 4,
+        tag_size: 2,
+        end_case: 1,
+        ..
+    };
+    types[3] = |storage|::StorageType {
+        kind: |layout|::SHAPE_ATOMIC_CELL,
+        byte_size: 4,
+        alignment: 4,
+        scalar: |layout|::ScalarSpec { closed: true, kind: |abi|::SCALAR_FIXED_INTEGER, bits: 32, .. },
+        ..
+    };
+    types[4] = |storage|::StorageType {
+        kind: |layout|::SHAPE_ELEMENT_VIEW,
+        byte_size: 16,
+        alignment: 8,
+        ..
+    };
+    members[0] = |storage|::Member { erased: true, child: 999, .. };
+    members[1] = |storage|::Member {
+        field_id: 11,
+        child: 1,
+        storage: |layout|::FIELD_STORAGE_STRIDED_ARRAY,
+        stride: 32,
+        ..
+    };
+    members[2] = |storage|::Member { child: 2, .. };
+    members[3] = |storage|::Member { field_id: 12, child: 3, .. };
+    members[4] = |storage|::Member { field_id: 13, child: 4, in_case: true, offset: 8, .. };
+    tags[0] = |storage|::CaseTag { case_id: 17, native_tag: 83 };
+    let valid: |storage|::Layout = |storage|::borrowed_storage(
+        @types[..],
+        @members[..],
+        @tags[..],
+        0,
+        @mutable rows[..],
+        @mutable frames[..],
+        @mutable active[..]
+    );
+    check(valid.error == 0 && valid.count == 5 && valid.size == 96 && valid.alignment == 8);
+    check(rows[2].kind == |storage|::DISCRIMINATOR && rows[2].offset == 4 && rows[2].size == 2 && rows[2].stride == 32 && rows[2].length == 3
+        && rows[2].path_position == 1);
+    check(rows[3].kind == |storage|::SCALAR && rows[3].stored.bits == 32 && rows[3].offset == 0);
+    check(rows[4].parent == 2 && rows[4].in_case && rows[4].case_id == 17 && rows[4].kind == |storage|::OPAQUE_REGION && rows[4].offset == 8 && rows[4].size == 16);
+    types[2].tagged = false;
+    check(|storage|::borrowed_storage(@types[..], @members[..], @tags[..], 0, @mutable rows[..], @mutable frames[..], @mutable active[..]).error == |storage|::INVALID);
+    types[2].tagged = true;
+    members[4].storage = |layout|::FIELD_STORAGE_DIRECT;
+    check(|storage|::borrowed_storage(@types[..], @members[..], @tags[..], 0, @mutable rows[..], @mutable frames[..], @mutable active[..]).error == |storage|::INVALID);
+    members[4].authored_offset = 8;
+    members[4].child = 0;
+    check(|storage|::borrowed_storage(@types[..], @members[..], @tags[..], 0, @mutable rows[..], @mutable frames[..], @mutable active[..]).error == |storage|::CYCLE);
+    members[4].child = 4;
+    types[1].length = 18446744073709551615u64;
+    check(|storage|::borrowed_storage(@types[..], @members[..], @tags[..], 1, @mutable rows[..], @mutable frames[..], @mutable active[..]).error == |storage|::INVALID);
+    types[1].length = 3;
+    types[1].literal_extent = false;
+    check(|storage|::borrowed_storage(@types[..], @members[..], @tags[..], 0, @mutable rows[..], @mutable frames[..], @mutable active[..]).error == |storage|::INVALID);
+    types[1].literal_extent = true;
+    members[1].stride = 23;
+    check(|storage|::borrowed_storage(@types[..], @members[..], @tags[..], 0, @mutable rows[..], @mutable frames[..], @mutable active[..]).error == |storage|::INVALID);
+    members[1].stride = 32;
+    types[4].kind = |layout|::SHAPE_OPAQUE;
+    check(|storage|::borrowed_storage(@types[..], @members[..], @tags[..], 0, @mutable rows[..], @mutable frames[..], @mutable active[..]).error == |storage|::INVALID);
+}
+
+public machine scalar_storage()
+    satisfies PlanTests::run
+    crashes? Trap
+{
+    mutable types: [|storage|::StorageType; 2];
+    mutable members: [|storage|::Member; 1];
+    let tags: [|storage|::CaseTag; 0] = [];
+    mutable frames: [|storage|::Frame; 2];
+    mutable rows: [|storage|::Recipe; 2];
+    mutable active: [bool8; 2];
+    types[0] = |storage|::StorageType {
+        kind: |layout|::SHAPE_RECORD,
+        byte_size: 8,
+        alignment: 8,
+        end: 1,
+        ..
+    };
+    types[1] = |storage|::StorageType {
+        kind: |layout|::SHAPE_PRIMITIVE_SCALAR,
+        byte_size: 4,
+        alignment: 4,
+        scalar: |layout|::ScalarSpec { closed: true, kind: |abi|::SCALAR_FIXED_INTEGER, bits: 32, .. },
+        ..
+    };
+    members[0] = |storage|::Member {
+        field_id: 10,
+        child: 1,
+        storage: |layout|::FIELD_STORAGE_ENCODED_SCALAR,
+        stored: |layout|::ScalarSpec { closed: true, kind: |abi|::SCALAR_FIXED_INTEGER, bits: 16, .. },
+        ..
+    };
+    check(|storage|::borrowed_storage(@types[..], @members[..], @tags[..], 0, @mutable rows[..], @mutable frames[..], @mutable active[..]).error == 0
+        && rows[1].stored.bits == 16);
+    check(|storage|::borrowed_storage(@types[..], @members[..], @tags[..], 1, @mutable rows[..], @mutable frames[..], @mutable active[..]).count == 1
+        && rows[0].stored.bits == 32);
+    check(|storage|::borrowed_storage(@types[..], @members[..], @tags[..], 0, @mutable rows[..1], @mutable frames[..], @mutable active[..]).error == |storage|::SPACE);
+}
+
+public machine interleaved_telescope()
+    satisfies PlanTests::run
+    crashes? Trap
+{
+    mutable semantic: [|telescope|::Parameter; 2];
+    mutable direct: [|telescope|::Parameter; 1];
+    mutable rows: [|telescope|::Parameter; 3];
+    mutable identities: [u64; 6];
+    mutable operands: [u64; 2];
+    semantic[0] = |telescope|::Parameter { identity: 11, ordinal: 2, formal: 0, .. };
+    semantic[1] = |telescope|::Parameter { identity: 12, ordinal: 1, formal: 1, .. };
+    direct[0] = |telescope|::Parameter {
+        identity: 13,
+        ordinal: 0,
+        callback: true,
+        binder: 41,
+        requirement: 52,
+        ..
+    };
+    check(|telescope|::close(@semantic[..], @direct[..], 8, 8, @mutable rows[..], @mutable identities[..]) == 0);
+    let projection: |telescope|::Projection = |telescope|::project(@rows[..], 2, true, 12, @mutable identities[..], @mutable operands[..]);
+    check(projection.error == 0 && projection.callbacks == 1 && projection.passed == 2 && projection.omitted == 1 && projection.formal == 1 && operands[0] == 3
+        && operands[1] == 2);
+    mutable formals: [|telescope|::ScalarFormal; 2];
+    mutable transport: [|telescope|::ScalarTransport; 3];
+    formals[0] = |telescope|::ScalarFormal { formal: 0, scalar_type: 31 };
+    formals[1] = |telescope|::ScalarFormal { formal: 1, scalar_type: 32 };
+    check(|telescope|::foreign_scalar_parameters(@operands[..], @formals[..], @mutable transport[..]) && !transport[0].present && transport[2].scalar_type == 31
+        && transport[1].scalar_type == 32);
+    formals[1].formal = 0;
+    check(!|telescope|::foreign_scalar_parameters(@operands[..], @formals[..], @mutable transport[..]));
+    check(|telescope|::project(@rows[..], 2, true, 13, @mutable identities[..], @mutable operands[..]).error == |telescope|::BAD_DISPATCH);
+    check(|telescope|::project(@rows[..], 2, true, 14, @mutable identities[..], @mutable operands[..]).error == |telescope|::BAD_DISPATCH);
+    rows[2].formal = 1;
+    check(|telescope|::project(@rows[..], 2, false, 0, @mutable identities[..], @mutable operands[..]).error == |telescope|::BAD_FORMAL);
+    check(|telescope|::close(@semantic[..], @direct[..], 8, 4, @mutable rows[..], @mutable identities[..]) == |telescope|::BAD_POINTER);
+    check(|telescope|::close(@semantic[..], @direct[..], 4, 4, @mutable rows[..], @mutable identities[..]) == 0 && rows[0].pointer_size == 4);
+    direct[0].identity = 11;
+    check(|telescope|::close(@semantic[..], @direct[..], 8, 8, @mutable rows[..], @mutable identities[..]) == |telescope|::INVALID_ID);
+    direct[0].identity = 13;
+    direct[0].ordinal = 2;
+    check(|telescope|::close(@semantic[..], @direct[..], 8, 8, @mutable rows[..], @mutable identities[..]) == |telescope|::BAD_ORDINAL);
+    direct[0].ordinal = 3;
+    check(|telescope|::close(@semantic[..], @direct[..], 8, 8, @mutable rows[..], @mutable identities[..]) == |telescope|::BAD_ORDINAL);
+}
+
+machine borrowed(
+    policy: u8,
+    bank: u8,
+    first: u8
+)
+    crashes? Trap
+{
+    mutable parameters: [|abi|::ValueShape; 2];
+    parameters[0] = |abi|::shape_borrowed_reference(0, 1);
+    parameters[1] = |abi|::shape_borrowed_scalar_reference();
+    mutable placements: [|identity|::PlacementRef; 2];
+    mutable locations: [|abi|::ValueLocation; 4];
+    mutable registers: [|arch|::MachineRegister; 64];
+    mutable ranges: [|evaluation|::ByteInterval; 4];
+    mutable stack: [|evaluation|::ByteInterval; 4];
+    let plan: |evaluation|::CallPlanSummary = |evaluation|::evaluate_call_plan(
+        policy,
+        @parameters[..],
+        false,
+        parameters[0],
+        @mutable placements[..],
+        @mutable locations[..],
+        @mutable registers[..],
+        @mutable ranges[..],
+        @mutable stack[..]
+    );
+    check(plan.error == 0 && plan.loc_count == 2 && locations[0].kind == |abi|::LOC_INDIRECT && locations[0].register.wire_class == bank && locations[0].register.index == first
+        && locations[0].byte_size == 0 && !locations[0].has_copy_stack_offset);
+    check(locations[1].kind == |abi|::LOC_INDIRECT && !locations[1].has_copy_stack_offset && locations[1].byte_size == 16);
+    locations[1].has_copy_stack_offset = true;
+    check(|evaluation|::validate_value_placement(parameters[1], @locations[1..2], |abi|::policy_architecture(policy), @mutable ranges[..]) == |evaluation|::PLAN_ERR_BAD_BORROWED_PLACEMENT);
+    check(|evaluation|::validate_signature_shapes(policy, @parameters[..], true, parameters[0]) == |evaluation|::PLAN_ERR_BORROWED_RESULT);
+}
+
+public machine borrowed_win64()
+    satisfies PlanTests::run
+    crashes? Trap
+{
+    borrowed(|abi|::POLICY_MICROSOFT_X64, |arch|::REG_CLASS_X86_GPR, 1);
+}
+
+public machine borrowed_sysv()
+    satisfies PlanTests::run
+    crashes? Trap
+{
+    borrowed(|abi|::POLICY_SYSTEM_V_AMD64, |arch|::REG_CLASS_X86_GPR, 7);
+}
+
+public machine borrowed_arm()
+    satisfies PlanTests::run
+    crashes? Trap
+{
+    borrowed(|abi|::POLICY_AAPCS64, |arch|::REG_CLASS_AARCH64_X, 0);
+}
+
+public machine default_and_authored()
+    satisfies PlanTests::run
+    crashes? Trap
+{
+    mutable rows: [|telescope|::Parameter; 3];
+    rows[0] = |telescope|::Parameter {
+        identity: 22,
+        ordinal: 0,
+        callback: true,
+        binder: 5,
+        requirement: 6,
+        pointer_size: 8,
+        ..
+    };
+    rows[1] = |telescope|::Parameter { identity: 23, ordinal: 1, formal: 1, root: 1, .. };
+    rows[2] = |telescope|::Parameter { identity: 24, ordinal: 2, formal: 0, .. };
+    mutable shapes: [|graph|::BoundaryValueShape; 2];
+    shapes[0] = |graph|::BoundaryValueShape {
+        class_kind: |graph|::BV_CLASS_FLOAT,
+        byte_size: 4,
+        alignment: 4,
+        ..
+    };
+    shapes[1] = |graph|::BoundaryValueShape {
+        class_kind: |graph|::BV_CLASS_REFERENCE,
+        byte_size: 8,
+        alignment: 8,
+        ..
+    };
+    let fields: [|graph|::BoundaryValueField; 0] = [];
+    mutable binders: [|callbacks|::CallbackBinderRequirement; 1];
+    binders[0] = |callbacks|::CallbackBinderRequirement { binder: 5, requirement: 6 };
+    mutable identities: [u64; 6];
+    mutable operands: [u64; 2];
+    mutable classified: [|abi|::ValueShape; 2];
+    mutable demands: [|callbacks|::NativeCallbackDemand; 1];
+    mutable materializations: [|identity|::CallbackMatRef; 1];
+    mutable placements: [|identity|::PlacementRef; 2];
+    mutable locations: [|abi|::ValueLocation; 8];
+    mutable registers: [|arch|::MachineRegister; 64];
+    mutable ranges: [|evaluation|::ByteInterval; 8];
+    mutable stack: [|evaluation|::ByteInterval; 8];
+    let slots: [u64; 0] = [];
+    let opaque_roots: [u16; 1] = [0];
+    mutable carriers: [|movement|::Carrier; 2];
+    let ordinary: |computation|::Application = |computation|::evaluate_default(
+        |abi|::POLICY_SYSTEM_V_AMD64,
+        @rows[..],
+        2,
+        true,
+        23,
+        @shapes[..],
+        @fields[..],
+        true,
+        1,
+        @opaque_roots[..],
+        @mutable carriers[..],
+        @binders[..],
+        @mutable identities[..],
+        @mutable operands[..],
+        @mutable classified[..],
+        @mutable demands[..],
+        @mutable materializations[..],
+        @mutable placements[..],
+        @mutable locations[..],
+        @mutable registers[..],
+        @mutable ranges[..],
+        @mutable stack[..]
+    );
+    check(carriers[0].placement == 1 && carriers[0].native_ordinal == 2 && carriers[0].formal == 0);
+    check(ordinary.error == 0 && ordinary.projection.formal == 1 && ordinary.entry.call.param_count == 2);
+    check(placements[0].shape.class_kind == |abi|::VAL_CLASS_INTEGER && placements[1].shape.class_kind == |abi|::VAL_CLASS_FLOAT && materializations[0].binder == 5
+        && materializations[0].parameter == 22);
+    mutable call: |evaluation|::CallPlanSummary = ordinary.entry.call;
+    mutable state: |abi|::StatePlan = ordinary.entry.state;
+    let location_count: u64 = call.loc_count;
+    let register_count: u64 = call.clobber_count;
+    match location_count <= locations.length && register_count <= registers.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            check(|computation|::validate_accepted(
+                call,
+                state,
+                @rows[..],
+                2,
+                true,
+                23,
+                @shapes[..],
+                @fields[..],
+                true,
+                1,
+                @opaque_roots[..],
+                @mutable carriers[..],
+                @binders[..],
+                @demands[..],
+                @slots[..],
+                @mutable materializations[..],
+                @placements[..],
+                @locations[..location_count],
+                @registers[..register_count],
+                @mutable identities[..],
+                @mutable operands[..],
+                @mutable classified[..],
+                @mutable ranges[..],
+                @mutable stack[..]
+            ).error == 0);
+            binders[0].requirement = 7;
+            check(|computation|::validate_accepted(
+                call,
+                state,
+                @rows[..],
+                2,
+                true,
+                23,
+                @shapes[..],
+                @fields[..],
+                true,
+                1,
+                @opaque_roots[..],
+                @mutable carriers[..],
+                @binders[..],
+                @demands[..],
+                @slots[..],
+                @mutable materializations[..],
+                @placements[..],
+                @locations[..location_count],
+                @registers[..register_count],
+                @mutable identities[..],
+                @mutable operands[..],
+                @mutable classified[..],
+                @mutable ranges[..],
+                @mutable stack[..]
+            ).error == |computation|::INVALID_CALLBACK);
+            binders[0].requirement = 6;
+            state.initial_regime.kind = |abi|::REGIME_AARCH64_A64;
+            check(|computation|::validate_accepted(
+                call,
+                state,
+                @rows[..],
+                2,
+                true,
+                23,
+                @shapes[..],
+                @fields[..],
+                true,
+                1,
+                @opaque_roots[..],
+                @mutable carriers[..],
+                @binders[..],
+                @demands[..],
+                @slots[..],
+                @mutable materializations[..],
+                @placements[..],
+                @locations[..location_count],
+                @registers[..register_count],
+                @mutable identities[..],
+                @mutable operands[..],
+                @mutable classified[..],
+                @mutable ranges[..],
+                @mutable stack[..]
+            ).error == |computation|::INVALID_STATE);
+            state = ordinary.entry.state;
+            placements[0].shape.byte_size = 4;
+            check(|computation|::validate_accepted(
+                call,
+                state,
+                @rows[..],
+                2,
+                true,
+                23,
+                @shapes[..],
+                @fields[..],
+                true,
+                1,
+                @opaque_roots[..],
+                @mutable carriers[..],
+                @binders[..],
+                @demands[..],
+                @slots[..],
+                @mutable materializations[..],
+                @placements[..],
+                @locations[..location_count],
+                @registers[..register_count],
+                @mutable identities[..],
+                @mutable operands[..],
+                @mutable classified[..],
+                @mutable ranges[..],
+                @mutable stack[..]
+            ).error == |computation|::INVALID_CLASS);
+            placements[0].shape.byte_size = 8;
+            call.stack_alignment = 3;
+            check(|computation|::validate_accepted(
+                call,
+                state,
+                @rows[..],
+                2,
+                true,
+                23,
+                @shapes[..],
+                @fields[..],
+                true,
+                1,
+                @opaque_roots[..],
+                @mutable carriers[..],
+                @binders[..],
+                @demands[..],
+                @slots[..],
+                @mutable materializations[..],
+                @placements[..],
+                @locations[..location_count],
+                @registers[..register_count],
+                @mutable identities[..],
+                @mutable operands[..],
+                @mutable classified[..],
+                @mutable ranges[..],
+                @mutable stack[..]
+            ).error == |computation|::INVALID_CALL);
+            call.stack_alignment = 16;
+            call.has_result = false;
+            check(|computation|::validate_accepted(
+                call,
+                state,
+                @rows[..],
+                2,
+                true,
+                23,
+                @shapes[..],
+                @fields[..],
+                true,
+                1,
+                @opaque_roots[..],
+                @mutable carriers[..],
+                @binders[..],
+                @demands[..],
+                @slots[..],
+                @mutable materializations[..],
+                @placements[..],
+                @locations[..location_count],
+                @registers[..register_count],
+                @mutable identities[..],
+                @mutable operands[..],
+                @mutable classified[..],
+                @mutable ranges[..],
+                @mutable stack[..]
+            ).error == |computation|::INVALID_CALL);
+        }
+    };
+}
+
+public machine opaque_occurrences()
+    satisfies PlanTests::run
+    crashes? Trap
+{
+    mutable shapes: [|graph|::BoundaryValueShape; 3];
+    shapes[0] = |graph|::BoundaryValueShape { class_kind: |graph|::BV_CLASS_INTEGER, .. };
+    shapes[1] = |graph|::BoundaryValueShape {
+        class_kind: |graph|::BV_CLASS_FIXED_ARRAY,
+        aux0: 0,
+        aux1: 16,
+        ..
+    };
+    shapes[2] = |graph|::BoundaryValueShape { class_kind: |graph|::BV_CLASS_RECORD, aux0: 0, aux1: 1, .. };
+    mutable fields: [|graph|::BoundaryValueField; 2];
+    fields[0] = |graph|::BoundaryValueField { shape: 1, .. };
+    fields[1] = |graph|::BoundaryValueField { shape: 0, .. };
+    mutable rows: [|telescope|::Parameter; 1];
+    rows[0] = |telescope|::Parameter { root: 2, identity: 4, .. };
+    mutable carriers: [|movement|::Carrier; 3];
+    let roots: [u16; 1] = [0];
+    mutable projection: |telescope|::Projection = |telescope|::Projection { count: 1, passed: 1, .. };
+    check(|movement|::validate_movements(@roots[..], @rows[..], projection, @shapes[..], @fields[..], false, 0, @mutable carriers[..]) && carriers[0].array_element
+        && carriers[0].parent == 1 && carriers[1].parent == 2);
+    check(!|movement|::validate_movements(@roots[..], @rows[..], projection, @shapes[..], @fields[..], true, 0, @mutable carriers[..]));
+    shapes[2].aux1 = 2;
+    check(!|movement|::validate_movements(@roots[..], @rows[..], projection, @shapes[..], @fields[..], false, 0, @mutable carriers[..]));
+    shapes[2].aux1 = 1;
+    projection.dispatch = true;
+    projection.passed = 0;
+    check(!|movement|::validate_movements(@roots[..], @rows[..], projection, @shapes[..], @fields[..], false, 0, @mutable carriers[..]));
+}
+
+public machine retained_telescope()
+    satisfies PlanTests::run
+    crashes? Trap
+{
+    let declaration: |telescope|::Declaration = |telescope|::Declaration {
+        abi: 75,
+        requirement: 22,
+        pointer_size: 8,
+        pointer_alignment: 8
+    };
+    mutable application: |telescope|::Declaration = declaration;
+    mutable semantic: [|telescope|::Parameter; 1];
+    semantic[0] = |telescope|::Parameter { identity: 42, ordinal: 1, .. };
+    mutable direct: [|telescope|::Parameter; 1];
+    direct[0] = |telescope|::Parameter { identity: 47, callback: true, binder: 3, requirement: 9, .. };
+    mutable closed: [|telescope|::Parameter; 2];
+    mutable identities: [u64; 4];
+    check(|telescope|::close(@semantic[..], @direct[..], 8, 8, @mutable closed[..], @mutable identities[..]) == 0);
+    mutable proposed: [|telescope|::Parameter; 2] = closed;
+    mutable bindings: [|telescope|::Binding; 1];
+    bindings[0] = |telescope|::Binding {
+        binder: 3,
+        requirement: 9,
+        static_ordinal: 2,
+        requirement_identity: 99,
+        synchronous: true
+    };
+    mutable retained: [|telescope|::Binding; 1] = bindings;
+    mutable roles: [u8; 1] = [|telescope|::DESCRIPTOR];
+    mutable shapes: [|graph|::BoundaryValueShape; 1];
+    shapes[0] = |graph|::BoundaryValueShape {
+        class_kind: |graph|::BV_CLASS_REFERENCE,
+        byte_size: 16,
+        alignment: 8,
+        ..
+    };
+    check(|telescope|::matches_application(declaration, application, @closed[..], @proposed[..], @roles[..], @shapes[..], @bindings[..], @retained[..]));
+    shapes[0].byte_size = 8;
+    check(!|telescope|::matches_application(declaration, application, @closed[..], @proposed[..], @roles[..], @shapes[..], @bindings[..], @retained[..]));
+    roles[0] = |telescope|::THIN_REFERENCE;
+    check(|telescope|::matches_application(declaration, application, @closed[..], @proposed[..], @roles[..], @shapes[..], @bindings[..], @retained[..]));
+    retained[0].synchronous = false;
+    check(!|telescope|::matches_application(declaration, application, @closed[..], @proposed[..], @roles[..], @shapes[..], @bindings[..], @retained[..]));
+    retained[0] = bindings[0];
+    application.abi = 76;
+    check(!|telescope|::matches_application(declaration, application, @closed[..], @proposed[..], @roles[..], @shapes[..], @bindings[..], @retained[..]));
+    application = declaration;
+    proposed[0].binder = 4;
+    check(!|telescope|::matches_application(declaration, application, @closed[..], @proposed[..], @roles[..], @shapes[..], @bindings[..], @retained[..]));
+}

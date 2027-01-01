@@ -1,0 +1,14 @@
+use {omega}/build/dependency.omg;
+use execution_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "admit_policy_execution" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: ".." }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../targets/calling-conventions" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../targets/target" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Bundled { name: "system" }));
+    _ = builder.tests.group::<|test|::PlanTests::run>();
+}

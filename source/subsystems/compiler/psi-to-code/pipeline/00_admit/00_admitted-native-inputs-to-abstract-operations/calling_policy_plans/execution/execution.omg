@@ -1,0 +1,308 @@
+use {admit_calling_policy_plans}/plans/calling_policies.omg as policies;
+use {admit_calling_policy_plans}/plans/opaque_movements.omg as movement;
+use {backend_calling_conventions}/plans/native_telescope.omg as telescope;
+use {backend_calling_conventions}/plans/call_plan_evaluation.omg as evaluation;
+use {backend_calling_conventions}/plans/callback_materializations.omg as callbacks;
+use {backend_calling_conventions}/plans/plan_identity.omg as identity;
+use {backend_calling_conventions}/vocabulary.omg as abi;
+use {backend_calling_conventions}/boundary_values.omg as graph;
+use {compiler_foundation}/language-core/machine/native_arch.omg as arch;
+use {backend_target}/target_profile.omg as targets;
+use {system}/calling/calling.omg;
+use {admit_calling_policy_plans}/plans/plan_computation.omg as computation;
+use signature.omg;
+use decoding.omg;
+
+// This account is per invocation. The VM meters interpreter work separately.
+public data Custody [copy] {
+    cells: u64;
+    bytes: u64;
+}
+
+// Maximum retained tree for the compiler-owned accepted case. Count array
+// headers, record/sum nodes and the largest variant, including inactive slots.
+public machine accepted_cells(
+) -> u64 {
+    let register_cells: u64 = 2;
+    let pointer_cells: u64 = 1 + register_cells;
+    let location_cells: u64 = 1 + pointer_cells + 4;
+    let shape_cells: u64 = 1 + 3 + 2;
+    let placement_cells: u64 = 1 + shape_cells + (1 + 16 * location_cells) + 1;
+    let place_cells: u64 = 1 + 3 + (1 + 16);
+    let callback_cells: u64 = 1 + 1 + place_cells;
+    let set_cells: u64 = 1 + (1 + 64 * register_cells) + 1;
+    let call_cells: u64 = 1 + (1 + 32 * placement_cells) + 2 + placement_cells + (1 + 64 * callback_cells) + 1 + set_cells + 2 + (1 + register_cells + 1);
+    let state_cells: u64 = 1 + 2 + 4 * 10 + 2 + 2;
+    1 + (1 + 2 + call_cells + state_cells)
+}
+
+public machine charge(
+    account: @mutable Custody,
+    cells: u64,
+    bytes: u64
+) -> bool8 {
+    let ok: bool8 = match account.cells >= cells && account.bytes >= bytes {
+        true -> {
+            account.cells = account.cells - cells;
+            account.bytes = account.bytes - bytes;
+            true
+        },
+        false -> false
+    };
+    ok
+}
+
+public data Invocation [copy] {
+    missing_provider_count: u64;
+    scalar_count: u64;
+    structural_count: u64;
+    structural_result: bool8;
+    signature_profile: u8;
+    profile: u8;
+    target: |targets|::NativeTarget;
+}
+
+public machine entry_error(
+    invocation: Invocation
+) -> u32 {
+    |policies|::validate_calling_policy_entry_contract(
+        invocation.missing_provider_count,
+        invocation.scalar_count,
+        invocation.structural_count,
+        invocation.structural_result,
+        invocation.signature_profile as u64,
+        invocation.profile as u64
+    )
+}
+
+public data Outcome [copy] {
+    case Accepted(application: |computation|::Application, callback_count: u64, slot_end: u64);
+    case Rejected(reason_length: u64);
+    case InvalidPlan(application: |computation|::Application);
+    case InvalidSignature;
+    case InvalidResult;
+    case CustodyExhausted;
+    case ReasonSpace;
+}
+
+// The evaluator supplies an admitted callable and retains the same signature
+// and arena slices through completion. No provider runs for an invalid request.
+public machine prepare(
+    invocation: Invocation,
+    value: @|calling|::BoundarySignature,
+    shapes: @[|graph|::BoundaryValueShape],
+    fields: @[|graph|::BoundaryValueField],
+    rows: @mutable [|telescope|::Parameter],
+    binders: @mutable [|callbacks|::CallbackBinderRequirement],
+    demands: @mutable [|callbacks|::NativeCallbackDemand],
+    slots: @mutable [u64],
+    identities: @mutable [u64],
+    operands: @mutable [u64]
+) -> |signature|::SlotEnd {
+    let bad: |signature|::SlotEnd = |signature|::SlotEnd { .. };
+    let target: |targets|::NativeTarget = |targets|::profile_native_target(invocation.profile, |targets|::NativeTarget { architecture: 255,.. });
+    let count: u64 = value.native_parameter_count;
+    let binder_count: u64 = value.callback_binder_count;
+    let demand_count: u64 = value.callback_demand_count;
+    let result_root: u64 = match value.has_result {
+        true -> value.result,
+        false -> 0
+    };
+    let outcome: |signature|::SlotEnd = match {
+        entry_error(invocation) != |policies|::CALLING_EXEC_OK || !|targets|::profile_has_native_realization(invocation.profile) || !|targets|::native_target_eq(target, invocation.target) ->
+            bad,
+        count > rows.length || binder_count > binders.length || demand_count > demands.length || result_root > 65535 -> bad,
+        !|signature|::same_graph(value, shapes, fields) || !|signature|::native_rows(value, target, @mutable rows[..count]) || !|signature|::copy_binders(value, @mutable binders[..binder_count], 0) ->
+            bad,
+        _ -> {
+            let prefix: |signature|::SlotEnd = |signature|::copy_demands(value, @mutable demands[..demand_count], slots, 0, 0);
+            let projection: |telescope|::Projection = |telescope|::project(@rows[..count], value.parameter_count, false, 0, identities, operands);
+            match prefix.valid && projection.error == 0 && direct_bindings(@rows[..count], @binders[..binder_count], @demands[..demand_count], 0) {
+                true -> prefix,
+                false -> bad
+            }
+        }
+    };
+    outcome
+}
+
+// A direct callback already names its binder and place in the telescope.
+// Private fields are joined separately by the materialization validator.
+machine direct_bindings(
+    rows: @[|telescope|::Parameter],
+    binders: @[|callbacks|::CallbackBinderRequirement],
+    demands: @[|callbacks|::NativeCallbackDemand],
+    index: u64
+) -> bool8
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    let valid: bool8 = match {
+        index == rows.length -> true,
+        rows[index].callback && (!has_binder(rows[index], binders, 0) || !has_demand(rows[index], demands, 0)) -> false,
+        _ -> direct_bindings(rows, binders, demands, index + 1)
+    };
+    valid
+}
+
+machine has_binder(
+    row: |telescope|::Parameter,
+    binders: @[|callbacks|::CallbackBinderRequirement],
+    index: u64
+) -> bool8
+    requires index <= binders.length
+    terminates by binders.length - index
+{
+    let valid: bool8 = match {
+        index == binders.length -> false,
+        binders[index].binder == row.binder -> binders[index].requirement == row.requirement,
+        _ -> has_binder(row, binders, index + 1)
+    };
+    valid
+}
+
+machine has_demand(
+    row: |telescope|::Parameter,
+    demands: @[|callbacks|::NativeCallbackDemand],
+    index: u64
+) -> bool8
+    requires index <= demands.length
+    terminates by demands.length - index
+{
+    let valid: bool8 = match {
+        index == demands.length -> false,
+        demands[index].destination.place_kind == |identity|::NATIVE_PLACE_PARAM && demands[index].destination.parameter == row.identity ->
+            demands[index].requirement == row.requirement,
+        _ -> has_demand(row, demands, index + 1)
+    };
+    valid
+}
+
+// Consume the structural return while the evaluator still owns its storage.
+// Only the copied rejection bytes or validated arena ranges may escape.
+public machine complete(
+    prefix: |signature|::SlotEnd,
+    returned: |calling|::BoundaryPlanResult,
+    invocation: Invocation,
+    value: @|calling|::BoundarySignature,
+    account: @mutable Custody,
+    shapes: @[|graph|::BoundaryValueShape],
+    fields: @[|graph|::BoundaryValueField],
+    opaque_roots: @[u16],
+    carriers: @mutable [|movement|::Carrier],
+    rows: @[|telescope|::Parameter],
+    binders: @[|callbacks|::CallbackBinderRequirement],
+    demands: @[|callbacks|::NativeCallbackDemand],
+    placements: @mutable [|identity|::PlacementRef],
+    locations: @mutable [|abi|::ValueLocation],
+    registers: @mutable [|arch|::MachineRegister],
+    materializations: @mutable [|identity|::CallbackMatRef],
+    slots: @mutable [u64],
+    reason: @mutable [u8],
+    identities: @mutable [u64],
+    operands: @mutable [u64],
+    classified: @mutable [|abi|::ValueShape],
+    ranges: @mutable [|evaluation|::ByteInterval],
+    stack: @mutable [|evaluation|::ByteInterval]
+) -> Outcome {
+    let target: |targets|::NativeTarget = |targets|::profile_native_target(invocation.profile, |targets|::NativeTarget { architecture: 255,.. });
+    let count: u64 = value.native_parameter_count;
+    let binder_count: u64 = value.callback_binder_count;
+    let demand_count: u64 = value.callback_demand_count;
+    let result_root: u64 = match value.has_result {
+        true -> value.result,
+        false -> 0
+    };
+    let outcome: Outcome = match {
+        entry_error(invocation) != |policies|::CALLING_EXEC_OK || !|targets|::profile_has_native_realization(invocation.profile) || !|targets|::native_target_eq(target, invocation.target) ->
+            Outcome::InvalidSignature,
+        count > rows.length || binder_count > binders.length || demand_count > demands.length || result_root > 65535 -> Outcome::InvalidSignature,
+        !prefix.valid || prefix.end > slots.length -> Outcome::InvalidSignature,
+        _ ->
+            match returned {
+                |calling|::BoundaryPlanResult::Rejected { reason as rejection } -> {
+                    let length: u64 = rejection.reason.length;
+                    match {
+                        !charge(account, 3, length) -> Outcome::CustodyExhausted,
+                        length > reason.length -> Outcome::ReasonSpace,
+                        _ -> {
+                            copy_reason(rejection.reason, reason, 0);
+                            Outcome::Rejected { reason_length: length }
+                        }
+                    }
+                },
+                |calling|::BoundaryPlanResult::Accepted { plan } -> {
+                    let decoded: |decoding|::Decoded = |decoding|::accepted(
+                        @plan,
+                        target,
+                        placements,
+                        locations,
+                        registers,
+                        materializations,
+                        slots,
+                        prefix.end
+                    );
+                    let call: |evaluation|::CallPlanSummary = decoded.call;
+                    match {
+                        decoded.status != |decoding|::ACCEPTED || call.param_count > placements.length || call.loc_count > locations.length || call.clobber_count > registers.length || decoded.callback_count > materializations.length || decoded.slot_end > slots.length ->
+                            Outcome::InvalidResult,
+                        !charge(account, accepted_cells(), 0) -> Outcome::CustodyExhausted,
+                        _ -> {
+                            let application: |computation|::Application = |computation|::validate_accepted(
+                                call,
+                                decoded.state,
+                                @rows[..count],
+                                value.parameter_count,
+                                decoded.dispatch,
+                                decoded.dispatch_id,
+                                shapes,
+                                fields,
+                                value.has_result,
+                                result_root as u16,
+                                opaque_roots,
+                                carriers,
+                                @binders[..binder_count],
+                                @demands[..demand_count],
+                                @slots[..decoded.slot_end],
+                                @mutable materializations[..decoded.callback_count],
+                                @placements[..call.param_count],
+                                @locations[..call.loc_count],
+                                @registers[..call.clobber_count],
+                                identities,
+                                operands,
+                                classified,
+                                ranges,
+                                stack
+                            );
+                            match application.error == 0 {
+                                true -> Outcome::Accepted {
+                                        application: application,
+                                        callback_count: decoded.callback_count,
+                                        slot_end: decoded.slot_end
+                                    },
+                                false -> Outcome::InvalidPlan { application: application }
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+machine copy_reason(
+    input: @[u8],
+    output: @mutable [u8],
+    index: u64
+)
+    requires input.length <= output.length && index <= input.length
+    terminates by input.length - index
+{
+    match index < input.length {
+        false -> {},
+        true -> {
+            output[index] = input[index];
+            copy_reason(input, output, index + 1)
+        }
+    };
+}

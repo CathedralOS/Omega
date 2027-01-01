@@ -1,0 +1,500 @@
+// Ordinal-indexed closure keeps native-only callbacks in operand order.
+// The projection removes exactly one semantic dispatch operand, if selected.
+use plans/callback_materializations.omg as callbacks;
+use plans/plan_identity.omg as identity;
+use vocabulary.omg as abi;
+use boundary_values.omg as graph;
+
+public data Parameter [copy] {
+    identity: u64;
+    ordinal: u64;
+    callback: bool8;
+    formal: u64;
+    root: u16;
+    binder: u64;
+    requirement: u64;
+    pointer_size: u16;
+}
+
+public data Projection [copy] {
+    error: u8;
+    count: u64;
+    passed: u64;
+    callbacks: u64;
+    dispatch: bool8;
+    omitted: u64;
+    formal: u64;
+}
+
+public const SPACE: u8 = 1;
+public const INVALID_ID: u8 = 2;
+public const BAD_ORDINAL: u8 = 3;
+public const BAD_POINTER: u8 = 4;
+public const BAD_FORMAL: u8 = 5;
+public const BAD_DISPATCH: u8 = 6;
+public const BAD_SHAPE: u8 = 7;
+
+machine clear(
+    table: @mutable [u64],
+    index: u64
+)
+    requires index <= table.length
+    terminates by table.length - index
+{
+    match index < table.length {
+        false -> {},
+        true -> {
+            table[index] = 0;
+            clear(table, index + 1)
+        }
+    };
+}
+
+machine insert(
+    table: @mutable [u64],
+    key: u64,
+    slot: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let fresh: bool8 = match remaining > 0 && slot < table.length {
+        false -> false,
+        true ->
+            match {
+                table[slot] == key -> false,
+                table[slot] == 0 -> {
+                    table[slot] = key;
+                    true
+                },
+                _ -> insert(table, key, (slot + 1) % table.length, remaining - 1)
+            }
+    };
+    fresh
+}
+
+machine reset(
+    rows: @mutable [Parameter],
+    index: u64
+)
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    match index < rows.length {
+        false -> {},
+        true -> {
+            rows[index].identity = 0;
+            reset(rows, index + 1)
+        }
+    };
+}
+
+// Semantic inputs are in declaration order. Direct callbacks carry their
+// declared native positions. The identity table uses zero as the empty slot.
+public machine close(
+    semantic: @[Parameter],
+    direct: @[Parameter],
+    pointer_size: u16,
+    pointer_alignment: u16,
+    rows: @mutable [Parameter],
+    identities: @mutable [u64]
+) -> u8 {
+    let status: u8 = match {
+        direct.length > 4294967295u64 || semantic.length > 4294967295u64 - direct.length -> BAD_ORDINAL,
+        direct.length != 0 && ((pointer_size != 4 && pointer_size != 8) || pointer_alignment != pointer_size) -> BAD_POINTER,
+        _ -> {
+            let count: u64 = semantic.length + direct.length;
+            match rows.length < count || identities.length < count * 2 {
+                true -> SPACE,
+                false -> {
+                    reset(@mutable rows[..count], 0);
+                    clear(@mutable identities[..count * 2], 0);
+                    scatter(semantic, direct, pointer_size, @mutable rows[..count], @mutable identities[..count * 2], 0)
+                }
+            }
+        }
+    };
+    status
+}
+
+machine scatter(
+    semantic: @[Parameter],
+    direct: @[Parameter],
+    pointer_size: u16,
+    rows: @mutable [Parameter],
+    identities: @mutable [u64],
+    index: u64
+) -> u8
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    let status: u8 = match index < rows.length {
+        false -> 0,
+        true -> {
+            mutable row: Parameter = match {
+                index < semantic.length -> semantic[index],
+                index >= semantic.length && index - semantic.length < direct.length -> direct[index - semantic.length],
+                _ -> Parameter { .. }
+            };
+            let key: u64 = row.identity *% 11400714819323198485u64;
+            match {
+                row.callback != (index >= semantic.length) || (!row.callback && row.formal != index) -> BAD_FORMAL,
+                row.identity == 0 || identities.length == 0 || (row.callback && (row.binder == 0 || row.requirement == 0)) -> INVALID_ID,
+                row.ordinal >= rows.length || rows[row.ordinal].identity != 0 -> BAD_ORDINAL,
+                !insert(identities, row.identity, (key ^ (key >> 31u64)) % identities.length, identities.length) -> INVALID_ID,
+                _ -> {
+                    match row.callback {
+                        true -> {
+                            row.pointer_size = pointer_size;
+                        },
+                        false -> {}
+                    };
+                    rows[row.ordinal] = row;
+                    scatter(semantic, direct, pointer_size, rows, identities, index + 1)
+                }
+            }
+        }
+    };
+    status
+}
+
+// Public rows may come from an admitted artifact. Recheck the permutation
+// and identities before projecting. Operand indices are stored one-based.
+public machine project(
+    rows: @[Parameter],
+    formal_count: u64,
+    dispatch: bool8,
+    dispatch_id: u64,
+    identities: @mutable [u64],
+    operands: @mutable [u64]
+) -> Projection {
+    let result: Projection = match {
+        formal_count > rows.length || rows.length > 4294967295u64 -> Projection { error: BAD_FORMAL, .. },
+        operands.length < formal_count || identities.length < rows.length * 2 -> Projection { error: SPACE, .. },
+        _ -> {
+            clear(@mutable operands[..formal_count], 0);
+            clear(@mutable identities[..rows.length * 2], 0);
+            project_rows(
+                rows,
+                dispatch,
+                dispatch_id,
+                @mutable identities[..rows.length * 2],
+                @mutable operands[..formal_count],
+                Projection { count: rows.length, passed: rows.length, .. },
+                0
+            )
+        }
+    };
+    result
+}
+
+machine project_rows(
+    rows: @[Parameter],
+    dispatch: bool8,
+    dispatch_id: u64,
+    identities: @mutable [u64],
+    operands: @mutable [u64],
+    state: Projection,
+    index: u64
+) -> Projection
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    let result: Projection = match index < rows.length {
+        false ->
+            match {
+                state.callbacks > rows.length || rows.length - state.callbacks != operands.length -> Projection { error: BAD_FORMAL, .. },
+                state.dispatch != dispatch -> Projection { error: BAD_DISPATCH, .. },
+                _ -> state
+            },
+        true -> {
+            let row: Parameter = rows[index];
+            let key: u64 = row.identity *% 11400714819323198485u64;
+            mutable next: Projection = state;
+            match {
+                row.ordinal != index -> Projection { error: BAD_ORDINAL, .. },
+                row.identity == 0 || identities.length == 0 || !insert(identities, row.identity, (key ^ (key >> 31u64)) % identities.length, identities.length) ->
+                    Projection { error: INVALID_ID, .. },
+                row.callback && (row.pointer_size != 4 && row.pointer_size != 8) -> Projection { error: BAD_POINTER, .. },
+                row.callback && (row.binder == 0 || row.requirement == 0) -> Projection { error: INVALID_ID, .. },
+                row.callback && state.callbacks <= index -> {
+                    next.callbacks = state.callbacks + 1;
+                    project_rows(rows, dispatch, dispatch_id, identities, operands, next, index + 1)
+                },
+                !row.callback && row.formal < operands.length && operands[row.formal] == 0 -> {
+                    operands[row.formal] = index + 1;
+                    match dispatch && dispatch_id == row.identity {
+                        true -> {
+                            next.dispatch = true;
+                            next.omitted = index;
+                            next.formal = row.formal;
+                            next.passed = rows.length - 1;
+                        },
+                        false -> {}
+                    };
+                    project_rows(rows, dispatch, dispatch_id, identities, operands, next, index + 1)
+                },
+                _ -> Projection { error: BAD_FORMAL, .. }
+            }
+        }
+    };
+    result
+}
+
+public machine classify_parameters(
+    rows: @[Parameter],
+    projection: Projection,
+    shapes: @[|graph|::BoundaryValueShape],
+    fields: @[|graph|::BoundaryValueField],
+    policy: u8,
+    output: @mutable [|abi|::ValueShape],
+    demands: @mutable [|callbacks|::NativeCallbackDemand],
+    materializations: @mutable [|identity|::CallbackMatRef]
+) -> u8 {
+    let result: u8 = match projection.error != 0 || projection.count != rows.length {
+        true -> BAD_ORDINAL,
+        false -> classify_rows(rows, projection, shapes, fields, policy, output, demands, materializations, 0, 0, 0)
+    };
+    result
+}
+
+machine classify_rows(
+    rows: @[Parameter],
+    projection: Projection,
+    shapes: @[|graph|::BoundaryValueShape],
+    fields: @[|graph|::BoundaryValueField],
+    policy: u8,
+    output: @mutable [|abi|::ValueShape],
+    demands: @mutable [|callbacks|::NativeCallbackDemand],
+    materializations: @mutable [|identity|::CallbackMatRef],
+    index: u64,
+    passed: u64,
+    direct: u64
+) -> u8
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    let status: u8 = match index < rows.length {
+        false ->
+            match passed == projection.passed && direct == projection.callbacks {
+                true -> 0,
+                false -> BAD_ORDINAL
+            },
+        true -> {
+            let row: Parameter = rows[index];
+            match {
+                projection.dispatch && index == projection.omitted && !row.callback && row.formal == projection.formal ->
+                    classify_rows(rows, projection, shapes, fields, policy, output, demands, materializations, index + 1, passed, direct),
+                passed >= output.length -> SPACE,
+                row.callback && direct < demands.length && direct < materializations.length -> {
+                    output[passed] = |abi|::shape_integer(row.pointer_size as u32, row.pointer_size);
+                    demands[direct] = |callbacks|::NativeCallbackDemand {
+                        destination: |callbacks|::place_parameter(row.identity),
+                        requirement: row.requirement
+                    };
+                    materializations[direct] = |identity|::CallbackMatRef {
+                        binder: row.binder,
+                        parameter: row.identity,
+                        place_kind: |identity|::NATIVE_PLACE_PARAM,
+                        ..
+                    };
+                    classify_rows(rows, projection, shapes, fields, policy, output, demands, materializations, index + 1, passed + 1, direct + 1)
+                },
+                row.callback -> SPACE,
+                _ -> {
+                    let shape: |abi|::OptValueShape = |graph|::classify(shapes, fields, row.root, policy);
+                    match shape.some {
+                        false -> BAD_SHAPE,
+                        true -> {
+                            output[passed] = shape.shape;
+                            classify_rows(rows, projection, shapes, fields, policy, output, demands, materializations, index + 1, passed + 1, direct)
+                        }
+                    }
+                }
+            }
+        }
+    };
+    status
+}
+
+// The operand map returned by project is one-based. A scalar formal maps
+// through it even if a direct callback occurs before the semantic argument.
+public data ScalarFormal [copy] {
+    formal: u64;
+    scalar_type: u64;
+}
+public data ScalarTransport [copy] {
+    present: bool8;
+    scalar_type: u64;
+}
+
+public machine foreign_scalar_parameters(
+    operands: @[u64],
+    formals: @[ScalarFormal],
+    output: @mutable [ScalarTransport]
+) -> bool8 {
+    clear_output(output, 0);
+    transport(operands, formals, output, 0)
+
+    machine clear_output(
+        output: @mutable [ScalarTransport],
+        index: u64
+    )
+        requires index <= output.length
+        terminates by output.length - index
+    {
+        match index < output.length {
+            false -> {},
+            true -> {
+                output[index] = ScalarTransport { .. };
+                clear_output(output, index + 1)
+            }
+        };
+    }
+
+    machine transport(
+        operands: @[u64],
+        formals: @[ScalarFormal],
+        output: @mutable [ScalarTransport],
+        index: u64
+    ) -> bool8
+        requires index <= formals.length
+        terminates by formals.length - index
+    {
+        let valid: bool8 = match index < formals.length {
+            false -> true,
+            true -> {
+                let row: ScalarFormal = formals[index];
+                match row.formal < operands.length {
+                    false -> false,
+                    true -> {
+                        let position: u64 = operands[row.formal];
+                        match position > 0 && position <= output.length && !output[position - 1].present {
+                            false -> false,
+                            true -> {
+                                output[position - 1] = ScalarTransport { present: true, scalar_type: row.scalar_type };
+                                transport(operands, formals, output, index + 1)
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        valid
+    }
+}
+
+// Compare the closed declaration with the application's retained ranges.
+// Identities are interned in the same declaration arena. Zero denotes a
+// missing identity. A transport row belongs to a semantic formal, never
+// to an inserted private callback.
+public data Binding [copy] {
+    binder: u64;
+    requirement: u64;
+    static_ordinal: u32;
+    requirement_identity: u64;
+    synchronous: bool8;
+}
+
+public data Declaration [copy] {
+    abi: u64;
+    requirement: u64;
+    pointer_size: u16;
+    pointer_alignment: u16;
+}
+
+public const BY_VALUE: u8 = 1;
+public const THIN_REFERENCE: u8 = 2;
+public const DESCRIPTOR: u8 = 3;
+
+public machine matches_application(
+    declaration: Declaration,
+    application: Declaration,
+    closed: @[Parameter],
+    proposed: @[Parameter],
+    transport: @[u8],
+    shapes: @[|graph|::BoundaryValueShape],
+    bindings: @[Binding],
+    retained: @[Binding]
+) -> bool8 {
+    declaration.abi != 0 && declaration.abi == application.abi && declaration.requirement != 0 && declaration.requirement == application.requirement
+        && (declaration.pointer_size == 4 || declaration.pointer_size == 8) && declaration.pointer_size == application.pointer_size && declaration.pointer_alignment == declaration.pointer_size
+        && declaration.pointer_alignment == application.pointer_alignment && bindings.length == retained.length && same_bindings(bindings, retained, 0)
+        && closed.length == proposed.length && same_parameters(declaration, closed, proposed, transport, shapes, 0, 0)
+}
+
+machine same_bindings(
+    bindings: @[Binding],
+    retained: @[Binding],
+    index: u64
+) -> bool8
+    requires index <= bindings.length
+    terminates by bindings.length - index
+{
+    let valid: bool8 = match {
+        index == bindings.length -> true,
+        index >= retained.length -> false,
+        _ -> {
+            let expected: Binding = bindings[index];
+            let actual: Binding = retained[index];
+            match expected.requirement_identity != 0 && expected.requirement_identity == actual.requirement_identity && expected.static_ordinal == actual.static_ordinal
+                    && expected.binder == actual.binder && expected.requirement == actual.requirement && expected.synchronous == actual.synchronous {
+                false -> false,
+                true -> same_bindings(bindings, retained, index + 1)
+            }
+        }
+    };
+    valid
+}
+
+machine same_parameters(
+    declaration: Declaration,
+    closed: @[Parameter],
+    proposed: @[Parameter],
+    transport: @[u8],
+    shapes: @[|graph|::BoundaryValueShape],
+    index: u64,
+    semantic: u64
+) -> bool8
+    requires index <= closed.length && semantic <= index
+    terminates by closed.length - index
+{
+    let valid: bool8 = match {
+        index == closed.length -> semantic == transport.length,
+        index >= proposed.length -> false,
+        _ -> {
+            let expected: Parameter = closed[index];
+            let actual: Parameter = proposed[index];
+            match {
+                expected.identity != actual.identity || expected.ordinal != index || actual.ordinal != index || expected.callback != actual.callback -> false,
+                expected.callback ->
+                    match expected.binder == actual.binder && expected.requirement == actual.requirement && actual.pointer_size == declaration.pointer_size
+                            && expected.pointer_size == actual.pointer_size {
+                        false -> false,
+                        true -> same_parameters(declaration, closed, proposed, transport, shapes, index + 1, semantic)
+                    },
+                expected.formal >= transport.length || expected.formal != actual.formal || expected.root != actual.root || (expected.root as u64) >= shapes.length ->
+                    false,
+                _ -> {
+                    let role: u8 = transport[expected.formal];
+                    let shape: |graph|::BoundaryValueShape = shapes[expected.root as u64];
+                    let width: u32 = declaration.pointer_size as u32;
+                    let matches: bool8 = match {
+                        role == BY_VALUE ->
+                            shape.class_kind == |graph|::BV_CLASS_INTEGER || shape.class_kind == |graph|::BV_CLASS_FLOAT || shape.class_kind == |graph|::BV_CLASS_FIXED_ARRAY
+                                || shape.class_kind == |graph|::BV_CLASS_RECORD,
+                        role == THIN_REFERENCE || role == DESCRIPTOR ->
+                            shape.class_kind == |graph|::BV_CLASS_REFERENCE && shape.alignment == declaration.pointer_alignment && ((role == THIN_REFERENCE
+                                && shape.byte_size == width) || (role == DESCRIPTOR && shape.byte_size == width * 2)),
+                        _ -> false
+                    };
+                    match matches {
+                        false -> false,
+                        true -> same_parameters(declaration, closed, proposed, transport, shapes, index + 1, semantic + 1)
+                    }
+                }
+            }
+        }
+    };
+    valid
+}

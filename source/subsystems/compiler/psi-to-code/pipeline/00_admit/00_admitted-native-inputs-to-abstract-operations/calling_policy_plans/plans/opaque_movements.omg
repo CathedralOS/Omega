@@ -1,0 +1,206 @@
+// Propagate each validated top-level carrier down the postorder value graph.
+// A shared node has no unique physical path. A fixed array contributes one
+// element path regardless of its extent.
+use {backend_calling_conventions}/boundary_values.omg as graph;
+use {backend_calling_conventions}/plans/native_telescope.omg as telescope;
+
+public data Carrier [copy] {
+    present: bool8;
+    ambiguous: bool8;
+    dispatch: bool8;
+    result_value: bool8;
+    formal: u64;
+    native_ordinal: u64;
+    placement: u64;
+    nested: bool8;
+    parent: u64;
+    array_element: bool8;
+    field_ordinal: u64;
+}
+
+machine record_carrier(
+    carriers: @mutable [Carrier],
+    root: u64,
+    row: Carrier
+) -> bool8 {
+    let valid: bool8 = match root < carriers.length {
+        false -> false,
+        true -> {
+            match carriers[root].present {
+                true -> {
+                    carriers[root].ambiguous = true;
+                },
+                false -> {
+                    carriers[root] = row;
+                }
+            };
+            true
+        }
+    };
+    valid
+}
+
+machine seed(
+    rows: @[|telescope|::Parameter],
+    projection: |telescope|::Projection,
+    carriers: @mutable [Carrier],
+    index: u64
+) -> bool8
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    let valid: bool8 = match index < rows.length {
+        false -> true,
+        true -> {
+            let row: |telescope|::Parameter = rows[index];
+            let position: u64 = match projection.dispatch && index > projection.omitted {
+                true -> index - 1,
+                false -> index
+            };
+            let carrier: Carrier = Carrier {
+                present: true,
+                dispatch: projection.dispatch && index == projection.omitted,
+                formal: row.formal,
+                native_ordinal: index,
+                placement: position,
+                ..
+            };
+            match (row.callback || record_carrier(carriers, row.root as u64, carrier)) {
+                true -> seed(rows, projection, carriers, index + 1),
+                false -> false
+            }
+        }
+    };
+    valid
+}
+
+machine record_members(
+    fields: @[|graph|::BoundaryValueField],
+    carriers: @mutable [Carrier],
+    source: Carrier,
+    index: u64
+) -> bool8
+    requires index <= fields.length
+    terminates by fields.length - index
+{
+    let valid: bool8 = match index < fields.length {
+        false -> true,
+        true -> {
+            mutable child: Carrier = source;
+            child.field_ordinal = index;
+            let root: u64 = fields[index].shape as u64;
+            match root < source.parent && record_carrier(carriers, root, child) {
+                true -> record_members(fields, carriers, source, index + 1),
+                false -> false
+            }
+        }
+    };
+    valid
+}
+
+machine propagate(
+    shapes: @[|graph|::BoundaryValueShape],
+    fields: @[|graph|::BoundaryValueField],
+    carriers: @mutable [Carrier],
+    end: u64
+) -> bool8
+    requires end <= shapes.length && end <= carriers.length
+    terminates by end
+{
+    let valid: bool8 = match end > 0 {
+        false -> true,
+        true -> {
+            let index: u64 = end - 1;
+            let node: |graph|::BoundaryValueShape = shapes[index];
+            let first: u64 = node.aux0 as u64;
+            let limit: u64 = first + (node.aux1 as u64);
+            mutable child: Carrier = carriers[index];
+            child.parent = index;
+            child.nested = true;
+            child.array_element = node.class_kind == |graph|::BV_CLASS_FIXED_ARRAY;
+            let ok: bool8 = match {
+                !child.present -> true,
+                child.array_element -> first < index && record_carrier(carriers, first, child),
+                node.class_kind == |graph|::BV_CLASS_RECORD && first <= limit && limit <= fields.length ->
+                    record_members(@fields[first..limit], carriers, child, 0),
+                _ ->
+                    node.class_kind == |graph|::BV_CLASS_REFERENCE || node.class_kind == |graph|::BV_CLASS_INTEGER || node.class_kind == |graph|::BV_CLASS_FLOAT
+            };
+            match ok {
+                true -> propagate(shapes, fields, carriers, index),
+                false -> false
+            }
+        }
+    };
+    valid
+}
+
+public machine validate_movements(
+    opaque_roots: @[u16],
+    rows: @[|telescope|::Parameter],
+    projection: |telescope|::Projection,
+    shapes: @[|graph|::BoundaryValueShape],
+    fields: @[|graph|::BoundaryValueField],
+    has_result: bool8,
+    result_root: u16,
+    carriers: @mutable [Carrier]
+) -> bool8 {
+    let valid: bool8 = match {
+        projection.error != 0 || projection.count != rows.length -> false,
+        opaque_roots.length == 0 -> true,
+        carriers.length < shapes.length -> false,
+        _ -> {
+            clear(@mutable carriers[..shapes.length], 0);
+            seed(rows, projection, @mutable carriers[..shapes.length], 0) && (!has_result || record_carrier(
+                @mutable carriers[..shapes.length],
+                result_root as u64,
+                Carrier { present: true, result_value: true, .. }
+            )) && propagate(shapes, fields, carriers, shapes.length) && verify(opaque_roots, @carriers[..shapes.length], projection.passed, 0)
+        }
+    };
+    valid
+
+    machine clear(
+        carriers: @mutable [Carrier],
+        index: u64
+    )
+        requires index <= carriers.length
+        terminates by carriers.length - index
+    {
+        match index < carriers.length {
+            true -> {
+                carriers[index] = Carrier { .. };
+                clear(carriers, index + 1)
+            },
+            false -> {}
+        };
+    }
+
+    machine verify(
+        roots: @[u16],
+        carriers: @[Carrier],
+        count: u64,
+        index: u64
+    ) -> bool8
+        requires index <= roots.length
+        terminates by roots.length - index
+    {
+        let ok: bool8 = match index < roots.length {
+            false -> true,
+            true -> {
+                let root: u64 = roots[index] as u64;
+                match root < carriers.length {
+                    false -> false,
+                    true -> {
+                        let row: Carrier = carriers[root];
+                        match row.present && !row.ambiguous && !row.dispatch && (row.result_value || row.placement < count) {
+                            true -> verify(roots, carriers, count, index + 1),
+                            false -> false
+                        }
+                    }
+                }
+            }
+        };
+        ok
+    }
+}
