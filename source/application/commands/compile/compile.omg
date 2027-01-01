@@ -338,7 +338,35 @@ data BatchValidatorFlags [copy] {
     validator_failures: u64;
 }
 
+public machine directory_grants_match(
+    request: |compile|::ProjectBuildRequest,
+    directories: @|directory_inputs|::Scope
+) -> bool8 {
+    let granted: bool8 = |compile|::has_build_directory_grants(request);
+    granted == (directories.header.count > 0) && granted == (directories.storage in |directory_inputs|::Storage::Mapped) && !(granted && request.input.saved)
+}
+
 public machine run_build(
+    request: |compile|::ProjectBuildRequest,
+    names: @|compile|::TargetNames,
+    inputs: @|capture|::Inventory,
+    directories: @mutable |directory_inputs|::Scope,
+    argument: @mutable [u8]
+) -> |request_outcome|::CompilerRequestOutcome
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |time_host|::TimeHost + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let matches: bool8 = directory_grants_match(request, @($directories));
+    transition matches {
+        false -> |request_outcome|::outcome_reject(),
+        true -> blocks? run_granted_build(request, names, inputs, directories, argument)
+    }
+}
+
+machine run_granted_build(
     request: |compile|::ProjectBuildRequest,
     names: @|compile|::TargetNames,
     inputs: @|capture|::Inventory,

@@ -1,3 +1,4 @@
+use compile_request_test.omg as request_tests;
 use {omega}/build/dependency.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use source/source_declarations_test.omg as source_decl_tests;
@@ -17,6 +18,7 @@ machine build(
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../build/manifest-planner" }), @vm_reach[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../build/inputs" }));
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../psi/artifact/codec" }), @vm_reach[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../psi/verify" }), @vm_reach[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi/artifact/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi-to-code/targets/target" }));
     let psi_to_code_dep: DependencyDescription = |dependency|::from_source(Source::Path { location: "../psi-to-code" });
@@ -24,4 +26,5 @@ machine build(
     let canonical_dep: DependencyDescription = |dependency|::from_source(Source::Path { location: "../psi-to-code/driver/canonical_native_pipeline" });
     _ = |dependency|::add(builder, canonical_dep, @vm_reach[..]);
     _ = builder.tests.group::<|source_decl_tests|::SourceDeclarationsTests::run>();
+    _ = builder.tests.group::<|request_tests|::CompileRequestTests::run>();
 }

@@ -1,0 +1,101 @@
+// A request selects the stopping point. Artifact bytes and scratch remain
+// borrowed from the caller, including across native workspace growth.
+use {backend_target}/target_profile.omg as targets;
+use {psi_artifact_codec}/publication/closed_module.omg as closed;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/verification/operation_evidence.omg as evidence;
+use {psi_verify}/verify.omg;
+use {psi_verify}/refusals.omg;
+
+public data Program [copy] {
+    case Published(entry: u64, fingerprint: [u8; 32]);
+    case Psi(manifest: [u8; 32], machine_count: u64);
+    case ContainedPsi;
+}
+
+public data CompileRequest [copy] {
+    case Psi;
+    case Runtime(contained: bool8);
+    case Native(program: Program);
+}
+
+public data Admission [copy] {
+    case Refused;
+    case FullModule(policy: |verify|::PsiVerifyPolicy);
+    case InspectPublished(entry: u64, fingerprint: [u8; 32]);
+    case VerifyNative(policy: |verify|::PsiVerifyPolicy, machine_count: u64);
+}
+
+public machine prepare(
+    request: CompileRequest,
+    target: u8,
+    limits: |closed|::PsiLoadLimits
+) -> Admission {
+    let selected: Admission = match |targets|::profile_is_valid(target) {
+        false -> Admission::Refused,
+        true ->
+            match request {
+                CompileRequest::Psi -> full_module(target, limits, false),
+                CompileRequest::Runtime { contained } -> full_module(target, limits, contained),
+                CompileRequest::Native { program } ->
+                    match program {
+                        Program::ContainedPsi -> Admission::Refused,
+                        Program::Published { entry, fingerprint } -> Admission::InspectPublished { entry: entry, fingerprint: fingerprint },
+                        Program::Psi { manifest, machine_count } -> {
+                            mutable policy: |verify|::PsiVerifyPolicy = target_policy(target, limits, false);
+                            policy.manifest = |verify|::ManifestRequirement::Identity { digest: manifest };
+                            Admission::VerifyNative { policy: policy, machine_count: machine_count }
+                        }
+                    }
+            }
+    };
+    selected
+}
+
+machine target_policy(
+    target: u8,
+    limits: |closed|::PsiLoadLimits,
+    contained: bool8
+) -> |verify|::PsiVerifyPolicy {
+    mutable policy: |verify|::PsiVerifyPolicy = match contained {
+        true -> |verify|::default_contained_verify_policy(),
+        false -> |verify|::default_host_verify_policy()
+    };
+    policy.limits = limits;
+    policy.entry = |verify|::target_entry(|targets|::profile_target_name(target));
+    policy
+}
+
+machine full_module(
+    target: u8,
+    limits: |closed|::PsiLoadLimits,
+    contained: bool8
+) -> Admission {
+    mutable policy: |verify|::PsiVerifyPolicy = target_policy(target, limits, contained);
+    policy.bodies = |verify|::BodyInspection::FullModule;
+    Admission::FullModule { policy: policy }
+}
+
+public machine verify_module(
+    request: CompileRequest,
+    target: u8,
+    limits: |closed|::PsiLoadLimits,
+    artifact: @[u8],
+    ids: @mutable [|prefix|::IdentitySlot],
+    declarations: @mutable [u8],
+    goals: @mutable [|evidence|::GoalLink],
+    workspace: @mutable |verify|::VerificationState
+) -> |refusals|::ArtifactVerifyOutcome {
+    let admission: Admission = prepare(request, target, limits);
+    transition admission {
+        Admission::FullModule { policy } -> |verify|::verify_psiart_v4_module_with_slots(artifact, @policy, ids, declarations, goals, workspace),
+        Admission::Refused -> missing_entry(),
+        Admission::InspectPublished { .. } -> |refusals|::ArtifactVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::AccessCapabilityDenied },
+        Admission::VerifyNative { .. } -> |refusals|::ArtifactVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::AccessCapabilityDenied }
+    }
+}
+
+machine missing_entry(
+) -> |refusals|::ArtifactVerifyOutcome {
+    |refusals|::ArtifactVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::MissingOrInvalidEntryRoot }
+}

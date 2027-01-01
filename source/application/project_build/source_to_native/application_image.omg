@@ -1,3 +1,4 @@
+use {compiler_facade}/compile_request.omg as facade;
 use {omega}/language/core/collections/slice.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg as canonical;
@@ -783,13 +784,11 @@ machine verify_portable_with_slots(
         ManifestScratchOutcome::Failed -> Outcome::PublicationFailed,
         ManifestScratchOutcome::Ok { bufs as ready_scratch } -> {
             mutable manifest_scratch: ManifestScratchBuffers = move ready_scratch;
-            mutable policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
-            policy.limits = catalog.limits;
-            policy.entry = |verify|::target_entry(|targets|::profile_target_name(target));
-            policy.bodies = |verify|::BodyInspection::FullModule;
-            let verify_result: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module_with_slots(
+            let verify_result: |refusals|::ArtifactVerifyOutcome = |facade|::verify_module(
+                |facade|::CompileRequest::Psi,
+                target,
+                catalog.limits,
                 artifact,
-                @policy,
                 identity_slots,
                 |dynamic_buffer|::as_mut_slice::<u8>(@mutable manifest_scratch.decl),
                 |dynamic_buffer|::as_mut_slice::<|evidence|::GoalLink>(@mutable manifest_scratch.goals),
@@ -906,11 +905,6 @@ machine copy_artifact(
 
 // Only the source of authority differs. The caller either holds the
 // checked publication or supplies a host-authorized artifact digest.
-data Origin [copy] {
-    case Published(entry: u64, fingerprint: [u8; 32]);
-    case Saved(manifest: [u8; 32], catalog: |portable_ledger|::CatalogInput);
-}
-
 public machine emit_saved_application(
     artifact: @[u8],
     manifest: [u8; 32],
@@ -938,13 +932,19 @@ public machine emit_saved_with_slots(
         |native|::ExternalImportsOutcome::Failed -> Outcome::PublicationFailed,
         |native|::ExternalImportsOutcome::Ok { imports as empty_imports } -> {
             let catalog: |portable_ledger|::CatalogInput = |portable_ledger|::catalog_input(artifact, |closed|::default_load_limits());
-            let origin: Origin = Origin::Saved { manifest: manifest, catalog: catalog };
+            let origin: |facade|::Admission = |facade|::prepare(
+                |facade|::CompileRequest::Native {
+                    program: |facade|::Program::Psi { manifest: manifest, machine_count: catalog.machine_count }
+                },
+                target,
+                catalog.limits
+            );
             let optimizations: |native|::OptimizationSelections = |selections|::opt_selections_default_enabled();
             let emitted: Outcome = match {
                 catalog.length == 0 || catalog.length > artifact.length -> Outcome::PublicationFailed,
                 ids.length == 0 || catalog.machine_count != 0 ->
-                    emit_artifact(@artifact[..catalog.length], origin, target, optimizations, @empty_imports, workspace, image),
-                _ -> emit_with_slots(artifact, origin, target, optimizations, @empty_imports, ids, workspace, image)
+                    emit_artifact(@artifact[..catalog.length], @origin, target, optimizations, @empty_imports, workspace, image),
+                _ -> emit_with_slots(artifact, @origin, target, optimizations, @empty_imports, ids, workspace, image)
             };
             |native|::release_imports(move empty_imports);
             emitted
@@ -967,7 +967,7 @@ machine sized_identity_slots(
 
 machine emit_artifact(
     artifact: @[u8],
-    origin: Origin,
+    origin: @|facade|::Admission,
     target: u8,
     optimizations: |native|::OptimizationSelections,
     imports: @|native|::ExternalImports,
@@ -1021,16 +1021,11 @@ public machine verify_saved_for_execution(
         ManifestScratchOutcome::Failed -> SavedExecutionCheck::Refused,
         ManifestScratchOutcome::Ok { bufs as ready_scratch } -> {
             mutable mscratch: ManifestScratchBuffers = move ready_scratch;
-            mutable policy: |verify|::PsiVerifyPolicy = match contained {
-                true -> |verify|::default_contained_verify_policy(),
-                false -> |verify|::default_host_verify_policy()
-            };
-            policy.limits = limits;
-            policy.entry = |verify|::target_entry(|targets|::profile_target_name(target));
-            policy.bodies = |verify|::BodyInspection::FullModule;
-            let verify_res: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module_with_slots(
+            let verify_res: |refusals|::ArtifactVerifyOutcome = |facade|::verify_module(
+                |facade|::CompileRequest::Runtime { contained: contained },
+                target,
+                limits,
                 artifact,
-                @policy,
                 ids,
                 |dynamic_buffer|::as_mut_slice::<u8>(@mutable mscratch.decl),
                 |dynamic_buffer|::as_mut_slice::<|evidence|::GoalLink>(@mutable mscratch.goals),
@@ -1258,7 +1253,7 @@ machine grow_verified_block_buffers(
 
 machine admit_for_emit(
     artifact: @[u8],
-    origin: Origin,
+    origin: @|facade|::Admission,
     imports: @|native|::ExternalImports,
     target: u8,
     identity_slots: @mutable [|prefix|::IdentitySlot],
@@ -1276,8 +1271,10 @@ machine admit_for_emit(
 ) -> Admission {
     // Both readers populate the same ScalarProgram and rows. For a foreign
     // file the verifier also checks custody, target and body closure in place.
-    let selected_outcome: Admission = match origin {
-        Origin::Published { entry, fingerprint } -> {
+    let selected_outcome: Admission = match $origin {
+        |facade|::Admission::Refused -> Admission::Refused { outcome: Outcome::PublicationFailed },
+        |facade|::Admission::FullModule { .. } -> Admission::Refused { outcome: Outcome::PublicationFailed },
+        |facade|::Admission::InspectPublished { entry, fingerprint } -> {
             let decoded: |native|::Inspection = |native|::inspect_published_program(
                 artifact,
                 |closed|::default_load_limits(),
@@ -1318,11 +1315,7 @@ machine admit_for_emit(
                     }
             }
         },
-        Origin::Saved { manifest, catalog } -> {
-            mutable policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
-            policy.limits = catalog.limits;
-            policy.manifest = |verify|::ManifestRequirement::Identity { digest: manifest };
-            policy.entry = |verify|::target_entry(|targets|::profile_target_name(target));
+        |facade|::Admission::VerifyNative { policy, machine_count } -> {
             match |verify|::verify_psiart_v4_module_with_machines(
                     artifact,
                     @policy,
@@ -1357,7 +1350,7 @@ machine admit_for_emit(
                         _ -> Admission::Refused { outcome: Outcome::PublicationFailed }
                     },
                 |refusals|::ArtifactVerifyOutcome::Verified { summary } ->
-                    match catalog.machine_count == 0 || catalog.machine_count == summary.machine_count {
+                    match machine_count == 0 || machine_count == summary.machine_count {
                         true -> Admission::Ready {
                                 entry: summary.entry_machine_id,
                                 fingerprint: summary.program_fingerprint
@@ -1378,7 +1371,7 @@ data Admission [copy] {
 
 machine admit_for_emit_with_grow(
     artifact: @[u8],
-    origin: Origin,
+    origin: @|facade|::Admission,
     imports: @|native|::ExternalImports,
     target: u8,
     identity_slots: @mutable [|prefix|::IdentitySlot],
@@ -1438,7 +1431,7 @@ machine admit_for_emit_with_grow(
 
 machine decode_and_emit_with_storage(
     artifact: @[u8],
-    origin: Origin,
+    origin: @|facade|::Admission,
     imports: @|native|::ExternalImports,
     target: u8,
     optimizations: |native|::OptimizationSelections,
@@ -1470,62 +1463,33 @@ machine decode_and_emit_with_storage(
         Admission::Refused { outcome } -> outcome,
         Admission::RetryCapacity { outcome } -> outcome,
         Admission::Ready { entry, fingerprint } -> {
-            let emitted: |native|::Emission = match retain_stage_inputs && validator_mask != |native|::VALIDATOR_MASK_NONE {
-                true ->
-                    |native|::compile_program_with_stage_validators(
-                        imports,
-                        target,
-                        optimizations,
-                        @mutable storage.verification.inspection.summary,
-                        |dynamic_buffer|::as_slice::<|retained|::Place>(@ibufs.retained.rl_places),
-                        |dynamic_buffer|::as_slice::<|retained|::Field>(@ibufs.retained.rl_fields),
-                        |dynamic_buffer|::as_slice::<u64>(@ibufs.retained.rl_keys),
-                        |dynamic_buffer|::as_slice::<|retained|::DomainRow>(@ibufs.retained.rl_domains),
-                        |dynamic_buffer|::as_slice::<|conditions|::Comparison>(@ibufs.retained.rl_clauses),
-                        |dynamic_buffer|::as_slice::<|scalar_inspection|::MachineSummary>(@vbufs.machines),
-                        |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable sbufs.parameters),
-                        |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarOperation>(@mutable sbufs.operations),
-                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable sbufs.arguments),
-                        |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarBlock>(@mutable vbufs.block_rows),
-                        |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable vbufs.block_parameters),
-                        |dynamic_buffer|::as_slice::<u8>(@vbufs.block_literals),
-                        |dynamic_buffer|::as_slice::<|inputs|::Input>(@vbufs.record_rows),
-                        |dynamic_buffer|::as_slice::<[u64; 4]>(@vbufs.proof_rows),
-                        |dynamic_buffer|::as_mut_slice::<|scalar_body|::RuntimeIndex>(@mutable vbufs.runtime_index_rows),
-                        |dynamic_buffer|::as_slice::<|inputs|::RecordResult>(@vbufs.record_result_rows),
-                        @mutable storage.backend_workspace,
-                        @mutable storage.wasm_workspace,
-                        image,
-                        true,
-                        validator_mask
-                    ),
-                false ->
-                    |native|::compile_program(
-                        imports,
-                        target,
-                        optimizations,
-                        @mutable storage.verification.inspection.summary,
-                        |dynamic_buffer|::as_slice::<|retained|::Place>(@ibufs.retained.rl_places),
-                        |dynamic_buffer|::as_slice::<|retained|::Field>(@ibufs.retained.rl_fields),
-                        |dynamic_buffer|::as_slice::<u64>(@ibufs.retained.rl_keys),
-                        |dynamic_buffer|::as_slice::<|retained|::DomainRow>(@ibufs.retained.rl_domains),
-                        |dynamic_buffer|::as_slice::<|conditions|::Comparison>(@ibufs.retained.rl_clauses),
-                        |dynamic_buffer|::as_slice::<|scalar_inspection|::MachineSummary>(@vbufs.machines),
-                        |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable sbufs.parameters),
-                        |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarOperation>(@mutable sbufs.operations),
-                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable sbufs.arguments),
-                        |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarBlock>(@mutable vbufs.block_rows),
-                        |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable vbufs.block_parameters),
-                        |dynamic_buffer|::as_slice::<u8>(@vbufs.block_literals),
-                        |dynamic_buffer|::as_slice::<|inputs|::Input>(@vbufs.record_rows),
-                        |dynamic_buffer|::as_slice::<[u64; 4]>(@vbufs.proof_rows),
-                        |dynamic_buffer|::as_mut_slice::<|scalar_body|::RuntimeIndex>(@mutable vbufs.runtime_index_rows),
-                        |dynamic_buffer|::as_slice::<|inputs|::RecordResult>(@vbufs.record_result_rows),
-                        @mutable storage.backend_workspace,
-                        @mutable storage.wasm_workspace,
-                        image
-                    )
-            };
+            let emitted: |native|::Emission = |native|::compile_program_with_stage_validators(
+                imports,
+                target,
+                optimizations,
+                @mutable storage.verification.inspection.summary,
+                |dynamic_buffer|::as_slice::<|retained|::Place>(@ibufs.retained.rl_places),
+                |dynamic_buffer|::as_slice::<|retained|::Field>(@ibufs.retained.rl_fields),
+                |dynamic_buffer|::as_slice::<u64>(@ibufs.retained.rl_keys),
+                |dynamic_buffer|::as_slice::<|retained|::DomainRow>(@ibufs.retained.rl_domains),
+                |dynamic_buffer|::as_slice::<|conditions|::Comparison>(@ibufs.retained.rl_clauses),
+                |dynamic_buffer|::as_slice::<|scalar_inspection|::MachineSummary>(@vbufs.machines),
+                |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable sbufs.parameters),
+                |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarOperation>(@mutable sbufs.operations),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable sbufs.arguments),
+                |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarBlock>(@mutable vbufs.block_rows),
+                |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable vbufs.block_parameters),
+                |dynamic_buffer|::as_slice::<u8>(@vbufs.block_literals),
+                |dynamic_buffer|::as_slice::<|inputs|::Input>(@vbufs.record_rows),
+                |dynamic_buffer|::as_slice::<[u64; 4]>(@vbufs.proof_rows),
+                |dynamic_buffer|::as_mut_slice::<|scalar_body|::RuntimeIndex>(@mutable vbufs.runtime_index_rows),
+                |dynamic_buffer|::as_slice::<|inputs|::RecordResult>(@vbufs.record_result_rows),
+                @mutable storage.backend_workspace,
+                @mutable storage.wasm_workspace,
+                image,
+                retain_stage_inputs,
+                validator_mask
+            );
             storage.stage_validator_verdicts = emitted.stage_validators;
             native_outcome(emitted, target, entry, fingerprint, image.length)
         }
@@ -1535,7 +1499,7 @@ machine decode_and_emit_with_storage(
 
 machine decode_and_emit_with_grow(
     artifact: @[u8],
-    origin: Origin,
+    origin: @|facade|::Admission,
     imports: @|native|::ExternalImports,
     target: u8,
     optimizations: |native|::OptimizationSelections,
@@ -1572,7 +1536,7 @@ machine decode_and_emit_with_grow(
 
 machine emit_with_slots_with_ibufs(
     artifact: @[u8],
-    origin: Origin,
+    origin: @|facade|::Admission,
     target: u8,
     optimizations: |native|::OptimizationSelections,
     imports: @|native|::ExternalImports,
@@ -1613,7 +1577,7 @@ machine emit_with_slots_with_ibufs(
 
 machine emit_with_slots_with_vbufs(
     artifact: @[u8],
-    origin: Origin,
+    origin: @|facade|::Admission,
     target: u8,
     optimizations: |native|::OptimizationSelections,
     imports: @|native|::ExternalImports,
@@ -1649,7 +1613,7 @@ machine emit_with_slots_with_vbufs(
 
 machine emit_with_slots(
     artifact: @[u8],
-    origin: Origin,
+    origin: @|facade|::Admission,
     target: u8,
     optimizations: |native|::OptimizationSelections,
     imports: @|native|::ExternalImports,
@@ -1736,17 +1700,15 @@ machine emit_published_prefix(
 ) -> Outcome
     reaches |virtual_memory|::OsPageMemory
 {
+    let origin: |facade|::Admission = |facade|::prepare(
+        |facade|::CompileRequest::Native {
+            program: |facade|::Program::Published { entry: entry, fingerprint: fingerprint }
+        },
+        target,
+        |closed|::default_load_limits()
+    );
     transition artifact_length > 0 && artifact_length <= artifact_buffer.length {
-        true ->
-            emit_artifact(
-                @artifact_buffer[..artifact_length],
-                Origin::Published { entry: entry, fingerprint: fingerprint },
-                target,
-                optimizations,
-                imports,
-                workspace,
-                image
-            ),
+        true -> emit_artifact(@artifact_buffer[..artifact_length], @origin, target, optimizations, imports, workspace, image),
         false -> Outcome::PublicationFailed
     }
 }
