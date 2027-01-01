@@ -4816,12 +4816,12 @@ machine join_emit_decoded_bool_facts(
 }
 
 // Collects reverse-renaming substitutions for `OP_BLOCK_PARAM` edge arguments
-// and in-scope local value aliases (`v_local == in_scope_term`), and synthesizes
-// `formal_term == actual_term` when `actual_term` is already in `allowed_values`.
+// and states visible argument bindings in the destination scope.
 machine join_collect_param_and_alias_substs(
     arena: @mutable |sa|::SymbolicPropArena,
     substs: @[ParamSubstitutionRow],
     allowed_values: @[u32],
+    bools: @[JoinTermBoolBinding],
     cursor: u64,
     out_facts: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
     out_reverse: @mutable |dynamic_buffer|::DynamicBuffer<ParamSubstitutionRow>
@@ -4850,8 +4850,9 @@ machine join_collect_param_and_alias_substs(
                 true -> true,
                 false -> {
                     let act_sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(@$arena, row.actual_term_id);
-                    let rev_ok: bool8 = match act_sl.found && act_sl.node.kind == |st|::SCALAR_KIND_VALUE && act_sl.node.a != row.formal_value_id
-                            && !u32_slice_contains(allowed_values, act_sl.node.a, 0u64) {
+                    let distinct_value: bool8 = act_sl.found && act_sl.node.kind == |st|::SCALAR_KIND_VALUE && act_sl.node.a != row.formal_value_id;
+                    let visible: bool8 = distinct_value && u32_slice_contains(allowed_values, act_sl.node.a, 0u64);
+                    let rev_ok: bool8 = match distinct_value && !visible {
                         false -> true,
                         true ->
                             |dynamic_buffer|::push_in_place::<ParamSubstitutionRow>(
@@ -4859,20 +4860,30 @@ machine join_collect_param_and_alias_substs(
                                 ParamSubstitutionRow { formal_value_id: act_sl.node.a, actual_term_id: formal_term }
                             )
                     };
-                    let eq_prop: u32 = match formal_term == row.actual_term_id {
-                        true -> |sa|::SYMBOLIC_NONE,
-                        false -> |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, formal_term, row.actual_term_id)
+                    // A short-circuit stop passes the deciding guard itself. Keep
+                    // guard == literal in the path facts and rename it to the
+                    // result too, so literal pruning survives scope projection.
+                    let fixed_guard: bool8 = visible && substs.length == 1u64;
+                    let holds: bool8 = fixed_guard && join_term_bool_contains(bools, row.actual_term_id, true, 0u64);
+                    let decided: bool8 = holds || (fixed_guard && join_term_bool_contains(bools, row.actual_term_id, false, 0u64));
+                    let argument: u32 = match decided {
+                        true -> |sa|::symbolic_arena_intern_scalar_bool(arena, holds),
+                        false -> row.actual_term_id
                     };
-                    let eq_ok: bool8 = match eq_prop == |sa|::SYMBOLIC_NONE {
+                    let eq_prop: u32 = match formal_term == argument || argument == |sa|::SYMBOLIC_NONE {
+                        true -> |sa|::SYMBOLIC_NONE,
+                        false -> |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, formal_term, argument)
+                    };
+                    let eq_ok: bool8 = match formal_term == argument {
                         true -> true,
-                        false -> join_push_unique_u32(out_facts, eq_prop)
+                        false -> eq_prop != |sa|::SYMBOLIC_NONE && join_push_unique_u32(out_facts, eq_prop)
                     };
                     rev_ok && eq_ok
                 }
             };
             match step_ok {
                 false -> false,
-                true -> join_collect_param_and_alias_substs(arena, substs, allowed_values, cursor + 1u64, out_facts, out_reverse)
+                true -> join_collect_param_and_alias_substs(arena, substs, allowed_values, bools, cursor + 1u64, out_facts, out_reverse)
             }
         }
     };
@@ -5484,7 +5495,16 @@ machine run_expand_arrival_work(
     };
     let param_ok: bool8 = match dec_ok {
         false -> false,
-        true -> join_collect_param_and_alias_substs(arena, substs, allowed_values, 0u64, @mutable work.flat_facts, @mutable work.rev_substs)
+        true ->
+            join_collect_param_and_alias_substs(
+                arena,
+                substs,
+                allowed_values,
+                |dynamic_buffer|::as_slice::<JoinTermBoolBinding>(@work.bools),
+                0u64,
+                @mutable work.flat_facts,
+                @mutable work.rev_substs
+            )
     };
     let expanded: bool8 = match param_ok {
         false -> false,
@@ -14010,7 +14030,15 @@ machine run_expand_arrival_work_with_storage(
         0u64,
         @mutable work.flat_facts
     );
-    let param_ok: bool8 = dec_ok && join_collect_param_and_alias_substs(arena, substs, allowed_values, 0u64, @mutable work.flat_facts, @mutable work.rev_substs);
+    let param_ok: bool8 = dec_ok && join_collect_param_and_alias_substs(
+        arena,
+        substs,
+        allowed_values,
+        |dynamic_buffer|::as_slice::<JoinTermBoolBinding>(@work.bools),
+        0u64,
+        @mutable work.flat_facts,
+        @mutable work.rev_substs
+    );
     let expanded: bool8 = param_ok && join_collect_local_alias_substs(
         @$arena,
         |dynamic_buffer|::as_slice::<u32>(@work.flat_facts),
