@@ -16,6 +16,8 @@ access-vocabulary = { path = "../../../../psi/access/policies" }
 application-identity = { path = "../../../../psi/identities/applications" }
 arena = { path = "../../../../../../foundation/arena" }
 bignum = { path = "../../../../../../foundation/bignum" }
+chi = { path = "../../../../chi", default-features = false }
+chi-admission = { path = "../../../../chi/admission" }
 chi-internal = { path = "../../../../chi/internal" }
 diagnostics = { path = "../../../../../../foundation/diagnostics" }
 language-core = { path = "../../../../foundation/language-core" }

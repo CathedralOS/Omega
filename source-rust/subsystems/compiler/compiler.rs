@@ -70,6 +70,7 @@ use psi_authorization::{
     AuthorizedTerminalArtifact, HostProducerTrust, authorize_terminal_artifact,
 };
 
+pub use chi_to_psi;
 pub use native_compiler::SelectedProviderResult;
 pub use native_compiler::{
     COHORT_ENTRY_ENV_KEY, ComponentSourcePublication, NativeApplicationSettings, NativeEmission,
@@ -448,6 +449,15 @@ fn authorize_current_compilation(
                 .with_refusal_kind(diagnostics::DriverRefusalKind::CompilerOrchestrationFailed),
         ]
     })
+}
+
+/// Authorize a [`chi_to_psi::ChiCompiledProgram`]'s Stage-06-checked [`PublishedPsi`]
+/// for in-process native (`CompileRequest::Native`) or runtime (`CompileRequest::Runtime`)
+/// compilation through [`Program::Psi`].
+pub fn authorize_chi_program(
+    compiled: &chi_to_psi::ChiCompiledProgram,
+) -> Result<AuthorizedTerminalArtifact, Vec<Diagnostic>> {
+    authorize_current_compilation(std::sync::Arc::clone(compiled.psi()))
 }
 
 pub use source_to_psi::{ProofSession, warm_integer_proof_prefix};

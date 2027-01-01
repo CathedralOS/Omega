@@ -25,6 +25,7 @@ pub(crate) mod components;
 pub(crate) mod declare;
 #[path = "elaboration/elaboration.rs"]
 pub mod elaboration;
+pub mod external_chi;
 #[path = "lower/lower.rs"]
 pub(crate) mod lower;
 pub(crate) mod outcome;

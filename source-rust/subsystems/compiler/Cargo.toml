@@ -10,6 +10,7 @@ path = "compiler.rs"
 
 [dependencies]
 artifacts = { path = "foundation/measurements" }
+chi-to-psi = { path = "chi-to-psi" }
 language-core = { path = "foundation/language-core" }
 source-admission = { path = "source-to-chi/representations/source-files/custody" }
 source-provenance = { path = "foundation/source-provenance" }
