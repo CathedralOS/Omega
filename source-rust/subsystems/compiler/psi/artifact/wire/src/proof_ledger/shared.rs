@@ -95,10 +95,10 @@ impl PublicationIndex {
                 continue;
             }
             let mut end = start + 1;
-            while cursor < rows.len()
-                && rows[cursor] as usize == end
-                && mask.is_none_or(|bits| selected(bits, end))
-            {
+            while cursor < rows.len() && rows[cursor] as usize == end {
+                if mask.is_some_and(|bits| !selected(bits, end)) {
+                    break;
+                }
                 end += 1;
                 cursor += 1;
             }
