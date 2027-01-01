@@ -409,3 +409,90 @@ public machine should_lower_destructure_fields(
 ) -> bool8 {
     written_field_count > 0u64
 }
+
+// --- Matrix F.9: NonExhaustive & AuthoredAssembly Stage 03 refusal validators ---
+// Mirrors `source-rust/.../03_symbol-resolved-trees-to-typed-trees/src/side_table/queries/visitors.rs:410-417`
+// and `typed_syntax_side_table.omg` `TYPE_REFUSAL_NON_EXHAUSTIVE` (19) / `TYPE_REFUSAL_AUTHORED_ASSEMBLY` (14).
+
+public const EXHAUSTIVE_OK: u8 = 0u8;
+public const EXHAUSTIVE_ERR_NON_EXHAUSTIVE: u8 = 1u8;
+
+// Validates match exhaustiveness across boolean, sum-variant, and wildcard arms.
+// Empty sums (`variant_count == 0` for `!is_boolean_scrutinee`) are vacuously exhaustive.
+public machine validate_match_exhaustiveness(
+    is_boolean_scrutinee: bool8,
+    has_wildcard: bool8,
+    has_true_arm: bool8,
+    has_false_arm: bool8,
+    covered_variants: @[bool8]
+) -> u8 {
+    let outcome: u8 = match {
+        has_wildcard -> EXHAUSTIVE_OK,
+        is_boolean_scrutinee ->
+            match has_true_arm && has_false_arm {
+                true -> EXHAUSTIVE_OK,
+                false -> EXHAUSTIVE_ERR_NON_EXHAUSTIVE
+            },
+        _ -> check_all_variants(covered_variants, 0u64)
+    };
+    outcome
+
+    machine check_all_variants(
+        covered_variants: @[bool8],
+        cursor: u64
+    ) -> u8
+        requires cursor <= covered_variants.length
+        terminates by covered_variants.length - cursor
+    {
+        let outcome: u8 = match cursor == covered_variants.length {
+            true -> EXHAUSTIVE_OK,
+            false ->
+                match covered_variants[cursor] {
+                    true -> check_all_variants(covered_variants, cursor + 1u64),
+                    false -> EXHAUSTIVE_ERR_NON_EXHAUSTIVE
+                }
+        };
+        outcome
+    }
+}
+
+public const ASM_CHECK_OK: u8 = 0u8;
+public const ASM_CHECK_ERR_INVALID_CONTEXT: u8 = 1u8;
+public const ASM_CHECK_ERR_INVALID_HANDLE: u8 = 2u8;
+public const ASM_CHECK_ERR_INVALID_OPERAND: u8 = 3u8;
+
+// Validates Stage 03 authored-assembly statement context, graph handle, and operand typing.
+public machine validate_authored_assembly_statement(
+    in_executable_body: bool8,
+    has_valid_graph_handle: bool8,
+    operands_typed_ok: bool8
+) -> u8 {
+    let outcome: u8 = match {
+        !in_executable_body -> ASM_CHECK_ERR_INVALID_CONTEXT,
+        !has_valid_graph_handle -> ASM_CHECK_ERR_INVALID_HANDLE,
+        !operands_typed_ok -> ASM_CHECK_ERR_INVALID_OPERAND,
+        _ -> ASM_CHECK_OK
+    };
+    outcome
+}
+
+public const REFUSAL_MSG_NONE: u8 = 0u8;
+public const REFUSAL_MSG_RECORDED: u8 = 1u8;
+public const REFUSAL_MSG_VISITOR_PRECONDITION: u8 = 2u8;
+public const REFUSAL_MSG_INSPECTOR_PRECONDITION: u8 = 3u8;
+public const REFUSAL_MSG_UNKNOWN: u8 = 4u8;
+
+// Exhaustive classifier over Stage 03 `TYPE_REFUSAL_*` kinds (1..35) mirroring
+// `queries/visitors.rs:410-417` (including `AuthoredAssembly` = 14 and `NonExhaustive` = 19).
+public machine classify_type_refusal_message_source(
+    refusal_kind: u8
+) -> u8 {
+    let outcome: u8 = match {
+        refusal_kind == 0u8 -> REFUSAL_MSG_NONE,
+        refusal_kind == 30u8 -> REFUSAL_MSG_VISITOR_PRECONDITION,
+        refusal_kind == 32u8 -> REFUSAL_MSG_INSPECTOR_PRECONDITION,
+        refusal_kind >= 1u8 && refusal_kind <= 35u8 -> REFUSAL_MSG_RECORDED,
+        _ -> REFUSAL_MSG_UNKNOWN
+    };
+    outcome
+}

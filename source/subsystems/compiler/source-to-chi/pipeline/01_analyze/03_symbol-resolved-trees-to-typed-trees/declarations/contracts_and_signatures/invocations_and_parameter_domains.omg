@@ -218,3 +218,890 @@ public machine collect_parameter_domain_constraints(
         outcome
     }
 }
+
+// --- Matrix F.7: Conformance member requires/callback-binder/domain/ensures checks ---
+// Mirrors `source-rust/.../03_symbol-resolved-trees-to-typed-trees/src/side_table/declarations/conformance_checks.rs`.
+
+public data ParamBoundRow [copy] {
+    param_index: u32;
+    is_upper: bool8;
+    bound: u64;
+}
+
+public data RequiresViolationResult [copy] {
+    violated: bool8;
+    param_index: u32;
+    is_upper: bool8;
+    member_bound: u64;
+}
+
+// Mirrors `conformance_checks.rs::conformance_member_requires_violation`:
+// rejects any conformance member precondition that tightens a trait bound
+// (`is_upper && member_bound < trait_bound` or `!is_upper && member_bound > trait_bound`).
+public machine conformance_member_requires_violation(
+    trait_bounds: @[ParamBoundRow],
+    member_bounds: @[ParamBoundRow]
+) -> RequiresViolationResult {
+    scan_member_bounds(trait_bounds, member_bounds, 0u64)
+
+    machine find_matching_trait_bound(
+        trait_bounds: @[ParamBoundRow],
+        param_index: u32,
+        is_upper: bool8,
+        cursor: u64
+    ) -> u64
+        requires cursor <= trait_bounds.length
+        terminates by trait_bounds.length - cursor
+    {
+        let outcome: u64 = match cursor == trait_bounds.length {
+            true -> trait_bounds.length,
+            false -> {
+                let candidate: ParamBoundRow = trait_bounds[cursor];
+                match candidate.param_index == param_index && candidate.is_upper == is_upper {
+                    true -> cursor,
+                    false -> find_matching_trait_bound(trait_bounds, param_index, is_upper, cursor + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan_member_bounds(
+        trait_bounds: @[ParamBoundRow],
+        member_bounds: @[ParamBoundRow],
+        cursor: u64
+    ) -> RequiresViolationResult
+        requires cursor <= member_bounds.length
+        terminates by member_bounds.length - cursor
+    {
+        let outcome: RequiresViolationResult = match cursor == member_bounds.length {
+            true -> RequiresViolationResult {
+                    violated: false,
+                    param_index: 0u32,
+                    is_upper: false,
+                    member_bound: 0u64
+                },
+            false -> {
+                let member_row: ParamBoundRow = member_bounds[cursor];
+                let trait_index: u64 = find_matching_trait_bound(trait_bounds, member_row.param_index, member_row.is_upper, 0u64);
+                let tightened: bool8 = match trait_index < trait_bounds.length {
+                    false -> false,
+                    true -> {
+                        let trait_row: ParamBoundRow = trait_bounds[trait_index];
+                        (member_row.is_upper && member_row.bound < trait_row.bound) || (!member_row.is_upper && member_row.bound > trait_row.bound)
+                    }
+                };
+                match tightened {
+                    true ->
+                        RequiresViolationResult {
+                            violated: true,
+                            param_index: member_row.param_index,
+                            is_upper: member_row.is_upper,
+                            member_bound: member_row.bound
+                        },
+                    false -> scan_member_bounds(trait_bounds, member_bounds, cursor + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public const TREF_DOM_PLAIN: u8 = 0u8;
+public const TREF_DOM_CONSTRAINED: u8 = 1u8;
+public const TREF_DOM_GENERIC: u8 = 2u8;
+public const TREF_DOM_REFERENCE: u8 = 3u8;
+public const TREF_DOM_SLICE: u8 = 4u8;
+public const TREF_DOM_FIXED_ARRAY: u8 = 5u8;
+
+public data DomainConstraintSlot [copy] {
+    domain_symbol: u32;
+    arg_start: u32;
+    arg_count: u32;
+}
+
+public data TypeRefDomainNode [copy] {
+    kind: u8;
+    constraint_start: u32;
+    constraint_count: u32;
+    child_start: u32;
+    child_count: u32;
+    base_index: u32;
+    valid: bool8;
+}
+
+// Mirrors `conformance_checks.rs::type_ref_has_domain_constraint` (depth cap 12, fail-closed).
+public machine type_ref_has_domain_constraint(
+    nodes: @[TypeRefDomainNode],
+    node_index: u32,
+    remaining_depth: u8
+) -> bool8 {
+    mutable work_nodes: [u32; 64];
+    mutable work_depths: [u8; 64];
+    work_nodes[0] = node_index;
+    work_depths[0] = remaining_depth;
+    step(nodes, @mutable work_nodes[..], @mutable work_depths[..], 1u64, 256u64)
+
+    machine push_children(
+        work_nodes: @mutable [u32],
+        work_depths: @mutable [u8],
+        stack_len: u64,
+        child_start: u64,
+        child_count: u64,
+        offset: u64,
+        next_depth: u8,
+        node_limit: u64
+    ) -> u64
+        requires offset <= child_count && stack_len <= work_nodes.length && work_nodes.length == work_depths.length
+        terminates by child_count - offset
+    {
+        let outcome: u64 = match offset == child_count {
+            true -> stack_len,
+            false -> {
+                let child_idx: u64 = child_start +| offset;
+                match child_idx >= node_limit || child_idx > 4294967295u64 || stack_len >= work_nodes.length {
+                    true -> 65u64,
+                    false -> {
+                        work_nodes[stack_len] = child_idx as u32;
+                        work_depths[stack_len] = next_depth;
+                        push_children(work_nodes, work_depths, stack_len + 1u64, child_start, child_count, offset + 1u64, next_depth, node_limit)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine step(
+        nodes: @[TypeRefDomainNode],
+        work_nodes: @mutable [u32],
+        work_depths: @mutable [u8],
+        stack_len: u64,
+        budget: u64
+    ) -> bool8
+        requires stack_len <= work_nodes.length && work_nodes.length == work_depths.length
+        terminates by budget
+    {
+        let outcome: bool8 = match {
+            stack_len == 0u64 -> false,
+            budget == 0u64 -> true,
+            _ -> {
+                let top: u64 = stack_len - 1u64;
+                let cur_idx: u64 = work_nodes[top] as u64;
+                let cur_depth: u8 = work_depths[top];
+                match cur_depth == 0u8 || cur_idx >= nodes.length {
+                    true -> true,
+                    false -> {
+                        let node: TypeRefDomainNode = nodes[cur_idx];
+                        match !node.valid {
+                            true -> step(nodes, work_nodes, work_depths, top, budget - 1u64),
+                            false ->
+                                match {
+                                    node.kind == TREF_DOM_PLAIN -> step(nodes, work_nodes, work_depths, top, budget - 1u64),
+                                    node.kind == TREF_DOM_CONSTRAINED -> true,
+                                    node.kind == TREF_DOM_REFERENCE || node.kind == TREF_DOM_SLICE || node.kind == TREF_DOM_FIXED_ARRAY -> {
+                                        work_nodes[top] = node.base_index;
+                                        work_depths[top] = cur_depth - 1u8;
+                                        step(nodes, work_nodes, work_depths, stack_len, budget - 1u64)
+                                    },
+                                    node.kind == TREF_DOM_GENERIC -> {
+                                        let next_len: u64 = push_children(
+                                            work_nodes,
+                                            work_depths,
+                                            top,
+                                            node.child_start as u64,
+                                            node.child_count as u64,
+                                            0u64,
+                                            cur_depth - 1u8,
+                                            nodes.length
+                                        );
+                                        match next_len <= work_nodes.length {
+                                            true -> step(nodes, work_nodes, work_depths, next_len, budget - 1u64),
+                                            false -> true
+                                        }
+                                    },
+                                    _ -> true
+                                }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Mirrors `conformance_checks.rs::type_ref_domains_compatible` (depth cap 12, fail-closed).
+public machine type_ref_domains_compatible(
+    expected_nodes: @[TypeRefDomainNode],
+    actual_nodes: @[TypeRefDomainNode],
+    expected_constraints: @[DomainConstraintSlot],
+    actual_constraints: @[DomainConstraintSlot],
+    expected_arg_types: @[u32],
+    actual_arg_types: @[u32],
+    expected_index: u32,
+    actual_index: u32,
+    remaining_depth: u8
+) -> bool8 {
+    mutable work_exp: [u32; 64];
+    mutable work_act: [u32; 64];
+    mutable work_depths: [u8; 64];
+    work_exp[0] = expected_index;
+    work_act[0] = actual_index;
+    work_depths[0] = remaining_depth;
+    step(
+        expected_nodes,
+        actual_nodes,
+        expected_constraints,
+        actual_constraints,
+        expected_arg_types,
+        actual_arg_types,
+        @mutable work_exp[..],
+        @mutable work_act[..],
+        @mutable work_depths[..],
+        1u64,
+        256u64
+    )
+
+    machine compare_arg_types(
+        expected_arg_types: @[u32],
+        actual_arg_types: @[u32],
+        exp_start: u64,
+        act_start: u64,
+        count: u64,
+        offset: u64
+    ) -> bool8
+        requires offset <= count
+        terminates by count - offset
+    {
+        let outcome: bool8 = match offset == count {
+            true -> true,
+            false -> {
+                let exp_pos: u64 = exp_start +| offset;
+                let act_pos: u64 = act_start +| offset;
+                match exp_pos < expected_arg_types.length && act_pos < actual_arg_types.length && expected_arg_types[exp_pos] == actual_arg_types[act_pos] {
+                    true -> compare_arg_types(expected_arg_types, actual_arg_types, exp_start, act_start, count, offset + 1u64),
+                    false -> false
+                }
+            }
+        };
+        outcome
+    }
+
+    machine compare_constraints(
+        expected_constraints: @[DomainConstraintSlot],
+        actual_constraints: @[DomainConstraintSlot],
+        expected_arg_types: @[u32],
+        actual_arg_types: @[u32],
+        exp_start: u64,
+        act_start: u64,
+        count: u64,
+        offset: u64
+    ) -> bool8
+        requires offset <= count
+        terminates by count - offset
+    {
+        let outcome: bool8 = match offset == count {
+            true -> true,
+            false -> {
+                let exp_pos: u64 = exp_start +| offset;
+                let act_pos: u64 = act_start +| offset;
+                match exp_pos < expected_constraints.length && act_pos < actual_constraints.length {
+                    false -> false,
+                    true -> {
+                        let exp_slot: DomainConstraintSlot = expected_constraints[exp_pos];
+                        let act_slot: DomainConstraintSlot = actual_constraints[act_pos];
+                        let match_ok: bool8 = exp_slot.domain_symbol != 0u32 && exp_slot.domain_symbol == act_slot.domain_symbol && exp_slot.arg_count == act_slot.arg_count
+                            && compare_arg_types(
+                            expected_arg_types,
+                            actual_arg_types,
+                            exp_slot.arg_start as u64,
+                            act_slot.arg_start as u64,
+                            exp_slot.arg_count as u64,
+                            0u64
+                        );
+                        match match_ok {
+                            true ->
+                                compare_constraints(
+                                    expected_constraints,
+                                    actual_constraints,
+                                    expected_arg_types,
+                                    actual_arg_types,
+                                    exp_start,
+                                    act_start,
+                                    count,
+                                    offset + 1u64
+                                ),
+                            false -> false
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine push_generic_pairs(
+        work_exp: @mutable [u32],
+        work_act: @mutable [u32],
+        work_depths: @mutable [u8],
+        stack_len: u64,
+        exp_start: u64,
+        act_start: u64,
+        count: u64,
+        offset: u64,
+        next_depth: u8,
+        exp_limit: u64,
+        act_limit: u64
+    ) -> u64
+        requires offset <= count && stack_len <= work_exp.length && work_exp.length == work_act.length && work_exp.length == work_depths.length
+        terminates by count - offset
+    {
+        let outcome: u64 = match offset == count {
+            true -> stack_len,
+            false -> {
+                let exp_pos: u64 = exp_start +| offset;
+                let act_pos: u64 = act_start +| offset;
+                match exp_pos >= exp_limit || act_pos >= act_limit || exp_pos > 4294967295u64 || act_pos > 4294967295u64 || stack_len >= work_exp.length {
+                    true -> 65u64,
+                    false -> {
+                        work_exp[stack_len] = exp_pos as u32;
+                        work_act[stack_len] = act_pos as u32;
+                        work_depths[stack_len] = next_depth;
+                        push_generic_pairs(
+                            work_exp,
+                            work_act,
+                            work_depths,
+                            stack_len + 1u64,
+                            exp_start,
+                            act_start,
+                            count,
+                            offset + 1u64,
+                            next_depth,
+                            exp_limit,
+                            act_limit
+                        )
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine step(
+        expected_nodes: @[TypeRefDomainNode],
+        actual_nodes: @[TypeRefDomainNode],
+        expected_constraints: @[DomainConstraintSlot],
+        actual_constraints: @[DomainConstraintSlot],
+        expected_arg_types: @[u32],
+        actual_arg_types: @[u32],
+        work_exp: @mutable [u32],
+        work_act: @mutable [u32],
+        work_depths: @mutable [u8],
+        stack_len: u64,
+        budget: u64
+    ) -> bool8
+        requires stack_len <= work_exp.length && work_exp.length == work_act.length && work_exp.length == work_depths.length
+        terminates by budget
+    {
+        let outcome: bool8 = match {
+            stack_len == 0u64 -> true,
+            budget == 0u64 -> false,
+            _ -> {
+                let top: u64 = stack_len - 1u64;
+                let exp_idx: u32 = work_exp[top];
+                let act_idx: u32 = work_act[top];
+                let cur_depth: u8 = work_depths[top];
+                let exp_slot: u64 = exp_idx as u64;
+                let act_slot: u64 = act_idx as u64;
+                match cur_depth == 0u8 || exp_slot >= expected_nodes.length || act_slot >= actual_nodes.length {
+                    true -> false,
+                    false -> {
+                        let exp_node: TypeRefDomainNode = expected_nodes[exp_slot];
+                        let act_node: TypeRefDomainNode = actual_nodes[act_slot];
+                        match {
+                            !exp_node.valid && !act_node.valid ->
+                                step(
+                                    expected_nodes,
+                                    actual_nodes,
+                                    expected_constraints,
+                                    actual_constraints,
+                                    expected_arg_types,
+                                    actual_arg_types,
+                                    work_exp,
+                                    work_act,
+                                    work_depths,
+                                    top,
+                                    budget - 1u64
+                                ),
+                            !exp_node.valid && act_node.valid ->
+                                match !type_ref_has_domain_constraint(actual_nodes, act_idx, cur_depth - 1u8) {
+                                    true ->
+                                        step(
+                                            expected_nodes,
+                                            actual_nodes,
+                                            expected_constraints,
+                                            actual_constraints,
+                                            expected_arg_types,
+                                            actual_arg_types,
+                                            work_exp,
+                                            work_act,
+                                            work_depths,
+                                            top,
+                                            budget - 1u64
+                                        ),
+                                    false -> false
+                                },
+                            exp_node.valid && !act_node.valid ->
+                                match !type_ref_has_domain_constraint(expected_nodes, exp_idx, cur_depth - 1u8) {
+                                    true ->
+                                        step(
+                                            expected_nodes,
+                                            actual_nodes,
+                                            expected_constraints,
+                                            actual_constraints,
+                                            expected_arg_types,
+                                            actual_arg_types,
+                                            work_exp,
+                                            work_act,
+                                            work_depths,
+                                            top,
+                                            budget - 1u64
+                                        ),
+                                    false -> false
+                                },
+                            exp_node.kind == TREF_DOM_CONSTRAINED && act_node.kind == TREF_DOM_CONSTRAINED -> {
+                                let ok_here: bool8 = exp_node.constraint_count == act_node.constraint_count && compare_constraints(
+                                    expected_constraints,
+                                    actual_constraints,
+                                    expected_arg_types,
+                                    actual_arg_types,
+                                    exp_node.constraint_start as u64,
+                                    act_node.constraint_start as u64,
+                                    exp_node.constraint_count as u64,
+                                    0u64
+                                );
+                                match ok_here {
+                                    false -> false,
+                                    true -> {
+                                        work_exp[top] = exp_node.base_index;
+                                        work_act[top] = act_node.base_index;
+                                        work_depths[top] = cur_depth - 1u8;
+                                        step(
+                                            expected_nodes,
+                                            actual_nodes,
+                                            expected_constraints,
+                                            actual_constraints,
+                                            expected_arg_types,
+                                            actual_arg_types,
+                                            work_exp,
+                                            work_act,
+                                            work_depths,
+                                            stack_len,
+                                            budget - 1u64
+                                        )
+                                    }
+                                }
+                            },
+                            exp_node.kind == TREF_DOM_CONSTRAINED || act_node.kind == TREF_DOM_CONSTRAINED -> false,
+                            exp_node.kind == TREF_DOM_GENERIC && act_node.kind == TREF_DOM_GENERIC ->
+                                match exp_node.child_count == act_node.child_count {
+                                    false -> false,
+                                    true -> {
+                                        let next_len: u64 = push_generic_pairs(
+                                            work_exp,
+                                            work_act,
+                                            work_depths,
+                                            top,
+                                            exp_node.child_start as u64,
+                                            act_node.child_start as u64,
+                                            exp_node.child_count as u64,
+                                            0u64,
+                                            cur_depth - 1u8,
+                                            expected_nodes.length,
+                                            actual_nodes.length
+                                        );
+                                        match next_len <= work_exp.length {
+                                            true ->
+                                                step(
+                                                    expected_nodes,
+                                                    actual_nodes,
+                                                    expected_constraints,
+                                                    actual_constraints,
+                                                    expected_arg_types,
+                                                    actual_arg_types,
+                                                    work_exp,
+                                                    work_act,
+                                                    work_depths,
+                                                    next_len,
+                                                    budget - 1u64
+                                                ),
+                                            false -> false
+                                        }
+                                    }
+                                },
+                            (exp_node.kind == TREF_DOM_REFERENCE && act_node.kind == TREF_DOM_REFERENCE) || (exp_node.kind == TREF_DOM_SLICE && act_node.kind == TREF_DOM_SLICE) || (exp_node.kind == TREF_DOM_FIXED_ARRAY && act_node.kind == TREF_DOM_FIXED_ARRAY) -> {
+                                work_exp[top] = exp_node.base_index;
+                                work_act[top] = act_node.base_index;
+                                work_depths[top] = cur_depth - 1u8;
+                                step(
+                                    expected_nodes,
+                                    actual_nodes,
+                                    expected_constraints,
+                                    actual_constraints,
+                                    expected_arg_types,
+                                    actual_arg_types,
+                                    work_exp,
+                                    work_act,
+                                    work_depths,
+                                    stack_len,
+                                    budget - 1u64
+                                )
+                            },
+                            exp_node.kind == TREF_DOM_PLAIN && act_node.kind == TREF_DOM_PLAIN ->
+                                step(
+                                    expected_nodes,
+                                    actual_nodes,
+                                    expected_constraints,
+                                    actual_constraints,
+                                    expected_arg_types,
+                                    actual_arg_types,
+                                    work_exp,
+                                    work_act,
+                                    work_depths,
+                                    top,
+                                    budget - 1u64
+                                ),
+                            _ ->
+                                match !type_ref_has_domain_constraint(expected_nodes, exp_idx, cur_depth - 1u8) && !type_ref_has_domain_constraint(
+                                        actual_nodes,
+                                        act_idx,
+                                        cur_depth - 1u8
+                                    ) {
+                                    true ->
+                                        step(
+                                            expected_nodes,
+                                            actual_nodes,
+                                            expected_constraints,
+                                            actual_constraints,
+                                            expected_arg_types,
+                                            actual_arg_types,
+                                            work_exp,
+                                            work_act,
+                                            work_depths,
+                                            top,
+                                            budget - 1u64
+                                        ),
+                                    false -> false
+                                }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Mirrors `conformance_checks.rs::conformance_member_domains_compatible`:
+// checks every parameter pair and the return type reference for domain compatibility.
+public machine conformance_member_domains_compatible(
+    expected_nodes: @[TypeRefDomainNode],
+    actual_nodes: @[TypeRefDomainNode],
+    expected_constraints: @[DomainConstraintSlot],
+    actual_constraints: @[DomainConstraintSlot],
+    expected_arg_types: @[u32],
+    actual_arg_types: @[u32],
+    expected_param_refs: @[u32],
+    actual_param_refs: @[u32],
+    expected_return_ref: u32,
+    actual_return_ref: u32
+) -> bool8 {
+    let params_ok: bool8 = match expected_param_refs.length != actual_param_refs.length {
+        true -> true,
+        false ->
+            check_params(
+                expected_nodes,
+                actual_nodes,
+                expected_constraints,
+                actual_constraints,
+                expected_arg_types,
+                actual_arg_types,
+                expected_param_refs,
+                actual_param_refs,
+                0u64
+            )
+    };
+    params_ok && type_ref_domains_compatible(
+        expected_nodes,
+        actual_nodes,
+        expected_constraints,
+        actual_constraints,
+        expected_arg_types,
+        actual_arg_types,
+        expected_return_ref,
+        actual_return_ref,
+        13u8
+    )
+
+    machine check_params(
+        expected_nodes: @[TypeRefDomainNode],
+        actual_nodes: @[TypeRefDomainNode],
+        expected_constraints: @[DomainConstraintSlot],
+        actual_constraints: @[DomainConstraintSlot],
+        expected_arg_types: @[u32],
+        actual_arg_types: @[u32],
+        expected_param_refs: @[u32],
+        actual_param_refs: @[u32],
+        cursor: u64
+    ) -> bool8
+        requires cursor <= expected_param_refs.length && expected_param_refs.length == actual_param_refs.length
+        terminates by expected_param_refs.length - cursor
+    {
+        let outcome: bool8 = match cursor == expected_param_refs.length {
+            true -> true,
+            false ->
+                match type_ref_domains_compatible(
+                        expected_nodes,
+                        actual_nodes,
+                        expected_constraints,
+                        actual_constraints,
+                        expected_arg_types,
+                        actual_arg_types,
+                        expected_param_refs[cursor],
+                        actual_param_refs[cursor],
+                        13u8
+                    ) {
+                    true ->
+                        check_params(
+                            expected_nodes,
+                            actual_nodes,
+                            expected_constraints,
+                            actual_constraints,
+                            expected_arg_types,
+                            actual_arg_types,
+                            expected_param_refs,
+                            actual_param_refs,
+                            cursor + 1u64
+                        ),
+                    false -> false
+                }
+        };
+        outcome
+    }
+}
+
+public const CALLBACK_BINDER_OK: u8 = 0u8;
+public const CALLBACK_BINDER_RETURN_MISMATCH: u8 = 1u8;
+public const CALLBACK_BINDER_ARITY_MISMATCH: u8 = 2u8;
+public const CALLBACK_BINDER_PARAM_MISMATCH: u8 = 3u8;
+
+public data CanonicalCallbackBinder [copy] {
+    param_start: u32;
+    param_count: u32;
+    return_type: u32;
+    valid: bool8;
+}
+
+// Mirrors `conformance_checks.rs::check_conformance_member_callback_binders`.
+public machine check_conformance_member_callback_binder(
+    expected_binder: CanonicalCallbackBinder,
+    member_binder: CanonicalCallbackBinder,
+    expected_param_types: @[u32],
+    member_param_types: @[u32]
+) -> u8 {
+    let outcome: u8 = match {
+        !expected_binder.valid || !member_binder.valid -> CALLBACK_BINDER_OK,
+        expected_binder.return_type != member_binder.return_type -> CALLBACK_BINDER_RETURN_MISMATCH,
+        expected_binder.param_count != member_binder.param_count -> CALLBACK_BINDER_ARITY_MISMATCH,
+        _ ->
+            compare_binder_params(
+                expected_param_types,
+                member_param_types,
+                expected_binder.param_start as u64,
+                member_binder.param_start as u64,
+                expected_binder.param_count as u64,
+                0u64
+            )
+    };
+    outcome
+
+    machine compare_binder_params(
+        expected_param_types: @[u32],
+        member_param_types: @[u32],
+        exp_start: u64,
+        mem_start: u64,
+        count: u64,
+        offset: u64
+    ) -> u8
+        requires offset <= count
+        terminates by count - offset
+    {
+        let outcome: u8 = match offset == count {
+            true -> CALLBACK_BINDER_OK,
+            false -> {
+                let exp_pos: u64 = exp_start +| offset;
+                let mem_pos: u64 = mem_start +| offset;
+                match exp_pos < expected_param_types.length && mem_pos < member_param_types.length && expected_param_types[exp_pos] == member_param_types[mem_pos] {
+                    true -> compare_binder_params(expected_param_types, member_param_types, exp_start, mem_start, count, offset + 1u64),
+                    false -> CALLBACK_BINDER_PARAM_MISMATCH
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public const NORM_EXPR_RESULT: u8 = 0u8;
+public const NORM_EXPR_PARAM: u8 = 1u8;
+public const NORM_EXPR_INT: u8 = 2u8;
+public const NORM_EXPR_BOOL: u8 = 3u8;
+public const NORM_EXPR_BINARY: u8 = 4u8;
+public const NORM_EXPR_OTHER: u8 = 5u8;
+
+public data NormExprRow [copy] {
+    kind: u8;
+    op_or_param: u32;
+    left_index: u32;
+    right_index: u32;
+    literal_u64: u64;
+}
+
+// Mirrors `conformance_checks.rs::collect_normalized_ensures_conjuncts` structural
+// comparison via a bounded iterative worklist (fail-closed on `NORM_EXPR_OTHER`,
+// unknown tags, stack overflow, or budget exhaustion).
+public machine norm_exprs_equal(
+    expected_nodes: @[NormExprRow],
+    supplied_nodes: @[NormExprRow],
+    expected_index: u32,
+    supplied_index: u32,
+    remaining_depth: u8
+) -> bool8 {
+    mutable work_exp: [u32; 64];
+    mutable work_sup: [u32; 64];
+    mutable work_depths: [u8; 64];
+    work_exp[0] = expected_index;
+    work_sup[0] = supplied_index;
+    work_depths[0] = remaining_depth;
+    step(expected_nodes, supplied_nodes, @mutable work_exp[..], @mutable work_sup[..], @mutable work_depths[..], 1u64, 256u64)
+
+    machine step(
+        expected_nodes: @[NormExprRow],
+        supplied_nodes: @[NormExprRow],
+        work_exp: @mutable [u32],
+        work_sup: @mutable [u32],
+        work_depths: @mutable [u8],
+        stack_len: u64,
+        budget: u64
+    ) -> bool8
+        requires stack_len <= work_exp.length && work_exp.length == work_sup.length && work_exp.length == work_depths.length
+        terminates by budget
+    {
+        let outcome: bool8 = match {
+            stack_len == 0u64 -> true,
+            budget == 0u64 -> false,
+            _ -> {
+                let top: u64 = stack_len - 1u64;
+                let exp_slot: u64 = work_exp[top] as u64;
+                let sup_slot: u64 = work_sup[top] as u64;
+                let cur_depth: u8 = work_depths[top];
+                match cur_depth == 0u8 || exp_slot >= expected_nodes.length || sup_slot >= supplied_nodes.length {
+                    true -> false,
+                    false -> {
+                        let exp_row: NormExprRow = expected_nodes[exp_slot];
+                        let sup_row: NormExprRow = supplied_nodes[sup_slot];
+                        match exp_row.kind == sup_row.kind {
+                            false -> false,
+                            true ->
+                                match {
+                                    exp_row.kind == NORM_EXPR_RESULT ->
+                                        step(expected_nodes, supplied_nodes, work_exp, work_sup, work_depths, top, budget - 1u64),
+                                    exp_row.kind == NORM_EXPR_PARAM ->
+                                        match exp_row.op_or_param == sup_row.op_or_param {
+                                            true -> step(expected_nodes, supplied_nodes, work_exp, work_sup, work_depths, top, budget - 1u64),
+                                            false -> false
+                                        },
+                                    exp_row.kind == NORM_EXPR_INT || exp_row.kind == NORM_EXPR_BOOL ->
+                                        match exp_row.literal_u64 == sup_row.literal_u64 {
+                                            true -> step(expected_nodes, supplied_nodes, work_exp, work_sup, work_depths, top, budget - 1u64),
+                                            false -> false
+                                        },
+                                    exp_row.kind == NORM_EXPR_BINARY ->
+                                        match exp_row.op_or_param == sup_row.op_or_param && stack_len < work_exp.length {
+                                            false -> false,
+                                            true -> {
+                                                let next_depth: u8 = cur_depth - 1u8;
+                                                work_exp[top] = exp_row.left_index;
+                                                work_sup[top] = sup_row.left_index;
+                                                work_depths[top] = next_depth;
+                                                work_exp[stack_len] = exp_row.right_index;
+                                                work_sup[stack_len] = sup_row.right_index;
+                                                work_depths[stack_len] = next_depth;
+                                                step(expected_nodes, supplied_nodes, work_exp, work_sup, work_depths, stack_len + 1u64, budget - 1u64)
+                                            }
+                                        },
+                                    exp_row.kind == NORM_EXPR_OTHER -> false,
+                                    _ -> false
+                                }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Mirrors `conformance_checks.rs::check_const_callable_ensures_for_signature`:
+// every expected normalized `ensures` conjunct must be satisfied by a matching
+// supplied normalized `ensures` conjunct.
+public machine check_const_callable_ensures_satisfied(
+    expected_roots: @[u32],
+    supplied_roots: @[u32],
+    expected_nodes: @[NormExprRow],
+    supplied_nodes: @[NormExprRow]
+) -> bool8 {
+    scan_expected(expected_roots, supplied_roots, expected_nodes, supplied_nodes, 0u64)
+
+    machine has_matching_supplied(
+        supplied_roots: @[u32],
+        expected_nodes: @[NormExprRow],
+        supplied_nodes: @[NormExprRow],
+        expected_root: u32,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= supplied_roots.length
+        terminates by supplied_roots.length - cursor
+    {
+        let outcome: bool8 = match cursor == supplied_roots.length {
+            true -> false,
+            false ->
+                match norm_exprs_equal(expected_nodes, supplied_nodes, expected_root, supplied_roots[cursor], 16u8) {
+                    true -> true,
+                    false -> has_matching_supplied(supplied_roots, expected_nodes, supplied_nodes, expected_root, cursor + 1u64)
+                }
+        };
+        outcome
+    }
+
+    machine scan_expected(
+        expected_roots: @[u32],
+        supplied_roots: @[u32],
+        expected_nodes: @[NormExprRow],
+        supplied_nodes: @[NormExprRow],
+        cursor: u64
+    ) -> bool8
+        requires cursor <= expected_roots.length
+        terminates by expected_roots.length - cursor
+    {
+        let outcome: bool8 = match cursor == expected_roots.length {
+            true -> true,
+            false ->
+                match has_matching_supplied(supplied_roots, expected_nodes, supplied_nodes, expected_roots[cursor], 0u64) {
+                    true -> scan_expected(expected_roots, supplied_roots, expected_nodes, supplied_nodes, cursor + 1u64),
+                    false -> false
+                }
+        };
+        outcome
+    }
+}
