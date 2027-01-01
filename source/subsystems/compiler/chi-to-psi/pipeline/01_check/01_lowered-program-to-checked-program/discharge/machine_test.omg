@@ -7214,6 +7214,28 @@ public machine test_p1_s06a_machine_discharge_parity_twins()
         };
     }
 
+    machine prepare_crash_premise(
+        tables: @mutable |sym_tables|::WaveCheckTables,
+        mode: u8,
+        parameter: u32,
+        block_id: u32
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        let integer_type: u32 = intern_u64_ity(@mutable tables.body_props);
+        let scalar_type: u32 = intern_u64_sty(@mutable tables.body_props);
+        match mode == 1u8 {
+            true -> {
+                let value: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable tables.body_props, parameter, scalar_type);
+                let zero: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable tables.body_props, integer_type, 0u64, false);
+                let equal: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable tables.body_props, |sa|::PROP_NODE_EQUAL, value, zero);
+                assert_coord(push_entry_knowledge(tables, equal, block_id as u64) != 0u32);
+            },
+            false -> {}
+        };
+    }
+
     machine run_crash_coverage_case(
         mode: u8,
         expect_ok: bool8
@@ -7288,23 +7310,8 @@ public machine test_p1_s06a_machine_discharge_parity_twins()
 
                                 let val_start: u32 = |prep|::u64_to_u32_clamped(program.wave_tables.values.length);
                                 let ok_v: bool8 = |sym_tables|::wave_tables_push_value(@mutable program.wave_tables, test_param_value_row(0u64)) != 0u32;
-                                let u64_ity: u32 = intern_u64_ity(@mutable program.wave_tables.body_props);
-                                let u64_sty: u32 = intern_u64_sty(@mutable program.wave_tables.body_props);
                                 let know_start: u32 = |prep|::u64_to_u32_clamped(program.wave_tables.knowledge.rows.length);
-                                match mode == 1u8 {
-                                    true -> {
-                                        let pt: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable program.wave_tables.body_props, i_param, u64_sty);
-                                        let zt: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable program.wave_tables.body_props, u64_ity, 0u64, false);
-                                        let eq_p: u32 = |sa|::symbolic_arena_intern_scalar_relation(
-                                            @mutable program.wave_tables.body_props,
-                                            |sa|::PROP_NODE_EQUAL,
-                                            pt,
-                                            zt
-                                        );
-                                        _ = push_entry_knowledge(@mutable program.wave_tables, eq_p, b0 as u64);
-                                    },
-                                    false -> {}
-                                };
+                                prepare_crash_premise(@mutable program.wave_tables, mode, i_param, b0);
                                 let know_len: u32 = |prep|::u64_to_u32_clamped(program.wave_tables.knowledge.rows.length) -| know_start;
                                 let obl_start: u32 = |prep|::u64_to_u32_clamped(program.wave_tables.obligations.rows.length);
                                 _ = |lp_obl|::obligation_table_push(
