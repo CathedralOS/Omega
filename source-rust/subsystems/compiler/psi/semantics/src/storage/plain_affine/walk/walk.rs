@@ -38,46 +38,57 @@ pub(super) struct Walked {
     pub(super) stops_without_claims: bool,
 }
 
-/// Exact membership of the extracted value and its replacement is checked by
-/// structural qualification validation. A domain with separate content custody
-/// or operation authority needs more than membership to restore the owner.
-fn whole_memberships_allow_restoration(
+/// Looks up the per-domain whole-referent restoration flags (content projection,
+/// access policy rules, or incomplete closure) across `domain_id` and its
+/// transitive `required_domain_closure`.
+fn domain_restoration_flags(
     module: Option<&terminal_psi::TerminalModule>,
-    cached: Option<&[bool]>,
-    domains: &[semantic_vocabulary::StructuralDomainId],
-) -> bool {
-    if domains.is_empty() {
-        return true;
-    }
+    cached: Option<&[u8]>,
+    domain_id: semantic_vocabulary::StructuralDomainId,
+) -> u8 {
     if let Some(table) = cached
         && !table.is_empty()
     {
-        return domains.iter().all(|id| {
-            usize::try_from(id.get() - 1)
-                .ok()
-                .and_then(|slot| table.get(slot))
-                .copied()
-                .unwrap_or(false)
-        });
+        return usize::try_from(domain_id.get() - 1)
+            .ok()
+            .and_then(|slot| table.get(slot))
+            .copied()
+            .unwrap_or(DOMAIN_RESTORATION_INCOMPLETE_CLOSURE);
     }
-    let simple = |row: &terminal_psi::StructuralDomainDeclaration| {
-        row.content_projection.is_none()
-            && !row
-                .access_policy
-                .as_ref()
-                .is_some_and(|plan| plan.has_operation_rules())
+    let Some(module) = module else {
+        return DOMAIN_RESTORATION_INCOMPLETE_CLOSURE;
     };
-    domains.iter().all(|id| {
-        module.is_some_and(|module| {
-            module.structural_domain(*id).is_some_and(|row| {
-                simple(row)
-                    && (row.has_no_required_memberships()
-                        || row
-                            .required_domain_closure(&module.types.structural_domains)
-                            .is_some_and(|required| required.into_iter().all(simple)))
-            })
-        })
-    })
+    let Some(row) = module.structural_domain(domain_id) else {
+        return DOMAIN_RESTORATION_INCOMPLETE_CLOSURE;
+    };
+    let direct_flags = |entry: &terminal_psi::StructuralDomainDeclaration| -> u8 {
+        let mut mask = 0u8;
+        if entry.content_projection.is_some() {
+            mask |= DOMAIN_RESTORATION_CONTENT_PROJECTION;
+        }
+        if entry
+            .access_policy
+            .as_ref()
+            .is_some_and(|plan| plan.has_operation_rules())
+        {
+            mask |= DOMAIN_RESTORATION_ACCESS_POLICY;
+        }
+        mask
+    };
+    let mut mask = direct_flags(row);
+    if !row.has_no_required_memberships() {
+        match row.required_domain_closure(&module.types.structural_domains) {
+            Some(required) => {
+                for member in required {
+                    mask |= direct_flags(member);
+                }
+            }
+            None => {
+                mask |= DOMAIN_RESTORATION_INCOMPLETE_CLOSURE;
+            }
+        }
+    }
+    mask
 }
 
 #[cfg(test)]
@@ -254,9 +265,11 @@ pub(super) fn walk_with_publication_body(
     let place_count = machine.structural_places.len();
     arena.contracts.clear();
     arena.contracts.resize(place_count, None);
-    // Read static whole-origin flags once with declarations; loan access stays separate.
+    // Record each place's whole-referent restoration qualification and custody contract.
     arena.whole_restoration.clear();
-    arena.whole_restoration.resize(place_count, true);
+    arena
+        .whole_restoration
+        .resize(place_count, WholeRestorationContract::PLAIN);
     arena.qualified.clear();
     arena.qualified.resize(place_count, Decomposition::Plain);
     arena.carried.clear();
@@ -283,14 +296,14 @@ pub(super) fn walk_with_publication_body(
             .protect(path);
         Ok(())
     };
-    let mut exclude_whole = |place: PlaceId| -> Result<(), Error> {
-        *whole_restoration
-            .get_mut(index(place.get())?)
-            .ok_or(Error::malformed(
-                "whole-origin contract is outside the machine",
-            ))? = false;
-        Ok(())
-    };
+    fn whole_restoration_slot(
+        slots: &mut [WholeRestorationContract],
+        place: PlaceId,
+    ) -> Result<&mut WholeRestorationContract, Error> {
+        slots.get_mut(index(place.get())?).ok_or(Error::malformed(
+            "whole-origin contract is outside the machine",
+        ))
+    }
     let mut insert_contract = |place: PlaceId,
                                structural_type,
                                multiplicity,
@@ -310,7 +323,7 @@ pub(super) fn walk_with_publication_body(
         }
         Ok(())
     };
-    let whole_restoration_domains = walks.and_then(MachineAffine::domain_allows_whole_restoration);
+    let whole_restoration_domains = walks.and_then(MachineAffine::domain_whole_restoration_flags);
     // Block parameters can keep a producer's stricter multiplicity (e.g. an affine shared
     // reference while it owns its loan); every arrival must pass it whole
     // (`validate_carried_permissions`).
@@ -320,17 +333,38 @@ pub(super) fn walk_with_publication_body(
         .iter()
         .chain((0..block_count).flat_map(|slot| body.block_structural_parameters(slot).iter()))
     {
-        if parameter.access != StructuralAccess::Owned
-            || parameter.multiplicity == terminal_psi::StructuralMultiplicity::Linear
-            || !whole_memberships_allow_restoration(
-                module,
-                whole_restoration_domains,
-                &parameter.qualifications,
-            )
-            || !parameter.projected_qualifications.is_empty()
-            || !parameter.additional_input_qualifications.is_empty()
-        {
-            exclude_whole(parameter.place)?;
+        if parameter.access == StructuralAccess::Owned {
+            let entry = whole_restoration_slot(whole_restoration, parameter.place)?;
+            if !parameter.qualifications.is_empty() {
+                entry.mark(WholeRestorationContract::HAS_WHOLE_QUALIFICATIONS);
+                for &domain_id in &parameter.qualifications {
+                    entry.record_domain_flags(domain_restoration_flags(
+                        module,
+                        whole_restoration_domains,
+                        domain_id,
+                    ));
+                }
+            }
+            if !parameter.projected_qualifications.is_empty() {
+                entry.mark(WholeRestorationContract::HAS_PROJECTED_QUALIFICATIONS);
+                for row in &parameter.projected_qualifications {
+                    entry.record_domain_flags(domain_restoration_flags(
+                        module,
+                        whole_restoration_domains,
+                        row.domain,
+                    ));
+                }
+            }
+            if !parameter.additional_input_qualifications.is_empty() {
+                entry.mark(WholeRestorationContract::HAS_ADDITIONAL_QUALIFICATIONS);
+                for row in &parameter.additional_input_qualifications {
+                    entry.record_domain_flags(domain_restoration_flags(
+                        module,
+                        whole_restoration_domains,
+                        row.domain,
+                    ));
+                }
+            }
         }
         if parameter.access != StructuralAccess::Owned
             || !parameter.qualifications.is_empty()
@@ -494,18 +528,48 @@ pub(super) fn walk_with_publication_body(
                         }
                     }
                 }
-                if result.multiplicity == terminal_psi::StructuralMultiplicity::Linear
-                    || !whole_memberships_allow_restoration(
-                        module,
-                        whole_restoration_domains,
-                        &result.qualifications,
-                    )
-                    || !result.projected_qualifications.is_empty()
-                    || !result.claims.is_empty()
-                    || !result.additional_input_qualifications.is_empty()
-                    || !result.qualification_establishments.is_empty()
                 {
-                    exclude_whole(result.place)?;
+                    let entry = whole_restoration_slot(whole_restoration, result.place)?;
+                    if !result.qualifications.is_empty() {
+                        entry.mark(WholeRestorationContract::HAS_WHOLE_QUALIFICATIONS);
+                        for &domain_id in &result.qualifications {
+                            entry.record_domain_flags(domain_restoration_flags(
+                                module,
+                                whole_restoration_domains,
+                                domain_id,
+                            ));
+                        }
+                    }
+                    if !result.projected_qualifications.is_empty() {
+                        entry.mark(WholeRestorationContract::HAS_PROJECTED_QUALIFICATIONS);
+                        for row in &result.projected_qualifications {
+                            entry.record_domain_flags(domain_restoration_flags(
+                                module,
+                                whole_restoration_domains,
+                                row.domain,
+                            ));
+                        }
+                    }
+                    if !result.additional_input_qualifications.is_empty() {
+                        entry.mark(WholeRestorationContract::HAS_ADDITIONAL_QUALIFICATIONS);
+                        for row in &result.additional_input_qualifications {
+                            entry.record_domain_flags(domain_restoration_flags(
+                                module,
+                                whole_restoration_domains,
+                                row.domain,
+                            ));
+                        }
+                    }
+                    if !result.qualification_establishments.is_empty() {
+                        entry.mark(WholeRestorationContract::HAS_ESTABLISHED_QUALIFICATIONS);
+                        for establishment in &result.qualification_establishments {
+                            entry.record_domain_flags(domain_restoration_flags(
+                                module,
+                                whole_restoration_domains,
+                                establishment.domain,
+                            ));
+                        }
+                    }
                 }
                 let required_result = required_result_multiplicity(&operation);
                 if required_result.is_some() {
@@ -559,22 +623,26 @@ pub(super) fn walk_with_publication_body(
                 qualifications,
                 ..
             } = &operation.kind
-                && !qualifications.is_empty()
             {
-                exclude_whole(*destination)?;
-                protect(*destination, None)?;
+                let entry = whole_restoration_slot(whole_restoration, *destination)?;
+                entry.mark(WholeRestorationContract::IS_BYTE_LITERAL);
+                if !qualifications.is_empty() {
+                    entry.mark(WholeRestorationContract::HAS_WHOLE_QUALIFICATIONS);
+                    for &domain_id in qualifications {
+                        entry.record_domain_flags(domain_restoration_flags(
+                            module,
+                            whole_restoration_domains,
+                            domain_id,
+                        ));
+                    }
+                    protect(*destination, None)?;
+                }
             }
         }
     }
-    for claim in machine
-        .entry_claims
-        .iter()
-        .chain(&machine.block_entry_claims)
-    {
-        exclude_whole(claim.input)?;
-    }
     for claim in &machine.content_entry_claims {
-        exclude_whole(claim.input.root)?;
+        whole_restoration_slot(whole_restoration, claim.input.root)?
+            .mark(WholeRestorationContract::HAS_CONTENT_PROJECTION);
         let path = walks.and_then(|walks| {
             let ty = body
                 .structural_parameter(machine, claim.input.root)?
@@ -732,18 +800,24 @@ pub(super) fn walk_with_publication_body(
         let borrowed_descriptor_header = !owned
             && matches!(place.kind, StructuralPlaceKind::BlockParameter { .. })
             && declaration.shape.is_borrowed_descriptor();
+        let whole_restoration_home = owned && has_referent_field_move;
         let needs_region = tracked
             || observe_copyable
             || descriptor_region
             || retirement_region
-            || borrowed_descriptor_header;
+            || borrowed_descriptor_header
+            || whole_restoration_home;
         roots.push(needs_region.then_some(Root {
             lexical_cleanup: local_homes.is_marked(slot as u32),
             structural_type: ty,
             owned,
             affine: tracked,
             multiplicity,
-            whole_restoration: owned && whole_restoration[slot],
+            whole_restoration: if owned {
+                whole_restoration[slot]
+            } else {
+                WholeRestorationContract::PLAIN
+            },
             decomposition: if owned {
                 std::mem::take(&mut qualified[slot])
             } else {
@@ -970,7 +1044,9 @@ pub(super) fn walk_with_publication_body(
                     type_index,
                     empty_roots,
                     None,
+                    false,
                     true,
+                    |_| None,
                     |_| None,
                 )
                 .map_err(|error| error.at(site))?;

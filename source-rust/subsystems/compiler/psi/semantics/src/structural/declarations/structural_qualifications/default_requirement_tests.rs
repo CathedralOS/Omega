@@ -1516,3 +1516,847 @@ fn indexed_membership_queries_agree_with_the_row_scan() {
         }
     }
 }
+
+#[test]
+fn whole_referent_restoration_structural_qualifications_and_access_policy_twins() {
+    use semantic_vocabulary::{
+        BoundaryMachineId, ContentAlgebra, ContentAlgebraKind, ContentProjectionExpression,
+        ContentProjectionIdentity, ContentProjectionScalar, ContractId, DomainSemanticId,
+        IntegerSign, IntegerType,
+    };
+    use terminal_psi::{
+        Block, BoundaryMachineDeclaration, BoundaryMachineResult, BoundaryParameterKind,
+        BoundaryStructuralResultDeclaration, MachineContract, Operation, OperationKind,
+        OperationResult, RegisterTargetApplicability, ResultQualificationEstablishment,
+        StructuralAccess, StructuralArgument, StructuralContentProjection,
+        StructuralDomainAccessPlan, StructuralDomainDeclaration, StructuralFieldDeclaration,
+        StructuralFieldType, StructuralMultiplicity, StructuralOperationResult,
+        StructuralParameterDeclaration, StructuralPathQualification, StructuralPathSegment,
+        StructuralPlaceDeclaration, StructuralRecordStorage, StructuralResultDeclaration,
+        StructuralStoreDisposition, StructuralTypeDeclaration, StructuralTypeShape,
+        TerminalIdentityTableBuilder, TerminalMachine, TerminalMachineResult, TerminalModule,
+        Terminator,
+    };
+
+    let u64_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let mut identities = TerminalIdentityTableBuilder::default();
+    let inner_decl_name = identities.intern("pkg::Inner");
+    let inner_field_name = identities.intern("pkg::Inner::value");
+    let outer_decl_name = identities.intern("pkg::Outer");
+    let outer_field_name = identities.intern("pkg::Outer::inner");
+    let ref_decl_name = identities.intern("pkg::OuterRef");
+    let dom_proj_name = identities.intern("pkg::ProjDom");
+    let dom_add_name = identities.intern("pkg::AddDom");
+    let dom_est_name = identities.intern("pkg::EstDom");
+    let dom_content_name = identities.intern("pkg::ContentDom");
+    let dom_policy_name = identities.intern("pkg::PolicyDom");
+    let dom_inherited_name = identities.intern("pkg::InheritedDom");
+    let boundary_name = identities.intern("pkg::produce_outer");
+    let identity_table = identities.build();
+
+    let inner_type = StructuralTypeId::new(1).unwrap();
+    let outer_type = StructuralTypeId::new(2).unwrap();
+    let ref_type = StructuralTypeId::new(3).unwrap();
+
+    let d_proj = StructuralDomainId::new(1).unwrap();
+    let d_add = StructuralDomainId::new(2).unwrap();
+    let d_est = StructuralDomainId::new(3).unwrap();
+    let d_content = StructuralDomainId::new(4).unwrap();
+    let d_policy = StructuralDomainId::new(5).unwrap();
+    let d_inherited = StructuralDomainId::new(6).unwrap();
+
+    let make_policy = |allow_take: bool,
+                       allow_write: bool,
+                       restrict_readers: bool,
+                       restrict_writers: bool|
+     -> StructuralDomainAccessPlan {
+        let root_node = schema_reflection::SchemaNodeHandle::from_index(1);
+        let field_node = schema_reflection::SchemaNodeHandle::from_index(2);
+        let schema = schema_reflection::SemanticSchemaGraph::from_nodes(
+            vec![
+                schema_reflection::SchemaNode::Invalid,
+                schema_reflection::SchemaNode::Declaration(
+                    schema_reflection::DeclarationDescription {
+                        owner_identity: "pkg::Outer".into(),
+                        identity_is_hermetic: true,
+                        name: "Outer".into(),
+                        shape: schema_reflection::SchemaShape::Record,
+                        supply: "Ordinary".into(),
+                        multiplicity: "Affine".into(),
+                        type_parameters: Vec::new(),
+                        lifetime_parameters: Vec::new(),
+                        parameter_references: Vec::new(),
+                        application_identity: Some("pkg::Outer".into()),
+                        members: vec![field_node],
+                        retired_identities: Vec::new(),
+                    },
+                ),
+                schema_reflection::SchemaNode::Field(schema_reflection::FieldDescription {
+                    member_identity: "pkg::Outer::inner".into(),
+                    name: "inner".into(),
+                    declaration_position: 0,
+                    stable_number: None,
+                    owner_case: schema_reflection::SchemaNodeHandle::INVALID,
+                    erased: false,
+                    qualified_type: "pkg::Inner".into(),
+                    nominal_references: Vec::new(),
+                }),
+            ],
+            root_node,
+            schema_reflection::SchemaQueryAuthority::OwningScope {
+                requester_identity: "pkg::Outer".into(),
+            },
+            Vec::new(),
+        )
+        .unwrap();
+        let observation = access_vocabulary::ObservationDemand::Stable {
+            read: true,
+            take: allow_take,
+            write: allow_write,
+            swap: true,
+        };
+        StructuralDomainAccessPlan {
+            schema,
+            issuance: None,
+            readers: if restrict_readers {
+                vec![((root_node, Some(Vec::new())), Vec::new())]
+            } else {
+                Vec::new()
+            },
+            writers: if restrict_writers {
+                vec![((root_node, Some(Vec::new())), Vec::new())]
+            } else {
+                Vec::new()
+            },
+            consumers: Vec::new(),
+            auto_cleanup: None,
+            observations: vec![(
+                (
+                    field_node,
+                    Some(vec![StructuralPathSegment::Field(outer_field_name)]),
+                ),
+                Some((observation, access_vocabulary::AccessExposure::Exported)),
+            )],
+            reach: Default::default(),
+        }
+    };
+
+    let inner_path = vec![StructuralPathSegment::Field(outer_field_name)];
+    let proj_row = StructuralPathQualification {
+        path: inner_path.clone().into(),
+        domain: d_proj,
+    };
+    let add_row = StructuralPathQualification {
+        path: inner_path.clone().into(),
+        domain: d_add,
+    };
+    let add_policy_row = StructuralPathQualification {
+        path: Vec::new().into(),
+        domain: d_policy,
+    };
+    let establishment = ResultQualificationEstablishment {
+        domain: d_est,
+        route: 0,
+    };
+
+    struct QualScenario<'case> {
+        home_whole: &'case [StructuralDomainId],
+        home_projected: &'case [StructuralPathQualification],
+        home_additional: &'case [StructuralPathQualification],
+        home_establishments: &'case [ResultQualificationEstablishment],
+        replacement_whole: &'case [StructuralDomainId],
+        replacement_projected: &'case [StructuralPathQualification],
+        replacement_additional: &'case [StructuralPathQualification],
+        replacement_establishments: &'case [ResultQualificationEstablishment],
+        policy: StructuralDomainAccessPlan,
+    }
+
+    let build_module = |scenario: QualScenario<'_>| -> TerminalModule {
+        let home_place = PlaceId::new(1).unwrap();
+        let replacement_place = PlaceId::new(2).unwrap();
+        let loan_place = PlaceId::new(3).unwrap();
+        let extracted_place = PlaceId::new(4).unwrap();
+        let return_place = PlaceId::new(5).unwrap();
+
+        let home_boundary = BoundaryMachineId::new(1).unwrap();
+        let repl_boundary = BoundaryMachineId::new(2).unwrap();
+        let produce_home_op = OperationId::new(1).unwrap();
+        let produce_repl_op = OperationId::new(2).unwrap();
+        let borrow_op = OperationId::new(3).unwrap();
+        let move_op = OperationId::new(4).unwrap();
+        let store_op = OperationId::new(5).unwrap();
+        let release_op = OperationId::new(6).unwrap();
+
+        let mut ref_projected: Vec<StructuralPathQualification> = scenario
+            .home_whole
+            .iter()
+            .map(|&domain_id| StructuralPathQualification {
+                path: vec![StructuralPathSegment::Referent].into(),
+                domain: domain_id,
+            })
+            .collect();
+        for row in scenario.home_projected {
+            let mut referent_path = vec![StructuralPathSegment::Referent];
+            referent_path.extend_from_slice(&row.path);
+            ref_projected.push(StructuralPathQualification {
+                path: referent_path.into(),
+                domain: row.domain,
+            });
+        }
+
+        let algebra = ContentAlgebra {
+            kind: ContentAlgebraKind::Quantity,
+            parameter: "Bytes".into(),
+        };
+        let expression =
+            ContentProjectionExpression::Quantity(ContentProjectionScalar::Natural("1".into()));
+
+        let use_boundary = !scenario.home_establishments.is_empty()
+            || !scenario.replacement_establishments.is_empty();
+        let mut contract = MachineContract::empty(ContractId::new(1).unwrap());
+        if !use_boundary {
+            contract.parameter_order = vec![
+                BoundaryParameterKind::Structural,
+                BoundaryParameterKind::Structural,
+            ];
+            contract.structural_parameters = vec![
+                StructuralParameterDeclaration {
+                    place: home_place,
+                    position: 0,
+                    structural_type: outer_type,
+                    multiplicity: StructuralMultiplicity::Affine,
+                    access: StructuralAccess::Owned,
+                    qualifications: scenario.home_whole.to_vec().into(),
+                    projected_qualifications: scenario.home_projected.to_vec().into(),
+                    additional_input_qualifications: scenario.home_additional.to_vec().into(),
+                },
+                StructuralParameterDeclaration {
+                    place: replacement_place,
+                    position: 1,
+                    structural_type: outer_type,
+                    multiplicity: StructuralMultiplicity::Affine,
+                    access: StructuralAccess::Owned,
+                    qualifications: scenario.replacement_whole.to_vec().into(),
+                    projected_qualifications: scenario.replacement_projected.to_vec().into(),
+                    additional_input_qualifications: scenario
+                        .replacement_additional
+                        .to_vec()
+                        .into(),
+                },
+            ];
+        }
+        contract.result = TerminalMachineResult::Structural(StructuralResultDeclaration {
+            place: return_place,
+            structural_type: outer_type,
+            multiplicity: StructuralMultiplicity::Affine,
+            qualifications: scenario.home_whole.to_vec().into(),
+            projected_qualifications: scenario.home_projected.to_vec().into(),
+            reference_sources: Vec::new().into(),
+        });
+
+        let mut entry_block = Block::plain(
+            BlockId::new(1).unwrap(),
+            Vec::new(),
+            Terminator::ReturnStructural {
+                edge: EdgeId::new(1).unwrap(),
+                source: home_place,
+                returned_claims: Vec::new(),
+                cleanup_actions: Vec::new().into(),
+            },
+        );
+        let mut operations = Vec::new();
+        if use_boundary {
+            operations.push(Operation::unsuspended(
+                produce_home_op,
+                OperationResult::Structural(
+                    StructuralOperationResult {
+                        place: home_place,
+                        structural_type: outer_type,
+                        multiplicity: StructuralMultiplicity::Affine,
+                        qualifications: scenario.home_whole.to_vec().into(),
+                        projected_qualifications: scenario.home_projected.to_vec().into(),
+                        additional_input_qualifications: scenario.home_additional.to_vec().into(),
+                        qualification_establishments: scenario.home_establishments.to_vec().into(),
+                        claims: Vec::new().into(),
+                    }
+                    .into(),
+                ),
+                OperationKind::BoundaryCall {
+                    boundary: home_boundary,
+                    arguments: Vec::new().into(),
+                    structural_arguments: Vec::new().into(),
+                    completion_receipts: Vec::new().into(),
+                    requirement_obligations: Vec::new().into(),
+                },
+            ));
+            operations.push(Operation::unsuspended(
+                produce_repl_op,
+                OperationResult::Structural(
+                    StructuralOperationResult {
+                        place: replacement_place,
+                        structural_type: outer_type,
+                        multiplicity: StructuralMultiplicity::Affine,
+                        qualifications: scenario.replacement_whole.to_vec().into(),
+                        projected_qualifications: scenario.replacement_projected.to_vec().into(),
+                        additional_input_qualifications: scenario
+                            .replacement_additional
+                            .to_vec()
+                            .into(),
+                        qualification_establishments: scenario
+                            .replacement_establishments
+                            .to_vec()
+                            .into(),
+                        claims: Vec::new().into(),
+                    }
+                    .into(),
+                ),
+                OperationKind::BoundaryCall {
+                    boundary: repl_boundary,
+                    arguments: Vec::new().into(),
+                    structural_arguments: Vec::new().into(),
+                    completion_receipts: Vec::new().into(),
+                    requirement_obligations: Vec::new().into(),
+                },
+            ));
+        }
+        operations.extend([
+            Operation::unsuspended(
+                borrow_op,
+                OperationResult::Structural(
+                    StructuralOperationResult {
+                        place: loan_place,
+                        structural_type: ref_type,
+                        multiplicity: StructuralMultiplicity::Affine,
+                        qualifications: Vec::new().into(),
+                        projected_qualifications: ref_projected.into(),
+                        additional_input_qualifications: Vec::new().into(),
+                        qualification_establishments: Vec::new().into(),
+                        claims: Vec::new().into(),
+                    }
+                    .into(),
+                ),
+                OperationKind::EstablishReference {
+                    source: StructuralArgument::whole(home_place, StructuralAccess::MutableBorrow),
+                    storage: None,
+                },
+            ),
+            Operation::unsuspended(
+                move_op,
+                OperationResult::Structural(
+                    StructuralOperationResult {
+                        place: extracted_place,
+                        structural_type: outer_type,
+                        multiplicity: StructuralMultiplicity::Affine,
+                        qualifications: scenario.home_whole.to_vec().into(),
+                        projected_qualifications: scenario.home_projected.to_vec().into(),
+                        additional_input_qualifications: Vec::new().into(),
+                        qualification_establishments: Vec::new().into(),
+                        claims: Vec::new().into(),
+                    }
+                    .into(),
+                ),
+                OperationKind::MoveStructuralField {
+                    source: loan_place,
+                    path: vec![StructuralPathSegment::Referent],
+                    field: None,
+                },
+            ),
+            Operation::unsuspended(
+                store_op,
+                OperationResult::Unit,
+                OperationKind::StoreStructuralField {
+                    destination: loan_place,
+                    path: vec![StructuralPathSegment::Referent],
+                    field: None,
+                    value: StructuralArgument::whole(replacement_place, StructuralAccess::Owned),
+                    disposition: StructuralStoreDisposition::Vacant,
+                    streaming: false,
+                },
+            ),
+            Operation::unsuspended(
+                release_op,
+                OperationResult::Unit,
+                OperationKind::ReleaseReference {
+                    source: loan_place,
+                    path: Vec::new(),
+                },
+            ),
+        ]);
+        entry_block.operations = operations.into();
+
+        let entry_machine = TerminalMachine {
+            assembly_target_requirement: RegisterTargetApplicability::Any,
+            assembly_verbatim: false,
+            id: MachineId::new(1).unwrap(),
+            attachment: None,
+            ranked_scc: None,
+            structural_places: vec![
+                StructuralPlaceDeclaration {
+                    id: home_place,
+                    kind: if use_boundary {
+                        StructuralPlaceKind::OperationResult {
+                            producer: produce_home_op,
+                            structural_type: outer_type,
+                        }
+                    } else {
+                        StructuralPlaceKind::Parameter { position: 0 }
+                    },
+                },
+                StructuralPlaceDeclaration {
+                    id: replacement_place,
+                    kind: if use_boundary {
+                        StructuralPlaceKind::OperationResult {
+                            producer: produce_repl_op,
+                            structural_type: outer_type,
+                        }
+                    } else {
+                        StructuralPlaceKind::Parameter { position: 1 }
+                    },
+                },
+                StructuralPlaceDeclaration {
+                    id: loan_place,
+                    kind: StructuralPlaceKind::OperationResult {
+                        producer: borrow_op,
+                        structural_type: ref_type,
+                    },
+                },
+                StructuralPlaceDeclaration {
+                    id: extracted_place,
+                    kind: StructuralPlaceKind::OperationResult {
+                        producer: move_op,
+                        structural_type: outer_type,
+                    },
+                },
+                StructuralPlaceDeclaration {
+                    id: return_place,
+                    kind: StructuralPlaceKind::Result,
+                },
+            ]
+            .into(),
+            block_entry_claims: Default::default(),
+            call_formations: Default::default(),
+            loan_completions: Default::default(),
+            content_identity_reshuffles: Default::default(),
+            content_partition_compositions: Default::default(),
+            entry: BlockId::new(1).unwrap(),
+            blocks: vec![entry_block].into(),
+            contract,
+        };
+
+        let make_boundary =
+            |id: BoundaryMachineId,
+             whole: Vec<StructuralDomainId>,
+             projected: Vec<StructuralPathQualification>| {
+                BoundaryMachineDeclaration {
+                    id,
+                    declaration: None,
+                    numeric_intrinsic: None,
+                    role: terminal_psi::BoundaryDeclarationRole::Callable,
+                    kind: semantic_vocabulary::BoundaryRequirementKind::Machine,
+                    completion: semantic_vocabulary::BoundaryCompletion::NormalReturn,
+                    unconditional_termination: true,
+                    identity: boundary_name,
+                    owner: terminal_psi::NominalDeclarationIdentity::new(outer_decl_name),
+                    attachment: None,
+                    parameter_order: Vec::new(),
+                    scalar_parameters: Vec::new(),
+                    crash_routes: Vec::new(),
+                    structural_parameters: Vec::new(),
+                    result: BoundaryMachineResult::Structural(
+                        BoundaryStructuralResultDeclaration {
+                            structural_type: outer_type,
+                            multiplicity: StructuralMultiplicity::Affine,
+                            qualifications: whole,
+                            projected_qualifications: projected,
+                        },
+                    ),
+                    result_lifetimes: None,
+                    requires: Vec::new(),
+                    normal_qualifications: Vec::new(),
+                    scalar_domain_requirements: Vec::new(),
+                    membership_requires: Vec::new(),
+                    membership_ensures: Vec::new(),
+                    scalar_requires: Vec::new(),
+                    scalar_ensures: Vec::new(),
+                    reference_outputs: Vec::new(),
+                    program_local_root_introductions: Vec::new(),
+                    content_guarantees: Vec::new(),
+                    fixed_service_reach: Vec::new(),
+                    service_reach_is_installation_bound: false,
+                    owning_service: None,
+                    published_service_ceiling: Vec::new(),
+                    published_synchronous_entries: Vec::new(),
+                }
+            };
+
+        let mut module = TerminalModule::for_entry(entry_machine.id);
+        module.identities = identity_table.clone();
+        module.types.structural_types = vec![
+            StructuralTypeDeclaration {
+                declaration_identity: inner_decl_name,
+                identity: inner_decl_name,
+                id: inner_type,
+                shape: StructuralTypeShape::Record {
+                    storage: StructuralRecordStorage::Packed,
+                    fields: vec![StructuralFieldDeclaration {
+                        declaration_identity: inner_field_name,
+                        id: StructuralFieldId::new(1).unwrap(),
+                        identity: inner_field_name,
+                        relevance: Default::default(),
+                        field_type: StructuralFieldType::Scalar(u64_scalar),
+                        inline_carrier: None,
+                        storage: None,
+                    }],
+                },
+                multiplicity: StructuralMultiplicity::Affine,
+                owns_linear_claim: false,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: true,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                requires: Vec::new(),
+                quotient_carrier: None,
+                scalar_restriction: None,
+            },
+            StructuralTypeDeclaration {
+                declaration_identity: outer_decl_name,
+                identity: outer_decl_name,
+                id: outer_type,
+                shape: StructuralTypeShape::Record {
+                    storage: StructuralRecordStorage::Packed,
+                    fields: vec![StructuralFieldDeclaration {
+                        declaration_identity: outer_field_name,
+                        id: StructuralFieldId::new(2).unwrap(),
+                        identity: outer_field_name,
+                        relevance: Default::default(),
+                        field_type: StructuralFieldType::Structural(inner_type),
+                        inline_carrier: None,
+                        storage: None,
+                    }],
+                },
+                multiplicity: StructuralMultiplicity::Affine,
+                owns_linear_claim: false,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: true,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                requires: Vec::new(),
+                quotient_carrier: None,
+                scalar_restriction: None,
+            },
+            StructuralTypeDeclaration {
+                declaration_identity: ref_decl_name,
+                identity: ref_decl_name,
+                id: ref_type,
+                shape: StructuralTypeShape::Reference {
+                    referent: outer_type,
+                    access: StructuralAccess::MutableBorrow,
+                },
+                multiplicity: StructuralMultiplicity::Affine,
+                owns_linear_claim: false,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: true,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                requires: Vec::new(),
+                quotient_carrier: None,
+                scalar_restriction: None,
+            },
+        ];
+        module.types.structural_domains = vec![
+            StructuralDomainDeclaration {
+                id: d_proj,
+                semantic_domain: DomainSemanticId::new(1).unwrap(),
+                identity: dom_proj_name,
+                carrier: inner_type,
+                subject_identity: inner_decl_name,
+                predicate: None,
+                byte_predicate: None,
+                establishment_routes: None,
+                access_policy: None,
+                content_projection: None,
+                required_memberships: Some(Vec::new()),
+                complete_predicate_theory: false,
+            },
+            StructuralDomainDeclaration {
+                id: d_add,
+                semantic_domain: DomainSemanticId::new(2).unwrap(),
+                identity: dom_add_name,
+                carrier: inner_type,
+                subject_identity: inner_decl_name,
+                predicate: None,
+                byte_predicate: None,
+                establishment_routes: None,
+                access_policy: None,
+                content_projection: None,
+                required_memberships: Some(Vec::new()),
+                complete_predicate_theory: false,
+            },
+            StructuralDomainDeclaration {
+                id: d_est,
+                semantic_domain: DomainSemanticId::new(3).unwrap(),
+                identity: dom_est_name,
+                carrier: outer_type,
+                subject_identity: outer_decl_name,
+                predicate: None,
+                byte_predicate: None,
+                establishment_routes: None,
+                access_policy: None,
+                content_projection: None,
+                required_memberships: Some(Vec::new()),
+                complete_predicate_theory: false,
+            },
+            StructuralDomainDeclaration {
+                id: d_content,
+                semantic_domain: DomainSemanticId::new(4).unwrap(),
+                identity: dom_content_name,
+                carrier: outer_type,
+                subject_identity: outer_decl_name,
+                predicate: None,
+                byte_predicate: None,
+                establishment_routes: None,
+                access_policy: None,
+                content_projection: Some(StructuralContentProjection {
+                    identity: ContentProjectionIdentity {
+                        domain: semantic_vocabulary::ContentDomainId::new(1).unwrap(),
+                        projection_report_fingerprint: expression.report_fingerprint(&algebra),
+                    },
+                    algebra,
+                    expression,
+                }),
+                required_memberships: Some(Vec::new()),
+                complete_predicate_theory: false,
+            },
+            StructuralDomainDeclaration {
+                id: d_policy,
+                semantic_domain: DomainSemanticId::new(5).unwrap(),
+                identity: dom_policy_name,
+                carrier: outer_type,
+                subject_identity: outer_decl_name,
+                predicate: None,
+                byte_predicate: None,
+                establishment_routes: None,
+                access_policy: Some(scenario.policy),
+                content_projection: None,
+                required_memberships: Some(Vec::new()),
+                complete_predicate_theory: false,
+            },
+            StructuralDomainDeclaration {
+                id: d_inherited,
+                semantic_domain: DomainSemanticId::new(6).unwrap(),
+                identity: dom_inherited_name,
+                carrier: outer_type,
+                subject_identity: outer_decl_name,
+                predicate: None,
+                byte_predicate: None,
+                establishment_routes: None,
+                access_policy: None,
+                content_projection: None,
+                required_memberships: Some(vec![DomainSemanticId::new(5).unwrap()]),
+                complete_predicate_theory: false,
+            },
+        ];
+        module.interfaces.boundary_machines = vec![
+            make_boundary(
+                home_boundary,
+                scenario.home_whole.to_vec(),
+                scenario.home_projected.to_vec(),
+            ),
+            make_boundary(
+                repl_boundary,
+                scenario.replacement_whole.to_vec(),
+                scenario.replacement_projected.to_vec(),
+            ),
+        ];
+        module.machines = vec![entry_machine];
+        module
+    };
+
+    // Positive Twin A: projected, additional, content_projection, and permitted access_policy pass.
+    let compliant_params = build_module(QualScenario {
+        home_whole: &[d_content, d_policy],
+        home_projected: std::slice::from_ref(&proj_row),
+        home_additional: std::slice::from_ref(&add_row),
+        home_establishments: &[],
+        replacement_whole: &[d_content, d_policy],
+        replacement_projected: std::slice::from_ref(&proj_row),
+        replacement_additional: std::slice::from_ref(&add_row),
+        replacement_establishments: &[],
+        policy: make_policy(true, true, false, false),
+    });
+    validate(&compliant_params).expect("compliant parameter whole-referent restoration validates");
+    validate_shape(&compliant_params)
+        .expect("compliant parameter whole-referent restoration shape validates");
+
+    // Positive Twin B: qualification_establishments via BoundaryCall (alongside projected, additional,
+    // and content_projection) passes when replacement re-establishes them.
+    let compliant_established = build_module(QualScenario {
+        home_whole: &[d_content],
+        home_projected: std::slice::from_ref(&proj_row),
+        home_additional: std::slice::from_ref(&add_row),
+        home_establishments: std::slice::from_ref(&establishment),
+        replacement_whole: &[d_content],
+        replacement_projected: std::slice::from_ref(&proj_row),
+        replacement_additional: std::slice::from_ref(&add_row),
+        replacement_establishments: std::slice::from_ref(&establishment),
+        policy: make_policy(true, true, false, false),
+    });
+    validate(&compliant_established)
+        .expect("compliant established whole-referent restoration validates");
+    validate_shape(&compliant_established)
+        .expect("compliant established whole-referent restoration shape validates");
+
+    // Negative Twin 1: missing projected_qualification on replacement -> rejects.
+    let missing_projected = build_module(QualScenario {
+        home_whole: &[],
+        home_projected: std::slice::from_ref(&proj_row),
+        home_additional: &[],
+        home_establishments: &[],
+        replacement_whole: &[],
+        replacement_projected: &[],
+        replacement_additional: &[],
+        replacement_establishments: &[],
+        policy: make_policy(true, true, false, false),
+    });
+    assert!(validate(&missing_projected).is_err());
+
+    // Negative Twin 2: missing additional_input_qualification on replacement -> rejects at store_op.
+    let missing_additional = build_module(QualScenario {
+        home_whole: &[],
+        home_projected: &[],
+        home_additional: std::slice::from_ref(&add_row),
+        home_establishments: &[],
+        replacement_whole: &[],
+        replacement_projected: &[],
+        replacement_additional: &[],
+        replacement_establishments: &[],
+        policy: make_policy(true, true, false, false),
+    });
+    let err_additional = validate(&missing_additional).unwrap_err();
+    assert_eq!(
+        err_additional.violation,
+        Some(QualificationViolation::Operation {
+            machine: MachineId::new(1).unwrap(),
+            operation: OperationId::new(5).unwrap(),
+        })
+    );
+
+    // Negative Twin 3: missing qualification_establishment on replacement -> rejects at store_op.
+    let missing_established = build_module(QualScenario {
+        home_whole: &[],
+        home_projected: &[],
+        home_additional: &[],
+        home_establishments: std::slice::from_ref(&establishment),
+        replacement_whole: &[],
+        replacement_projected: &[],
+        replacement_additional: &[],
+        replacement_establishments: &[],
+        policy: make_policy(true, true, false, false),
+    });
+    let err_established = validate(&missing_established).unwrap_err();
+    assert_eq!(
+        err_established.violation,
+        Some(QualificationViolation::Operation {
+            machine: MachineId::new(1).unwrap(),
+            operation: OperationId::new(5).unwrap(),
+        })
+    );
+
+    // Negative Twin 4: missing content_projection on replacement -> rejects.
+    let missing_content = build_module(QualScenario {
+        home_whole: &[d_content],
+        home_projected: &[],
+        home_additional: &[],
+        home_establishments: &[],
+        replacement_whole: &[],
+        replacement_projected: &[],
+        replacement_additional: &[],
+        replacement_establishments: &[],
+        policy: make_policy(true, true, false, false),
+    });
+    assert!(validate(&missing_content).is_err());
+
+    // Negative Twin 5: access_policy forbidding take -> operation_permissions rejects at move_op (no intact_transfer bypass).
+    let forbid_take = build_module(QualScenario {
+        home_whole: &[d_policy],
+        home_projected: &[],
+        home_additional: &[],
+        home_establishments: &[],
+        replacement_whole: &[d_policy],
+        replacement_projected: &[],
+        replacement_additional: &[],
+        replacement_establishments: &[],
+        policy: make_policy(false, true, false, false),
+    });
+    let err_take = validate(&forbid_take).unwrap_err();
+    assert_eq!(
+        err_take.violation,
+        Some(QualificationViolation::Operation {
+            machine: MachineId::new(1).unwrap(),
+            operation: OperationId::new(4).unwrap(),
+        })
+    );
+
+    // Negative Twin 6: access_policy forbidding write -> operation_permissions rejects at store_op.
+    let forbid_write = build_module(QualScenario {
+        home_whole: &[d_policy],
+        home_projected: &[],
+        home_additional: &[],
+        home_establishments: &[],
+        replacement_whole: &[d_policy],
+        replacement_projected: &[],
+        replacement_additional: &[],
+        replacement_establishments: &[],
+        policy: make_policy(true, false, false, false),
+    });
+    let err_write = validate(&forbid_write).unwrap_err();
+    assert_eq!(
+        err_write.violation,
+        Some(QualificationViolation::Operation {
+            machine: MachineId::new(1).unwrap(),
+            operation: OperationId::new(5).unwrap(),
+        })
+    );
+
+    // Negative Twin 7: forbidding access_policy attached via additional_input_qualifications -> still enforced!
+    let forbid_additional_policy = build_module(QualScenario {
+        home_whole: &[],
+        home_projected: &[],
+        home_additional: std::slice::from_ref(&add_policy_row),
+        home_establishments: &[],
+        replacement_whole: &[],
+        replacement_projected: &[],
+        replacement_additional: std::slice::from_ref(&add_policy_row),
+        replacement_establishments: &[],
+        policy: make_policy(true, true, true, false),
+    });
+    let err_additional_policy = validate(&forbid_additional_policy).unwrap_err();
+    assert_eq!(
+        err_additional_policy.violation,
+        Some(QualificationViolation::Operation {
+            machine: MachineId::new(1).unwrap(),
+            operation: OperationId::new(4).unwrap(),
+        })
+    );
+
+    // Negative Twin 8: forbidding access_policy inherited through required_domain_closure -> still enforced!
+    let forbid_inherited = build_module(QualScenario {
+        home_whole: &[d_inherited],
+        home_projected: &[],
+        home_additional: &[],
+        home_establishments: &[],
+        replacement_whole: &[d_inherited],
+        replacement_projected: &[],
+        replacement_additional: &[],
+        replacement_establishments: &[],
+        policy: make_policy(false, true, false, false),
+    });
+    let err_inherited = validate(&forbid_inherited).unwrap_err();
+    assert_eq!(
+        err_inherited.violation,
+        Some(QualificationViolation::Operation {
+            machine: MachineId::new(1).unwrap(),
+            operation: OperationId::new(4).unwrap(),
+        })
+    );
+}

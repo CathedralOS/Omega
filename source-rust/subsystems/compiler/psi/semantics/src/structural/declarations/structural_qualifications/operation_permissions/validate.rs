@@ -3,14 +3,25 @@
 use super::*;
 
 pub(super) fn has_operation_rules(module: &TerminalModule, id: StructuralDomainId) -> bool {
-    !matches!(
-        domain(module, id),
-        Some(entry)
-            if !entry
-                .access_policy
-                .as_ref()
-                .is_some_and(|policy| policy.has_operation_rules())
-    )
+    let Some(entry) = domain(module, id) else {
+        return true;
+    };
+    let direct = |declaration: &StructuralDomainDeclaration| {
+        declaration
+            .access_policy
+            .as_ref()
+            .is_some_and(|policy| policy.has_operation_rules())
+    };
+    if direct(entry) {
+        return true;
+    }
+    if entry.has_no_required_memberships() {
+        return false;
+    }
+    match entry.required_domain_closure(&module.types.structural_domains) {
+        Some(closure) => closure.into_iter().any(direct),
+        None => entry.required_memberships.is_some(),
+    }
 }
 
 pub(super) fn scalar_has_operation_rules(

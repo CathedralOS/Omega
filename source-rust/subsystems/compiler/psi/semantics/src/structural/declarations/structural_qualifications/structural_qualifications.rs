@@ -1042,9 +1042,11 @@ fn validate_shape_from_facts_all<'m>(
     let routed_domains =
         RoutedDomains::new(&module.types.structural_domains).map_err(|error| vec![error])?;
     let mut routed_declared: Vec<(usize, Declared<'_>)> = Vec::new();
+    let mut restoration_slots: Vec<usize> = Vec::new();
     // Only an exact mask can justify skipping a machine.
     let changed_non_scalar = changed_non_scalar.filter(|mask| mask.len() == module.machines.len());
     let mut any_changed_routed = changed_non_scalar.is_none();
+    let mut any_changed_restoration = changed_non_scalar.is_none();
     let mut any_changed_permission = changed_non_scalar.is_none();
     let should_validate = |slot: usize| !matches!(changed_non_scalar, Some(mask) if !mask[slot]);
     // Each machine's declarations are checked on their own. Workers return one
@@ -1067,10 +1069,11 @@ fn validate_shape_from_facts_all<'m>(
             } else {
                 None
             };
+            let restoration = machine_has_qualified_whole_referent_window(machine);
             let routed = (!routed_domains.is_empty()
                 && machine_mentions_routed(machine, &routed_domains))
             .then_some(places);
-            Ok((root, refused, routed))
+            Ok((root, refused, routed, restoration))
         };
         let collect = |changed| {
             crate::ordered_work::map_in_order(
@@ -1086,7 +1089,9 @@ fn validate_shape_from_facts_all<'m>(
         // order in that case, including malformed inventories.
         if changed_non_scalar.is_some()
             && checked.iter().any(|(_, result)| match result {
-                Ok((root, _, routed)) => root.is_some() || routed.is_some(),
+                Ok((root, _, routed, restoration)) => {
+                    root.is_some() || routed.is_some() || *restoration
+                }
                 Err(_) => true,
             })
         {
@@ -1096,7 +1101,7 @@ fn validate_shape_from_facts_all<'m>(
         checked
     };
     for (slot, checked) in checked_machines {
-        let (root, refused, routed) = match checked {
+        let (root, refused, routed, restoration) = match checked {
             Ok(checked) => checked,
             Err(error) => {
                 // Permission discovery skips bodyless declarations and
@@ -1119,6 +1124,10 @@ fn validate_shape_from_facts_all<'m>(
             any_changed_routed |= should_validate(slot);
             routed_declared.push((slot, places));
         }
+        if restoration {
+            any_changed_restoration |= should_validate(slot);
+            restoration_slots.push(slot);
+        }
     }
     #[cfg(test)]
     operation_permissions::qualification_benchmark::DECLARATION_NS.store(
@@ -1129,11 +1138,16 @@ fn validate_shape_from_facts_all<'m>(
     // owned `BodyMemberships` now before routed/permission descriptor closures
     // allocate rows.
     drop(memberships);
-    // Routed replacements, operation permissions, and downstream write-frame
-    // checks share one `BorrowedStorage` row family bounded by
-    // `WARM_DESCRIPTOR_ROW_BYTES` instead of wiping all rows between passes.
+    // Routed replacements, whole-referent restorations, operation permissions,
+    // and downstream write-frame checks share one `BorrowedStorage` row family
+    // bounded by `WARM_DESCRIPTOR_ROW_BYTES` instead of wiping all rows between passes.
     let routed_result = if any_changed_routed {
         validate_routed_replacements_with_declared(rows, &routed_domains, routed_declared)
+    } else {
+        Ok(())
+    };
+    let restoration_result = if any_changed_restoration {
+        validate_whole_referent_restorations(rows, &restoration_slots)
     } else {
         Ok(())
     };
@@ -1150,6 +1164,9 @@ fn validate_shape_from_facts_all<'m>(
         Ok(())
     };
     if let Err(error) = routed_result {
+        errors.push(error);
+    }
+    if let Err(error) = restoration_result {
         errors.push(error);
     }
     if let Err(mut permission_errors) = permission_result {
@@ -1316,6 +1333,7 @@ fn validate_from(rows: &mut BorrowedStorageWaveCursor<'_, '_>) -> Judged<()> {
     let mut permissions = operation_permissions::PermissionRoots::new(module);
     let routed_domains = RoutedDomains::new(&module.types.structural_domains)?;
     let mut routed_declared: Vec<(usize, Declared<'_>)> = Vec::new();
+    let mut restoration_slots: Vec<usize> = Vec::new();
     {
         let row_source = rows.as_row_source();
         let facts = crate::membership_facts::analyze_from(&row_source).map_err(|error| {
@@ -1383,9 +1401,13 @@ fn validate_from(rows: &mut BorrowedStorageWaveCursor<'_, '_>) -> Judged<()> {
             if !routed_domains.is_empty() && machine_mentions_routed(machine, &routed_domains) {
                 routed_declared.push((slot, places));
             }
+            if machine_has_qualified_whole_referent_window(machine) {
+                restoration_slots.push(slot);
+            }
         }
     }
     validate_routed_replacements_with_declared(rows, &routed_domains, routed_declared)?;
+    validate_whole_referent_restorations(rows, &restoration_slots)?;
     operation_permissions::validate(permissions, rows, &[], &[], &[])?;
     validate_change_owners(module)
 }
@@ -1694,6 +1716,618 @@ fn check_machine_routed_replacements(
                         operation: operation.id,
                     }),
                 });
+            }
+        }
+    }
+    Ok(())
+}
+
+struct WholePlaceQualifications {
+    whole: Box<[StructuralDomainId]>,
+    projected: Box<[StructuralPathQualification]>,
+    additional_whole: Box<[StructuralDomainId]>,
+    additional_projected: Box<[StructuralPathQualification]>,
+    established_whole: Box<[StructuralDomainId]>,
+}
+
+impl WholePlaceQualifications {
+    fn empty() -> Self {
+        Self {
+            whole: Box::default(),
+            projected: Box::default(),
+            additional_whole: Box::default(),
+            additional_projected: Box::default(),
+            established_whole: Box::default(),
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.whole.is_empty()
+            && self.projected.is_empty()
+            && self.additional_whole.is_empty()
+            && self.additional_projected.is_empty()
+            && self.established_whole.is_empty()
+    }
+
+    fn all_whole(&self) -> impl Iterator<Item = StructuralDomainId> + '_ {
+        self.whole
+            .iter()
+            .copied()
+            .chain(self.additional_whole.iter().copied())
+            .chain(self.established_whole.iter().copied())
+    }
+
+    fn all_projected(&self) -> impl Iterator<Item = &StructuralPathQualification> + '_ {
+        self.projected
+            .iter()
+            .chain(self.additional_projected.iter())
+    }
+
+    fn beneath(&self, path: &[StructuralPathSegment]) -> Self {
+        if path.is_empty() {
+            return Self {
+                whole: self.whole.clone(),
+                projected: self.projected.clone(),
+                additional_whole: self.additional_whole.clone(),
+                additional_projected: self.additional_projected.clone(),
+                established_whole: self.established_whole.clone(),
+            };
+        }
+        let sort_domains = |mut list: Vec<StructuralDomainId>| -> Box<[StructuralDomainId]> {
+            if list.len() > 1 {
+                list.sort_unstable();
+                list.dedup();
+            }
+            list.into_boxed_slice()
+        };
+        let sort_projected =
+            |mut list: Vec<StructuralPathQualification>| -> Box<[StructuralPathQualification]> {
+                if list.len() > 1 {
+                    list.sort_unstable();
+                    list.dedup();
+                }
+                list.into_boxed_slice()
+            };
+        let (whole, projected) =
+            StructuralPathQualification::select(&self.whole, &self.projected, path);
+        let (additional_whole, additional_projected) = StructuralPathQualification::select(
+            &self.additional_whole,
+            &self.additional_projected,
+            path,
+        );
+        let (established_whole, _) =
+            StructuralPathQualification::select(&self.established_whole, &[], path);
+        Self {
+            whole: sort_domains(whole),
+            projected: sort_projected(projected),
+            additional_whole: sort_domains(additional_whole),
+            additional_projected: sort_projected(additional_projected),
+            established_whole: sort_domains(established_whole),
+        }
+    }
+}
+
+fn machine_has_qualified_whole_referent_window(machine: &TerminalMachine) -> bool {
+    if machine.blocks.is_empty() {
+        return false;
+    }
+    let has_whole_referent_op = machine.operations().any(|operation| {
+        if let OperationKind::StoreStructuralField { path, field, .. }
+        | OperationKind::MoveStructuralField { path, field, .. } = &operation.kind
+        {
+            path.contains(&StructuralPathSegment::Referent)
+                && !crate::structural_window_selects_child(path, *field)
+        } else {
+            false
+        }
+    });
+    if !has_whole_referent_op {
+        return false;
+    }
+    machine
+        .structural_parameters
+        .iter()
+        .chain(machine.block_structural_parameters())
+        .any(|parameter| {
+            !parameter.qualifications.is_empty()
+                || !parameter.projected_qualifications.is_empty()
+                || !parameter.additional_input_qualifications.is_empty()
+        })
+        || machine.operations().any(|operation| {
+            operation.result.structural().is_some_and(|result| {
+                !result.qualifications.is_empty()
+                    || !result.projected_qualifications.is_empty()
+                    || !result.additional_input_qualifications.is_empty()
+                    || !result.qualification_establishments.is_empty()
+            })
+        })
+}
+
+fn build_whole_place_qualifications(
+    machine: &TerminalMachine,
+) -> Vec<(PlaceId, StructuralTypeId, bool, WholePlaceQualifications)> {
+    let split_additional = |additional: &[StructuralPathQualification]| {
+        let mut whole = Vec::new();
+        let mut projected = Vec::new();
+        for qualification in additional {
+            if qualification.path.is_empty() {
+                whole.push(qualification.domain);
+            } else {
+                projected.push(qualification.clone());
+            }
+        }
+        if whole.len() > 1 {
+            whole.sort_unstable();
+            whole.dedup();
+        }
+        if projected.len() > 1 {
+            projected.sort_unstable();
+            projected.dedup();
+        }
+        (whole.into_boxed_slice(), projected.into_boxed_slice())
+    };
+    let normalize = |whole: &[StructuralDomainId], projected: &[StructuralPathQualification]| {
+        let memberships = Memberships::of(whole, projected);
+        (
+            memberships.whole.into_boxed_slice(),
+            memberships.projected.into_boxed_slice(),
+        )
+    };
+    let mut rows = Vec::new();
+    for parameter in machine
+        .structural_parameters
+        .iter()
+        .chain(machine.block_structural_parameters())
+    {
+        let (whole, projected) = normalize(
+            &parameter.qualifications,
+            &parameter.projected_qualifications,
+        );
+        let (additional_whole, additional_projected) =
+            split_additional(&parameter.additional_input_qualifications);
+        rows.push((
+            parameter.place,
+            parameter.structural_type,
+            parameter.access == terminal_psi::StructuralAccess::Owned,
+            WholePlaceQualifications {
+                whole,
+                projected,
+                additional_whole,
+                additional_projected,
+                established_whole: Box::default(),
+            },
+        ));
+    }
+    for operation in machine.operations() {
+        if let Some(result) = operation.result.structural() {
+            let (whole, projected) =
+                normalize(&result.qualifications, &result.projected_qualifications);
+            let (additional_whole, additional_projected) =
+                split_additional(&result.additional_input_qualifications);
+            let mut established: Vec<StructuralDomainId> = result
+                .qualification_establishments
+                .iter()
+                .map(|establishment| establishment.domain)
+                .collect();
+            if established.len() > 1 {
+                established.sort_unstable();
+                established.dedup();
+            }
+            rows.push((
+                result.place,
+                result.structural_type,
+                true,
+                WholePlaceQualifications {
+                    whole,
+                    projected,
+                    additional_whole,
+                    additional_projected,
+                    established_whole: established.into_boxed_slice(),
+                },
+            ));
+        }
+    }
+    if rows.len() > 1 && !rows.is_sorted_by_key(|row| row.0) {
+        rows.sort_unstable_by_key(|row| row.0);
+    }
+    rows
+}
+
+fn restoration_domain_implies(
+    module: &TerminalModule,
+    machine_id: MachineId,
+    supplied_domain: StructuralDomainId,
+    required_domain: StructuralDomainId,
+) -> Judged<bool> {
+    if supplied_domain == required_domain {
+        return Ok(true);
+    }
+    let Some(declaration) = domain(module, supplied_domain) else {
+        return malformed(
+            Some(machine_id),
+            "whole-referent restoration names an absent domain",
+        );
+    };
+    if declaration.has_no_required_memberships() {
+        return Ok(false);
+    }
+    let Some(closure) = declaration.required_domain_closure(&module.types.structural_domains)
+    else {
+        return malformed(
+            Some(machine_id),
+            "whole-referent restoration domain has incomplete prerequisites",
+        );
+    };
+    Ok(closure
+        .into_iter()
+        .any(|member| member.id == required_domain))
+}
+
+fn restoration_domain_has_content_projection(
+    module: &TerminalModule,
+    machine_id: MachineId,
+    domain_id: StructuralDomainId,
+) -> Judged<bool> {
+    let Some(declaration) = domain(module, domain_id) else {
+        return malformed(
+            Some(machine_id),
+            "whole-referent restoration names an absent domain",
+        );
+    };
+    if declaration.has_no_required_memberships() {
+        return Ok(declaration.content_projection.is_some());
+    }
+    let Some(closure) = declaration.required_domain_closure(&module.types.structural_domains)
+    else {
+        return malformed(
+            Some(machine_id),
+            "whole-referent restoration domain has incomplete prerequisites",
+        );
+    };
+    Ok(closure
+        .into_iter()
+        .any(|member| member.content_projection.is_some()))
+}
+
+fn restoration_domain_is_plain_predicate_only(
+    module: &TerminalModule,
+    machine_id: MachineId,
+    domain_id: StructuralDomainId,
+) -> Judged<bool> {
+    let Some(declaration) = domain(module, domain_id) else {
+        return malformed(
+            Some(machine_id),
+            "whole-referent restoration names an absent domain",
+        );
+    };
+    let is_plain = |member: &StructuralDomainDeclaration| {
+        member.content_projection.is_none()
+            && member.establishment_routes.is_none()
+            && !member
+                .access_policy
+                .as_ref()
+                .is_some_and(|plan| plan.has_operation_rules())
+    };
+    if declaration.has_no_required_memberships() {
+        return Ok(is_plain(declaration));
+    }
+    let Some(closure) = declaration.required_domain_closure(&module.types.structural_domains)
+    else {
+        return malformed(
+            Some(machine_id),
+            "whole-referent restoration domain has incomplete prerequisites",
+        );
+    };
+    Ok(closure.into_iter().all(is_plain))
+}
+
+fn validate_whole_referent_restorations(
+    rows: &mut BorrowedStorageWaveCursor<'_, '_>,
+    restoration_slots: &[usize],
+) -> Judged<()> {
+    if restoration_slots.is_empty() {
+        return Ok(());
+    }
+    let module = rows.module();
+    let wave_roots: Vec<MachineId> = restoration_slots
+        .iter()
+        .map(|&slot| module.machines[slot].id)
+        .collect();
+    let analyses = rows
+        .analyses()
+        .map_err(|error| StructuralQualificationError {
+            violation: None,
+            machine: Some(error.machine()),
+            detail: "whole-referent restoration has no complete borrowed-storage graph",
+        })?;
+    let graph = analyses
+        .descriptor_closure_for_wave(
+            crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
+            wave_roots,
+            &[],
+        )
+        .map_err(|error| StructuralQualificationError {
+            violation: None,
+            machine: Some(error.machine()),
+            detail: "whole-referent restoration has no complete borrowed-storage graph",
+        })?;
+    let mut references = analyses.analysis(
+        crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
+        &graph,
+    );
+    for &slot in restoration_slots {
+        let machine = &module.machines[slot];
+        check_machine_whole_referent_restorations(module, machine, &mut references)?;
+        references.release_storage_snapshots();
+    }
+    Ok(())
+}
+
+fn check_machine_whole_referent_restorations(
+    module: &TerminalModule,
+    machine: &TerminalMachine,
+    references: &mut crate::descriptor_results::DescriptorAnalysis<'_>,
+) -> Judged<()> {
+    use crate::descriptor_results::DescriptorCallOrigin;
+    let table = build_whole_place_qualifications(machine);
+    let lookup = |place: PlaceId| {
+        sorted_index_by_u64_id(&table, place.get(), |row| row.0.get()).map(|slot| &table[slot])
+    };
+    let whole_satisfies = |supplied: &WholePlaceQualifications, required: StructuralDomainId| {
+        for candidate in supplied.all_whole() {
+            if restoration_domain_implies(module, machine.id, candidate, required)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    };
+    let projected_satisfies = |supplied: &WholePlaceQualifications,
+                               required_path: &[StructuralPathSegment],
+                               required: StructuralDomainId| {
+        if required_path.is_empty() {
+            return whole_satisfies(supplied, required);
+        }
+        for row in supplied.all_projected() {
+            let covers = row.path.as_ref() == required_path
+                || StructuralPathQualification::selected_suffix(&row.path, required_path)
+                    == Some(&[]);
+            if covers && restoration_domain_implies(module, machine.id, row.domain, required)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    };
+    let machine_erases_from_reference = |domain_id: StructuralDomainId| {
+        module
+            .types
+            .structural_qualification_changes
+            .iter()
+            .filter(|change| change.machine == machine.id)
+            .any(|change| {
+                let source_has = lookup(change.source).is_some_and(|row| {
+                    row.3.projected.iter().any(|qual| {
+                        qual.path.as_ref() == [StructuralPathSegment::Referent]
+                            && qual.domain == domain_id
+                    })
+                });
+                let dest_has = lookup(change.destination).is_some_and(|row| {
+                    row.3.projected.iter().any(|qual| {
+                        qual.path.as_ref() == [StructuralPathSegment::Referent]
+                            && qual.domain == domain_id
+                    })
+                });
+                source_has && !dest_has
+            })
+    };
+    let op_violation = |operation_id: OperationId, detail: &'static str| {
+        Err(StructuralQualificationError {
+            machine: Some(machine.id),
+            detail,
+            violation: Some(QualificationViolation::Operation {
+                machine: machine.id,
+                operation: operation_id,
+            }),
+        })
+    };
+
+    for block in &machine.blocks {
+        for (position, operation) in block.operations.iter().enumerate() {
+            let position = u32::try_from(position).map_err(|_| StructuralQualificationError {
+                violation: None,
+                machine: Some(machine.id),
+                detail: "whole-referent restoration position exceeds the descriptor graph",
+            })?;
+            if let OperationKind::MoveStructuralField {
+                source,
+                path,
+                field,
+            } = &operation.kind
+                && path.contains(&StructuralPathSegment::Referent)
+                && !crate::structural_window_selects_child(path, *field)
+            {
+                let Some((_, source_type, _, _)) = lookup(*source) else {
+                    continue;
+                };
+                let Some(location) =
+                    references
+                        .type_index()
+                        .descriptor_location(*source, *source_type, path, None)
+                else {
+                    continue;
+                };
+                let Ok(Some(origins)) =
+                    references.observed_storage_family(machine, (block.id, position), &location)
+                else {
+                    continue;
+                };
+                let extracted_quals = operation
+                    .result
+                    .structural()
+                    .and_then(|result| lookup(result.place))
+                    .map(|row| &row.3);
+                for origin in origins {
+                    let DescriptorCallOrigin::Argument {
+                        source: home,
+                        projection,
+                    } = origin
+                    else {
+                        continue;
+                    };
+                    let Some((_, _, owned, home_quals)) = lookup(home) else {
+                        continue;
+                    };
+                    if !*owned || home_quals.is_empty() {
+                        continue;
+                    }
+                    let Some(backing_path) = projection.captured_storage_path() else {
+                        continue;
+                    };
+                    let required = home_quals.beneath(&backing_path);
+                    let empty_quals = WholePlaceQualifications::empty();
+                    let supplied = extracted_quals.unwrap_or(&empty_quals);
+                    for domain_id in required.all_whole() {
+                        if restoration_domain_has_content_projection(module, machine.id, domain_id)?
+                            && !whole_satisfies(supplied, domain_id)?
+                        {
+                            return op_violation(
+                                operation.id,
+                                "whole-referent extraction cannot drop a conserved content projection",
+                            );
+                        }
+                    }
+                    for row in required.all_projected() {
+                        if restoration_domain_has_content_projection(
+                            module, machine.id, row.domain,
+                        )? && !projected_satisfies(supplied, &row.path, row.domain)?
+                        {
+                            return op_violation(
+                                operation.id,
+                                "whole-referent extraction cannot drop a conserved content projection",
+                            );
+                        }
+                    }
+                }
+            } else if let OperationKind::StoreStructuralField {
+                destination,
+                path,
+                field,
+                value,
+                ..
+            } = &operation.kind
+                && path.contains(&StructuralPathSegment::Referent)
+                && !crate::structural_window_selects_child(path, *field)
+            {
+                let Some((_, destination_type, _, _)) = lookup(*destination) else {
+                    continue;
+                };
+                let Some(location) = references.type_index().descriptor_location(
+                    *destination,
+                    *destination_type,
+                    path,
+                    None,
+                ) else {
+                    continue;
+                };
+                let Ok(Some(origins)) =
+                    references.observed_storage_family(machine, (block.id, position), &location)
+                else {
+                    continue;
+                };
+                let delivered = lookup(value.place)
+                    .map(|row| row.3.beneath(&value.path))
+                    .unwrap_or_else(WholePlaceQualifications::empty);
+                for origin in origins {
+                    let DescriptorCallOrigin::Argument {
+                        source: home,
+                        projection,
+                    } = origin
+                    else {
+                        continue;
+                    };
+                    let Some((_, _, owned, home_quals)) = lookup(home) else {
+                        continue;
+                    };
+                    if !*owned || home_quals.is_empty() {
+                        continue;
+                    }
+                    let Some(backing_path) = projection.captured_storage_path() else {
+                        continue;
+                    };
+                    let required = home_quals.beneath(&backing_path);
+                    for &domain_id in &required.whole {
+                        if whole_satisfies(&delivered, domain_id)? {
+                            continue;
+                        }
+                        if backing_path.is_empty()
+                            && restoration_domain_is_plain_predicate_only(
+                                module, machine.id, domain_id,
+                            )?
+                            && machine_erases_from_reference(domain_id)
+                        {
+                            continue;
+                        }
+                        let detail = if restoration_domain_has_content_projection(
+                            module, machine.id, domain_id,
+                        )? {
+                            "whole-referent restoration does not re-establish the owned home's conserved content projection"
+                        } else {
+                            "whole-referent restoration does not re-establish the owned home's required domain qualification"
+                        };
+                        return op_violation(operation.id, detail);
+                    }
+                    for &domain_id in &required.established_whole {
+                        if whole_satisfies(&delivered, domain_id)? {
+                            continue;
+                        }
+                        let detail = if restoration_domain_has_content_projection(
+                            module, machine.id, domain_id,
+                        )? {
+                            "whole-referent restoration does not re-establish the owned home's conserved content projection"
+                        } else {
+                            "whole-referent restoration does not re-establish the owned home's qualification establishment"
+                        };
+                        return op_violation(operation.id, detail);
+                    }
+                    for &domain_id in &required.additional_whole {
+                        if whole_satisfies(&delivered, domain_id)? {
+                            continue;
+                        }
+                        let detail = if restoration_domain_has_content_projection(
+                            module, machine.id, domain_id,
+                        )? {
+                            "whole-referent restoration does not re-establish the owned home's conserved content projection"
+                        } else {
+                            "whole-referent restoration does not re-establish the owned home's additional input qualification"
+                        };
+                        return op_violation(operation.id, detail);
+                    }
+                    for row in &required.projected {
+                        if projected_satisfies(&delivered, &row.path, row.domain)? {
+                            continue;
+                        }
+                        let detail = if restoration_domain_has_content_projection(
+                            module, machine.id, row.domain,
+                        )? {
+                            "whole-referent restoration does not re-establish the owned home's conserved content projection"
+                        } else {
+                            "whole-referent restoration does not re-establish the owned home's projected qualification"
+                        };
+                        return op_violation(operation.id, detail);
+                    }
+                    for row in &required.additional_projected {
+                        if projected_satisfies(&delivered, &row.path, row.domain)? {
+                            continue;
+                        }
+                        let detail = if restoration_domain_has_content_projection(
+                            module, machine.id, row.domain,
+                        )? {
+                            "whole-referent restoration does not re-establish the owned home's conserved content projection"
+                        } else {
+                            "whole-referent restoration does not re-establish the owned home's additional input qualification"
+                        };
+                        return op_violation(operation.id, detail);
+                    }
+                }
             }
         }
     }

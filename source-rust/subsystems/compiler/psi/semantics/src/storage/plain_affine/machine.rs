@@ -102,9 +102,9 @@ impl<'s> MachineAffine<'s> {
         self.analyses.map(|analyses| analyses.shared_dispositions())
     }
 
-    pub(super) fn domain_allows_whole_restoration(&self) -> Option<&'s [bool]> {
+    pub(super) fn domain_whole_restoration_flags(&self) -> Option<&'s [u8]> {
         self.analyses
-            .map(|analyses| analyses.domain_allows_whole_restoration())
+            .map(|analyses| analyses.domain_whole_restoration_flags())
     }
 
     pub fn with_nominal_calls(

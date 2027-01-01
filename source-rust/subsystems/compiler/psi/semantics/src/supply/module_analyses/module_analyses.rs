@@ -1924,7 +1924,7 @@ pub struct ModuleAnalyses<'m> {
         >,
     >,
     shared_dispositions: OnceLock<Arc<crate::plain_affine::SharedDispositions>>,
-    domain_allows_whole_restoration: OnceLock<Arc<[bool]>>,
+    domain_whole_restoration_flags: OnceLock<Arc<[u8]>>,
 }
 
 /// Owned, lifetime-free caches detached from a `ModuleAnalyses` so a caller
@@ -1962,7 +1962,7 @@ pub struct ReusableModuleAnalyses {
         >,
     >,
     shared_dispositions: OnceLock<Arc<crate::plain_affine::SharedDispositions>>,
-    domain_allows_whole_restoration: OnceLock<Arc<[bool]>>,
+    domain_whole_restoration_flags: OnceLock<Arc<[u8]>>,
 }
 
 impl ReusableModuleAnalyses {
@@ -2547,7 +2547,7 @@ impl<'m> ModuleAnalyses<'m> {
             ingress_scalar_premises: None,
             membership_headers: OnceLock::new(),
             shared_dispositions: OnceLock::new(),
-            domain_allows_whole_restoration: OnceLock::new(),
+            domain_whole_restoration_flags: OnceLock::new(),
         })
     }
 
@@ -2947,7 +2947,7 @@ impl<'m> ModuleAnalyses<'m> {
             ingress_scalar_premises: self.ingress_scalar_premises,
             membership_headers: self.membership_headers,
             shared_dispositions: self.shared_dispositions,
-            domain_allows_whole_restoration: self.domain_allows_whole_restoration,
+            domain_whole_restoration_flags: self.domain_whole_restoration_flags,
         }
     }
 
@@ -3008,7 +3008,7 @@ impl<'m> ModuleAnalyses<'m> {
             ingress_scalar_premises: carried.ingress_scalar_premises,
             membership_headers: carried.membership_headers,
             shared_dispositions: carried.shared_dispositions,
-            domain_allows_whole_restoration: carried.domain_allows_whole_restoration,
+            domain_whole_restoration_flags: carried.domain_whole_restoration_flags,
         })
     }
 
@@ -3133,7 +3133,7 @@ impl<'m> ModuleAnalyses<'m> {
             ingress_scalar_premises: carried.ingress_scalar_premises,
             membership_headers: carried.membership_headers,
             shared_dispositions: carried.shared_dispositions,
-            domain_allows_whole_restoration: carried.domain_allows_whole_restoration,
+            domain_whole_restoration_flags: carried.domain_whole_restoration_flags,
         })
     }
 
@@ -3313,7 +3313,7 @@ impl<'m> ModuleAnalyses<'m> {
             } else {
                 OnceLock::new()
             },
-            domain_allows_whole_restoration: carried.domain_allows_whole_restoration,
+            domain_whole_restoration_flags: carried.domain_whole_restoration_flags,
         })
     }
 
@@ -3327,11 +3327,12 @@ impl<'m> ModuleAnalyses<'m> {
             .as_ref()
     }
 
-    /// Dense lookup table indexed by `StructuralDomainId - 1` recording whether
-    /// membership in that domain allows whole-owner restoration (empty slice
-    /// when domains are empty or non-dense).
-    pub(crate) fn domain_allows_whole_restoration(&self) -> &[bool] {
-        self.domain_allows_whole_restoration
+    /// Dense lookup table indexed by `StructuralDomainId - 1` recording
+    /// per-domain whole-referent restoration flags (`DOMAIN_RESTORATION_*`)
+    /// across each domain and its transitive `required_domain_closure` (empty
+    /// slice when domains are empty or non-dense).
+    pub(crate) fn domain_whole_restoration_flags(&self) -> &[u8] {
+        self.domain_whole_restoration_flags
             .get_or_init(|| {
                 let domains = &self.module.types.structural_domains;
                 if domains.is_empty()
@@ -3342,21 +3343,38 @@ impl<'m> ModuleAnalyses<'m> {
                 {
                     return Arc::from([]);
                 }
-                let simple = |row: &terminal_psi::StructuralDomainDeclaration| {
-                    row.content_projection.is_none()
-                        && !row
-                            .access_policy
-                            .as_ref()
-                            .is_some_and(|plan| plan.has_operation_rules())
+                let direct_flags = |row: &terminal_psi::StructuralDomainDeclaration| -> u8 {
+                    let mut mask = 0u8;
+                    if row.content_projection.is_some() {
+                        mask |= crate::plain_affine::DOMAIN_RESTORATION_CONTENT_PROJECTION;
+                    }
+                    if row
+                        .access_policy
+                        .as_ref()
+                        .is_some_and(|plan| plan.has_operation_rules())
+                    {
+                        mask |= crate::plain_affine::DOMAIN_RESTORATION_ACCESS_POLICY;
+                    }
+                    mask
                 };
-                let flags: Vec<bool> = domains
+                let flags: Vec<u8> = domains
                     .iter()
                     .map(|row| {
-                        simple(row)
-                            && (row.has_no_required_memberships()
-                                || row
-                                    .required_domain_closure(domains)
-                                    .is_some_and(|required| required.into_iter().all(simple)))
+                        let mut mask = direct_flags(row);
+                        if !row.has_no_required_memberships() {
+                            match row.required_domain_closure(domains) {
+                                Some(required) => {
+                                    for member in required {
+                                        mask |= direct_flags(member);
+                                    }
+                                }
+                                None => {
+                                    mask |=
+                                        crate::plain_affine::DOMAIN_RESTORATION_INCOMPLETE_CLOSURE;
+                                }
+                            }
+                        }
+                        mask
                     })
                     .collect();
                 Arc::from(flags)
