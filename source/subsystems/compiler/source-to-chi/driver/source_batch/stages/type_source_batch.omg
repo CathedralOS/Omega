@@ -1340,7 +1340,7 @@ machine type_signatures(
                         match boundary_owner != |resolved_syntax_side_table|::SYMBOL_NONE && third_symbol_id > 0 {
                             true -> {
                                 let allow_generics: bool8 = |resolved_syntax_side_table|::generic_binders_get(resolved, third_symbol_id - 1).plain_types
-                                    || supported_requirement_type_parameters(source, roots, |machine_decl|::mach_items_get(@roots.signatures, slot));
+                                    || supported_requirement_type_parameters(source, resolved, roots, |machine_decl|::mach_items_get(@roots.signatures, slot));
                                 let crash_mask: u8 = supported_requirement_crash_mask(
                                     source,
                                     roots,
@@ -1438,6 +1438,7 @@ machine type_signatures(
 
     machine supported_requirement_type_parameters(
         source: @[u8],
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         roots: @|parser|::ParsedRootItems,
         signature: |machine_decl|::Machine
     ) -> bool8 {
@@ -1454,7 +1455,7 @@ machine type_signatures(
                 let parameters: @[|decl|::TypeParameter] = |decl|::gen_types_slice(@roots.tables.generics);
                 let start: u64 = first - 1;
                 let end: u64 = start + count;
-                scan_supported_params(source, generation, roots, signature, @parameters[start..end], 0u64)
+                scan_supported_params(source, generation, resolved, roots, signature, @parameters[start..end], 0u64)
             }
         };
         outcome
@@ -1794,6 +1795,7 @@ machine type_signatures(
         machine scan_supported_params(
             source: @[u8],
             generation: u32,
+            resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
             roots: @|parser|::ParsedRootItems,
             signature: |machine_decl|::Machine,
             params: @[|decl|::TypeParameter],
@@ -1804,20 +1806,32 @@ machine type_signatures(
         {
             let supported: bool8 = match index < params.length {
                 false -> false,
-                true ->
-                    match params[index].kind {
+                true -> {
+                    let parameter: |decl|::TypeParameter = params[index];
+                    match parameter.kind {
                         |decl|::TypeParameterKind::Type -> true,
-                        |decl|::TypeParameterKind::Const { .. } -> const_param_used(source, generation, roots, signature, params[index].name),
+                        |decl|::TypeParameterKind::Const { type_reference } -> {
+                            // A conformance argument selects behavior at specialization time.
+                            // It need not appear in the runtime argument or result types.
+                            let reference: u64 = type_reference.arena_index as u64;
+                            let domain: u32 = match type_reference.generation == generation && reference > 0 && reference <= resolved.type_syms.length {
+                                true -> |resolved_syntax_side_table|::type_syms_get(resolved, reference - 1),
+                                false -> 0u32
+                            };
+                            (domain > 0 && domain <= resolved.symbol_count && |resolved_syntax_side_table|::symbol_kind_get(resolved, (domain - 1) as u64) == |resolved_syntax_side_table|::KIND_TRAIT)
+                                || const_param_used(source, generation, roots, signature, parameter.name)
+                        },
                         |decl|::TypeParameterKind::Value { .. } -> true,
                         |decl|::TypeParameterKind::SomeType -> false,
                         |decl|::TypeParameterKind::Proposition { .. } -> false,
                         |decl|::TypeParameterKind::Machine -> false,
                         |decl|::TypeParameterKind::InferredMachine -> false
                     }
+                }
             };
             transition {
                 index == params.length -> true,
-                supported -> scan_supported_params(source, generation, roots, signature, params, index + 1u64),
+                supported -> scan_supported_params(source, generation, resolved, roots, signature, params, index + 1u64),
                 _ -> false
             }
         }

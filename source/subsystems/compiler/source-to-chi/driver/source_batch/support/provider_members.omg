@@ -272,10 +272,13 @@ machine bind_member(
     provider: u32
 ) -> u8 {
     let signature: u32 = |types|::boundary_signature(typed, member);
-    let machine_id: u32 = implementation(resolved, typed, program, member, receiver, provider, signature, 0, 0);
+    let search: ImplementationSearch = implementation(resolved, typed, program, member, receiver, provider, signature, 0, 0);
+    let machine_id: u32 = search.machine_id;
     let count: u64 = program.boundary_provider_selection_count;
     let outcome: u8 = match {
         signature == |types|::TYPE_NONE -> MEMBER_BIND_ERR_SIGNATURE,
+        !search.valid -> MEMBER_BIND_ERR_IMPLEMENTATION,
+        machine_id == 0 && template_matches(resolved, typed, member, receiver, provider, signature) -> MEMBER_BIND_OK,
         machine_id == 0 -> MEMBER_BIND_ERR_IMPLEMENTATION,
         count > program.boundary_provider_selections.length -> MEMBER_BIND_ERR_RECORD,
         _ -> {
@@ -300,6 +303,12 @@ machine bind_member(
     outcome
 }
 
+// Only a complete scan with no implementation can refer to an uninstantiated template.
+data ImplementationSearch [copy] {
+    valid: bool8;
+    machine_id: u32;
+}
+
 machine implementation(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
@@ -310,22 +319,23 @@ machine implementation(
     signature: u32,
     index: u64,
     found: u32
-) -> u32
+) -> ImplementationSearch
     requires index <= program.machines.length
     terminates by program.machines.length - index
 {
-    let outcome: u32 = match {
-        index == (program.machine_count as u64) -> found,
-        index >= program.machines.length || index >= program.machine_meta.length || index >= 4294967295u64 -> 0,
+    let outcome: ImplementationSearch = match {
+        index == (program.machine_count as u64) -> ImplementationSearch { valid: true, machine_id: found },
+        index >= program.machines.length || index >= program.machine_meta.length || index >= 4294967295u64 ->
+            ImplementationSearch { valid: false, machine_id: 0 },
         _ -> {
             let symbol: u32 = |lowered_program|::machines_at(program, index).sym_id;
             let slot: u64 = (symbol as u64) -| 1;
             match {
-                symbol == 0 || symbol > resolved.symbol_count || slot >= resolved.symbol_parent.length -> 0,
+                symbol == 0 || symbol > resolved.symbol_count || slot >= resolved.symbol_parent.length -> ImplementationSearch { valid: false, machine_id: 0 },
                 |lowered_program|::machine_requirement_at(program, index) != member || |symbols|::symbol_parent_get(resolved, slot) != provider ->
                     implementation(resolved, typed, program, member, receiver, provider, signature, index + 1, found),
-                found != 0 || slot >= typed.sym_types.length || !matches_applied_type(resolved, @typed.pool, receiver, signature, |types|::sym_types_get(typed, slot), 128u64) ->
-                    0,
+                found != 0 || slot >= typed.sym_types.length || !matches_applied_type(resolved, @typed.pool, TypeBindings { receiver: receiver,.. }, signature, |types|::sym_types_get(typed, slot), 128u64) ->
+                    ImplementationSearch { valid: false, machine_id: 0 },
                 _ -> implementation(resolved, typed, program, member, receiver, provider, signature, index + 1, (index + 1) as u32)
             }
         }
@@ -420,26 +430,140 @@ data TypeMatchAttempt [copy] {
     case Overflow;
 }
 
+data TypeBindings [copy] {
+    receiver: u32;
+    requirement: u32;
+    implementation: u32;
+}
+
+machine corresponding_parameter(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    pool: @|types|::TypePool,
+    bindings: TypeBindings,
+    declared: u32,
+    actual: u32
+) -> bool8 {
+    let parameter: u32 = |types|::type_data_a(pool, declared);
+    let outcome: bool8 = match {
+        bindings.requirement == 0 || parameter == 0 || parameter > resolved.symbol_count || |types|::type_kind(pool, actual) != |types|::TY_KIND_GENERIC_PARAM ->
+            false,
+        _ -> {
+            let position: u32 = |symbols|::type_parameter_position(resolved, bindings.requirement, |symbols|::symbol_name_get(resolved, (parameter - 1) as u64));
+            position > 0 && |symbols|::formal_binder(resolved, bindings.requirement, position - 1) == parameter && |symbols|::formal_binder(
+                resolved,
+                bindings.implementation,
+                position - 1
+            ) == |types|::type_data_a(pool, actual)
+        }
+    };
+    outcome
+}
+
+// A method template has no executable body until a call closes its arguments.
+// Check both declarations, including const domains, before accepting an unused
+// template. A concrete application still needs its lowered implementation.
+machine template_matches(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    member: u32,
+    receiver: u32,
+    provider: u32,
+    signature: u32
+) -> bool8 {
+    let slot: u64 = (member -| 1) as u64;
+    let count: u32 = |symbols|::type_parameters_get(resolved, slot).count;
+    let candidate: u32 = |symbols|::find_child_by_name_and_kind(resolved, provider, |symbols|::symbol_name_get(resolved, slot), |symbols|::KIND_MACHINE);
+    let bindings: TypeBindings = TypeBindings {
+        receiver: receiver,
+        requirement: member,
+        implementation: candidate
+    };
+    let outcome: bool8 = match {
+        member == 0 || count == 0 || candidate == 0 || candidate > resolved.symbol_count || (candidate as u64) > typed.sym_types.length || |symbols|::body_deferred(resolved, candidate) ->
+            false,
+        |symbols|::type_parameters_get(resolved, (candidate - 1) as u64).count != count || typed.boundary_count > typed.boundary_applications.length -> false,
+        _ ->
+            unused(typed, member, typed.boundary_count) && same_binders(resolved, typed, bindings, count) && matches_applied_type(
+                resolved,
+                @typed.pool,
+                bindings,
+                signature,
+                |types|::sym_types_get(typed, (candidate - 1) as u64),
+                128u64
+            )
+    };
+    outcome
+
+    machine unused(
+        typed: @|types|::TypedSyntaxSideTable,
+        member: u32,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let found: bool8 = remaining > 0 && |types|::boundary_applications_get(typed, remaining - 1).symbol == member;
+        transition {
+            remaining == 0 -> true,
+            found -> false,
+            _ -> unused(typed, member, remaining - 1)
+        }
+    }
+
+    machine same_binders(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        bindings: TypeBindings,
+        remaining: u32
+    ) -> bool8
+        terminates by remaining
+    {
+        let left: u32 = |symbols|::formal_binder(resolved, bindings.requirement, remaining -| 1);
+        let right: u32 = |symbols|::formal_binder(resolved, bindings.implementation, remaining -| 1);
+        let first: u64 = (left -| 1) as u64;
+        let second: u64 = (right -| 1) as u64;
+        let valid: bool8 = match {
+            left == 0 || right == 0 || first >= typed.sym_types.length || second >= typed.sym_types.length -> false,
+            |symbols|::parameter_role_get(resolved, first) != |symbols|::parameter_role_get(resolved, second) -> false,
+            |symbols|::parameter_role_get(resolved, first) == |symbols|::PARAMETER_TYPE -> true,
+            |symbols|::parameter_role_get(resolved, first) == |symbols|::PARAMETER_VALUE ->
+                |types|::sym_types_get(typed, first) != |types|::TYPE_NONE && matches_applied_type(
+                    resolved,
+                    @typed.pool,
+                    bindings,
+                    |types|::sym_types_get(typed, first),
+                    |types|::sym_types_get(typed, second),
+                    128u64
+                ),
+            _ -> false
+        };
+        transition {
+            remaining == 0 -> true,
+            !valid -> false,
+            _ -> same_binders(resolved, typed, bindings, remaining - 1)
+        }
+    }
+}
+
 machine matches_applied_type(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     pool: @|types|::TypePool,
-    receiver: u32,
+    bindings: TypeBindings,
     declared: u32,
     actual: u32,
     steps: u64
 ) -> bool8 {
     let outcome: bool8 = match {
-        receiver == 0u32 -> declared == actual,
+        bindings.receiver == 0u32 && bindings.requirement == 0u32 -> declared == actual,
         declared == actual -> true,
         _ -> {
             mutable d_stack: [u32; 64];
             mutable a_stack: [u32; 64];
             d_stack[0u64] = declared;
             a_stack[0u64] = actual;
-            match drain(resolved, pool, receiver, @mutable d_stack[..], @mutable a_stack[..], 1u64, steps) {
+            match drain(resolved, pool, bindings, @mutable d_stack[..], @mutable a_stack[..], 1u64, steps) {
                 TypeMatchAttempt::Matched -> true,
                 TypeMatchAttempt::Mismatched -> false,
-                TypeMatchAttempt::Overflow -> matches_applied_type_wide(resolved, pool, receiver, declared, actual, steps, 256u64, 16u64)
+                TypeMatchAttempt::Overflow -> matches_applied_type_wide(resolved, pool, bindings, declared, actual, steps, 256u64, 16u64)
             }
         }
     };
@@ -448,7 +572,7 @@ machine matches_applied_type(
     machine matches_applied_type_wide(
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         pool: @|types|::TypePool,
-        receiver: u32,
+        bindings: TypeBindings,
         declared: u32,
         actual: u32,
         steps: u64,
@@ -472,7 +596,7 @@ machine matches_applied_type(
                         let attempt: TypeMatchAttempt = try_drain_slices(
                             resolved,
                             pool,
-                            receiver,
+                            bindings,
                             declared,
                             actual,
                             steps,
@@ -487,7 +611,7 @@ machine matches_applied_type(
                             TypeMatchAttempt::Overflow ->
                                 match attempts_left == 0u64 {
                                     true -> false,
-                                    false -> matches_applied_type_wide(resolved, pool, receiver, declared, actual, steps, cap *| 2u64, attempts_left - 1u64)
+                                    false -> matches_applied_type_wide(resolved, pool, bindings, declared, actual, steps, cap *| 2u64, attempts_left - 1u64)
                                 }
                         }
                     }
@@ -499,7 +623,7 @@ machine matches_applied_type(
     machine try_drain_slices(
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         pool: @|types|::TypePool,
-        receiver: u32,
+        bindings: TypeBindings,
         declared: u32,
         actual: u32,
         steps: u64,
@@ -511,7 +635,7 @@ machine matches_applied_type(
             true -> {
                 d_mut[0u64] = declared;
                 a_mut[0u64] = actual;
-                drain(resolved, pool, receiver, d_mut, a_mut, 1u64, steps)
+                drain(resolved, pool, bindings, d_mut, a_mut, 1u64, steps)
             }
         };
         outcome
@@ -520,7 +644,7 @@ machine matches_applied_type(
     machine drain(
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         pool: @|types|::TypePool,
-        receiver: u32,
+        bindings: TypeBindings,
         d_stack: @mutable [u32],
         a_stack: @mutable [u32],
         top: u64,
@@ -537,15 +661,15 @@ machine matches_applied_type(
                 let a_ty: u32 = a_stack[top - 1u64];
                 let popped: u64 = top - 1u64;
                 match {
-                    d_ty == a_ty -> drain(resolved, pool, receiver, d_stack, a_stack, popped, remaining - 1u64),
+                    d_ty == a_ty -> drain(resolved, pool, bindings, d_stack, a_stack, popped, remaining - 1u64),
                     d_ty == |types|::TYPE_NONE || a_ty == |types|::TYPE_NONE -> TypeMatchAttempt::Mismatched,
                     _ -> {
                         let d_kind: u8 = |types|::type_kind(pool, d_ty);
                         match d_kind == |types|::TY_KIND_GENERIC_PARAM {
                             true -> {
-                                let mapped: u32 = substitute_receiver_param(resolved, pool, receiver, |types|::type_data_a(pool, d_ty));
-                                match mapped != |types|::TYPE_NONE && mapped == a_ty {
-                                    true -> drain(resolved, pool, receiver, d_stack, a_stack, popped, remaining - 1u64),
+                                let mapped: u32 = substitute_receiver_param(resolved, pool, bindings.receiver, |types|::type_data_a(pool, d_ty));
+                                match (mapped != |types|::TYPE_NONE && mapped == a_ty) || corresponding_parameter(resolved, pool, bindings, d_ty, a_ty) {
+                                    true -> drain(resolved, pool, bindings, d_stack, a_stack, popped, remaining - 1u64),
                                     false -> TypeMatchAttempt::Mismatched
                                 }
                             },
@@ -566,7 +690,7 @@ machine matches_applied_type(
                                                             |types|::type_data_a(pool, d_ty),
                                                             |types|::type_data_a(pool, a_ty)
                                                         );
-                                                        drain(resolved, pool, receiver, d_stack, a_stack, next_top, remaining - 1u64)
+                                                        drain(resolved, pool, bindings, d_stack, a_stack, next_top, remaining - 1u64)
                                                     }
                                                 }
                                             },
@@ -578,7 +702,7 @@ machine matches_applied_type(
                                                     |types|::type_data_a(pool, d_ty),
                                                     |types|::type_data_a(pool, a_ty)
                                                 );
-                                                drain(resolved, pool, receiver, d_stack, a_stack, next_top, remaining - 1u64)
+                                                drain(resolved, pool, bindings, d_stack, a_stack, next_top, remaining - 1u64)
                                             },
                                             d_kind == |types|::TY_KIND_ARRAY -> {
                                                 match |types|::type_data_b(pool, d_ty) == |types|::type_data_b(pool, a_ty) {
@@ -591,7 +715,7 @@ machine matches_applied_type(
                                                             |types|::type_data_a(pool, d_ty),
                                                             |types|::type_data_a(pool, a_ty)
                                                         );
-                                                        drain(resolved, pool, receiver, d_stack, a_stack, next_top, remaining - 1u64)
+                                                        drain(resolved, pool, bindings, d_stack, a_stack, next_top, remaining - 1u64)
                                                     }
                                                 }
                                             },
@@ -612,7 +736,7 @@ machine matches_applied_type(
                                                             |types|::type_data_b(pool, a_ty) as u64,
                                                             count
                                                         );
-                                                        drain(resolved, pool, receiver, d_stack, a_stack, next_top, remaining - 1u64)
+                                                        drain(resolved, pool, bindings, d_stack, a_stack, next_top, remaining - 1u64)
                                                     }
                                                 }
                                             },
@@ -637,7 +761,7 @@ machine matches_applied_type(
                                                             |types|::type_data_a(pool, a_ty) as u64,
                                                             arity
                                                         );
-                                                        drain(resolved, pool, receiver, d_stack, a_stack, next_top, remaining - 1u64)
+                                                        drain(resolved, pool, bindings, d_stack, a_stack, next_top, remaining - 1u64)
                                                     }
                                                 }
                                             },
