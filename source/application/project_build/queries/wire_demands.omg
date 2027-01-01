@@ -109,7 +109,7 @@ machine fields(
                     let reference: u64 = value.type_reference.arena_index as u64;
                     match {
                         !value.identity.some -> true,
-                        reference == 0 || reference > product.typed.type_ref_types.length -> false,
+                        domain > 4294967295u64 || reference == 0 || reference > product.typed.type_ref_types.length -> false,
                         _ -> {
                             let identity: u32 = |typing|::type_ref_types_get(@product.typed, reference - 1);
                             let inner: u32 = optional_argument(product, identity);
@@ -198,13 +198,31 @@ machine retain(
                                     row.first = snapshot.fields.length;
                                     row.retired_start = snapshot.retired.length;
                                     let domain: u64 = page(|dynamic_buffer|::as_slice::<|wire|::Operand>(@snapshot.operands), row, 0);
-                                    row.qualified = (domain << 32u64) | (symbol as u64);
-                                    let ok: bool8 = domain <= 4294967295u64 && definition.is_public && first <= end && start <= limit && limit <= retired.length
-                                        && limit <= product.parsed.roots.tables.retired_members.count && fields(product, snapshot, row, domain, first, end)
-                                        && |dynamic_buffer|::extend_from_slice_in_place::<u64>(@mutable snapshot.retired, @retired[start..limit]);
-                                    row.limit = snapshot.fields.length;
-                                    row.retired_end = snapshot.retired.length;
-                                    ok && |conformances|::capture(product, domain, domain > snapshot.operands.length, row, @mutable snapshot.migrations, 0)
+                                    match domain <= 4294967295u64 {
+                                        false -> false,
+                                        true -> {
+                                            row.qualified = (domain << 32u64) | (symbol as u64);
+                                            let ok: bool8 = definition.is_public && first <= end && start <= limit && limit <= retired.length
+                                                && limit <= product.parsed.roots.tables.retired_members.count && fields(
+                                                product,
+                                                snapshot,
+                                                row,
+                                                domain,
+                                                first,
+                                                end
+                                            ) && |dynamic_buffer|::extend_from_slice_in_place::<u64>(@mutable snapshot.retired, @retired[start..limit]);
+                                            row.limit = snapshot.fields.length;
+                                            row.retired_end = snapshot.retired.length;
+                                            ok && |conformances|::capture(
+                                                product,
+                                                domain,
+                                                domain > snapshot.operands.length,
+                                                row,
+                                                @mutable snapshot.migrations,
+                                                0
+                                            )
+                                        }
+                                    }
                                 },
                                 _ -> false
                             },
@@ -447,12 +465,7 @@ machine walk(
                         }
                     };
                     mutable row: |wire|::Operand = current;
-                    let starts: @[u32] = |dynamic_buffer|::as_slice::<u32>(@published.starts);
-                    let slot: u64 = (request.names[operand] as u64) -| 1;
-                    row.name = match slot < starts.length {
-                        true -> starts[slot] as u64,
-                        false -> published.byte_len as u64
-                    };
+                    row.name = |names|::name_start(published, request.names[operand]);
                     row.name_end = row.name +| path.length;
                     match ready && next > ordinal && retain(
                             product,
