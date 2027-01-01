@@ -7449,6 +7449,10 @@ public machine test_p2_effects_wiring_and_posix_kind21_twins()
     run_operational_twin(1u8, false, |op_chk|::MUST_SUSPEND);
     run_operational_twin(2u8, false, |op_chk|::MUST_BLOCK);
     run_operational_twin(3u8, false, |op_chk|::PUBLICATION);
+    // Mode 4 (positive): OP_BOUNDARY_CALL app slot 1 -> non-waiting symbol 20, even when symbol 1 suspends! -> OK
+    // Mode 5 (negative): OP_BOUNDARY_CALL app slot 1 -> suspending symbol 20 from non-suspending owner -> PUBLICATION
+    run_operational_twin(4u8, true, 0u8);
+    run_operational_twin(5u8, false, |op_chk|::PUBLICATION);
 
     // --- 3. PosixFilesystem kind=21 parameter DataInvariant preservation twins ---
     // Mode 0 (positive): mutates unrelated field (`rda_depth`), invariant on `open_writable` preserved -> ADMITTED
@@ -7498,10 +7502,36 @@ public machine test_p2_effects_wiring_and_posix_kind21_twins()
                 3u8 -> |lp_ty|::WaitingContract { suspend_modality: 1u8, block_modality: 0u8 },
                 _ -> |lp_ty|::WaitingContract { suspend_modality: 0u8, block_modality: 0u8 }
             };
-            let w1: bool8 = |lp_ty|::set_waiting(@mutable program.types, (owner_sym - 1u32) as u64, own_w);
-            let w2: bool8 = |lp_ty|::set_waiting(@mutable program.types, (callee_sym - 1u32) as u64, cal_w);
-            let call_ok: bool8 = match mode == 0u8 || mode == 3u8 {
+            let b_sym: u32 = 20u32;
+            let b_app_ok: bool8 = match mode == 4u8 || mode == 5u8 {
                 true ->
+                    |dynamic_buffer|::push_in_place::<|lp_ty|::BoundaryApplication>(
+                        @mutable program.types.boundary_applications,
+                        |lp_ty|::BoundaryApplication {
+                            description_protocol: 0u8,
+                            description_declaration: 0u32,
+                            member_arguments: 0u32,
+                            symbol: b_sym,
+                            receiver: 0u32,
+                            signature: 0u32
+                        }
+                    ),
+                false -> true
+            };
+            // Decoy: symbol 1 suspends; OP_BOUNDARY_CALL with arg_a=1 MUST resolve app[0].symbol (20), NOT symbol 1!
+            let w_decoy: bool8 = match mode == 4u8 {
+                true -> |lp_ty|::set_waiting(@mutable program.types, 0u64, |lp_ty|::WaitingContract { suspend_modality: 1u8, block_modality: 0u8 }),
+                false -> true
+            };
+            let w_bsym: bool8 = match mode == 5u8 {
+                true ->
+                    |lp_ty|::set_waiting(@mutable program.types, (b_sym - 1u32) as u64, |lp_ty|::WaitingContract { suspend_modality: 1u8, block_modality: 0u8 }),
+                false -> true
+            };
+            let w1: bool8 = b_app_ok && w_decoy && w_bsym && |lp_ty|::set_waiting(@mutable program.types, (owner_sym - 1u32) as u64, own_w);
+            let w2: bool8 = |lp_ty|::set_waiting(@mutable program.types, (callee_sym - 1u32) as u64, cal_w);
+            let call_ok: bool8 = match {
+                mode == 0u8 || mode == 3u8 ->
                     |dynamic_buffer|::push_in_place::<|lp_ir|::LoweredInst>(
                         @mutable program.insts,
                         |lp_ir|::LoweredInst {
@@ -7514,9 +7544,22 @@ public machine test_p2_effects_wiring_and_posix_kind21_twins()
                             implicit_discard: false
                         }
                     ),
-                false -> true
+                mode == 4u8 || mode == 5u8 ->
+                    |dynamic_buffer|::push_in_place::<|lp_ir|::LoweredInst>(
+                        @mutable program.insts,
+                        |lp_ir|::LoweredInst {
+                            op: |lp_ir|::OP_BOUNDARY_CALL,
+                            type_id: |lp_ty|::TYPE_UNIT,
+                            arg_a: 1u32,
+                            arg_b: 0u32,
+                            imm_u64: 0u64,
+                            selection: 0u32,
+                            implicit_discard: false
+                        }
+                    ),
+                _ -> true
             };
-            let inst_cnt: u32 = match mode == 0u8 || mode == 3u8 {
+            let inst_cnt: u32 = match mode == 0u8 || mode == 3u8 || mode == 4u8 || mode == 5u8 {
                 true -> 1u32,
                 false -> 0u32
             };

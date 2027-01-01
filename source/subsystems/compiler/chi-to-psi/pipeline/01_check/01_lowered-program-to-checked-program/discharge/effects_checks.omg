@@ -2950,6 +2950,70 @@ machine op_callee_waiting(
     outcome
 }
 
+// Resolves a `spec_id` carried by `OP_CALL` / `TERM_TAIL_CALL` to its canonical `sym_id`
+// via `program.machines`, falling back to `spec_or_sym` when no machine entry is present.
+machine op_resolve_direct_callee_sym(
+    program: @|lp_ir|::LoweredProgram,
+    spec_or_sym: u32
+) -> u32
+    reaches none
+{
+    let machines: @[|lp_ir|::LoweredMachine] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredMachine>(@program.machines);
+    let found: u32 = match spec_or_sym == 0u32 {
+        true -> 0u32,
+        false -> scan_machines(machines, spec_or_sym, 0u64)
+    };
+    let outcome: u32 = match found != 0u32 {
+        true -> found,
+        false -> spec_or_sym
+    };
+    outcome
+
+    machine scan_machines(
+        ms: @[|lp_ir|::LoweredMachine],
+        target: u32,
+        cursor: u64
+    ) -> u32
+        requires cursor <= ms.length
+        reaches none
+        terminates by ms.length - cursor
+    {
+        let out: u32 = match cursor == ms.length {
+            true -> 0u32,
+            false -> {
+                let m: |lp_ir|::LoweredMachine = ms[cursor];
+                match m.spec_id == target {
+                    true -> m.sym_id,
+                    false -> scan_machines(ms, target, cursor + 1u64)
+                }
+            }
+        };
+        out
+    }
+}
+
+// Resolves the canonical callee `sym_id` for `OP_CALL` (via `spec_id`) and
+// `OP_BOUNDARY_CALL` (via 1-based `program.types.boundary_applications[arg_a - 1].symbol`).
+machine op_call_callee_sym(
+    program: @|lp_ir|::LoweredProgram,
+    inst: |lp_ir|::LoweredInst
+) -> u32
+    reaches none
+{
+    let outcome: u32 = match {
+        inst.op == |lp_ir|::OP_CALL -> op_resolve_direct_callee_sym(program, inst.arg_a),
+        inst.op == |lp_ir|::OP_BOUNDARY_CALL -> {
+            let app_slot: u64 = (inst.arg_a as u64) -| 1u64;
+            match inst.arg_a > 0u32 && app_slot < program.types.boundary_applications.length {
+                true -> |lowered_types|::boundary_application_at(@program.types, app_slot).symbol,
+                false -> 0u32
+            }
+        },
+        _ -> 0u32
+    };
+    outcome
+}
+
 machine machine_has_any_waiting(
     program: @|lp_ir|::LoweredProgram,
     lowered_machine: |lp_ir|::LoweredMachine
@@ -2987,10 +3051,7 @@ machine machine_has_any_waiting(
             true -> false,
             false -> {
                 let inst: |lp_ir|::LoweredInst = insts[i_start +| cursor];
-                let callee_sym: u32 = match {
-                    inst.op == |lp_ir|::OP_CALL || inst.op == |lp_ir|::OP_BOUNDARY_CALL -> inst.arg_a,
-                    _ -> 0u32
-                };
+                let callee_sym: u32 = op_call_callee_sym(prog, inst);
                 let w: |lowered_types|::WaitingContract = op_callee_waiting(prog, callee_sym);
                 match w.suspend_modality != 0u8 || w.block_modality != 0u8 {
                     true -> true,
@@ -3018,7 +3079,7 @@ machine machine_has_any_waiting(
             false -> {
                 let blk: |lp_ir|::LoweredBlock = blocks[b_start +| cursor];
                 let tail_w: |lowered_types|::WaitingContract = match blk.terminator_kind == |lp_ir|::TERM_TAIL_CALL {
-                    true -> op_callee_waiting(prog, blk.term_val_a),
+                    true -> op_callee_waiting(prog, op_resolve_direct_callee_sym(prog, blk.term_val_a)),
                     false -> |lowered_types|::WaitingContract { suspend_modality: 0u8, block_modality: 0u8 }
                 };
                 let tail_hit: bool8 = tail_w.suspend_modality != 0u8 || tail_w.block_modality != 0u8;
@@ -3221,14 +3282,15 @@ public machine verify_machine_operational(
                         match !is_call {
                             true -> true,
                             false -> {
-                                let w: |lowered_types|::WaitingContract = op_callee_waiting(prog, inst.arg_a);
+                                let callee_sym: u32 = op_call_callee_sym(prog, inst);
+                                let w: |lowered_types|::WaitingContract = op_callee_waiting(prog, callee_sym);
                                 let poss: u8 = op_waiting_mask(w, 1u8);
                                 let guar: u8 = op_waiting_mask(w, 2u8);
-                                let is_self: bool8 = inst.op == |lp_ir|::OP_CALL && owner_sym != 0u32 && inst.arg_a == owner_sym;
+                                let is_self: bool8 = inst.op == |lp_ir|::OP_CALL && owner_sym != 0u32 && callee_sym == owner_sym;
                                 match !is_self && poss == 0u8 && guar == 0u8 {
                                     true -> true,
                                     false -> {
-                                        let site_id: u32 = |prep|::u64_to_u32_clamped(global_idx +| 1u64);
+                                        let site_id: u32 = |prep|::u64_to_u32_clamped(sc.calls.length +| 1u64);
                                         sc.union_possible = sc.union_possible | poss;
                                         let needs_cross: bool8 = (poss & |operational|::SUSPEND) != 0u8;
                                         let cross_slot: u32 = match needs_cross {
@@ -3318,16 +3380,34 @@ public machine verify_machine_operational(
                 let tail_ok: bool8 = match !insts_ok || blk.terminator_kind != |lp_ir|::TERM_TAIL_CALL {
                     true -> insts_ok,
                     false -> {
-                        let tw: |lowered_types|::WaitingContract = op_callee_waiting(prog, blk.term_val_a);
+                        let t_sym: u32 = op_resolve_direct_callee_sym(prog, blk.term_val_a);
+                        let tw: |lowered_types|::WaitingContract = op_callee_waiting(prog, t_sym);
                         let tposs: u8 = op_waiting_mask(tw, 1u8);
                         let tguar: u8 = op_waiting_mask(tw, 2u8);
-                        let is_self_t: bool8 = owner_sym != 0u32 && blk.term_val_a == owner_sym;
+                        let is_self_t: bool8 = owner_sym != 0u32 && t_sym == owner_sym;
                         match !is_self_t && tposs == 0u8 && tguar == 0u8 {
                             true -> true,
                             false -> {
                                 sc.union_possible = sc.union_possible | tposs;
-                                let t_site: u32 = |prep|::u64_to_u32_clamped(b_start +| slot +| 1u64);
-                                |dynamic_buffer|::push_in_place::<|operational|::OperationalCall>(
+                                let t_site: u32 = |prep|::u64_to_u32_clamped(sc.calls.length +| 1u64);
+                                let t_needs_cross: bool8 = !is_self_t && (tposs & |operational|::SUSPEND) != 0u8;
+                                let t_cross_slot: u32 = match t_needs_cross {
+                                    true -> |prep|::u64_to_u32_clamped(sc.rows.length +| 1u64),
+                                    false -> 0u32
+                                };
+                                let t_row_ok: bool8 = match !t_needs_cross {
+                                    true -> true,
+                                    false ->
+                                        |dynamic_buffer|::push_in_place::<|operational|::SuspensionRow>(
+                                            @mutable sc.rows,
+                                            |operational|::SuspensionRow {
+                                                crossing: t_cross_slot,
+                                                plan: t_cross_slot,
+                                                call_site: t_site
+                                            }
+                                        )
+                                };
+                                t_row_ok && |dynamic_buffer|::push_in_place::<|operational|::OperationalCall>(
                                     @mutable sc.calls,
                                     |operational|::OperationalCall {
                                         machine_id: machine_id,
@@ -3357,9 +3437,12 @@ public machine verify_machine_operational(
                                         possible: tposs,
                                         guaranteed: tguar,
                                         suspension_position: true,
-                                        crossing: 0u32,
-                                        frontier: 0u32,
-                                        expected_site: 0u32
+                                        crossing: t_cross_slot,
+                                        frontier: t_cross_slot,
+                                        expected_site: match t_needs_cross {
+                                            true -> t_site,
+                                            false -> 0u32
+                                        }
                                     }
                                 )
                             }
