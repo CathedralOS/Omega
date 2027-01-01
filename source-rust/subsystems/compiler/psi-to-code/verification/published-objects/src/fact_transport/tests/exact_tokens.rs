@@ -1097,6 +1097,8 @@ fn algebraic_identity_propagation_tracks_exact_identities_and_rejects_non_identi
     let v_mul_two = val(14); // x * 2 (NOT identity)
     let v_overflow_add = val(15); // u64::MAX + 1 (overflow must fail closed)
 
+    let offset = val(34);
+    let folded_base = val(35);
     let instructions = vec![
         inst(
             1,
@@ -1217,6 +1219,22 @@ fn algebraic_identity_propagation_tracks_exact_identities_and_rejects_non_identi
                 accepted_fact: fact(9),
             },
         ),
+        inst(
+            16,
+            offset,
+            LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(32)),
+        ),
+        inst(
+            17,
+            folded_base,
+            LegalizedScalarInstructionKind::ExactBinary {
+                operator: LegalizedExactIntegerOperator::Add,
+                left: v_zero,
+                right: offset,
+                obligation: ObligationId::new(17).unwrap(),
+                accepted_fact: fact(17),
+            },
+        ),
     ];
     let call_plan = calling_conventions::evaluate_call_plan(
         CallingPolicy::SystemVAMD64,
@@ -1278,6 +1296,40 @@ fn algebraic_identity_propagation_tracks_exact_identities_and_rejects_non_identi
         &mut constants,
         &mut definitions,
     );
+
+    // Selection commutes (0 + 32) + bit_offset to bit_offset + 32.
+    let folded_add = |variable, immediate| {
+        let original = ExactOperationTokenRecord {
+            machine,
+            operator: ExactArithmeticKind::Add,
+            obligation: ObligationId::new(18).unwrap(),
+            accepted_fact: fact(18),
+            left_value: Some(folded_base),
+            right_value: Some(v_x),
+        };
+        let selected = SelectedExactTokenRecord {
+            record: ExactOperationTokenRecord {
+                left_value: Some(variable),
+                right_value: None,
+                ..original
+            },
+            literals: [None, Some(immediate)],
+        };
+        reconcile_selected_tokens_with_provenance(
+            &[original],
+            &[],
+            &definitions,
+            &[],
+            &constants,
+            vec![selected],
+            true,
+        )
+    };
+    assert!(folded_add(v_x, 32).is_clean(true));
+    for invalid in [folded_add(v_x, 33), folded_add(v_y, 32)] {
+        assert_eq!(invalid.silent_substitution_count(), 1);
+        assert!(invalid.denominators_conserved());
+    }
 
     // Positive twins: sound identities forward and absorbing operations produce constant 0.
     let audit_sub = |upstream_left, downstream_left| {

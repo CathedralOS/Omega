@@ -439,6 +439,26 @@ pub(super) fn audit_selected_word(
     Ok(())
 }
 
+pub(super) fn exact_operand_sources(
+    function: &SelectedFunction,
+    source_machine: MachineId,
+    definitions: &OperandDefinitions,
+) -> Vec<Option<ValueId>> {
+    let mut source_values = build_vreg_source_value_table(function);
+    let start = definitions
+        .hoisted
+        .partition_point(|row| row.0 < source_machine);
+    for &(_, register, value) in definitions.hoisted[start..]
+        .iter()
+        .take_while(|row| row.0 == source_machine)
+    {
+        if let Some(slot @ None) = source_values.get_mut(register.0 as usize) {
+            *slot = Some(value);
+        }
+    }
+    source_values
+}
+
 pub(super) fn collect_selected_exact_tokens(
     _terminal_module: &TerminalModule,
     _legalized_plan: &LegalizedOperationPlan,
@@ -452,18 +472,7 @@ pub(super) fn collect_selected_exact_tokens(
     let mut tokens = Vec::new();
     for function in selected_plan.functions.iter() {
         let source_machine = selected_plan.contracts.original_machine(function.machine);
-        let mut source_values = build_vreg_source_value_table(function);
-        let start = definitions
-            .hoisted
-            .partition_point(|row| row.0 < source_machine);
-        for &(_, register, value) in definitions.hoisted[start..]
-            .iter()
-            .take_while(|row| row.0 == source_machine)
-        {
-            if let Some(slot @ None) = source_values.get_mut(register.0 as usize) {
-                *slot = Some(value);
-            }
-        }
+        let source_values = exact_operand_sources(function, source_machine, definitions);
         for block in &function.blocks {
             for (position, instruction) in block.instructions.iter().enumerate() {
                 if let Some((operator, obligation, accepted_fact, is_immediate, immediate)) =

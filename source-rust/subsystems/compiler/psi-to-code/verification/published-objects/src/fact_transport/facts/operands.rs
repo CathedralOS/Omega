@@ -17,6 +17,9 @@ pub(super) struct ExactDefinition {
 pub(super) struct OperandDefinitions {
     pub(super) arithmetic: Vec<ExactDefinition>, // Sorted by `(machine, value)` for O(log N) lookup.
     pub(super) hoisted: Vec<(MachineId, selected_instructions::VirtualRegisterId, ValueId)>, // Verified entry-block scratch/fragment registers.
+    /// Only duplicate reads of unchanged fields may also substitute the later
+    /// projection for the earlier one. Control-flow transfers stay directional.
+    pub(super) repeated_fields: Vec<(MachineId, ValueId, ValueId)>,
     /// Typed SSA identities from a single edge, an initial field snapshot,
     /// a borrowed extent or an exact integer conversion.
     pub(super) forwarded: Vec<(MachineId, ValueId, ValueId)>, // Sorted `(machine, derived, canonical)` triples.
@@ -32,6 +35,7 @@ fn preserves_all_direct_fields(row: legalized_operations::native_geometry::Nativ
     }
     match row.kind().as_ref() {
         Kind::PrimitiveScalarRead { .. }
+        | Kind::StructuralScalarFieldRead { case: None, .. }
         | Kind::Constant(_)
         | Kind::WideIntegerConstant { .. }
         | Kind::BooleanNot { .. }
@@ -111,7 +115,7 @@ fn preserves_all_direct_fields(row: legalized_operations::native_geometry::Nativ
         | Kind::ReleaseReference { .. }
         | Kind::EstablishPrimitiveLocal { .. }
         | Kind::PrimitiveLocalStore { .. }
-        | Kind::StructuralScalarFieldRead { .. }
+        | Kind::StructuralScalarFieldRead { case: Some(_), .. }
         | Kind::StructuralByteSequenceFieldRead { .. }
         | Kind::StructuralByteSequenceFieldLength { .. }
         | Kind::ByteSequenceStore { .. }
@@ -182,7 +186,24 @@ pub(super) fn collect_field_reads(
                 && let Some(result) = row.result
                 && result.scalar_type.as_checking() == *storage_scalar
             {
-                reads.push(((*source, path.as_ref()), position, result));
+                reads.push(((*source, path.as_ref(), None), position, result));
+            } else if let Some(LegalizedScalarInstructionKind::StructuralScalarFieldRead {
+                source,
+                case: None,
+                field,
+            }) = row.structural()
+                && source.path.is_empty()
+                && let Some(result) = row.result
+            {
+                reads.push((
+                    (
+                        source.place,
+                        source.path.as_ref(),
+                        Some((*field, source.access)),
+                    ),
+                    position,
+                    result,
+                ));
             }
         }
         reads.sort_unstable_by_key(|&(location, position, _)| (location, position));
@@ -423,6 +444,10 @@ pub(super) fn equivalent_definitions(
     };
     let same_leaf = |left, right| {
         if left == right
+            || definitions
+                .repeated_fields
+                .binary_search(&(expected.machine, right, left))
+                .is_ok()
             || definitions
                 .forwarded
                 .binary_search(&(expected.machine, left, right))

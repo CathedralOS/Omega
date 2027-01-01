@@ -639,3 +639,73 @@ fn repeated_field_reads_cross_pure_scalar_ops_and_stop_at_memory_or_ownership_ef
         )]);
     assert!(collect(&[field(1, 0), owned_scalar, field(5, 0)]).is_empty());
 }
+
+#[test]
+fn multiply_can_reuse_only_the_same_unchanged_copy_field() {
+    use semantic_vocabulary::PlaceId;
+    let machine = MachineId::new(1).unwrap();
+    let value = |index| ValueId::new(index).unwrap();
+    let field = |result, identity| {
+        read_word(
+            result,
+            LegalizedScalarInstructionKind::PrimitiveScalarRead {
+                source: PlaceId::new(1).unwrap(),
+                path: vec![StructuralPathSegment::Field(
+                    terminal_psi::TerminalIdentityIndex(identity),
+                )]
+                .into(),
+                storage_scalar: u64_scalar(),
+                indices: vec![].into(),
+            },
+        )
+    };
+    let multiply = |count| ExactOperationTokenRecord {
+        machine,
+        operator: ExactArithmeticKind::Multiply,
+        obligation: ObligationId::new(16).unwrap(),
+        accepted_fact: AcceptedObligationFactIdentity::from_bytes([16; 32]),
+        left_value: Some(value(count)),
+        right_value: Some(value(70)),
+    };
+    let direct = |result, identity| {
+        read_word(
+            result,
+            LegalizedScalarInstructionKind::StructuralScalarFieldRead {
+                source: terminal_psi::StructuralArgument::whole(
+                    PlaceId::new(1).unwrap(),
+                    terminal_psi::StructuralAccess::SharedBorrow,
+                ),
+                case: None,
+                field: semantic_vocabulary::StructuralFieldId::new(identity).unwrap(),
+            },
+        )
+    };
+    let audit = |first, second| {
+        let mut slab = legalized_operations::LegalizedSlab::default();
+        slab.push(&first);
+        slab.push(&second);
+        slab.finish_block();
+        let mut definitions = OperandDefinitions::default();
+        collect_field_reads(machine, slab.rows(0), &mut definitions.repeated_fields);
+        audit_tokens_with_provenance(
+            &[multiply(67)],
+            &[multiply(68)],
+            &[],
+            &definitions,
+            &[],
+            true,
+        )
+    };
+    for invalid in [
+        audit(field(67, 0), field(68, 1)),
+        audit(direct(67, 1), direct(68, 2)),
+    ] {
+        assert_eq!(invalid.silent_substitution_count(), 1);
+    }
+    for reused in [
+        audit(field(67, 0), field(68, 0)),
+        audit(direct(67, 1), direct(68, 1)),
+    ] {
+        assert!(reused.is_clean(true), "{:?}", reused.violations);
+    }
+}
