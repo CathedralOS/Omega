@@ -1,17 +1,27 @@
 # Constants
 
-`const` names an immutable compile-time value, not runtime storage. Declare one
-at package/module scope or type scope outside a `data` body:
+A top-level `const` declaration has two forms. The presence of an ordinary
+parameter list determines which rules apply, even when the list is empty.
 
 ```omega
 public const PAGE_SIZE: u64 = 4096;
 const EfiStatus::SUCCESS: EfiStatus = EfiStatus { code: 0 };
+const page_size() -> u64 = 4096;
 ```
 
-Symbolic mathematical definitions use
-[parameterized top-level `let`](../proofs/mathematical_bindings.md#named-mathematical-definitions)
-instead, naming checked terms without requesting evaluation. This leaves local
-`let` unchanged and does not turn `const` into a noncomputability escape.
+- A value constant such as `PAGE_SIZE` requests compile-time evaluation.
+  An explicit value type follows `:`.
+- A [mathematical definition](../proofs/mathematical_bindings.md#named-mathematical-definitions)
+  such as `page_size()` names a checked symbolic term. Its result type follows
+  `->`. Declaring it requests no evaluation, even for a concrete result type.
+
+Use `let` for local bindings. Generic `const` parameters follow the
+[value binder rules](generics.md#value-binders-and-const-requirements).
+
+## Value constants
+
+The rules below apply to value constants. Declare an immutable compile-time
+value at package, module or type scope outside a `data` body.
 
 Constants are not fields and add nothing to `size_of::<Value>()`. A constant's full
 type must be recursively copyable with no cleanup obligation, shared ownership,

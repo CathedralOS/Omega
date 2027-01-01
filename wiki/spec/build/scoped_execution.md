@@ -229,13 +229,14 @@ same-named helpers get no special resolution. This extends the
 exceptions.
 
 `Build::export_mathematics::<Definition>(builder)` selects one public,
-transparent [mathematical `let`](../proofs/mathematical_bindings.md#named-mathematical-definitions)
+transparent [mathematical `const` definition](../proofs/mathematical_bindings.md#named-mathematical-definitions)
 for [publication in Psi](../terminal-psi/product.md#named-mathematical-exports).
 The designated operand names the whole declaration, including its universe
 and ordinary parameters. Build records the reference without instantiating,
 evaluating or reflecting on the term. Product resolution checks the exact
 declaration under the selection site's authority. Reject missing, ambiguous,
-private, applied or non-mathematical selections and bodyless assumptions.
+private or applied selections. Reject bodyless assumptions and non-mathematical
+selections, including value constants.
 Renaming a declaration breaks a stale selection even if another definition
 has the same type. Public visibility alone selects nothing.
 

@@ -372,7 +372,7 @@ conformance whose four laws apply to that exact carrier and relation. For
 example, when `sign` classifies representatives:
 
 ```omega
-let same_sign(left: Representative, right: Representative): |core|::Type<0> =
+const same_sign(left: Representative, right: Representative) -> |core|::Type<0> =
     |core|::Identity::<Representative>(sign(left), sign(right));
 
 data Sign = Representative % same_sign
@@ -401,7 +401,7 @@ Core defines the fourth law using a
 whose dependent arrows bind two witnesses of the same relation application:
 
 ```omega
-let IsMere<level: |core|::Level>(Proposition: |core|::Type<level>): |core|::Type<level> =
+const IsMere<level: |core|::Level>(Proposition: |core|::Type<level>) -> |core|::Type<level> =
     (first: Proposition) -> (second: Proposition) -> |core|::Identity::<Proposition>(first, second);
 
 public trait MereRelation<Carrier, Relation: Carrier -> Carrier -> |core|::Type> {
