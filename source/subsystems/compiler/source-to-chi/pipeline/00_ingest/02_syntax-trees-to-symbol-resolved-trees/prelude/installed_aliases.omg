@@ -1,3 +1,7 @@
+use {compiler_foundation}/language-core/intrinsics/sealed_intrinsics.omg as sealed;
+use resolve_syntax_test.omg as tests;
+use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
+use {compiler_foundation}/language-core/bundled_files.omg as files;
 // A toolchain dependency supplies an alias template to a checked use.
 // Capture the direct shape A<T> = D<T, P<T>> under the alias's module.
 // User aliases still take the ordinary eager declaration path.
@@ -157,6 +161,29 @@ machine refers(
     outcome
 }
 
+// Root data and traits receive vocabulary rows at declaration indexing.
+// Aliases arrive here without one. Record only the installed scalar alias,
+// then let ordinary alias resolution bind its expansion and Secrecy case.
+machine index_secret_alias(
+    resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
+    slot: u64,
+    scope: u64
+) -> bool8 {
+    let outcome: bool8 = match {
+        scope >= resolved.module_intrinsic_file.length || |symbols|::module_intrinsic_file_get(resolved, scope) != |files|::BF_CORE_SECRET -> false,
+        slot >= resolved.core_vocabulary.length || slot >= resolved.symbol_name.length || |symbols|::symbol_kind_get(resolved, slot) != |symbols|::KIND_TYPE_ALIAS ->
+            false,
+        !|symbols|::name_equals(@resolved.names, |symbols|::symbol_name_get(resolved, slot), "Secret") -> false,
+        _ -> {
+            let identity: |vocabulary|::CoreVocabularyResult = |vocabulary|::core_vocabulary_classify_bundled(|files|::BF_CORE_SECRET, "Secret");
+            |symbols|::mark_cold(resolved, |symbols|::COLD_CORE_VOCABULARY, slot);
+            |symbols|::core_vocabulary_set(resolved, slot, identity);
+            true
+        }
+    };
+    outcome
+}
+
 public machine select(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
@@ -169,6 +196,7 @@ public machine select(
     let outcome: bool8 = match {
         !resolved.has_file_selection || scope <= |symbols|::ROOT_SYMBOL as u64 || scope > resolved.module_is_toolchain.length -> false,
         alias_id == 0 || alias_id > |symbols|::SYMBOL_HANDLE_LIMIT || |symbols|::symbol_parent_get(resolved, alias_id - 1) != resolved.active_module -> false,
+        index_secret_alias(resolved, alias_id - 1, scope - 1) -> false,
         _ -> {
             let parameter: u32 = unary_parameter(resolved, alias, |symbols|::KIND_TYPE_ALIAS);
             match parameter == 0 {
@@ -231,4 +259,36 @@ machine bind(
         },
         false -> {}
     };
+}
+
+public machine test_installed_secret_alias()
+    satisfies |tests|::ResolveSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable = |tests|::create_test_resolved_bare();
+    let module: u32 = |tests|::add_module_symbol(@mutable resolved);
+    let name: u32 = |symbols|::intern_name(@mutable resolved.names, "Secret");
+    let alias: u32 = |tests|::add_named_symbol(@mutable resolved, |symbols|::KIND_TYPE_ALIAS, module, name, true, 0);
+    |tests|::require_ok(alias > 0 && module > 0);
+    let slot: u64 = (alias - 1) as u64;
+    let scope: u64 = (module - 1) as u64;
+    let select_name: u32 = |symbols|::intern_name(@mutable resolved.names, "select");
+    let release_name: u32 = |symbols|::intern_name(@mutable resolved.names, "declassify");
+    let select_symbol: u32 = |tests|::add_named_symbol(@mutable resolved, |symbols|::KIND_MACHINE, module, select_name, true, 1);
+    let release_symbol: u32 = |tests|::add_named_symbol(@mutable resolved, |symbols|::KIND_MACHINE, module, release_name, true, 2);
+    |tests|::require_ok(select_symbol > 0 && release_symbol > 0);
+    |symbols|::installed_machine_header_set(@mutable resolved, (select_symbol - 1) as u64, true);
+    |symbols|::installed_machine_header_set(@mutable resolved, (release_symbol - 1) as u64, true);
+    |tests|::require_ok(!|symbols|::installed_intrinsic(@resolved, select_symbol).found);
+    |tests|::require_ok(!|symbols|::installed_intrinsic(@resolved, release_symbol).found);
+    |tests|::require_ok(!index_secret_alias(@mutable resolved, slot, scope));
+    |symbols|::module_intrinsic_file_set(@mutable resolved, scope, |files|::BF_CORE_SECRET);
+    let selection: |sealed|::SealedIntrinsicResult = |symbols|::installed_intrinsic(@resolved, select_symbol);
+    let release: |sealed|::SealedIntrinsicResult = |symbols|::installed_intrinsic(@resolved, release_symbol);
+    |tests|::require_ok(selection.found && selection.intrinsic.sub == |sealed|::CP_SECRET && selection.intrinsic.aux == |sealed|::SECRET_PRIM_SELECT);
+    |tests|::require_ok(release.found && release.intrinsic.sub == |sealed|::CP_SECRET && release.intrinsic.aux == |sealed|::SECRET_PRIM_DECLASSIFY);
+    |tests|::require_ok(index_secret_alias(@mutable resolved, slot, scope));
+    let identity: |vocabulary|::CoreVocabularyResult = |symbols|::core_vocabulary_get(@resolved, slot);
+    |tests|::require_ok(identity.found && identity.vocab.tag == |vocabulary|::CV_SECRET && identity.vocab.sub == |vocabulary|::SECRET_ALIAS);
+    |symbols|::resolved_syntax_side_table_release(move resolved);
 }

@@ -1,3 +1,5 @@
+use {compiler_foundation}/language-core/core_vocabulary.omg as secrecy_names;
+use types/secret.omg as secrecy;
 use {omega}/language/core/collections/slice.omg as slice_ops;
 use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 // Stage 03 declaration pass. Seed the shared type pool and lower type
@@ -1076,7 +1078,8 @@ public machine is_unsized_boolean(
     pool: @|typed_syntax_side_table|::TypePool,
     type_id: u32
 ) -> bool8 {
-    |typed_syntax_side_table|::type_kind(pool, type_id) == |typed_syntax_side_table|::TY_KIND_BOOL && |typed_syntax_side_table|::boolean_width(pool, type_id) == 0u64
+    let scalar: u32 = |typed_syntax_side_table|::scalar_carrier(pool, type_id);
+    |typed_syntax_side_table|::type_kind(pool, scalar) == |typed_syntax_side_table|::TY_KIND_BOOL && |typed_syntax_side_table|::boolean_width(pool, scalar) == 0u64
 }
 
 public machine reject_unsized_boolean_storage(
@@ -1782,8 +1785,11 @@ machine instance_type(
         resolved,
         symbol
     );
+    let secret_alias: bool8 = |typed_syntax_side_table|::secret_declaration(resolved, symbol, |secrecy_names|::SECRET_ALIAS);
+    let classified_family: bool8 = |typed_syntax_side_table|::secret_declaration(resolved, symbol, |secrecy_names|::SECRET_CLASSIFIED);
     let applied: u32 = match {
         !|typed_syntax_side_table|::is_ok(typed) -> |typed_syntax_side_table|::TYPE_NONE,
+        secret_alias || classified_family -> |secrecy|::application(resolved, secret_alias, start, public_count, typed),
         scalar_sign != 255u8 || is_bool_family -> scalar_family_static_instance(resolved, symbol, scalar_sign, is_bool_family, start, public_count, typed),
         is_deferred_provider_alias -> close_deferred_provider_alias(resolved, symbol, start, public_count, typed),
         expected != public_count -> {
@@ -1811,7 +1817,7 @@ machine instance_type(
     };
     let outcome: u32 = match {
         !|typed_syntax_side_table|::is_ok(typed) -> |typed_syntax_side_table|::TYPE_NONE,
-        applied == |typed_syntax_side_table|::TYPE_NONE || is_deferred_provider_alias || lookup_symbol_kind(resolved, symbol) != |resolved_syntax_side_table|::KIND_TYPE_ALIAS ->
+        secret_alias || applied == |typed_syntax_side_table|::TYPE_NONE || is_deferred_provider_alias || lookup_symbol_kind(resolved, symbol) != |resolved_syntax_side_table|::KIND_TYPE_ALIAS ->
             applied,
         owner == 0 || owner > resolved.type_parameters.length -> |typed_syntax_side_table|::TYPE_NONE,
         _ -> {
@@ -1844,7 +1850,7 @@ machine instance_type(
             }
         }
     };
-    match outcome != |typed_syntax_side_table|::TYPE_NONE && |typed_syntax_side_table|::is_ok(typed) {
+    match !secret_alias && !classified_family && outcome != |typed_syntax_side_table|::TYPE_NONE && |typed_syntax_side_table|::is_ok(typed) {
         true -> check_unsized_boolean_storage_application_in_context(resolved, outcome, stack.in_mathematical_context, 128u64, typed),
         false -> {}
     };
