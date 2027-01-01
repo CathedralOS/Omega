@@ -597,33 +597,40 @@ fn declare_record_fields(
     if active.contains(&record_symbol) {
         return None;
     }
-    let handle = SymbolHandle::from_parts(record_symbol, 1);
-    if let Some(entry_index) = signature.entries.iter().position(|entry| {
-        matches!(&entry.kind, SignatureEntryKind::Record { declaration, .. } if *declaration == handle)
-    }) {
-        return u32::try_from(entry_index).ok();
-    }
     let item_handle = context.item_for_symbol(record_symbol)?;
     let Item::Data(definition) = context.syntax.items.item(item_handle) else {
         return None;
     };
-    if !definition.type_parameters.is_empty() || definition.quotient.is_some() {
+    if !definition.type_parameters.is_empty()
+        || definition.quotient.is_some()
+        || !definition.requires_facts.is_empty()
+    {
         return None;
     }
+    let handle = SymbolHandle::from_parts(record_symbol, 1);
     active.push(record_symbol);
     let mut fields = Vec::new();
     for member in context.syntax.items.data_members(definition.members) {
         let DataMember::Field(field) = member else {
+            active.pop();
             return None;
         };
         if field.relevance == language_core::BindingRelevance::Erased {
             continue;
         }
-        let symbol = data_symbol(context, field.type_reference)?;
+        let Some(symbol) = data_symbol(context, field.type_reference) else {
+            active.pop();
+            return None;
+        };
         let declaration = if symbol == carrier.symbol {
             carrier.data
+        } else if let Some(nested) =
+            declare_record_fields(context, carrier, signature, symbol, active)
+        {
+            nested
         } else {
-            declare_record_fields(context, carrier, signature, symbol, active)?
+            active.pop();
+            return None;
         };
         fields.push(signature.arena.insert(Term::Constant {
             declaration,
@@ -633,6 +640,18 @@ fn declare_record_fields(
     active.pop();
     if fields.is_empty() {
         return None;
+    }
+    if let Some(entry_index) = signature.entries.iter().position(|entry| {
+        matches!(
+            &entry.kind,
+            SignatureEntryKind::Record {
+                declaration,
+                strict_conditions: 0,
+                ..
+            } if *declaration == handle
+        )
+    }) {
+        return u32::try_from(entry_index).ok();
     }
     let value_type = signature.arena.product_type(&fields)?;
     let universe = signature

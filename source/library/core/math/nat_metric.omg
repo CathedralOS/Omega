@@ -975,3 +975,235 @@ machine one_le_mul(
     mul_le_mul(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, a, |nat|::Nat::Succ { prev: |nat|::Nat::Zero }, b);
     _ = |nat|::mul_one_left(|nat|::Nat::Succ { prev: |nat|::Nat::Zero });
 }
+
+// Two-sided additive bounds `first <= second + bound` and `second <= first + bound`
+// bound the absolute gap `|first - second| <= bound`.
+machine nat_gap_le_of_add_bounds(
+    first: |nat|::Nat,
+    second: |nat|::Nat,
+    bound: |nat|::Nat
+) -> |nat|::Nat
+    terminates by first
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(first, |nat|::add(second, bound)), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(second, |nat|::add(first, bound)), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(nat_gap(first, second), bound), |nat|::Nat::Zero)
+{
+    transition first {
+        |nat|::Nat::Zero -> ngb_first_zero(second, bound),
+        |nat|::Nat::Succ { prev as prev_first } -> ngb_first_succ(prev_first, second, bound)
+    }
+
+    machine ngb_first_zero(
+        second: |nat|::Nat,
+        bound: |nat|::Nat
+    ) -> |nat|::Nat {
+        nat_gap_zero_left(second);
+        _ = |nat|::add_zero_left(bound);
+        transition {
+            _ -> |nat|::Nat::Zero
+        }
+    }
+
+    machine ngb_first_succ(
+        prev_first: |nat|::Nat,
+        second: |nat|::Nat,
+        bound: |nat|::Nat
+    ) -> |nat|::Nat {
+        transition second {
+            |nat|::Nat::Zero -> ngb_second_zero(prev_first, bound),
+            |nat|::Nat::Succ { prev as prev_second } -> ngb_step(prev_first, prev_second, bound)
+        }
+    }
+
+    machine ngb_second_zero(
+        prev_first: |nat|::Nat,
+        bound: |nat|::Nat
+    ) -> |nat|::Nat {
+        nat_gap_zero_right(|nat|::Nat::Succ { prev: prev_first });
+        _ = |nat|::add_zero_left(bound);
+        transition {
+            _ -> |nat|::Nat::Zero
+        }
+    }
+
+    machine ngb_step(
+        prev_first: |nat|::Nat,
+        prev_second: |nat|::Nat,
+        bound: |nat|::Nat
+    ) -> |nat|::Nat {
+        nat_gap_succ(prev_first, prev_second);
+        _ = |nat|::succ_sub_succ(prev_first, |nat|::add(prev_second, bound));
+        _ = |nat|::succ_sub_succ(prev_second, |nat|::add(prev_first, bound));
+        transition {
+            _ -> (nat_gap_le_of_add_bounds(prev_first, prev_second, bound))
+        }
+    }
+}
+
+// Reverse triangle inequality for signed integer differences:
+// `||first - second| - |third - fourth|| <= |(first + fourth) - (second + third)|`.
+machine nat_gap_reverse_triangle(
+    first: |nat|::Nat,
+    second: |nat|::Nat,
+    third: |nat|::Nat,
+    fourth: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(nat_gap(nat_gap(first, second), nat_gap(third, fourth)), nat_gap(|nat|::add(first, fourth), |nat|::add(second, third))), |nat|::Nat::Zero)
+{
+    let diff: |nat|::Nat = nat_gap(|nat|::add(first, fourth), |nat|::add(second, third));
+    nat_gap_sub_part(first, second, fourth, third);
+    |nat|::add_comm(diff, nat_gap(third, fourth));
+    nat_gap_sub_part(third, fourth, second, first);
+    |nat|::add_comm(third, second);
+    |nat|::add_comm(fourth, first);
+    nat_gap_symmetric(|nat|::add(second, third), |nat|::add(first, fourth));
+    |nat|::add_comm(diff, nat_gap(first, second));
+    _ = nat_gap_le_of_add_bounds(nat_gap(first, second), nat_gap(third, fourth), diff);
+}
+
+// When `small <= large`, `|large - small| + small == large`.
+machine nat_gap_add_eq_of_le(
+    small: |nat|::Nat,
+    large: |nat|::Nat
+) -> |nat|::Nat
+    terminates by small
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(small, large), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(nat_gap(large, small), small), large)
+{
+    transition small {
+        |nat|::Nat::Zero -> ngae_zero(large),
+        |nat|::Nat::Succ { prev as prev_small } -> ngae_succ(prev_small, large)
+    }
+
+    machine ngae_zero(
+        large: |nat|::Nat
+    ) -> |nat|::Nat {
+        nat_gap_zero_right(large);
+        |nat|::add_zero_right(large);
+        transition {
+            _ -> |nat|::Nat::Zero
+        }
+    }
+
+    machine ngae_succ(
+        prev_small: |nat|::Nat,
+        large: |nat|::Nat
+    ) -> |nat|::Nat {
+        transition large {
+            |nat|::Nat::Zero -> ngae_vacuous(),
+            |nat|::Nat::Succ { prev as prev_large } -> ngae_step(prev_small, prev_large)
+        }
+    }
+
+    machine ngae_vacuous(
+    ) -> |nat|::Nat {
+        transition {
+            _ -> |nat|::Nat::Zero
+        }
+    }
+
+    machine ngae_step(
+        prev_small: |nat|::Nat,
+        prev_large: |nat|::Nat
+    ) -> |nat|::Nat {
+        _ = |nat|::succ_sub_succ(prev_small, prev_large);
+        nat_gap_succ(prev_large, prev_small);
+        _ = |nat|::add_succ_law(nat_gap(prev_large, prev_small), prev_small);
+        transition {
+            _ -> (nat_gap_add_eq_of_le(prev_small, prev_large))
+        }
+    }
+}
+
+machine mul_succ_succ_eq(
+    first: |nat|::Nat,
+    second: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(|nat|::Nat::Succ { prev: first }, |nat|::Nat::Succ { prev: second }), |nat|::Nat::Succ { prev: |nat|::add(|nat|::add(first, second), |nat|::mul(first, second)) })
+{
+    _ = |nat|::mul_succ_right(first, second);
+}
+
+machine two_mul_sq_step_eq(
+    prev_first: |nat|::Nat,
+    prev_second: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(|nat|::mul(|nat|::Nat::Succ { prev: prev_first }, |nat|::Nat::Succ { prev: prev_second }), |nat|::mul(|nat|::Nat::Succ { prev: prev_second }, |nat|::Nat::Succ { prev: prev_first })), |nat|::add(|nat|::Nat::Succ { prev: |nat|::Nat::Succ { prev: |nat|::add(|nat|::add(prev_first, prev_first), |nat|::add(prev_second, prev_second)) } }, |nat|::add(|nat|::mul(prev_first, prev_second), |nat|::mul(prev_second, prev_first)))), |proof|::Identity::<|nat|::Nat>(|nat|::add(|nat|::mul(|nat|::Nat::Succ { prev: prev_first }, |nat|::Nat::Succ { prev: prev_first }), |nat|::mul(|nat|::Nat::Succ { prev: prev_second }, |nat|::Nat::Succ { prev: prev_second })), |nat|::add(|nat|::Nat::Succ { prev: |nat|::Nat::Succ { prev: |nat|::add(|nat|::add(prev_first, prev_first), |nat|::add(prev_second, prev_second)) } }, |nat|::add(|nat|::mul(prev_first, prev_first), |nat|::mul(prev_second, prev_second))))
+{
+    mul_succ_succ_eq(prev_first, prev_second);
+    mul_succ_succ_eq(prev_second, prev_first);
+    mul_succ_succ_eq(prev_first, prev_first);
+    mul_succ_succ_eq(prev_second, prev_second);
+    _ = |nat|::add_succ_law(
+        |nat|::add(|nat|::add(prev_first, prev_second), |nat|::mul(prev_first, prev_second)),
+        |nat|::add(|nat|::add(prev_second, prev_first), |nat|::mul(prev_second, prev_first))
+    );
+    _ = |nat|::add_succ_law(
+        |nat|::add(|nat|::add(prev_first, prev_first), |nat|::mul(prev_first, prev_first)),
+        |nat|::add(|nat|::add(prev_second, prev_second), |nat|::mul(prev_second, prev_second))
+    );
+}
+
+// AM-GM for naturals: `first * second + second * first <= first^2 + second^2`.
+machine two_mul_le_sq_add_sq(
+    first: |nat|::Nat,
+    second: |nat|::Nat
+) -> |nat|::Nat
+    terminates by first
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::add(|nat|::mul(first, second), |nat|::mul(second, first)), |nat|::add(|nat|::mul(first, first), |nat|::mul(second, second))), |nat|::Nat::Zero)
+{
+    transition first {
+        |nat|::Nat::Zero -> tml_first_zero(second),
+        |nat|::Nat::Succ { prev as prev_first } -> tml_first_succ(prev_first, second)
+    }
+
+    machine tml_first_zero(
+        second: |nat|::Nat
+    ) -> |nat|::Nat {
+        _ = |nat|::mul_zero_right(second);
+        _ = |nat|::sub_zero_left(|nat|::add(|nat|::Nat::Zero, |nat|::mul(second, second)));
+        transition {
+            _ -> |nat|::Nat::Zero
+        }
+    }
+
+    machine tml_first_succ(
+        prev_first: |nat|::Nat,
+        second: |nat|::Nat
+    ) -> |nat|::Nat {
+        transition second {
+            |nat|::Nat::Zero -> tml_second_zero(prev_first),
+            |nat|::Nat::Succ { prev as prev_second } -> tml_step(prev_first, prev_second)
+        }
+    }
+
+    machine tml_second_zero(
+        prev_first: |nat|::Nat
+    ) -> |nat|::Nat {
+        let first_val: |nat|::Nat = |nat|::Nat::Succ { prev: prev_first };
+        _ = |nat|::mul_zero_right(first_val);
+        _ = |nat|::sub_zero_left(|nat|::add(|nat|::mul(first_val, first_val), |nat|::Nat::Zero));
+        transition {
+            _ -> |nat|::Nat::Zero
+        }
+    }
+
+    machine tml_step(
+        prev_first: |nat|::Nat,
+        prev_second: |nat|::Nat
+    ) -> |nat|::Nat {
+        let prefix: |nat|::Nat = |nat|::Nat::Succ {
+            prev: |nat|::Nat::Succ {
+                prev: |nat|::add(|nat|::add(prev_first, prev_first), |nat|::add(prev_second, prev_second))
+            }
+        };
+        two_mul_sq_step_eq(prev_first, prev_second);
+        _ = sub_add_cancel_left(
+            prefix,
+            |nat|::add(|nat|::mul(prev_first, prev_second), |nat|::mul(prev_second, prev_first)),
+            |nat|::add(|nat|::mul(prev_first, prev_first), |nat|::mul(prev_second, prev_second))
+        );
+        transition {
+            _ -> (two_mul_le_sq_add_sq(prev_first, prev_second))
+        }
+    }
+}
