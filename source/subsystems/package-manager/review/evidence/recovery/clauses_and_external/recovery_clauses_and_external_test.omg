@@ -287,3 +287,53 @@ public machine test_unbounded_clauses_and_external_slice_cursor()
     mutable position_trunc: u64 = 180u64;
     assert_true(|recovery_clauses_and_external|::decode_primitive_type_slice(@buf200[0u64..189u64], @mutable position_trunc).status == |recovery_clauses_and_external|::REC_UNEXPECTED_END);
 }
+
+public machine test_selected_provider_authority_and_representation_availability_twins()
+    satisfies RecoveryClausesAndExternalTests::run
+    crashes? Trap
+{
+    // Positive selected_providers/authority twin: 2 reach, 1 sync, 1 premise (subj=0, param=0, 1 proj, 2 routes: 0 and 1).
+    let good_auth: [u8; 9] = [2u8, 1u8, 1u8, 0u8, 0u8, 1u8, 2u8, 0u8, 1u8];
+    mutable pos: u64 = 0u64;
+    let res_ok: |recovery_clauses_and_external|::SelectedProviderAuthorityCounts = |recovery_clauses_and_external|::decode_selected_provider_authority_header_slice(
+        @good_auth[..],
+        @mutable pos
+    );
+    assert_true(res_ok.status == |recovery_clauses_and_external|::REC_OK && res_ok.service_reach_count == 2u64 && res_ok.synchronous_invocation_count == 1u64
+        && res_ok.progress_premise_count == 1u64 && pos == 9u64);
+
+    // Negative twin 1: service_reach > 41 rejected.
+    let bad_reach: [u8; 3] = [42u8, 0u8, 0u8];
+    pos = 0u64;
+    assert_true(|recovery_clauses_and_external|::decode_selected_provider_authority_header_slice(@bad_reach[..], @mutable pos).status == |recovery_clauses_and_external|::REC_INVALID_VALUE);
+
+    // Negative twin 2: unknown subject tag (1) rejected.
+    let bad_subj: [u8; 5] = [0u8, 0u8, 1u8, 1u8, 0u8];
+    pos = 0u64;
+    assert_true(|recovery_clauses_and_external|::decode_selected_provider_authority_header_slice(@bad_subj[..], @mutable pos).status == |recovery_clauses_and_external|::REC_INVALID_TAG);
+
+    // Negative twin 3: unknown route kind (2) rejected.
+    let bad_route: [u8; 8] = [0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 1u8, 2u8];
+    pos = 0u64;
+    assert_true(|recovery_clauses_and_external|::decode_selected_provider_authority_header_slice(@bad_route[..], @mutable pos).status == |recovery_clauses_and_external|::REC_INVALID_TAG);
+
+    // Positive representation/availability twin: 3 non-empty nominals (len 1, 2, 1).
+    let good_avail: [u8; 7] = [1u8, 65u8, 2u8, 66u8, 67u8, 1u8, 68u8];
+    pos = 0u64;
+    let avail_ok: |recovery_clauses_and_external|::RepresentationAvailabilityDecodeResult = |recovery_clauses_and_external|::decode_representation_availability_slice(
+        @good_avail[..],
+        @mutable pos
+    );
+    assert_true(avail_ok.status == |recovery_clauses_and_external|::REC_OK && avail_ok.opaque_len == 1u8 && avail_ok.conformance_len == 2u8 && avail_ok.carrier_len == 1u8
+        && pos == 7u64);
+
+    // Negative twin 4: empty nominal (len 0) rejected.
+    let empty_avail: [u8; 3] = [0u8, 1u8, 65u8];
+    pos = 0u64;
+    assert_true(|recovery_clauses_and_external|::decode_representation_availability_slice(@empty_avail[..], @mutable pos).status == |recovery_clauses_and_external|::REC_INVALID_VALUE);
+
+    // Negative twin 5: truncated nominal rejected.
+    let trunc_avail: [u8; 4] = [1u8, 65u8, 5u8, 66u8];
+    pos = 0u64;
+    assert_true(|recovery_clauses_and_external|::decode_representation_availability_slice(@trunc_avail[..], @mutable pos).status == |recovery_clauses_and_external|::REC_UNEXPECTED_END);
+}

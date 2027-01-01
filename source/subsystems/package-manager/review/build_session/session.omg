@@ -218,3 +218,219 @@ public machine session_dispose_preserving_primary(
         _ -> cleanup
     }
 }
+
+// --- Matrix T.21: Restricted build grants projection/enforcement & PackageChangeReview ---
+// Mirrors `source-rust/subsystems/package-manager/review/restricted_build_grants.rs:12`
+// and `source-rust/subsystems/package-manager/review/package_change/package_change.rs:1`.
+
+public const PURPOSE_PRODUCT: u8 = 0u8;
+public const PURPOSE_BUILD: u8 = 1u8;
+
+public data RestrictedBuildRequestProjection [copy] {
+    package_digest_prefix: u64;
+    purpose: u8;
+    target_profile: u16;
+    build_host_profile: u16;
+    request_meaning_key: u64;
+    has_call_path: bool8;
+    has_request_path: bool8;
+}
+
+// Mirrors `restricted_build_grants.rs::UngrantedRestrictedBuildRequest::project`.
+public machine project_ungranted_restricted_build_request(
+    package_digest_prefix: u64,
+    purpose: u8,
+    target_profile: u16,
+    build_host_profile: u16,
+    request_meaning_key: u64,
+    has_call_path: bool8,
+    has_request_path: bool8
+) -> RestrictedBuildRequestProjection {
+    RestrictedBuildRequestProjection {
+        package_digest_prefix: package_digest_prefix,
+        purpose: purpose,
+        target_profile: target_profile,
+        build_host_profile: build_host_profile,
+        request_meaning_key: request_meaning_key,
+        has_call_path: has_call_path,
+        has_request_path: has_request_path
+    }
+}
+
+public data DeploymentGrantSlice [copy] {
+    package_digest_prefix: u64;
+    purpose: u8;
+    target_profile: u16;
+    accepted_start: u64;
+    accepted_count: u64;
+}
+
+// Mirrors `restricted_build_grants.rs::contains_accepted_request`:
+// relies on `accepted[start..start+count]` being sorted and deduplicated,
+// checking endpoints first to short-circuit 1-2 entry lists and out-of-range keys.
+public machine contains_accepted_request(
+    accepted: @[u64],
+    start: u64,
+    count: u64,
+    target_key: u64
+) -> bool8 {
+    let outcome: bool8 = match count == 0u64 || start > accepted.length || count > accepted.length - start {
+        true -> false,
+        false -> {
+            let first: u64 = accepted[start];
+            match {
+                first == target_key -> true,
+                first > target_key -> false,
+                count == 1u64 -> false,
+                _ -> {
+                    let last_index: u64 = start + (count - 1u64);
+                    let last: u64 = accepted[last_index];
+                    match {
+                        last == target_key -> true,
+                        last < target_key -> false,
+                        count <= 2u64 -> false,
+                        _ -> binary_search_inner(accepted, start + 1u64, last_index, target_key)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine binary_search_inner(
+        accepted: @[u64],
+        low: u64,
+        high: u64,
+        target_key: u64
+    ) -> bool8
+        requires low <= high && high <= accepted.length
+        terminates by high - low
+    {
+        let outcome: bool8 = match low == high {
+            true -> false,
+            false -> {
+                let mid: u64 = low + ((high - low) / 2u64);
+                let value: u64 = accepted[mid];
+                match {
+                    value == target_key -> true,
+                    value < target_key -> binary_search_inner(accepted, mid + 1u64, high, target_key),
+                    _ -> binary_search_inner(accepted, low, mid, target_key)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Mirrors `restricted_build_grants.rs::OccurrenceBuildGrants::admits`:
+// returns true if `phase_admits` holds, or if `deployments` is non-empty and
+// every participating deployment has accepted its target-specific request key.
+public machine admit_occurrence_restricted_build_request(
+    phase_admits: bool8,
+    deployments: @[DeploymentGrantSlice],
+    accepted_keys: @[u64],
+    deployment_request_keys: @[u64]
+) -> bool8 {
+    let outcome: bool8 = match {
+        phase_admits -> true,
+        deployments.length == 0u64 || deployments.length != deployment_request_keys.length -> false,
+        _ -> check_all_deployments(deployments, accepted_keys, deployment_request_keys, 0u64)
+    };
+    outcome
+
+    machine check_all_deployments(
+        deployments: @[DeploymentGrantSlice],
+        accepted_keys: @[u64],
+        deployment_request_keys: @[u64],
+        cursor: u64
+    ) -> bool8
+        requires cursor <= deployments.length && deployments.length == deployment_request_keys.length
+        terminates by deployments.length - cursor
+    {
+        let outcome: bool8 = match cursor == deployments.length {
+            true -> true,
+            false -> {
+                let deployment: DeploymentGrantSlice = deployments[cursor];
+                let req_key: u64 = deployment_request_keys[cursor];
+                match contains_accepted_request(accepted_keys, deployment.accepted_start, deployment.accepted_count, req_key) {
+                    true -> check_all_deployments(deployments, accepted_keys, deployment_request_keys, cursor + 1u64),
+                    false -> false
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public const CHANGE_OK: u8 = 0u8;
+public const CHANGE_ERR_TARGET_MISMATCH: u8 = 1u8;
+public const CHANGE_ERR_COMPILER_IDENTITY_DRIFT: u8 = 2u8;
+public const CHANGE_ERR_COMPILATION: u8 = 3u8;
+public const CHANGE_ERR_COMPARISON: u8 = 4u8;
+public const CHANGE_ERR_RESOLUTION_MISMATCH: u8 = 5u8;
+public const CHANGE_ERR_REJECTED_CHANGES: u8 = 6u8;
+public const CHANGE_ERR_CUSTODY_DRIFT: u8 = 7u8;
+
+public data PackageChangeReviewState [copy] {
+    status: u8;
+    target_profile: u16;
+    compiler_identity_hi: u64;
+    compiler_identity_lo: u64;
+    changes_fingerprint: u64;
+}
+
+// Mirrors `package_change/package_change.rs::review_package_change_reusing`:
+// verifies accepted lock target match, captures compiler identity before review,
+// runs candidate review, re-verifies compiler identity post-compile, and compares.
+public machine review_package_change_reusing(
+    target_profile: u16,
+    has_accepted_lock: bool8,
+    accepted_lock_target: u16,
+    compiler_before_hi: u64,
+    compiler_before_lo: u64,
+    compilation_ok: bool8,
+    compiler_after_hi: u64,
+    compiler_after_lo: u64,
+    comparison_ok: bool8,
+    changes_fingerprint: u64
+) -> PackageChangeReviewState {
+    let status: u8 = match {
+        has_accepted_lock && accepted_lock_target != target_profile -> CHANGE_ERR_TARGET_MISMATCH,
+        !compilation_ok -> CHANGE_ERR_COMPILATION,
+        compiler_before_hi != compiler_after_hi || compiler_before_lo != compiler_after_lo -> CHANGE_ERR_COMPILER_IDENTITY_DRIFT,
+        !comparison_ok -> CHANGE_ERR_COMPARISON,
+        _ -> CHANGE_OK
+    };
+    PackageChangeReviewState {
+        status: status,
+        target_profile: target_profile,
+        compiler_identity_hi: compiler_before_hi,
+        compiler_identity_lo: compiler_before_lo,
+        changes_fingerprint: match status == CHANGE_OK {
+            true -> changes_fingerprint,
+            false -> 0u64
+        }
+    }
+}
+
+// Mirrors `package_change/package_change.rs::PackageChangeReview::propose_lock_target`:
+// re-verifies compiler identity, resolution fingerprint, acceptance of all required
+// changes, and post-compilation transitive source custody.
+public machine propose_lock_target_from_review(
+    review: PackageChangeReviewState,
+    compiler_now_hi: u64,
+    compiler_now_lo: u64,
+    resolution_comparison_fingerprint: u64,
+    all_required_changes_accepted: bool8,
+    custody_verified_after_compile: bool8
+) -> u8 {
+    let outcome: u8 = match {
+        review.status != CHANGE_OK -> review.status,
+        review.compiler_identity_hi != compiler_now_hi || review.compiler_identity_lo != compiler_now_lo -> CHANGE_ERR_COMPILER_IDENTITY_DRIFT,
+        resolution_comparison_fingerprint != review.changes_fingerprint -> CHANGE_ERR_RESOLUTION_MISMATCH,
+        !all_required_changes_accepted -> CHANGE_ERR_REJECTED_CHANGES,
+        !custody_verified_after_compile -> CHANGE_ERR_CUSTODY_DRIFT,
+        _ -> CHANGE_OK
+    };
+    outcome
+}

@@ -126,3 +126,100 @@ public machine test_resize_and_read_eighty_source_bindings(
     assert_true(!|session|::source_bindings_slice_set(@mutable slots80[..], 72u64, 79u64, 1u64));
     assert_true(!|session|::source_bindings_slice_size_for(@mutable slots80[..], 72u64, 81u64));
 }
+
+public machine test_restricted_build_grants_and_package_change_review_twins(
+    bufs: @mutable ReviewBuildSessionBufs
+)
+    satisfies ReviewBuildSessionTests::run
+    crashes? Trap
+{
+    let projected: |session|::RestrictedBuildRequestProjection = |session|::project_ungranted_restricted_build_request(
+        0x11223344u64,
+        |session|::PURPOSE_BUILD,
+        1u16,
+        2u16,
+        9001u64,
+        true,
+        false
+    );
+    assert_true(projected.package_digest_prefix == 0x11223344u64 && projected.purpose == |session|::PURPOSE_BUILD && projected.has_call_path && !projected.has_request_path);
+
+    // Sorted & deduplicated accepted request keys across 2 participating deployments.
+    let accepted: [u64; 5] = [10u64, 20u64, 30u64, 100u64, 200u64];
+    let deployments: [|session|::DeploymentGrantSlice; 2] = [
+        |session|::DeploymentGrantSlice {
+            package_digest_prefix: 1u64,
+            purpose: |session|::PURPOSE_PRODUCT,
+            target_profile: 1u16,
+            accepted_start: 0u64,
+            accepted_count: 3u64
+        },
+        |session|::DeploymentGrantSlice {
+            package_digest_prefix: 1u64,
+            purpose: |session|::PURPOSE_PRODUCT,
+            target_profile: 2u16,
+            accepted_start: 3u64,
+            accepted_count: 2u64
+        }
+    ];
+    let req_ok: [u64; 2] = [20u64, 200u64];
+    let req_missing_second: [u64; 2] = [20u64, 150u64];
+    let empty_deps: [|session|::DeploymentGrantSlice; 0] = [];
+    let empty_reqs: [u64; 0] = [];
+
+    // Positive twins: every deployment accepts, or phase admits.
+    assert_true(|session|::admit_occurrence_restricted_build_request(false, @deployments[..], @accepted[..], @req_ok[..]));
+    assert_true(|session|::admit_occurrence_restricted_build_request(true, @empty_deps[..], @accepted[..], @empty_reqs[..]));
+
+    // Negative twins: empty deployments without phase admission, or one deployment missing key.
+    assert_true(!|session|::admit_occurrence_restricted_build_request(false, @empty_deps[..], @accepted[..], @empty_reqs[..]));
+    assert_true(!|session|::admit_occurrence_restricted_build_request(false, @deployments[..], @accepted[..], @req_missing_second[..]));
+
+    // PackageChangeReview twins.
+    let good_review: |session|::PackageChangeReviewState = |session|::review_package_change_reusing(
+        3u16,
+        true,
+        3u16,
+        0xAAAAu64,
+        0xBBBBu64,
+        true,
+        0xAAAAu64,
+        0xBBBBu64,
+        true,
+        777u64
+    );
+    assert_true(good_review.status == |session|::CHANGE_OK && good_review.changes_fingerprint == 777u64);
+    assert_true(|session|::propose_lock_target_from_review(good_review, 0xAAAAu64, 0xBBBBu64, 777u64, true, true) == |session|::CHANGE_OK);
+
+    // Negative twins: target mismatch, post-compile compiler drift, lock-proposal drift, resolution mismatch, rejected changes, custody drift.
+    let bad_target: |session|::PackageChangeReviewState = |session|::review_package_change_reusing(
+        3u16,
+        true,
+        4u16,
+        0xAAAAu64,
+        0xBBBBu64,
+        true,
+        0xAAAAu64,
+        0xBBBBu64,
+        true,
+        777u64
+    );
+    assert_true(bad_target.status == |session|::CHANGE_ERR_TARGET_MISMATCH);
+    let bad_drift: |session|::PackageChangeReviewState = |session|::review_package_change_reusing(
+        3u16,
+        false,
+        0u16,
+        0xAAAAu64,
+        0xBBBBu64,
+        true,
+        0xAAAAu64,
+        0xCCCCu64,
+        true,
+        777u64
+    );
+    assert_true(bad_drift.status == |session|::CHANGE_ERR_COMPILER_IDENTITY_DRIFT);
+    assert_true(|session|::propose_lock_target_from_review(good_review, 0xAAAAu64, 0xDDDDu64, 777u64, true, true) == |session|::CHANGE_ERR_COMPILER_IDENTITY_DRIFT);
+    assert_true(|session|::propose_lock_target_from_review(good_review, 0xAAAAu64, 0xBBBBu64, 778u64, true, true) == |session|::CHANGE_ERR_RESOLUTION_MISMATCH);
+    assert_true(|session|::propose_lock_target_from_review(good_review, 0xAAAAu64, 0xBBBBu64, 777u64, false, true) == |session|::CHANGE_ERR_REJECTED_CHANGES);
+    assert_true(|session|::propose_lock_target_from_review(good_review, 0xAAAAu64, 0xBBBBu64, 777u64, true, false) == |session|::CHANGE_ERR_CUSTODY_DRIFT);
+}
