@@ -1,0 +1,207 @@
+use {omega}/language/core/collections/slice.omg as slices;
+use roster.omg;
+use {bounded_process}/duplex.omg;
+use {interpreter_host_native_worker}/install.omg as commands;
+use {interpreter_host_native_worker}/ipc_wire.omg as wire;
+use {omega}/language/core/process/program_launch.omg as authority;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+
+public const CLOSED: u8 = 8u8;
+public const TRANSPORT_FAILURE: u8 = 9u8;
+public const CLEANUP_FAILURE: u8 = 10u8;
+
+public data Session<'published> {
+    images: @'published [|roster|::Image];
+    arena: @'published [u8];
+    child: |duplex|::Child;
+}
+
+public machine for_adapters<'published>(
+    images: @'published [|roster|::Image],
+    arena: @'published [u8]
+) -> Session<'published>
+    reaches none
+{
+    Session { images: images, arena: arena, child: |duplex|::vacant() }
+}
+
+public machine deadline_ms(
+    timeout_ns: u64
+) -> u64
+    reaches none
+{
+    let millis: u64 = match {
+        timeout_ns == 0 || timeout_ns > 3600000000000 -> 0,
+        timeout_ns < 1000000 -> 1,
+        _ -> timeout_ns / 1000000
+    };
+    millis
+}
+
+public machine launch<'published>(
+    session: @mutable Session<'published>,
+    program: @[u8],
+    timeout_ns: u64
+) -> bool8
+    reaches |authority|::ProgramLaunch
+    blocks?
+    terminates?
+{
+    let millis: u64 = deadline_ms(timeout_ns);
+    millis > 0 && blocks? |duplex|::Transport::open(program, millis, @mutable session.child)
+}
+
+machine failed(
+    status: u8
+) -> |wire|::IpcResponseDecodeResult
+    reaches none
+{
+    |wire|::IpcResponseDecodeResult {
+        status: status,
+        is_error_response: false,
+        body_start: 0,
+        body_len: 0
+    }
+}
+
+machine transact(
+    child: @mutable |duplex|::Child,
+    packet: @[u8],
+    response: @mutable [u8]
+) -> |wire|::IpcResponseDecodeResult
+    reaches |authority|::ProgramLaunch
+    blocks?
+    terminates?
+{
+    mutable header: [u8; 4];
+    mutable reply: [u8; 4];
+    let empty: [u8; 0] = [];
+    mutable unused: [u8; 0];
+    let deadline: u64 = blocks? |duplex|::Transport::deadline(child);
+    let result_code: |wire|::IpcResponseDecodeResult = match {
+        deadline == 0 || packet.length == 0 || packet.length > |wire|::MAXIMUM_PACKET_BYTES -> failed(TRANSPORT_FAILURE),
+        _ -> {
+            |bytes|::store_u32_le(@mutable header[..], 0, packet.length as u32);
+            let received: bool8 = blocks? |duplex|::Transport::transfer(child, @header[..], @mutable unused[..], deadline) && blocks? |duplex|::Transport::transfer(
+                child,
+                packet,
+                @mutable reply[..],
+                deadline
+            );
+            let size: u64 = |bytes|::load_u32_le(@reply[..], 0) as u64;
+            match {
+                !received -> failed(TRANSPORT_FAILURE),
+                size == 0 || size > |wire|::MAXIMUM_PACKET_BYTES -> failed(|wire|::IPC_ERR_EMPTY_OR_EXCESSIVE),
+                size > response.length -> failed(|wire|::IPC_ERR_BUFFER_TOO_SMALL),
+                !(blocks? |duplex|::Transport::transfer(child, @empty[..], @mutable response[..size], deadline)) -> failed(TRANSPORT_FAILURE),
+                _ -> |wire|::decode_response_packet(@response[..size])
+            }
+        }
+    };
+    result_code
+}
+
+machine finish(
+    child: @mutable |duplex|::Child,
+    outcome: |wire|::IpcResponseDecodeResult,
+    shutdown: bool8
+) -> |wire|::IpcResponseDecodeResult
+    reaches |authority|::ProgramLaunch
+    blocks?
+    terminates?
+{
+    let result_code: |wire|::IpcResponseDecodeResult = match (shutdown || outcome.status != |wire|::IPC_OK) && !(blocks? |duplex|::Transport::release(
+            child,
+            shutdown && outcome.status == |wire|::IPC_OK
+        )) {
+        true -> failed(CLEANUP_FAILURE),
+        false -> outcome
+    };
+    result_code
+}
+
+public machine exchange<'published>(
+    session: @mutable Session<'published>,
+    operation: @[u8],
+    response: @mutable [u8]
+) -> |wire|::IpcResponseDecodeResult
+    reaches |authority|::ProgramLaunch
+    blocks?
+    terminates?
+{
+    let result_code: |wire|::IpcResponseDecodeResult = match {
+        !|duplex|::connected(@session.child) -> failed(CLOSED),
+        operation.length == 0 || !|commands|::ordinary_request(operation) -> failed(|wire|::IPC_ERR_MALFORMED_TAG),
+        _ -> {
+            let outcome: |wire|::IpcResponseDecodeResult = blocks? transact(@mutable session.child, operation, response);
+            blocks? finish(@mutable session.child, outcome, operation[0] == |commands|::SHUTDOWN)
+        }
+    };
+    result_code
+}
+
+public machine install<'published>(
+    session: @mutable Session<'published>,
+    request: @[u8],
+    wanted: |roster|::Identity,
+    ordinal: u64,
+    storage: @[u8],
+    scratch: @mutable [u8],
+    response: @mutable [u8]
+) -> |wire|::IpcResponseDecodeResult
+    reaches |authority|::ProgramLaunch
+    blocks?
+    terminates?
+{
+    let result_code: |wire|::IpcResponseDecodeResult = match |duplex|::connected(@session.child) {
+        false -> failed(CLOSED),
+        true -> {
+            let encoded: |wire|::IpcFrameEncodeResult = |roster|::prepare_install(session.images, session.arena, request, wanted, ordinal, storage, scratch);
+            let outcome: |wire|::IpcResponseDecodeResult = match {
+                encoded.status != |wire|::IPC_OK -> failed(encoded.status),
+                encoded.written > scratch.length -> failed(|wire|::IPC_ERR_BUFFER_TOO_SMALL),
+                _ -> blocks? transact(@mutable session.child, @scratch[..encoded.written], response)
+            };
+            blocks? finish(@mutable session.child, outcome, false)
+        }
+    };
+    result_code
+}
+
+public machine release<'published>(
+    session: @mutable Session<'published>
+) -> bool8
+    reaches |authority|::ProgramLaunch
+    blocks?
+    terminates?
+{
+    blocks? |duplex|::Transport::release(@mutable session.child, false)
+}
+
+public machine active<'published>(
+    session: @Session<'published>
+) -> bool8
+    reaches none
+{
+    |duplex|::connected(@session.child)
+}
+
+public machine home_directory<'published>(
+    session: @Session<'published>,
+    output: @mutable [u8]
+) -> u64
+    reaches none
+{
+    let length: u64 = session.child.home.length - 1;
+    let copied: u64 = match {
+        !active(session) -> 0,
+        session.child.windows.utf8_length > 0 ->
+            match |slices|::copy_bytes_range(@session.child.windows.utf8[..], output, 0, 0, session.child.windows.utf8_length) {
+                true -> session.child.windows.utf8_length,
+                false -> 0
+            },
+        |slices|::copy_bytes_range(@session.child.home[..], output, 0, 0, length) -> length,
+        _ -> 0
+    };
+    copied
+}

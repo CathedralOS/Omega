@@ -1,6 +1,7 @@
 // Positive and fail-closed negative twins for native-worker IPC wire framing
 // and Linux process-identity status translation (Matrix T.17).
 
+use install.omg;
 use ipc_wire.omg as wire;
 use host_process.omg as proc;
 
@@ -60,6 +61,8 @@ public machine test_native_worker_ipc_framing_and_process_status_twins()
     require_ipc(|wire|::encode_frame(@empty[..], @mutable frame_buf[..]).status == |wire|::IPC_ERR_EMPTY_OR_EXCESSIVE);
     require_ipc(|wire|::decode_frame(@frame_buf[0u64..16u64]).status == |wire|::IPC_ERR_TRUNCATED);
     require_ipc(|wire|::decode_frame(@frame_buf[0u64..18u64]).status == |wire|::IPC_ERR_TRAILING_BYTES);
+    err_buf[9u64] = 255u8;
+    require_ipc(|wire|::decode_response_packet(@err_buf[..15]).status == |wire|::IPC_ERR_MALFORMED_TAG);
     err_buf[0u64] = 9u8;
     require_ipc(|wire|::decode_response_packet(@err_buf[0u64..15u64]).status == |wire|::IPC_ERR_MALFORMED_TAG);
     require_ipc(|wire|::cursor_finish(@pkt_buf[0u64..13u64], 12u64) == |wire|::IPC_ERR_TRAILING_BYTES);
@@ -73,4 +76,21 @@ public machine test_native_worker_ipc_framing_and_process_status_twins()
     require_ipc(!|proc|::translate_linux_process_status(-1i64, false, 0i32).ok);
     require_ipc(!|proc|::translate_linux_process_status(-1i64, true, 4096i32).ok);
     require_ipc(!|proc|::translate_linux_process_status(3000000000i64, false, 0i32).ok);
+}
+
+public machine test_install_wire_boundaries()
+    satisfies NativeWorkerIpcTests::run
+    reaches none
+    crashes? Trap
+{
+    mutable packet: [u8; 76];
+    mutable digest: [u8; 32];
+    mutable storage: [u8; 9];
+    let invalid: [u8; 1] = [255u8];
+    let encoded: |wire|::IpcFrameEncodeResult = |install|::encode_install(0, "a", "b", @digest[..], @storage[..], @mutable packet[..]);
+    require_ipc(encoded.status == |wire|::IPC_OK && encoded.written == 76);
+    require_ipc(packet[0] == 1u8 && packet[9] == 1u8 && packet[17] == 97u8 && packet[18] == 1u8 && packet[26] == 98u8 && packet[27] == 32u8);
+    require_ipc(|install|::encode_install(0, "a", "b", @digest[..31], @storage[..], @mutable packet[..]).status == |wire|::IPC_ERR_MALFORMED_TAG);
+    require_ipc(|install|::encode_install(0, @invalid[..], "b", @digest[..], @storage[..], @mutable packet[..]).status == |wire|::IPC_ERR_MALFORMED_TAG);
+    require_ipc(|install|::encode_install(0, "a", "b", @digest[..], @storage[..], @mutable packet[..75]).status == |wire|::IPC_ERR_BUFFER_TOO_SMALL);
 }

@@ -1,3 +1,4 @@
+use {omega}/language/core/process/program_launch.omg as launch_authority;
 use {omega}/build/dependency.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use engine_test.omg as etest;
@@ -21,6 +22,8 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "omega_interpreter" };
+    let launch_services: [BoundaryServiceReference; 1] = [Build::service::<|launch_authority|::ProgramLaunch>(builder)];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "host" }), @launch_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/psi" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "host/storage-allocation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "host/executable-installation" }));

@@ -1,0 +1,158 @@
+use {omega}/language/core/process/program_launch.omg as authority;
+boundary trait System {
+    machine inspect(
+        kind: i32,
+        pid: i32,
+        info: @mutable [i32; 26],
+        flags: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine clock(
+        clock_id: i32
+    ) -> u64
+        reaches |authority|::ProgramLaunch;
+
+    machine pid(
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine parent(
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine fork(
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine group(
+        pid: i32,
+        group: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine get_limit(
+        resource: i32,
+        limits: @mutable [u64; 2]
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine set_limit(
+        resource: i32,
+        limits: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine directory(
+        path: u64
+    ) -> u64
+        reaches |authority|::ProgramLaunch;
+
+    machine remove(
+        path: u64,
+        state: u64,
+        flags: u32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine pair(
+        domain: i32,
+        kind: i32,
+        protocol: i32,
+        descriptors: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine pipe(
+        descriptors: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine control(
+        descriptor: i32,
+        operation: i32,
+        argument: i64
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine option(
+        descriptor: i32,
+        level: i32,
+        option: i32,
+        value: u64,
+        length: u32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine open(
+        path: u64,
+        flags: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine duplicate(
+        source: i32,
+        destination: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine close(
+        descriptor: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine table_size(
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine execute(
+        path: u64,
+        arguments: u64,
+        environment: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine exit(
+        code: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine poll(
+        events: u64,
+        count: u32,
+        duration: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine read(
+        descriptor: i32,
+        buffer: u64,
+        count: u64
+    ) -> i64
+        reaches |authority|::ProgramLaunch;
+
+    machine write(
+        descriptor: i32,
+        buffer: u64,
+        count: u64
+    ) -> i64
+        reaches |authority|::ProgramLaunch;
+
+    machine wait(
+        pid: i32,
+        status: u64,
+        flags: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine kill(
+        pid: i32,
+        signal: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine pause(
+        micros: u32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+}

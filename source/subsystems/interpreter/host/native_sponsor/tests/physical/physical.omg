@@ -1,0 +1,141 @@
+use {interpreter_host_native_worker}/ipc_wire.omg as wire;
+use {omega}/language/core/authority/filesystem_authority.omg as fs;
+use {system}/filesystem/filesystem.omg;
+use {system}/filesystem/filesystem_host.omg as paths;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {omega}/language/core/collections/slice.omg as slices;
+// Pass the absolute path of the Rust omega binary. Its entry point
+// dispatches the native worker before parsing CLI arguments.
+use {interpreter_host_native_sponsor}/native_sponsor.omg as sponsor;
+use {interpreter_host_native_sponsor}/roster.omg;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/process/program_launch.omg;
+use {system}/arguments/arguments.omg;
+
+machine probe<'published>(
+    program: @[u8],
+    images: @'published [|roster|::Image],
+    arena: @'published [u8]
+) -> i32
+    blocks?
+    terminates?
+    reaches |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch
+{
+    mutable session: |sponsor|::Session<'published> = |sponsor|::for_adapters(images, arena);
+    mutable response: [u8; 256];
+    mutable scratch: [u8; 82];
+    mutable storage: [u8; 9];
+    let install: [u8; 1] = [1u8];
+    let attach: [u8; 17] = [
+        2u8, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 8u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
+    ];
+
+    let malformed: [u8; 1] = [3u8];
+    let shutdown: [u8; 1] = [4u8];
+    let outcome: i32 = match {
+        blocks? |sponsor|::launch(@mutable session, "/nonexistent/omega-worker\0", 5000000000) -> 1,
+        !(blocks? |sponsor|::launch(@mutable session, program, 5000000000)) -> 2,
+        (blocks? |sponsor|::exchange(@mutable session, @install[..], @mutable response[..])).status != |wire|::IPC_ERR_MALFORMED_TAG -> 3,
+        !(blocks? attach_file(@session)) -> 12,
+        (blocks? |sponsor|::exchange(@mutable session, @attach[..], @mutable response[..])).status != |wire|::IPC_OK -> 13,
+        (blocks? |sponsor|::exchange(@mutable session, @shutdown[..], @mutable response[..])).status != |wire|::IPC_OK -> 4,
+        (blocks? |sponsor|::exchange(@mutable session, @shutdown[..], @mutable response[..])).status != |sponsor|::CLOSED -> 5,
+        !(blocks? |sponsor|::launch(@mutable session, program, 5000000000)) -> 6,
+        !(blocks? |sponsor|::exchange(@mutable session, @malformed[..], @mutable response[..])).is_error_response -> 7,
+        (blocks? |sponsor|::exchange(@mutable session, @shutdown[..], @mutable response[..])).status != |sponsor|::CLOSED -> 8,
+        images.length != 1 -> 14,
+        !(blocks? |sponsor|::launch(@mutable session, program, 5000000000)) -> 15,
+        _ -> {
+            // Exercise the actual install route. The worker must reject the
+            // inconsistent digest before writing or loading the image.
+            let rejected: |wire|::IpcResponseDecodeResult = blocks? |sponsor|::install(
+                @mutable session,
+                arena,
+                images[0].identity,
+                0,
+                @storage[..],
+                @mutable scratch[..],
+                @mutable response[..]
+            );
+            match rejected.status == |wire|::IPC_ERR_WORKER_FAILURE && rejected.body_start == 9 && rejected.body_len == 54 && |slices|::bytes_equal(
+                    @response[9..63],
+                    "native adapter bytes differ from their admitted digest"
+                ) && !|sponsor|::active(@session) {
+                true -> 0,
+                false -> 16
+            }
+        }
+    };
+    match |sponsor|::active(@session) {
+        true -> {
+            _ = blocks? |sponsor|::release(@mutable session);
+        },
+        false -> {}
+    };
+    outcome
+}
+
+public machine main()
+    blocks?
+    terminates?
+    reaches |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |process|::ProcessArguments + |process_exit|::ProcessExit + |program_launch|::ProgramLaunch
+{
+    mutable program: [u8; 4096];
+    let identity: |roster|::Identity = |roster|::Identity {
+        digest: span(0, 32),
+        application: span(32, 64),
+        locator: span(64, 70),
+        target: span(70, 75),
+        foreign_plan: span(75, 79),
+        scalar_parameters: span(79, 80)
+    };
+    let images: [|roster|::Image; 1] = [|roster|::Image { identity: identity, symbol: span(80, 85), contents: span(85, 88) }];
+    let status: i32 = match |arguments|::ProcessArgumentReader::read_argument(1, @mutable program[..]) {
+        |arguments|::ArgumentRead::Ok { length } ->
+            match length > 0 && length < program.length {
+                true -> {
+                    program[length] = 0u8;
+                    blocks? probe(
+                        @program[..length + 1],
+                        @images[..],
+                        "01234567890123456789012345678901abcdefghijklmnopqrstuvwxyzABCDEFgetpidlinuxplanSentryELF"
+                    )
+                },
+                false -> 9
+            },
+        _ -> 10
+    };
+    |process_exit|::ProcessExit::exit_process(status);
+}
+
+machine write_home(
+    path: @[u8]
+) -> bool8
+    reaches |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+{
+    |bytes|::no_nul(path) && blocks? |filesystem|::Filesystem::write_all(path as + |paths|::Path, "12345678") in |filesystem|::UnitResult::Ok
+}
+
+machine span(
+    start: u64,
+    end: u64
+) -> |roster|::Range
+    reaches none
+{
+    |roster|::Range { start: start, end: end }
+}
+
+machine attach_file<'published>(
+    session: @|sponsor|::Session<'published>
+) -> bool8
+    blocks?
+    terminates?
+    reaches |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation
+{
+    mutable path: [u8; 920];
+    let length: u64 = |sponsor|::home_directory(session, @mutable path[..]);
+    length > 0 && length <= 913 && |slices|::copy_bytes_range("/home-1", @mutable path[..], 0, length, 7) && blocks? write_home(@path[..length + 7])
+}

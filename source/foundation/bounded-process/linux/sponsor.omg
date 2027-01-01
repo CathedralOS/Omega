@@ -73,23 +73,18 @@ machine spell(
     terminates by 16 - index
 {
     let hex: [u8; 16] = "0123456789abcdef";
-    let ok: bool8 = match index == 16 {
-        true -> true,
-        false -> {
+    match index < 16 {
+        true -> {
             let value: u64 = random[index] as u64;
-            let high: u64 = value / 16;
-            let low: u64 = value % 16;
-            match high < 16 && low < 16 {
-                true -> {
-                    path[11 + index * 2] = hex[high];
-                    path[12 + index * 2] = hex[low];
-                    spell(random, path, index + 1)
-                },
-                false -> false
-            }
-        }
+            path[11 + index * 2] = hex[value / 16];
+            path[12 + index * 2] = hex[value % 16];
+        },
+        false -> {}
     };
-    ok
+    transition index < 16 {
+        true -> spell(random, path, index + 1),
+        false -> true
+    }
 }
 
 machine stage<const Io: |kernel|::Kernel>(

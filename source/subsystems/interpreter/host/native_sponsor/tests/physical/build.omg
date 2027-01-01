@@ -1,0 +1,30 @@
+use {omega}/language/core/authority/filesystem_authority.omg as fs;
+use physical.omg;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/process/program_launch.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Application { name: "sponsor_probe" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../native_worker" }));
+    let launch: [BoundaryServiceReference; 1] = [Build::service::<|program_launch|::ProgramLaunch>(builder)];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../.." }), @launch[..]);
+    let services: [BoundaryServiceReference; 6] = [
+        Build::service::<|fs|::FilesystemContentRead>(builder),
+        Build::service::<|fs|::FilesystemContentWrite>(builder),
+        Build::service::<|fs|::FilesystemMetadataMutation>(builder),
+        Build::service::<|fs|::FilesystemNamespaceMutation>(builder),
+        Build::service::<|process|::ProcessArguments>(builder),
+        Build::service::<|process_exit|::ProcessExit>(builder)
+    ];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @services[..]);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |physical|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |physical|::main);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |physical|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |physical|::main);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |physical|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |physical|::main);
+}
