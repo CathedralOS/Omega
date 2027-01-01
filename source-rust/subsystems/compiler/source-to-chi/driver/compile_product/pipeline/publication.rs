@@ -623,6 +623,7 @@ impl CompletedProductSource {
             explicit_providers: compiled.prepared.providers,
             exports: compiled.exports,
             settled_admissions: compiled.settled_admissions,
+            wire_protocol_report: compiled.wire_protocol_report,
             summary: Arc::new(compiled.summary),
         }
     }

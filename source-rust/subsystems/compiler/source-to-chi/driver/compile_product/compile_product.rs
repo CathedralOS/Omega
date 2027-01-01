@@ -169,6 +169,7 @@ pub use policy::declaration_lookup::{
     collect_opaque_representations_from_side_tables, collect_product_root_grants_from_side_tables,
     collect_root_bindings_from_side_tables,
 };
+pub use policy::declarations::wire_compatibility::WireProtocolReport;
 pub use policy::declarations::{
     SideTableAdmittedProductDeclarations,
     admit_from_side_tables as admit_product_declarations_from_side_tables,
@@ -273,6 +274,10 @@ pub struct SideTableCompiledProduct {
     /// selected.
     pub named_mathematical_exports:
         Option<Arc<terminal_check_tables::mathematics::CheckedNamedMathematicalExports>>,
+    /// Post-Stage 06 directional wire compatibility report when at least one
+    /// `Build::require_wire_compatibility` demand executed, or `None` when none
+    /// executed.
+    pub wire_protocol_report: Option<WireProtocolReport>,
     pub advisories: Vec<Diagnostic>,
     pub stats: crate::driver::frontend_stats::FrontendStageStats,
     // Verdicts already reached beside publication, one per calling target.
@@ -367,6 +372,10 @@ impl ReviewedProduct {
 
     pub fn runtime_declarations(&self) -> &crate::RuntimePermissionDeclarations {
         &self.completed.runtime_declarations
+    }
+
+    pub fn wire_protocol_report(&self) -> Option<&WireProtocolReport> {
+        self.completed.wire_protocol_report.as_ref()
     }
 
     /// Materializes this reviewed Product's checked Build native bindings for
@@ -691,7 +700,49 @@ pub(crate) struct CompletedProductSource {
     pub(crate) explicit_providers: Vec<SideTableProviderSelection>,
     exports: Arc<[LoweredExport]>,
     settled_admissions: Vec<(Box<str>, Result<(), Vec<Diagnostic>>)>,
+    pub(crate) wire_protocol_report: Option<WireProtocolReport>,
     pub(crate) summary: Arc<crate::publication::AcceptedTerminalSummary>,
+}
+
+std::thread_local! {
+    static WIRE_PROTOCOL_REPORT_CAPTURE: std::cell::RefCell<
+        Option<Option<WireProtocolReport>>,
+    > = const { std::cell::RefCell::new(None) };
+}
+
+pub(crate) fn record_wire_protocol_report(report: &WireProtocolReport) {
+    WIRE_PROTOCOL_REPORT_CAPTURE.with(|slot| {
+        if let Some(captured) = slot.borrow_mut().as_mut() {
+            *captured = Some(report.clone());
+        }
+    });
+}
+
+/// Captures any post-Stage 06 [`WireProtocolReport`] evaluated during `work`,
+/// preserving the report even when unmet wire-compatibility demands return
+/// `Err(refusals)` before a [`SideTableCompiledProduct`] is constructed.
+pub fn capture_wire_protocol_report<T>(
+    work: impl FnOnce() -> T,
+) -> (T, Option<WireProtocolReport>) {
+    struct CaptureGuard {
+        previous: Option<Option<WireProtocolReport>>,
+    }
+
+    impl Drop for CaptureGuard {
+        fn drop(&mut self) {
+            WIRE_PROTOCOL_REPORT_CAPTURE.with(|slot| {
+                *slot.borrow_mut() = self.previous.take();
+            });
+        }
+    }
+
+    let previous = WIRE_PROTOCOL_REPORT_CAPTURE.with(|slot| slot.borrow_mut().replace(None));
+    let guard = CaptureGuard { previous };
+    let output = work();
+    let captured =
+        WIRE_PROTOCOL_REPORT_CAPTURE.with(|slot| slot.borrow_mut().as_mut().and_then(Option::take));
+    drop(guard);
+    (output, captured)
 }
 
 /// Selects the entry point for checking a Product.

@@ -520,6 +520,7 @@ fn publication_rows(
                                     | BuildOperation::ServiceExclusion
                                     | BuildOperation::ServiceAudit
                                     | BuildOperation::BoundaryAcceptance
+                                    | BuildOperation::WireCompatibilityRequest
                                     | BuildOperation::MathematicsExport,
                                     Selection::Prepare | Selection::Select,
                                     None,

@@ -25,6 +25,9 @@ public machine test_policy_inventory_target_projection_and_preparations()
 
     expect(|policy_and_preparations|::validate_build_config_inventory(false, false, false, false));
     expect(!|policy_and_preparations|::validate_build_config_inventory(false, true, false, false));
+    expect(|policy_and_preparations|::validate_build_config_inventory_with_wire_evidence(false, false, false, false, false));
+    expect(|policy_and_preparations|::validate_build_config_inventory_with_wire_evidence(false, true, true, false, false));
+    expect(!|policy_and_preparations|::validate_build_config_inventory_with_wire_evidence(false, true, false, false, false));
 
     expect(|policy_and_preparations|::is_unowned_toolchain_sealed_intrinsic(true, true, false, false, true, false));
     expect(!|policy_and_preparations|::is_unowned_toolchain_sealed_intrinsic(true, true, true, false, true, false));
@@ -672,10 +675,12 @@ public machine test_external_provider_plan_and_numeric_retention()
     expect(|policy_and_preparations|::validate_numeric_bindings_retention(@valid_numeric[..]));
     expect(!|policy_and_preparations|::validate_numeric_bindings_retention(@unmapped_numeric[..]));
 
-    // Build config keeps wire compatibility demands strictly fail-closed.
+    // Build config admits wire compatibility demands only when evaluation evidence is retained.
     expect(|policy_and_preparations|::validate_build_config_inventory_with_provider_plans(false, false, false, false));
     expect(!|policy_and_preparations|::validate_build_config_inventory_with_provider_plans(false, true, false, false));
     expect(!|policy_and_preparations|::validate_build_config_inventory_with_provider_plans(true, false, false, false));
+    expect(|policy_and_preparations|::validate_build_config_inventory_with_provider_plans_and_wire_evidence(false, true, true, false, false));
+    expect(!|policy_and_preparations|::validate_build_config_inventory_with_provider_plans_and_wire_evidence(false, true, false, false, false));
 
     // Arm 10 semantic bindings & terminal permissions projection parity:
     // positive twins project non-empty root bindings and validate non-root cleared bindings.
@@ -906,7 +911,10 @@ public machine test_boundary_applications_provider_families_and_callback_reach()
         false
     ) == |policy_and_preparations|::MODULE_INVENTORY_REFUSED_BOUNDARY_AUTHORITY);
 
-    // Wire compatibility demands remain strictly fail-closed for Track #17 Wave 17B.
+    // Directional wire compatibility demands are admitted when evaluation
+    // evidence is retained and fail closed when unretained/unevaluated.
+    expect(|policy_and_preparations|::validate_build_config_inventory_with_wire_evidence(false, true, true, false, false));
+    expect(!|policy_and_preparations|::validate_build_config_inventory_with_wire_evidence(false, true, false, false, false));
     expect(!|policy_and_preparations|::validate_build_config_inventory(false, true, false, false));
 
     // Arms 5, 6, 7, 8 positive & negative twins.

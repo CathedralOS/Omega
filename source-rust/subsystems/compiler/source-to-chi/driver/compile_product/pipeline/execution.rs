@@ -2415,6 +2415,7 @@ pub(in super::super) fn compile_product_for_extent_target(
             checked.program().module(),
         );
         let is_ok = evaluation.is_ok();
+        super::super::record_wire_protocol_report(&evaluation.report);
         prepared_product.policy.wire_protocol_report = Some(evaluation.report);
         if !is_ok {
             return Err(evaluation.refusals.into_vec());
@@ -2648,6 +2649,7 @@ pub(in super::super) fn compile_product_for_extent_target(
     let native_supplies = native_supplies_result?;
     let unsafe_services = unsafe_services?;
     stats.record_baseline(started.elapsed());
+    let wire_protocol_report = prepared_product.policy.wire_protocol_report.clone();
     Ok(SideTableCompiledProduct {
         test_entries,
         reach_policy,
@@ -2661,6 +2663,7 @@ pub(in super::super) fn compile_product_for_extent_target(
         summary,
         psi,
         named_mathematical_exports,
+        wire_protocol_report,
         advisories,
         stats,
         settled_admissions,

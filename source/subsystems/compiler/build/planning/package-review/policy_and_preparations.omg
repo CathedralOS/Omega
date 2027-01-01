@@ -112,13 +112,29 @@ public machine validate_policy_activation_match(
     package_matches && published_program_matches && target_profile_matches && native_target_matches
 }
 
+// Admits Build config inventory when no unretained local defaults, wire
+// compatibility demands, grants, or behavior exclusions remain.
 public machine validate_build_config_inventory(
     has_default_provider_selections: bool8,
-    has_wire_compatibility_demands: bool8,
+    has_unretained_wire_compatibility_demands: bool8,
     has_grants: bool8,
     has_behavior_exclusions: bool8
 ) -> bool8 {
-    !has_default_provider_selections && !has_wire_compatibility_demands && !has_grants && !has_behavior_exclusions
+    !has_default_provider_selections && !has_unretained_wire_compatibility_demands && !has_grants && !has_behavior_exclusions
+}
+
+// Admits `has_wire_compatibility_demands: true` once directional wire
+// compatibility evaluation evidence is retained, failing closed only if
+// executed demands lack retained evaluation evidence.
+public machine validate_build_config_inventory_with_wire_evidence(
+    has_default_provider_selections: bool8,
+    has_wire_compatibility_demands: bool8,
+    wire_compatibility_evidence_retained: bool8,
+    has_grants: bool8,
+    has_behavior_exclusions: bool8
+) -> bool8 {
+    let has_unretained_wire_demands: bool8 = has_wire_compatibility_demands && !wire_compatibility_evidence_retained;
+    validate_build_config_inventory(has_default_provider_selections, has_unretained_wire_demands, has_grants, has_behavior_exclusions)
 }
 
 public machine is_unowned_toolchain_sealed_intrinsic(
@@ -1626,17 +1642,36 @@ public machine validate_numeric_bindings_retention(
     }
 }
 
-// Validates Build config inventory while keeping `has_wire_compatibility_demands`
-// strictly fail-closed alongside any unprojected local defaults, grants, or exclusions.
+// Validates Build config inventory against unprojected local defaults,
+// unretained wire compatibility demands, grants, and behavior exclusions.
 public machine validate_build_config_inventory_with_provider_plans(
     has_unprojected_default_provider_selections: bool8,
-    has_wire_compatibility_demands: bool8,
+    has_unretained_wire_compatibility_demands: bool8,
     has_unprojected_grants: bool8,
     has_unprojected_behavior_exclusions: bool8
 ) -> bool8 {
     validate_build_config_inventory(
         has_unprojected_default_provider_selections,
+        has_unretained_wire_compatibility_demands,
+        has_unprojected_grants,
+        has_unprojected_behavior_exclusions
+    )
+}
+
+// Validates Build config inventory with explicit directional wire-compatibility
+// evaluation retention: admitted when demands have retained evidence, refused
+// (fail-closed) when demands are unretained or unevaluated.
+public machine validate_build_config_inventory_with_provider_plans_and_wire_evidence(
+    has_unprojected_default_provider_selections: bool8,
+    has_wire_compatibility_demands: bool8,
+    wire_compatibility_evidence_retained: bool8,
+    has_unprojected_grants: bool8,
+    has_unprojected_behavior_exclusions: bool8
+) -> bool8 {
+    validate_build_config_inventory_with_wire_evidence(
+        has_unprojected_default_provider_selections,
         has_wire_compatibility_demands,
+        wire_compatibility_evidence_retained,
         has_unprojected_grants,
         has_unprojected_behavior_exclusions
     )

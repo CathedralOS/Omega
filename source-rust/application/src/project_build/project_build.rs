@@ -1166,28 +1166,34 @@ fn compile_target(
             rows = request
                 .stage_validators
                 .stages_not_produced(&[profile.target_name()], |_| reason)?;
-            let checked = shared.checked.get_or_init(|| {
-                let result = observer.record_timeline("product_check", || {
-                    if let ProjectBuildMode::Check { verify, .. } = request.mode {
-                        shared.stage.check_targets_source_only(
-                            &shared.deployments,
-                            Some(declaration_usage),
-                            &mut timings,
-                            verify,
-                        )
-                    } else {
-                        shared.stage.check_targets(
-                            &shared.deployments,
-                            Some(declaration_usage),
-                            &mut timings,
-                        )
-                    }
+            let (checked, wire_report) =
+                source_compiler::compile_product::capture_wire_protocol_report(|| {
+                    shared.checked.get_or_init(|| {
+                        let result = observer.record_timeline("product_check", || {
+                            if let ProjectBuildMode::Check { verify, .. } = request.mode {
+                                shared.stage.check_targets_source_only(
+                                    &shared.deployments,
+                                    Some(declaration_usage),
+                                    &mut timings,
+                                    verify,
+                                )
+                            } else {
+                                shared.stage.check_targets(
+                                    &shared.deployments,
+                                    Some(declaration_usage),
+                                    &mut timings,
+                                )
+                            }
+                        });
+                        if options.timings {
+                            observer.on_phase_timings("Product (source)", &timings);
+                        }
+                        result
+                    })
                 });
-                if options.timings {
-                    observer.on_phase_timings("Product (source)", &timings);
-                }
-                result
-            });
+            // Spec: `04_wire_protocols.txt` outputs every directional fact and
+            // explanation before unmet demands fail the build.
+            publish_wire_protocol_report_if_present(directory, wire_report.as_ref())?;
             settle_rechecks(plans, profile, options.timings, observer)?;
             let checked = checked.as_ref().map_err(Clone::clone)?;
             if !shared.shared_advisories_reported.replace(true) {
@@ -1203,13 +1209,20 @@ fn compile_target(
         }
         PreparedProduct::Native(shared) => {
             kind = CommittedProductKind::NativeExecutable;
-            let deployment = shared.take_deployment(
-                options.timings,
-                planned,
-                profile,
-                declaration_usage,
-                observer,
-            )?;
+            let (deployment, wire_report) =
+                source_compiler::compile_product::capture_wire_protocol_report(|| {
+                    shared.take_deployment(
+                        options.timings,
+                        planned,
+                        profile,
+                        declaration_usage,
+                        observer,
+                    )
+                });
+            // Spec: `04_wire_protocols.txt` outputs every directional fact and
+            // explanation before unmet demands fail the build.
+            publish_wire_protocol_report_if_present(directory, wire_report.as_ref())?;
+            let deployment = deployment?;
             let assumptions = request
                 .installation_assumptions
                 .iter()
@@ -1502,6 +1515,21 @@ fn psi_statistics(artifact: &terminal_codec::CanonicalTerminalArtifact) -> Strin
         execution.input_semantic() != execution.output_semantic(),
         artifact.optimization_bytes().len()
     )
+}
+
+fn publish_wire_protocol_report_if_present(
+    directory: &Path,
+    report: Option<&source_compiler::compile_product::WireProtocolReport>,
+) -> Result<(), NativeValidationError> {
+    let Some(report) = report.filter(|report| !report.is_empty()) else {
+        return Ok(());
+    };
+    product_publication::publish_wire_protocol_report(
+        directory,
+        &report.render_04_wire_protocols_txt(),
+    )
+    .map_err(output_error)?;
+    Ok(())
 }
 
 fn publish_outputs(
