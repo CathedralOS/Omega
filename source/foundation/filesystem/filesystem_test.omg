@@ -9,6 +9,8 @@ use files/file_publication.omg;
 use directories/temporary_directory.omg;
 use directories/bound_directory.omg;
 use files/lock_file.omg;
+use files/source_slab.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use capabilities/capability_and_custody.omg;
 use capabilities/windows_capability.omg;
 use capabilities/host_capability.omg;
@@ -1292,6 +1294,8 @@ public machine test_host_capability_rejects_intermediate_and_leaf_symlink_escape
     require_true((blocks? |host_capability|::summarize_directory(root, "escape_dir/sub")).status == |host_capability|::HOST_ERR_SYMLINK);
 
     // Positive: `stat_path(..., false)` on a direct leaf symlink inspects the link itself.
+    let linked_lock: |host_capability|::HostOpenOutcome = blocks? |host_capability|::open_or_create_lock_file(root, "escape_file");
+    require_true(linked_lock.status == |host_capability|::HOST_ERR_SYMLINK);
     let link_stat: |host_capability|::HostStatOutcome = blocks? |host_capability|::stat_path(root, "escape_dir", false);
     require_true(link_stat.status == |host_capability|::HOST_OK && link_stat.file_type == |capability_and_custody|::FILE_TYPE_SYMLINK);
 
@@ -1682,4 +1686,57 @@ public machine test_directory_mappings_unbounded_slices()
             fill_tight_16(handle, entries, pool, index + 1u64)
         }
     }
+}
+
+public machine test_locked_source_and_exact_slab_reads()
+    satisfies FilesystemHostTests::run
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable path: [u8; 16];
+    let span: |host_capability|::ResolvedPathSpan = blocks? |host_capability|::capability_root_create_and_open_into("locks", @mutable path[..]);
+    require_true(span.status == |host_capability|::HOST_OK);
+    let root: @[u8] = @path[..span.length];
+    let first: |host_capability|::HostOpenOutcome = blocks? |host_capability|::try_acquire_lock_file(root, "state");
+    require_true(first.status == |host_capability|::HOST_OK);
+    require_true((blocks? |host_capability|::write_all_to_file(first.file, "abc")).status == |host_capability|::HOST_OK);
+    let second: |host_capability|::HostOpenOutcome = blocks? |host_capability|::try_acquire_lock_file(root, "state");
+    require_true(second.status == |host_capability|::HOST_ERR_OS_IO && second.os_error in |system_filesystem|::ErrorKind::WouldBlock);
+    require_true((blocks? |host_capability|::close_file(first.file)).status == |host_capability|::HOST_OK);
+    let reopened: |host_capability|::HostOpenOutcome = blocks? |host_capability|::try_acquire_lock_file(root, "state");
+    require_true(reopened.status == |host_capability|::HOST_OK);
+    require_true((blocks? |host_capability|::close_file(reopened.file)).status == |host_capability|::HOST_OK);
+    require_true((blocks? |host_capability|::open_or_create_lock_file(root, "../state")).status == |host_capability|::HOST_ERR_ESCAPES_ROOT);
+
+    match |dynamic_buffer|::allocate::<u8>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable slab: |source_slab|::SourceSlab = |source_slab|::SourceSlab { bytes: move buffer };
+            let original: |source_slab|::ReadResult = blocks? |source_slab|::read_file_exact_into_slab(@mutable slab, root, "state", 3u64);
+            require_true(original in |source_slab|::ReadResult::Ok);
+            let short: |source_slab|::ReadResult = blocks? |source_slab|::read_file_exact_into_slab(@mutable slab, root, "state", 4u64);
+            require_true(short in |source_slab|::ReadResult::Failed && short.status == |host_capability|::HOST_ERR_TRUNCATED);
+            let long: |source_slab|::ReadResult = blocks? |source_slab|::read_file_exact_into_slab(@mutable slab, root, "state", 2u64);
+            require_true(long in |source_slab|::ReadResult::Failed && long.status == |host_capability|::HOST_ERR_TRUNCATED);
+            let next: |source_slab|::ReadResult = blocks? |source_slab|::read_file_exact_into_slab(@mutable slab, root, "state", 3u64);
+            require_true(next in |source_slab|::ReadResult::Ok && next.range.start == 3u64);
+            require_true(slab.bytes.length == 6u64);
+            match next {
+                |source_slab|::ReadResult::Ok { range } -> {
+                    let tail: @[u8] = |source_slab|::view(@slab, range);
+                    require_true(slices_match(tail, "abc", 0u64));
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+            require_true(slices_match(|dynamic_buffer|::as_slice::<u8>(@slab.bytes), "abcabc", 0u64));
+            let |source_slab|::SourceSlab { bytes } = move slab;
+            |dynamic_buffer|::release::<u8>(move bytes);
+        }
+    };
 }

@@ -49,7 +49,8 @@ public machine constant_sample(
     q: |rat|::Rat,
     n: |nat|::Nat
 )
-    ensures |proof|::Identity::<|rat|::Rat>(repeat(constant(q).state, n), q) {
+    ensures |proof|::Identity::<|rat|::Rat>(repeat(constant(q).state, n), q)
+{
 }
 
 // Multiplying the bound 1/m + 1/n by mn gives m + n. Both samples of
@@ -60,7 +61,8 @@ public machine constant_regular_at(
     m: |nat|::Nat,
     n: |nat|::Nat
 )
-    ensures |proof|::Identity::<|nat|::Nat>(|rat|::rat_within(repeat(constant(q).state, m), repeat(constant(q).state, n), |nat|::add(m, n), |nat|::mul(m, n)), |nat|::Nat::Zero) {
+    ensures |proof|::Identity::<|nat|::Nat>(|rat|::rat_within(repeat(constant(q).state, m), repeat(constant(q).state, n), |nat|::add(m, n), |nat|::mul(m, n)), |nat|::Nat::Zero)
+{
     |rat|::rat_within_reflexive(q, |nat|::add(m, n), |nat|::mul(m, n));
 }
 
@@ -85,7 +87,8 @@ public machine function_sample(
     f: RationalFunction,
     n: |nat|::Nat
 )
-    ensures |proof|::Identity::<|rat|::Rat>(apply(from_function(f).state, n), apply(f, n)) {
+    ensures |proof|::Identity::<|rat|::Rat>(apply(from_function(f).state, n), apply(f, n))
+{
 }
 
 // The division-free metric assumes positive denominators. A zero result here
@@ -109,7 +112,8 @@ public machine sample_within_reflexive(
     n: |nat|::Nat
 )
     requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, q.den), |nat|::Nat::Zero)
-    ensures |proof|::Identity::<|nat|::Nat>(sample_within(q, q, bound, n), |nat|::Nat::Zero) {
+    ensures |proof|::Identity::<|nat|::Nat>(sample_within(q, q, bound, n), |nat|::Nat::Zero)
+{
     |rat|::rat_within_reflexive(q, bound, n);
 }
 
@@ -120,7 +124,8 @@ machine sample_within_equal(
     n: |nat|::Nat
 )
     requires |proof|::Identity::<|rat|::Rat>(right, left)
-    ensures |proof|::Identity::<|nat|::Nat>(sample_within(left, right, bound, n), sample_within(left, left, bound, n)) {
+    ensures |proof|::Identity::<|nat|::Nat>(sample_within(left, right, bound, n), sample_within(left, left, bound, n))
+{
 }
 
 public machine constant_function_related_at(
@@ -129,7 +134,8 @@ public machine constant_function_related_at(
     n: |nat|::Nat
 )
     requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, q.den), |nat|::Nat::Zero), |proof|::Identity::<|rat|::Rat>(apply(f, n), q)
-    ensures |proof|::Identity::<|nat|::Nat>(sample_within(repeat(constant(q).state, n), apply(from_function(f).state, n), |nat|::four(), n), |nat|::Nat::Zero) {
+    ensures |proof|::Identity::<|nat|::Nat>(sample_within(repeat(constant(q).state, n), apply(from_function(f).state, n), |nat|::four(), n), |nat|::Nat::Zero)
+{
     constant_sample(q, n);
     function_sample(f, n);
     sample_within_equal(q, apply(f, n), |nat|::four(), n);
@@ -152,7 +158,8 @@ machine cauchy_at<const Sequence: RationalSequence, const Modulus: CauchyModulus
     left_index: |nat|::Nat,
     right_index: |nat|::Nat
 ) -> |nat|::Nat
-    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, precision), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(Modulus(precision), left_index), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(Modulus(precision), right_index), |nat|::Nat::Zero) {
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, precision), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(Modulus(precision), left_index), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(Modulus(precision), right_index), |nat|::Nat::Zero)
+{
     let left: |rat|::Rat = Sequence(left_index);
     let right: |rat|::Rat = Sequence(right_index);
     transition {
@@ -165,7 +172,8 @@ machine converges_together_at<const Left: RationalSequence, const Right: Rationa
     left_index: |nat|::Nat,
     right_index: |nat|::Nat
 ) -> |nat|::Nat
-    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, precision), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(Modulus(precision), left_index), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(Modulus(precision), right_index), |nat|::Nat::Zero) {
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, precision), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(Modulus(precision), left_index), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(Modulus(precision), right_index), |nat|::Nat::Zero)
+{
     let left: |rat|::Rat = Left(left_index);
     let right: |rat|::Rat = Right(right_index);
     transition {
@@ -178,7 +186,8 @@ machine cauchy_at_reflexive<const Sequence: RationalSequence, const Modulus: Cau
     index: |nat|::Nat
 )
     requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, precision), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(Modulus(precision), index), |nat|::Nat::Zero)
-    ensures |proof|::Identity::<|nat|::Nat>(cauchy_at::<Sequence, Modulus>(precision, index, index), |nat|::Nat::Zero) {
+    ensures |proof|::Identity::<|nat|::Nat>(cauchy_at::<Sequence, Modulus>(precision, index, index), |nat|::Nat::Zero)
+{
     let value: |rat|::Rat = Sequence(index);
     |rat|::rat_close_reflexive(value, precision);
 }
@@ -189,7 +198,8 @@ machine converges_together_at_symmetric<const Left: RationalSequence, const Righ
     right_index: |nat|::Nat
 )
     requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, precision), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(Modulus(precision), left_index), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(Modulus(precision), right_index), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(converges_together_at::<Left, Right, Modulus>(precision, left_index, right_index), |nat|::Nat::Zero)
-    ensures |proof|::Identity::<|nat|::Nat>(converges_together_at::<Right, Left, Modulus>(precision, right_index, left_index), |nat|::Nat::Zero) {
+    ensures |proof|::Identity::<|nat|::Nat>(converges_together_at::<Right, Left, Modulus>(precision, right_index, left_index), |nat|::Nat::Zero)
+{
     let left: |rat|::Rat = Left(left_index);
     let right: |rat|::Rat = Right(right_index);
     |rat|::rat_close_symmetric(left, right, precision);
@@ -206,7 +216,8 @@ machine converges_together_at_triangle_split<const Left: RationalSequence, const
     right_index: |nat|::Nat
 )
     requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, precision), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |nat|::add(precision, precision)), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(Modulus(precision), left_index), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(Modulus(precision), right_index), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(Modulus(|nat|::add(precision, precision)), left_index), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(Modulus(|nat|::add(precision, precision)), middle_index), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(Modulus(|nat|::add(precision, precision)), right_index), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, (Middle(middle_index)).den), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(converges_together_at::<Left, Middle, Modulus>(|nat|::add(precision, precision), left_index, middle_index), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(converges_together_at::<Middle, Right, Modulus>(|nat|::add(precision, precision), middle_index, right_index), |nat|::Nat::Zero)
-    ensures |proof|::Identity::<|nat|::Nat>(converges_together_at::<Left, Right, Modulus>(precision, left_index, right_index), |nat|::Nat::Zero) {
+    ensures |proof|::Identity::<|nat|::Nat>(converges_together_at::<Left, Right, Modulus>(precision, left_index, right_index), |nat|::Nat::Zero)
+{
     let left: |rat|::Rat = Left(left_index);
     let middle: |rat|::Rat = Middle(middle_index);
     let right: |rat|::Rat = Right(right_index);
@@ -236,10 +247,26 @@ machine doubled_nat_max_threshold<const FirstModulus: CauchyModulus, const Secon
     index: |nat|::Nat
 )
     requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(FirstModulus(|nat|::add(precision, precision)), index), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(SecondModulus(|nat|::add(precision, precision)), index), |nat|::Nat::Zero)
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(doubled_nat_max_modulus::<FirstModulus, SecondModulus>(precision), index), |nat|::Nat::Zero) {
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(doubled_nat_max_modulus::<FirstModulus, SecondModulus>(precision), index), |nat|::Nat::Zero)
+{
     _ = |nat_metric|::nat_max_le(FirstModulus(|nat|::add(precision, precision)), SecondModulus(|nat|::add(precision, precision)), index);
 }
 
-// Note: `converges_together_at_composed` (combining the threshold lemma
-// above with the rational triangle inequality for two independent moduli) is
-// not yet implemented.
+// At the common cutoff, each half of the triangle uses its own modulus.
+// Expose both endpoint bounds alongside the resulting distance bound.
+machine converges_together_at_composed<const Left: RationalSequence, const Middle: RationalSequence, const Right: RationalSequence, const LeftModulus: CauchyModulus, const RightModulus: CauchyModulus>(
+    precision: |nat|::Nat,
+    left_index: |nat|::Nat,
+    middle_index: |nat|::Nat,
+    right_index: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, precision), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |nat|::add(precision, precision)), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, (Middle(middle_index)).den), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(LeftModulus(|nat|::add(precision, precision)), left_index), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(LeftModulus(|nat|::add(precision, precision)), middle_index), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(LeftModulus(|nat|::add(precision, precision)), right_index), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(RightModulus(|nat|::add(precision, precision)), left_index), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(RightModulus(|nat|::add(precision, precision)), middle_index), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(RightModulus(|nat|::add(precision, precision)), right_index), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(converges_together_at::<Left, Middle, LeftModulus>(|nat|::add(precision, precision), left_index, middle_index), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(converges_together_at::<Middle, Right, RightModulus>(|nat|::add(precision, precision), middle_index, right_index), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(doubled_nat_max_modulus::<LeftModulus, RightModulus>(precision), left_index), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(doubled_nat_max_modulus::<LeftModulus, RightModulus>(precision), right_index), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|rat|::rat_close(Left(left_index), Right(right_index), precision), |nat|::Nat::Zero)
+{
+    doubled_nat_max_threshold::<LeftModulus, RightModulus>(precision, left_index);
+    doubled_nat_max_threshold::<LeftModulus, RightModulus>(precision, right_index);
+    let left: |rat|::Rat = Left(left_index);
+    let middle: |rat|::Rat = Middle(middle_index);
+    let right: |rat|::Rat = Right(right_index);
+    |rat|::rat_close_triangle_split(left, middle, right, precision);
+}

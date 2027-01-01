@@ -1,6 +1,23 @@
+use capabilities/capability_and_custody.omg;
+
+public const MAXIMUM_OPEN_ATTEMPTS: u8 = 8u8;
+
+public machine lock_options(
+    create_new: bool8
+) -> |capability_and_custody|::OpenOptionsSpec {
+    mutable options: |capability_and_custody|::OpenOptionsSpec = |capability_and_custody|::default_open_options();
+    options.read = true;
+    options.write = true;
+    options.create_new = create_new;
+    options.nonblock = !create_new;
+    options.follow_symlinks = false;
+    options.mode = 384u32;
+    options
+}
+
 // Two-phase APFS-safe lock file opening protocol beneath a retained capability
 // directory without following symlinks or truncating existing contents.
-// Mirrors `source-rust/foundation/filesystem/lock_file.rs` 1:1.
+// The live adapter retries if the existing file disappears before reopen.
 
 public const CREATE_OUTCOME_OK: u8 = 0u8;
 public const CREATE_OUTCOME_ALREADY_EXISTS: u8 = 1u8;
