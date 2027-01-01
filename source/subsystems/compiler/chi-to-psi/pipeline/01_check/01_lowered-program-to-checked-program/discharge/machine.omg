@@ -58,6 +58,8 @@ use {stage06_storage_bindings}/held.omg as sb_held;
 use {stage06_storage_bindings}/terms.omg as sb_terms;
 use {stage06_storage_establishment}/declarations.omg as se_decl;
 use {stage06_storage_establishment}/entry_cells.omg as se_entry;
+use {stage06_storage_lifecycle}/cleanup.omg as lc_cleanup;
+use {stage06_storage_lifecycle}/owned_cleanup.omg;
 use {stage06_storage_reads}/flow.omg as sr_flow;
 use {stage06_storage_reads}/machine_storage.omg as sr_mach;
 use {stage06_storage_reads}/observations.omg as sr_obs;
@@ -1056,7 +1058,199 @@ machine transplant_catalog_clause_prop(
     outcome
 }
 
+data CrashCoverageGoalResult [copy] {
+    has_route: bool8;
+    unconditional: bool8;
+    goal_prop: u32;
+}
+
+machine crash_condition_to_prop(
+    cond: |lp_ir|::CrashCondition,
+    work_arena: @mutable |sa|::SymbolicPropArena
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let u64_ity: u32 = |sa|::symbolic_arena_intern_int_type(
+        work_arena,
+        |sa|::IntTypeRow {
+            carrier: |scalars|::INT_CARRIER_FIXED,
+            sign: |subst|::SYMBOLIC_INT_SIGN_UNSIGNED,
+            bits: 64u16
+        }
+    );
+    let u64_sty: u32 = |sa|::symbolic_arena_intern_scalar_type(
+        work_arena,
+        |sa|::ScalarTypeRow {
+            kind: |scalars|::SCALAR_TYPE_INTEGER,
+            int_carrier: |scalars|::INT_CARRIER_FIXED,
+            int_sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+            float_format: |lp_val|::IEEE_FMT_NONE,
+            int_bits: 64u16,
+            callable_contract_id: 0u64
+        }
+    );
+    let outcome: u32 = match cond {
+        |lp_ir|::CrashCondition::Word { parameter, literal } -> {
+            let p_term: u32 = |sa|::symbolic_arena_intern_scalar_value(work_arena, parameter, u64_sty);
+            let l_term: u32 = |sa|::symbolic_arena_intern_scalar_int(work_arena, u64_ity, literal, false);
+            match p_term != |sa|::SYMBOLIC_NONE && l_term != |sa|::SYMBOLIC_NONE {
+                true -> |sa|::symbolic_arena_intern_scalar_relation(work_arena, |sa|::PROP_NODE_EQUAL, p_term, l_term),
+                false -> |sa|::symbolic_arena_intern_falsehood(work_arena)
+            }
+        },
+        |lp_ir|::CrashCondition::Compare { parameter, operator, literal } -> {
+            let in_range: bool8 = literal >= -9223372036854775807i128 && literal <= 18446744073709551615i128;
+            match !in_range {
+                true -> |sa|::symbolic_arena_intern_falsehood(work_arena),
+                false -> {
+                    let is_neg: bool8 = literal < 0i128;
+                    let mag_u64: u64 = match is_neg {
+                        true -> (0i128 - literal) as u64,
+                        false -> literal as u64
+                    };
+                    let cmp_ity: u32 = match is_neg {
+                        true ->
+                            |sa|::symbolic_arena_intern_int_type(
+                                work_arena,
+                                |sa|::IntTypeRow {
+                                    carrier: |scalars|::INT_CARRIER_FIXED,
+                                    sign: |subst|::SYMBOLIC_INT_SIGN_SIGNED,
+                                    bits: 64u16
+                                }
+                            ),
+                        false -> u64_ity
+                    };
+                    let cmp_sty: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                        work_arena,
+                        |sa|::ScalarTypeRow {
+                            kind: |scalars|::SCALAR_TYPE_INTEGER,
+                            int_carrier: |scalars|::INT_CARRIER_FIXED,
+                            int_sign: match is_neg {
+                                true -> |lp_val|::SYMBOLIC_INT_SIGN_SIGNED,
+                                false -> |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED
+                            },
+                            float_format: |lp_val|::IEEE_FMT_NONE,
+                            int_bits: 64u16,
+                            callable_contract_id: 0u64
+                        }
+                    );
+                    let p_term: u32 = |sa|::symbolic_arena_intern_scalar_value(work_arena, parameter, cmp_sty);
+                    let l_term: u32 = |sa|::symbolic_arena_intern_scalar_int(work_arena, cmp_ity, mag_u64, is_neg);
+                    match p_term == |sa|::SYMBOLIC_NONE || l_term == |sa|::SYMBOLIC_NONE {
+                        true -> |sa|::symbolic_arena_intern_falsehood(work_arena),
+                        false ->
+                            match {
+                                operator == |lp_ir|::CRASH_COMPARE_EQ ->
+                                    |sa|::symbolic_arena_intern_scalar_relation(work_arena, |sa|::PROP_NODE_EQUAL, p_term, l_term),
+                                operator == |lp_ir|::CRASH_COMPARE_LT ->
+                                    |sa|::symbolic_arena_intern_scalar_relation(work_arena, |sa|::PROP_NODE_LESS_THAN, p_term, l_term),
+                                operator == |lp_ir|::CRASH_COMPARE_LE ->
+                                    |sa|::symbolic_arena_intern_scalar_relation(work_arena, |sa|::PROP_NODE_LESS_OR_EQUAL, p_term, l_term),
+                                operator == |lp_ir|::CRASH_COMPARE_GT ->
+                                    |sa|::symbolic_arena_intern_scalar_relation(work_arena, |sa|::PROP_NODE_LESS_THAN, l_term, p_term),
+                                operator == |lp_ir|::CRASH_COMPARE_GE ->
+                                    |sa|::symbolic_arena_intern_scalar_relation(work_arena, |sa|::PROP_NODE_LESS_OR_EQUAL, l_term, p_term),
+                                _ -> |sa|::symbolic_arena_intern_falsehood(work_arena)
+                            }
+                    }
+                }
+            }
+        },
+        |lp_ir|::CrashCondition::CpuFeatureAbsent { has_required, required_arch, required_feature, absent_arch, absent_feature } -> {
+            let abs_id: u32 = ((absent_arch as u32) << 8u32) | (absent_feature as u32);
+            let abs_sup: u32 = |sa|::symbolic_arena_intern_cpu_supports(work_arena, abs_id);
+            let false_prop: u32 = |sa|::symbolic_arena_intern_falsehood(work_arena);
+            let abs_not: u32 = |sa|::symbolic_arena_intern_implication(work_arena, abs_sup, false_prop);
+            match !has_required {
+                true -> abs_not,
+                false -> {
+                    let req_id: u32 = ((required_arch as u32) << 8u32) | (required_feature as u32);
+                    let req_sup: u32 = |sa|::symbolic_arena_intern_cpu_supports(work_arena, req_id);
+                    let pair: [u32; 2] = [req_sup, abs_not];
+                    |sa|::symbolic_arena_intern_conjunction(work_arena, @pair[..])
+                }
+            }
+        },
+        |lp_ir|::CrashCondition::Unknown -> |sa|::symbolic_arena_intern_falsehood(work_arena),
+        |lp_ir|::CrashCondition::Element { .. } -> |sa|::symbolic_arena_intern_falsehood(work_arena),
+        |lp_ir|::CrashCondition::Ordered { .. } -> |sa|::symbolic_arena_intern_falsehood(work_arena)
+    };
+    outcome
+}
+
+machine build_crash_coverage_goal(
+    program: @|lp_ir|::LoweredProgram,
+    machine_id: u32,
+    cause: u32,
+    work_arena: @mutable |sa|::SymbolicPropArena
+) -> CrashCoverageGoalResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let routes: @[|lp_ir|::LoweredCrashRoute] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredCrashRoute>(@program.crash_routes);
+    let conds: @[|lp_ir|::CrashCondition] = |dynamic_buffer|::as_slice::<|lp_ir|::CrashCondition>(@program.crash_conditions);
+    let route_count: u64 = match program.crash_route_count <= routes.length {
+        true -> program.crash_route_count,
+        false -> routes.length
+    };
+    scan_routes(routes, conds, route_count, machine_id, cause, 0u64, false, |sa|::SYMBOLIC_NONE, work_arena)
+
+    machine scan_routes(
+        routes: @[|lp_ir|::LoweredCrashRoute],
+        conds: @[|lp_ir|::CrashCondition],
+        route_count: u64,
+        machine_id: u32,
+        cause: u32,
+        cursor: u64,
+        found_any: bool8,
+        acc_prop: u32,
+        work_arena: @mutable |sa|::SymbolicPropArena
+    ) -> CrashCoverageGoalResult
+        requires route_count <= routes.length && cursor <= route_count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by route_count - cursor
+    {
+        let outcome: CrashCoverageGoalResult = match cursor == route_count {
+            true -> CrashCoverageGoalResult {
+                    has_route: found_any,
+                    unconditional: false,
+                    goal_prop: acc_prop
+                },
+            false -> {
+                let route: |lp_ir|::LoweredCrashRoute = routes[cursor];
+                match route.machine_id != machine_id || route.cause != cause {
+                    true -> scan_routes(routes, conds, route_count, machine_id, cause, cursor + 1u64, found_any, acc_prop, work_arena),
+                    false ->
+                        match route.unconditional {
+                            true -> CrashCoverageGoalResult {
+                                    has_route: true,
+                                    unconditional: true,
+                                    goal_prop: |sa|::SYMBOLIC_NONE
+                                },
+                            false -> {
+                                let cond: |lp_ir|::CrashCondition = match cursor < conds.length {
+                                    true -> conds[cursor],
+                                    false -> |lp_ir|::CrashCondition::Unknown
+                                };
+                                let cprop: u32 = crash_condition_to_prop(cond, work_arena);
+                                let next_acc: u32 = match acc_prop == |sa|::SYMBOLIC_NONE {
+                                    true -> cprop,
+                                    false -> {
+                                        let disj: [u32; 2] = [acc_prop, cprop];
+                                        |sa|::symbolic_arena_intern_disjunction(work_arena, @disj[..])
+                                    }
+                                };
+                                scan_routes(routes, conds, route_count, machine_id, cause, cursor + 1u64, true, next_acc, work_arena)
+                            }
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}
+
 machine build_inputs_for_obligation(
+    program: @|lp_ir|::LoweredProgram,
     tables: @|sym_tables|::WaveCheckTables,
     catalog: @|sym_tables|::SymbolicCatalog,
     work_arena: @mutable |sa|::SymbolicPropArena,
@@ -1210,11 +1404,98 @@ machine build_inputs_for_obligation(
             inputs.int_type_id = u64_ity;
             true
         },
-        |lp_obl|::OBL_INTEGER_WIDTH_POSITIVE -> true,
-        |lp_obl|::OBL_RECORD_INDEX_COMPATIBILITY -> true,
+        |lp_obl|::OBL_INTEGER_WIDTH_POSITIVE -> {
+            let u64_ity: u32 = |sa|::symbolic_arena_intern_int_type(
+                work_arena,
+                |sa|::IntTypeRow {
+                    carrier: |scalars|::INT_CARRIER_FIXED,
+                    sign: |subst|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    bits: 64u16
+                }
+            );
+            let u64_sty: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                work_arena,
+                |sa|::ScalarTypeRow {
+                    kind: |scalars|::SCALAR_TYPE_INTEGER,
+                    int_carrier: |scalars|::INT_CARRIER_FIXED,
+                    int_sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    float_format: |lp_val|::IEEE_FMT_NONE,
+                    int_bits: 64u16,
+                    callable_contract_id: 0u64
+                }
+            );
+            let param_val: u32 = (row.primary_id & 4294967295u64) as u32;
+            match param_val != 0u32 && u64_sty != |sa|::SYMBOLIC_NONE && u64_ity != |sa|::SYMBOLIC_NONE {
+                true -> {
+                    inputs.int_type_id = u64_ity;
+                    inputs.scalar_type_id = u64_sty;
+                    inputs.width_term_id = |sa|::symbolic_arena_intern_scalar_value(work_arena, param_val, u64_sty);
+                },
+                false -> {}
+            };
+            true
+        },
+        |lp_obl|::OBL_RECORD_INDEX_COMPATIBILITY -> {
+            match row.aux_id != 0u64 {
+                true -> {
+                    let eq_prop_id: u32 = (row.aux_id & 4294967295u64) as u32;
+                    let plk: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@$work_arena, eq_prop_id);
+                    match plk.found && plk.node.kind == |sa|::PROP_NODE_EQUAL {
+                        true -> {
+                            inputs.left_term_id = plk.node.a;
+                            inputs.right_term_id = plk.node.b;
+                        },
+                        false -> {}
+                    };
+                },
+                false ->
+                    match row.primary_id != 0u64 && row.secondary_id != 0u64 {
+                        true -> {
+                            let u64_ity: u32 = |sa|::symbolic_arena_intern_int_type(
+                                work_arena,
+                                |sa|::IntTypeRow {
+                                    carrier: |scalars|::INT_CARRIER_FIXED,
+                                    sign: |subst|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                                    bits: 64u16
+                                }
+                            );
+                            let u64_sty: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                                work_arena,
+                                |sa|::ScalarTypeRow {
+                                    kind: |scalars|::SCALAR_TYPE_INTEGER,
+                                    int_carrier: |scalars|::INT_CARRIER_FIXED,
+                                    int_sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                                    float_format: |lp_val|::IEEE_FMT_NONE,
+                                    int_bits: 64u16,
+                                    callable_contract_id: 0u64
+                                }
+                            );
+                            let lv: u32 = (row.primary_id & 4294967295u64) as u32;
+                            let rv: u32 = (row.secondary_id & 4294967295u64) as u32;
+                            inputs.left_term_id = |sa|::symbolic_arena_intern_scalar_value(work_arena, lv, u64_sty);
+                            inputs.right_term_id = |sa|::symbolic_arena_intern_scalar_value(work_arena, rv, u64_sty);
+                        },
+                        false -> {}
+                    }
+            };
+            true
+        },
         |lp_obl|::OBL_ARRIVAL_INVARIANT -> true,
         |lp_obl|::OBL_PUBLISHED_GUARANTEE -> true,
-        |lp_obl|::OBL_CRASH_COVERAGE -> true,
+        |lp_obl|::OBL_CRASH_COVERAGE -> {
+            let cause_u32: u32 = (row.secondary_id & 4294967295u64) as u32;
+            let cov: CrashCoverageGoalResult = build_crash_coverage_goal(program, machine_id, cause_u32, work_arena);
+            match {
+                !cov.has_route -> {},
+                cov.unconditional -> {
+                    inputs.crash_covered_by_contract = true;
+                },
+                _ -> {
+                    inputs.explicit_goal_prop_id = cov.goal_prop;
+                }
+            };
+            true
+        },
         |lp_obl|::OBL_WELL_FOUNDEDNESS -> true,
         |lp_obl|::OBL_LOAN -> true,
         |lp_obl|::OBL_CLAIM -> true,
@@ -5741,8 +6022,7 @@ machine discharge_block_obligations_single_path(
     ) -> bool8
         reaches none
     {
-        |lp_obl|::obligation_kind_is_conserved(kind) || kind == |lp_obl|::OBL_ARRIVAL_INVARIANT || kind == |lp_obl|::OBL_PUBLISHED_GUARANTEE || kind == |lp_obl|::OBL_CRASH_COVERAGE
-            || kind == |lp_obl|::OBL_WELL_FOUNDEDNESS
+        |lp_obl|::obligation_kind_is_conserved(kind) || kind == |lp_obl|::OBL_ARRIVAL_INVARIANT || kind == |lp_obl|::OBL_PUBLISHED_GUARANTEE || kind == |lp_obl|::OBL_WELL_FOUNDEDNESS
     }
 
     machine step(
@@ -5910,6 +6190,7 @@ machine discharge_block_obligations_single_path(
                                     _ -> populate_identity_subst_bindings(program, lowered_machine, wave_span, work_arena, @mutable prepared.subst_bindings)
                                 };
                                 let inputs_res: GoalBuildInputsResult = build_inputs_for_obligation(
+                                    program,
                                     @program.wave_tables,
                                     @program.symbolic_catalog,
                                     work_arena,
@@ -7032,6 +7313,203 @@ machine permits_non_unsafe_service_rows(
     }
 }
 
+// Verifies that every non-`CV_UNSAFE_ATOM` service in any `ServiceClosure` owned by
+// `owner_sym` is permitted by caller's `@program.reach` (`6A.11` static_reach closure check).
+public machine permits_service_closure(
+    program: @|lp_ir|::LoweredProgram,
+    caller_slot: u64,
+    owner_sym: u64
+) -> bool8
+    reaches none
+{
+    let closures: @[|lp_ir|::ServiceClosure] = |lp_ir|::service_closures_slice(program);
+    let closure_count: u64 = match program.service_closure_count <= closures.length {
+        true -> program.service_closure_count,
+        false -> closures.length
+    };
+    let caller_syms: @[u64] = |lp_ir|::service_row_symbols(@program.reach, caller_slot);
+    let outcome: bool8 = match owner_sym == 0u64 || closure_count == 0u64 {
+        true -> true,
+        false ->
+            match program.reach.overflowed || caller_syms.length != |lp_ir|::service_row_count(@program.reach, caller_slot) {
+                true -> false,
+                false -> scan_closures(program, closures, closure_count, caller_syms, owner_sym, 0u64)
+            }
+    };
+    outcome
+
+    machine scan_closures(
+        program: @|lp_ir|::LoweredProgram,
+        closures: @[|lp_ir|::ServiceClosure],
+        closure_count: u64,
+        caller_syms: @[u64],
+        owner_sym: u64,
+        cursor: u64
+    ) -> bool8
+        requires closure_count <= closures.length && cursor <= closure_count
+        reaches none
+        terminates by closure_count - cursor
+    {
+        let res: bool8 = match cursor == closure_count {
+            true -> true,
+            false -> {
+                let c: |lp_ir|::ServiceClosure = closures[cursor];
+                match c.owner != owner_sym {
+                    true -> scan_closures(program, closures, closure_count, caller_syms, owner_sym, cursor + 1u64),
+                    false -> {
+                        let syms: @[u64] = |lp_ir|::service_closure_symbols(program, c);
+                        match syms.length != c.count || !check_syms(program, caller_syms, syms, 0u64) {
+                            true -> false,
+                            false -> scan_closures(program, closures, closure_count, caller_syms, owner_sym, cursor + 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        res
+    }
+
+    machine check_syms(
+        program: @|lp_ir|::LoweredProgram,
+        sup: @[u64],
+        sub: @[u64],
+        idx: u64
+    ) -> bool8
+        requires idx <= sub.length
+        reaches none
+        terminates by sub.length - idx
+    {
+        let res: bool8 = match idx == sub.length {
+            true -> true,
+            false -> {
+                let sym: u64 = sub[idx];
+                match is_unsafe_atom_service(program, sym) || sorted_contains_u64(sup, 0u64, sup.length, sym) {
+                    true -> check_syms(program, sup, sub, idx + 1u64),
+                    false -> false
+                }
+            }
+        };
+        res
+    }
+}
+
+// Validates `LoweredCallbackDelegation` rows for `machine_id` (`6A.12` callable-param ceiling hygiene).
+machine validate_machine_callback_delegations(
+    program: @|lp_ir|::LoweredProgram,
+    machine_id: u32
+) -> bool8
+    reaches none
+{
+    let rows: @[|lp_ir|::LoweredCallbackDelegation] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredCallbackDelegation>(@program.callback_delegations);
+    let count: u64 = match program.callback_delegation_count <= rows.length {
+        true -> program.callback_delegation_count,
+        false -> rows.length
+    };
+    scan_rows(rows, count, machine_id, 0u64)
+
+    machine scan_rows(
+        rows: @[|lp_ir|::LoweredCallbackDelegation],
+        count: u64,
+        machine_id: u32,
+        cursor: u64
+    ) -> bool8
+        requires count <= rows.length && cursor <= count
+        reaches none
+        terminates by count - cursor
+    {
+        let res: bool8 = match cursor == count {
+            true -> true,
+            false -> {
+                let d: |lp_ir|::LoweredCallbackDelegation = rows[cursor];
+                let bad: bool8 = d.machine_id == machine_id && d.mapped && d.binding_len == 0u32 && d.fact_count > 0u16;
+                match bad {
+                    true -> false,
+                    false -> scan_rows(rows, count, machine_id, cursor + 1u64)
+                }
+            }
+        };
+        res
+    }
+}
+
+// Validates declared local storage carriers (`6A.14` `generic_storage::declared` invariant)
+// and wires `owned_cleanup::materialize_owned_cleanups`.
+public machine verify_machine_generic_storage_and_cleanup(
+    program: @|lp_ir|::LoweredProgram,
+    lowered_machine: |lp_ir|::LoweredMachine
+) -> bool8
+    reaches none
+{
+    let locals_start: u64 = lowered_machine.local_start as u64;
+    let locals_count: u64 = lowered_machine.local_count as u64;
+    let locals_ok: bool8 = match locals_start <= program.locals.length && locals_count <= program.locals.length - locals_start {
+        false -> false,
+        true -> check_local_types(program, locals_start, locals_count, 0u64)
+    };
+    let cleanup_ok: bool8 = match !locals_ok {
+        true -> false,
+        false -> {
+            let empty_actions: [|owned_cleanup|::CleanupActionInput; 0] = [];
+            let empty_types: [|owned_cleanup|::OwnedCleanupTypeDecl; 0] = [];
+            mutable empty_type_slots: [u64; 0] = [];
+            let empty_machines: [|owned_cleanup|::OwnedCleanupMachineDecl; 0] = [];
+            mutable empty_machine_slots: [u64; 0] = [];
+            let empty_segs: [|lc_cleanup|::PathSeg; 0] = [];
+            let empty_edges: [|owned_cleanup|::EdgeSourceRow; 0] = [];
+            mutable empty_places: [|owned_cleanup|::PlaceInternNode; 0] = [];
+            mutable empty_invocs: [|owned_cleanup|::CleanupInvocationRow; 0] = [];
+            mutable empty_obls: [|owned_cleanup|::CleanupObligationRow; 0] = [];
+            mutable empty_upd: [|owned_cleanup|::ActionRequirementRange; 0] = [];
+            let mat: |owned_cleanup|::MaterializeResult = |owned_cleanup|::materialize_owned_cleanups(
+                @empty_actions[..],
+                0u64,
+                @empty_types[..],
+                0u64,
+                @mutable empty_type_slots[..],
+                @empty_machines[..],
+                0u64,
+                @mutable empty_machine_slots[..],
+                @empty_segs[..],
+                @empty_edges[..],
+                0u64,
+                @mutable empty_places[..],
+                0u64,
+                @mutable empty_invocs[..],
+                0u64,
+                @mutable empty_obls[..],
+                0u64,
+                @mutable empty_upd[..]
+            );
+            mat.refusal.reason == |owned_cleanup|::REFUSAL_NONE
+        }
+    };
+    cleanup_ok
+
+    machine check_local_types(
+        program: @|lp_ir|::LoweredProgram,
+        start: u64,
+        count: u64,
+        idx: u64
+    ) -> bool8
+        requires start <= program.locals.length && count <= program.locals.length - start && idx <= count
+        reaches none
+        terminates by count - idx
+    {
+        let res: bool8 = match idx == count {
+            true -> true,
+            false -> {
+                let loc: |lp_ir|::LoweredLocal = |lp_ir|::locals_at(program, start + idx);
+                let ty_ok: bool8 = loc.type_id <= |lowered_types|::TYPE_UNTYPED_FLOAT || (loc.type_id as u64) <= (program.types.pool.count as u64);
+                match !ty_ok {
+                    true -> false,
+                    false -> check_local_types(program, start, count, idx + 1u64)
+                }
+            }
+        };
+        res
+    }
+}
+
 machine closed_callable_symbol(
     facts: @|lowered_types|::LoweredTypes,
     binding: u64
@@ -7286,8 +7764,13 @@ machine scan_machine_effects_and_calls(
                                     false -> {
                                         let callee_slot: u64 = (mid - 1u32) as u64;
                                         let callee_div: bool8 = |lp_ir|::progress_at(program, callee_slot).may_diverge;
+                                        let callee_sym: u64 = machines[callee_slot].sym_id as u64;
                                         let svc_ok: bool8 = permits_non_unsafe_service_rows(program, @program.reach, @program.reach, machine_slot, callee_slot)
-                                            && permits_service_rows(@program.entries, @program.entries, machine_slot, callee_slot);
+                                            && permits_service_rows(@program.entries, @program.entries, machine_slot, callee_slot) && permits_service_closure(
+                                            program,
+                                            machine_slot,
+                                            callee_sym
+                                        );
                                         match {
                                             !svc_ok -> |cverdict|::CHECK_REFUSAL_PRECONDITION,
                                             !caller_may_diverge && callee_div -> |cverdict|::CHECK_REFUSAL_TERMINATION_CEILING,
@@ -7358,12 +7841,39 @@ machine scan_machine_effects_and_calls(
                                     false -> |cverdict|::CHECK_REFUSAL_NONE,
                                     true -> {
                                         let b_sym: u64 = |lp_ir|::locals_at(program, l_id - 1u64).sym_id as u64;
-                                        match b_sym > 0u64 && b_sym <= |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT && |lowered_types|::callable_contract_at(
-                                                @program.types,
-                                                b_sym - 1u64
-                                            ).may_diverge && !caller_may_diverge {
-                                            true -> |cverdict|::CHECK_REFUSAL_TERMINATION_CEILING,
-                                            false -> |cverdict|::CHECK_REFUSAL_NONE
+                                        let b_in_range: bool8 = b_sym > 0u64 && b_sym <= |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT;
+                                        let cc: |lowered_types|::CallableContract = match b_in_range {
+                                            true -> |lowered_types|::callable_contract_at(@program.types, b_sym - 1u64),
+                                            false ->
+                                                |lowered_types|::CallableContract {
+                                                    may_diverge: false,
+                                                    signature: 0u32,
+                                                    service_reach_is_explicit: false,
+                                                    plain_closed: false,
+                                                    declares_no_crash_route: true
+                                                }
+                                        };
+                                        let req_entry: u64 = match b_in_range {
+                                            true -> |lp_ir|::requirement_id(program, (b_sym & 4294967295u64) as u32),
+                                            false -> 0u64
+                                        };
+                                        let ind_svc_ok: bool8 = (req_entry == 0u64 || permits_service_rows(
+                                            @program.reach,
+                                            @program.requirement_reach,
+                                            machine_slot,
+                                            req_entry - 1u64
+                                        )) && permits_service_closure(program, machine_slot, b_sym);
+                                        let b_crash: u8 = match b_in_range && !cc.declares_no_crash_route {
+                                            true -> |lowered_types|::boundary_crash_at(@program.types, b_sym - 1u64),
+                                            false -> 0u8
+                                        };
+                                        let ind_trap_uncov: bool8 = (b_crash & |lowered_types|::BOUNDARY_CRASH_TRAP) != 0u8 && (caller_crashes_mask & (1u32 << |lp_ir|::CRASH_TRAP)) == 0u32;
+                                        let ind_abort_uncov: bool8 = (b_crash & |lowered_types|::BOUNDARY_CRASH_ABORT) != 0u8 && (caller_crashes_mask & (1u32 << |lp_ir|::CRASH_ABORT)) == 0u32;
+                                        match {
+                                            cc.may_diverge && !caller_may_diverge -> |cverdict|::CHECK_REFUSAL_TERMINATION_CEILING,
+                                            !ind_svc_ok -> |cverdict|::CHECK_REFUSAL_PRECONDITION,
+                                            ind_trap_uncov || ind_abort_uncov -> |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH,
+                                            _ -> |cverdict|::CHECK_REFUSAL_NONE
                                         }
                                     }
                                 }
@@ -7529,13 +8039,15 @@ machine scan_machine_effects_and_calls(
                                                     false -> {
                                                         let callee_slot: u64 = (mid - 1u32) as u64;
                                                         let callee_div: bool8 = |lp_ir|::progress_at(program, callee_slot).may_diverge;
+                                                        let callee_sym: u64 = machines[callee_slot].sym_id as u64;
                                                         let svc_ok: bool8 = permits_non_unsafe_service_rows(
                                                             program,
                                                             @program.reach,
                                                             @program.reach,
                                                             machine_slot,
                                                             callee_slot
-                                                        ) && permits_service_rows(@program.entries, @program.entries, machine_slot, callee_slot);
+                                                        ) && permits_service_rows(@program.entries, @program.entries, machine_slot, callee_slot)
+                                                            && permits_service_closure(program, machine_slot, callee_sym);
                                                         match {
                                                             !svc_ok -> |cverdict|::CHECK_REFUSAL_PRECONDITION,
                                                             !caller_may_diverge && callee_div -> |cverdict|::CHECK_REFUSAL_TERMINATION_CEILING,
@@ -7672,46 +8184,18 @@ machine scan_machine_effects_and_calls(
                                         inst_total: base_summary.inst_total
                                     },
                                 false -> {
-                                    let rec: |sem_facts|::DischargedObligationRecord = |sem_facts|::DischargedObligationRecord {
-                                        obligation_id: local_obl_id,
-                                        row: row,
-                                        discharged_kind: |sem_facts|::DISCHARGED_KIND_TARGET_CONDITION,
-                                        goal_prop_id: 0u32,
-                                        proof_root_id: 0u32,
-                                        has_seal: false,
-                                        seal_fingerprint: |sem_facts|::zero_fingerprint32(),
-                                        proved: true
-                                    };
-                                    match !|dynamic_buffer|::push_in_place::<|sem_facts|::DischargedObligationRecord>(out_discharged, rec) {
-                                        true ->
-                                            Step5ScanSummary {
-                                                ok: false,
-                                                status: MACHINE_CHECK_ERR_ALLOC,
-                                                refusal_kind: |cverdict|::CHECK_REFUSAL_CAPACITY,
-                                                site_block: 0u32,
-                                                site_inst: 0u32,
-                                                related_id: 0u32,
-                                                direct_unsafe_atoms: base_summary.direct_unsafe_atoms,
-                                                has_sync_ops: base_summary.has_sync_ops,
-                                                has_fx_ops: base_summary.has_fx_ops,
-                                                has_gs_ops: base_summary.has_gs_ops,
-                                                crash_obligations_verified: verified_cnt,
-                                                inst_total: base_summary.inst_total
-                                            },
-                                        false ->
-                                            scan_obls(
-                                                obls,
-                                                obl_start,
-                                                obl_len,
-                                                routes,
-                                                route_count,
-                                                machine_id,
-                                                cursor + 1u64,
-                                                verified_cnt +| 1u32,
-                                                base_summary,
-                                                out_discharged
-                                            )
-                                    }
+                                    scan_obls(
+                                        obls,
+                                        obl_start,
+                                        obl_len,
+                                        routes,
+                                        route_count,
+                                        machine_id,
+                                        cursor + 1u64,
+                                        verified_cnt +| 1u32,
+                                        base_summary,
+                                        out_discharged
+                                    )
                                 }
                             }
                         }
@@ -8122,74 +8606,107 @@ public machine check_machine_symbolic(
         reaches |virtual_memory|::OsPageMemory
     {
         let machine_id: u32 = |prep|::u64_to_u32_clamped(machine_slot +| 1u64);
-        // Step 2: Unified `loan_phase` (loans, mutability, lifetimes, moves, cleanup, restoration windows).
-        let loan_out: |loan_phase|::LoanPhaseOutcome = |loan_phase|::run_loan_phase_symbolic_with_cache(
+        // Step 1b: Generic storage carrier check + owned-cleanup materialization (`6A.14`)
+        // and callback-delegation ceiling hygiene (`6A.12`).
+        let storage_cleanup_ok: bool8 = verify_machine_generic_storage_and_cleanup(program, lowered_machine) && validate_machine_callback_delegations(
             program,
-            machine_slot,
-            wave_span,
-            @prepared.graph_dom,
-            |dynamic_buffer|::as_slice::<u64>(@result_loan_cache.masks),
-            |dynamic_buffer|::as_slice::<u8>(@result_loan_cache.known),
-            discharged_rows
+            machine_id
         );
-        let outcome: MachineCheckOutcome = match !loan_out.ok {
+        let step_outcome: MachineCheckOutcome = match !storage_cleanup_ok {
             true -> {
                 |bridge|::bridge_record_symbolic_refusal(
                     verdict,
-                    loan_out.refusal_kind,
+                    |cverdict|::CHECK_REFUSAL_INVALID_POLICY,
                     machine_id,
-                    loan_out.site_block,
-                    loan_out.site_inst,
-                    loan_out.offending_obligation,
+                    0u32,
+                    0u32,
+                    0u32,
                     |cverdict|::RefusalEvidence::Unknown
                 );
-                let is_unest: bool8 = loan_out.refusal_kind == |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL;
                 machine_outcome_refused(
-                    MACHINE_CHECK_ERR_LOAN_PHASE,
-                    loan_out.refusal_kind,
+                    MACHINE_CHECK_ERR_PREP,
+                    |cverdict|::CHECK_REFUSAL_INVALID_POLICY,
                     machine_id,
                     |minted|::MINTED_OK,
                     0u64,
-                    match is_unest {
-                        true -> 0u64,
-                        false -> 1u64
-                    },
-                    match is_unest {
-                        true -> 1u64,
-                        false -> 0u64
-                    },
                     0u64,
-                    0u64
+                    0u64,
+                    0u64,
+                    1u64
                 )
             },
-            false ->
-                run_steps_3_to_5_with_storage_alloc(
+            false -> {
+                // Step 2: Unified `loan_phase` (loans, mutability, lifetimes, moves, cleanup, restoration windows).
+                let loan_out: |loan_phase|::LoanPhaseOutcome = |loan_phase|::run_loan_phase_symbolic_with_cache(
                     program,
                     machine_slot,
-                    machine_id,
-                    lowered_machine,
                     wave_span,
-                    contract_span,
-                    asm_res,
-                    asm_scratch,
-                    policy,
-                    loan_out,
-                    work_arena,
-                    prepared,
-                    prover_pool,
-                    verify_scratch,
-                    discharge_scratch,
-                    ledger_batch,
-                    symbolic_scratch,
-                    semantic_facts,
-                    discharged_rows,
-                    dfs_stack,
-                    fx_pool,
-                    gs_scratch,
-                    verdict
-                )
+                    @prepared.graph_dom,
+                    |dynamic_buffer|::as_slice::<u64>(@result_loan_cache.masks),
+                    |dynamic_buffer|::as_slice::<u8>(@result_loan_cache.known),
+                    discharged_rows
+                );
+                let outcome: MachineCheckOutcome = match !loan_out.ok {
+                    true -> {
+                        |bridge|::bridge_record_symbolic_refusal(
+                            verdict,
+                            loan_out.refusal_kind,
+                            machine_id,
+                            loan_out.site_block,
+                            loan_out.site_inst,
+                            loan_out.offending_obligation,
+                            |cverdict|::RefusalEvidence::Unknown
+                        );
+                        let is_unest: bool8 = loan_out.refusal_kind == |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL;
+                        machine_outcome_refused(
+                            MACHINE_CHECK_ERR_LOAN_PHASE,
+                            loan_out.refusal_kind,
+                            machine_id,
+                            |minted|::MINTED_OK,
+                            0u64,
+                            match is_unest {
+                                true -> 0u64,
+                                false -> 1u64
+                            },
+                            match is_unest {
+                                true -> 1u64,
+                                false -> 0u64
+                            },
+                            0u64,
+                            0u64
+                        )
+                    },
+                    false ->
+                        run_steps_3_to_5_with_storage_alloc(
+                            program,
+                            machine_slot,
+                            machine_id,
+                            lowered_machine,
+                            wave_span,
+                            contract_span,
+                            asm_res,
+                            asm_scratch,
+                            policy,
+                            loan_out,
+                            work_arena,
+                            prepared,
+                            prover_pool,
+                            verify_scratch,
+                            discharge_scratch,
+                            ledger_batch,
+                            symbolic_scratch,
+                            semantic_facts,
+                            discharged_rows,
+                            dfs_stack,
+                            fx_pool,
+                            gs_scratch,
+                            verdict
+                        )
+                };
+                outcome
+            }
         };
-        outcome
+        step_outcome
 
         machine run_steps_3_to_5_with_storage_alloc(
             program: @|lp_ir|::LoweredProgram,

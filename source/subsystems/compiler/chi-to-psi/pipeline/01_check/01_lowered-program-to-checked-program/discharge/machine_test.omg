@@ -7131,3 +7131,240 @@ public machine test_mut_ref_deref_move_and_restore_twins()
         out_status
     }
 }
+
+// Positive + fail-closed negative twins for Wave 1 `P1-S06A-MACHINE-DISCHARGE`:
+// - `6A.11`: `permits_service_closure` (callee ServiceClosure permitted vs missing service)
+// - `6A.14`: `verify_machine_generic_storage_and_cleanup` (valid local type vs invalid type_id)
+// - `6A.8`: guarded `OBL_CRASH_COVERAGE` (`crashes? Trap when p == 0` proved vs unproved).
+public machine test_p1_s06a_machine_discharge_parity_twins()
+    satisfies EffectsAndSyncGateTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    run_twin1_service_closure_and_storage();
+    run_crash_coverage_case(0u8, true);
+    run_crash_coverage_case(1u8, true);
+    run_crash_coverage_case(2u8, false);
+
+    machine run_twin1_service_closure_and_storage()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        match |lp_ir|::lowered_program_create() {
+            |lp_ir|::LoweredProgramCreateOutcome::Failed -> assert_coord(false),
+            |lp_ir|::LoweredProgramCreateOutcome::Ok { program as prog_init } -> {
+                mutable program: |lp_ir|::LoweredProgram = move prog_init;
+                let b0: u32 = |lp_ir|::append_block(@mutable program);
+                |lp_ir|::set_block_terminator(@mutable program, b0, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+                let loc_ok: u32 = |lp_ir|::append_local(@mutable program, 1u32, |lp_ty|::TYPE_U64, false, false);
+                let loc_bad: u32 = |lp_ir|::append_local(@mutable program, 2u32, 999999u32, false, false);
+                _ = |lp_ir|::append_machine(
+                    @mutable program,
+                    |lp_ir|::LoweredMachine {
+                        sym_id: 500u32,
+                        return_type: |lp_ty|::TYPE_UNIT,
+                        local_start: 0u32,
+                        local_count: 1u32,
+                        block_start: 0u32,
+                        block_count: 1u32,
+                        entry_block: b0,
+                        ..
+                    }
+                );
+                let r_syms: [u64; 1] = [77u64];
+                let r_ok: bool8 = |lp_ir|::write_service_row(@mutable program.reach, 0u64, @r_syms[..]);
+                let c_ok_start: u64 = program.service_closure_symbols.length;
+                let p1: bool8 = |dynamic_buffer|::push_in_place::<u64>(@mutable program.service_closure_symbols, 77u64) && |dynamic_buffer|::push_in_place::<|lp_ir|::ServiceClosure>(
+                    @mutable program.service_closures,
+                    |lp_ir|::ServiceClosure { owner: 500u64, start: c_ok_start, count: 1u64 }
+                );
+                let c_bad_start: u64 = program.service_closure_symbols.length;
+                let p2: bool8 = |dynamic_buffer|::push_in_place::<u64>(@mutable program.service_closure_symbols, 77u64) && |dynamic_buffer|::push_in_place::<u64>(
+                    @mutable program.service_closure_symbols,
+                    88u64
+                ) && |dynamic_buffer|::push_in_place::<|lp_ir|::ServiceClosure>(
+                    @mutable program.service_closures,
+                    |lp_ir|::ServiceClosure { owner: 501u64, start: c_bad_start, count: 2u64 }
+                );
+                program.service_closure_count = 2u64;
+
+                let sc_pos: bool8 = |mach|::permits_service_closure(@program, 0u64, 500u64);
+                let sc_neg: bool8 = !|mach|::permits_service_closure(@program, 0u64, 501u64);
+
+                let m_ok: |lp_ir|::LoweredMachine = |lp_ir|::LoweredMachine {
+                    sym_id: 500u32,
+                    local_start: loc_ok -| 1u32,
+                    local_count: 1u32,
+                    ..
+                };
+                let gs_pos: bool8 = |mach|::verify_machine_generic_storage_and_cleanup(@program, m_ok);
+
+                let m_bad: |lp_ir|::LoweredMachine = |lp_ir|::LoweredMachine {
+                    sym_id: 501u32,
+                    local_start: loc_bad -| 1u32,
+                    local_count: 1u32,
+                    ..
+                };
+                let gs_neg: bool8 = !|mach|::verify_machine_generic_storage_and_cleanup(@program, m_bad);
+
+                |lp_ir|::lowered_program_release(move program);
+                assert_coord(r_ok && p1 && p2 && sc_pos && sc_neg && gs_pos && gs_neg);
+            }
+        };
+    }
+
+    machine run_crash_coverage_case(
+        mode: u8,
+        expect_ok: bool8
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        match |lp_ir|::lowered_program_create() {
+            |lp_ir|::LoweredProgramCreateOutcome::Failed -> assert_coord(false),
+            |lp_ir|::LoweredProgramCreateOutcome::Ok { program as prog_init } ->
+                match |cverdict|::verdict_create() {
+                    |cverdict|::VerdictCreateOutcome::Failed -> {
+                        |lp_ir|::lowered_program_release(move prog_init);
+                        assert_coord(false);
+                    },
+                    |cverdict|::VerdictCreateOutcome::Ok { verdict as v_init } ->
+                        match |disc|::symbolic_discharge_session_create() {
+                            |disc|::SymbolicDischargeSessionCreateOutcome::Failed -> {
+                                |cverdict|::verdict_release(move v_init);
+                                |lp_ir|::lowered_program_release(move prog_init);
+                                assert_coord(false);
+                            },
+                            |disc|::SymbolicDischargeSessionCreateOutcome::Ok { session as sess_init } -> {
+                                mutable program: |lp_ir|::LoweredProgram = move prog_init;
+                                mutable verdict: |cverdict|::CheckedProgramVerdict = move v_init;
+                                mutable session: |disc|::SymbolicDischargeSession = move sess_init;
+
+                                let loc_p: u32 = |lp_ir|::append_local(@mutable program, 10u32, |lp_ty|::TYPE_U64, true, false);
+                                let b0: u32 = |lp_ir|::append_block(@mutable program);
+                                let i_param: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_PARAM, |lp_ty|::TYPE_U64, loc_p, 0u32, 0u64);
+                                |lp_ir|::set_block_terminator(@mutable program, b0, |lp_ir|::TERM_CRASH, |lp_ir|::CRASH_TRAP, 0u32, 0u32, 0u32);
+                                _ = |lp_ir|::append_machine(
+                                    @mutable program,
+                                    |lp_ir|::LoweredMachine {
+                                        sym_id: 600u32,
+                                        return_type: |lp_ty|::TYPE_UNIT,
+                                        local_start: 0u32,
+                                        local_count: 1u32,
+                                        param_count: 1u32,
+                                        block_start: 0u32,
+                                        block_count: 1u32,
+                                        entry_block: b0,
+                                        ..
+                                    }
+                                );
+                                let uncond: bool8 = mode == 0u8;
+                                let ok_r: bool8 = |dynamic_buffer|::push_in_place::<|lp_ir|::LoweredCrashRoute>(
+                                    @mutable program.crash_routes,
+                                    |lp_ir|::LoweredCrashRoute {
+                                        machine_id: 1u32,
+                                        cause: |lp_ir|::CRASH_TRAP,
+                                        unconditional: uncond,
+                                        guaranteed: false
+                                    }
+                                ) && |dynamic_buffer|::push_in_place::<|lp_ir|::CrashCondition>(
+                                    @mutable program.crash_conditions,
+                                    match uncond {
+                                        true -> |lp_ir|::CrashCondition::Unknown,
+                                        false -> |lp_ir|::CrashCondition::Compare {
+                                                parameter: i_param,
+                                                operator: |lp_ir|::CRASH_COMPARE_EQ,
+                                                literal: 0i128
+                                            }
+                                    }
+                                );
+                                program.crash_route_count = 1u64;
+                                program.machine_count = 1u32;
+                                program.block_count = 1u32;
+                                program.inst_count = 1u32;
+                                program.wave_start = 0u32;
+                                program.wave_end = 1u32;
+
+                                let val_start: u32 = |prep|::u64_to_u32_clamped(program.wave_tables.values.length);
+                                let ok_v: bool8 = |sym_tables|::wave_tables_push_value(@mutable program.wave_tables, test_param_value_row(0u64)) != 0u32;
+                                let u64_ity: u32 = intern_u64_ity(@mutable program.wave_tables.body_props);
+                                let u64_sty: u32 = intern_u64_sty(@mutable program.wave_tables.body_props);
+                                let know_start: u32 = |prep|::u64_to_u32_clamped(program.wave_tables.knowledge.rows.length);
+                                match mode == 1u8 {
+                                    true -> {
+                                        let pt: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable program.wave_tables.body_props, i_param, u64_sty);
+                                        let zt: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable program.wave_tables.body_props, u64_ity, 0u64, false);
+                                        let eq_p: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                            @mutable program.wave_tables.body_props,
+                                            |sa|::PROP_NODE_EQUAL,
+                                            pt,
+                                            zt
+                                        );
+                                        _ = push_entry_knowledge(@mutable program.wave_tables, eq_p, b0 as u64);
+                                    },
+                                    false -> {}
+                                };
+                                let know_len: u32 = |prep|::u64_to_u32_clamped(program.wave_tables.knowledge.rows.length) -| know_start;
+                                let obl_start: u32 = |prep|::u64_to_u32_clamped(program.wave_tables.obligations.rows.length);
+                                _ = |lp_obl|::obligation_table_push(
+                                    @mutable program.wave_tables.obligations,
+                                    |lp_obl|::ObligationRow {
+                                        kind: |lp_obl|::OBL_CRASH_COVERAGE,
+                                        primary_id: b0 as u64,
+                                        secondary_id: |lp_ir|::CRASH_TRAP as u64,
+                                        aux_tag: 0u8,
+                                        aux_id: 600u64,
+                                        created_at: |lp_obl|::ProgramPoint {
+                                            kind: |lp_obl|::PT_AFTER_OPERATION,
+                                            primary_id: i_param as u64,
+                                            action_ordinal: 0u32
+                                        }
+                                    }
+                                );
+                                let obl_len: u32 = |prep|::u64_to_u32_clamped(program.wave_tables.obligations.rows.length) -| obl_start;
+                                let ok_cs: bool8 = |dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+                                    @mutable program.symbolic_catalog.machine_spans,
+                                    |sym_tables|::MachineContractSpan { machine_id: 1u32, .. }
+                                );
+                                let ok_sp: bool8 = ok_cs && |dynamic_buffer|::push_in_place::<|sym_tables|::MachineWaveSpan>(
+                                    @mutable program.wave_tables.machine_spans,
+                                    |sym_tables|::MachineWaveSpan {
+                                        machine_id: 1u32,
+                                        value_start: val_start,
+                                        value_len: 1u32,
+                                        knowledge_start: know_start,
+                                        knowledge_len: know_len,
+                                        place_start: 0u32,
+                                        place_len: 0u32,
+                                        obligation_start: obl_start,
+                                        obligation_len: obl_len,
+                                        edge_start: 0u32,
+                                        edge_len: 0u32,
+                                        invocation_start: 0u32,
+                                        invocation_len: 0u32,
+                                        collection_start: 0u32,
+                                        collection_len: 0u32,
+                                        aux_flags: 0u32
+                                    }
+                                );
+                                let policy: |mach|::MachineCheckPolicy = |mach|::machine_check_policy_default();
+                                let w_out: |disc|::WaveCheckOutcome = |disc|::check_wave_symbolic(
+                                    @program,
+                                    @mutable session,
+                                    4u64,
+                                    0u64,
+                                    1u64,
+                                    policy,
+                                    @mutable verdict
+                                );
+                                let passed: bool8 = ok_r && ok_v && ok_sp && ((w_out.status == |disc|::WAVE_CHECK_OK) == expect_ok);
+                                |disc|::symbolic_discharge_session_release(move session);
+                                |cverdict|::verdict_release(move verdict);
+                                |lp_ir|::lowered_program_release(move program);
+                                assert_coord(passed);
+                            }
+                        }
+                }
+        };
+    }
+}
