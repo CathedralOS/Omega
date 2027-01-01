@@ -517,11 +517,12 @@ impl TerminalExecution<'_> {
                 let key = run
                     .input_u64::<16>(right, PackedArrayRole::RightInput)?
                     .map(|byte| byte as u8);
-                let order = match binary_operation {
-                    AesEncryptRound | AesDecryptRound => KeyOrder::AfterMix,
-                    AesEncryptLastRound | AesDecryptLastRound => KeyOrder::AfterSubstitution,
-                    AesEncryptAfterKey | AesDecryptAfterKey => KeyOrder::BeforeSubstitution,
-                    _ => return Err(malformed()),
+                let order = if matches!(binary_operation, AesEncryptRound | AesDecryptRound) {
+                    KeyOrder::AfterMix
+                } else if matches!(binary_operation, AesEncryptLastRound | AesDecryptLastRound) {
+                    KeyOrder::AfterSubstitution
+                } else {
+                    KeyOrder::BeforeSubstitution
                 };
                 let inverse = matches!(
                     binary_operation,

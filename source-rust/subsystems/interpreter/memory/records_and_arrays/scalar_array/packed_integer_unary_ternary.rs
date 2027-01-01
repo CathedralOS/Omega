@@ -693,12 +693,14 @@ impl TerminalExecution<'_> {
                     self.packed_input_u64_lanes(third, role_check(PackedArrayRole::ThirdInput))?;
                 let [state, next, addends] =
                     [state, next, addends].map(|words| words.map(|word| word as u32));
-                let output = match ternary_operation {
-                    Sha256Rounds2 => super::rounds::rounds_two(state, next, addends),
-                    Sha256HashUpper => super::rounds::sha256(state, next, &addends).0,
-                    Sha256HashLower => super::rounds::sha256(next, state, &addends).1,
-                    Sha256Schedule1 => super::rounds::schedule_accumulate(state, next, addends),
-                    _ => return Err(malformed()),
+                let output = if ternary_operation == Sha256Rounds2 {
+                    super::rounds::rounds_two(state, next, addends)
+                } else if ternary_operation == Sha256Schedule1 {
+                    super::rounds::schedule_accumulate(state, next, addends)
+                } else if ternary_operation == Sha256HashUpper {
+                    super::rounds::sha256(state, next, &addends).0
+                } else {
+                    super::rounds::sha256(next, state, &addends).1
                 };
                 self.publish_unsigned_lanes(result, result_int, 4, output.map(u64::from))
             }
