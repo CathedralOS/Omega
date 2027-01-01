@@ -20,6 +20,7 @@ use {lowered_program_names}/proofs/obligations.omg as lp_obl;
 use {lowered_program_names}/proofs/propositions_arena.omg as pa;
 use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
 use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
+use {lowered_program_names}/values/bindings.omg as lp_bind;
 use {lowered_program_names}/values/values.omg as lp_val;
 use {stage06_proof_arithmetic}/symbolic_adapter.omg as arith_adapt;
 use {stage06_proof_counterexample}/known_bits.omg as ce_kb;
@@ -35,6 +36,11 @@ use {stage06_proof_ordering}/premise_order.omg as ord_po;
 use {stage06_proof_prove}/prover.omg;
 use {stage06_proof_search}/fact_tables.omg as search_tables;
 use {stage06_proof_search}/splitting.omg;
+use {stage06_storage_establishment}/declarations.omg as est_decl;
+use {stage06_storage_establishment}/establishment.omg as est_layout;
+use {stage06_storage_structure}/collection.omg as str_coll;
+use {stage06_storage_structure}/safety.omg as str_safe;
+use {stage06_storage_structure}/shapes.omg as str_shapes;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use assembly_obligations.omg as asm_obl;
@@ -955,6 +961,245 @@ public machine build_obligation_goal_symbolic(
         }
     };
     final_outcome
+}
+
+// ---------------------------------------------------------------------------
+// 2B. Structure-backed goal builders (`stage06_storage_structure`: `shapes`,
+//     `collection`, `safety::Geometry`)
+// ---------------------------------------------------------------------------
+
+machine finish_structure_goal_outcome(
+    wave: @|sym_tables|::WaveCheckTables,
+    prop_id: u32,
+    missing_status: u8,
+    detail_code: u8,
+    worklist_u64: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+) -> GoalBuildOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: GoalBuildOutcome = match prop_id == |sa|::SYMBOLIC_NONE || !|sa|::symbolic_arena_get_prop(@wave.body_props, prop_id).found {
+        true -> GoalBuildOutcome {
+                status: missing_status,
+                goal_prop_id: 0u32,
+                detail_code: detail_code
+            },
+        false -> {
+            let values: @[|lp_val|::ValueRow] = |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@wave.values);
+            let concrete: u8 = |verify|::check_concrete_proposition_symbolic(@wave.body_props, values, prop_id, worklist_u64);
+            match concrete == |verify|::VERIFY_OK {
+                true -> GoalBuildOutcome {
+                        status: GOAL_BUILD_OK,
+                        goal_prop_id: prop_id,
+                        detail_code: 0u8
+                    },
+                false -> GoalBuildOutcome {
+                        status: GOAL_BUILD_ERR_RIGID_VALUE,
+                        goal_prop_id: 0u32,
+                        detail_code: concrete
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+// Builds an `OBL_OPERATION_SAFETY` goal via `stage06_storage_structure::shapes::safety_goal`,
+// covering scalar arithmetic/cast/shift/div (`scalar_goals`), multi-byte access,
+// refined store ranges, fixed-array references, representation counts, and
+// multi-layout `safety::Geometry` byte-view windows (failing closed if ANY
+// retained target layout violates alignment, residue, extent, or access).
+public machine build_operation_safety_goal_with_structure(
+    wave: @mutable |sym_tables|::WaveCheckTables,
+    schema: @|est_decl|::Schema,
+    requested_obligation: u32,
+    operation: |str_coll|::Operation,
+    inputs: @|str_coll|::Inputs,
+    declarations: @|str_safe|::Declarations,
+    worklist_u64: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+) -> GoalBuildOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let prop_id: u32 = |str_shapes|::safety_goal(wave, schema, requested_obligation, operation, inputs, declarations);
+    finish_structure_goal_outcome(@$wave, prop_id, GOAL_BUILD_ERR_MISSING_SUBJECT, |lp_obl|::OBL_OPERATION_SAFETY, worklist_u64)
+}
+
+// Direct multi-layout `safety::Geometry` byte-view window safety goal builder.
+// Fails closed if `layouts` is empty or ANY retained target layout violates
+// alignment, start residue, extent, or read/write access.
+public machine build_byte_window_safety_goal_with_structure(
+    wave: @mutable |sym_tables|::WaveCheckTables,
+    operation: |str_coll|::Operation,
+    inputs: @|str_coll|::Inputs,
+    layouts: @[|str_safe|::Geometry],
+    mutable_access: bool8,
+    worklist_u64: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+) -> GoalBuildOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let prop_id: u32 = |str_safe|::reference_byte_window_goal(wave, operation, inputs, layouts, mutable_access);
+    finish_structure_goal_outcome(@$wave, prop_id, GOAL_BUILD_ERR_MISSING_SUBJECT, |lp_obl|::OBL_OPERATION_SAFETY, worklist_u64)
+}
+
+// Builds an `OBL_COLLECTION_REQUIREMENT` goal via `shapes::collection_contract_canonical_goal`,
+// substitutes the `clause_index`-th requires clause, and enforces that a terminal
+// obligation's substituted requires clause covers the canonical index/range bound.
+public machine build_collection_requirement_goal_with_structure(
+    wave: @mutable |sym_tables|::WaveCheckTables,
+    schema: @|est_decl|::Schema,
+    contract_id: u32,
+    clause_index: u32,
+    obligation_id: u32,
+    operation: |str_coll|::Operation,
+    inputs: @|str_coll|::Inputs,
+    subst_bindings: @|subst|::SubstBindings,
+    worklist_u32: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    worklist_u64: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+) -> GoalBuildOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let canonical: |str_coll|::Goal = |str_shapes|::collection_contract_canonical_goal(wave, schema, contract_id, operation, inputs);
+    let outcome: GoalBuildOutcome = match !canonical.valid {
+        true -> GoalBuildOutcome {
+                status: GOAL_BUILD_ERR_MISSING_CONTRACT,
+                goal_prop_id: 0u32,
+                detail_code: |lp_obl|::OBL_COLLECTION_REQUIREMENT
+            },
+        false -> {
+            let contracts: @[|sym_tables|::CollectionContractRow] = |dynamic_buffer|::as_slice::<|sym_tables|::CollectionContractRow>(@wave.collection_contracts);
+            let pool: @[u32] = |dynamic_buffer|::as_slice::<u32>(@wave.collection_u32_pool);
+            let cid: u64 = contract_id as u64;
+            match cid == 0u64 || cid > contracts.length {
+                true -> GoalBuildOutcome {
+                        status: GOAL_BUILD_ERR_MISSING_CONTRACT,
+                        goal_prop_id: 0u32,
+                        detail_code: |lp_obl|::OBL_COLLECTION_REQUIREMENT
+                    },
+                false -> {
+                    let row: |sym_tables|::CollectionContractRow = contracts[cid - 1u64];
+                    let clause_pos: u64 = (row.requires_start as u64) +| (clause_index as u64);
+                    match (clause_index as u64) >= (row.requires_len as u64) || clause_pos >= pool.length {
+                        true ->
+                            GoalBuildOutcome {
+                                status: GOAL_BUILD_ERR_MISSING_CONTRACT,
+                                goal_prop_id: 0u32,
+                                detail_code: |lp_obl|::OBL_COLLECTION_REQUIREMENT
+                            },
+                        false -> {
+                            let raw_clause: u32 = pool[clause_pos];
+                            let built: GoalBuildOutcome = resolve_substituted_goal_prop(@mutable wave.body_props, raw_clause, false, subst_bindings);
+                            match built.status != GOAL_BUILD_OK {
+                                true -> built,
+                                false -> {
+                                    let is_terminal: bool8 = row.has_terminal_obligation && row.terminal_obligation_id == obligation_id;
+                                    let covers: bool8 = match !is_terminal {
+                                        true -> true,
+                                        false ->
+                                            canonical.required && canonical.prop != |sa|::SYMBOLIC_NONE && contract_covers_goal_symbolic(
+                                                @wave.body_props,
+                                                built.goal_prop_id,
+                                                canonical.prop,
+                                                worklist_u32
+                                            )
+                                    };
+                                    match !covers {
+                                        true ->
+                                            GoalBuildOutcome {
+                                                status: GOAL_BUILD_ERR_MISSING_CONTRACT,
+                                                goal_prop_id: 0u32,
+                                                detail_code: |lp_obl|::OBL_COLLECTION_REQUIREMENT
+                                            },
+                                        false ->
+                                            finish_structure_goal_outcome(
+                                                @$wave,
+                                                built.goal_prop_id,
+                                                GOAL_BUILD_ERR_MISSING_CONTRACT,
+                                                |lp_obl|::OBL_COLLECTION_REQUIREMENT,
+                                                worklist_u64
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine resolve_projected_shape_symbolic(
+    places: @[|str_shapes|::StructuralPlaceDecl],
+    params: @[|str_shapes|::StructuralParamDecl],
+    has_result: bool8,
+    result_place: u64,
+    result_type: u64,
+    types: @[|str_shapes|::StructuralTypeDecl],
+    fields: @[|str_shapes|::StructuralFieldDecl],
+    cases: @[|str_shapes|::StructuralCaseDecl],
+    root_place: u64,
+    segments: @[|str_shapes|::PathSegment],
+    seg_off: u64,
+    seg_len: u64
+) -> |str_shapes|::ShapeValue
+    reaches none
+{
+    |str_shapes|::resolve_shape(places, params, has_result, result_place, result_type, types, fields, cases, root_place, segments, seg_off, seg_len)
+}
+
+public machine resolve_declared_child_symbolic(
+    table: @|lp_bind|::PlaceTable,
+    cells: @[|est_layout|::Cell],
+    parent: u32,
+    step: |est_layout|::PathStep
+) -> u32
+    reaches none
+{
+    |str_shapes|::declared_child(table, cells, parent, step)
+}
+
+public machine resolve_stored_place_symbolic(
+    table: @|lp_bind|::PlaceTable,
+    cells: @[|est_layout|::Cell],
+    root: u64,
+    path: @[|est_layout|::PathStep]
+) -> u32
+    reaches none
+{
+    |str_shapes|::stored_at(table, cells, root, path)
+}
+
+public machine resolve_canonical_stored_place_symbolic(
+    table: @|lp_bind|::PlaceTable,
+    cells: @[|est_layout|::Cell],
+    root: u64,
+    path: @[|sa|::PathSegmentRow]
+) -> u32
+    reaches none
+{
+    |str_shapes|::canonical_stored_at(table, cells, root, path)
+}
+
+public machine resolve_read_leaf_symbolic(
+    arena: @|sa|::SymbolicPropArena,
+    table: @|lp_bind|::PlaceTable,
+    schema: @|est_decl|::Schema,
+    operation: |str_shapes|::Read
+) -> u32
+    reaches none
+{
+    |str_shapes|::read_leaf(arena, table, schema, operation)
+}
+
+public machine resolve_descriptor_length_leaf_symbolic(
+    table: @|lp_bind|::PlaceTable,
+    cells: @[|est_layout|::Cell],
+    descriptor: u32,
+    element: bool8
+) -> u32
+    reaches none
+{
+    |str_shapes|::descriptor_length_leaf(table, cells, descriptor, element)
 }
 
 // ---------------------------------------------------------------------------

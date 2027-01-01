@@ -24,11 +24,15 @@ use {stage06_effects_check}/gs_regime.omg as gs_reg;
 use {stage06_obligations}/minted.omg;
 use {stage06_proof_arithmetic}/symbolic_adapter.omg as arith_adapt;
 use {stage06_proof_prove}/dominator_trail.omg as trail;
+use {stage06_storage_bindings}/terms.omg as sb_terms;
+use {stage06_storage_structure}/collection.omg as str_coll;
+use {stage06_storage_structure}/safety.omg as str_safe;
 use {stage06_verdict_checks}/verdict_bridge.omg as bridge;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use assembly_obligations.omg as asm_obl;
 use discharge.omg as disc;
+use goals_symbolic.omg as goals;
 use loan_phase.omg as lp;
 use machine.omg as mach;
 use preparation.omg as prep;
@@ -5512,4 +5516,443 @@ machine test_precompute_wave_result_loan_masks_multihop_and_crosswave_twins()
                 }
             }
     };
+}
+
+// Track #16c(b2) Twin 1: Multi-layout `safety::Geometry` byte-view window via `goals_symbolic`.
+// - POSITIVE: valid multi-layout `Geometry` across 2 retained target layouts -> `GOAL_BUILD_OK`.
+// - NEGATIVE A: misaligned layout (`target_alignment=6`) on second retained target -> refused.
+// - NEGATIVE B: out-of-extent layout (`target_size > extent`) on second retained target -> refused.
+machine test_structure_byte_window_geometry_multi_layout_twins()
+    satisfies EffectsAndSyncGateTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sym_tables|::wave_check_tables_create() {
+        |sym_tables|::WaveCheckTablesCreateOutcome::Failed -> assert_coord(false),
+        |sym_tables|::WaveCheckTablesCreateOutcome::Ok { tables as wave_init } -> run_owned(move wave_init)
+    };
+
+    machine run_owned(
+        wave_init: |sym_tables|::WaveCheckTables
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        mutable wave: |sym_tables|::WaveCheckTables = move wave_init;
+        match |dynamic_buffer|::allocate::<u64>(0u64) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |sym_tables|::wave_check_tables_release(move wave);
+                assert_coord(false);
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as wl_init } -> {
+                mutable wl_u64: |dynamic_buffer|::DynamicBuffer<u64> = move wl_init;
+                run_body(@mutable wave, @mutable wl_u64);
+                |dynamic_buffer|::release::<u64>(move wl_u64);
+                |sym_tables|::wave_check_tables_release(move wave);
+            }
+        };
+    }
+
+    machine run_body(
+        wave: @mutable |sym_tables|::WaveCheckTables,
+        wl_u64: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        let u64_ty: u32 = |sa|::symbolic_arena_intern_scalar_type(@mutable wave.body_props, |sb_terms|::unsigned(64u16));
+        assert_coord(u64_ty != 0u32);
+        assert_coord(|dynamic_buffer|::push_in_place::<|lp_val|::ValueRow>(
+            @mutable wave.values,
+            |lp_val|::ValueRow {
+                scalar_type: |sb_terms|::INTEGER,
+                origin: |lp_val|::ValueOrigin {
+                    kind: |lp_val|::ORIGIN_MACHINE_PARAMETER,
+                    primary_id: 1u64,
+                    secondary_id: 0u64,
+                    after_op: 0u64
+                },
+                is_rigid: false,
+                rigid_param: 0u32
+            }
+        ));
+        assert_coord(|dynamic_buffer|::push_in_place::<|lp_val|::ValueRow>(
+            @mutable wave.values,
+            |lp_val|::ValueRow {
+                scalar_type: |sb_terms|::INTEGER,
+                origin: |lp_val|::ValueOrigin {
+                    kind: |lp_val|::ORIGIN_MACHINE_PARAMETER,
+                    primary_id: 2u64,
+                    secondary_id: 1u64,
+                    after_op: 0u64
+                },
+                is_rigid: false,
+                rigid_param: 0u32
+            }
+        ));
+        let t_start: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable wave.body_props, 1u32, u64_ty);
+        let t_end: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable wave.body_props, 2u32, u64_ty);
+        let terms_arr: [u32; 2] = [t_start, t_end];
+        let ops_empty: [|lp_ir|::LoweredInst; 0] = [];
+        let meas_empty: [|str_coll|::Measurement; 0] = [];
+        let inputs: |str_coll|::Inputs = |str_coll|::Inputs {
+            operations: @ops_empty[..],
+            terms: @terms_arr[..],
+            measurements: @meas_empty[..]
+        };
+        let op: |str_coll|::Operation = |str_coll|::Operation {
+            block: 1u32,
+            operation: 2u32,
+            point: |lp_obl|::ProgramPoint {
+                kind: |lp_obl|::PT_AFTER_OPERATION,
+                primary_id: 1u64,
+                action_ordinal: 0u32
+            },
+            obligation: 1u32,
+            form: |str_coll|::REFERENCE_WINDOW,
+            primitive: 0u8,
+            collection: 1u32,
+            index: 1u32,
+            end: 2u32,
+            length: 0u32,
+            extent_term: 0u32,
+            result_place: 2u32,
+            scalar_type: 0u32,
+            value: 0u32
+        };
+
+        // POSITIVE: both retained target layouts admit alignment, residue, extent, and mutability.
+        let valid_layouts: [|str_safe|::Geometry; 2] = [
+            |str_safe|::Geometry {
+                source: 1u32,
+                result_place: 2u32,
+                extent: 64u64,
+                target_size: 16u64,
+                target_alignment: 8u64,
+                start_residue: 0u64,
+                readable: true,
+                writable: true
+            },
+            |str_safe|::Geometry {
+                source: 1u32,
+                result_place: 2u32,
+                extent: 48u64,
+                target_size: 12u64,
+                target_alignment: 4u64,
+                start_residue: 0u64,
+                readable: true,
+                writable: true
+            }
+        ];
+        let ok_res: |goals|::GoalBuildOutcome = |goals|::build_byte_window_safety_goal_with_structure(wave, op, @inputs, @valid_layouts[..], true, wl_u64);
+        assert_coord(ok_res.status == |goals|::GOAL_BUILD_OK && ok_res.goal_prop_id != 0u32);
+
+        // NEGATIVE A: misaligned layout on second retained target -> refused.
+        let bad_align: [|str_safe|::Geometry; 2] = [
+            valid_layouts[0u64],
+            |str_safe|::Geometry {
+                source: 1u32,
+                result_place: 2u32,
+                extent: 48u64,
+                target_size: 12u64,
+                target_alignment: 6u64,
+                start_residue: 0u64,
+                readable: true,
+                writable: true
+            }
+        ];
+        let align_res: |goals|::GoalBuildOutcome = |goals|::build_byte_window_safety_goal_with_structure(wave, op, @inputs, @bad_align[..], false, wl_u64);
+        assert_coord(align_res.status == |goals|::GOAL_BUILD_ERR_MISSING_SUBJECT && align_res.goal_prop_id == 0u32);
+
+        // NEGATIVE B: out-of-extent layout on second retained target -> refused.
+        let bad_extent: [|str_safe|::Geometry; 2] = [
+            valid_layouts[0u64],
+            |str_safe|::Geometry {
+                source: 1u32,
+                result_place: 2u32,
+                extent: 8u64,
+                target_size: 12u64,
+                target_alignment: 4u64,
+                start_residue: 0u64,
+                readable: true,
+                writable: true
+            }
+        ];
+        let ext_res: |goals|::GoalBuildOutcome = |goals|::build_byte_window_safety_goal_with_structure(wave, op, @inputs, @bad_extent[..], false, wl_u64);
+        assert_coord(ext_res.status == |goals|::GOAL_BUILD_ERR_MISSING_SUBJECT && ext_res.goal_prop_id == 0u32);
+    }
+}
+
+// Track #16c(b2) Twin 2: Disjoint sibling field loans (`a.x` and `a.y`) vs overlapping
+// parent/child loans (`a` and `a.x`) end-to-end through `check_wave_symbolic`.
+machine test_structure_projected_field_loans_disjoint_vs_overlap_twins()
+    satisfies EffectsAndSyncGateTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    run_loan_case(false, true, |cverdict|::CHECK_REFUSAL_NONE);
+    run_loan_case(true, false, |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT);
+
+    machine run_loan_case(
+        overlap_parent: bool8,
+        expect_admitted: bool8,
+        expected_refusal: u8
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        match |lp_ir|::lowered_program_create() {
+            |lp_ir|::LoweredProgramCreateOutcome::Failed -> assert_coord(false),
+            |lp_ir|::LoweredProgramCreateOutcome::Ok { program as prog_init } -> run_owned(overlap_parent, expect_admitted, expected_refusal, move prog_init)
+        };
+    }
+
+    machine run_owned(
+        overlap_parent: bool8,
+        expect_admitted: bool8,
+        expected_refusal: u8,
+        prog_init: |lp_ir|::LoweredProgram
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        mutable program: |lp_ir|::LoweredProgram = move prog_init;
+        run_body(overlap_parent, expect_admitted, expected_refusal, @mutable program);
+        |lp_ir|::lowered_program_release(move program);
+    }
+
+    machine run_body(
+        overlap_parent: bool8,
+        expect_admitted: bool8,
+        expected_refusal: u8,
+        program: @mutable |lp_ir|::LoweredProgram
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        |lp_ir|::init_lowered_program(program);
+        _ = |lp_ir|::append_local(program, 1u32, |lp_ty|::TYPE_U64, true, true);
+        let b0: u32 = |lp_ir|::append_block(program);
+
+        |lp_ir|::begin_block_insts(program, b0);
+        _ = |lp_ir|::append_inst(program, b0, |lp_ir|::OP_CONST_UINT, |lp_ty|::TYPE_U64, 0u32, 0u32, 0u64);
+        |lp_ir|::set_block_terminator(program, b0, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+
+        _ = |lp_ir|::append_machine(
+            program,
+            |lp_ir|::LoweredMachine {
+                sym_id: 411u32,
+                spec_id: 411u32,
+                param_start: 0u32,
+                param_count: 1u32,
+                return_type: |lp_ty|::TYPE_UNIT,
+                entry_block: b0,
+                block_start: 0u32,
+                block_count: 1u32,
+                local_start: 0u32,
+                local_count: 1u32,
+                assembly_verbatim: false
+            }
+        );
+
+        let p_a: u32 = |lp_bind|::place_table_intern_root(@mutable program.wave_tables.places, 1u32);
+        let p_ax: u32 = |lp_bind|::place_table_intern_projection(
+            @mutable program.wave_tables.places,
+            p_a,
+            |lp_bind|::PlaceSegment { kind: |lp_bind|::SEG_FIELD, value: 1u64 }
+        );
+        let p_ay: u32 = |lp_bind|::place_table_intern_projection(
+            @mutable program.wave_tables.places,
+            p_a,
+            |lp_bind|::PlaceSegment { kind: |lp_bind|::SEG_FIELD, value: 2u64 }
+        );
+        assert_coord(p_a != 0u32 && p_ax != 0u32 && p_ay != 0u32);
+
+        let second_place: u32 = match overlap_parent {
+            true -> p_a,
+            false -> p_ay
+        };
+        let entry_pt: |lp_obl|::ProgramPoint = |lp_obl|::ProgramPoint {
+            kind: |lp_obl|::PT_BLOCK_ENTRY,
+            primary_id: b0 as u64,
+            action_ordinal: 0u32
+        };
+        assert_coord(|lp_obl|::obligation_table_push(
+            @mutable program.wave_tables.obligations,
+            |lp_obl|::ObligationRow {
+                kind: |lp_obl|::OBL_LOAN,
+                primary_id: p_ax as u64,
+                secondary_id: 0u64,
+                aux_tag: 2u8,
+                aux_id: 0u64,
+                created_at: entry_pt
+            }
+        ) != 0u32);
+        assert_coord(|lp_obl|::obligation_table_push(
+            @mutable program.wave_tables.obligations,
+            |lp_obl|::ObligationRow {
+                kind: |lp_obl|::OBL_LOAN,
+                primary_id: second_place as u64,
+                secondary_id: 0u64,
+                aux_tag: 2u8,
+                aux_id: 0u64,
+                created_at: entry_pt
+            }
+        ) != 0u32);
+        assert_coord(push_return_edge(@mutable program.wave_tables, b0) != 0u32);
+        assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+            @mutable program.symbolic_catalog.machine_spans,
+            |prep|::empty_machine_contract_span(1u32)
+        ));
+        assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineWaveSpan>(
+            @mutable program.wave_tables.machine_spans,
+            |sym_tables|::MachineWaveSpan {
+                machine_id: 1u32,
+                place_start: 0u32,
+                place_len: 3u32,
+                edge_start: 0u32,
+                edge_len: 1u32,
+                obligation_start: 0u32,
+                obligation_len: 2u32,
+                ..
+            }
+        ));
+
+        program.wave_start = 0u32;
+        program.wave_end = 1u32;
+        run_single_wave_expect(@$program, expect_admitted, expected_refusal);
+    }
+}
+
+// Track #16c(b2) Twin 3: Projected field restoration window (`a.x`) end-to-end:
+// - mode 0 (POSITIVE): window on `a.x` closed by `OP_FIELD_WRITE` to `a.x` -> ADMITTED.
+// - mode 1 (NEGATIVE): unclosed window (`secondary_id == 0`) on `a.x` -> REFUSED (`CHECK_REFUSAL_DOMAIN_RESTORATION`).
+// - mode 2 (NEGATIVE): window on `a.x` pointing at `OP_FIELD_WRITE` to disjoint sibling `a.y` -> REFUSED.
+machine test_structure_projected_field_restoration_window_twins()
+    satisfies EffectsAndSyncGateTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    run_window_case(0u8, true, |cverdict|::CHECK_REFUSAL_NONE);
+    run_window_case(1u8, false, |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+    run_window_case(2u8, false, |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+
+    machine run_window_case(
+        mode: u8,
+        expect_admitted: bool8,
+        expected_refusal: u8
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        match |lp_ir|::lowered_program_create() {
+            |lp_ir|::LoweredProgramCreateOutcome::Failed -> assert_coord(false),
+            |lp_ir|::LoweredProgramCreateOutcome::Ok { program as prog_init } -> run_owned(mode, expect_admitted, expected_refusal, move prog_init)
+        };
+    }
+
+    machine run_owned(
+        mode: u8,
+        expect_admitted: bool8,
+        expected_refusal: u8,
+        prog_init: |lp_ir|::LoweredProgram
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        mutable program: |lp_ir|::LoweredProgram = move prog_init;
+        run_body(mode, expect_admitted, expected_refusal, @mutable program);
+        |lp_ir|::lowered_program_release(move program);
+    }
+
+    machine run_body(
+        mode: u8,
+        expect_admitted: bool8,
+        expected_refusal: u8,
+        program: @mutable |lp_ir|::LoweredProgram
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        |lp_ir|::init_lowered_program(program);
+        let l_a: u32 = |lp_ir|::append_local(program, 1u32, |lp_ty|::TYPE_U64, true, true);
+        let b0: u32 = |lp_ir|::append_block(program);
+
+        |lp_ir|::begin_block_insts(program, b0);
+        let op_la: u32 = |lp_ir|::append_inst(program, b0, |lp_ir|::OP_LOAD_LOCAL, |lp_ty|::TYPE_U64, l_a, 0u32, 0u64);
+        let op_c7: u32 = |lp_ir|::append_inst(program, b0, |lp_ir|::OP_CONST_UINT, |lp_ty|::TYPE_U64, 0u32, 0u32, 7u64);
+        let write_field: u64 = match mode == 2u8 {
+            true -> 2u64,
+            false -> 1u64
+        };
+        let op_fw: u32 = |lp_ir|::append_inst(program, b0, |lp_ir|::OP_FIELD_WRITE, |lp_ty|::TYPE_UNIT, op_la, op_c7, write_field);
+        |lp_ir|::set_block_terminator(program, b0, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+
+        _ = |lp_ir|::append_machine(
+            program,
+            |lp_ir|::LoweredMachine {
+                sym_id: 412u32,
+                spec_id: 412u32,
+                param_start: 0u32,
+                param_count: 1u32,
+                return_type: |lp_ty|::TYPE_UNIT,
+                entry_block: b0,
+                block_start: 0u32,
+                block_count: 1u32,
+                local_start: 0u32,
+                local_count: 1u32,
+                assembly_verbatim: false
+            }
+        );
+
+        let p_a: u32 = |lp_bind|::place_table_intern_root(@mutable program.wave_tables.places, 1u32);
+        let p_ax: u32 = |lp_bind|::place_table_intern_projection(
+            @mutable program.wave_tables.places,
+            p_a,
+            |lp_bind|::PlaceSegment { kind: |lp_bind|::SEG_FIELD, value: 1u64 }
+        );
+        assert_coord(p_a != 0u32 && p_ax != 0u32);
+
+        let close_op: u64 = match mode == 1u8 {
+            true -> 0u64,
+            false -> op_fw as u64
+        };
+        assert_coord(|lp_obl|::obligation_table_push(
+            @mutable program.wave_tables.obligations,
+            |lp_obl|::ObligationRow {
+                kind: |lp_obl|::OBL_RESTORATION_WINDOW,
+                primary_id: p_ax as u64,
+                secondary_id: close_op,
+                aux_tag: 0u8,
+                aux_id: 0u64,
+                created_at: |lp_obl|::ProgramPoint {
+                    kind: |lp_obl|::PT_BLOCK_ENTRY,
+                    primary_id: b0 as u64,
+                    action_ordinal: 0u32
+                }
+            }
+        ) != 0u32);
+        assert_coord(push_return_edge(@mutable program.wave_tables, b0) != 0u32);
+        assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+            @mutable program.symbolic_catalog.machine_spans,
+            |prep|::empty_machine_contract_span(1u32)
+        ));
+        assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineWaveSpan>(
+            @mutable program.wave_tables.machine_spans,
+            |sym_tables|::MachineWaveSpan {
+                machine_id: 1u32,
+                place_start: 0u32,
+                place_len: 2u32,
+                edge_start: 0u32,
+                edge_len: 1u32,
+                obligation_start: 0u32,
+                obligation_len: 1u32,
+                ..
+            }
+        ));
+
+        program.wave_start = 0u32;
+        program.wave_end = 1u32;
+        run_single_wave_expect(@$program, expect_admitted, expected_refusal);
+    }
 }
