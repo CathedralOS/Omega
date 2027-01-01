@@ -36,6 +36,7 @@ use codecs/sections/calling/callable_and_contract_catalog_test.omg as callable_c
 use codecs/sections/contracts/prelude_and_proof_scope_catalog_test.omg as prelude_tests;
 use codecs/sections/structure/module_catalog_test.omg as module_catalog_tests;
 use codecs/structural/structural_operation_encode_test.omg as structural_op_encode_tests;
+use codecs/named_mathematical_exports/named_mathematical_exports_test.omg as export_tests;
 use debug_map_test.omg as dbg_map_tests;
 
 machine build(
@@ -65,6 +66,8 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "codecs/structural/type_wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "codecs/machines/terminator_wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "foundation_validation/calls/callable_contracts" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "codecs/named_mathematical_exports/signature" }));
+    _ = builder.tests.group::<|export_tests|::NamedMathematicalExportsTests::run>();
     _ = builder.tests.group::<|fvtest|::FoundationValidationTests::run>();
     _ = builder.tests.group::<|dftest|::DeclarationFoundationsTests::run>();
     _ = builder.tests.group::<|delta_tests|::DeltaAdmissionTests::run>();

@@ -1,3 +1,5 @@
+use envelope.omg;
+use publication/closed_module.omg;
 use {psi_artifact_wire}/codecs/sections/structure/machine_columns.omg as rows;
 use {wire}/codec_bytes.omg as bytes;
 use {wire}/record_views.omg as views;
@@ -139,4 +141,59 @@ machine round_trip_branch(
     let sizes: |rows|::Rows = |rows|::split(@digest[..length], @mutable parents[..], @mutable children[..], @mutable operations[..]);
     check(sizes.valid && sizes.operations == 0 && sizes.blocks == blocks.length);
     check(|views|::view_bytes_equal(@children[..], |views|::FieldSpan { offset: 0, length: sizes.blocks }, blocks))
+}
+
+public machine test_named_exports_in_artifact()
+    satisfies MachineColumnsTests::run
+    crashes? Trap
+{
+    mutable section: [u8; 92] = [
+        80, 83, 73, 77, 69, 88, 0, 0, 1, 0, 2, 0, 0, 0, 10, 11, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1,
+        0, 0, 0, 65, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+    ];
+    let empty: @[u8] = "";
+    let statement: [u8; 1] = [10];
+    let verified: |envelope|::MathExportVerifyResult = |envelope|::verify_named_mathematical_exports_section(@section[..], empty, "A", 0, @statement[..], false);
+    check(verified.status == |envelope|::MATH_EXPORT_OK && verified.declaration_count == 1);
+    let mismatch: |envelope|::MathExportVerifyResult = |envelope|::verify_named_mathematical_exports_section(@section[..], empty, "A", 1, @statement[..], false);
+    check(mismatch.status == |envelope|::MATH_EXPORT_LEVEL_ARITY_MISMATCH);
+    let missing: |envelope|::MathExportVerifyResult = |envelope|::verify_named_mathematical_exports_section(@section[..], empty, "B", 0, @statement[..], false);
+    check(missing.status == |envelope|::MATH_EXPORT_MISSING_ROOT);
+    mutable out: [u8; 135];
+    let encoded: |envelope|::EnvelopeEncodeResult = |envelope|::envelope_encode_with_math_exports(
+        empty,
+        empty,
+        false,
+        empty,
+        false,
+        empty,
+        true,
+        @section[..],
+        @mutable out[..]
+    );
+    check(encoded.status == |envelope|::ENV_OK && encoded.written == out.length);
+    let limits: |closed_module|::PsiLoadLimits = |closed_module|::default_load_limits();
+    let decoded: |envelope|::EnvelopeDecodeResult = |envelope|::envelope_decode_within(@out[..], limits);
+    check(decoded.status == |envelope|::ENV_OK && decoded.slices.named_mathematical_exports_start == 43 && decoded.slices.named_mathematical_exports_len == 92);
+    // Preserve both headers, point the root outside the signature.
+    out[127] = 1;
+    let bad: |envelope|::EnvelopeDecodeResult = |envelope|::envelope_decode_within(@out[..], limits);
+    check(bad.status == |envelope|::ENV_NON_CANONICAL_SECTIONS);
+    section[84] = 1;
+    let invalid: |envelope|::MathExportLayout = |envelope|::parse_and_validate_named_mathematical_exports(@section[..]);
+    check(invalid.status == |envelope|::MATH_EXPORT_OPAQUE_OR_INVALID_ROOT);
+    let rejected: |envelope|::EnvelopeEncodeResult = |envelope|::envelope_encode_with_math_exports(
+        empty,
+        empty,
+        false,
+        empty,
+        false,
+        empty,
+        true,
+        @section[..],
+        @mutable out[..]
+    );
+    check(rejected.status == |envelope|::ENV_NON_CANONICAL_SECTIONS);
+    let sealed: |envelope|::EnvelopeEncodeResult = |envelope|::envelope_seal_no_debug_with_math_exports(0, empty, empty, @section[..], @mutable out[..]);
+    check(sealed.status == |envelope|::ENV_NON_CANONICAL_SECTIONS);
 }
