@@ -897,12 +897,11 @@ public machine check_and_publish_assembly_machine(
             },
         false -> {
             let position: u64 = routine.entry_block as u64;
-            let architecture: u8 = match |ir|::assembly_target_at(program, machine_slot) {
-                |ir|::ASM_WIRE_TARGET_AARCH64 -> |cpu|::CPU_ARCH_AARCH64,
-                |ir|::ASM_WIRE_TARGET_X86_64 -> |cpu|::CPU_ARCH_X86_64,
-                _ -> 0u8
-            };
-            let features: u32 = match policies.architecture == architecture {
+            let architecture: u8 = policies.architecture;
+            let target: u8 = |ir|::assembly_target_at(program, machine_slot);
+            let applicable: bool8 = (target == |ir|::ASM_WIRE_TARGET_AARCH64 && architecture == |cpu|::CPU_ARCH_AARCH64) || (target == |ir|::ASM_WIRE_TARGET_X86_64
+                && architecture == |cpu|::CPU_ARCH_X86_64);
+            let features: u32 = match applicable {
                 true -> (policies.guaranteed_bits | entry_features(program, work_arena, wave_span, architecture, position)) & ~policies.disabled_bits,
                 false -> 0u32
             };
