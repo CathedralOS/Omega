@@ -11293,11 +11293,21 @@ public machine publish_wire_protocol_report_before_failure(
 
             let final_slice: @[u8] = @final_path[..final_end];
             let pending_slice: @[u8] = @pending_path[..pending_end];
-            let paths_valid: bool8 = directory.length > 0u64 && final_end == directory.length + 1u64 + 21u64 && pending_end == directory.length + 1u64 + 30u64
-                && |byte_obs|::no_nul(final_slice) && |byte_obs|::no_nul(pending_slice);
-            match paths_valid {
+            match directory.length > 0u64 && directory.length <= 4000u64 {
                 false -> false,
-                true -> blocks? write_and_rename_wire_report(pending_slice, final_slice, report_bytes)
+                true ->
+                    match final_end == directory.length + 22u64 && pending_end == directory.length + 31u64 {
+                        false -> false,
+                        true ->
+                            match |byte_obs|::no_nul(pending_slice) {
+                                false -> false,
+                                true ->
+                                    match |byte_obs|::no_nul(final_slice) {
+                                        false -> false,
+                                        true -> blocks? write_and_rename_wire_report(pending_slice, final_slice, report_bytes)
+                                    }
+                            }
+                    }
             }
         }
     };
@@ -11315,46 +11325,13 @@ machine write_and_rename_wire_report(
     requires |byte_obs|::no_nul(pending_path)
     requires |byte_obs|::no_nul(final_path)
 {
-    let opened: |filesystem|::FileResult = blocks? |filesystem|::Filesystem::create(pending_path as + |fs_host|::Path);
-    let outcome: bool8 = match opened {
-        |filesystem|::FileResult::Ok { file } -> {
-            let wrote: bool8 = blocks? write_all_wire_report_bytes(file, report_bytes, 0u64);
-            let _closed: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::close(file);
-            match wrote {
-                false -> false,
-                true ->
-                    match blocks? |filesystem|::Filesystem::rename(pending_path as + |fs_host|::Path, final_path as + |fs_host|::Path) {
-                        |filesystem|::UnitResult::Ok -> true,
-                        _ -> false
-                    }
-            }
-        },
-        _ -> false
-    };
-    outcome
-}
-
-machine write_all_wire_report_bytes(
-    file: |filesystem|::File,
-    bytes: @[u8],
-    offset: u64
-) -> bool8
-    reaches |filesystem_authority|::FilesystemContentWrite
-    blocks?
-    terminates?
-    requires offset <= bytes.length
-{
-    let outcome: bool8 = match offset < bytes.length {
-        false -> true,
-        true ->
-            match blocks? |filesystem|::Filesystem::write(file, @bytes[offset..]) {
-                |filesystem|::CountResult::Ok { count } ->
-                    match count > 0u64 && offset + count <= bytes.length {
-                        true -> blocks? write_all_wire_report_bytes(file, bytes, offset + count),
-                        false -> false
-                    },
-                _ -> false
-            }
+    let outcome: bool8 = match blocks? |filesystem|::Filesystem::write_all(pending_path as + |fs_host|::Path, report_bytes) {
+        |filesystem|::UnitResult::Ok ->
+            match blocks? |filesystem|::Filesystem::rename(pending_path as + |fs_host|::Path, final_path as + |fs_host|::Path) {
+                |filesystem|::UnitResult::Ok -> true,
+                |filesystem|::UnitResult::Error { kind as _ } -> false
+            },
+        |filesystem|::UnitResult::Error { kind as _ } -> false
     };
     outcome
 }
