@@ -1321,3 +1321,61 @@ public machine test_scratch_length_increment(
         workspace
     );
 }
+
+public trait ColumnContractTests {
+    machine run(
+        workspace: @mutable |pipeline|::Stage06Workspace
+    )
+        crashes? Trap;
+}
+
+public machine test_one_based_column_write(
+    workspace: @mutable |pipeline|::Stage06Workspace
+)
+    satisfies ColumnContractTests::run
+    crashes? Trap
+{
+    expect_complete(
+        "data Buffer<T> requires self.length <= 4u64 { backing: [T; 4]; length: u64; } machine ensure<T>(slot: @mutable Buffer<T>, min_length: u64) -> bool8 ensures !result || slot.length >= min_length { transition min_length <= slot.length { true -> true, false -> false } } machine view<'v,T>(slot: @'v mutable Buffer<T>) -> @'v mutable [T] ensures result.length == slot.length { @mutable slot.backing[..slot.length] } machine write<T [copy]>(buffer: @mutable Buffer<T>, id: u32, value: T) { match id != 0u32 { true -> { let slot: u64 = (id - 1u32) as u64; match ensure::<T>(buffer, slot + 1u64) { true -> { let rows: @mutable [T] = view::<T>(buffer); rows[slot] = value; }, false -> {} }; }, false -> {} }; } machine main() { mutable buffer: Buffer<u8> = Buffer::<u8> { backing: [0u8,0u8,0u8,0u8], length: 4u64 }; write::<u8>(@mutable buffer, 2u32, 3u8); }",
+        workspace
+    );
+    expect_check_refusal(
+        "data Buffer<T> requires self.length <= 4u64 { backing: [T; 4]; length: u64; } machine ensure<T>(slot: @mutable Buffer<T>, min_length: u64) -> bool8 ensures !result || slot.length >= min_length { transition min_length <= slot.length { true -> true, false -> false } } machine view<'v,T>(slot: @'v mutable Buffer<T>) -> @'v mutable [T] ensures result.length == slot.length { @mutable slot.backing[..slot.length] } machine write<T [copy]>(buffer: @mutable Buffer<T>, id: u32, value: T) { match id != 0u32 { true -> { let slot: u64 = (id - 1u32) as u64; match ensure::<T>(buffer, slot) { true -> { let rows: @mutable [T] = view::<T>(buffer); rows[slot] = value; }, false -> {} }; }, false -> {} }; } machine main() { mutable buffer: Buffer<u8> = Buffer::<u8> { backing: [0u8,0u8,0u8,0u8], length: 4u64 }; write::<u8>(@mutable buffer, 2u32, 3u8); }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        workspace
+    );
+}
+
+public machine test_forward_column_minimum(
+    workspace: @mutable |pipeline|::Stage06Workspace
+)
+    satisfies ColumnContractTests::run
+    crashes? Trap
+{
+    expect_complete(
+        "data Buffer<T> requires self.length <= 4u64 { backing: [T; 4]; length: u64; } data Table { column: Buffer<u8>; } machine ensure<T>(slot: @mutable Buffer<T>, min_length: u64) -> bool8 ensures !result || slot.length >= min_length { transition min_length <= slot.length { true -> true, false -> false } } machine grow(table: @mutable Table, needed: u64) -> bool8 ensures !result || table.column.length >= needed { ensure::<u8>(@mutable table.column, needed) }",
+        workspace
+    );
+    expect_check_refusal(
+        "data Buffer<T> requires self.length <= 4u64 { backing: [T; 4]; length: u64; } data Table { column: Buffer<u8>; } machine ensure<T>(slot: @mutable Buffer<T>, min_length: u64) -> bool8 ensures !result || slot.length >= min_length { transition min_length <= slot.length { true -> true, false -> false } } machine grow(table: @mutable Table, needed: u64) -> bool8 ensures !result || table.column.length > needed { ensure::<u8>(@mutable table.column, needed) }",
+        |verdict|::CHECK_REFUSAL_POSTCONDITION,
+        workspace
+    );
+}
+
+public machine test_forward_column_slice(
+    workspace: @mutable |pipeline|::Stage06Workspace
+)
+    satisfies ColumnContractTests::run
+    crashes? Trap
+{
+    expect_complete(
+        "data Buffer<T> requires self.length <= 4u64 { backing: [T; 4]; length: u64; } data Table { column: Buffer<u8>; } machine view<'v,T>(slot: @'v mutable Buffer<T>) -> @'v mutable [T] ensures result.length == slot.length { @mutable slot.backing[..slot.length] } machine column(table: @mutable Table) -> @mutable [u8] ensures result.length == table.column.length { view::<u8>(@mutable table.column) } machine main() { mutable table: Table = Table { column: Buffer::<u8> { backing: [0u8,0u8,0u8,0u8], length: 4u64 } }; let result: @mutable [u8] = column(@mutable table); let length: u64 = result.length; }",
+        workspace
+    );
+    expect_check_refusal(
+        "data Buffer<T> requires self.length <= 4u64 { backing: [T; 4]; length: u64; } data Table { column: Buffer<u8>; } machine view<'v,T>(slot: @'v mutable Buffer<T>) -> @'v mutable [T] ensures result.length == slot.length { @mutable slot.backing[..slot.length] } machine column(table: @mutable Table) -> @mutable [u8] ensures result.length > table.column.length { view::<u8>(@mutable table.column) } machine main() { mutable table: Table = Table { column: Buffer::<u8> { backing: [0u8,0u8,0u8,0u8], length: 4u64 } }; let result: @mutable [u8] = column(@mutable table); let length: u64 = result.length; }",
+        |verdict|::CHECK_REFUSAL_POSTCONDITION,
+        workspace
+    );
+}
