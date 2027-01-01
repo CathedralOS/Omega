@@ -1592,10 +1592,10 @@ machine derive_machine_stores_and_reads(
                 let pos: u32 = |sb_terms|::handle(offset +| 1u64);
                 let m_slot: u64 = g_idx -| m_inst_start;
                 let is_storage_op: bool8 = op == |lp_ir|::OP_PARAM || op == |lp_ir|::OP_LOAD_LOCAL || op == |lp_ir|::OP_BORROW || op == |lp_ir|::OP_UPGRADE_MUTABILITY
-                    || op == |lp_ir|::OP_BORROW_AT || op == |lp_ir|::OP_DEREF || op == |lp_ir|::OP_FIELD_READ || op == |lp_ir|::OP_INDEX_READ
-                    || op == |lp_ir|::OP_FIELD_WRITE || op == |lp_ir|::OP_STORE_LOCAL || op == |lp_ir|::OP_INDEX_WRITE || op == |lp_ir|::OP_BYTE_WORD_WRITE
-                    || (op == |lp_ir|::OP_ATOMIC_OP && inst.selection >= 2u32 && inst.selection <= 10u32) || op == |lp_ir|::OP_CALL || op == |lp_ir|::OP_BOUNDARY_CALL
-                    || op == |lp_ir|::OP_INDIRECT_CALL;
+                    || op == |lp_ir|::OP_COLLECTION_WINDOW || op == |lp_ir|::OP_BORROW_AT || op == |lp_ir|::OP_DEREF || op == |lp_ir|::OP_FIELD_READ
+                    || op == |lp_ir|::OP_INDEX_READ || op == |lp_ir|::OP_FIELD_WRITE || op == |lp_ir|::OP_STORE_LOCAL || op == |lp_ir|::OP_INDEX_WRITE
+                    || op == |lp_ir|::OP_BYTE_WORD_WRITE || (op == |lp_ir|::OP_ATOMIC_OP && inst.selection >= 2u32 && inst.selection <= 10u32)
+                    || op == |lp_ir|::OP_CALL || op == |lp_ir|::OP_BOUNDARY_CALL || op == |lp_ir|::OP_INDIRECT_CALL;
                 let step_ok: bool8 = match is_storage_op {
                     false -> true,
                     true ->
@@ -1641,6 +1641,32 @@ machine derive_machine_stores_and_reads(
                                     seg_len: base.seg_len,
                                     is_mut_ref: true,
                                     is_opaque: base.is_opaque || base.root == 0u64
+                                };
+                                set_inst_place(scratch, m_slot, derived);
+                                true
+                            },
+                            op == |lp_ir|::OP_COLLECTION_WINDOW -> {
+                                let base: TrackedPlace = lookup_inst_place(@$scratch, m_inst_start, m_inst_count, inst.arg_a);
+                                let is_mut: bool8 = is_mutable_ref_type(program, inst.type_id);
+                                let seg: |s_log|::LoggedSegment = |s_log|::LoggedSegment { kind: |s_log|::LOG_SEG_ANY_ELEMENT, value: 0u64, extra: 0u64 };
+                                let derived: TrackedPlace = match base.root != 0u64 && !base.is_opaque {
+                                    true -> {
+                                        let elem_tp: TrackedPlace = push_tracked_with_segment(scratch, base, seg);
+                                        TrackedPlace {
+                                            root: elem_tp.root,
+                                            seg_start: elem_tp.seg_start,
+                                            seg_len: elem_tp.seg_len,
+                                            is_mut_ref: is_mut,
+                                            is_opaque: elem_tp.root == 0u64
+                                        }
+                                    },
+                                    false -> TrackedPlace {
+                                            root: 0u64,
+                                            seg_start: 0u32,
+                                            seg_len: 0u32,
+                                            is_mut_ref: is_mut,
+                                            is_opaque: true
+                                        }
                                 };
                                 set_inst_place(scratch, m_slot, derived);
                                 true
