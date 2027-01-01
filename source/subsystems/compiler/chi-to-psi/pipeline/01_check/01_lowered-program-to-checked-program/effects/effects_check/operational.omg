@@ -1,0 +1,882 @@
+// Operational effects over dense machine and block slots. The caller supplies
+// exact invocation rows in block order, including tail formations on jumps.
+// Bits 0 and 1 denote suspension and blocking respectively. Only direct
+// machine calls contribute guarantees, even through a required contract.
+public const SUSPEND: u8 = 1u8;
+public const BLOCK: u8 = 2u8;
+public const DIRECT: u8 = 1u8;
+public const REQUIRED: u8 = 2u8;
+public const BOUNDARY: u8 = 3u8;
+public const SELECTED: u8 = 4u8;
+public const NORMAL_RETURN: u8 = 1u8;
+public const JUMP: u8 = 2u8;
+public const CONDITIONAL: u8 = 3u8;
+public const CASE: u8 = 4u8;
+public const NO_RETURN: u8 = 5u8;
+public const INVOKE_NO_NORMAL: u8 = 6u8;
+
+public const OK: u8 = 0u8;
+public const INCOMPLETE: u8 = 1u8;
+public const PUBLICATION: u8 = 2u8;
+public const MUST_SUSPEND: u8 = 3u8;
+public const MUST_BLOCK: u8 = 4u8;
+public const MUST_CRASH: u8 = 5u8;
+public const POSITION: u8 = 6u8;
+public const GUARANTEE: u8 = 7u8;
+public const CEILING: u8 = 8u8;
+public const ACKNOWLEDGEMENT: u8 = 9u8;
+public const TERMINAL_SUSPENSION: u8 = 10u8;
+public const CROSSING: u8 = 11u8;
+
+// Same two columns as lowered_types::WaitingContract. Pinned distinguishes
+// explicit never from an omitted clause whose effect must be inferred.
+public data WaitingContract [copy] {
+    suspend_modality: u8;
+    block_modality: u8;
+}
+
+public data OperationalMachine [copy] {
+    machine_id: u32;
+    first: u64;
+    limit: u64;
+    entry: u64;
+    pinned: u8;
+    waiting: WaitingContract;
+    // Axes with nonempty closed-reach parameter dependencies.
+    dependent: u8;
+    published: u8;
+    crashes: bool8;
+    has_declaration: bool8;
+    declaration: u8;
+}
+
+// Lowered modalities are never (0), may (1), and must (2).
+machine waiting_mask(
+    waiting: WaitingContract,
+    minimum: u8
+) -> u8 {
+    let suspension: u8 = match waiting.suspend_modality >= minimum {
+        true -> SUSPEND,
+        false -> 0u8
+    };
+    let blocking: u8 = match waiting.block_modality >= minimum {
+        true -> BLOCK,
+        false -> 0u8
+    };
+    suspension | blocking
+}
+
+machine fixed_axes(
+    owner: OperationalMachine
+) -> u8 {
+    let allowed: u8 = waiting_mask(owner.waiting, 1u8);
+    owner.pinned & (3u8 ^ (owner.dependent & allowed))
+}
+
+public data OperationalBlock [copy] {
+    kind: u8;
+    call_start: u64;
+    call_end: u64;
+    successor_start: u64;
+    successor_end: u64;
+}
+
+// Selected origins are descriptor machine slots plus the union of input
+// and unresolved contract ceilings. A zero ceiling still counts as an origin.
+public data OperationalCall [copy] {
+    machine_id: u32;
+    formation: u64;
+    site_id: u32;
+    kind: u8;
+    callee: u64;
+    origin_start: u64;
+    origin_end: u64;
+    has_envelope: bool8;
+    envelope: u8;
+    contract_id: u32;
+    resolved_contract_id: u32;
+    invocation_count: u32;
+    edge: bool8;
+    tail: bool8;
+    authored: bool8;
+    possible: u8;
+    guaranteed: u8;
+    suspension_position: bool8;
+    crossing: u32;
+    frontier: u32;
+    expected_site: u32;
+}
+
+// Plan and site identities intern the full checked rows, including liveness.
+public data SuspensionRow [copy] {
+    crossing: u32;
+    plan: u32;
+    call_site: u32;
+}
+
+public data Summary [copy] {
+    possible: u8;
+    guaranteed: u8;
+    returns: bool8;
+}
+
+public data OperationalResult [copy] {
+    error_code: u8;
+    machine_id: u32;
+    site_id: u32;
+    axis: u8;
+}
+
+machine verdict(
+    code: u8,
+    owner: u32,
+    site: u32,
+    axis: u8
+) -> OperationalResult {
+    OperationalResult {
+        error_code: code,
+        machine_id: owner,
+        site_id: site,
+        axis: axis
+    }
+}
+
+machine selected_flags(
+    origins: @[u64],
+    summaries: @[Summary],
+    index: u64,
+    limit: u64,
+    flags: u8
+) -> u8
+    requires index <= limit
+    requires limit <= origins.length
+    terminates by limit - index {
+    let result_flags: u8 = match index == limit {
+        true -> flags,
+        false -> {
+            let slot: u64 = origins[index];
+            match slot < summaries.length {
+                false -> 255u8,
+                true -> flags | summaries[slot].possible
+            }
+        }
+    };
+    transition index < limit && result_flags <= 3u8 {
+        true -> selected_flags(origins, summaries, index + 1u64, limit, result_flags),
+        false -> result_flags
+    }
+}
+
+machine effects(
+    call: OperationalCall,
+    origins: @[u64],
+    summaries: @[Summary]
+) -> Summary {
+    let invalid: Summary = Summary { possible: 255u8, guaranteed: 0u8, returns: false };
+    let complete: bool8 = call.envelope <= 3u8 && call.contract_id == call.resolved_contract_id && call.guaranteed <= 3u8 && call.possible <= 3u8
+        && (call.guaranteed & call.possible) == call.guaranteed && ((call.tail && call.edge && call.kind == DIRECT && call.invocation_count == 0u32)
+        || (!call.tail && call.invocation_count == 1u32));
+    let output: Summary = match complete {
+        false -> invalid,
+        true ->
+            match call.kind {
+                1u8 ->
+                    match call.callee < summaries.length && !call.has_envelope {
+                        true -> summaries[call.callee],
+                        false -> invalid
+                    },
+                2u8 ->
+                    match call.callee < summaries.length && call.has_envelope && call.contract_id != 0u32 {
+                        true -> Summary {
+                                possible: call.envelope,
+                                guaranteed: summaries[call.callee].guaranteed,
+                                returns: false
+                            },
+                        false -> invalid
+                    },
+                3u8 ->
+                    match call.has_envelope {
+                        true -> Summary { possible: call.envelope, guaranteed: 0u8, returns: false },
+                        false -> invalid
+                    },
+                4u8 ->
+                    match call.contract_id != 0u32 && call.origin_start <= call.origin_end && call.origin_end <= origins.length && (call.has_envelope
+                            || (call.origin_start < call.origin_end && call.envelope == 0u8)) {
+                        true ->
+                            Summary {
+                                possible: selected_flags(origins, summaries, call.origin_start, call.origin_end, call.envelope),
+                                guaranteed: 0u8,
+                                returns: false
+                            },
+                        false -> invalid
+                    },
+                _ -> invalid
+            }
+    };
+    output
+}
+
+machine generate(
+    block: OperationalBlock,
+    calls: @[OperationalCall],
+    origins: @[u64],
+    summaries: @[Summary],
+    index: u64,
+    possible: u8,
+    guaranteed: u8
+) -> Summary
+    requires index <= block.call_end
+    requires block.call_end <= calls.length
+    terminates by block.call_end - index {
+    let output: Summary = match index == block.call_end {
+        true -> Summary { possible: possible, guaranteed: guaranteed, returns: false },
+        false -> {
+            let call: OperationalCall = calls[index];
+            let flags: Summary = effects(call, origins, summaries);
+            let last: bool8 = index + 1u64 == block.call_end;
+            let valid: bool8 = (!call.edge && !(last && block.kind == INVOKE_NO_NORMAL)) || (call.edge && last && ((call.tail && block.kind == JUMP)
+                || (!call.tail && block.kind == INVOKE_NO_NORMAL)));
+            match valid && flags.possible <= 3u8 {
+                false -> Summary { possible: 255u8, guaranteed: 0u8, returns: false },
+                true -> Summary {
+                        possible: possible | flags.possible,
+                        guaranteed: guaranteed | flags.guaranteed,
+                        returns: false
+                    }
+            }
+        }
+    };
+    transition index < block.call_end && output.possible <= 3u8 {
+        true -> generate(block, calls, origins, summaries, index + 1u64, output.possible, output.guaranteed),
+        false -> output
+    }
+}
+
+machine propagate(
+    owner: OperationalMachine,
+    successors: @[u64],
+    states: @mutable [u8],
+    index: u64,
+    limit: u64,
+    mask: u8,
+    changed: bool8
+) -> u8
+    requires index <= limit
+    requires limit <= successors.length
+    terminates by limit - index {
+    let status: u8 = match index == limit {
+        true ->
+            match changed {
+                true -> 1u8,
+                false -> 0u8
+            },
+        false -> {
+            let target: u64 = successors[index];
+            match target >= owner.first && target < owner.limit && target < states.length {
+                false -> 2u8,
+                true -> {
+                    let previous: u8 = states[target];
+                    let updated: u8 = match mask == 255u8 {
+                        true -> previous,
+                        false -> previous & mask
+                    };
+                    states[target] = updated;
+                    match changed || previous != updated {
+                        true -> 1u8,
+                        false -> 0u8
+                    }
+                }
+            }
+        }
+    };
+    transition index < limit && status < 2u8 {
+        true -> propagate(owner, successors, states, index + 1u64, limit, mask, status == 1u8),
+        false -> status
+    }
+}
+
+machine reset_states(
+    states: @mutable [u8],
+    index: u64,
+    limit: u64,
+    entry: u64
+)
+    requires index <= limit
+    requires limit <= states.length
+    terminates by limit - index {
+    match index < limit {
+        false -> {},
+        true -> {
+            states[index] = match index == entry {
+                true -> 0u8,
+                false -> 255u8
+            };
+        }
+    };
+    transition index < limit {
+        true -> reset_states(states, index + 1u64, limit, entry),
+        false -> {}
+    }
+}
+
+data Pass [copy] {
+    flags: Summary;
+    changed: bool8;
+}
+
+machine visit_blocks(
+    owner: OperationalMachine,
+    blocks: @[OperationalBlock],
+    calls: @[OperationalCall],
+    origins: @[u64],
+    successors: @[u64],
+    summaries: @[Summary],
+    states: @mutable [u8],
+    index: u64,
+    accumulated: Pass
+) -> Pass
+    requires index <= owner.limit
+    requires owner.limit <=
+    blocks.length
+    requires owner.limit <= states.length
+    terminates by owner.limit - index {
+    let invalid: Pass = Pass {
+        flags: Summary { possible: 255u8, guaranteed: 0u8, returns: false },
+        changed: false
+    };
+    let output: Pass = match index == owner.limit {
+        true -> accumulated,
+        false -> {
+            let block: OperationalBlock = blocks[index];
+            let start: u64 = match index == 0u64 {
+                true -> 0u64,
+                false -> blocks[index - 1u64].call_end
+            };
+            let valid: bool8 = block.call_start == start && block.call_start <= block.call_end && block.call_end <= calls.length && (index + 1u64 < blocks.length
+                || block.call_end == calls.length) && block.successor_start <= block.successor_end && block.successor_end <= successors.length;
+            match valid {
+                false -> invalid,
+                true -> {
+                    let count: u64 = block.successor_end - block.successor_start;
+                    let shape: bool8 = match block.kind {
+                        1u8 -> count == 0u64,
+                        2u8 -> count == 1u64,
+                        3u8 -> count == 2u64,
+                        4u8 -> count > 0u64,
+                        5u8 -> count == 0u64,
+                        6u8 -> count == 0u64 && block.call_end > block.call_start,
+                        _ -> false
+                    };
+                    let body: Summary = generate(block, calls, origins, summaries, block.call_start, 0u8, 0u8);
+                    let mask: u8 = states[index] | body.guaranteed;
+                    let status: u8 = propagate(owner, successors, states, block.successor_start, block.successor_end, mask, false);
+                    match shape && body.possible <= 3u8 && status < 2u8 {
+                        false -> invalid,
+                        true -> {
+                            let normal: bool8 = mask != 255u8 && block.kind == NORMAL_RETURN;
+                            let guaranteed: u8 = match normal {
+                                true -> accumulated.flags.guaranteed & mask,
+                                false -> accumulated.flags.guaranteed
+                            };
+                            let next: Summary = Summary {
+                                possible: accumulated.flags.possible | body.possible,
+                                guaranteed: guaranteed,
+                                returns: normal || accumulated.flags.returns
+                            };
+                            Pass { flags: next, changed: accumulated.changed || status == 1u8 }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    transition index < owner.limit && output.flags.possible <= 3u8 {
+        true -> visit_blocks(owner, blocks, calls, origins, successors, summaries, states, index + 1u64, output),
+        false -> output
+    }
+}
+
+// A reachable entry can lose at most two bits after its first visit.
+machine solve_blocks(
+    owner: OperationalMachine,
+    blocks: @[OperationalBlock],
+    calls: @[OperationalCall],
+    origins: @[u64],
+    successors: @[u64],
+    summaries: @[Summary],
+    states: @mutable [u8],
+    budget: u64
+) -> Summary
+    requires owner.first <= owner.limit
+    requires owner.limit <=
+    blocks.length
+    requires owner.limit <= states.length
+    terminates by budget {
+    let initial: Pass = Pass {
+        flags: Summary { possible: 0u8, guaranteed: 3u8, returns: false },
+        changed: false
+    };
+    let pass: Pass = visit_blocks(owner, blocks, calls, origins, successors, summaries, states, owner.first, initial);
+    let output: Summary = match pass.changed {
+        true ->
+            match budget > 0u64 {
+                true -> pass.flags,
+                false -> Summary { possible: 255u8, guaranteed: 0u8, returns: false }
+            },
+        false -> {
+            let guaranteed: u8 = match pass.flags.returns {
+                true -> pass.flags.guaranteed,
+                false -> 0u8
+            };
+            let fixed: u8 = fixed_axes(owner);
+            let allowed: u8 = waiting_mask(owner.waiting, 1u8);
+            let possible: u8 = match pass.flags.possible > 3u8 {
+                true -> 255u8,
+                false -> (allowed & fixed) | (pass.flags.possible & (3u8 ^ fixed))
+            };
+            Summary {
+                possible: possible,
+                guaranteed: guaranteed,
+                returns: pass.flags.returns
+            }
+        }
+    };
+    transition pass.changed && budget > 0u64 {
+        true -> solve_blocks(owner, blocks, calls, origins, successors, summaries, states, budget - 1u64),
+        false -> output
+    }
+}
+
+machine initialize(
+    machines: @[OperationalMachine],
+    summaries: @mutable [Summary],
+    index: u64,
+    first: u64,
+    block_count: u64
+) -> bool8
+    requires index <= machines.length
+    requires machines.length == summaries.length
+    terminates by machines.length - index {
+    let valid: bool8 = match index == machines.length {
+        true -> first == block_count,
+        false -> {
+            let owner: OperationalMachine = machines[index];
+            let ordered: bool8 = match index == 0u64 {
+                true -> owner.machine_id != 0u32,
+                false -> owner.machine_id > machines[index - 1u64].machine_id
+            };
+            match ordered && owner.first == first && first <= owner.entry && owner.entry < owner.limit && owner.limit <= block_count && owner.pinned <= 3u8
+                    && owner.waiting.suspend_modality <= 2u8 && owner.waiting.block_modality <= 2u8 && owner.dependent <= 3u8 && owner.published <= 3u8 {
+                false -> false,
+                true -> {
+                    let allowed: u8 = waiting_mask(owner.waiting, 1u8);
+                    let guaranteed: u8 = waiting_mask(owner.waiting, 2u8);
+                    let fixed: u8 = fixed_axes(owner);
+                    summaries[index] = Summary {
+                        possible: allowed & fixed,
+                        guaranteed: owner.published | guaranteed,
+                        returns: false
+                    };
+                    true
+                }
+            }
+        }
+    };
+    transition index < machines.length && valid {
+        true -> initialize(machines, summaries, index + 1u64, machines[index].limit, block_count),
+        false -> valid
+    }
+}
+
+machine visit_machines(
+    machines: @[OperationalMachine],
+    blocks: @[OperationalBlock],
+    calls: @[OperationalCall],
+    origins: @[u64],
+    successors: @[u64],
+    summaries: @mutable [Summary],
+    states: @mutable [u8],
+    index: u64,
+    changed: bool8
+) -> u8
+    requires index <= machines.length
+    requires machines.length == summaries.length
+    terminates by machines.length - index {
+    let status: u8 = match index == machines.length {
+        true ->
+            match changed {
+                true -> 1u8,
+                false -> 0u8
+            },
+        false -> {
+            let owner: OperationalMachine = machines[index];
+            match owner.first <= owner.limit && owner.limit <= blocks.length && owner.limit <= states.length && owner.limit <= 4294967295u64 {
+                false -> 2u8,
+                true -> {
+                    reset_states(states, owner.first, owner.limit, owner.entry);
+                    let previous: Summary = summaries[index];
+                    let next: Summary = solve_blocks(owner, blocks, calls, origins, successors, @summaries[..], states, 3u64 * owner.limit);
+                    summaries[index] = next;
+                    match next.possible > 3u8 {
+                        true -> 2u8,
+                        false ->
+                            match changed || previous.possible != next.possible || previous.guaranteed != next.guaranteed {
+                                true -> 1u8,
+                                false -> 0u8
+                            }
+                    }
+                }
+            }
+        }
+    };
+    transition index < machines.length && status < 2u8 {
+        true -> visit_machines(machines, blocks, calls, origins, successors, summaries, states, index + 1u64, status == 1u8),
+        false -> status
+    }
+}
+
+machine converge(
+    machines: @[OperationalMachine],
+    blocks: @[OperationalBlock],
+    calls: @[OperationalCall],
+    origins: @[u64],
+    successors: @[u64],
+    summaries: @mutable [Summary],
+    states: @mutable [u8],
+    budget: u64
+) -> bool8
+    requires machines.length == summaries.length
+    terminates by budget {
+    let status: u8 = visit_machines(machines, blocks, calls, origins, successors, summaries, states, 0u64, false);
+    transition status == 1u8 && budget > 0u64 {
+        true -> converge(machines, blocks, calls, origins, successors, summaries, states, budget - 1u64),
+        false -> status == 0u8
+    }
+}
+
+machine check_axis(
+    owner: OperationalMachine,
+    call: OperationalCall,
+    flags: Summary,
+    axis: u8
+) -> u8 {
+    let code: u8 = match call.authored && (call.guaranteed & axis) != 0u8 && (flags.guaranteed & axis) == 0u8 {
+        true -> GUARANTEE,
+        false ->
+            match (flags.possible & axis) == 0u8 {
+                true -> OK,
+                false ->
+                    match (owner.published & axis) == 0u8 {
+                        true -> CEILING,
+                        false ->
+                            match (call.possible & axis) == 0u8 {
+                                true -> ACKNOWLEDGEMENT,
+                                false -> OK
+                            }
+                    }
+            }
+    };
+    code
+}
+
+machine check_calls(
+    owner: OperationalMachine,
+    calls: @[OperationalCall],
+    origins: @[u64],
+    summaries: @[Summary],
+    index: u64,
+    limit: u64
+) -> OperationalResult
+    requires index <= limit
+    requires limit <= calls.length
+    terminates by limit - index {
+    let output: OperationalResult = match index == limit {
+        true -> verdict(OK, 0u32, 0u32, 0u8),
+        false -> {
+            let call: OperationalCall = calls[index];
+            let flags: Summary = effects(call, origins, summaries);
+            let suspension: u8 = match call.machine_id != owner.machine_id {
+                true -> INCOMPLETE,
+                false ->
+                    match call.authored && (call.possible & SUSPEND) != 0u8 && !call.suspension_position {
+                        true -> POSITION,
+                        false -> check_axis(owner, call, flags, SUSPEND)
+                    }
+            };
+            let blocking: u8 = check_axis(owner, call, flags, BLOCK);
+            match suspension != OK {
+                true -> verdict(suspension, owner.machine_id, call.site_id, SUSPEND),
+                false ->
+                    match blocking != OK {
+                        true -> verdict(blocking, owner.machine_id, call.site_id, BLOCK),
+                        false -> verdict(OK, 0u32, 0u32, 0u8)
+                    }
+            }
+        }
+    };
+    transition index < limit && output.error_code == OK {
+        true -> check_calls(owner, calls, origins, summaries, index + 1u64, limit),
+        false -> output
+    }
+}
+
+machine check_contracts(
+    machines: @[OperationalMachine],
+    blocks: @[OperationalBlock],
+    calls: @[OperationalCall],
+    origins: @[u64],
+    summaries: @[Summary],
+    index: u64
+) -> OperationalResult
+    requires machines.length == summaries.length
+    requires index <= machines.length
+    terminates by machines.length - index {
+    let output: OperationalResult = match index == machines.length {
+        true -> verdict(OK, 0u32, 0u32, 0u8),
+        false -> {
+            let owner: OperationalMachine = machines[index];
+            let flags: Summary = summaries[index];
+            let guaranteed: u8 = waiting_mask(owner.waiting, 2u8);
+            let missing: u8 = guaranteed & (3u8 ^ flags.guaranteed);
+            let code: u8 = match owner.published != flags.possible {
+                true -> PUBLICATION,
+                false ->
+                    match (missing & SUSPEND) != 0u8 {
+                        true -> MUST_SUSPEND,
+                        false ->
+                            match (missing & BLOCK) != 0u8 {
+                                true -> MUST_BLOCK,
+                                false ->
+                                    match owner.crashes && flags.returns {
+                                        true -> MUST_CRASH,
+                                        false ->
+                                            match owner.has_declaration && owner.declaration != owner.published {
+                                                true -> PUBLICATION,
+                                                false -> OK
+                                            }
+                                    }
+                            }
+                    }
+            };
+            match code == OK && owner.first < owner.limit && owner.limit <= blocks.length {
+                false -> verdict(code, owner.machine_id, 0u32, missing),
+                true -> {
+                    let start: u64 = blocks[owner.first].call_start;
+                    let limit: u64 = blocks[owner.limit - 1u64].call_end;
+                    match start <= limit && limit <= calls.length {
+                        false -> verdict(INCOMPLETE, owner.machine_id, 0u32, 0u8),
+                        true -> {
+                            let checked: OperationalResult = check_calls(owner, calls, origins, summaries, start, limit);
+                            match checked.error_code == OK {
+                                false -> checked,
+                                true -> verdict(OK, 0u32, 0u32, 0u8)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    transition index < machines.length && output.error_code == OK {
+        true -> check_contracts(machines, blocks, calls, origins, summaries, index + 1u64),
+        false -> output
+    }
+}
+
+// Crossings are dense one-based slots. Consume each paired plan/site once.
+machine check_crossings(
+    calls: @[OperationalCall],
+    origins: @[u64],
+    summaries: @[Summary],
+    rows: @[SuspensionRow],
+    seen: @mutable [bool8],
+    index: u64,
+    count: u64
+) -> OperationalResult
+    requires index <= calls.length
+    requires count <= index
+    requires rows.length == seen.length
+    terminates by calls.length - index {
+    let output: OperationalResult = match index == calls.length {
+        true ->
+            match count == rows.length {
+                true -> verdict(OK, 0u32, 0u32, 0u8),
+                false -> verdict(CROSSING, 0u32, 0u32, 0u8)
+            },
+        false -> {
+            let call: OperationalCall = calls[index];
+            let flags: Summary = effects(call, origins, summaries);
+            let owed: bool8 = (flags.possible & SUSPEND) != 0u8 && !call.tail;
+            let slot: u64 = call.crossing as u64;
+            let invalid: OperationalResult = verdict(CROSSING, call.machine_id, call.site_id, SUSPEND);
+            match owed {
+                false ->
+                    match slot == 0u64 {
+                        true -> verdict(OK, 0u32, 0u32, 0u8),
+                        false -> invalid
+                    },
+                true ->
+                    match call.edge {
+                        true -> verdict(TERMINAL_SUSPENSION, call.machine_id, call.site_id, SUSPEND),
+                        false ->
+                            match slot > 0u64 && slot <= rows.length {
+                                false -> invalid,
+                                true -> {
+                                    let row: SuspensionRow = rows[slot - 1u64];
+                                    match !seen[slot - 1u64] && row.crossing == call.crossing && row.plan != 0u32 && row.plan == call.frontier
+                                            && row.call_site != 0u32 && row.call_site == call.expected_site {
+                                        false -> invalid,
+                                        true -> {
+                                            seen[slot - 1u64] = true;
+                                            verdict(OK, 0u32, 0u32, 0u8)
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    };
+    transition {
+        index < calls.length && output.error_code == OK && calls[index].crossing != 0u32 ->
+            check_crossings(calls, origins, summaries, rows, seen, index + 1u64, count + 1u64),
+        index < calls.length && output.error_code == OK -> check_crossings(calls, origins, summaries, rows, seen, index + 1u64, count),
+        _ -> output
+    }
+}
+
+machine clear_seen(
+    seen: @mutable [bool8],
+    index: u64
+)
+    requires index <= seen.length
+    terminates by seen.length - index {
+    match index < seen.length {
+        false -> {},
+        true -> {
+            seen[index] = false;
+        }
+    };
+    transition index < seen.length {
+        true -> clear_seen(seen, index + 1u64),
+        false -> {}
+    }
+}
+
+// The one-based back link prevents a formation from being reused or
+// silently dropped. An unmarked invocation has no acknowledgements.
+public data Formation [copy] {
+    machine_id: u32;
+    site_id: u32;
+    edge: bool8;
+    call_slot: u64;
+    tail: bool8;
+    tail_callee: u64;
+}
+
+machine ordered_formations(
+    formations: @[Formation],
+    calls: @[OperationalCall],
+    index: u64
+) -> bool8
+    requires index <= formations.length
+    terminates by formations.length - index {
+    let valid: bool8 = match index == formations.length {
+        true -> true,
+        false -> {
+            let row: Formation = formations[index];
+            let ordered: bool8 = match index == 0u64 {
+                true -> row.machine_id != 0u32,
+                false -> {
+                    let previous: Formation = formations[index - 1u64];
+                    previous.machine_id < row.machine_id || (previous.machine_id == row.machine_id && ((!previous.edge && row.edge) || (previous.edge == row.edge
+                        && previous.site_id < row.site_id)))
+                }
+            };
+            match ordered && row.call_slot < calls.length {
+                false -> false,
+                true -> {
+                    let call: OperationalCall = calls[row.call_slot];
+                    call.formation == index + 1u64 && call.machine_id == row.machine_id && call.site_id == row.site_id && call.edge == row.edge
+                        && call.tail == row.tail && (!row.tail || (row.edge && row.tail_callee == call.callee))
+                }
+            }
+        }
+    };
+    transition index < formations.length && valid {
+        true -> ordered_formations(formations, calls, index + 1u64),
+        false -> valid
+    }
+}
+
+machine linked_calls(
+    formations: @[Formation],
+    calls: @[OperationalCall],
+    index: u64
+) -> bool8
+    requires index <= calls.length
+    terminates by calls.length - index {
+    let valid: bool8 = match index == calls.length {
+        true -> true,
+        false -> {
+            let call: OperationalCall = calls[index];
+            match call.formation == 0u64 {
+                true -> !call.tail && !call.authored && call.possible == 0u8 && call.guaranteed == 0u8,
+                false ->
+                    match call.formation <= formations.length {
+                        true -> formations[call.formation - 1u64].call_slot == index,
+                        false -> false
+                    }
+            }
+        }
+    };
+    transition index < calls.length && valid {
+        true -> linked_calls(formations, calls, index + 1u64),
+        false -> valid
+    }
+}
+
+public machine judge(
+    formations: @[Formation],
+    machines: @[OperationalMachine],
+    blocks: @[OperationalBlock],
+    calls: @[OperationalCall],
+    origins: @[u64],
+    successors: @[u64],
+    rows: @[SuspensionRow],
+    plan_count: u64,
+    summaries: @mutable [Summary],
+    states: @mutable [u8],
+    seen: @mutable [bool8]
+) -> OperationalResult {
+    let incomplete: OperationalResult = verdict(INCOMPLETE, 0u32, 0u32, 0u8);
+    let output: OperationalResult = match machines.length == summaries.length && machines.length <= 4294967295u64 && blocks.length == states.length
+            && rows.length == seen.length && rows.length == plan_count && (blocks.length > 0u64 || calls.length == 0u64) {
+        false -> incomplete,
+        true -> {
+            let ordered: bool8 = ordered_formations(formations, calls, 0u64);
+            let linked: bool8 = linked_calls(formations, calls, 0u64);
+            let valid: bool8 = initialize(machines, summaries, 0u64, 0u64, blocks.length);
+            match valid && linked && ordered {
+                false -> incomplete,
+                true -> {
+                    let stable: bool8 = converge(machines, blocks, calls, origins, successors, summaries, states, 6u64 * machines.length + 1u64);
+                    match stable {
+                        false -> incomplete,
+                        true -> {
+                            let checked: OperationalResult = check_contracts(machines, blocks, calls, origins, @summaries[..], 0u64);
+                            match checked.error_code == OK {
+                                false -> checked,
+                                true -> {
+                                    clear_seen(seen, 0u64);
+                                    check_crossings(calls, origins, @summaries[..], rows, seen, 0u64, 0u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    output
+}
