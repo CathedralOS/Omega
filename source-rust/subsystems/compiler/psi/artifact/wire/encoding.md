@@ -4176,13 +4176,25 @@ complete identities and commitments.
 
 When `source_digest` is all zeros (ordinary modular `.psi` artifacts), a flags
 byte and dense 64-byte rows (`abi_hash`, `content_sha256`) follow the header.
-Bit 1 indicates a projection of published proofs. Bit 2 indicates a nominal
-lookup column. Reject all other bits, including the old interleaved-row bit.
+Bit 1 indicates a projection of published proofs. Bit 3 indicates a nominal
+lookup column. Reject all other bits, including the old interleaved-row and
+bitmap-only formats.
 
-When bit 2 is set, the dense rows are followed by one bit per machine, low
-bit first, rounded up to whole bytes, then one 32-byte `identity_hash` per
-set bit in slot order. Reject nonzero padding bits, an empty selection or
-an explicitly stored zero digest. An absent slot has no nominal lookup key.
+When bit 3 is set, follow the dense rows with two bits per machine (low pair
+first, zero padding to whole bytes), then the indicated payloads in slot order.
+Split the machine roster into consecutive pages of 256 slots, including absent
+keys. Slot numbers in a page fit in one byte; the last page can be short.
+
+- 0: no lookup key, no payload.
+- 1: first occurrence of this nonzero 32-byte nominal digest in the page;
+  store the digest. Compare all bytes, even when prefixes coincide.
+- 2: the same nominal family as an earlier slot on this page; store that
+  slot's zero-based one-byte index. The target must have tag 1. Never alias
+  ABI, content, evidence or graph rows.
+- 3: invalid.
+
+Reject empty columns, nonzero padding, repeated literal digests within a page,
+and references to absent slots, aliases, self or later slots.
 Ordinary compiler publications omit lookup keys for machines with no proofs,
 counting both local and projected seals. This does not change the declaration
 digest, machine slots, reverse graphs or the shipped stdlib layout.
