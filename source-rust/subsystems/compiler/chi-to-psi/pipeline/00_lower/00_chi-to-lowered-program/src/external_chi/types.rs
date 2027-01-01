@@ -104,6 +104,7 @@ pub(crate) struct LoweredNominalMeta {
 pub(crate) struct ExternalTypeContext {
     pub records: IdTable<StructuralTypeId, RecordType>,
     pub record_declarations: Vec<RecordDeclarationIdentity>,
+    host_nominal_bindings: Box<[(ResolvedHostNominalId, StructuralTypeId)]>,
     types: Vec<LoweredTypeKind>,
     chi_type_map: Vec<Option<ExternalTypeId>>,
     host_type_map: Vec<Option<ExternalTypeId>>,
@@ -131,6 +132,7 @@ impl ExternalTypeContext {
         let context = Self {
             records: IdTable::default(),
             record_declarations: Vec::new(),
+            host_nominal_bindings: Box::from([]),
             types: Vec::new(),
             chi_type_map: vec![None; view.types.len()],
             host_type_map: vec![None; 64],
@@ -146,6 +148,139 @@ impl ExternalTypeContext {
         };
         let _ = environment;
         Ok(context)
+    }
+
+    /// Construct an `ExternalTypeContext` seeded from an existing authored
+    /// compilation's `records` table so imported host nominals, slices, arrays,
+    /// references, and scalar homes reuse the exact host `StructuralTypeId`s.
+    pub(crate) fn from_extracted(
+        view: ChiModuleView<'_>,
+        existing_records: IdTable<StructuralTypeId, RecordType>,
+        host_nominal_bindings: &[(ResolvedHostNominalId, StructuralTypeId)],
+    ) -> Result<Self, String> {
+        let mut max_field_id = 0u64;
+        let mut max_case_id = 0u64;
+        let mut primitive_scalar_records = Vec::new();
+        let mut byte_slice_records = Vec::new();
+        let mut element_view_records = Vec::new();
+        let mut fixed_array_records = Vec::new();
+        let mut reference_records = Vec::new();
+
+        for (record_id, record) in existing_records.iter() {
+            for erased_field in record.erased.iter() {
+                max_field_id = max_field_id.max(erased_field.id.get());
+            }
+            match &record.shape {
+                StorageShape::Record(fields) => {
+                    for field in fields.iter() {
+                        max_field_id = max_field_id.max(field.id.get());
+                    }
+                }
+                StorageShape::Sum(cases) => {
+                    for sum_case in cases.iter() {
+                        max_case_id = max_case_id.max(sum_case.id.get());
+                        for field in sum_case.fields.iter() {
+                            max_field_id = max_field_id.max(field.id.get());
+                        }
+                    }
+                }
+                StorageShape::PrimitiveScalar {
+                    scalar_type,
+                    qualification,
+                } => {
+                    if !primitive_scalar_records
+                        .iter()
+                        .any(|(sc, qual, _)| *sc == *scalar_type && *qual == *qualification)
+                    {
+                        primitive_scalar_records.push((*scalar_type, *qualification, record_id));
+                    }
+                }
+                StorageShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                    access: Some(access),
+                }) => {
+                    if !byte_slice_records
+                        .iter()
+                        .any(|(existing_access, _)| *existing_access == *access)
+                    {
+                        byte_slice_records.push((*access, record_id));
+                    }
+                }
+                StorageShape::ElementView {
+                    element,
+                    qualification,
+                    access: Some(access),
+                } => {
+                    if !element_view_records.iter().any(
+                        |(existing_elem, existing_qual, existing_access, _)| {
+                            *existing_elem == *element
+                                && *existing_qual == *qualification
+                                && *existing_access == *access
+                        },
+                    ) {
+                        element_view_records.push((*element, *qualification, *access, record_id));
+                    }
+                }
+                StorageShape::FixedArray {
+                    element,
+                    qualification,
+                    length: ArrayExtent::Literal(length),
+                } => {
+                    if !fixed_array_records.iter().any(
+                        |(existing_elem, existing_qual, existing_len, _)| {
+                            *existing_elem == *element
+                                && *existing_qual == *qualification
+                                && *existing_len == *length
+                        },
+                    ) {
+                        fixed_array_records.push((*element, *qualification, *length, record_id));
+                    }
+                }
+                StorageShape::Reference { referent, access } => {
+                    if !reference_records
+                        .iter()
+                        .any(|(existing_ref, existing_access, _)| {
+                            *existing_ref == *referent && *existing_access == *access
+                        })
+                    {
+                        reference_records.push((*referent, *access, record_id));
+                    }
+                }
+                StorageShape::Opaque
+                | StorageShape::BorrowingOpaque { .. }
+                | StorageShape::ByteSequence(_)
+                | StorageShape::ElementView { access: None, .. }
+                | StorageShape::FixedArray {
+                    length: ArrayExtent::Application(_) | ArrayExtent::Parameter { .. },
+                    ..
+                }
+                | StorageShape::AtomicCell(..) => {}
+            }
+        }
+
+        let next_field_id = max_field_id
+            .checked_add(1)
+            .ok_or_else(|| "host structural field identity overflow".to_owned())?;
+        let next_case_id = max_case_id
+            .checked_add(1)
+            .ok_or_else(|| "host structural case identity overflow".to_owned())?;
+
+        Ok(Self {
+            records: existing_records,
+            record_declarations: Vec::new(),
+            host_nominal_bindings: host_nominal_bindings.to_vec().into_boxed_slice(),
+            types: Vec::new(),
+            chi_type_map: vec![None; view.types.len()],
+            host_type_map: vec![None; 64],
+            local_nominal_meta: vec![None; view.local_nominals.len()],
+            host_nominal_meta: Vec::new(),
+            primitive_scalar_records,
+            byte_slice_records,
+            element_view_records,
+            fixed_array_records,
+            reference_records,
+            next_field_id,
+            next_case_id,
+        })
     }
 
     #[inline]
@@ -604,6 +739,107 @@ impl ExternalTypeContext {
                 multiplicity: host.multiplicity,
             }));
         }
+        // Mixed source + Chi path: reuse the exact authored host `StructuralTypeId`
+        // and its existing field/case identities directly without minting duplicates.
+        if let Some(&(_, host_record_id)) = self
+            .host_nominal_bindings
+            .iter()
+            .find(|(bound_id, _)| *bound_id == host_id)
+        {
+            let existing_shape = self
+                .records
+                .get(host_record_id)
+                .ok_or_else(|| {
+                    format!(
+                        "bound host nominal {} references missing StructuralTypeId({})",
+                        host_id.0,
+                        host_record_id.get()
+                    )
+                })?
+                .shape
+                .clone();
+            let (fields_meta, cases_meta) = match (host.kind, existing_shape) {
+                (ChiNominalKind::Record, StorageShape::Record(existing_fields)) => {
+                    let raw_fields = environment
+                        .nominal_fields(&host)
+                        .ok_or_else(|| "host record has invalid fields".to_owned())?;
+                    if raw_fields.len() != existing_fields.len() {
+                        return Err(format!(
+                            "bound host record field count mismatch: environment has {}, host has {}",
+                            raw_fields.len(),
+                            existing_fields.len()
+                        ));
+                    }
+                    let mut meta = Vec::with_capacity(raw_fields.len());
+                    for (field_index, (host_field, existing_field)) in
+                        raw_fields.iter().zip(existing_fields.iter()).enumerate()
+                    {
+                        let field_name = environment
+                            .str_text(host_field.name)
+                            .ok_or_else(|| "host record field has invalid name".to_owned())?;
+                        let field_type =
+                            self.lower_host_type(host_field.field_type, environment)?;
+                        meta.push(LoweredFieldMeta {
+                            name: Box::from(field_name),
+                            field_index,
+                            field_id: existing_field.id,
+                            field_type,
+                        });
+                    }
+                    (meta.into_boxed_slice(), Vec::new().into_boxed_slice())
+                }
+                (ChiNominalKind::Sum, StorageShape::Sum(existing_cases)) => {
+                    let raw_cases = environment
+                        .nominal_cases(&host)
+                        .ok_or_else(|| "host sum has invalid cases".to_owned())?;
+                    if raw_cases.len() != existing_cases.len() {
+                        return Err(format!(
+                            "bound host sum case count mismatch: environment has {}, host has {}",
+                            raw_cases.len(),
+                            existing_cases.len()
+                        ));
+                    }
+                    let mut meta = Vec::with_capacity(raw_cases.len());
+                    for (case_index, host_case) in raw_cases.iter().enumerate() {
+                        let case_name = environment
+                            .str_text(host_case.name)
+                            .ok_or_else(|| "host sum case has invalid name".to_owned())?;
+                        let payload_type = match host_case.payload_type {
+                            Some(payload_host_ty) => {
+                                Some(self.lower_host_type(payload_host_ty, environment)?)
+                            }
+                            None => None,
+                        };
+                        meta.push(LoweredCaseMeta {
+                            name: Box::from(case_name),
+                            case_index,
+                            payload_type,
+                        });
+                    }
+                    (Vec::new().into_boxed_slice(), meta.into_boxed_slice())
+                }
+                _ => {
+                    return Err(format!(
+                        "bound host nominal {} kind does not match host storage shape",
+                        host_id.0
+                    ));
+                }
+            };
+            self.host_nominal_meta.push((
+                host_id,
+                LoweredNominalMeta {
+                    record_id: host_record_id,
+                    fields: fields_meta,
+                    cases: cases_meta,
+                },
+            ));
+            return Ok(self.intern_kind(LoweredTypeKind::HostNominal {
+                host_id,
+                record_id: host_record_id,
+                kind: host.kind,
+                multiplicity: host.multiplicity,
+            }));
+        }
         let package_name = environment.str_text(host.package_name).unwrap_or("");
         let module_path = environment.str_text(host.module_path).unwrap_or("");
         let decl_name = environment
@@ -903,10 +1139,18 @@ impl ExternalTypeContext {
         qualification: Qualification,
         access: StructuralAccess,
     ) -> StructuralTypeId {
+        let elem_carries_qual = matches!(
+            self.records.get(element).map(|row| &row.shape),
+            Some(StorageShape::PrimitiveScalar {
+                qualification: scalar_qual,
+                ..
+            }) if *scalar_qual == qualification
+        );
         if let Some((_, _, _, existing)) = self.element_view_records.iter().find(
             |(existing_elem, existing_qual, existing_access, _)| {
                 *existing_elem == element
-                    && *existing_qual == qualification
+                    && (*existing_qual == qualification
+                        || (elem_carries_qual && *existing_qual == Qualification::NONE))
                     && *existing_access == access
             },
         ) {
@@ -945,10 +1189,18 @@ impl ExternalTypeContext {
         length: u64,
         multiplicity: StructuralMultiplicity,
     ) -> StructuralTypeId {
+        let elem_carries_qual = matches!(
+            self.records.get(element).map(|row| &row.shape),
+            Some(StorageShape::PrimitiveScalar {
+                qualification: scalar_qual,
+                ..
+            }) if *scalar_qual == qualification
+        );
         if let Some((_, _, _, existing)) = self.fixed_array_records.iter().find(
             |(existing_elem, existing_qual, existing_len, _)| {
                 *existing_elem == element
-                    && *existing_qual == qualification
+                    && (*existing_qual == qualification
+                        || (elem_carries_qual && *existing_qual == Qualification::NONE))
                     && *existing_len == length
             },
         ) {
