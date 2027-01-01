@@ -1144,11 +1144,12 @@ machine poly_lower_loop(
                                                 }
                                             }
                                         },
-                                        node.kind == |st|::MATH_KIND_ADD || node.kind == |st|::MATH_KIND_SUBTRACT || node.kind == |st|::MATH_KIND_MULTIPLY -> {
+                                        node.kind == |st|::MATH_KIND_ADD || node.kind == |st|::MATH_KIND_SUBTRACT || node.kind == |st|::MATH_KIND_MULTIPLY || node.kind == |st|::MATH_KIND_REMAINDER -> {
                                             let mk: u8 = match {
                                                 node.kind == |st|::MATH_KIND_ADD -> |rng|::MRZ_MATH_ADD,
                                                 node.kind == |st|::MATH_KIND_SUBTRACT -> |rng|::MRZ_MATH_SUBTRACT,
-                                                _ -> |rng|::MRZ_MATH_MULTIPLY
+                                                node.kind == |st|::MATH_KIND_MULTIPLY -> |rng|::MRZ_MATH_MULTIPLY,
+                                                _ -> |rng|::MRZ_MATH_REMAINDER
                                             };
                                             |dynamic_buffer|::push_in_place::<PolyWorkItem>(
                                                 work_buf,
@@ -1517,6 +1518,2096 @@ public machine symbolic_prove_polynomial_equality(
                     |dynamic_buffer|::release::<|rng|::MrzMathTerm>(move math_buf);
                     res_m
                 }
+            }
+    };
+    outcome
+}
+
+// ============================================================================
+// Linear Arithmetic Solver Escalation (`SymbolicPropArena` -> `linear.omg`)
+// Drives: `prove_product_equality_slice`, `build_linear_basis_slice`,
+// `solve_linear_equality_from_basis_slice`, `solve_linear_order_from_basis_slice`,
+// `normalize_order_premise`, `prove_linear_order_implication`,
+// `prove_funded_higher_rank_delta`, and `detect_order_contradiction`.
+// ============================================================================
+
+const LINEAR_ADAPT_NODE_CAP: u64 = 1024u64;
+const LINEAR_ADAPT_WORK_CAP: u64 = 256u64;
+const LINEAR_ADAPT_ATOM_CAP: u64 = 256u64;
+const LINEAR_ADAPT_EQ_CAP: u64 = 128u64;
+const LINEAR_ADAPT_ORD_CAP: u64 = 128u64;
+
+data LinearGoalLowerOutcome [copy] {
+    ok: bool8;
+    left_form: |lin|::LinearForm;
+    right_form: |lin|::LinearForm;
+    next_atom_count: u64;
+}
+
+data LinearPremiseCounts [copy] {
+    atom_count: u64;
+    eq_count: u64;
+    ord_count: u64;
+}
+
+machine prop_is_linear_relation(
+    kind: u8
+) -> bool8
+    reaches none
+{
+    kind == |sa|::PROP_NODE_EQUAL || kind == |sa|::PROP_NODE_LESS_THAN || kind == |sa|::PROP_NODE_LESS_OR_EQUAL || kind == |sa|::PROP_NODE_MATH_EQUAL
+        || kind == |sa|::PROP_NODE_MATH_LESS_THAN || kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL
+}
+
+machine prop_is_linear_equality(
+    kind: u8
+) -> bool8
+    reaches none
+{
+    kind == |sa|::PROP_NODE_EQUAL || kind == |sa|::PROP_NODE_MATH_EQUAL
+}
+
+machine prop_is_linear_math(
+    kind: u8
+) -> bool8
+    reaches none
+{
+    kind == |sa|::PROP_NODE_MATH_EQUAL || kind == |sa|::PROP_NODE_MATH_LESS_THAN || kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL
+}
+
+machine prop_is_linear_strict(
+    kind: u8
+) -> bool8
+    reaches none
+{
+    kind == |sa|::PROP_NODE_LESS_THAN || kind == |sa|::PROP_NODE_MATH_LESS_THAN
+}
+
+machine lower_term_to_linear_form(
+    arena: @|sa|::SymbolicPropArena,
+    is_math: bool8,
+    term_id: u32,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<|lin|::LinearTerm>,
+    worklist: @mutable [LinearLowerFrame],
+    expr_nodes: @mutable [|lin|::LinearExprNode],
+    expr_frames: @mutable [|lin|::ExprWorkFrame],
+    atoms: @mutable [|lin|::AtomDescriptor],
+    atom_count: u64
+) -> |lin|::ExprNormalizeResult
+    requires atom_count <= atoms.length
+    ensures result.next_atom_count <= atoms.length
+    reaches |virtual_memory|::OsPageMemory
+{
+    let lr: LinearLowerResult = symbolic_lower_linear_term(arena, is_math, term_id, worklist, expr_nodes, 0u64);
+    let outcome: |lin|::ExprNormalizeResult = match !lr.ok {
+        true -> |lin|::ExprNormalizeResult {
+                succeeded: false,
+                form: |lin|::linear_form_zero(),
+                next_atom_count: atom_count
+            },
+        false -> |lin|::linear_form_from_expr_slice(term_store, @expr_nodes[..], lr.next_node_count, lr.root_node, atoms, atom_count, expr_frames, 512u64)
+    };
+    outcome
+}
+
+machine lower_prop_pair_to_forms(
+    arena: @|sa|::SymbolicPropArena,
+    is_math: bool8,
+    left_id: u32,
+    right_id: u32,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<|lin|::LinearTerm>,
+    worklist: @mutable [LinearLowerFrame],
+    expr_nodes: @mutable [|lin|::LinearExprNode],
+    expr_frames: @mutable [|lin|::ExprWorkFrame],
+    atoms: @mutable [|lin|::AtomDescriptor],
+    atom_count: u64
+) -> LinearGoalLowerOutcome
+    requires atom_count <= atoms.length
+    ensures result.next_atom_count <= atoms.length
+    reaches |virtual_memory|::OsPageMemory
+{
+    let fail: LinearGoalLowerOutcome = LinearGoalLowerOutcome {
+        ok: false,
+        left_form: |lin|::linear_form_zero(),
+        right_form: |lin|::linear_form_zero(),
+        next_atom_count: atom_count
+    };
+    let lhs_r: |lin|::ExprNormalizeResult = lower_term_to_linear_form(arena, is_math, left_id, term_store, worklist, expr_nodes, expr_frames, atoms, atom_count);
+    let outcome: LinearGoalLowerOutcome = match !lhs_r.succeeded {
+        true -> fail,
+        false -> {
+            let rhs_r: |lin|::ExprNormalizeResult = lower_term_to_linear_form(
+                arena,
+                is_math,
+                right_id,
+                term_store,
+                worklist,
+                expr_nodes,
+                expr_frames,
+                atoms,
+                lhs_r.next_atom_count
+            );
+            match !rhs_r.succeeded {
+                true -> fail,
+                false -> LinearGoalLowerOutcome {
+                        ok: true,
+                        left_form: lhs_r.form,
+                        right_form: rhs_r.form,
+                        next_atom_count: rhs_r.next_atom_count
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine collect_linear_premises_loop(
+    arena: @|sa|::SymbolicPropArena,
+    prop_ids: @[u32],
+    cursor: u64,
+    base_fact_index: u64,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<|lin|::LinearTerm>,
+    worklist: @mutable [LinearLowerFrame],
+    expr_nodes: @mutable [|lin|::LinearExprNode],
+    expr_frames: @mutable [|lin|::ExprWorkFrame],
+    atoms: @mutable [|lin|::AtomDescriptor],
+    eq_forms: @mutable [|lin|::LinearForm],
+    ord_premises: @mutable [|lin|::OrderPremise],
+    atom_count: u64,
+    eq_count: u64,
+    ord_count: u64
+) -> LinearPremiseCounts
+    requires cursor <= prop_ids.length
+    requires atom_count <= atoms.length
+    requires eq_count <= eq_forms.length
+    requires ord_count <= ord_premises.length
+    ensures result.atom_count <= atoms.length
+    ensures result.eq_count <= eq_forms.length
+    ensures result.ord_count <= ord_premises.length
+    terminates by prop_ids.length - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: LinearPremiseCounts = match cursor >= prop_ids.length {
+        true -> LinearPremiseCounts {
+                atom_count: atom_count,
+                eq_count: eq_count,
+                ord_count: ord_count
+            },
+        false -> {
+            let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, prop_ids[cursor]);
+            match !pl.found || !prop_is_linear_relation(pl.node.kind) {
+                true ->
+                    collect_linear_premises_loop(
+                        arena,
+                        prop_ids,
+                        cursor + 1u64,
+                        base_fact_index,
+                        term_store,
+                        worklist,
+                        expr_nodes,
+                        expr_frames,
+                        atoms,
+                        eq_forms,
+                        ord_premises,
+                        atom_count,
+                        eq_count,
+                        ord_count
+                    ),
+                false -> {
+                    let is_math: bool8 = prop_is_linear_math(pl.node.kind);
+                    let is_eq: bool8 = prop_is_linear_equality(pl.node.kind);
+                    let can_add: bool8 = match is_eq {
+                        true -> eq_count < eq_forms.length,
+                        false -> ord_count < ord_premises.length
+                    };
+                    match !can_add {
+                        true ->
+                            collect_linear_premises_loop(
+                                arena,
+                                prop_ids,
+                                cursor + 1u64,
+                                base_fact_index,
+                                term_store,
+                                worklist,
+                                expr_nodes,
+                                expr_frames,
+                                atoms,
+                                eq_forms,
+                                ord_premises,
+                                atom_count,
+                                eq_count,
+                                ord_count
+                            ),
+                        false -> {
+                            let pair_r: LinearGoalLowerOutcome = lower_prop_pair_to_forms(
+                                arena,
+                                is_math,
+                                pl.node.a,
+                                pl.node.b,
+                                term_store,
+                                worklist,
+                                expr_nodes,
+                                expr_frames,
+                                atoms,
+                                atom_count
+                            );
+                            match !pair_r.ok {
+                                true ->
+                                    collect_linear_premises_loop(
+                                        arena,
+                                        prop_ids,
+                                        cursor + 1u64,
+                                        base_fact_index,
+                                        term_store,
+                                        worklist,
+                                        expr_nodes,
+                                        expr_frames,
+                                        atoms,
+                                        eq_forms,
+                                        ord_premises,
+                                        atom_count,
+                                        eq_count,
+                                        ord_count
+                                    ),
+                                false ->
+                                    match is_eq {
+                                        true -> {
+                                            let diff_r: |lin|::LinearFormResult = |lin|::linear_form_subtract(term_store, @pair_r.left_form, @pair_r.right_form);
+                                            let next_eq: u64 = match diff_r.succeeded && !|lin|::linear_form_is_zero(@diff_r.form) && eq_count < eq_forms.length {
+                                                true -> {
+                                                    eq_forms[eq_count] = diff_r.form;
+                                                    eq_count + 1u64
+                                                },
+                                                false -> eq_count
+                                            };
+                                            collect_linear_premises_loop(
+                                                arena,
+                                                prop_ids,
+                                                cursor + 1u64,
+                                                base_fact_index,
+                                                term_store,
+                                                worklist,
+                                                expr_nodes,
+                                                expr_frames,
+                                                atoms,
+                                                eq_forms,
+                                                ord_premises,
+                                                pair_r.next_atom_count,
+                                                next_eq,
+                                                ord_count
+                                            )
+                                        },
+                                        false -> {
+                                            let norm_r: |lin|::OrderPremiseResult = |lin|::normalize_order_premise(
+                                                term_store,
+                                                @pair_r.left_form,
+                                                @pair_r.right_form,
+                                                prop_is_linear_strict(pl.node.kind),
+                                                base_fact_index +| cursor
+                                            );
+                                            let next_ord: u64 = match norm_r.succeeded && ord_count < ord_premises.length {
+                                                true -> {
+                                                    ord_premises[ord_count] = norm_r.premise;
+                                                    ord_count + 1u64
+                                                },
+                                                false -> ord_count
+                                            };
+                                            collect_linear_premises_loop(
+                                                arena,
+                                                prop_ids,
+                                                cursor + 1u64,
+                                                base_fact_index,
+                                                term_store,
+                                                worklist,
+                                                expr_nodes,
+                                                expr_frames,
+                                                atoms,
+                                                eq_forms,
+                                                ord_premises,
+                                                pair_r.next_atom_count,
+                                                eq_count,
+                                                next_ord
+                                            )
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine extract_product_factor_spec(
+    arena: @|sa|::SymbolicPropArena,
+    is_math: bool8,
+    term_id: u32
+) -> |lin|::ProductFactorSpec
+    reaches none
+{
+    let base: |lin|::ProductFactorSpec = |lin|::ProductFactorSpec {
+        is_multiply: false,
+        is_const_zero: false,
+        is_const_one: false,
+        const_scale: 1i64,
+        left_id: term_id,
+        right_id: 0u32,
+        whole_id: term_id
+    };
+    let outcome: |lin|::ProductFactorSpec = match is_math {
+        true -> {
+            let ml: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, term_id);
+            match !ml.found {
+                true -> base,
+                false ->
+                    match {
+                        ml.node.kind == |st|::MATH_KIND_LITERAL -> {
+                            let lit: |lin|::OptionalI64 = math_inline_literal_i64(ml.node);
+                            |lin|::ProductFactorSpec {
+                                is_multiply: false,
+                                is_const_zero: lit.present && lit.value == 0i64,
+                                is_const_one: lit.present && lit.value == 1i64,
+                                const_scale: match lit.present {
+                                    true -> lit.value,
+                                    false -> 1i64
+                                },
+                                left_id: term_id,
+                                right_id: 0u32,
+                                whole_id: term_id
+                            }
+                        },
+                        ml.node.kind == |st|::MATH_KIND_MULTIPLY -> {
+                            let la: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, ml.node.a);
+                            let lb: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, ml.node.b);
+                            let a_lit: |lin|::OptionalI64 = match la.found && la.node.kind == |st|::MATH_KIND_LITERAL {
+                                true -> math_inline_literal_i64(la.node),
+                                false -> |lin|::OptionalI64 { present: false, value: 0i64 }
+                            };
+                            let b_lit: |lin|::OptionalI64 = match lb.found && lb.node.kind == |st|::MATH_KIND_LITERAL {
+                                true -> math_inline_literal_i64(lb.node),
+                                false -> |lin|::OptionalI64 { present: false, value: 0i64 }
+                            };
+                            match {
+                                (a_lit.present && a_lit.value == 0i64) || (b_lit.present && b_lit.value == 0i64) ->
+                                    |lin|::ProductFactorSpec {
+                                        is_multiply: true,
+                                        is_const_zero: true,
+                                        is_const_one: false,
+                                        const_scale: 0i64,
+                                        left_id: ml.node.a,
+                                        right_id: ml.node.b,
+                                        whole_id: term_id
+                                    },
+                                a_lit.present && a_lit.value == 1i64 ->
+                                    |lin|::ProductFactorSpec {
+                                        is_multiply: true,
+                                        is_const_zero: false,
+                                        is_const_one: true,
+                                        const_scale: 1i64,
+                                        left_id: ml.node.b,
+                                        right_id: ml.node.a,
+                                        whole_id: term_id
+                                    },
+                                b_lit.present && b_lit.value == 1i64 ->
+                                    |lin|::ProductFactorSpec {
+                                        is_multiply: true,
+                                        is_const_zero: false,
+                                        is_const_one: true,
+                                        const_scale: 1i64,
+                                        left_id: ml.node.a,
+                                        right_id: ml.node.b,
+                                        whole_id: term_id
+                                    },
+                                _ ->
+                                    |lin|::ProductFactorSpec {
+                                        is_multiply: true,
+                                        is_const_zero: false,
+                                        is_const_one: false,
+                                        const_scale: 1i64,
+                                        left_id: ml.node.a,
+                                        right_id: ml.node.b,
+                                        whole_id: term_id
+                                    }
+                            }
+                        },
+                        _ -> base
+                    }
+            }
+        },
+        false -> {
+            let sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term_id);
+            match !sl.found {
+                true -> base,
+                false ->
+                    match {
+                        sl.node.kind == |st|::SCALAR_KIND_INTEGER -> {
+                            let lit: |lin|::OptionalI64 = scalar_inline_literal_i64(sl.node);
+                            |lin|::ProductFactorSpec {
+                                is_multiply: false,
+                                is_const_zero: lit.present && lit.value == 0i64,
+                                is_const_one: lit.present && lit.value == 1i64,
+                                const_scale: match lit.present {
+                                    true -> lit.value,
+                                    false -> 1i64
+                                },
+                                left_id: term_id,
+                                right_id: 0u32,
+                                whole_id: term_id
+                            }
+                        },
+                        sl.node.kind == |st|::SCALAR_KIND_EXACT_MULTIPLY -> {
+                            let la: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, sl.node.a);
+                            let lb: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, sl.node.b);
+                            let a_lit: |lin|::OptionalI64 = match la.found && la.node.kind == |st|::SCALAR_KIND_INTEGER {
+                                true -> scalar_inline_literal_i64(la.node),
+                                false -> |lin|::OptionalI64 { present: false, value: 0i64 }
+                            };
+                            let b_lit: |lin|::OptionalI64 = match lb.found && lb.node.kind == |st|::SCALAR_KIND_INTEGER {
+                                true -> scalar_inline_literal_i64(lb.node),
+                                false -> |lin|::OptionalI64 { present: false, value: 0i64 }
+                            };
+                            match {
+                                (a_lit.present && a_lit.value == 0i64) || (b_lit.present && b_lit.value == 0i64) ->
+                                    |lin|::ProductFactorSpec {
+                                        is_multiply: true,
+                                        is_const_zero: true,
+                                        is_const_one: false,
+                                        const_scale: 0i64,
+                                        left_id: sl.node.a,
+                                        right_id: sl.node.b,
+                                        whole_id: term_id
+                                    },
+                                a_lit.present && a_lit.value == 1i64 ->
+                                    |lin|::ProductFactorSpec {
+                                        is_multiply: true,
+                                        is_const_zero: false,
+                                        is_const_one: true,
+                                        const_scale: 1i64,
+                                        left_id: sl.node.b,
+                                        right_id: sl.node.a,
+                                        whole_id: term_id
+                                    },
+                                b_lit.present && b_lit.value == 1i64 ->
+                                    |lin|::ProductFactorSpec {
+                                        is_multiply: true,
+                                        is_const_zero: false,
+                                        is_const_one: true,
+                                        const_scale: 1i64,
+                                        left_id: sl.node.a,
+                                        right_id: sl.node.b,
+                                        whole_id: term_id
+                                    },
+                                _ ->
+                                    |lin|::ProductFactorSpec {
+                                        is_multiply: true,
+                                        is_const_zero: false,
+                                        is_const_one: false,
+                                        const_scale: 1i64,
+                                        left_id: sl.node.a,
+                                        right_id: sl.node.b,
+                                        whole_id: term_id
+                                    }
+                            }
+                        },
+                        _ -> base
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine collect_value_eq_pairs_loop(
+    arena: @|sa|::SymbolicPropArena,
+    is_math: bool8,
+    prop_ids: @[u32],
+    cursor: u64,
+    base_index: u64,
+    out_pairs: @mutable [|lin|::ValueEqPair],
+    pair_count: u64
+) -> u64
+    requires cursor <= prop_ids.length
+    requires pair_count <= out_pairs.length
+    ensures result <= out_pairs.length
+    terminates by prop_ids.length - cursor
+    reaches none
+{
+    let outcome: u64 = match cursor >= prop_ids.length || pair_count >= out_pairs.length {
+        true -> pair_count,
+        false -> {
+            let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, prop_ids[cursor]);
+            let expected_kind: u8 = match is_math {
+                true -> |sa|::PROP_NODE_MATH_EQUAL,
+                false -> |sa|::PROP_NODE_EQUAL
+            };
+            match pl.found && pl.node.kind == expected_kind {
+                true -> {
+                    out_pairs[pair_count] = |lin|::ValueEqPair {
+                        left_id: pl.node.a,
+                        right_id: pl.node.b,
+                        fact_index: base_index +| cursor
+                    };
+                    collect_value_eq_pairs_loop(arena, is_math, prop_ids, cursor + 1u64, base_index, out_pairs, pair_count + 1u64)
+                },
+                false -> collect_value_eq_pairs_loop(arena, is_math, prop_ids, cursor + 1u64, base_index, out_pairs, pair_count)
+            }
+        }
+    };
+    outcome
+}
+
+machine try_product_equality_fast(
+    arena: @|sa|::SymbolicPropArena,
+    is_math: bool8,
+    left_id: u32,
+    right_id: u32,
+    assumptions: @[u32],
+    axioms: @[u32]
+) -> bool8
+    reaches none
+{
+    let left_spec: |lin|::ProductFactorSpec = extract_product_factor_spec(arena, is_math, left_id);
+    let right_spec: |lin|::ProductFactorSpec = extract_product_factor_spec(arena, is_math, right_id);
+    let outcome: bool8 = match !left_spec.is_multiply && !right_spec.is_multiply {
+        true -> false,
+        false -> {
+            mutable pairs: [|lin|::ValueEqPair; 128];
+            let c1: u64 = collect_value_eq_pairs_loop(arena, is_math, assumptions, 0u64, 0u64, @mutable pairs[..], 0u64);
+            let c2: u64 = collect_value_eq_pairs_loop(arena, is_math, axioms, 0u64, assumptions.length, @mutable pairs[..], c1);
+            |lin|::prove_product_equality_slice(left_spec, right_spec, @pairs[..], c2).proved
+        }
+    };
+    outcome
+}
+
+machine try_higher_rank_from_premises(
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<|lin|::LinearTerm>,
+    atoms: @[|lin|::AtomDescriptor],
+    atom_count: u64,
+    premises: @[|lin|::OrderPremise],
+    premise_count: u64,
+    goal_left: @|lin|::LinearForm,
+    goal_right: @|lin|::LinearForm,
+    goal_strict: bool8
+) -> bool8
+    requires atom_count <= atoms.length
+    requires premise_count <= premises.length
+    reaches |virtual_memory|::OsPageMemory
+{
+    let target_r: |lin|::LinearFormResult = |lin|::linear_form_subtract(term_store, goal_right, goal_left);
+    let outcome: bool8 = match !target_r.succeeded || premise_count < 3u64 {
+        true -> false,
+        false -> {
+            // Iteratively pick up to 8 premises that cancel a term in the current residual
+            // `rem_form = target_diff - sum(selected)`, then certify via `prove_funded_higher_rank_delta`.
+            mutable deltas: [|lin|::HigherRankDeltaTerm; 8];
+            mutable used_idx: [u64; 8];
+            let filled: u64 = greedy_rounds_loop(
+                term_store,
+                atoms,
+                atom_count,
+                premises,
+                premise_count,
+                target_r.form,
+                @mutable deltas[..],
+                @mutable used_idx[..],
+                0u64,
+                8u64
+            );
+            match filled == 0u64 {
+                true -> false,
+                false -> |lin|::prove_funded_higher_rank_delta(term_store, atoms, atom_count, @deltas[..], filled, 8u64, @target_r.form, goal_strict).proved
+            }
+        }
+    };
+    outcome
+
+    machine idx_already_used(
+        used_idx: @[u64],
+        used_count: u64,
+        candidate: u64,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= used_count
+        requires used_count <= used_idx.length
+        terminates by used_count - cursor
+        reaches none
+    {
+        let outcome: bool8 = match cursor >= used_count {
+            true -> false,
+            false ->
+                match used_idx[cursor] == candidate {
+                    true -> true,
+                    false -> idx_already_used(used_idx, used_count, candidate, cursor + 1u64)
+                }
+        };
+        outcome
+    }
+
+    machine form_cancels_residual_atom(
+        term_store: @mutable |dynamic_buffer|::DynamicBuffer<|lin|::LinearTerm>,
+        rem_form: @|lin|::LinearForm,
+        prem_diff: @|lin|::LinearForm,
+        idx: u64
+    ) -> bool8
+        requires idx <= prem_diff.term_count
+        terminates by prem_diff.term_count - idx
+        reaches none
+    {
+        let outcome: bool8 = match idx >= prem_diff.term_count {
+            true -> false,
+            false -> {
+                let term: |lin|::LinearTerm = match idx == 0u64 {
+                    true -> prem_diff.first,
+                    false -> {
+                        let pos: u64 = prem_diff.tail_start +| (idx - 1u64);
+                        let ts: @[|lin|::LinearTerm] = |dynamic_buffer|::as_slice::<|lin|::LinearTerm>(@$term_store);
+                        match pos < ts.length {
+                            true -> ts[pos],
+                            false -> |lin|::LinearTerm { atom_id: |lin|::INVALID_ATOM_ID, coefficient: 0i64 }
+                        }
+                    }
+                };
+                let rem_coeff_opt: |lin|::OptionalI64 = match term.atom_id != |lin|::INVALID_ATOM_ID {
+                    true -> |lin|::linear_form_get_coefficient(term_store, rem_form, term.atom_id),
+                    false -> |lin|::OptionalI64 { present: false, value: 0i64 }
+                };
+                let rem_coeff: i64 = match rem_coeff_opt.present {
+                    true -> rem_coeff_opt.value,
+                    false -> 0i64
+                };
+                let cancels: bool8 = (rem_coeff > 0i64 && term.coefficient > 0i64) || (rem_coeff < 0i64 && term.coefficient < 0i64);
+                match cancels {
+                    true -> true,
+                    false -> form_cancels_residual_atom(term_store, rem_form, prem_diff, idx + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine find_next_canceling_premise(
+        term_store: @mutable |dynamic_buffer|::DynamicBuffer<|lin|::LinearTerm>,
+        premises: @[|lin|::OrderPremise],
+        premise_count: u64,
+        rem_form: @|lin|::LinearForm,
+        used_idx: @[u64],
+        used_count: u64,
+        cursor: u64
+    ) -> u64
+        requires cursor <= premise_count
+        requires premise_count <= premises.length
+        requires used_count <= used_idx.length
+        terminates by premise_count - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: u64 = match cursor >= premise_count {
+            true -> |lin|::INVALID_INDEX,
+            false -> {
+                let skip: bool8 = !premises[cursor].active || idx_already_used(used_idx, used_count, cursor, 0u64);
+                let hit: bool8 = match skip {
+                    true -> false,
+                    false -> {
+                        let prem: |lin|::OrderPremise = premises[cursor];
+                        let diff_r: |lin|::LinearFormResult = |lin|::linear_form_subtract(term_store, @prem.right_form, @prem.left_form);
+                        diff_r.succeeded && form_cancels_residual_atom(term_store, rem_form, @diff_r.form, 0u64)
+                    }
+                };
+                match hit {
+                    true -> cursor,
+                    false -> find_next_canceling_premise(term_store, premises, premise_count, rem_form, used_idx, used_count, cursor + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine greedy_rounds_loop(
+        term_store: @mutable |dynamic_buffer|::DynamicBuffer<|lin|::LinearTerm>,
+        atoms: @[|lin|::AtomDescriptor],
+        atom_count: u64,
+        premises: @[|lin|::OrderPremise],
+        premise_count: u64,
+        rem_form: |lin|::LinearForm,
+        out_deltas: @mutable [|lin|::HigherRankDeltaTerm],
+        used_idx: @mutable [u64],
+        count: u64,
+        rem_rounds: u64
+    ) -> u64
+        requires premise_count <= premises.length
+        requires atom_count <= atoms.length
+        requires count <= out_deltas.length
+        requires count <= used_idx.length
+        ensures result <= out_deltas.length
+        terminates by rem_rounds
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let already_nonneg: bool8 = count > 0u64 && |lin|::form_is_nonnegative_with_atoms(term_store, @rem_form, atoms, atom_count);
+        let outcome: u64 = match rem_rounds == 0u64 || count >= out_deltas.length || count >= used_idx.length || already_nonneg {
+            true -> count,
+            false -> {
+                let picked: u64 = find_next_canceling_premise(term_store, premises, premise_count, @rem_form, @used_idx[..], count, 0u64);
+                match picked >= premise_count {
+                    true -> count,
+                    false -> {
+                        let prem: |lin|::OrderPremise = premises[picked];
+                        let diff_r: |lin|::LinearFormResult = |lin|::linear_form_subtract(term_store, @prem.right_form, @prem.left_form);
+                        let next_rem_r: |lin|::LinearFormResult = match diff_r.succeeded {
+                            true -> |lin|::linear_form_subtract(term_store, @rem_form, @diff_r.form),
+                            false -> |lin|::LinearFormResult { succeeded: false, form: rem_form }
+                        };
+                        match !diff_r.succeeded || !next_rem_r.succeeded {
+                            true -> count,
+                            false -> {
+                                out_deltas[count] = |lin|::HigherRankDeltaTerm {
+                                    premise_index: picked,
+                                    scale: 1i64,
+                                    strict: prem.strict_order,
+                                    form: diff_r.form
+                                };
+                                used_idx[count] = picked;
+                                greedy_rounds_loop(
+                                    term_store,
+                                    atoms,
+                                    atom_count,
+                                    premises,
+                                    premise_count,
+                                    next_rem_r.form,
+                                    out_deltas,
+                                    used_idx,
+                                    count + 1u64,
+                                    rem_rounds - 1u64
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine solve_linear_system_with_buffers(
+    arena: @|sa|::SymbolicPropArena,
+    goal_node: |sa|::PropositionNode,
+    assumptions: @[u32],
+    axioms: @[u32],
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<|lin|::LinearTerm>,
+    worklist: @mutable [LinearLowerFrame],
+    expr_nodes: @mutable [|lin|::LinearExprNode],
+    expr_frames: @mutable [|lin|::ExprWorkFrame],
+    atoms: @mutable [|lin|::AtomDescriptor],
+    eq_forms: @mutable [|lin|::LinearForm],
+    ord_premises: @mutable [|lin|::OrderPremise]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let is_math: bool8 = prop_is_linear_math(goal_node.kind);
+    let is_eq: bool8 = prop_is_linear_equality(goal_node.kind);
+    let is_strict: bool8 = prop_is_linear_strict(goal_node.kind);
+    let goal_r: LinearGoalLowerOutcome = lower_prop_pair_to_forms(
+        arena,
+        is_math,
+        goal_node.a,
+        goal_node.b,
+        term_store,
+        worklist,
+        expr_nodes,
+        expr_frames,
+        atoms,
+        0u64
+    );
+    let outcome: bool8 = match !goal_r.ok {
+        true -> false,
+        false -> {
+            let c1: LinearPremiseCounts = collect_linear_premises_loop(
+                arena,
+                assumptions,
+                0u64,
+                0u64,
+                term_store,
+                worklist,
+                expr_nodes,
+                expr_frames,
+                atoms,
+                eq_forms,
+                ord_premises,
+                goal_r.next_atom_count,
+                0u64,
+                0u64
+            );
+            let c2: LinearPremiseCounts = collect_linear_premises_loop(
+                arena,
+                axioms,
+                0u64,
+                assumptions.length,
+                term_store,
+                worklist,
+                expr_nodes,
+                expr_frames,
+                atoms,
+                eq_forms,
+                ord_premises,
+                c1.atom_count,
+                c1.eq_count,
+                c1.ord_count
+            );
+            let eq_n: u64 = c2.eq_count;
+            let basis_slots: u64 = match eq_n > 0u64 {
+                true -> eq_n,
+                false -> 1u64
+            };
+            let uses_slots: u64 = basis_slots *| basis_slots;
+            match |dynamic_buffer|::allocate_zeroed::<|lin|::LinearBasisRow>(basis_slots) {
+                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as basis_init } -> {
+                    mutable basis_buf: |dynamic_buffer|::DynamicBuffer<|lin|::LinearBasisRow> = move basis_init;
+                    let res_b: bool8 = match |dynamic_buffer|::allocate_zeroed::<i64>(uses_slots) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> false,
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as bus_init } -> {
+                            mutable bus_buf: |dynamic_buffer|::DynamicBuffer<i64> = move bus_init;
+                            let res_u: bool8 = match |dynamic_buffer|::allocate_zeroed::<i64>(basis_slots) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as work_init } -> {
+                                    mutable work_buf: |dynamic_buffer|::DynamicBuffer<i64> = move work_init;
+                                    let res_w: bool8 = match |dynamic_buffer|::allocate_zeroed::<i64>(basis_slots) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> false,
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as coeff_init } -> {
+                                            mutable coeff_buf: |dynamic_buffer|::DynamicBuffer<i64> = move coeff_init;
+                                            let res_c: bool8 = match |dynamic_buffer|::allocate_zeroed::<i64>(basis_slots) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as contra_init } -> {
+                                                    mutable contra_buf: |dynamic_buffer|::DynamicBuffer<i64> = move contra_init;
+                                                    let build_res: |lin|::BasisBuildSliceResult = match eq_n > 0u64 {
+                                                        true ->
+                                                            |lin|::build_linear_basis_slice(
+                                                                term_store,
+                                                                @eq_forms[..],
+                                                                eq_n,
+                                                                |dynamic_buffer|::as_mut_slice::<|lin|::LinearBasisRow>(@mutable basis_buf),
+                                                                |dynamic_buffer|::as_mut_slice::<i64>(@mutable bus_buf),
+                                                                |dynamic_buffer|::as_mut_slice::<i64>(@mutable work_buf),
+                                                                |dynamic_buffer|::as_mut_slice::<i64>(@mutable contra_buf)
+                                                            ),
+                                                        false ->
+                                                            |lin|::BasisBuildSliceResult {
+                                                                succeeded: true,
+                                                                basis_count: 0u64,
+                                                                has_contradiction: false,
+                                                                contradiction_constant: 0i64
+                                                            }
+                                                    };
+                                                    let basis_ok: bool8 = build_res.succeeded && build_res.basis_count <= basis_buf.length;
+                                                    let solved: bool8 = match {
+                                                        basis_ok && build_res.has_contradiction -> true,
+                                                        !basis_ok -> false,
+                                                        is_eq -> {
+                                                            let eq_hit: bool8 = eq_n > 0u64 && |lin|::solve_linear_equality_from_basis_slice(
+                                                                term_store,
+                                                                |dynamic_buffer|::as_slice::<|lin|::LinearBasisRow>(@basis_buf),
+                                                                |dynamic_buffer|::as_slice::<i64>(@bus_buf),
+                                                                build_res.basis_count,
+                                                                eq_n,
+                                                                @goal_r.left_form,
+                                                                @goal_r.right_form,
+                                                                |dynamic_buffer|::as_mut_slice::<i64>(@mutable work_buf),
+                                                                |dynamic_buffer|::as_mut_slice::<i64>(@mutable coeff_buf)
+                                                            ).solved;
+                                                            match eq_hit {
+                                                                true -> true,
+                                                                false ->
+                                                                    c2.ord_count > 0u64 && |lin|::detect_order_contradiction(
+                                                                        term_store,
+                                                                        |dynamic_buffer|::as_slice::<|lin|::LinearBasisRow>(@basis_buf),
+                                                                        |dynamic_buffer|::as_slice::<i64>(@bus_buf),
+                                                                        build_res.basis_count,
+                                                                        eq_n,
+                                                                        @ord_premises[..],
+                                                                        c2.ord_count,
+                                                                        @atoms[..],
+                                                                        c2.atom_count,
+                                                                        |dynamic_buffer|::as_mut_slice::<i64>(@mutable work_buf),
+                                                                        |dynamic_buffer|::as_mut_slice::<i64>(@mutable coeff_buf)
+                                                                    ).contradictory
+                                                            }
+                                                        },
+                                                        _ -> {
+                                                            let ord_basis_hit: bool8 = eq_n > 0u64 && |lin|::solve_linear_order_from_basis_slice(
+                                                                term_store,
+                                                                |dynamic_buffer|::as_slice::<|lin|::LinearBasisRow>(@basis_buf),
+                                                                |dynamic_buffer|::as_slice::<i64>(@bus_buf),
+                                                                build_res.basis_count,
+                                                                eq_n,
+                                                                @goal_r.left_form,
+                                                                @goal_r.right_form,
+                                                                is_strict,
+                                                                |dynamic_buffer|::as_mut_slice::<i64>(@mutable work_buf),
+                                                                |dynamic_buffer|::as_mut_slice::<i64>(@mutable coeff_buf)
+                                                            ).solved;
+                                                            match ord_basis_hit {
+                                                                true -> true,
+                                                                false -> {
+                                                                    let imp_hit: bool8 = |lin|::prove_linear_order_implication(
+                                                                        term_store,
+                                                                        |dynamic_buffer|::as_slice::<|lin|::LinearBasisRow>(@basis_buf),
+                                                                        |dynamic_buffer|::as_slice::<i64>(@bus_buf),
+                                                                        build_res.basis_count,
+                                                                        eq_n,
+                                                                        @ord_premises[..],
+                                                                        c2.ord_count,
+                                                                        @atoms[..],
+                                                                        c2.atom_count,
+                                                                        @goal_r.left_form,
+                                                                        @goal_r.right_form,
+                                                                        is_strict,
+                                                                        |dynamic_buffer|::as_mut_slice::<i64>(@mutable work_buf),
+                                                                        |dynamic_buffer|::as_mut_slice::<i64>(@mutable coeff_buf)
+                                                                    ).proved;
+                                                                    match imp_hit {
+                                                                        true -> true,
+                                                                        false -> {
+                                                                            let hr_hit: bool8 = try_higher_rank_from_premises(
+                                                                                term_store,
+                                                                                @atoms[..],
+                                                                                c2.atom_count,
+                                                                                @ord_premises[..],
+                                                                                c2.ord_count,
+                                                                                @goal_r.left_form,
+                                                                                @goal_r.right_form,
+                                                                                is_strict
+                                                                            );
+                                                                            match hr_hit {
+                                                                                true -> true,
+                                                                                false ->
+                                                                                    c2.ord_count > 0u64 && |lin|::detect_order_contradiction(
+                                                                                        term_store,
+                                                                                        |dynamic_buffer|::as_slice::<|lin|::LinearBasisRow>(@basis_buf),
+                                                                                        |dynamic_buffer|::as_slice::<i64>(@bus_buf),
+                                                                                        build_res.basis_count,
+                                                                                        eq_n,
+                                                                                        @ord_premises[..],
+                                                                                        c2.ord_count,
+                                                                                        @atoms[..],
+                                                                                        c2.atom_count,
+                                                                                        |dynamic_buffer|::as_mut_slice::<i64>(@mutable work_buf),
+                                                                                        |dynamic_buffer|::as_mut_slice::<i64>(@mutable coeff_buf)
+                                                                                    ).contradictory
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    };
+                                                    |dynamic_buffer|::release::<i64>(move contra_buf);
+                                                    solved
+                                                }
+                                            };
+                                            |dynamic_buffer|::release::<i64>(move coeff_buf);
+                                            res_c
+                                        }
+                                    };
+                                    |dynamic_buffer|::release::<i64>(move work_buf);
+                                    res_w
+                                }
+                            };
+                            |dynamic_buffer|::release::<i64>(move bus_buf);
+                            res_u
+                        }
+                    };
+                    |dynamic_buffer|::release::<|lin|::LinearBasisRow>(move basis_buf);
+                    res_b
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine symbolic_prove_linear_goal(
+    arena: @|sa|::SymbolicPropArena,
+    goal_prop_id: u32,
+    assumptions: @[u32],
+    axioms: @[u32]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let gl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, goal_prop_id);
+    let outcome: bool8 = match !gl.found || !prop_is_linear_relation(gl.node.kind) {
+        true -> false,
+        false -> {
+            let prod_ok: bool8 = prop_is_linear_equality(gl.node.kind) && try_product_equality_fast(
+                arena,
+                prop_is_linear_math(gl.node.kind),
+                gl.node.a,
+                gl.node.b,
+                assumptions,
+                axioms
+            );
+            match prod_ok {
+                true -> true,
+                false ->
+                    match |dynamic_buffer|::allocate::<|lin|::LinearTerm>(64u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> false,
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as ts_init } -> {
+                            mutable term_store: |dynamic_buffer|::DynamicBuffer<|lin|::LinearTerm> = move ts_init;
+                            let r1: bool8 = match |dynamic_buffer|::allocate_zeroed::<LinearLowerFrame>(LINEAR_ADAPT_WORK_CAP) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as wl_init } -> {
+                                    mutable worklist: |dynamic_buffer|::DynamicBuffer<LinearLowerFrame> = move wl_init;
+                                    let r2: bool8 = match |dynamic_buffer|::allocate_zeroed::<|lin|::LinearExprNode>(LINEAR_ADAPT_NODE_CAP) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> false,
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as en_init } -> {
+                                            mutable expr_nodes: |dynamic_buffer|::DynamicBuffer<|lin|::LinearExprNode> = move en_init;
+                                            let r3: bool8 = match |dynamic_buffer|::allocate_zeroed::<|lin|::ExprWorkFrame>(LINEAR_ADAPT_WORK_CAP) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as ef_init } -> {
+                                                    mutable expr_frames: |dynamic_buffer|::DynamicBuffer<|lin|::ExprWorkFrame> = move ef_init;
+                                                    let r4: bool8 = match |dynamic_buffer|::allocate_zeroed::<|lin|::AtomDescriptor>(LINEAR_ADAPT_ATOM_CAP) {
+                                                        |dynamic_buffer|::CreateOutcome::Failed -> false,
+                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as at_init } -> {
+                                                            mutable atoms: |dynamic_buffer|::DynamicBuffer<|lin|::AtomDescriptor> = move at_init;
+                                                            let r5: bool8 = match |dynamic_buffer|::allocate_zeroed::<|lin|::LinearForm>(LINEAR_ADAPT_EQ_CAP) {
+                                                                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as eq_init } -> {
+                                                                    mutable eq_forms: |dynamic_buffer|::DynamicBuffer<|lin|::LinearForm> = move eq_init;
+                                                                    let r6: bool8 = match |dynamic_buffer|::allocate_zeroed::<|lin|::OrderPremise>(LINEAR_ADAPT_ORD_CAP) {
+                                                                        |dynamic_buffer|::CreateOutcome::Failed -> false,
+                                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as op_init } -> {
+                                                                            mutable ord_premises: |dynamic_buffer|::DynamicBuffer<|lin|::OrderPremise> = move op_init;
+                                                                            let solved: bool8 = solve_linear_system_with_buffers(
+                                                                                arena,
+                                                                                gl.node,
+                                                                                assumptions,
+                                                                                axioms,
+                                                                                @mutable term_store,
+                                                                                |dynamic_buffer|::as_mut_slice::<LinearLowerFrame>(@mutable worklist),
+                                                                                |dynamic_buffer|::as_mut_slice::<|lin|::LinearExprNode>(@mutable expr_nodes),
+                                                                                |dynamic_buffer|::as_mut_slice::<|lin|::ExprWorkFrame>(@mutable expr_frames),
+                                                                                |dynamic_buffer|::as_mut_slice::<|lin|::AtomDescriptor>(@mutable atoms),
+                                                                                |dynamic_buffer|::as_mut_slice::<|lin|::LinearForm>(@mutable eq_forms),
+                                                                                |dynamic_buffer|::as_mut_slice::<|lin|::OrderPremise>(@mutable ord_premises)
+                                                                            );
+                                                                            |dynamic_buffer|::release::<|lin|::OrderPremise>(move ord_premises);
+                                                                            solved
+                                                                        }
+                                                                    };
+                                                                    |dynamic_buffer|::release::<|lin|::LinearForm>(move eq_forms);
+                                                                    r6
+                                                                }
+                                                            };
+                                                            |dynamic_buffer|::release::<|lin|::AtomDescriptor>(move atoms);
+                                                            r5
+                                                        }
+                                                    };
+                                                    |dynamic_buffer|::release::<|lin|::ExprWorkFrame>(move expr_frames);
+                                                    r4
+                                                }
+                                            };
+                                            |dynamic_buffer|::release::<|lin|::LinearExprNode>(move expr_nodes);
+                                            r3
+                                        }
+                                    };
+                                    |dynamic_buffer|::release::<LinearLowerFrame>(move worklist);
+                                    r2
+                                }
+                            };
+                            |dynamic_buffer|::release::<|lin|::LinearTerm>(move term_store);
+                            r1
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+// ============================================================================
+// Ranges / Remainder / Saturating / Wrapping / Capacity / Shift / Cast Escalation
+// (`SymbolicPropArena` -> `ranges.omg`: Matrix `6B.2`)
+// ============================================================================
+
+data SimpleScalarBounds [copy] {
+    valid: bool8;
+    bits: u32;
+    is_signed: bool8;
+    low: i128;
+    high: i128;
+}
+
+machine scalar_term_int_type_row(
+    arena: @|sa|::SymbolicPropArena,
+    term_id: u32
+) -> |sa|::IntTypeLookup
+    reaches none
+{
+    let none: |sa|::IntTypeLookup = |sa|::IntTypeLookup {
+        found: false,
+        row: |sa|::IntTypeRow { carrier: 0u8, sign: 0u8, bits: 0u16 }
+    };
+    let sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term_id);
+    let outcome: |sa|::IntTypeLookup = match !sl.found {
+        true -> none,
+        false ->
+            match {
+                sl.node.kind == |st|::SCALAR_KIND_VALUE -> {
+                    let st_l: |sa|::ScalarTypeLookup = |sa|::symbolic_arena_get_scalar_type(arena, sl.node.b);
+                    match st_l.found && st_l.row.kind == |lp_val|::SCALAR_TYPE_INTEGER {
+                        true ->
+                            |sa|::IntTypeLookup {
+                                found: true,
+                                row: |sa|::IntTypeRow {
+                                    carrier: st_l.row.int_carrier,
+                                    sign: st_l.row.int_sign,
+                                    bits: st_l.row.int_bits
+                                }
+                            },
+                        false -> none
+                    }
+                },
+                sl.node.kind == |st|::SCALAR_KIND_INTEGER -> |sa|::symbolic_arena_get_int_type(arena, sl.node.a),
+                sl.node.kind == |st|::SCALAR_KIND_INTEGER_WIDEN || sl.node.kind == |st|::SCALAR_KIND_INTEGER_EXACT_CAST || (sl.node.kind >= |st|::SCALAR_KIND_EXACT_ADD && sl.node.kind <= |st|::SCALAR_KIND_SATURATING_REMAINDER) ->
+                    |sa|::symbolic_arena_get_int_type(arena, sl.node.aux),
+                sl.node.kind == |st|::SCALAR_KIND_EXACT_SHIFT_LEFT || sl.node.kind == |st|::SCALAR_KIND_EXACT_SHIFT_RIGHT || sl.node.kind == |st|::SCALAR_KIND_WRAPPING_SHIFT_LEFT || sl.node.kind == |st|::SCALAR_KIND_WRAPPING_SHIFT_RIGHT -> {
+                    let pair_l: |sa|::IntTypePairLookup = |sa|::symbolic_arena_get_int_type_pair(arena, sl.node.aux);
+                    match pair_l.found {
+                        true -> |sa|::symbolic_arena_get_int_type(arena, pair_l.row.value_type_id),
+                        false -> none
+                    }
+                },
+                _ -> none
+            }
+    };
+    outcome
+}
+
+machine scalar_inline_i128(
+    arena: @|sa|::SymbolicPropArena,
+    term_id: u32
+) -> SimpleScalarBounds
+    reaches none
+{
+    let none: SimpleScalarBounds = SimpleScalarBounds {
+        valid: false,
+        bits: 0u32,
+        is_signed: false,
+        low: 0i128,
+        high: 0i128
+    };
+    let sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term_id);
+    let outcome: SimpleScalarBounds = match !sl.found || sl.node.kind != |st|::SCALAR_KIND_INTEGER {
+        true -> none,
+        false -> {
+            let ty_l: |sa|::IntTypeLookup = |sa|::symbolic_arena_get_int_type(arena, sl.node.a);
+            match !ty_l.found || ty_l.row.carrier != |lp_val|::INT_CARRIER_FIXED || ty_l.row.bits == 0u16 || ty_l.row.bits > 64u16 {
+                true -> none,
+                false -> {
+                    let mag: u64 = ((sl.node.aux as u64) << 32u64) | (sl.node.b as u64);
+                    let is_neg: bool8 = sl.node.flags != 0u16;
+                    let val_i128: i128 = match is_neg {
+                        true -> 0i128 - (mag as i128),
+                        false -> mag as i128
+                    };
+                    SimpleScalarBounds {
+                        valid: true,
+                        bits: ty_l.row.bits as u32,
+                        is_signed: ty_l.row.sign == |lp_val|::SYMBOLIC_INT_SIGN_SIGNED,
+                        low: val_i128,
+                        high: val_i128
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine tighten_bounds_from_props_loop(
+    arena: @|sa|::SymbolicPropArena,
+    target_term_id: u32,
+    prop_ids: @[u32],
+    cursor: u64,
+    cur: SimpleScalarBounds
+) -> SimpleScalarBounds
+    requires cursor <= prop_ids.length
+    terminates by prop_ids.length - cursor
+    reaches none
+{
+    let outcome: SimpleScalarBounds = match cursor >= prop_ids.length || !cur.valid {
+        true -> cur,
+        false -> {
+            let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, prop_ids[cursor]);
+            let next_b: SimpleScalarBounds = match !pl.found {
+                true -> cur,
+                false -> {
+                    let p: |sa|::PropositionNode = pl.node;
+                    match {
+                        p.kind == |sa|::PROP_NODE_EQUAL && p.a == target_term_id -> {
+                            let lb: SimpleScalarBounds = scalar_inline_i128(arena, p.b);
+                            match lb.valid {
+                                true ->
+                                    SimpleScalarBounds {
+                                        valid: true,
+                                        bits: cur.bits,
+                                        is_signed: cur.is_signed,
+                                        low: match lb.low > cur.low {
+                                            true -> lb.low,
+                                            false -> cur.low
+                                        },
+                                        high: match lb.high < cur.high {
+                                            true -> lb.high,
+                                            false -> cur.high
+                                        }
+                                    },
+                                false -> cur
+                            }
+                        },
+                        p.kind == |sa|::PROP_NODE_EQUAL && p.b == target_term_id -> {
+                            let lb: SimpleScalarBounds = scalar_inline_i128(arena, p.a);
+                            match lb.valid {
+                                true ->
+                                    SimpleScalarBounds {
+                                        valid: true,
+                                        bits: cur.bits,
+                                        is_signed: cur.is_signed,
+                                        low: match lb.low > cur.low {
+                                            true -> lb.low,
+                                            false -> cur.low
+                                        },
+                                        high: match lb.high < cur.high {
+                                            true -> lb.high,
+                                            false -> cur.high
+                                        }
+                                    },
+                                false -> cur
+                            }
+                        },
+                        (p.kind == |sa|::PROP_NODE_LESS_OR_EQUAL || p.kind == |sa|::PROP_NODE_LESS_THAN) && p.a == target_term_id -> {
+                            let rb: SimpleScalarBounds = scalar_inline_i128(arena, p.b);
+                            match rb.valid {
+                                true -> {
+                                    let cand_hi: i128 = match p.kind == |sa|::PROP_NODE_LESS_THAN {
+                                        true -> rb.high -| 1i128,
+                                        false -> rb.high
+                                    };
+                                    SimpleScalarBounds {
+                                        valid: true,
+                                        bits: cur.bits,
+                                        is_signed: cur.is_signed,
+                                        low: cur.low,
+                                        high: match cand_hi < cur.high {
+                                            true -> cand_hi,
+                                            false -> cur.high
+                                        }
+                                    }
+                                },
+                                false -> cur
+                            }
+                        },
+                        (p.kind == |sa|::PROP_NODE_LESS_OR_EQUAL || p.kind == |sa|::PROP_NODE_LESS_THAN) && p.b == target_term_id -> {
+                            let lb: SimpleScalarBounds = scalar_inline_i128(arena, p.a);
+                            match lb.valid {
+                                true -> {
+                                    let cand_lo: i128 = match p.kind == |sa|::PROP_NODE_LESS_THAN {
+                                        true -> lb.low +| 1i128,
+                                        false -> lb.low
+                                    };
+                                    SimpleScalarBounds {
+                                        valid: true,
+                                        bits: cur.bits,
+                                        is_signed: cur.is_signed,
+                                        low: match cand_lo > cur.low {
+                                            true -> cand_lo,
+                                            false -> cur.low
+                                        },
+                                        high: cur.high
+                                    }
+                                },
+                                false -> cur
+                            }
+                        },
+                        _ -> cur
+                    }
+                }
+            };
+            tighten_bounds_from_props_loop(arena, target_term_id, prop_ids, cursor + 1u64, next_b)
+        }
+    };
+    outcome
+}
+
+machine find_scalar_def_in_props(
+    arena: @|sa|::SymbolicPropArena,
+    target_term_id: u32,
+    prop_ids: @[u32],
+    cursor: u64
+) -> u32
+    requires cursor <= prop_ids.length
+    terminates by prop_ids.length - cursor
+    reaches none
+{
+    let outcome: u32 = match cursor >= prop_ids.length {
+        true -> |sa|::SYMBOLIC_NONE,
+        false -> {
+            let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, prop_ids[cursor]);
+            match pl.found && pl.node.kind == |sa|::PROP_NODE_EQUAL && pl.node.a == target_term_id && pl.node.b != target_term_id {
+                true -> pl.node.b,
+                false -> find_scalar_def_in_props(arena, target_term_id, prop_ids, cursor + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine find_scalar_def_both(
+    arena: @|sa|::SymbolicPropArena,
+    target_term_id: u32,
+    assumptions: @[u32],
+    axioms: @[u32]
+) -> u32
+    reaches none
+{
+    let from_a: u32 = find_scalar_def_in_props(arena, target_term_id, assumptions, 0u64);
+    transition from_a != |sa|::SYMBOLIC_NONE {
+        true -> from_a,
+        false -> find_scalar_def_in_props(arena, target_term_id, axioms, 0u64)
+    }
+}
+
+machine simple_scalar_interval(
+    arena: @|sa|::SymbolicPropArena,
+    term_id: u32,
+    assumptions: @[u32],
+    axioms: @[u32]
+) -> SimpleScalarBounds
+    reaches none
+{
+    let lit: SimpleScalarBounds = scalar_inline_i128(arena, term_id);
+    let outcome: SimpleScalarBounds = match lit.valid {
+        true -> lit,
+        false -> {
+            let ty_l: |sa|::IntTypeLookup = scalar_term_int_type_row(arena, term_id);
+            match !ty_l.found || ty_l.row.carrier != |lp_val|::INT_CARRIER_FIXED || ty_l.row.bits == 0u16 || ty_l.row.bits > 64u16 {
+                true -> SimpleScalarBounds {
+                        valid: false,
+                        bits: 0u32,
+                        is_signed: false,
+                        low: 0i128,
+                        high: 0i128
+                    },
+                false -> {
+                    let bits32: u32 = ty_l.row.bits as u32;
+                    let is_s: bool8 = ty_l.row.sign == |lp_val|::SYMBOLIC_INT_SIGN_SIGNED;
+                    let init_b: SimpleScalarBounds = SimpleScalarBounds {
+                        valid: true,
+                        bits: bits32,
+                        is_signed: is_s,
+                        low: |rng|::carrier_min_i128(bits32, is_s),
+                        high: |rng|::carrier_max_i128(bits32, is_s)
+                    };
+                    let b1: SimpleScalarBounds = tighten_bounds_from_props_loop(arena, term_id, assumptions, 0u64, init_b);
+                    let b2: SimpleScalarBounds = tighten_bounds_from_props_loop(arena, term_id, axioms, 0u64, b1);
+                    match b2.low <= b2.high {
+                        true -> b2,
+                        false -> SimpleScalarBounds {
+                                valid: false,
+                                bits: 0u32,
+                                is_signed: false,
+                                low: 0i128,
+                                high: 0i128
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine props_contain_scalar_le(
+    arena: @|sa|::SymbolicPropArena,
+    lhs_id: u32,
+    rhs_id: u32,
+    prop_ids: @[u32],
+    cursor: u64
+) -> bool8
+    requires cursor <= prop_ids.length
+    terminates by prop_ids.length - cursor
+    reaches none
+{
+    let outcome: bool8 = match lhs_id == rhs_id {
+        true -> true,
+        false ->
+            match cursor >= prop_ids.length {
+                true -> false,
+                false -> {
+                    let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, prop_ids[cursor]);
+                    let hit: bool8 = pl.found && (((pl.node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL || pl.node.kind == |sa|::PROP_NODE_LESS_THAN
+                        || pl.node.kind == |sa|::PROP_NODE_EQUAL) && pl.node.a == lhs_id && pl.node.b == rhs_id) || (pl.node.kind == |sa|::PROP_NODE_EQUAL
+                        && pl.node.b == lhs_id && pl.node.a == rhs_id));
+                    match hit {
+                        true -> true,
+                        false -> props_contain_scalar_le(arena, lhs_id, rhs_id, prop_ids, cursor + 1u64)
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+machine prove_scalar_le_direct(
+    arena: @|sa|::SymbolicPropArena,
+    lhs_id: u32,
+    rhs_id: u32,
+    assumptions: @[u32],
+    axioms: @[u32]
+) -> bool8
+    reaches none
+{
+    let hit: bool8 = props_contain_scalar_le(arena, lhs_id, rhs_id, assumptions, 0u64) || props_contain_scalar_le(arena, lhs_id, rhs_id, axioms, 0u64);
+    let outcome: bool8 = match hit {
+        true -> true,
+        false -> {
+            let lb: SimpleScalarBounds = simple_scalar_interval(arena, lhs_id, assumptions, axioms);
+            let rb: SimpleScalarBounds = simple_scalar_interval(arena, rhs_id, assumptions, axioms);
+            lb.valid && rb.valid && lb.high <= rb.low
+        }
+    };
+    outcome
+}
+
+// 1. `ranges.omg::prove_math_remainder_zero` over `SymbolicPropArena`.
+machine try_symbolic_math_remainder_zero(
+    arena: @|sa|::SymbolicPropArena,
+    goal_node: |sa|::PropositionNode,
+    assumptions: @[u32],
+    axioms: @[u32]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let la: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, goal_node.a);
+    let lb: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, goal_node.b);
+    let has_rem: bool8 = goal_node.kind == |sa|::PROP_NODE_MATH_EQUAL && ((la.found && la.node.kind == |st|::MATH_KIND_REMAINDER) || (lb.found
+        && lb.node.kind == |st|::MATH_KIND_REMAINDER));
+    let outcome: bool8 = match !has_rem {
+        true -> false,
+        false ->
+            match |dynamic_buffer|::allocate::<|rng|::MrzMathTerm>(64u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as m_init } -> {
+                    mutable math_buf: |dynamic_buffer|::DynamicBuffer<|rng|::MrzMathTerm> = move m_init;
+                    let res_m: bool8 = match |dynamic_buffer|::allocate::<|rng|::MrzScalarTerm>(64u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> false,
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as s_init } -> {
+                            mutable scalar_buf: |dynamic_buffer|::DynamicBuffer<|rng|::MrzScalarTerm> = move s_init;
+                            let res_s: bool8 = match |dynamic_buffer|::allocate::<|rng|::MrzProposition>(64u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as f_init } -> {
+                                    mutable facts_buf: |dynamic_buffer|::DynamicBuffer<|rng|::MrzProposition> = move f_init;
+                                    let res_f: bool8 = match |dynamic_buffer|::allocate::<PolyWorkItem>(64u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> false,
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as w_init } -> {
+                                            mutable work_buf: |dynamic_buffer|::DynamicBuffer<PolyWorkItem> = move w_init;
+                                            let res_w: bool8 = match |dynamic_buffer|::allocate::<u32>(64u64) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as i_init } -> {
+                                                    mutable idx_buf: |dynamic_buffer|::DynamicBuffer<u32> = move i_init;
+                                                    let res_p: bool8 = match |dynamic_buffer|::allocate::<u64>(16u64) {
+                                                        |dynamic_buffer|::CreateOutcome::Failed -> false,
+                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as out_init } -> {
+                                                            mutable prem_out: |dynamic_buffer|::DynamicBuffer<u64> = move out_init;
+                                                            let g_lhs: PolyLowerIdx = poly_lower_term(
+                                                                arena,
+                                                                true,
+                                                                goal_node.a,
+                                                                @mutable math_buf,
+                                                                @mutable scalar_buf,
+                                                                @mutable work_buf,
+                                                                @mutable idx_buf
+                                                            );
+                                                            let g_rhs: PolyLowerIdx = match g_lhs.ok {
+                                                                true ->
+                                                                    poly_lower_term(
+                                                                        arena,
+                                                                        true,
+                                                                        goal_node.b,
+                                                                        @mutable math_buf,
+                                                                        @mutable scalar_buf,
+                                                                        @mutable work_buf,
+                                                                        @mutable idx_buf
+                                                                    ),
+                                                                false -> PolyLowerIdx { ok: false, index: 0u32 }
+                                                            };
+                                                            let proved: bool8 = match !g_lhs.ok || !g_rhs.ok {
+                                                                true -> false,
+                                                                false -> {
+                                                                    let _c1: bool8 = poly_collect_prop_slice(
+                                                                        arena,
+                                                                        assumptions,
+                                                                        0u64,
+                                                                        @mutable math_buf,
+                                                                        @mutable scalar_buf,
+                                                                        @mutable facts_buf,
+                                                                        @mutable work_buf,
+                                                                        @mutable idx_buf
+                                                                    );
+                                                                    let _c2: bool8 = poly_collect_prop_slice(
+                                                                        arena,
+                                                                        axioms,
+                                                                        0u64,
+                                                                        @mutable math_buf,
+                                                                        @mutable scalar_buf,
+                                                                        @mutable facts_buf,
+                                                                        @mutable work_buf,
+                                                                        @mutable idx_buf
+                                                                    );
+                                                                    let goal_mrz: |rng|::MrzProposition = |rng|::MrzProposition {
+                                                                        kind: |rng|::MRZ_PROP_INT_MATH_EQUAL,
+                                                                        left_index: g_lhs.index,
+                                                                        right_index: g_rhs.index
+                                                                    };
+                                                                    |rng|::prove_math_remainder_zero(
+                                                                        |dynamic_buffer|::as_slice::<|rng|::MrzMathTerm>(@math_buf),
+                                                                        |dynamic_buffer|::as_slice::<|rng|::MrzScalarTerm>(@scalar_buf),
+                                                                        |dynamic_buffer|::as_slice::<|rng|::MrzProposition>(@facts_buf),
+                                                                        goal_mrz,
+                                                                        @mutable prem_out
+                                                                    ).proved
+                                                                }
+                                                            };
+                                                            |dynamic_buffer|::release::<u64>(move prem_out);
+                                                            proved
+                                                        }
+                                                    };
+                                                    |dynamic_buffer|::release::<u32>(move idx_buf);
+                                                    res_p
+                                                }
+                                            };
+                                            |dynamic_buffer|::release::<PolyWorkItem>(move work_buf);
+                                            res_w
+                                        }
+                                    };
+                                    |dynamic_buffer|::release::<|rng|::MrzProposition>(move facts_buf);
+                                    res_f
+                                }
+                            };
+                            |dynamic_buffer|::release::<|rng|::MrzScalarTerm>(move scalar_buf);
+                            res_s
+                        }
+                    };
+                    |dynamic_buffer|::release::<|rng|::MrzMathTerm>(move math_buf);
+                    res_m
+                }
+            }
+    };
+    outcome
+}
+
+// 2. `symbolic_check_saturating_cancellation` -> `ranges.omg::prove_guarded_saturating_cancellation`.
+machine try_symbolic_saturating_cancellation(
+    arena: @|sa|::SymbolicPropArena,
+    goal_prop_id: u32,
+    goal_node: |sa|::PropositionNode,
+    assumptions: @[u32],
+    axioms: @[u32]
+) -> bool8
+    reaches none
+{
+    let is_eq_or_le: bool8 = goal_node.kind == |sa|::PROP_NODE_EQUAL || goal_node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL;
+    let outcome: bool8 = match !is_eq_or_le {
+        true -> false,
+        false -> {
+            let direct_ok: bool8 = check_sat_oriented(arena, goal_prop_id, true, goal_node.a, goal_node.b, assumptions, axioms);
+            match direct_ok {
+                true -> true,
+                false ->
+                    goal_node.kind == |sa|::PROP_NODE_EQUAL && check_sat_oriented(arena, goal_prop_id, false, goal_node.b, goal_node.a, assumptions, axioms)
+            }
+        }
+    };
+    outcome
+
+    machine check_sat_oriented(
+        arena: @|sa|::SymbolicPropArena,
+        goal_prop_id: u32,
+        is_direct: bool8,
+        outer_id: u32,
+        target_id: u32,
+        assumptions: @[u32],
+        axioms: @[u32]
+    ) -> bool8
+        reaches none
+    {
+        let outer_l: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, outer_id);
+        let outer_sat_add: bool8 = outer_l.found && outer_l.node.kind == |st|::SCALAR_KIND_SATURATING_ADD;
+        let outer_sat_sub: bool8 = outer_l.found && outer_l.node.kind == |st|::SCALAR_KIND_SATURATING_SUBTRACT;
+        let outcome: bool8 = match !outer_sat_add && !outer_sat_sub {
+            true -> false,
+            false -> {
+                let inner_l: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, outer_l.node.a);
+                let ty_l: |sa|::IntTypeLookup = |sa|::symbolic_arena_get_int_type(arena, outer_l.node.aux);
+                match !inner_l.found || !ty_l.found || ty_l.row.carrier != |lp_val|::INT_CARRIER_FIXED || ty_l.row.sign != |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED
+                        || ty_l.row.bits == 0u16 || ty_l.row.bits > 64u16 {
+                    true -> false,
+                    false -> {
+                        let x_term: u32 = inner_l.node.a;
+                        let y_term: u32 = inner_l.node.b;
+                        let y_le_x: bool8 = outer_sat_add && inner_l.node.kind == |st|::SCALAR_KIND_SATURATING_SUBTRACT && prove_scalar_le_direct(
+                            arena,
+                            y_term,
+                            x_term,
+                            assumptions,
+                            axioms
+                        );
+                        let sum_le_max: bool8 = match outer_sat_sub && inner_l.node.kind == |st|::SCALAR_KIND_SATURATING_ADD {
+                            false -> false,
+                            true -> {
+                                let xb: SimpleScalarBounds = simple_scalar_interval(arena, x_term, assumptions, axioms);
+                                let yb: SimpleScalarBounds = simple_scalar_interval(arena, y_term, assumptions, axioms);
+                                let cmax: i128 = |rng|::carrier_max_i128(ty_l.row.bits as u32, false);
+                                xb.valid && yb.valid && xb.high <= cmax && yb.high <= cmax -| xb.high
+                            }
+                        };
+                        match is_direct {
+                            true -> symbolic_check_saturating_cancellation(arena, goal_prop_id, y_le_x, sum_le_max, true).proved,
+                            false ->
+                                |rng|::prove_guarded_saturating_cancellation(|rng|::SatCancelQuery {
+                                    goal_is_eq_or_le: true,
+                                    carrier_is_unsigned: true,
+                                    outer_is_sat_add: outer_sat_add,
+                                    outer_is_sat_sub: outer_sat_sub,
+                                    inner_is_sat_add: inner_l.node.kind == |st|::SCALAR_KIND_SATURATING_ADD,
+                                    inner_is_sat_sub: inner_l.node.kind == |st|::SCALAR_KIND_SATURATING_SUBTRACT,
+                                    target_matches_x: x_term == target_id,
+                                    operand_matches_inner: y_term == outer_l.node.b,
+                                    guard_y_le_x_proved: y_le_x,
+                                    guard_sum_le_max_proved: sum_le_max,
+                                    x_in_unsigned_range: true
+                                }).proved
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// 3. `ranges.omg::collect_offset_rooms_slice` + `prove_remaining_capacity_image`.
+machine try_symbolic_remaining_capacity(
+    arena: @|sa|::SymbolicPropArena,
+    goal_node: |sa|::PropositionNode,
+    assumptions: @[u32],
+    axioms: @[u32]
+) -> bool8
+    reaches none
+{
+    let is_le: bool8 = goal_node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL || goal_node.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL;
+    let outcome: bool8 = match !is_le {
+        true -> false,
+        false -> {
+            let lhs_scalar: u32 = match goal_node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL {
+                true -> goal_node.a,
+                false -> {
+                    let ml: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, goal_node.a);
+                    match ml.found && ml.node.kind == |st|::MATH_KIND_EMBED {
+                        true -> ml.node.a,
+                        false -> |sa|::SYMBOLIC_NONE
+                    }
+                }
+            };
+            let rhs_scalar: u32 = match goal_node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL {
+                true -> goal_node.b,
+                false -> {
+                    let ml: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, goal_node.b);
+                    match ml.found && ml.node.kind == |st|::MATH_KIND_EMBED {
+                        true -> ml.node.a,
+                        false -> |sa|::SYMBOLIC_NONE
+                    }
+                }
+            };
+            let add_l: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, lhs_scalar);
+            match !add_l.found || add_l.node.kind != |st|::SCALAR_KIND_EXACT_ADD || rhs_scalar == |sa|::SYMBOLIC_NONE {
+                true -> false,
+                false -> {
+                    let la_l: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, add_l.node.a);
+                    let lb_l: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, add_l.node.b);
+                    let l_is_val: bool8 = la_l.found && la_l.node.kind == |st|::SCALAR_KIND_VALUE;
+                    let r_is_val: bool8 = lb_l.found && lb_l.node.kind == |st|::SCALAR_KIND_VALUE;
+                    match !l_is_val && !r_is_val {
+                        true -> false,
+                        false -> {
+                            mutable gap_inputs: [|rng|::GapFactInput; 64];
+                            let g1: u64 = fill_gaps(arena, assumptions, 0u64, 0u64, @mutable gap_inputs[..], 0u64);
+                            let g2: u64 = fill_gaps(arena, axioms, 0u64, assumptions.length, @mutable gap_inputs[..], g1);
+                            mutable rooms: [|rng|::OffsetRoomRow; 32];
+                            let collected: |rng|::OffsetRoomCollectResult = |rng|::collect_offset_rooms_slice(
+                                l_is_val,
+                                la_l.node.a,
+                                add_l.node.a,
+                                r_is_val,
+                                lb_l.node.a,
+                                add_l.node.b,
+                                @gap_inputs[..],
+                                g2,
+                                @mutable rooms[..]
+                            );
+                            check_rooms(arena, @rooms[..], collected.count, @gap_inputs[..], g2, rhs_scalar, assumptions, axioms, 0u64)
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine fill_gaps(
+        arena: @|sa|::SymbolicPropArena,
+        prop_ids: @[u32],
+        cursor: u64,
+        base_idx: u64,
+        out_gaps: @mutable [|rng|::GapFactInput],
+        count: u64
+    ) -> u64
+        requires cursor <= prop_ids.length
+        requires count <= out_gaps.length
+        ensures result <= out_gaps.length
+        terminates by prop_ids.length - cursor
+        reaches none
+    {
+        let outcome: u64 = match cursor >= prop_ids.length || count >= out_gaps.length {
+            true -> count,
+            false -> {
+                let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, prop_ids[cursor]);
+                let is_ord: bool8 = pl.found && (pl.node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL || pl.node.kind == |sa|::PROP_NODE_LESS_THAN || pl.node.kind == |sa|::PROP_NODE_EQUAL);
+                let rhs_l: |sa|::ScalarNodeLookup = match is_ord {
+                    true -> |sa|::symbolic_arena_get_scalar(arena, pl.node.b),
+                    false -> |sa|::ScalarNodeLookup { found: false, node: |sa|::ScalarTermNode { .. } }
+                };
+                let is_sub: bool8 = rhs_l.found && rhs_l.node.kind == |st|::SCALAR_KIND_EXACT_SUBTRACT;
+                let base_l: |sa|::ScalarNodeLookup = match is_sub {
+                    true -> |sa|::symbolic_arena_get_scalar(arena, rhs_l.node.b),
+                    false -> |sa|::ScalarNodeLookup { found: false, node: |sa|::ScalarTermNode { .. } }
+                };
+                match is_sub && base_l.found && base_l.node.kind == |st|::SCALAR_KIND_VALUE {
+                    true -> {
+                        out_gaps[count] = |rng|::GapFactInput {
+                            fact_index: base_idx +| cursor,
+                            is_order_or_eq: true,
+                            lhs_term_id: pl.node.a,
+                            gap_is_exact_sub: true,
+                            gap_end_term_id: rhs_l.node.a,
+                            gap_base_value_id: base_l.node.a
+                        };
+                        fill_gaps(arena, prop_ids, cursor + 1u64, base_idx, out_gaps, count + 1u64)
+                    },
+                    false -> fill_gaps(arena, prop_ids, cursor + 1u64, base_idx, out_gaps, count)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine find_gap_lhs(
+        gaps: @[|rng|::GapFactInput],
+        gap_count: u64,
+        target_fact_idx: u64,
+        cursor: u64
+    ) -> u32
+        requires cursor <= gap_count
+        requires gap_count <= gaps.length
+        terminates by gap_count - cursor
+        reaches none
+    {
+        let outcome: u32 = match cursor >= gap_count {
+            true -> |sa|::SYMBOLIC_NONE,
+            false ->
+                match gaps[cursor].fact_index == target_fact_idx {
+                    true -> gaps[cursor].lhs_term_id,
+                    false -> find_gap_lhs(gaps, gap_count, target_fact_idx, cursor + 1u64)
+                }
+        };
+        outcome
+    }
+
+    machine check_rooms(
+        arena: @|sa|::SymbolicPropArena,
+        rooms: @[|rng|::OffsetRoomRow],
+        room_count: u64,
+        gaps: @[|rng|::GapFactInput],
+        gap_count: u64,
+        rhs_scalar: u32,
+        assumptions: @[u32],
+        axioms: @[u32],
+        cursor: u64
+    ) -> bool8
+        requires cursor <= room_count
+        requires room_count <= rooms.length
+        requires gap_count <= gaps.length
+        terminates by room_count - cursor
+        reaches none
+    {
+        let outcome: bool8 = match cursor >= room_count {
+            true -> false,
+            false -> {
+                let rm: |rng|::OffsetRoomRow = rooms[cursor];
+                let gap_lhs: u32 = find_gap_lhs(gaps, gap_count, rm.gap_fact_index, 0u64);
+                let off_ok: bool8 = gap_lhs != |sa|::SYMBOLIC_NONE && prove_scalar_le_direct(arena, rm.offset_term_id, gap_lhs, assumptions, axioms);
+                let end_direct: bool8 = off_ok && prove_scalar_le_direct(arena, rm.end_term_id, rhs_scalar, assumptions, axioms);
+                let end_lit: SimpleScalarBounds = scalar_inline_i128(arena, rm.end_term_id);
+                let end_iv: SimpleScalarBounds = simple_scalar_interval(arena, rm.end_term_id, assumptions, axioms);
+                let rhs_iv: SimpleScalarBounds = simple_scalar_interval(arena, rhs_scalar, assumptions, axioms);
+                let rem_res: |rng|::RemainingCapacityResult = |rng|::prove_remaining_capacity_image(
+                    cursor,
+                    off_ok,
+                    end_lit.valid,
+                    end_lit.high,
+                    end_iv.valid,
+                    end_iv.high
+                );
+                let hit: bool8 = end_direct || (rem_res.proved && rhs_iv.valid && rem_res.upper_bound <= rhs_iv.low);
+                match hit {
+                    true -> true,
+                    false -> check_rooms(arena, rooms, room_count, gaps, gap_count, rhs_scalar, assumptions, axioms, cursor + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// 4. `ranges.omg::propagate_wrapping_chain_direct` for bounded no-wrap unsigned wrapping chains.
+machine try_symbolic_wrapping_chain(
+    arena: @|sa|::SymbolicPropArena,
+    goal_node: |sa|::PropositionNode,
+    assumptions: @[u32],
+    axioms: @[u32]
+) -> bool8
+    reaches none
+{
+    let is_ord: bool8 = goal_node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL || goal_node.kind == |sa|::PROP_NODE_LESS_THAN;
+    let outcome: bool8 = match !is_ord {
+        true -> false,
+        false -> {
+            let strict: bool8 = goal_node.kind == |sa|::PROP_NODE_LESS_THAN;
+            let lb: SimpleScalarBounds = eval_wrapping_chain_bounds(arena, goal_node.a, assumptions, axioms);
+            let rb: SimpleScalarBounds = simple_scalar_interval(arena, goal_node.b, assumptions, axioms);
+            lb.valid && rb.valid && match strict {
+                true -> lb.high < rb.low,
+                false -> lb.high <= rb.low
+            }
+        }
+    };
+    outcome
+
+    machine eval_wrapping_chain_bounds(
+        arena: @|sa|::SymbolicPropArena,
+        term_id: u32,
+        assumptions: @[u32],
+        axioms: @[u32]
+    ) -> SimpleScalarBounds
+        reaches none
+    {
+        let none: SimpleScalarBounds = SimpleScalarBounds {
+            valid: false,
+            bits: 0u32,
+            is_signed: false,
+            low: 0i128,
+            high: 0i128
+        };
+        let def_id: u32 = find_scalar_def_both(arena, term_id, assumptions, axioms);
+        let expr_id: u32 = match def_id != |sa|::SYMBOLIC_NONE {
+            true -> def_id,
+            false -> term_id
+        };
+        let sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, expr_id);
+        let is_wadd: bool8 = sl.found && sl.node.kind == |st|::SCALAR_KIND_WRAPPING_ADD;
+        let is_wsub: bool8 = sl.found && sl.node.kind == |st|::SCALAR_KIND_WRAPPING_SUBTRACT;
+        let outcome: SimpleScalarBounds = match !is_wadd && !is_wsub {
+            true -> none,
+            false -> {
+                let ty_l: |sa|::IntTypeLookup = |sa|::symbolic_arena_get_int_type(arena, sl.node.aux);
+                match !ty_l.found || ty_l.row.carrier != |lp_val|::INT_CARRIER_FIXED || ty_l.row.sign != |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED
+                        || ty_l.row.bits == 0u16 || ty_l.row.bits > 64u16 {
+                    true -> none,
+                    false -> {
+                        let bits32: u32 = ty_l.row.bits as u32;
+                        let cmax: i128 = |rng|::carrier_max_i128(bits32, false);
+                        let ab: SimpleScalarBounds = simple_scalar_interval(arena, sl.node.a, assumptions, axioms);
+                        let bb: SimpleScalarBounds = simple_scalar_interval(arena, sl.node.b, assumptions, axioms);
+                        let op_tag: u8 = match is_wadd {
+                            true -> |rng|::OP_WRAP_ADD,
+                            false -> |rng|::OP_WRAP_SUB
+                        };
+                        let no_wrap: bool8 = ab.valid && bb.valid && match is_wadd {
+                            true -> ab.high <= cmax && bb.high <= cmax -| ab.high,
+                            false -> bb.high <= ab.low
+                        };
+                        let ops: [u8; 1] = [op_tag];
+                        let guards: [bool8; 1] = [no_wrap];
+                        let chain_res: |rng|::WrappingChainStepResult = |rng|::propagate_wrapping_chain_direct(@ops[..], @guards[..], 1u64);
+                        match !chain_res.proved_bounded {
+                            true -> none,
+                            false ->
+                                match is_wadd {
+                                    true -> SimpleScalarBounds {
+                                            valid: true,
+                                            bits: bits32,
+                                            is_signed: false,
+                                            low: ab.low +| bb.low,
+                                            high: ab.high +| bb.high
+                                        },
+                                    false -> SimpleScalarBounds {
+                                            valid: true,
+                                            bits: bits32,
+                                            is_signed: false,
+                                            low: ab.low -| bb.high,
+                                            high: ab.high -| bb.low
+                                        }
+                                }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// 5. `ranges.omg::compute_exact_shift_image` + `compute_cast_bound`.
+machine refine_shift_or_cast_interval(
+    arena: @|sa|::SymbolicPropArena,
+    term_id: u32,
+    assumptions: @[u32],
+    axioms: @[u32]
+) -> SimpleScalarBounds
+    reaches none
+{
+    let base: SimpleScalarBounds = simple_scalar_interval(arena, term_id, assumptions, axioms);
+    let def_id: u32 = find_scalar_def_both(arena, term_id, assumptions, axioms);
+    let expr_id: u32 = match def_id != |sa|::SYMBOLIC_NONE {
+        true -> def_id,
+        false -> term_id
+    };
+    let sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, expr_id);
+    let outcome: SimpleScalarBounds = match !sl.found || !base.valid {
+        true -> base,
+        false ->
+            match {
+                sl.node.kind == |st|::SCALAR_KIND_EXACT_SHIFT_LEFT || sl.node.kind == |st|::SCALAR_KIND_EXACT_SHIFT_RIGHT || sl.node.kind == |st|::SCALAR_KIND_WRAPPING_SHIFT_RIGHT -> {
+                    let vb: SimpleScalarBounds = simple_scalar_interval(arena, sl.node.a, assumptions, axioms);
+                    let cb: SimpleScalarBounds = simple_scalar_interval(arena, sl.node.b, assumptions, axioms);
+                    let is_shr: bool8 = sl.node.kind != |st|::SCALAR_KIND_EXACT_SHIFT_LEFT;
+                    match vb.valid && cb.valid && cb.low >= 0i128 && cb.low <= cb.high && cb.high <= 64i128 {
+                        false -> base,
+                        true -> {
+                            let sr: |rng|::ShiftImageResult = |rng|::compute_exact_shift_image(
+                                is_shr,
+                                base.bits,
+                                base.is_signed,
+                                vb.low,
+                                vb.high,
+                                cb.low as u64,
+                                cb.high as u64
+                            );
+                            match sr.valid {
+                                true ->
+                                    SimpleScalarBounds {
+                                        valid: true,
+                                        bits: base.bits,
+                                        is_signed: base.is_signed,
+                                        low: match sr.low > base.low {
+                                            true -> sr.low,
+                                            false -> base.low
+                                        },
+                                        high: match sr.high < base.high {
+                                            true -> sr.high,
+                                            false -> base.high
+                                        }
+                                    },
+                                false -> base
+                            }
+                        }
+                    }
+                },
+                sl.node.kind == |st|::SCALAR_KIND_INTEGER_WIDEN || sl.node.kind == |st|::SCALAR_KIND_INTEGER_EXACT_CAST -> {
+                    let sb: SimpleScalarBounds = simple_scalar_interval(arena, sl.node.a, assumptions, axioms);
+                    match !sb.valid {
+                        true -> base,
+                        false -> {
+                            let cr: |rng|::CastBoundResult = |rng|::compute_cast_bound(sb.bits, sb.is_signed, base.bits, base.is_signed, sb.low, sb.high);
+                            match cr.valid {
+                                true ->
+                                    SimpleScalarBounds {
+                                        valid: true,
+                                        bits: base.bits,
+                                        is_signed: base.is_signed,
+                                        low: match cr.low > base.low {
+                                            true -> cr.low,
+                                            false -> base.low
+                                        },
+                                        high: match cr.high < base.high {
+                                            true -> cr.high,
+                                            false -> base.high
+                                        }
+                                    },
+                                false -> base
+                            }
+                        }
+                    }
+                },
+                _ -> base
+            }
+    };
+    outcome
+}
+
+machine try_symbolic_shift_or_cast_order(
+    arena: @|sa|::SymbolicPropArena,
+    goal_node: |sa|::PropositionNode,
+    assumptions: @[u32],
+    axioms: @[u32]
+) -> bool8
+    reaches none
+{
+    let is_ord: bool8 = goal_node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL || goal_node.kind == |sa|::PROP_NODE_LESS_THAN;
+    let outcome: bool8 = match !is_ord {
+        true -> false,
+        false -> {
+            let strict: bool8 = goal_node.kind == |sa|::PROP_NODE_LESS_THAN;
+            let lb: SimpleScalarBounds = refine_shift_or_cast_interval(arena, goal_node.a, assumptions, axioms);
+            let rb: SimpleScalarBounds = refine_shift_or_cast_interval(arena, goal_node.b, assumptions, axioms);
+            lb.valid && rb.valid && lb.low <= lb.high && rb.low <= rb.high && match strict {
+                true -> lb.high < rb.low,
+                false -> lb.high <= rb.low
+            }
+        }
+    };
+    outcome
+}
+
+public machine symbolic_prove_ranges_goal(
+    arena: @|sa|::SymbolicPropArena,
+    goal_prop_id: u32,
+    assumptions: @[u32],
+    axioms: @[u32]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let gl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, goal_prop_id);
+    let outcome: bool8 = match !gl.found {
+        true -> false,
+        false ->
+            match {
+                try_symbolic_math_remainder_zero(arena, gl.node, assumptions, axioms) -> true,
+                try_symbolic_saturating_cancellation(arena, goal_prop_id, gl.node, assumptions, axioms) -> true,
+                try_symbolic_remaining_capacity(arena, gl.node, assumptions, axioms) -> true,
+                try_symbolic_wrapping_chain(arena, gl.node, assumptions, axioms) -> true,
+                try_symbolic_shift_or_cast_order(arena, gl.node, assumptions, axioms) -> true,
+                _ -> false
             }
     };
     outcome

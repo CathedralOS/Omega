@@ -1,10 +1,17 @@
 // Tests for Stage 06 premise-order CSR difference graph and counterexample solver.
 
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {lowered_program_names}/values/values.omg as lp_val;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use comparison.omg as cmp;
 use counterexample.omg;
+use order.omg as ord;
 use premise_order.omg;
 
 public trait OrderingTests {
     machine run()
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
@@ -1315,4 +1322,245 @@ public machine test_order_evidence_and_eval_proposition_twins()
     assert_true(|counterexample|::floor_allows_closed_comparison(2u64, @props[..], 4u64, @terms[..], @mutable term_ok[..], 8u64));
     let bad_props: [|counterexample|::EvalPropNode; 1] = [|counterexample|::EvalPropNode { kind: |counterexample|::EVAL_PROP_MATH_LT, left: 0u64, right: 3u64, member_start: 0u64, member_count: 0u64 }];
     assert_true(!|counterexample|::floor_allows_closed_comparison(0u64, @bad_props[..], 4u64, @terms[..], @mutable term_ok[..], 8u64));
+}
+
+// Positive + negative fail-closed twins for P1-S06B-WIRE-ARITH (Matrix 6B.6a):
+// - `order.omg`: `unfolded_arithmetic_order`, `summand_product_order`,
+//   `product_premise_order`, `mathematical_transitive_order`, `translated_exact_math_order`
+// - `comparison.omg`: `below_compound`, `upper_subterm`, `compound_order_step`
+public machine test_p1_s06b_order_and_comparison_parity_twins()
+    satisfies OrderingTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            assert_true(false);
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } -> {
+            mutable arena: |sa|::SymbolicPropArena = move arena_init;
+            match |cmp|::comparison_scratch_create() {
+                |cmp|::ComparisonScratchCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move arena);
+                    assert_true(false);
+                },
+                |cmp|::ComparisonScratchCreateOutcome::Ok { scratch as scratch_init } -> {
+                    mutable cmp_scratch: |cmp|::ComparisonScratch = move scratch_init;
+
+                    let u64_int: u32 = |sa|::symbolic_arena_intern_int_type(
+                        @mutable arena,
+                        |sa|::IntTypeRow {
+                            carrier: |lp_val|::INT_CARRIER_FIXED,
+                            sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                            bits: 64u16
+                        }
+                    );
+                    let u64_ty: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                        @mutable arena,
+                        |sa|::ScalarTypeRow {
+                            kind: |lp_val|::SCALAR_TYPE_INTEGER,
+                            int_carrier: |lp_val|::INT_CARRIER_FIXED,
+                            int_sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                            float_format: 0u8,
+                            int_bits: 64u16,
+                            callable_contract_id: 0u64
+                        }
+                    );
+                    let i64_int: u32 = |sa|::symbolic_arena_intern_int_type(
+                        @mutable arena,
+                        |sa|::IntTypeRow {
+                            carrier: |lp_val|::INT_CARRIER_FIXED,
+                            sign: |lp_val|::SYMBOLIC_INT_SIGN_SIGNED,
+                            bits: 64u16
+                        }
+                    );
+                    let i64_ty: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                        @mutable arena,
+                        |sa|::ScalarTypeRow {
+                            kind: |lp_val|::SCALAR_TYPE_INTEGER,
+                            int_carrier: |lp_val|::INT_CARRIER_FIXED,
+                            int_sign: |lp_val|::SYMBOLIC_INT_SIGN_SIGNED,
+                            float_format: 0u8,
+                            int_bits: 64u16,
+                            callable_contract_id: 0u64
+                        }
+                    );
+
+                    // Shared scalar values & literals.
+                    let vx: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 1u32, u64_ty);
+                    let vy: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 2u32, u64_ty);
+                    let vc: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 3u32, u64_ty);
+                    let vd: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 4u32, u64_ty);
+                    let v1: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 5u32, u64_ty);
+                    let v2: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 6u32, u64_ty);
+                    let vwrap: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 7u32, u64_ty);
+                    let sx_i64: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 8u32, i64_ty);
+                    let sy_i64: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 9u32, i64_ty);
+                    let sc_i64: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 10u32, i64_ty);
+
+                    let lit_1: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_int, 1u64, false);
+                    let lit_2: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_int, 2u64, false);
+                    let lit_10: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_int, 10u64, false);
+                    let lit_20: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_int, 20u64, false);
+
+                    // 1. `unfolded_arithmetic_order` positive (depth-2 exact add) + negative (wrapping def).
+                    let x_plus_1: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_EXACT_ADD, vx, lit_1, u64_int);
+                    let v1_plus_2: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_EXACT_ADD, v1, lit_2, u64_int);
+                    let w_add: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_WRAPPING_ADD, vx, lit_1, u64_int);
+                    let p_x_le_10: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, vx, lit_10);
+                    let p_v1_def: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, v1, x_plus_1);
+                    let p_v2_def: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, v2, v1_plus_2);
+                    let p_vw_def: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, vwrap, w_add);
+                    let g_unfold_ok: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, v2, lit_20);
+                    let g_unfold_bad: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, vwrap, lit_20);
+                    let unfold_facts: [|ord|::OrderFactRow; 4] = [
+                        |ord|::OrderFactRow { prop_id: p_x_le_10, source_id: 1u32, is_axiom: false },
+                        |ord|::OrderFactRow { prop_id: p_v1_def, source_id: 2u32, is_axiom: true },
+                        |ord|::OrderFactRow { prop_id: p_v2_def, source_id: 3u32, is_axiom: true },
+                        |ord|::OrderFactRow { prop_id: p_vw_def, source_id: 4u32, is_axiom: true }
+                    ];
+                    let res_u_ok: |ord|::OrderProofOutcome = |ord|::unfolded_arithmetic_order(
+                        @arena,
+                        @unfold_facts[..],
+                        g_unfold_ok,
+                        @mutable cmp_scratch.order_scratch
+                    );
+                    let res_u_bad: |ord|::OrderProofOutcome = |ord|::unfolded_arithmetic_order(
+                        @arena,
+                        @unfold_facts[..],
+                        g_unfold_bad,
+                        @mutable cmp_scratch.order_scratch
+                    );
+                    assert_true(res_u_ok.proved && !res_u_bad.proved);
+
+                    // 2. `summand_product_order` + `product_premise_order` positive & negative twins.
+                    let m_acc: u32 = |sa|::symbolic_arena_intern_math_value(@mutable arena, u64_int, 100u32);
+                    let m_n: u32 = |sa|::symbolic_arena_intern_math_value(@mutable arena, u64_int, 101u32);
+                    let m_k: u32 = |sa|::symbolic_arena_intern_math_value(@mutable arena, u64_int, 102u32);
+                    let m_lim: u32 = |sa|::symbolic_arena_intern_math_value(@mutable arena, u64_int, 103u32);
+                    let m_sn: u32 = |sa|::symbolic_arena_intern_math_value(@mutable arena, i64_int, 104u32);
+                    let m_2: u32 = |sa|::symbolic_arena_intern_math_literal_inline(@mutable arena, 2u64, false);
+                    let m_2n: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable arena, |st|::MATH_KIND_MULTIPLY, m_2, m_n);
+                    let m_kn: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable arena, |st|::MATH_KIND_MULTIPLY, m_k, m_n);
+                    let m_acc_2n: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable arena, |st|::MATH_KIND_ADD, m_acc, m_2n);
+                    let m_acc_kn: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable arena, |st|::MATH_KIND_ADD, m_acc, m_kn);
+                    let m_2sn: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable arena, |st|::MATH_KIND_MULTIPLY, m_2, m_sn);
+                    let m_ksn: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable arena, |st|::MATH_KIND_MULTIPLY, m_k, m_sn);
+                    let m_acc_2sn: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable arena, |st|::MATH_KIND_ADD, m_acc, m_2sn);
+                    let m_acc_ksn: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable arena, |st|::MATH_KIND_ADD, m_acc, m_ksn);
+
+                    let p_2_le_k: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, m_2, m_k);
+                    let p_acc_kn_le_lim: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, m_acc_kn, m_lim);
+                    let g_sp_ok: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, m_acc_2n, m_acc_kn);
+                    let g_sp_bad: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, m_acc_2sn, m_acc_ksn);
+                    let g_pp_ok: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, m_acc_2n, m_lim);
+                    let g_pp_bad: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, m_acc_2sn, m_lim);
+                    let prod_facts: [|ord|::OrderFactRow; 2] = [
+                        |ord|::OrderFactRow { prop_id: p_2_le_k, source_id: 10u32, is_axiom: false },
+                        |ord|::OrderFactRow { prop_id: p_acc_kn_le_lim, source_id: 11u32, is_axiom: false }
+                    ];
+                    let res_sp_ok: |ord|::OrderProofOutcome = |ord|::summand_product_order(@arena, @prod_facts[..], g_sp_ok, @mutable cmp_scratch.order_scratch);
+                    let res_sp_bad: |ord|::OrderProofOutcome = |ord|::summand_product_order(
+                        @arena,
+                        @prod_facts[..],
+                        g_sp_bad,
+                        @mutable cmp_scratch.order_scratch
+                    );
+                    let res_pp_ok: |ord|::OrderProofOutcome = |ord|::product_premise_order(@arena, @prod_facts[..], g_pp_ok, @mutable cmp_scratch.order_scratch);
+                    let res_pp_bad: |ord|::OrderProofOutcome = |ord|::product_premise_order(
+                        @arena,
+                        @prod_facts[..],
+                        g_pp_bad,
+                        @mutable cmp_scratch.order_scratch
+                    );
+                    assert_true(res_sp_ok.proved && !res_sp_bad.proved && res_pp_ok.proved && !res_pp_bad.proved);
+
+                    // 3. `mathematical_transitive_order` positive (`a < m <= lim => a < lim`) + negative (non-strict for `<`).
+                    let p_n_lt_k: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable arena, |sa|::PROP_NODE_MATH_LESS_THAN, m_n, m_k);
+                    let p_k_le_lim: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, m_k, m_lim);
+                    let p_n_le_k: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, m_n, m_k);
+                    let g_tr_lt: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable arena, |sa|::PROP_NODE_MATH_LESS_THAN, m_n, m_lim);
+                    let tr_ok_facts: [|ord|::OrderFactRow; 2] = [
+                        |ord|::OrderFactRow { prop_id: p_n_lt_k, source_id: 20u32, is_axiom: false },
+                        |ord|::OrderFactRow { prop_id: p_k_le_lim, source_id: 21u32, is_axiom: false }
+                    ];
+                    let tr_bad_facts: [|ord|::OrderFactRow; 2] = [
+                        |ord|::OrderFactRow { prop_id: p_n_le_k, source_id: 22u32, is_axiom: false },
+                        |ord|::OrderFactRow { prop_id: p_k_le_lim, source_id: 23u32, is_axiom: false }
+                    ];
+                    let res_tr_ok: |ord|::OrderProofOutcome = |ord|::mathematical_transitive_order(
+                        @arena,
+                        @tr_ok_facts[..],
+                        g_tr_lt,
+                        @mutable cmp_scratch.order_scratch
+                    );
+                    let res_tr_bad: |ord|::OrderProofOutcome = |ord|::mathematical_transitive_order(
+                        @arena,
+                        @tr_bad_facts[..],
+                        g_tr_lt,
+                        @mutable cmp_scratch.order_scratch
+                    );
+                    assert_true(res_tr_ok.proved && !res_tr_bad.proved);
+
+                    // 4. `translated_exact_math_order` positive (subtract antitonicity: x <= y && d <= c => (x - c) <= (y - d))
+                    //    + negative (reversed offset order fails closed).
+                    let sub_xc: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_EXACT_SUBTRACT, vx, vc, u64_int);
+                    let sub_yd: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_EXACT_SUBTRACT, vy, vd, u64_int);
+                    let p_x_le_y: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, vx, vy);
+                    let p_d_le_c: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, vd, vc);
+                    let p_c_le_d: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, vc, vd);
+                    let p_v1_sub: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, v1, sub_xc);
+                    let p_v2_sub: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, v2, sub_yd);
+                    let m_v1: u32 = |sa|::symbolic_arena_intern_math_embed(@mutable arena, v1);
+                    let m_v2: u32 = |sa|::symbolic_arena_intern_math_embed(@mutable arena, v2);
+                    let g_tx_le: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, m_v1, m_v2);
+                    let tx_ok_facts: [|ord|::OrderFactRow; 4] = [
+                        |ord|::OrderFactRow { prop_id: p_x_le_y, source_id: 30u32, is_axiom: false },
+                        |ord|::OrderFactRow { prop_id: p_d_le_c, source_id: 31u32, is_axiom: false },
+                        |ord|::OrderFactRow { prop_id: p_v1_sub, source_id: 32u32, is_axiom: true },
+                        |ord|::OrderFactRow { prop_id: p_v2_sub, source_id: 33u32, is_axiom: true }
+                    ];
+                    let tx_bad_facts: [|ord|::OrderFactRow; 4] = [
+                        |ord|::OrderFactRow { prop_id: p_x_le_y, source_id: 30u32, is_axiom: false },
+                        |ord|::OrderFactRow { prop_id: p_c_le_d, source_id: 31u32, is_axiom: false },
+                        |ord|::OrderFactRow { prop_id: p_v1_sub, source_id: 32u32, is_axiom: true },
+                        |ord|::OrderFactRow { prop_id: p_v2_sub, source_id: 33u32, is_axiom: true }
+                    ];
+                    let res_tx_ok: |ord|::OrderProofOutcome = |ord|::translated_exact_math_order(
+                        @arena,
+                        @tx_ok_facts[..],
+                        g_tx_le,
+                        @mutable cmp_scratch.order_scratch
+                    );
+                    let res_tx_bad: |ord|::OrderProofOutcome = |ord|::translated_exact_math_order(
+                        @arena,
+                        @tx_bad_facts[..],
+                        g_tx_le,
+                        @mutable cmp_scratch.order_scratch
+                    );
+                    assert_true(res_tx_ok.proved && !res_tx_bad.proved);
+
+                    // 5. `comparison.omg`: `below_compound`, `upper_subterm`, `compound_order_step`
+                    //    Positive: unsigned `x + c <= y - 1` proves `x < y` via `compare_goal`.
+                    //    Negative: signed `sx + sc <= sy` WITHOUT `sc >= 0` MUST NOT prove `sx <= sy`!
+                    let u_add_xc: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_EXACT_ADD, vx, vc, u64_int);
+                    let u_sub_y1: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_EXACT_SUBTRACT, vy, lit_1, u64_int);
+                    let p_cmp_pos: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, u_add_xc, u_sub_y1);
+                    let g_cmp_pos: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, vx, vy);
+                    let cmp_pos_facts: [|ord|::OrderFactRow; 1] = [|ord|::OrderFactRow { prop_id: p_cmp_pos, source_id: 40u32, is_axiom: false }];
+                    let res_cmp_pos: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @cmp_pos_facts[..], g_cmp_pos, @mutable cmp_scratch);
+
+                    let s_add_xc: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_EXACT_ADD, sx_i64, sc_i64, i64_int);
+                    let p_cmp_neg: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, s_add_xc, sy_i64);
+                    let g_cmp_neg: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, sx_i64, sy_i64);
+                    let cmp_neg_facts: [|ord|::OrderFactRow; 1] = [|ord|::OrderFactRow { prop_id: p_cmp_neg, source_id: 41u32, is_axiom: false }];
+                    let res_cmp_neg: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @cmp_neg_facts[..], g_cmp_neg, @mutable cmp_scratch);
+                    assert_true(res_cmp_pos.proved && !res_cmp_neg.proved);
+
+                    |cmp|::comparison_scratch_release(move cmp_scratch);
+                    |sa|::symbolic_arena_release(move arena);
+                }
+            };
+        }
+    };
 }

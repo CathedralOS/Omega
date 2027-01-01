@@ -35,6 +35,10 @@ public const ORDER_RULE_CAST_MONOTONE: u8 = 11u8;
 public const ORDER_RULE_MATH_INTERVAL: u8 = 12u8;
 public const ORDER_RULE_MATH_TRANSITIVE: u8 = 13u8;
 public const ORDER_RULE_CARRIER_BOUNDS: u8 = 14u8;
+public const ORDER_RULE_UNFOLDED_ARITHMETIC: u8 = 15u8;
+public const ORDER_RULE_SUMMAND_PRODUCT: u8 = 16u8;
+public const ORDER_RULE_PRODUCT_PREMISE: u8 = 17u8;
+public const ORDER_RULE_TRANSLATED_EXACT: u8 = 18u8;
 
 public const ORDER_EVAL_NODE_BUDGET: u32 = 256u32;
 
@@ -2482,6 +2486,1050 @@ public machine mathematical_bound_order(
     outcome
 }
 
+// ---------------------------------------------------------------------------
+// 5b. `unfolded_arithmetic_order`, `summand_product_order`, `product_premise_order`,
+//     `mathematical_transitive_order`, and `translated_exact_math_order`
+//     (1:1 port of `source-rust/.../ordering/order.rs:120-239, 1349-1779`).
+// ---------------------------------------------------------------------------
+
+data TranslatedDefLookup [copy] {
+    found: bool8;
+    is_add: bool8;
+    base_scalar: u32;
+    offset_scalar: u32;
+    source_id: u32;
+}
+
+machine is_exact_unfoldable_scalar_op(
+    kind: u8
+) -> bool8
+    reaches none
+{
+    kind == |st|::SCALAR_KIND_EXACT_ADD || kind == |st|::SCALAR_KIND_EXACT_SUBTRACT || kind == |st|::SCALAR_KIND_EXACT_MULTIPLY
+}
+
+machine can_unfold_exact_operand(
+    arena: @|sa|::SymbolicPropArena,
+    facts: @[OrderFactRow],
+    term_id: u32,
+    hops: u32
+) -> bool8
+    terminates by hops
+    reaches none
+{
+    let outcome: bool8 = match hops == 0u32 {
+        true -> false,
+        false -> {
+            let looked: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term_id);
+            match !looked.found {
+                true -> false,
+                false -> {
+                    let kind: u8 = looked.node.kind;
+                    match {
+                        is_exact_unfoldable_scalar_op(kind) -> true,
+                        kind == |st|::SCALAR_KIND_INTEGER_EXACT_CAST -> {
+                            let inner: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, looked.node.a);
+                            inner.found && inner.node.kind == |st|::SCALAR_KIND_INTEGER
+                        },
+                        kind == |st|::SCALAR_KIND_VALUE -> {
+                            let def_l: TermDefLookup = find_value_definition(arena, facts, term_id);
+                            match !def_l.found || def_l.rhs_term_id == term_id {
+                                true -> false,
+                                false -> {
+                                    let rhs_l: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, def_l.rhs_term_id);
+                                    match !rhs_l.found {
+                                        true -> false,
+                                        false ->
+                                            match {
+                                                is_exact_unfoldable_scalar_op(rhs_l.node.kind) -> true,
+                                                rhs_l.node.kind == |st|::SCALAR_KIND_VALUE ->
+                                                    can_unfold_exact_operand(arena, facts, def_l.rhs_term_id, hops - 1u32),
+                                                _ -> false
+                                            }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> false
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine resolve_exact_scalar_def(
+    arena: @|sa|::SymbolicPropArena,
+    facts: @[OrderFactRow],
+    term_id: u32,
+    hops: u32
+) -> TermDefLookup
+    terminates by hops
+    reaches none
+{
+    let outcome: TermDefLookup = match hops == 0u32 {
+        true -> TermDefLookup { found: false, rhs_term_id: term_id, source_id: 0u32 },
+        false -> {
+            let looked: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term_id);
+            match !looked.found || looked.node.kind != |st|::SCALAR_KIND_VALUE {
+                true -> TermDefLookup { found: false, rhs_term_id: term_id, source_id: 0u32 },
+                false -> {
+                    let def_l: TermDefLookup = find_value_definition(arena, facts, term_id);
+                    match !def_l.found || def_l.rhs_term_id == term_id {
+                        true -> TermDefLookup { found: false, rhs_term_id: term_id, source_id: 0u32 },
+                        false -> {
+                            let rhs_l: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, def_l.rhs_term_id);
+                            match rhs_l.found && rhs_l.node.kind == |st|::SCALAR_KIND_VALUE {
+                                true -> resolve_exact_scalar_def(arena, facts, def_l.rhs_term_id, hops - 1u32),
+                                false -> def_l
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine combine_exact_mul_intervals(
+    left_iv: ExactInterval,
+    right_iv: ExactInterval
+) -> ExactInterval
+    reaches none
+{
+    let base: ExactInterval = empty_exact_interval();
+    let outcome: ExactInterval = match !left_iv.has_lower || !left_iv.has_upper || !right_iv.has_lower || !right_iv.has_upper {
+        true -> base,
+        false -> {
+            let p0: OptI128 = checked_mul_i128(left_iv.lower, right_iv.lower);
+            let p1: OptI128 = checked_mul_i128(left_iv.lower, right_iv.upper);
+            let p2: OptI128 = checked_mul_i128(left_iv.upper, right_iv.lower);
+            let p3: OptI128 = checked_mul_i128(left_iv.upper, right_iv.upper);
+            match !p0.present || !p1.present || !p2.present || !p3.present {
+                true -> base,
+                false -> {
+                    let min01: i128 = match p0.value <= p1.value {
+                        true -> p0.value,
+                        false -> p1.value
+                    };
+                    let min23: i128 = match p2.value <= p3.value {
+                        true -> p2.value,
+                        false -> p3.value
+                    };
+                    let lo: i128 = match min01 <= min23 {
+                        true -> min01,
+                        false -> min23
+                    };
+                    let max01: i128 = match p0.value >= p1.value {
+                        true -> p0.value,
+                        false -> p1.value
+                    };
+                    let max23: i128 = match p2.value >= p3.value {
+                        true -> p2.value,
+                        false -> p3.value
+                    };
+                    let hi: i128 = match max01 >= max23 {
+                        true -> max01,
+                        false -> max23
+                    };
+                    ExactInterval {
+                        has_lower: true,
+                        has_upper: true,
+                        lower: lo,
+                        upper: hi,
+                        lower_source: left_iv.lower_source,
+                        upper_source: left_iv.upper_source
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine unfolded_scalar_interval_step(
+    arena: @|sa|::SymbolicPropArena,
+    facts: @[OrderFactRow],
+    term_id: u32,
+    scratch: @mutable OrderScratch
+) -> ExactInterval
+    reaches |virtual_memory|::OsPageMemory
+{
+    let direct_iv: ExactInterval = scalar_term_interval(arena, facts, term_id, scratch);
+    let def_l: TermDefLookup = resolve_exact_scalar_def(arena, facts, term_id, 8u32);
+    let expr_id: u32 = match def_l.found {
+        true -> def_l.rhs_term_id,
+        false -> term_id
+    };
+    let expr_l: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, expr_id);
+    let outcome: ExactInterval = match !expr_l.found {
+        true -> direct_iv,
+        false -> {
+            let kind: u8 = expr_l.node.kind;
+            match {
+                kind == |st|::SCALAR_KIND_EXACT_ADD -> {
+                    let left_iv: ExactInterval = scalar_term_interval(arena, facts, expr_l.node.a, scratch);
+                    let right_iv: ExactInterval = scalar_term_interval(arena, facts, expr_l.node.b, scratch);
+                    let lo_sum: OptI128 = match left_iv.has_lower && right_iv.has_lower {
+                        true -> checked_add_i128(left_iv.lower, right_iv.lower),
+                        false -> OptI128 { present: false, value: 0i128 }
+                    };
+                    let hi_sum: OptI128 = match left_iv.has_upper && right_iv.has_upper {
+                        true -> checked_add_i128(left_iv.upper, right_iv.upper),
+                        false -> OptI128 { present: false, value: 0i128 }
+                    };
+                    intersect_intervals(
+                        direct_iv,
+                        ExactInterval {
+                            has_lower: lo_sum.present,
+                            has_upper: hi_sum.present,
+                            lower: lo_sum.value,
+                            upper: hi_sum.value,
+                            lower_source: def_l.source_id,
+                            upper_source: def_l.source_id
+                        }
+                    )
+                },
+                kind == |st|::SCALAR_KIND_EXACT_SUBTRACT -> {
+                    let left_iv: ExactInterval = scalar_term_interval(arena, facts, expr_l.node.a, scratch);
+                    let right_iv: ExactInterval = scalar_term_interval(arena, facts, expr_l.node.b, scratch);
+                    let lo_diff: OptI128 = match left_iv.has_lower && right_iv.has_upper {
+                        true -> checked_sub_i128(left_iv.lower, right_iv.upper),
+                        false -> OptI128 { present: false, value: 0i128 }
+                    };
+                    let hi_diff: OptI128 = match left_iv.has_upper && right_iv.has_lower {
+                        true -> checked_sub_i128(left_iv.upper, right_iv.lower),
+                        false -> OptI128 { present: false, value: 0i128 }
+                    };
+                    intersect_intervals(
+                        direct_iv,
+                        ExactInterval {
+                            has_lower: lo_diff.present,
+                            has_upper: hi_diff.present,
+                            lower: lo_diff.value,
+                            upper: hi_diff.value,
+                            lower_source: def_l.source_id,
+                            upper_source: def_l.source_id
+                        }
+                    )
+                },
+                kind == |st|::SCALAR_KIND_EXACT_MULTIPLY -> {
+                    let left_iv: ExactInterval = scalar_term_interval(arena, facts, expr_l.node.a, scratch);
+                    let right_iv: ExactInterval = scalar_term_interval(arena, facts, expr_l.node.b, scratch);
+                    intersect_intervals(direct_iv, combine_exact_mul_intervals(left_iv, right_iv))
+                },
+                kind == |st|::SCALAR_KIND_INTEGER_EXACT_CAST -> {
+                    let lit: OptI128 = scalar_int_literal_i128(arena, expr_l.node.a);
+                    match lit.present {
+                        true ->
+                            intersect_intervals(
+                                direct_iv,
+                                ExactInterval {
+                                    has_lower: true,
+                                    has_upper: true,
+                                    lower: lit.value,
+                                    upper: lit.value,
+                                    lower_source: def_l.source_id,
+                                    upper_source: def_l.source_id
+                                }
+                            ),
+                        false -> direct_iv
+                    }
+                },
+                _ -> direct_iv
+            }
+        }
+    };
+    outcome
+}
+
+machine unfolded_scalar_interval(
+    arena: @|sa|::SymbolicPropArena,
+    facts: @[OrderFactRow],
+    term_id: u32,
+    depth: u32,
+    scratch: @mutable OrderScratch
+) -> ExactInterval
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ExactInterval = match {
+        depth == 0u32 -> scalar_term_interval(arena, facts, term_id, scratch),
+        depth == 1u32 -> unfolded_scalar_interval_step(arena, facts, term_id, scratch),
+        _ -> {
+            let direct_iv: ExactInterval = unfolded_scalar_interval_step(arena, facts, term_id, scratch);
+            let def_l: TermDefLookup = resolve_exact_scalar_def(arena, facts, term_id, 8u32);
+            let expr_id: u32 = match def_l.found {
+                true -> def_l.rhs_term_id,
+                false -> term_id
+            };
+            let expr_l: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, expr_id);
+            match !expr_l.found {
+                true -> direct_iv,
+                false -> {
+                    let kind: u8 = expr_l.node.kind;
+                    match {
+                        kind == |st|::SCALAR_KIND_EXACT_ADD -> {
+                            let left_iv: ExactInterval = unfolded_scalar_interval_step(arena, facts, expr_l.node.a, scratch);
+                            let right_iv: ExactInterval = unfolded_scalar_interval_step(arena, facts, expr_l.node.b, scratch);
+                            let lo_sum: OptI128 = match left_iv.has_lower && right_iv.has_lower {
+                                true -> checked_add_i128(left_iv.lower, right_iv.lower),
+                                false -> OptI128 { present: false, value: 0i128 }
+                            };
+                            let hi_sum: OptI128 = match left_iv.has_upper && right_iv.has_upper {
+                                true -> checked_add_i128(left_iv.upper, right_iv.upper),
+                                false -> OptI128 { present: false, value: 0i128 }
+                            };
+                            intersect_intervals(
+                                direct_iv,
+                                ExactInterval {
+                                    has_lower: lo_sum.present,
+                                    has_upper: hi_sum.present,
+                                    lower: lo_sum.value,
+                                    upper: hi_sum.value,
+                                    lower_source: def_l.source_id,
+                                    upper_source: def_l.source_id
+                                }
+                            )
+                        },
+                        kind == |st|::SCALAR_KIND_EXACT_SUBTRACT -> {
+                            let left_iv: ExactInterval = unfolded_scalar_interval_step(arena, facts, expr_l.node.a, scratch);
+                            let right_iv: ExactInterval = unfolded_scalar_interval_step(arena, facts, expr_l.node.b, scratch);
+                            let lo_diff: OptI128 = match left_iv.has_lower && right_iv.has_upper {
+                                true -> checked_sub_i128(left_iv.lower, right_iv.upper),
+                                false -> OptI128 { present: false, value: 0i128 }
+                            };
+                            let hi_diff: OptI128 = match left_iv.has_upper && right_iv.has_lower {
+                                true -> checked_sub_i128(left_iv.upper, right_iv.lower),
+                                false -> OptI128 { present: false, value: 0i128 }
+                            };
+                            intersect_intervals(
+                                direct_iv,
+                                ExactInterval {
+                                    has_lower: lo_diff.present,
+                                    has_upper: hi_diff.present,
+                                    lower: lo_diff.value,
+                                    upper: hi_diff.value,
+                                    lower_source: def_l.source_id,
+                                    upper_source: def_l.source_id
+                                }
+                            )
+                        },
+                        kind == |st|::SCALAR_KIND_EXACT_MULTIPLY -> {
+                            let left_iv: ExactInterval = unfolded_scalar_interval_step(arena, facts, expr_l.node.a, scratch);
+                            let right_iv: ExactInterval = unfolded_scalar_interval_step(arena, facts, expr_l.node.b, scratch);
+                            intersect_intervals(direct_iv, combine_exact_mul_intervals(left_iv, right_iv))
+                        },
+                        _ -> direct_iv
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine prove_scalar_subgoal_order(
+    arena: @|sa|::SymbolicPropArena,
+    facts: @[OrderFactRow],
+    left_term: u32,
+    right_term: u32,
+    strict: bool8,
+    depth: u32,
+    scratch: @mutable OrderScratch
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u32 = match !strict && left_term == right_term {
+        true -> 1u32,
+        false -> {
+            let direct: u32 = find_scalar_order_fact(arena, facts, left_term, right_term, strict);
+            match direct != 0u32 {
+                true -> direct,
+                false -> {
+                    let left_iv: ExactInterval = unfolded_scalar_interval(arena, facts, left_term, depth, scratch);
+                    let right_iv: ExactInterval = unfolded_scalar_interval(arena, facts, right_term, depth, scratch);
+                    let sep: bool8 = left_iv.has_upper && right_iv.has_lower && match strict {
+                        true -> left_iv.upper < right_iv.lower,
+                        false -> left_iv.upper <= right_iv.lower
+                    };
+                    match sep {
+                        true ->
+                            match left_iv.upper_source != 0u32 {
+                                true -> left_iv.upper_source,
+                                false ->
+                                    match right_iv.lower_source != 0u32 {
+                                        true -> right_iv.lower_source,
+                                        false -> 1u32
+                                    }
+                            },
+                        false -> 0u32
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine try_unfolded_exact_depth(
+    arena: @|sa|::SymbolicPropArena,
+    facts: @[OrderFactRow],
+    left_term: u32,
+    right_term: u32,
+    strict: bool8,
+    depth: u32,
+    scratch: @mutable OrderScratch
+) -> OrderProofOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let left_iv: ExactInterval = unfolded_scalar_interval(arena, facts, left_term, depth, scratch);
+    let right_iv: ExactInterval = unfolded_scalar_interval(arena, facts, right_term, depth, scratch);
+    let separated: bool8 = left_iv.has_upper && right_iv.has_lower && match strict {
+        true -> left_iv.upper < right_iv.lower,
+        false -> left_iv.upper <= right_iv.lower
+    };
+    let outcome: OrderProofOutcome = match separated {
+        true -> order_outcome_proved(ORDER_RULE_UNFOLDED_ARITHMETIC, left_iv.upper_source, right_iv.lower_source),
+        false -> {
+            let left_def: TermDefLookup = resolve_exact_scalar_def(arena, facts, left_term, 8u32);
+            let right_def: TermDefLookup = resolve_exact_scalar_def(arena, facts, right_term, 8u32);
+            let lhs_expr: u32 = match left_def.found {
+                true -> left_def.rhs_term_id,
+                false -> left_term
+            };
+            let rhs_expr: u32 = match right_def.found {
+                true -> right_def.rhs_term_id,
+                false -> right_term
+            };
+            let lhs_l: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, lhs_expr);
+            let rhs_l: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, rhs_expr);
+            match !lhs_l.found || !rhs_l.found {
+                true -> order_outcome_unproved(),
+                false ->
+                    match {
+                        lhs_l.node.kind == |st|::SCALAR_KIND_EXACT_ADD && rhs_l.node.kind == |st|::SCALAR_KIND_EXACT_ADD -> {
+                            let a_le: u32 = prove_scalar_subgoal_order(arena, facts, lhs_l.node.a, rhs_l.node.a, false, depth, scratch);
+                            let b_le: u32 = prove_scalar_subgoal_order(arena, facts, lhs_l.node.b, rhs_l.node.b, false, depth, scratch);
+                            match !strict {
+                                true ->
+                                    match a_le != 0u32 && b_le != 0u32 {
+                                        true -> order_outcome_proved(ORDER_RULE_UNFOLDED_ARITHMETIC, a_le, b_le),
+                                        false -> order_outcome_unproved()
+                                    },
+                                false -> {
+                                    let a_lt: u32 = prove_scalar_subgoal_order(arena, facts, lhs_l.node.a, rhs_l.node.a, true, depth, scratch);
+                                    let b_lt: u32 = prove_scalar_subgoal_order(arena, facts, lhs_l.node.b, rhs_l.node.b, true, depth, scratch);
+                                    match {
+                                        a_lt != 0u32 && b_le != 0u32 -> order_outcome_proved(ORDER_RULE_UNFOLDED_ARITHMETIC, a_lt, b_le),
+                                        a_le != 0u32 && b_lt != 0u32 -> order_outcome_proved(ORDER_RULE_UNFOLDED_ARITHMETIC, a_le, b_lt),
+                                        _ -> order_outcome_unproved()
+                                    }
+                                }
+                            }
+                        },
+                        lhs_l.node.kind == |st|::SCALAR_KIND_EXACT_SUBTRACT && rhs_l.node.kind == |st|::SCALAR_KIND_EXACT_SUBTRACT -> {
+                            let a_le: u32 = prove_scalar_subgoal_order(arena, facts, lhs_l.node.a, rhs_l.node.a, false, depth, scratch);
+                            let b_ge: u32 = prove_scalar_subgoal_order(arena, facts, rhs_l.node.b, lhs_l.node.b, false, depth, scratch);
+                            match !strict {
+                                true ->
+                                    match a_le != 0u32 && b_ge != 0u32 {
+                                        true -> order_outcome_proved(ORDER_RULE_UNFOLDED_ARITHMETIC, a_le, b_ge),
+                                        false -> order_outcome_unproved()
+                                    },
+                                false -> {
+                                    let a_lt: u32 = prove_scalar_subgoal_order(arena, facts, lhs_l.node.a, rhs_l.node.a, true, depth, scratch);
+                                    let b_gt: u32 = prove_scalar_subgoal_order(arena, facts, rhs_l.node.b, lhs_l.node.b, true, depth, scratch);
+                                    match {
+                                        a_lt != 0u32 && b_ge != 0u32 -> order_outcome_proved(ORDER_RULE_UNFOLDED_ARITHMETIC, a_lt, b_ge),
+                                        a_le != 0u32 && b_gt != 0u32 -> order_outcome_proved(ORDER_RULE_UNFOLDED_ARITHMETIC, a_le, b_gt),
+                                        _ -> order_outcome_unproved()
+                                    }
+                                }
+                            }
+                        },
+                        _ -> order_outcome_unproved()
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+public machine unfolded_arithmetic_order(
+    arena: @|sa|::SymbolicPropArena,
+    facts: @[OrderFactRow],
+    goal_prop_id: u32,
+    scratch: @mutable OrderScratch
+) -> OrderProofOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let goal_looked: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, goal_prop_id);
+    let outcome: OrderProofOutcome = match !goal_looked.found {
+        true -> order_outcome_unproved(),
+        false -> {
+            let pnode: |sa|::PropositionNode = goal_looked.node;
+            let is_scalar_order: bool8 = pnode.kind == |sa|::PROP_NODE_LESS_THAN || pnode.kind == |sa|::PROP_NODE_LESS_OR_EQUAL;
+            match !is_scalar_order {
+                true -> order_outcome_unproved(),
+                false -> {
+                    let left_ty: |sa|::IntTypeLookup = scalar_int_type_row(arena, pnode.a);
+                    let right_ty: |sa|::IntTypeLookup = scalar_int_type_row(arena, pnode.b);
+                    match !left_ty.found || !right_ty.found || !int_types_equal(left_ty.row, right_ty.row) {
+                        true -> order_outcome_unproved(),
+                        false ->
+                            match !can_unfold_exact_operand(arena, facts, pnode.a, 8u32) && !can_unfold_exact_operand(arena, facts, pnode.b, 8u32) {
+                                true -> order_outcome_unproved(),
+                                false -> {
+                                    let strict: bool8 = pnode.kind == |sa|::PROP_NODE_LESS_THAN;
+                                    let d1: OrderProofOutcome = try_unfolded_exact_depth(arena, facts, pnode.a, pnode.b, strict, 1u32, scratch);
+                                    match d1.proved {
+                                        true -> d1,
+                                        false -> try_unfolded_exact_depth(arena, facts, pnode.a, pnode.b, strict, 2u32, scratch)
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine prove_product_le_terms(
+    arena: @|sa|::SymbolicPropArena,
+    facts: @[OrderFactRow],
+    part_id: u32,
+    prod_id: u32,
+    scratch: @mutable OrderScratch
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let prod_l: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, prod_id);
+    let outcome: u32 = match !prod_l.found || prod_l.node.kind != |st|::MATH_KIND_MULTIPLY {
+        true -> 0u32,
+        false -> {
+            let pa: u32 = prod_l.node.a;
+            let pb: u32 = prod_l.node.b;
+            let pa_iv: ExactInterval = math_term_interval(arena, facts, pa, scratch);
+            let pb_iv: ExactInterval = math_term_interval(arena, facts, pb, scratch);
+            let part_l: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, part_id);
+            let mul_hit: u32 = match part_l.found && part_l.node.kind == |st|::MATH_KIND_MULTIPLY {
+                false -> 0u32,
+                true -> {
+                    let la: u32 = part_l.node.a;
+                    let lb: u32 = part_l.node.b;
+                    let la_iv: ExactInterval = math_term_interval(arena, facts, la, scratch);
+                    let lb_iv: ExactInterval = math_term_interval(arena, facts, lb, scratch);
+                    let direct_a: u32 = prove_math_subgoal_order(arena, facts, la, pa, false, scratch);
+                    let direct_b: u32 = prove_math_subgoal_order(arena, facts, lb, pb, false, scratch);
+                    let direct_ok: bool8 = la_iv.has_lower && la_iv.lower >= 0i128 && lb_iv.has_lower && lb_iv.lower >= 0i128 && direct_a != 0u32
+                        && direct_b != 0u32;
+                    match direct_ok {
+                        true -> direct_a,
+                        false -> {
+                            let swap_a: u32 = prove_math_subgoal_order(arena, facts, la, pb, false, scratch);
+                            let swap_b: u32 = prove_math_subgoal_order(arena, facts, lb, pa, false, scratch);
+                            let swap_ok: bool8 = la_iv.has_lower && la_iv.lower >= 0i128 && lb_iv.has_lower && lb_iv.lower >= 0i128 && swap_a != 0u32
+                                && swap_b != 0u32;
+                            match swap_ok {
+                                true -> swap_a,
+                                false ->
+                                    match {
+                                        la == pa && pa_iv.has_lower && pa_iv.lower >= 0i128 && direct_b != 0u32 -> direct_b,
+                                        lb == pb && pb_iv.has_lower && pb_iv.lower >= 0i128 && direct_a != 0u32 -> direct_a,
+                                        la == pb && pb_iv.has_lower && pb_iv.lower >= 0i128 && swap_b != 0u32 -> swap_b,
+                                        lb == pa && pa_iv.has_lower && pa_iv.lower >= 0i128 && swap_a != 0u32 -> swap_a,
+                                        _ -> 0u32
+                                    }
+                            }
+                        }
+                    }
+                }
+            };
+            match mul_hit != 0u32 {
+                true -> mul_hit,
+                false ->
+                    match {
+                        part_id == pa && pa_iv.has_lower && pa_iv.lower >= 0i128 && pb_iv.has_lower && pb_iv.lower >= 1i128 ->
+                            match pb_iv.lower_source != 0u32 {
+                                true -> pb_iv.lower_source,
+                                false -> 1u32
+                            },
+                        part_id == pb && pb_iv.has_lower && pb_iv.lower >= 0i128 && pa_iv.has_lower && pa_iv.lower >= 1i128 ->
+                            match pa_iv.lower_source != 0u32 {
+                                true -> pa_iv.lower_source,
+                                false -> 1u32
+                            },
+                        _ -> {
+                            let part_iv: ExactInterval = math_term_interval(arena, facts, part_id, scratch);
+                            let prod_iv: ExactInterval = math_term_interval(arena, facts, prod_id, scratch);
+                            match part_iv.has_upper && prod_iv.has_lower && part_iv.upper <= prod_iv.lower {
+                                true ->
+                                    match part_iv.upper_source != 0u32 {
+                                        true -> part_iv.upper_source,
+                                        false -> 1u32
+                                    },
+                                false -> 0u32
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine summand_product_order_terms(
+    arena: @|sa|::SymbolicPropArena,
+    facts: @[OrderFactRow],
+    left_math: u32,
+    right_math: u32,
+    scratch: @mutable OrderScratch
+) -> OrderProofOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let rhs_l: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, right_math);
+    let outcome: OrderProofOutcome = match !rhs_l.found || rhs_l.node.kind != |st|::MATH_KIND_ADD {
+        true -> order_outcome_unproved(),
+        false -> {
+            let r0: u32 = rhs_l.node.a;
+            let r1: u32 = rhs_l.node.b;
+            let try_pair_1: OrderProofOutcome = try_summand_split(arena, facts, left_math, r0, r1, scratch);
+            match try_pair_1.proved {
+                true -> try_pair_1,
+                false -> try_summand_split(arena, facts, left_math, r1, r0, scratch)
+            }
+        }
+    };
+    outcome
+
+    machine try_summand_split(
+        arena: @|sa|::SymbolicPropArena,
+        facts: @[OrderFactRow],
+        left_math: u32,
+        prod_term: u32,
+        rest_right: u32,
+        scratch: @mutable OrderScratch
+    ) -> OrderProofOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let prod_l: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, prod_term);
+        let outcome: OrderProofOutcome = match !prod_l.found || prod_l.node.kind != |st|::MATH_KIND_MULTIPLY {
+            true -> order_outcome_unproved(),
+            false -> {
+                let lhs_l: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, left_math);
+                match lhs_l.found && lhs_l.node.kind == |st|::MATH_KIND_ADD {
+                    true -> {
+                        let l0: u32 = lhs_l.node.a;
+                        let l1: u32 = lhs_l.node.b;
+                        let r0_le: u32 = prove_math_subgoal_order(arena, facts, l1, rest_right, false, scratch);
+                        let p0_le: u32 = match r0_le != 0u32 {
+                            true -> prove_product_le_terms(arena, facts, l0, prod_term, scratch),
+                            false -> 0u32
+                        };
+                        match p0_le != 0u32 {
+                            true -> order_outcome_proved(ORDER_RULE_SUMMAND_PRODUCT, p0_le, r0_le),
+                            false -> {
+                                let r1_le: u32 = prove_math_subgoal_order(arena, facts, l0, rest_right, false, scratch);
+                                let p1_le: u32 = match r1_le != 0u32 {
+                                    true -> prove_product_le_terms(arena, facts, l1, prod_term, scratch),
+                                    false -> 0u32
+                                };
+                                match p1_le != 0u32 {
+                                    true -> order_outcome_proved(ORDER_RULE_SUMMAND_PRODUCT, p1_le, r1_le),
+                                    false -> order_outcome_unproved()
+                                }
+                            }
+                        }
+                    },
+                    false -> {
+                        let rest_iv: ExactInterval = math_term_interval(arena, facts, rest_right, scratch);
+                        let part_le: u32 = match rest_iv.has_lower && rest_iv.lower >= 0i128 {
+                            true -> prove_product_le_terms(arena, facts, left_math, prod_term, scratch),
+                            false -> 0u32
+                        };
+                        match part_le != 0u32 {
+                            true -> order_outcome_proved(ORDER_RULE_SUMMAND_PRODUCT, part_le, rest_iv.lower_source),
+                            false -> order_outcome_unproved()
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine summand_product_order(
+    arena: @|sa|::SymbolicPropArena,
+    facts: @[OrderFactRow],
+    goal_prop_id: u32,
+    scratch: @mutable OrderScratch
+) -> OrderProofOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let goal_looked: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, goal_prop_id);
+    let outcome: OrderProofOutcome = match !goal_looked.found || goal_looked.node.kind != |sa|::PROP_NODE_MATH_LESS_OR_EQUAL {
+        true -> order_outcome_unproved(),
+        false -> summand_product_order_terms(arena, facts, goal_looked.node.a, goal_looked.node.b, scratch)
+    };
+    outcome
+}
+
+machine scalar_term_has_exact_product(
+    arena: @|sa|::SymbolicPropArena,
+    root_term_id: u32,
+    fuel: u32
+) -> bool8
+    reaches none
+{
+    mutable stack: [u32; 32];
+    stack[0u64] = root_term_id;
+    walk_scalar_prod(arena, @mutable stack[..], 1u64, fuel)
+
+    machine walk_scalar_prod(
+        arena: @|sa|::SymbolicPropArena,
+        stack: @mutable [u32],
+        sp: u64,
+        rem: u32
+    ) -> bool8
+        requires sp <= stack.length
+        terminates by rem
+        reaches none
+    {
+        let outcome: bool8 = match sp == 0u64 || rem == 0u32 {
+            true -> false,
+            false -> {
+                let top_idx: u64 = sp - 1u64;
+                let tid: u32 = stack[top_idx];
+                let sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, tid);
+                match !sl.found {
+                    true -> walk_scalar_prod(arena, stack, top_idx, rem - 1u32),
+                    false ->
+                        match {
+                            sl.node.kind == |st|::SCALAR_KIND_EXACT_MULTIPLY -> true,
+                            (sl.node.kind == |st|::SCALAR_KIND_EXACT_ADD || sl.node.kind == |st|::SCALAR_KIND_EXACT_SUBTRACT) && top_idx + 1u64 < stack.length -> {
+                                stack[top_idx] = sl.node.a;
+                                stack[top_idx + 1u64] = sl.node.b;
+                                walk_scalar_prod(arena, stack, top_idx + 2u64, rem - 1u32)
+                            },
+                            _ -> walk_scalar_prod(arena, stack, top_idx, rem - 1u32)
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine math_term_has_product(
+    arena: @|sa|::SymbolicPropArena,
+    root_term_id: u32,
+    fuel: u32
+) -> bool8
+    reaches none
+{
+    mutable stack: [u32; 32];
+    stack[0u64] = root_term_id;
+    walk_math_prod(arena, @mutable stack[..], 1u64, fuel)
+
+    machine walk_math_prod(
+        arena: @|sa|::SymbolicPropArena,
+        stack: @mutable [u32],
+        sp: u64,
+        rem: u32
+    ) -> bool8
+        requires sp <= stack.length
+        terminates by rem
+        reaches none
+    {
+        let outcome: bool8 = match sp == 0u64 || rem == 0u32 {
+            true -> false,
+            false -> {
+                let top_idx: u64 = sp - 1u64;
+                let tid: u32 = stack[top_idx];
+                let ml: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, tid);
+                match !ml.found {
+                    true -> walk_math_prod(arena, stack, top_idx, rem - 1u32),
+                    false ->
+                        match {
+                            ml.node.kind == |st|::MATH_KIND_MULTIPLY -> true,
+                            ml.node.kind == |st|::MATH_KIND_EMBED && scalar_term_has_exact_product(arena, ml.node.a, 16u32) -> true,
+                            (ml.node.kind == |st|::MATH_KIND_ADD || ml.node.kind == |st|::MATH_KIND_SUBTRACT) && top_idx + 1u64 < stack.length -> {
+                                stack[top_idx] = ml.node.a;
+                                stack[top_idx + 1u64] = ml.node.b;
+                                walk_math_prod(arena, stack, top_idx + 2u64, rem - 1u32)
+                            },
+                            _ -> walk_math_prod(arena, stack, top_idx, rem - 1u32)
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine product_premise_order(
+    arena: @|sa|::SymbolicPropArena,
+    facts: @[OrderFactRow],
+    goal_prop_id: u32,
+    scratch: @mutable OrderScratch
+) -> OrderProofOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let goal_looked: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, goal_prop_id);
+    let outcome: OrderProofOutcome = match !goal_looked.found || goal_looked.node.kind != |sa|::PROP_NODE_MATH_LESS_OR_EQUAL {
+        true -> order_outcome_unproved(),
+        false -> scan_premises(arena, facts, goal_looked.node.a, goal_looked.node.b, scratch, 0u64)
+    };
+    outcome
+
+    machine scan_premises(
+        arena: @|sa|::SymbolicPropArena,
+        facts: @[OrderFactRow],
+        left_math: u32,
+        right_math: u32,
+        scratch: @mutable OrderScratch,
+        cursor: u64
+    ) -> OrderProofOutcome
+        requires cursor <= facts.length
+        terminates by facts.length - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: OrderProofOutcome = match cursor >= facts.length {
+            true -> order_outcome_unproved(),
+            false -> {
+                let row: OrderFactRow = facts[cursor];
+                let src: u32 = fact_source_or_index(row.source_id, cursor);
+                let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, row.prop_id);
+                let hit: OrderProofOutcome = match pl.found && pl.node.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL && pl.node.a != left_math && math_term_has_product(
+                        arena,
+                        pl.node.a,
+                        8u32
+                    ) {
+                    false -> order_outcome_unproved(),
+                    true -> {
+                        let tail_ok: u32 = prove_math_subgoal_order(arena, facts, pl.node.b, right_math, false, scratch);
+                        match tail_ok == 0u32 {
+                            true -> order_outcome_unproved(),
+                            false -> {
+                                let sum_hit: OrderProofOutcome = summand_product_order_terms(arena, facts, left_math, pl.node.a, scratch);
+                                match sum_hit.proved {
+                                    true -> order_outcome_proved(ORDER_RULE_PRODUCT_PREMISE, sum_hit.primary_source, src),
+                                    false -> {
+                                        let prod_hit: u32 = prove_product_le_terms(arena, facts, left_math, pl.node.a, scratch);
+                                        match prod_hit != 0u32 {
+                                            true -> order_outcome_proved(ORDER_RULE_PRODUCT_PREMISE, prod_hit, src),
+                                            false -> {
+                                                let sub_hit: u32 = prove_math_subgoal_order(arena, facts, left_math, pl.node.a, false, scratch);
+                                                match sub_hit != 0u32 {
+                                                    true -> order_outcome_proved(ORDER_RULE_PRODUCT_PREMISE, sub_hit, src),
+                                                    false -> order_outcome_unproved()
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                };
+                match hit.proved {
+                    true -> hit,
+                    false -> scan_premises(arena, facts, left_math, right_math, scratch, cursor + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine mathematical_transitive_order(
+    arena: @|sa|::SymbolicPropArena,
+    facts: @[OrderFactRow],
+    goal_prop_id: u32,
+    scratch: @mutable OrderScratch
+) -> OrderProofOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let goal_looked: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, goal_prop_id);
+    let outcome: OrderProofOutcome = match !goal_looked.found {
+        true -> order_outcome_unproved(),
+        false -> {
+            let pnode: |sa|::PropositionNode = goal_looked.node;
+            let is_math_order: bool8 = pnode.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL || pnode.kind == |sa|::PROP_NODE_MATH_LESS_THAN;
+            match !is_math_order {
+                true -> order_outcome_unproved(),
+                false -> scan_mid(arena, facts, pnode.a, pnode.b, pnode.kind == |sa|::PROP_NODE_MATH_LESS_THAN, scratch, 0u64)
+            }
+        }
+    };
+    outcome
+
+    machine scan_mid(
+        arena: @|sa|::SymbolicPropArena,
+        facts: @[OrderFactRow],
+        left_math: u32,
+        right_math: u32,
+        need_strict: bool8,
+        scratch: @mutable OrderScratch,
+        cursor: u64
+    ) -> OrderProofOutcome
+        requires cursor <= facts.length
+        terminates by facts.length - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: OrderProofOutcome = match cursor >= facts.length {
+            true -> order_outcome_unproved(),
+            false -> {
+                let row: OrderFactRow = facts[cursor];
+                let src: u32 = fact_source_or_index(row.source_id, cursor);
+                let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, row.prop_id);
+                let step_mid: u32 = match pl.found {
+                    false -> 0u32,
+                    true ->
+                        match {
+                            (pl.node.kind == |sa|::PROP_NODE_MATH_LESS_THAN || pl.node.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL || pl.node.kind == |sa|::PROP_NODE_MATH_EQUAL) && pl.node.a == left_math ->
+                                pl.node.b,
+                            pl.node.kind == |sa|::PROP_NODE_MATH_EQUAL && pl.node.b == left_math -> pl.node.a,
+                            _ -> 0u32
+                        }
+                };
+                let first_strict: bool8 = pl.found && pl.node.kind == |sa|::PROP_NODE_MATH_LESS_THAN;
+                let hit: OrderProofOutcome = match step_mid != 0u32 && step_mid != left_math && step_mid != right_math {
+                    false -> order_outcome_unproved(),
+                    true -> {
+                        let tail_need_strict: bool8 = need_strict && !first_strict;
+                        let second_src: u32 = prove_math_subgoal_order(arena, facts, step_mid, right_math, tail_need_strict, scratch);
+                        match second_src != 0u32 {
+                            true -> order_outcome_proved(ORDER_RULE_MATH_TRANSITIVE, src, second_src),
+                            false -> order_outcome_unproved()
+                        }
+                    }
+                };
+                match hit.proved {
+                    true -> hit,
+                    false -> scan_mid(arena, facts, left_math, right_math, need_strict, scratch, cursor + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine unwrap_translated_exact_def(
+    arena: @|sa|::SymbolicPropArena,
+    facts: @[OrderFactRow],
+    math_term_id: u32
+) -> TranslatedDefLookup
+    reaches none
+{
+    let none: TranslatedDefLookup = TranslatedDefLookup {
+        found: false,
+        is_add: false,
+        base_scalar: 0u32,
+        offset_scalar: 0u32,
+        source_id: 0u32
+    };
+    let scalar_term: u32 = math_operand_to_scalar(arena, facts, math_term_id);
+    let outcome: TranslatedDefLookup = match scalar_term == 0u32 {
+        true -> none,
+        false -> {
+            let def_l: TermDefLookup = resolve_exact_scalar_def(arena, facts, scalar_term, 8u32);
+            let expr_id: u32 = match def_l.found {
+                true -> def_l.rhs_term_id,
+                false -> scalar_term
+            };
+            let sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, expr_id);
+            match sl.found {
+                false -> none,
+                true ->
+                    match {
+                        sl.node.kind == |st|::SCALAR_KIND_EXACT_ADD ->
+                            TranslatedDefLookup {
+                                found: true,
+                                is_add: true,
+                                base_scalar: sl.node.a,
+                                offset_scalar: sl.node.b,
+                                source_id: def_l.source_id
+                            },
+                        sl.node.kind == |st|::SCALAR_KIND_EXACT_SUBTRACT ->
+                            TranslatedDefLookup {
+                                found: true,
+                                is_add: false,
+                                base_scalar: sl.node.a,
+                                offset_scalar: sl.node.b,
+                                source_id: def_l.source_id
+                            },
+                        _ -> none
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+public machine translated_exact_math_order(
+    arena: @|sa|::SymbolicPropArena,
+    facts: @[OrderFactRow],
+    goal_prop_id: u32,
+    scratch: @mutable OrderScratch
+) -> OrderProofOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let goal_looked: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, goal_prop_id);
+    let outcome: OrderProofOutcome = match !goal_looked.found {
+        true -> order_outcome_unproved(),
+        false -> {
+            let pnode: |sa|::PropositionNode = goal_looked.node;
+            let is_math_order: bool8 = pnode.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL || pnode.kind == |sa|::PROP_NODE_MATH_LESS_THAN;
+            match !is_math_order {
+                true -> order_outcome_unproved(),
+                false -> {
+                    let left_d: TranslatedDefLookup = unwrap_translated_exact_def(arena, facts, pnode.a);
+                    let right_d: TranslatedDefLookup = unwrap_translated_exact_def(arena, facts, pnode.b);
+                    match !left_d.found || !right_d.found || left_d.is_add != right_d.is_add {
+                        true -> order_outcome_unproved(),
+                        false -> {
+                            let strict: bool8 = pnode.kind == |sa|::PROP_NODE_MATH_LESS_THAN;
+                            let base_le: u32 = prove_scalar_subgoal_order(arena, facts, left_d.base_scalar, right_d.base_scalar, false, 1u32, scratch);
+                            let off_low: u32 = match left_d.is_add {
+                                true -> left_d.offset_scalar,
+                                false -> right_d.offset_scalar
+                            };
+                            let off_high: u32 = match left_d.is_add {
+                                true -> right_d.offset_scalar,
+                                false -> left_d.offset_scalar
+                            };
+                            let off_le: u32 = prove_scalar_subgoal_order(arena, facts, off_low, off_high, false, 1u32, scratch);
+                            match !strict {
+                                true ->
+                                    match base_le != 0u32 && off_le != 0u32 {
+                                        true -> order_outcome_proved(ORDER_RULE_TRANSLATED_EXACT, base_le, off_le),
+                                        false -> order_outcome_unproved()
+                                    },
+                                false -> {
+                                    let base_lt: u32 = prove_scalar_subgoal_order(arena, facts, left_d.base_scalar, right_d.base_scalar, true, 1u32, scratch);
+                                    let off_lt: u32 = prove_scalar_subgoal_order(arena, facts, off_low, off_high, true, 1u32, scratch);
+                                    match {
+                                        base_lt != 0u32 && off_le != 0u32 -> order_outcome_proved(ORDER_RULE_TRANSLATED_EXACT, base_lt, off_le),
+                                        base_le != 0u32 && off_lt != 0u32 -> order_outcome_proved(ORDER_RULE_TRANSLATED_EXACT, base_le, off_lt),
+                                        _ -> order_outcome_unproved()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
 public machine prove_order_goal(
     arena: @|sa|::SymbolicPropArena,
     facts: @[OrderFactRow],
@@ -2490,7 +3538,6 @@ public machine prove_order_goal(
 ) -> OrderProofOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    order_scratch_clear(scratch);
     let goal_looked: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, goal_prop_id);
     let outcome: OrderProofOutcome = match !goal_looked.found {
         true -> order_outcome_unproved(),
@@ -2508,33 +3555,78 @@ public machine prove_order_goal(
                             match step1.proved {
                                 true -> step1,
                                 false -> {
-                                    let step2: OrderProofOutcome = strict_difference_descent(arena, facts, goal_prop_id, scratch);
-                                    match step2.proved {
-                                        true -> step2,
+                                    let step_tr: OrderProofOutcome = mathematical_transitive_order(arena, facts, goal_prop_id, scratch);
+                                    match step_tr.proved {
+                                        true -> step_tr,
                                         false -> {
-                                            let step3: OrderProofOutcome = difference_pair_order(arena, facts, goal_prop_id, scratch);
-                                            match step3.proved {
-                                                true -> step3,
+                                            let step_tx: OrderProofOutcome = translated_exact_math_order(arena, facts, goal_prop_id, scratch);
+                                            match step_tx.proved {
+                                                true -> step_tx,
                                                 false -> {
-                                                    let step4: OrderProofOutcome = bounded_addend_order(arena, facts, goal_prop_id, scratch);
-                                                    match step4.proved {
-                                                        true -> step4,
+                                                    let step2: OrderProofOutcome = strict_difference_descent(arena, facts, goal_prop_id, scratch);
+                                                    match step2.proved {
+                                                        true -> step2,
                                                         false -> {
-                                                            let step5: OrderProofOutcome = bounded_product_order(arena, facts, goal_prop_id, scratch);
-                                                            match step5.proved {
-                                                                true -> step5,
+                                                            let step3: OrderProofOutcome = difference_pair_order(arena, facts, goal_prop_id, scratch);
+                                                            match step3.proved {
+                                                                true -> step3,
                                                                 false -> {
-                                                                    let step6: OrderProofOutcome = strict_sum_bound_with_mode(
-                                                                        arena,
-                                                                        facts,
-                                                                        pnode.a,
-                                                                        pnode.b,
-                                                                        pnode.kind == |sa|::PROP_NODE_MATH_LESS_THAN,
-                                                                        scratch
-                                                                    );
-                                                                    match step6.proved {
-                                                                        true -> step6,
-                                                                        false -> mathematical_bound_order(arena, facts, goal_prop_id, scratch)
+                                                                    let step4: OrderProofOutcome = bounded_addend_order(arena, facts, goal_prop_id, scratch);
+                                                                    match step4.proved {
+                                                                        true -> step4,
+                                                                        false -> {
+                                                                            let step5: OrderProofOutcome = bounded_product_order(
+                                                                                arena,
+                                                                                facts,
+                                                                                goal_prop_id,
+                                                                                scratch
+                                                                            );
+                                                                            match step5.proved {
+                                                                                true -> step5,
+                                                                                false -> {
+                                                                                    let step_sp: OrderProofOutcome = summand_product_order(
+                                                                                        arena,
+                                                                                        facts,
+                                                                                        goal_prop_id,
+                                                                                        scratch
+                                                                                    );
+                                                                                    match step_sp.proved {
+                                                                                        true -> step_sp,
+                                                                                        false -> {
+                                                                                            let step_pp: OrderProofOutcome = product_premise_order(
+                                                                                                arena,
+                                                                                                facts,
+                                                                                                goal_prop_id,
+                                                                                                scratch
+                                                                                            );
+                                                                                            match step_pp.proved {
+                                                                                                true -> step_pp,
+                                                                                                false -> {
+                                                                                                    let step6: OrderProofOutcome = strict_sum_bound_with_mode(
+                                                                                                        arena,
+                                                                                                        facts,
+                                                                                                        pnode.a,
+                                                                                                        pnode.b,
+                                                                                                        pnode.kind == |sa|::PROP_NODE_MATH_LESS_THAN,
+                                                                                                        scratch
+                                                                                                    );
+                                                                                                    match step6.proved {
+                                                                                                        true -> step6,
+                                                                                                        false ->
+                                                                                                            mathematical_bound_order(
+                                                                                                                arena,
+                                                                                                                facts,
+                                                                                                                goal_prop_id,
+                                                                                                                scratch
+                                                                                                            )
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
                                                                     }
                                                                 }
                                                             }
@@ -2551,7 +3643,13 @@ public machine prove_order_goal(
                             let step_exact: OrderProofOutcome = exact_arithmetic_order(arena, facts, goal_prop_id, scratch);
                             match step_exact.proved {
                                 true -> step_exact,
-                                false -> order_through_cast(arena, facts, goal_prop_id)
+                                false -> {
+                                    let step_unfold: OrderProofOutcome = unfolded_arithmetic_order(arena, facts, goal_prop_id, scratch);
+                                    match step_unfold.proved {
+                                        true -> step_unfold,
+                                        false -> order_through_cast(arena, facts, goal_prop_id)
+                                    }
+                                }
                             }
                         },
                         _ -> order_outcome_unproved()

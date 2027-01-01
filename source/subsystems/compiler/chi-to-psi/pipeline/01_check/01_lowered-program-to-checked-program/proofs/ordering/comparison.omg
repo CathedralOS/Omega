@@ -33,6 +33,7 @@ public const CMP_RULE_SATURATING_SUB: u8 = 8u8;
 public const CMP_RULE_UNSIGNED_DIFF: u8 = 9u8;
 public const CMP_RULE_SIDES_INTERVAL: u8 = 10u8;
 public const CMP_RULE_DELEGATED_ORDER: u8 = 11u8;
+public const CMP_RULE_COMPOUND_ORDER: u8 = 12u8;
 
 public const REL_STEP_DIRECT_FACT: u8 = 1u8;
 public const REL_STEP_EQUALITY: u8 = 2u8;
@@ -41,6 +42,7 @@ public const REL_STEP_EXACT_ADD_INC: u8 = 4u8;
 public const REL_STEP_EXACT_SUB_DEC: u8 = 5u8;
 public const REL_STEP_SAT_SUB_DEC: u8 = 6u8;
 public const REL_STEP_UNSIGNED_IMAGE: u8 = 7u8;
+public const REL_STEP_COMPOUND_ORDER: u8 = 8u8;
 
 public const COMPARISON_BFS_STEP_BUDGET: u32 = 4096u32;
 const COMPARISON_NO_PARENT: u32 = 4294967295u32;
@@ -560,8 +562,84 @@ public machine relation_bfs(
                                     false ->
                                         match is_unsigned && rhs_looked.found && rhs_looked.node.kind == |st|::SCALAR_KIND_SATURATING_ADD && rhs_looked.node.a == at_term {
                                             true -> try_enqueue_edge(scratch, pnode.a, at_strict, REL_STEP_EXACT_ADD_INC, src, parent_idx, to_term, need_strict),
-                                            false -> cmp_outcome_unproved()
+                                            false -> {
+                                                let eq_c1: UpperSubtermOutcome = compound_order_step(
+                                                    arena,
+                                                    facts,
+                                                    at_term,
+                                                    pnode.a,
+                                                    pnode.b,
+                                                    false,
+                                                    src,
+                                                    @mutable scratch.order_scratch
+                                                );
+                                                match eq_c1.found {
+                                                    true ->
+                                                        try_enqueue_edge(
+                                                            scratch,
+                                                            eq_c1.sup_term,
+                                                            at_strict || eq_c1.strict,
+                                                            REL_STEP_COMPOUND_ORDER,
+                                                            src,
+                                                            parent_idx,
+                                                            to_term,
+                                                            need_strict
+                                                        ),
+                                                    false -> {
+                                                        let eq_c2: UpperSubtermOutcome = compound_order_step(
+                                                            arena,
+                                                            facts,
+                                                            at_term,
+                                                            pnode.b,
+                                                            pnode.a,
+                                                            false,
+                                                            src,
+                                                            @mutable scratch.order_scratch
+                                                        );
+                                                        match eq_c2.found {
+                                                            true ->
+                                                                try_enqueue_edge(
+                                                                    scratch,
+                                                                    eq_c2.sup_term,
+                                                                    at_strict || eq_c2.strict,
+                                                                    REL_STEP_COMPOUND_ORDER,
+                                                                    src,
+                                                                    parent_idx,
+                                                                    to_term,
+                                                                    need_strict
+                                                                ),
+                                                            false -> cmp_outcome_unproved()
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
+                                }
+                            },
+                            pnode.kind == |sa|::PROP_NODE_LESS_THAN || pnode.kind == |sa|::PROP_NODE_LESS_OR_EQUAL -> {
+                                let ord_c: UpperSubtermOutcome = compound_order_step(
+                                    arena,
+                                    facts,
+                                    at_term,
+                                    pnode.a,
+                                    pnode.b,
+                                    pnode.kind == |sa|::PROP_NODE_LESS_THAN,
+                                    src,
+                                    @mutable scratch.order_scratch
+                                );
+                                match ord_c.found {
+                                    true ->
+                                        try_enqueue_edge(
+                                            scratch,
+                                            ord_c.sup_term,
+                                            at_strict || ord_c.strict,
+                                            REL_STEP_COMPOUND_ORDER,
+                                            src,
+                                            parent_idx,
+                                            to_term,
+                                            need_strict
+                                        ),
+                                    false -> cmp_outcome_unproved()
                                 }
                             },
                             _ -> cmp_outcome_unproved()
@@ -576,6 +654,303 @@ public machine relation_bfs(
         };
         outcome
     }
+}
+
+// ---------------------------------------------------------------------------
+// 1b. `below_compound`, `upper_subterm`, and `compound_order_step`
+//     (1:1 port of `source-rust/.../ordering/comparison.rs:1336-1505`).
+// ---------------------------------------------------------------------------
+
+public data CompoundPathOutcome [copy] {
+    proved: bool8;
+    strict: bool8;
+    source: u32;
+}
+
+public data UpperSubtermOutcome [copy] {
+    found: bool8;
+    sup_term: u32;
+    strict: bool8;
+    source: u32;
+}
+
+machine term_mentions_scalar(
+    arena: @|sa|::SymbolicPropArena,
+    haystack: u32,
+    needle: u32,
+    fuel: u32
+) -> bool8
+    reaches none
+{
+    mutable stack: [u32; 32];
+    stack[0u64] = haystack;
+    walk_mentions(arena, needle, @mutable stack[..], 1u64, fuel)
+
+    machine walk_mentions(
+        arena: @|sa|::SymbolicPropArena,
+        needle: u32,
+        stack: @mutable [u32],
+        sp: u64,
+        rem: u32
+    ) -> bool8
+        requires sp <= stack.length
+        terminates by rem
+        reaches none
+    {
+        let outcome: bool8 = match sp == 0u64 || rem == 0u32 {
+            true -> false,
+            false -> {
+                let top_idx: u64 = sp - 1u64;
+                let tid: u32 = stack[top_idx];
+                match tid == needle {
+                    true -> true,
+                    false -> {
+                        let sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, tid);
+                        match sl.found && (sl.node.kind == |st|::SCALAR_KIND_EXACT_ADD || sl.node.kind == |st|::SCALAR_KIND_EXACT_SUBTRACT) && top_idx + 1u64 < stack.length {
+                            true -> {
+                                stack[top_idx] = sl.node.a;
+                                stack[top_idx + 1u64] = sl.node.b;
+                                walk_mentions(arena, needle, stack, top_idx + 2u64, rem - 1u32)
+                            },
+                            false -> walk_mentions(arena, needle, stack, top_idx, rem - 1u32)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine is_computational_scalar_int(
+    arena: @|sa|::SymbolicPropArena,
+    term_id: u32
+) -> bool8
+    reaches none
+{
+    let ty_l: |sa|::IntTypeLookup = |ord|::scalar_int_type_row(arena, term_id);
+    ty_l.found && ty_l.row.carrier == |lp_val|::INT_CARRIER_FIXED
+}
+
+data BelowWorkFrame [copy] {
+    term_id: u32;
+    strict: bool8;
+    source: u32;
+}
+
+public machine below_compound(
+    arena: @|sa|::SymbolicPropArena,
+    facts: @[|ord|::OrderFactRow],
+    sub_term: u32,
+    compound_term: u32,
+    scratch: @mutable |ord|::OrderScratch
+) -> CompoundPathOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let none: CompoundPathOutcome = CompoundPathOutcome { proved: false, strict: false, source: 0u32 };
+    let outcome: CompoundPathOutcome = match compound_term == sub_term || !term_mentions_scalar(arena, compound_term, sub_term, 32u32) {
+        true -> none,
+        false -> {
+            mutable work: [BelowWorkFrame; 32];
+            work[0u64] = BelowWorkFrame { term_id: compound_term, strict: false, source: 0u32 };
+            walk_below(arena, facts, sub_term, @mutable work[..], 1u64, none, scratch, 32u32)
+        }
+    };
+    outcome
+
+    machine walk_below(
+        arena: @|sa|::SymbolicPropArena,
+        facts: @[|ord|::OrderFactRow],
+        sub_term: u32,
+        work: @mutable [BelowWorkFrame],
+        sp: u64,
+        best: CompoundPathOutcome,
+        scratch: @mutable |ord|::OrderScratch,
+        rem: u32
+    ) -> CompoundPathOutcome
+        terminates by rem
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: CompoundPathOutcome = match sp == 0u64 || sp > work.length || rem == 0u32 || (best.proved && best.strict) {
+            true -> best,
+            false -> {
+                let top_idx: u64 = sp - 1u64;
+                let frame: BelowWorkFrame = work[top_idx];
+                let sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, frame.term_id);
+                match !sl.found || sl.node.kind != |st|::SCALAR_KIND_EXACT_ADD || !is_computational_scalar_int(arena, frame.term_id) {
+                    true -> walk_below(arena, facts, sub_term, work, top_idx, best, scratch, rem - 1u32),
+                    false -> {
+                        mutable next_sp: u64 = top_idx;
+                        mutable next_best: CompoundPathOutcome = best;
+                        // Try left branch (`sl.node.a`) with offset `sl.node.b`.
+                        match term_mentions_scalar(arena, sl.node.a, sub_term, 32u32) {
+                            true -> {
+                                let rhs_iv: |ord|::ExactInterval = |ord|::scalar_term_interval(arena, facts, sl.node.b, scratch);
+                                match rhs_iv.has_lower && rhs_iv.lower >= 0i128 {
+                                    true -> {
+                                        let st_flag: bool8 = frame.strict || rhs_iv.lower > 0i128;
+                                        let src_id: u32 = match frame.source != 0u32 {
+                                            true -> frame.source,
+                                            false -> rhs_iv.lower_source
+                                        };
+                                        match sl.node.a == sub_term {
+                                            true -> {
+                                                match !next_best.proved || st_flag {
+                                                    true -> {
+                                                        next_best = CompoundPathOutcome { proved: true, strict: st_flag, source: src_id };
+                                                    },
+                                                    false -> {}
+                                                };
+                                            },
+                                            false -> {
+                                                work[top_idx] = BelowWorkFrame { term_id: sl.node.a, strict: st_flag, source: src_id };
+                                                next_sp = top_idx + 1u64;
+                                            }
+                                        };
+                                    },
+                                    false -> {}
+                                };
+                            },
+                            false -> {}
+                        };
+                        // Try right branch (`sl.node.b`) with offset `sl.node.a`.
+                        match term_mentions_scalar(arena, sl.node.b, sub_term, 32u32) {
+                            true -> {
+                                let lhs_iv: |ord|::ExactInterval = |ord|::scalar_term_interval(arena, facts, sl.node.a, scratch);
+                                match lhs_iv.has_lower && lhs_iv.lower >= 0i128 {
+                                    true -> {
+                                        let st_flag: bool8 = frame.strict || lhs_iv.lower > 0i128;
+                                        let src_id: u32 = match frame.source != 0u32 {
+                                            true -> frame.source,
+                                            false -> lhs_iv.lower_source
+                                        };
+                                        match sl.node.b == sub_term {
+                                            true -> {
+                                                match !next_best.proved || st_flag {
+                                                    true -> {
+                                                        next_best = CompoundPathOutcome { proved: true, strict: st_flag, source: src_id };
+                                                    },
+                                                    false -> {}
+                                                };
+                                            },
+                                            false ->
+                                                match next_sp < work.length {
+                                                    true -> {
+                                                        work[next_sp] = BelowWorkFrame { term_id: sl.node.b, strict: st_flag, source: src_id };
+                                                        next_sp = next_sp + 1u64;
+                                                    },
+                                                    false -> {}
+                                                }
+                                        };
+                                    },
+                                    false -> {}
+                                };
+                            },
+                            false -> {}
+                        };
+                        let final_sp: u64 = next_sp;
+                        walk_below(arena, facts, sub_term, work, final_sp, next_best, scratch, rem - 1u32)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine upper_subterm_tail(
+    arena: @|sa|::SymbolicPropArena,
+    facts: @[|ord|::OrderFactRow],
+    compound_term: u32,
+    acc_found: bool8,
+    acc_strict: bool8,
+    acc_source: u32,
+    scratch: @mutable |ord|::OrderScratch,
+    depth: u32
+) -> UpperSubtermOutcome
+    terminates by depth
+    reaches |virtual_memory|::OsPageMemory
+{
+    let done: UpperSubtermOutcome = UpperSubtermOutcome {
+        found: acc_found,
+        sup_term: compound_term,
+        strict: acc_strict,
+        source: acc_source
+    };
+    let outcome: UpperSubtermOutcome = match depth == 0u32 {
+        true -> done,
+        false -> {
+            let sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, compound_term);
+            match !sl.found || sl.node.kind != |st|::SCALAR_KIND_EXACT_SUBTRACT || !is_computational_scalar_int(arena, compound_term) {
+                true -> done,
+                false -> {
+                    let right_iv: |ord|::ExactInterval = |ord|::scalar_term_interval(arena, facts, sl.node.b, scratch);
+                    match !right_iv.has_lower || right_iv.lower < 0i128 {
+                        true -> done,
+                        false -> {
+                            let next_src: u32 = match acc_source != 0u32 {
+                                true -> acc_source,
+                                false -> right_iv.lower_source
+                            };
+                            upper_subterm_tail(arena, facts, sl.node.a, true, acc_strict || right_iv.lower > 0i128, next_src, scratch, depth - 1u32)
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine upper_subterm(
+    arena: @|sa|::SymbolicPropArena,
+    facts: @[|ord|::OrderFactRow],
+    compound_term: u32,
+    scratch: @mutable |ord|::OrderScratch
+) -> UpperSubtermOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    upper_subterm_tail(arena, facts, compound_term, false, false, 0u32, scratch, 16u32)
+}
+
+public machine compound_order_step(
+    arena: @|sa|::SymbolicPropArena,
+    facts: @[|ord|::OrderFactRow],
+    at_term: u32,
+    left_term: u32,
+    right_term: u32,
+    fact_strict: bool8,
+    fact_source: u32,
+    scratch: @mutable |ord|::OrderScratch
+) -> UpperSubtermOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let none: UpperSubtermOutcome = UpperSubtermOutcome { found: false, sup_term: 0u32, strict: false, source: 0u32 };
+    let in_path: CompoundPathOutcome = match at_term == left_term {
+        true -> CompoundPathOutcome { proved: true, strict: false, source: 0u32 },
+        false -> below_compound(arena, facts, at_term, left_term, scratch)
+    };
+    let outcome: UpperSubtermOutcome = match !in_path.proved {
+        true -> none,
+        false -> {
+            let out_path: UpperSubtermOutcome = upper_subterm(arena, facts, right_term, scratch);
+            let next_term: u32 = match out_path.found {
+                true -> out_path.sup_term,
+                false -> right_term
+            };
+            let used_compound: bool8 = at_term != left_term || out_path.found;
+            match !used_compound || next_term == at_term {
+                true -> none,
+                false -> UpperSubtermOutcome {
+                        found: true,
+                        sup_term: next_term,
+                        strict: in_path.strict || fact_strict || out_path.strict,
+                        source: fact_source
+                    }
+            }
+        }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
