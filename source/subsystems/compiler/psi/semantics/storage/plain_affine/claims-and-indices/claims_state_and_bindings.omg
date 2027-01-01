@@ -1140,3 +1140,423 @@ public machine remove_place_claim_entry(
         false -> compact_place_claims_loop(place_claims, live_count, span.start_index, span.start_index, target_place_slot, remove_claim_slot)
     }
 }
+
+public data PathStripOutcome [copy] {
+    matched: bool8;
+    remainder: InlinePath;
+}
+
+public data GuardedClaimOriginRow [copy] {
+    claim: u64;
+    origin_id: u64;
+    path: InlinePath;
+}
+
+public machine path_strip_prefix(
+    full_path: InlinePath,
+    prefix: InlinePath
+) -> PathStripOutcome {
+    let empty_path: InlinePath = InlinePath { len: 0u64, seg0: 0u64, seg1: 0u64 };
+    let outcome: PathStripOutcome = match {
+        !path_starts_with(full_path, prefix) -> PathStripOutcome { matched: false, remainder: empty_path },
+        prefix.len == 0u64 -> PathStripOutcome { matched: true, remainder: full_path },
+        prefix.len == 1u64 && full_path.len == 1u64 -> PathStripOutcome { matched: true, remainder: empty_path },
+        prefix.len == 1u64 && full_path.len == 2u64 -> PathStripOutcome {
+                matched: true,
+                remainder: InlinePath { len: 1u64, seg0: full_path.seg1, seg1: 0u64 }
+            },
+        prefix.len == 2u64 && full_path.len == 2u64 -> PathStripOutcome { matched: true, remainder: empty_path },
+        _ -> PathStripOutcome { matched: false, remainder: empty_path }
+    };
+    outcome
+}
+
+public machine path_strip_suffix(
+    full_path: InlinePath,
+    suffix: InlinePath
+) -> PathStripOutcome {
+    let empty_path: InlinePath = InlinePath { len: 0u64, seg0: 0u64, seg1: 0u64 };
+    let outcome: PathStripOutcome = match {
+        suffix.len > full_path.len || full_path.len > 2u64 -> PathStripOutcome { matched: false, remainder: empty_path },
+        suffix.len == 0u64 -> PathStripOutcome { matched: true, remainder: full_path },
+        suffix.len == 1u64 && full_path.len == 1u64 && full_path.seg0 == suffix.seg0 -> PathStripOutcome { matched: true, remainder: empty_path },
+        suffix.len == 1u64 && full_path.len == 2u64 && full_path.seg1 == suffix.seg0 ->
+            PathStripOutcome {
+                matched: true,
+                remainder: InlinePath { len: 1u64, seg0: full_path.seg0, seg1: 0u64 }
+            },
+        suffix.len == 2u64 && full_path.len == 2u64 && full_path.seg0 == suffix.seg0 && full_path.seg1 == suffix.seg1 ->
+            PathStripOutcome { matched: true, remainder: empty_path },
+        _ -> PathStripOutcome { matched: false, remainder: empty_path }
+    };
+    outcome
+}
+
+machine first_claim_under_loop(
+    live: @[SparseClaimEntry],
+    live_count: u64,
+    target_place: u64,
+    value_prefix: InlinePath,
+    cursor_index: u64
+) -> u64
+    requires live_count <= live.length && cursor_index <= live_count
+    terminates by live_count - cursor_index
+{
+    let outcome: u64 = match cursor_index >= live_count {
+        true -> 0u64,
+        false -> {
+            let entry: SparseClaimEntry = live[cursor_index];
+            match {
+                entry.place > target_place -> 0u64,
+                entry.place == target_place && path_starts_with(entry.path, value_prefix) -> entry.identity,
+                _ -> first_claim_under_loop(live, live_count, target_place, value_prefix, cursor_index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+public machine first_claim_under(
+    live: @[SparseClaimEntry],
+    live_count: u64,
+    target_place: u64,
+    value_prefix: InlinePath
+) -> u64
+    requires live_count <= live.length
+{
+    let start_index: u64 = sparse_lower_bound_place(live, target_place, 0u64, live_count, live_count);
+    first_claim_under_loop(live, live_count, target_place, value_prefix, start_index)
+}
+
+machine find_first_live_entry_index(
+    live: @[SparseClaimEntry],
+    live_count: u64,
+    target_place: u64,
+    value_prefix: InlinePath,
+    cursor_index: u64
+) -> u64
+    requires live_count <= live.length && cursor_index <= live_count
+    ensures result <= live_count
+    terminates by live_count - cursor_index
+{
+    let outcome: u64 = match cursor_index >= live_count {
+        true -> live_count,
+        false -> {
+            let entry: SparseClaimEntry = live[cursor_index];
+            match {
+                entry.place > target_place -> live_count,
+                entry.place == target_place && path_starts_with(entry.path, value_prefix) -> cursor_index,
+                _ -> find_first_live_entry_index(live, live_count, target_place, value_prefix, cursor_index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine find_origin_row_index(
+    origins: @[GuardedClaimOriginRow],
+    target_claim: u64,
+    cursor_index: u64
+) -> u64
+    requires cursor_index <= origins.length
+    ensures result <= origins.length
+    terminates by origins.length - cursor_index
+{
+    let outcome: u64 = match cursor_index >= origins.length {
+        true -> origins.length,
+        false ->
+            match origins[cursor_index].claim == target_claim {
+                true -> cursor_index,
+                false -> find_origin_row_index(origins, target_claim, cursor_index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine expected_contains_inline_path(
+    expected: @[InlinePath],
+    target_path: InlinePath,
+    cursor_index: u64
+) -> bool8
+    requires cursor_index <= expected.length
+    terminates by expected.length - cursor_index
+{
+    let outcome: bool8 = match cursor_index >= expected.length {
+        true -> false,
+        false ->
+            match paths_equal(expected[cursor_index], target_path) {
+                true -> true,
+                false -> expected_contains_inline_path(expected, target_path, cursor_index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine origin_contains_claim_under_prefix(
+    origins: @[GuardedClaimOriginRow],
+    origin_id: u64,
+    origin_prefix: InlinePath,
+    target_claim: u64,
+    relative_path: InlinePath,
+    cursor_index: u64
+) -> bool8
+    requires cursor_index <= origins.length
+    terminates by origins.length - cursor_index
+{
+    let outcome: bool8 = match cursor_index >= origins.length {
+        true -> false,
+        false -> {
+            let row: GuardedClaimOriginRow = origins[cursor_index];
+            let stripped: PathStripOutcome = path_strip_prefix(row.path, origin_prefix);
+            match row.origin_id == origin_id && row.claim == target_claim && stripped.matched && paths_equal(stripped.remainder, relative_path) {
+                true -> true,
+                false -> origin_contains_claim_under_prefix(origins, origin_id, origin_prefix, target_claim, relative_path, cursor_index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine count_origin_rows_under_prefix(
+    origins: @[GuardedClaimOriginRow],
+    origin_id: u64,
+    origin_prefix: InlinePath,
+    cursor_index: u64,
+    matched_count: u64
+) -> u64
+    requires cursor_index <= origins.length
+    terminates by origins.length - cursor_index
+{
+    let outcome: u64 = match cursor_index >= origins.length {
+        true -> matched_count,
+        false -> {
+            let row: GuardedClaimOriginRow = origins[cursor_index];
+            let next_count: u64 = match row.origin_id == origin_id && path_starts_with(row.path, origin_prefix) {
+                true -> matched_count +% 1u64,
+                false -> matched_count
+            };
+            count_origin_rows_under_prefix(origins, origin_id, origin_prefix, cursor_index + 1u64, next_count)
+        }
+    };
+    outcome
+}
+
+machine live_has_relative_path(
+    live: @[SparseClaimEntry],
+    live_count: u64,
+    target_place: u64,
+    value_prefix: InlinePath,
+    target_relative: InlinePath,
+    cursor_index: u64
+) -> bool8
+    requires live_count <= live.length && cursor_index <= live_count
+    terminates by live_count - cursor_index
+{
+    let outcome: bool8 = match cursor_index >= live_count {
+        true -> false,
+        false -> {
+            let entry: SparseClaimEntry = live[cursor_index];
+            let stripped: PathStripOutcome = path_strip_prefix(entry.path, value_prefix);
+            match {
+                entry.place > target_place -> false,
+                entry.place == target_place && stripped.matched && paths_equal(stripped.remainder, target_relative) -> true,
+                _ -> live_has_relative_path(live, live_count, target_place, value_prefix, target_relative, cursor_index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine all_expected_live_under(
+    live: @[SparseClaimEntry],
+    live_count: u64,
+    start_index: u64,
+    target_place: u64,
+    value_prefix: InlinePath,
+    expected: @[InlinePath],
+    expected_index: u64
+) -> bool8
+    requires live_count <= live.length && start_index <= live_count && expected_index <= expected.length
+    terminates by expected.length - expected_index
+{
+    let outcome: bool8 = match expected_index >= expected.length {
+        true -> true,
+        false ->
+            match live_has_relative_path(live, live_count, target_place, value_prefix, expected[expected_index], start_index) {
+                true -> all_expected_live_under(live, live_count, start_index, target_place, value_prefix, expected, expected_index + 1u64),
+                false -> false
+            }
+    };
+    outcome
+}
+
+data LiveOriginCheckOutcome [copy] {
+    all_matched: bool8;
+    matched_count: u64;
+}
+
+machine check_live_claims_against_origin(
+    live: @[SparseClaimEntry],
+    live_count: u64,
+    target_place: u64,
+    value_prefix: InlinePath,
+    origins: @[GuardedClaimOriginRow],
+    origin_id: u64,
+    origin_prefix: InlinePath,
+    expected: @[InlinePath],
+    cursor_index: u64,
+    matched_count: u64
+) -> LiveOriginCheckOutcome
+    requires live_count <= live.length && cursor_index <= live_count
+    terminates by live_count - cursor_index
+{
+    let outcome: LiveOriginCheckOutcome = match cursor_index >= live_count {
+        true -> LiveOriginCheckOutcome { all_matched: true, matched_count: matched_count },
+        false -> {
+            let entry: SparseClaimEntry = live[cursor_index];
+            match {
+                entry.place > target_place -> LiveOriginCheckOutcome { all_matched: true, matched_count: matched_count },
+                entry.place != target_place || !path_starts_with(entry.path, value_prefix) ->
+                    check_live_claims_against_origin(
+                        live,
+                        live_count,
+                        target_place,
+                        value_prefix,
+                        origins,
+                        origin_id,
+                        origin_prefix,
+                        expected,
+                        cursor_index + 1u64,
+                        matched_count
+                    ),
+                _ -> {
+                    let stripped: PathStripOutcome = path_strip_prefix(entry.path, value_prefix);
+                    let valid_row: bool8 = stripped.matched && expected_contains_inline_path(expected, stripped.remainder, 0u64) && origin_contains_claim_under_prefix(
+                        origins,
+                        origin_id,
+                        origin_prefix,
+                        entry.identity,
+                        stripped.remainder,
+                        0u64
+                    );
+                    match valid_row {
+                        true ->
+                            check_live_claims_against_origin(
+                                live,
+                                live_count,
+                                target_place,
+                                value_prefix,
+                                origins,
+                                origin_id,
+                                origin_prefix,
+                                expected,
+                                cursor_index + 1u64,
+                                matched_count +% 1u64
+                            ),
+                        false -> LiveOriginCheckOutcome { all_matched: false, matched_count: matched_count }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Order-independent bijective verification that every live claim under
+// `(target_place, value_prefix)` comes intact from one guarded-catalogue
+// producer (`origin_id`) and original field prefix, covering `expected`.
+public machine matches_origin_projection(
+    live: @[SparseClaimEntry],
+    live_count: u64,
+    target_place: u64,
+    value_prefix: InlinePath,
+    origins: @[GuardedClaimOriginRow],
+    expected: @[InlinePath]
+) -> bool8
+    requires live_count <= live.length
+{
+    let start_index: u64 = sparse_lower_bound_place(live, target_place, 0u64, live_count, live_count);
+    let first_index: u64 = find_first_live_entry_index(live, live_count, target_place, value_prefix, start_index);
+    let outcome: bool8 = match first_index >= live_count || expected.length == 0u64 {
+        true -> false,
+        false -> {
+            let first_entry: SparseClaimEntry = live[first_index];
+            let first_relative: PathStripOutcome = path_strip_prefix(first_entry.path, value_prefix);
+            let origin_index: u64 = find_origin_row_index(origins, first_entry.identity, 0u64);
+            match !first_relative.matched || origin_index >= origins.length {
+                true -> false,
+                false -> {
+                    let origin_row: GuardedClaimOriginRow = origins[origin_index];
+                    let origin_prefix: PathStripOutcome = path_strip_suffix(origin_row.path, first_relative.remainder);
+                    match !origin_prefix.matched {
+                        true -> false,
+                        false -> {
+                            let live_check: LiveOriginCheckOutcome = check_live_claims_against_origin(
+                                live,
+                                live_count,
+                                target_place,
+                                value_prefix,
+                                origins,
+                                origin_row.origin_id,
+                                origin_prefix.remainder,
+                                expected,
+                                start_index,
+                                0u64
+                            );
+                            let origin_count: u64 = count_origin_rows_under_prefix(origins, origin_row.origin_id, origin_prefix.remainder, 0u64, 0u64);
+                            live_check.all_matched && live_check.matched_count == expected.length && origin_count == expected.length && all_expected_live_under(
+                                live,
+                                live_count,
+                                start_index,
+                                target_place,
+                                value_prefix,
+                                expected,
+                                0u64
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Unified intact guarded-catalogue check across machine entry formals,
+// block-entry formals, guarded call/exclusive-borrow move results, and
+// loan completions.
+public machine is_intact_guarded_projection(
+    live: @[SparseClaimEntry],
+    live_count: u64,
+    target_place: u64,
+    value_prefix: InlinePath,
+    entry_claims: @[GuardedClaimOriginRow],
+    block_entry_claims: @[GuardedClaimOriginRow],
+    guarded_result_claims: @[GuardedClaimOriginRow],
+    loan_completion_claims: @[GuardedClaimOriginRow],
+    expected: @[InlinePath]
+) -> bool8
+    requires live_count <= live.length
+{
+    let first_claim: u64 = first_claim_under(live, live_count, target_place, value_prefix);
+    let outcome: bool8 = match first_claim == 0u64 || expected.length == 0u64 {
+        true -> false,
+        false ->
+            matches_origin_projection(live, live_count, target_place, value_prefix, entry_claims, expected) || matches_origin_projection(
+                live,
+                live_count,
+                target_place,
+                value_prefix,
+                block_entry_claims,
+                expected
+            ) || matches_origin_projection(live, live_count, target_place, value_prefix, guarded_result_claims, expected) || matches_origin_projection(
+                live,
+                live_count,
+                target_place,
+                value_prefix,
+                loan_completion_claims,
+                expected
+            )
+    };
+    outcome
+}

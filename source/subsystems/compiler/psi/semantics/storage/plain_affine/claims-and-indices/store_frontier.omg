@@ -99,8 +99,48 @@ machine check_carried(
     }
 }
 
+machine all_actual_recognized(
+    expected: @[ClaimPath],
+    actual: @[ClaimPath],
+    actual_index: u64
+) -> bool8
+    requires actual_index <= actual.length
+    terminates by actual.length - actual_index
+{
+    let recognized: bool8 = match actual_index < actual.length {
+        false -> false,
+        true -> contains_path(expected, actual[actual_index], 0u64)
+    };
+    transition {
+        actual_index == actual.length -> true,
+        !recognized -> false,
+        _ -> all_actual_recognized(expected, actual, actual_index + 1u64)
+    }
+}
+
+machine all_expected_present(
+    expected: @[ClaimPath],
+    actual: @[ClaimPath],
+    expected_index: u64
+) -> bool8
+    requires expected_index <= expected.length
+    terminates by expected.length - expected_index
+{
+    let present: bool8 = match expected_index < expected.length {
+        false -> false,
+        true -> contains_path(actual, expected[expected_index], 0u64)
+    };
+    transition {
+        expected_index == expected.length -> true,
+        !present -> false,
+        _ -> all_expected_present(expected, actual, expected_index + 1u64)
+    }
+}
+
 // Validate before taking or relocating any live claim. With no known case,
-// an empty case frontier is legal only if some declared case permits it.
+// an intact guarded sum catalogue covers every declared case path until
+// dispatch; otherwise an empty case frontier is legal only if some declared
+// case permits it.
 public machine validate_store_claim_frontier(
     expected: @[ClaimPath],
     actual: @[ClaimPath],
@@ -109,13 +149,17 @@ public machine validate_store_claim_frontier(
     partial: bool8,
     crossed_referent: bool8,
     owned: bool8,
-    overlaps_live_claim: bool8
+    overlaps_live_claim: bool8,
+    intact_guarded: bool8
 ) -> bool8 {
+    let intact_sum_catalogue: bool8 = intact_guarded && !partial && active_case == 0u64 && cases.length != 0u64 && actual.length == expected.length
+        && all_actual_recognized(expected, actual, 0u64) && all_expected_present(expected, actual, 0u64);
     let valid: bool8 = match {
         overlaps_live_claim -> false,
         expected.length == 0u64 -> actual.length == 0u64,
         partial && crossed_referent -> false,
         !owned && (!partial || actual.length != 0u64) -> false,
+        intact_sum_catalogue -> true,
         _ -> check_carried(expected, actual, cases, active_case, partial, 0u64)
     };
     valid
