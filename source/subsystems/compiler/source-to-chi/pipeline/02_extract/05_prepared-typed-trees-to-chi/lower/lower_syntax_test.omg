@@ -20415,3 +20415,188 @@ public machine test_refinement_domain_inherits_parent_restricted_issuance_twins(
     |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
     |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
 }
+
+public machine test_shared_call_argument_nested_generic_and_place_borrow_twins()
+    satisfies GenericAssignTypeTests::run
+    crashes? Trap
+{
+    // Models copy_range<Element> calling nested generic copy_elements<Item>
+    // with @[Item], plus #31085 projected-place shared borrows and fail-closed
+    // concrete-mismatch / explicit-reference twins.
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = |support|::create_resolved();
+    let caller_sym: u32 = |support|::declare_machine(@mutable resolved, "copy_range", 0u32, 0u64, 10u64);
+    let element_param: u32 = |support|::declare_generic_parameter(@mutable resolved, caller_sym, "Element", 0u32, 11u64, 18u64);
+    let callee_sym: u32 = |support|::declare_machine(@mutable resolved, "copy_elements", 1u32, 19u64, 32u64);
+    let item_param: u32 = |support|::declare_generic_parameter(@mutable resolved, callee_sym, "Item", 0u32, 33u64, 37u64);
+    let u8_sym: u32 = |support|::declare_symbol(
+        @mutable resolved,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        |resolved_syntax_side_table|::KIND_BUILTIN_TYPE,
+        "u8",
+        0u32
+    );
+    |support|::require_ok(caller_sym > 0u32 && (caller_sym as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT);
+    |resolved_syntax_side_table|::type_parameters_set(@mutable resolved, (caller_sym -| 1u32) as u64, |support|::make_span(0u64, 1u64));
+    |resolved_syntax_side_table|::generic_binders_set(
+        @mutable resolved,
+        (caller_sym -| 1u32) as u64,
+        |resolved_syntax_side_table|::GenericBinders { plain_types: false, bounded: false, .. }
+    );
+
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |support|::create_typed();
+    |support|::set_symbol_type(@mutable typed, u8_sym, |typed_syntax_side_table|::TYPE_U8);
+    let element_ty: u32 = |support|::intern_type(@mutable typed, |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM, element_param, 0u32, 0u32);
+    let item_ty: u32 = |support|::intern_type(@mutable typed, |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM, item_param, 0u32, 0u32);
+    let slice_item_ty: u32 = |support|::intern_type(@mutable typed, |typed_syntax_side_table|::TY_KIND_SLICE, item_ty, 0u32, 0u32);
+    let shared_slice_item_ty: u32 = |support|::intern_reference_type(@mutable typed, slice_item_ty, |typed_syntax_side_table|::REF_ACCESS_SHARED);
+    let slice_u8_ty: u32 = |support|::intern_type(@mutable typed, |typed_syntax_side_table|::TY_KIND_SLICE, |typed_syntax_side_table|::TYPE_U8, 0u32, 0u32);
+    let shared_slice_u8_ty: u32 = |support|::intern_reference_type(@mutable typed, slice_u8_ty, |typed_syntax_side_table|::REF_ACCESS_SHARED);
+    let shared_element_ty: u32 = |support|::intern_reference_type(@mutable typed, element_ty, |typed_syntax_side_table|::REF_ACCESS_SHARED);
+    let shared_item_ty: u32 = |support|::intern_reference_type(@mutable typed, item_ty, |typed_syntax_side_table|::REF_ACCESS_SHARED);
+    let shared_u8_ty: u32 = |support|::intern_reference_type(@mutable typed, |typed_syntax_side_table|::TYPE_U8, |typed_syntax_side_table|::REF_ACCESS_SHARED);
+    let mut_u8_ty: u32 = |support|::intern_reference_type(@mutable typed, |typed_syntax_side_table|::TYPE_U8, |typed_syntax_side_table|::REF_ACCESS_MUTABLE);
+    let shared_u64_ty: u32 = |support|::intern_reference_type(@mutable typed, |typed_syntax_side_table|::TYPE_U64, |typed_syntax_side_table|::REF_ACCESS_SHARED);
+
+    mutable prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable = |support|::create_prepared();
+    let type_symbols: [u32; 1] = [u8_sym];
+    let structures: [u32; 1] = [0u32];
+    let caller_spec: u32 = |prepared_syntax_side_table|::register_application(
+        @mutable prepared,
+        caller_sym,
+        0u32,
+        false,
+        1u64,
+        @type_symbols[..],
+        @structures[..]
+    );
+    |support|::require_ok(caller_spec != |prepared_syntax_side_table|::SPEC_NONE);
+
+    mutable program: |lowered_program|::LoweredProgram = |support|::create_program();
+    let block_id: u32 = |lowered_program|::append_block(@mutable program);
+    |support|::require_ok(block_id != |lowered_program|::BLOCK_NONE);
+
+    mutable substitutions: |instance_types|::Substitution = |support|::create_substitution();
+    |instance_types|::bind(@resolved, @typed, @prepared, caller_spec, @mutable substitutions);
+    |support|::require_ok(substitutions.active);
+
+    // 1. Positive (copy_range -> copy_elements): explicit shared slice @[u8]
+    // passed to nested generic @[Item] must succeed with zero refusals and pass through.
+    let slice_arg: u32 = |lowered_program|::append_inst(@mutable program, block_id, |lowered_program|::OP_PARAM, shared_slice_u8_ty, 0u32, 0u32, 0u64);
+    let insts_before_slice: u32 = program.inst_count;
+    |support|::require_ok(|syntax_lowerer|::append_shared_call_argument(
+        @resolved,
+        @typed,
+        @prepared,
+        block_id,
+        shared_slice_item_ty,
+        slice_arg,
+        @mutable substitutions,
+        @mutable program
+    ));
+    |support|::require_ok(|lowered_program|::is_ok(@program));
+    |support|::require_ok(program.inst_count == insts_before_slice);
+    |support|::require_ok(program.arg_count == 1u32);
+    |support|::require_ok(|lowered_program|::args_at(@program, 0u64) == slice_arg);
+
+    // 2. Positive (#31085 bound generic place borrow): OP_FIELD_READ of u8
+    // passed to @Element must emit OP_BORROW with formal @u8.
+    let field_u8: u32 = |lowered_program|::append_inst(
+        @mutable program,
+        block_id,
+        |lowered_program|::OP_FIELD_READ,
+        |typed_syntax_side_table|::TYPE_U8,
+        slice_arg,
+        0u32,
+        0u64
+    );
+    let insts_before_bound: u32 = program.inst_count;
+    |support|::require_ok(|syntax_lowerer|::append_shared_call_argument(
+        @resolved,
+        @typed,
+        @prepared,
+        block_id,
+        shared_element_ty,
+        field_u8,
+        @mutable substitutions,
+        @mutable program
+    ));
+    |support|::require_ok(|lowered_program|::is_ok(@program));
+    |support|::require_ok(program.inst_count == insts_before_bound +| 1u32);
+    let bound_borrow_id: u32 = |lowered_program|::args_at(@program, 1u64);
+    |support|::require_ok(bound_borrow_id != field_u8 && bound_borrow_id > 0u32 && (bound_borrow_id as u64) <= program.insts.length);
+    let bound_borrow: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@program, (bound_borrow_id - 1u32) as u64);
+    |support|::require_ok(bound_borrow.op == |lowered_program|::OP_BORROW && bound_borrow.type_id == shared_u8_ty && bound_borrow.arg_a == field_u8
+        && bound_borrow.arg_b == |typed_syntax_side_table|::REF_ACCESS_SHARED);
+
+    // 3. Positive (generic caller -> nested generic callee place borrow): OP_FIELD_READ
+    // of u8 passed to @Item (unbound callee generic param) resolves @u8 and borrows.
+    let insts_before_nested: u32 = program.inst_count;
+    |support|::require_ok(|syntax_lowerer|::append_shared_call_argument(
+        @resolved,
+        @typed,
+        @prepared,
+        block_id,
+        shared_item_ty,
+        field_u8,
+        @mutable substitutions,
+        @mutable program
+    ));
+    |support|::require_ok(|lowered_program|::is_ok(@program));
+    |support|::require_ok(program.inst_count == insts_before_nested +| 1u32);
+    let nested_borrow_id: u32 = |lowered_program|::args_at(@program, 2u64);
+    |support|::require_ok(nested_borrow_id != field_u8 && nested_borrow_id > 0u32 && (nested_borrow_id as u64) <= program.insts.length);
+    let nested_borrow: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@program, (nested_borrow_id - 1u32) as u64);
+    |support|::require_ok(nested_borrow.op == |lowered_program|::OP_BORROW && nested_borrow.type_id == shared_u8_ty && nested_borrow.arg_a == field_u8
+        && nested_borrow.arg_b == |typed_syntax_side_table|::REF_ACCESS_SHARED);
+
+    // 4a. Negative twin (fail closed): concrete mismatch u32 place to @u64
+    // must NOT fabricate an OP_BORROW.
+    let field_u32: u32 = |lowered_program|::append_inst(
+        @mutable program,
+        block_id,
+        |lowered_program|::OP_FIELD_READ,
+        |typed_syntax_side_table|::TYPE_U32,
+        slice_arg,
+        1u32,
+        0u64
+    );
+    let insts_before_mismatch: u32 = program.inst_count;
+    |support|::require_ok(|syntax_lowerer|::append_shared_call_argument(
+        @resolved,
+        @typed,
+        @prepared,
+        block_id,
+        shared_u64_ty,
+        field_u32,
+        @mutable substitutions,
+        @mutable program
+    ));
+    |support|::require_ok(|lowered_program|::is_ok(@program));
+    |support|::require_ok(program.inst_count == insts_before_mismatch);
+    |support|::require_ok(|lowered_program|::args_at(@program, 3u64) == field_u32);
+
+    // 4b. Negative twin (fail closed): explicit @mutable u8 local passed to @u8
+    // must retain its explicit reference without fabricating a shared OP_BORROW.
+    let mut_ref_local: u32 = |lowered_program|::append_inst(@mutable program, block_id, |lowered_program|::OP_LOAD_LOCAL, mut_u8_ty, 0u32, 0u32, 0u64);
+    let insts_before_mut: u32 = program.inst_count;
+    |support|::require_ok(|syntax_lowerer|::append_shared_call_argument(
+        @resolved,
+        @typed,
+        @prepared,
+        block_id,
+        shared_u8_ty,
+        mut_ref_local,
+        @mutable substitutions,
+        @mutable program
+    ));
+    |support|::require_ok(|lowered_program|::is_ok(@program));
+    |support|::require_ok(program.inst_count == insts_before_mut);
+    |support|::require_ok(|lowered_program|::args_at(@program, 4u64) == mut_ref_local);
+
+    |instance_types|::substitution_release(move substitutions);
+
+    |lowered_program|::lowered_program_release(move program);
+    |prepared_syntax_side_table|::prepared_syntax_side_table_release(move prepared);
+    |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+}
