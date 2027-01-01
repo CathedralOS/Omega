@@ -95,43 +95,59 @@ public machine fact_with_range(
                         }
                     }
             };
-            let literal: bool8 = definition.kind == |scalar|::INTEGER_CONSTANT;
+            let constant_def: |scalar|::ScalarOperation = resolve_constant_producer(input, first, definition, 0u64);
+            let literal: bool8 = constant_def.kind == |scalar|::INTEGER_CONSTANT;
             let literal_value: DecodedValue = match literal {
                 true ->
-                    decode_constant(definition.constant, definition.constant_high, definition.result.scalar_type.width, definition.result.scalar_type.signed),
+                    decode_constant(
+                        constant_def.constant,
+                        constant_def.constant_high,
+                        constant_def.result.scalar_type.width,
+                        constant_def.result.scalar_type.signed
+                    ),
                 false -> DecodedValue { .. }
             };
-            let known: bool8 = range.known || literal_value.valid;
-            let range_low: DecodedValue = match range.known {
-                true -> decode_i128(range.minimum),
+            let mask_range: |checked|::Interval = unsigned_bitmask_interval(input, first, definition);
+            let effective_range: |checked|::Interval = intersect_intervals(range, mask_range);
+            let range_low: DecodedValue = match effective_range.known {
+                true -> decode_i128(effective_range.minimum),
                 false -> literal_value
             };
-            let range_high: DecodedValue = match range.known {
-                true -> decode_i128(range.maximum),
+            let range_high: DecodedValue = match effective_range.known {
+                true -> decode_i128(effective_range.maximum),
                 false -> literal_value
             };
-            let literal_matches_range: bool8 = literal_value.valid && range.minimum == range.maximum && range_low.negative == literal_value.negative
-                && range_low.low == literal_value.low && range_low.high == literal_value.high;
+            let literal_within_range: bool8 = literal_value.valid && (!effective_range.known || (effective_range.minimum <= effective_range.maximum
+                && decoded_le(range_low, literal_value) && decoded_le(literal_value, range_high)));
+            let known: bool8 = effective_range.known || literal_value.valid;
+            let out_low: DecodedValue = match literal && literal_value.valid {
+                true -> literal_value,
+                false -> range_low
+            };
+            let out_high: DecodedValue = match literal && literal_value.valid {
+                true -> literal_value,
+                false -> range_high
+            };
             match {
-                !known || (range.known && range.minimum > range.maximum) || !range_low.valid || !range_high.valid -> unknown,
+                !known || (effective_range.known && effective_range.minimum > effective_range.maximum) || !out_low.valid || !out_high.valid -> unknown,
                 definition.kind == |publication|::OP_STRUCTURAL_DISPATCH && !current_read(input, definition.constant, changed_homes) -> unknown,
-                literal && range.known && !literal_matches_range -> unknown,
+                literal && !literal_within_range -> unknown,
                 _ ->
                     |evidence|::OperandFact {
                         is_const: literal,
                         has_bounds: true,
-                        lo_neg: match range_low.negative {
+                        lo_neg: match out_low.negative {
                             true -> 1u8,
                             false -> 0u8
                         },
-                        lo_mag: range_low.low,
-                        lo_mag_hi: range_low.high,
-                        hi_neg: match range_high.negative {
+                        lo_mag: out_low.low,
+                        lo_mag_hi: out_low.high,
+                        hi_neg: match out_high.negative {
                             true -> 1u8,
                             false -> 0u8
                         },
-                        hi_mag: range_high.low,
-                        hi_mag_hi: range_high.high,
+                        hi_mag: out_high.low,
+                        hi_mag_hi: out_high.high,
                         ..
                     }
             }
@@ -283,5 +299,127 @@ public machine fact_with_range(
         let low: u64 = (mag & 18446744073709551615i128) as u64;
         let high: u64 = ((mag >> 64i128) & 18446744073709551615i128) as u64;
         DecodedValue { valid: true, negative: negative, low: low, high: high }
+    }
+
+    machine decoded_le(
+        left: DecodedValue,
+        right: DecodedValue
+    ) -> bool8 {
+        let outcome: bool8 = match !left.valid || !right.valid {
+            true -> false,
+            false ->
+                match {
+                    left.negative && !right.negative -> true,
+                    !left.negative && right.negative -> false,
+                    left.negative -> left.high > right.high || (left.high == right.high && left.low >= right.low),
+                    _ -> left.high < right.high || (left.high == right.high && left.low <= right.low)
+                }
+        };
+        outcome
+    }
+
+    machine intersect_intervals(
+        first_range: |checked|::Interval,
+        second_range: |checked|::Interval
+    ) -> |checked|::Interval {
+        let outcome: |checked|::Interval = match {
+            !second_range.known -> first_range,
+            !first_range.known -> second_range,
+            _ ->
+                |checked|::Interval {
+                    known: true,
+                    minimum: match second_range.minimum > first_range.minimum {
+                        true -> second_range.minimum,
+                        false -> first_range.minimum
+                    },
+                    maximum: match second_range.maximum < first_range.maximum {
+                        true -> second_range.maximum,
+                        false -> first_range.maximum
+                    }
+                }
+        };
+        outcome
+    }
+
+    // Chases value-preserving widening and exact-cast chains (bounded depth 8)
+    // to recover an underlying `INTEGER_CONSTANT` producer.
+    machine resolve_constant_producer(
+        input: @|publication|::CanonicalPublishInput,
+        first: u64,
+        current: |scalar|::ScalarOperation,
+        depth: u64
+    ) -> |scalar|::ScalarOperation
+        requires first <= input.op_count && input.op_count <= input.ops.length && depth <= 8u64
+        terminates by 8u64 - depth
+    {
+        let outcome: |scalar|::ScalarOperation = match {
+            current.kind == |scalar|::INTEGER_CONSTANT || depth >= 8u64 -> current,
+            current.kind == |scalar|::INTEGER_WIDEN && current.left != 0u64 -> {
+                let upstream: |scalar|::ScalarOperation = producer(@input.ops[first..input.op_count], current.left, input.op_count - first);
+                resolve_constant_producer(input, first, upstream, depth + 1u64)
+            },
+            current.kind == |publication|::OP_STRUCTURAL_DISPATCH && current.constant < input.struct_op_count && current.constant < input.struct_ops.length && input.struct_ops[current.constant].op_tag == |wire|::OP_INTEGER_EXACT_CAST && input.struct_ops[current.constant].id_a != 0u64 -> {
+                let upstream: |scalar|::ScalarOperation = producer(
+                    @input.ops[first..input.op_count],
+                    input.struct_ops[current.constant].id_a,
+                    input.op_count - first
+                );
+                resolve_constant_producer(input, first, upstream, depth + 1u64)
+            },
+            _ -> current
+        };
+        outcome
+    }
+
+    // For unsigned `INTEGER_BITWISE_AND`, a constant mask `M` guarantees
+    // the result lies in `[0, M]`.
+    machine unsigned_bitmask_interval(
+        input: @|publication|::CanonicalPublishInput,
+        first: u64,
+        definition: |scalar|::ScalarOperation
+    ) -> |checked|::Interval
+        requires first <= input.op_count && input.op_count <= input.ops.length
+    {
+        let unknown_range: |checked|::Interval = |checked|::Interval { .. };
+        let outcome: |checked|::Interval = match definition.kind == |scalar|::INTEGER_BITWISE_AND && !definition.result.scalar_type.signed && definition.result.scalar_type.width <= 64u16
+                && definition.result.scalar_type.width > 0u16 {
+            false -> unknown_range,
+            true -> {
+                let left_def: |scalar|::ScalarOperation = match definition.left != 0u64 {
+                    true -> resolve_constant_producer(input, first, producer(@input.ops[first..input.op_count], definition.left, input.op_count - first), 0u64),
+                    false -> |scalar|::ScalarOperation { .. }
+                };
+                let right_def: |scalar|::ScalarOperation = match definition.right != 0u64 {
+                    true -> resolve_constant_producer(input, first, producer(@input.ops[first..input.op_count], definition.right, input.op_count - first), 0u64),
+                    false -> |scalar|::ScalarOperation { .. }
+                };
+                let left_val: DecodedValue = match left_def.kind == |scalar|::INTEGER_CONSTANT {
+                    true -> decode_constant(left_def.constant, left_def.constant_high, left_def.result.scalar_type.width, left_def.result.scalar_type.signed),
+                    false -> DecodedValue { .. }
+                };
+                let right_val: DecodedValue = match right_def.kind == |scalar|::INTEGER_CONSTANT {
+                    true ->
+                        decode_constant(right_def.constant, right_def.constant_high, right_def.result.scalar_type.width, right_def.result.scalar_type.signed),
+                    false -> DecodedValue { .. }
+                };
+                let left_ok: bool8 = left_val.valid && !left_val.negative && left_val.high == 0u64;
+                let right_ok: bool8 = right_val.valid && !right_val.negative && right_val.high == 0u64;
+                match {
+                    left_ok && right_ok ->
+                        |checked|::Interval {
+                            known: true,
+                            minimum: 0i128,
+                            maximum: match left_val.low < right_val.low {
+                                true -> left_val.low as i128,
+                                false -> right_val.low as i128
+                            }
+                        },
+                    left_ok -> |checked|::Interval { known: true, minimum: 0i128, maximum: left_val.low as i128 },
+                    right_ok -> |checked|::Interval { known: true, minimum: 0i128, maximum: right_val.low as i128 },
+                    _ -> unknown_range
+                }
+            }
+        };
+        outcome
     }
 }

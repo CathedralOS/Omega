@@ -244,6 +244,35 @@ machine match_single_attempt_outcome(
     outcome
 }
 
+// Mirrors Rust `AtomicCellType::is_compare_exchange_only`:
+// unsigned 128-bit atomic cells admit only `CompareExchange` (unbounded).
+machine atomic_cell_is_compare_exchange_only(
+    scalar: |scalar_body|::ScalarType
+) -> bool8 {
+    |scalar_body|::fixed_integer(scalar) && !scalar.is_address && !scalar.signed && scalar.width == 128u16
+}
+
+// Mirrors Rust `AtomicCellType::is_supported` + `AtomicAccessEvent::supports_cell`:
+// - `bool8` supports Load/Store/Swap/CompareExchange/CompareExchangeOnce (no integer RMW).
+// - Fixed non-address 8/16/32/64-bit signed/unsigned integers support all atomic ops.
+// - Unbounded `u128` supports `CompareExchange` only.
+// - `i128`, address-sized integers (`isize`/`usize`), floats, `bool16/32/64`, unsized `bool` fail closed.
+machine atomic_cell_supports_operation(
+    scalar: |scalar_body|::ScalarType,
+    atomic_operation: u32,
+    bounded: bool8
+) -> bool8 {
+    let is_rmw: bool8 = rmw_op_for_lowered(atomic_operation) != 0u8;
+    let outcome: bool8 = match {
+        |scalar_body|::is_boolean(scalar) -> scalar.width == 8u16 && !is_rmw && !bounded,
+        atomic_cell_is_compare_exchange_only(scalar) -> !bounded && atomic_operation == |lowered_ir|::ATOMIC_OP_COMPARE_EXCHANGE,
+        |scalar_body|::fixed_integer(scalar) && !scalar.is_address ->
+            scalar.width == 8u16 || scalar.width == 16u16 || scalar.width == 32u16 || scalar.width == 64u16,
+        _ -> false
+    };
+    outcome
+}
+
 machine atomic_cell_scalar(
     typed: @|typed_table|::LoweredTypes,
     program: @|lowered_ir|::LoweredProgram,
@@ -830,9 +859,12 @@ machine emit_atomic_load(
                 false -> true,
                 true -> |scalar_body|::same_type(result_scalar, |storage|::scalar_type_for_type_id(typed, resident.carrier))
             };
-            match ordering_code != 0u8 && wire_ordering_valid_for_load(ordering_code) && instruction.type_id != |typed_table|::TYPE_UNIT && carrier_ok {
-                false -> invalid,
-                true ->
+            let cell_supported: bool8 = atomic_cell_supports_operation(result_scalar, |lowered_ir|::ATOMIC_OP_LOAD, resident.bounded);
+            match {
+                !cell_supported -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_OP),
+                !(ordering_code != 0u8 && wire_ordering_valid_for_load(ordering_code) && instruction.type_id != |typed_table|::TYPE_UNIT && carrier_ok) ->
+                    invalid,
+                _ ->
                     emit_atomic_struct_row(
                         inst_slot,
                         place,
@@ -907,6 +939,8 @@ machine emit_atomic_store_swap_or_rmw(
             match {
                 !resolved_value.ok -> work_state,
                 value_id == 0u64 || ordering_code == 0u8 || !|storage|::value_scalar(value_type) -> invalid,
+                !atomic_cell_supports_operation(value_type, atomic_operation, resident.bounded) ->
+                    |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_OP),
                 is_store && (instruction.type_id != |typed_table|::TYPE_UNIT || !wire_ordering_valid_for_store(ordering_code)) -> invalid,
                 !is_store && !|scalar_body|::same_type(value_type, result_scalar) -> invalid,
                 atomic_operation == |lowered_ir|::ATOMIC_OP_SWAP ->
@@ -1044,6 +1078,8 @@ machine emit_atomic_compare_exchange(
                         !resolved_replacement.ok -> work_state,
                         expected_id == 0u64 || replacement_id == 0u64 || success_ord == 0u8 || failure_ord == 0u8 || !wire_ordering_valid_cas_failure(success_ord, failure_ord) || !|scalar_body|::same_type(expected_type, replacement_type) || !|scalar_body|::same_type(expected_type, result_scalar) ->
                             invalid,
+                        !atomic_cell_supports_operation(result_scalar, |lowered_ir|::ATOMIC_OP_COMPARE_EXCHANGE, resident.bounded) ->
+                            |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_OP),
                         _ ->
                             match seal_atomic_resident_write(
                                     typed,
@@ -1149,6 +1185,8 @@ machine emit_atomic_compare_exchange_once(
                         !resolved_replacement.ok -> work_state,
                         expected_id == 0u64 || replacement_id == 0u64 || !|storage|::value_scalar(expected_type) || !|scalar_body|::same_type(expected_type, replacement_type) || success_ord == 0u8 || failure_ord == 0u8 || !wire_ordering_valid_cas_failure(success_ord, failure_ord) || !|projection|::nominal(@typed.pool, result_type_id) ->
                             invalid,
+                        !atomic_cell_supports_operation(expected_type, |lowered_ir|::ATOMIC_OP_COMPARE_EXCHANGE_ONCE, resident.bounded) ->
+                            |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_OP),
                         _ ->
                             match |storage|::declare(resolved, typed, program, result_type_id, false, @mutable arenas.storage_types, @mutable workspace.input) {
                                 |storage|::Declaration::Unsupported -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE),

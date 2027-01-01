@@ -971,6 +971,34 @@ machine typed_literal(
 // lower/operations.rs assigns a safety obligation to a non-widening
 // conversion. The proof belongs to the cast, the range to its operand,
 // and the equality witness to the actual published producer.
+machine int_scalar_to_float_offset(
+    scalar: |scalar_body|::ScalarType
+) -> u32 {
+    let outcome: u32 = match !|scalar_body|::fixed_integer(scalar) || scalar.is_address {
+        true -> 8u32,
+        false ->
+            match scalar.signed {
+                true ->
+                    match {
+                        scalar.width == 8u16 -> 0u32,
+                        scalar.width == 16u16 -> 1u32,
+                        scalar.width == 32u16 -> 2u32,
+                        scalar.width == 64u16 -> 3u32,
+                        _ -> 8u32
+                    },
+                false ->
+                    match {
+                        scalar.width == 8u16 -> 4u32,
+                        scalar.width == 16u16 -> 5u32,
+                        scalar.width == 32u16 -> 6u32,
+                        scalar.width == 64u16 -> 7u32,
+                        _ -> 8u32
+                    }
+            }
+    };
+    outcome
+}
+
 machine emit_exact_cast(
     typed: @|typed_table|::LoweredTypes,
     verdict: @|checked_verdict|::CheckedProgramVerdict,
@@ -988,7 +1016,7 @@ machine emit_exact_cast(
     let target: u64 = workspace.input.op_count;
     let index: u64 = workspace.input.struct_op_count;
     let outcome: |block_state|::MachineBlockState = match {
-        instruction.arg_b != 0 || instruction.selection != 0 || operand == 0 || operand > slot || operand > program.insts.length ->
+        instruction.arg_b != 0 || operand == 0 || operand > slot || operand > program.insts.length ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_OP),
         |value_bindings|::is_ieee_float_scalar(source_type) && |value_bindings|::is_ieee_float_scalar(target_type) -> {
             // A change of IEEE format uses the same sealed primitive as
@@ -1004,14 +1032,107 @@ machine emit_exact_cast(
                 source_type.width == 64u16
             );
             match {
-                instruction.imm_u64 != 0u64 || !conversion.supported || conversion.arity != 1u64 ->
+                instruction.selection != 0u32 || instruction.imm_u64 != 0u64 || !conversion.supported || conversion.arity != 1u64 ->
                     |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_OP),
                 |lowered_ir|::insts_at(program, operand - 1u64).type_id != conversion.param_type_id || instruction.type_id != conversion.result_type_id || !|scalar_body|::same_type(source_type, |storage|::scalar_type_for_type_id(typed, conversion.param_type_id)) || !|scalar_body|::same_type(target_type, |storage|::scalar_type_for_type_id(typed, conversion.result_type_id)) ->
                     |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
                 _ -> emit_resolved_float(conversion, operation, source_type, target_type, source, 0u64, 0u64, slot, state, workspace, arenas)
             }
         },
-        (!|scalar_body|::fixed_integer(source_type) && !|scalar_body|::same_type(source_type, |scalar_body|::address_type())) || (!|scalar_body|::fixed_integer(target_type) && !|scalar_body|::same_type(target_type, |scalar_body|::address_type())) || |storage|::fixed_cast_scalar(typed, instruction.type_id as u32) == |typed_table|::TYPE_NONE ->
+        |scalar_body|::fixed_integer(source_type) && |value_bindings|::is_ieee_float_scalar(target_type) -> {
+            // Fixed-width integer to IEEE float conversion (op_index 24..=39).
+            let int_offset: u32 = int_scalar_to_float_offset(source_type);
+            let target_base: u32 = match target_type.width == 64u16 {
+                true -> 32u32,
+                false -> 24u32
+            };
+            match instruction.selection != 0u32 || instruction.imm_u64 != 0u64 || int_offset >= 8u32 || (target_type.width != 32u16 && target_type.width != 64u16) {
+                true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_OP),
+                false -> {
+                    let operation: u32 = target_base + int_offset;
+                    let conversion: FloatOpResolution = resolve_float_operation(operation, 0u32, false, false);
+                    match {
+                        !conversion.supported || conversion.arity != 1u64 -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_OP),
+                        !|scalar_body|::same_type(source_type, |storage|::scalar_type_for_type_id(typed, conversion.param_type_id)) || !|scalar_body|::same_type(target_type, |storage|::scalar_type_for_type_id(typed, conversion.result_type_id)) ->
+                            |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
+                        _ -> emit_resolved_float(conversion, operation, source_type, target_type, source, 0u64, 0u64, slot, state, workspace, arenas)
+                    }
+                }
+            }
+        },
+        |value_bindings|::is_ieee_float_scalar(source_type) && |scalar_body|::fixed_integer(target_type) -> {
+            // IEEE float to fixed-width integer conversion (op_index 40..=55):
+            // selection 0 = Exact (requires Stage 06 exactness proof),
+            // selection 2 = Saturating, selection 3 = Trapping; selection 1/other fails closed.
+            let int_offset: u32 = int_scalar_to_float_offset(target_type);
+            let source_base: u32 = match source_type.width == 64u16 {
+                true -> 48u32,
+                false -> 40u32
+            };
+            match instruction.imm_u64 != 0u64 || int_offset >= 8u32 || (source_type.width != 32u16 && source_type.width != 64u16) {
+                true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_OP),
+                false -> {
+                    let operation: u32 = source_base + int_offset;
+                    let conversion: FloatOpResolution = resolve_float_operation(
+                        operation,
+                        instruction.selection,
+                        source_type.width == 32u16,
+                        source_type.width == 64u16
+                    );
+                    let exact_proof_missing: bool8 = instruction.selection == 0u32 && (slot >= verdict.value_rows.length || !|checked_verdict|::exact_arithmetic_proved_at(
+                        verdict,
+                        slot
+                    ));
+                    match {
+                        !conversion.supported || conversion.arity != 1u64 || exact_proof_missing ->
+                            |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_OP),
+                        !|scalar_body|::same_type(source_type, |storage|::scalar_type_for_type_id(typed, conversion.param_type_id)) || !|scalar_body|::same_type(target_type, |storage|::scalar_type_for_type_id(typed, conversion.result_type_id)) ->
+                            |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
+                        _ -> emit_resolved_float(conversion, operation, source_type, target_type, source, 0u64, 0u64, slot, state, workspace, arenas)
+                    }
+                }
+            }
+        },
+        |scalar_body|::is_boolean(source_type) && |scalar_body|::is_boolean(target_type) ->
+            match {
+                instruction.selection != 0u32 || instruction.imm_u64 != 0u64 -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_OP),
+                |scalar_body|::same_type(source_type, target_type) -> {
+                    |arenas_mod|::set_val_remap(arenas, slot, source);
+                    |arenas_mod|::set_val_types(arenas, slot, |value_bindings|::pack_scalar_type(target_type));
+                    state
+                },
+                workspace.input.ops.length < 2u64 || target > workspace.input.ops.length - 2u64 ->
+                    |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                _ -> {
+                    let inverted_op_id: u64 = state.next_op_id;
+                    let inverted_value_id: u64 = state.next_value_id;
+                    let result_op_id: u64 = |block_state|::increment_u64_clamped(inverted_op_id);
+                    let result_value_id: u64 = |block_state|::increment_u64_clamped(inverted_value_id);
+                    workspace.input.ops[target] = |scalar_body|::ScalarOperation {
+                        id: inverted_op_id,
+                        result: |scalar_body|::ScalarValue { id: inverted_value_id, scalar_type: target_type },
+                        kind: |scalar_body|::BOOLEAN_NOT,
+                        left: source,
+                        ..
+                    };
+                    workspace.input.ops[target + 1u64] = |scalar_body|::ScalarOperation {
+                        id: result_op_id,
+                        result: |scalar_body|::ScalarValue { id: result_value_id, scalar_type: target_type },
+                        kind: |scalar_body|::BOOLEAN_NOT,
+                        left: inverted_value_id,
+                        ..
+                    };
+                    workspace.input.op_count = target + 2u64;
+                    |arenas_mod|::set_val_remap(arenas, slot, result_value_id);
+                    |arenas_mod|::set_val_types(arenas, slot, |value_bindings|::pack_scalar_type(target_type));
+                    |block_state|::block_state_with_op_and_value(
+                        state,
+                        |block_state|::increment_u64_clamped(result_op_id),
+                        |block_state|::increment_u64_clamped(result_value_id)
+                    )
+                }
+            },
+        instruction.selection != 0u32 || instruction.imm_u64 != 0u64 || (!|scalar_body|::fixed_integer(source_type) && !|scalar_body|::same_type(source_type, |scalar_body|::address_type())) || (!|scalar_body|::fixed_integer(target_type) && !|scalar_body|::same_type(target_type, |scalar_body|::address_type())) || |storage|::fixed_cast_scalar(typed, instruction.type_id as u32) == |typed_table|::TYPE_NONE ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_OP),
         slot >= verdict.value_rows.length || !|checked_verdict|::exact_arithmetic_proved_at(verdict, slot) ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_OP),
