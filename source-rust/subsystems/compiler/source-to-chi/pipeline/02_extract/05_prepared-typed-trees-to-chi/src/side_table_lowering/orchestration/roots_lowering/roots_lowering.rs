@@ -90,6 +90,8 @@ pub(in crate::side_table_lowering) struct SideTableRootSelections<'a> {
     pub calling_policy_specs: &'a [SideTableCallingPolicySpec],
     pub prepared_provider_selections: &'a [PreparedProviderSelection],
     pub closed_native_specializations: &'a [ClosedNativeSpecialization],
+    /// Product subject membership by source ID. Standalone checks own their user sources.
+    pub mathematical_subject_sources: Option<&'a [bool]>,
     pub selected_mathematical_exports:
         &'a [terminal_check_tables::mathematics::MathematicalExportSelection],
 }
@@ -198,6 +200,7 @@ pub(in crate::side_table_lowering) fn extract_side_table_bodies_internal(
         calling_policy_specs,
         prepared_provider_selections,
         closed_native_specializations,
+        mathematical_subject_sources,
         selected_mathematical_exports,
     } = selections;
     let entry_fallback = MachineId::new(1).expect("entry machine id");
@@ -509,6 +512,7 @@ pub(in crate::side_table_lowering) fn extract_side_table_bodies_internal(
     // Mathematical definitions need a judgment even with no law or runtime caller.
     structural_laws::implications::append(
         &context,
+        mathematical_subject_sources,
         selected_mathematical_exports,
         &mut mathematics,
         entry,

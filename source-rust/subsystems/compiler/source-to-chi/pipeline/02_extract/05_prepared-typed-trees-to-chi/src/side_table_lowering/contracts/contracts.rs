@@ -50,7 +50,8 @@ pub(crate) use machine_contracts::{
     lower_machine_contracts, lower_machine_contracts_read_only, lower_state_signature_contracts,
 };
 pub(super) use math_and_types::{
-    callback_result_relation_declaration, callback_subject_record_type, static_callback,
+    CoreNatBinaryOp, callback_result_relation_declaration, callback_subject_record_type,
+    core_nat_binary_op, static_callback,
 };
 pub(super) use propositions::{
     is_identity, is_mere_call, lookup_record_or_sum_field, scalar_type_from_type_id,
@@ -92,6 +93,53 @@ use super::declarations::substitute_generic_param_type;
 use crate::Unserved;
 use crate::body::{Regions, Signature, StorageShape, ValueType};
 use std::sync::Arc;
+
+// Integer comparisons over erased scalar parameters have a contract
+// representation. Check formation with fresh formal values, without assuming
+// the proposition or treating it as a proof of itself.
+pub(super) fn check_integer_predicate(
+    context: &SideTableContext<'_>,
+    entry: MachineId,
+    definition: &syntax_trees::item::MathematicalDefinition,
+    body: ExpressionHandle,
+) -> Checked<()> {
+    use syntax_trees::item::MathematicalTypeNode;
+    let syntax = context.syntax;
+    let refusal = || {
+        crate::reject(
+            entry,
+            crate::SourceOrigin::of(definition.name.source_span()),
+            format!(
+                "invalid mathematical integer predicate `{}`",
+                definition.name.as_str(syntax)
+            ),
+        )
+    };
+    let mut bindings = Vec::new();
+    for &handle in syntax.items.mathematical_parameters(definition.parameters) {
+        let parameter = syntax.items.mathematical_parameter(handle);
+        let MathematicalTypeNode::Ordinary(reference) =
+            syntax.items.mathematical_type(parameter.ty)
+        else {
+            return Err(refusal());
+        };
+        let scalar = context
+            .type_reference_type(*reference)
+            .and_then(|ty| scalar_type_from_type_id(context, ty))
+            .filter(|scalar| matches!(scalar, ScalarType::Integer(_)))
+            .ok_or_else(refusal)?;
+        let value = ValueId::new(bindings.len() as u64 + 1).ok_or_else(refusal)?;
+        bindings.push((
+            Arc::from(parameter.name.as_str(syntax)),
+            ScalarTerm::value(value, scalar),
+            scalar,
+        ));
+    }
+    let scalar = bindings.first().ok_or_else(refusal)?.2;
+    let mut scope = ClauseScope::for_domain_entry(entry, &[], scalar, bindings);
+    scope.self_scalar = None;
+    lower_proposition(context, &scope, body).map(|_| ())
+}
 
 /// Per-formal binding metadata stored contiguously in `ClauseScope::formals`.
 #[derive(Clone)]

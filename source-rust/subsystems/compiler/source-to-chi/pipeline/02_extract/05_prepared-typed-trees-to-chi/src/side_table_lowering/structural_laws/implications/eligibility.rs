@@ -17,6 +17,8 @@ use terminal_check_tables::mathematics::MathematicalExportSelection;
 
 pub(super) fn ordered_eligible_definition_groups(
     context: &SideTableContext<'_>,
+    subject_sources: Option<&[bool]>,
+    standalone_signature: bool,
     selected_exports: &[MathematicalExportSelection],
     entry: MachineId,
 ) -> Checked<
@@ -44,7 +46,6 @@ pub(super) fn ordered_eligible_definition_groups(
     }
 
     let syntax = context.syntax;
-    let file_ranks = compute_file_ranks(context);
 
     let mut symbol_to_index: Vec<(SymbolId, usize)> = all_defs
         .iter()
@@ -53,9 +54,40 @@ pub(super) fn ordered_eligible_definition_groups(
         .collect();
     symbol_to_index.sort_unstable_by_key(|&(symbol, _)| symbol.raw());
 
-    let mut is_selected_export = vec![false; count];
-    let mut selected_root_indices: Vec<(usize, &MathematicalExportSelection)> =
-        Vec::with_capacity(selected_exports.len());
+    let mut required = context.required_mathematics.to_vec();
+    if required.len() != count {
+        return Err(
+            Unserved::Declaration("missing mathematical definition roots").at_machine(entry),
+        );
+    }
+    // A standalone signature owns the whole syntax tree. A compile-time
+    // invocation without a source map owns only its reachable dependencies.
+    if subject_sources.is_none() && context.sources.is_none() {
+        if standalone_signature {
+            required.fill(true);
+        }
+    } else {
+        for (index, &(_, handle)) in all_defs.iter().enumerate() {
+            let span = syntax
+                .root_mathematical_definition(handle)
+                .name
+                .source_span();
+            let subject = match subject_sources {
+                Some(mask) => mask.get(span.source_id.0).copied(),
+                None => context
+                    .sources
+                    .and_then(|files| files.get(span.source_id))
+                    .map(|file| file.origin == source_admission::SourceOrigin::User),
+            };
+            required[index] |= subject.ok_or_else(|| {
+                crate::reject(
+                    entry,
+                    crate::SourceOrigin::of(span),
+                    "missing mathematical definition subject membership".to_owned(),
+                )
+            })?;
+        }
+    }
     for selection in selected_exports {
         let Some(root_index) = lookup_math_def_handle(&symbol_to_index, selection.symbol) else {
             return Err(crate::reject(
@@ -67,86 +99,97 @@ pub(super) fn ordered_eligible_definition_groups(
                 ),
             ));
         };
-        is_selected_export[root_index] = true;
-        selected_root_indices.push((root_index, selection));
+        required[root_index] = true;
     }
 
-    let mut eligible = vec![true; count];
-    let mut representable = vec![true; count];
-    let mut must_elaborate = vec![false; count];
-    let mut deps: Vec<Vec<usize>> = vec![Vec::new(); count];
-
-    for (index, &(_symbol, handle)) in all_defs.iter().enumerate() {
-        let definition = syntax.root_mathematical_definition(handle);
-        let forced =
-            is_selected_export[index] || is_committed_mathematical_definition(context, definition);
-        must_elaborate[index] = forced;
-        let mut def_deps: Vec<usize> = Vec::new();
-        let mut active_data: Vec<SymbolId> = Vec::new();
-        let is_ok = check_definition(
+    // Follow requirements towards dependencies. A failed representation check
+    // cannot remove a root or any of its callers from the validation subject.
+    let mut pending: Vec<_> = (0..count).rev().filter(|&index| required[index]).collect();
+    if pending.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut deps = vec![Vec::new(); count];
+    let mut active_data = Vec::new();
+    while let Some(index) = pending.pop() {
+        let definition = syntax.root_mathematical_definition(all_defs[index].1);
+        let mut references = References {
+            definitions: &mut deps[index],
+            machine: None,
+        };
+        // Scalar contract comparisons use integer propositions, while named
+        // proofs and dependent types use kernel terms. Both require a judgment.
+        if let Some((body, _)) = integer_predicate(context, definition) {
+            let mut symbols = Vec::new();
+            crate::side_table_lowering::declarations::collect_machine_refs_in_expr(
+                context,
+                body,
+                &mut symbols,
+            );
+            for raw in symbols {
+                let Some(symbol) = SymbolId::new(raw) else {
+                    return Err(
+                        Unserved::Expression("invalid predicate reference").at_machine(entry)
+                    );
+                };
+                if let Some(dependency) = lookup_math_def(&symbol_to_index, symbol) {
+                    references.definitions.push(dependency);
+                } else if let Some(item) = context.item_for_symbol(raw)
+                    && let Item::Machine(machine) = syntax.items.item(item)
+                    && context.resolved.intrinsic(raw).is_none()
+                {
+                    return Err(crate::reject(
+                        entry,
+                        crate::SourceOrigin::of(syntax.expressions.source_span(body)),
+                        format!(
+                            "mathematical definition `{}`: machine `{}` has no checked mathematical meaning",
+                            definition.name.as_str(syntax),
+                            machine.name.as_str(syntax)
+                        ),
+                    ));
+                }
+            }
+        } else if !check_definition(
             context,
             definition,
             &symbol_to_index,
             &mut active_data,
-            &mut def_deps,
-        );
-        representable[index] = is_ok;
-        if !is_ok && !forced {
-            eligible[index] = false;
-        }
-        // Remove self-edges (structural self-recursion is checked inside `Reader`).
-        def_deps.retain(|&dep| dep != index);
-        def_deps.sort_unstable();
-        def_deps.dedup();
-        deps[index] = def_deps;
-    }
-
-    // Build reverse dependency edges and propagate ineligibility transitively
-    // (e.g. a wrapper over a contract scalar predicate or carrier-machine `let`).
-    let mut dependents: Vec<Vec<usize>> = vec![Vec::new(); count];
-    for (owner, owner_deps) in deps.iter().enumerate() {
-        for &dep in owner_deps {
-            dependents[dep].push(owner);
-        }
-    }
-    let mut ineligible_queue: Vec<usize> = (0..count).filter(|&i| !eligible[i]).collect();
-    while let Some(bad) = ineligible_queue.pop() {
-        for &dependent in &dependents[bad] {
-            if eligible[dependent] && !must_elaborate[dependent] {
-                eligible[dependent] = false;
-                ineligible_queue.push(dependent);
-            }
-        }
-    }
-
-    // Fail closed if any Build-selected mathematical export root or any of its
-    // transitive dependencies is not representable in the mathematical kernel.
-    if !selected_root_indices.is_empty() {
-        let mut unrepresentable_queue: Vec<usize> =
-            (0..count).filter(|&index| !representable[index]).collect();
-        while let Some(bad) = unrepresentable_queue.pop() {
-            for &dependent in &dependents[bad] {
-                if representable[dependent] {
-                    representable[dependent] = false;
-                    unrepresentable_queue.push(dependent);
-                }
-            }
-        }
-        for &(root_index, selection) in &selected_root_indices {
-            if !representable[root_index] {
-                let definition = syntax.root_mathematical_definition(all_defs[root_index].1);
+            &mut references,
+        ) {
+            let name = definition.name.as_str(syntax);
+            if let Some((span, symbol)) = references.machine
+                && let Some(item) = context.item_for_symbol(symbol.raw())
+                && let Item::Machine(declaration) = syntax.items.item(item)
+            {
+                let machine = declaration.name.as_str(syntax);
                 return Err(crate::reject(
                     entry,
-                    crate::SourceOrigin::of(definition.name.source_span()),
+                    crate::SourceOrigin::of(span),
                     format!(
-                        "selected mathematical export `{}` is not representable in the mathematical kernel",
-                        selection.canonical_name
+                        "mathematical definition `{name}` is not representable in the mathematical kernel: machine `{machine}` has no checked mathematical meaning"
                     ),
                 ));
             }
+            return Err(crate::reject(
+                entry,
+                crate::SourceOrigin::of(definition.name.source_span()),
+                format!(
+                    "mathematical definition `{name}` is not representable in the mathematical kernel"
+                ),
+            ));
+        }
+        let edges = &mut deps[index];
+        edges.retain(|&dependency| dependency != index);
+        edges.sort_unstable();
+        edges.dedup();
+        for &dependency in edges.iter() {
+            if !required[dependency] {
+                required[dependency] = true;
+                pending.push(dependency);
+            }
         }
     }
 
+    let file_ranks = compute_file_ranks(context);
     let rank_of = |index: usize| -> (usize, usize) {
         let source_id = syntax
             .root_mathematical_definition(all_defs[index].1)
@@ -172,7 +215,7 @@ pub(super) fn ordered_eligible_definition_groups(
         components: Vec<Vec<usize>>,
     }
 
-    fn strongconnect(node: usize, eligible: &[bool], deps: &[Vec<usize>], state: &mut TarjanState) {
+    fn strongconnect(node: usize, deps: &[Vec<usize>], state: &mut TarjanState) {
         let idx = state.next_index;
         state.next_index += 1;
         state.indices[node] = Some(idx);
@@ -181,11 +224,8 @@ pub(super) fn ordered_eligible_definition_groups(
         state.on_stack[node] = true;
 
         for &dep in &deps[node] {
-            if !eligible[dep] {
-                continue;
-            }
             if state.indices[dep].is_none() {
-                strongconnect(dep, eligible, deps, state);
+                strongconnect(dep, deps, state);
                 if state.lowlink[dep] < state.lowlink[node] {
                     state.lowlink[node] = state.lowlink[dep];
                 }
@@ -218,9 +258,9 @@ pub(super) fn ordered_eligible_definition_groups(
         stack: Vec::new(),
         components: Vec::new(),
     };
-    for node in 0..count {
-        if eligible[node] && tarjan.indices[node].is_none() {
-            strongconnect(node, &eligible, &deps, &mut tarjan);
+    for (node, &needed) in required.iter().enumerate() {
+        if needed && tarjan.indices[node].is_none() {
+            strongconnect(node, &deps, &mut tarjan);
         }
     }
 
@@ -390,180 +430,41 @@ fn is_kernel_intrinsic(intrinsic: IntrinsicDeclaration) -> bool {
     )
 }
 
-fn is_committed_mathematical_definition(
+struct References<'a> {
+    definitions: &'a mut Vec<usize>,
+    machine: Option<(source_text::SourceSpan, SymbolId)>,
+}
+
+pub(super) fn integer_predicate(
     context: &SideTableContext<'_>,
     definition: &syntax_trees::item::MathematicalDefinition,
-) -> bool {
-    let syntax = context.syntax;
-    let body_and_inner = match definition.body {
-        MathematicalDefinitionBody::Definition(body) => Some((body, &[][..])),
-        MathematicalDefinitionBody::DependentArrow { binders, body } => {
-            Some((body, syntax.items.mathematical_parameters(binders)))
-        }
-        MathematicalDefinitionBody::Assumption => None,
+) -> Option<(ExpressionHandle, TypeReferenceHandle)> {
+    let MathematicalDefinitionBody::Definition(body) = definition.body else {
+        return None;
     };
-    let static_params = syntax.items.type_parameters(definition.type_parameters);
-    if parameters::has_sort_or_level_parameter(context, static_params) {
-        return true;
+    if !body.is_valid() || !definition.type_parameters.is_empty() || !definition.result.is_valid() {
+        return None;
     }
-    for &param_handle in syntax.items.mathematical_parameters(definition.parameters) {
-        if math_type_mentions_maximum_level(
-            context,
-            syntax.items.mathematical_parameter(param_handle).ty,
-        ) {
-            return true;
-        }
+    let ExpressionNode::Binary(binary) = context.syntax.expressions.expression(body) else {
+        return None;
+    };
+    if !matches!(
+        binary.operator,
+        BinaryOperator::Less
+            | BinaryOperator::LessOrEqual
+            | BinaryOperator::Greater
+            | BinaryOperator::GreaterOrEqual
+    ) {
+        return None;
     }
-    if math_type_mentions_maximum_level(context, definition.result) {
-        return true;
-    }
-    if let Some((body, inner_binders)) = body_and_inner {
-        for &param_handle in inner_binders {
-            if math_type_mentions_maximum_level(
-                context,
-                syntax.items.mathematical_parameter(param_handle).ty,
-            ) {
-                return true;
-            }
-        }
-        return expression_mentions_maximum_level(context, body);
-    }
-    false
-}
-
-fn math_type_mentions_maximum_level(
-    context: &SideTableContext<'_>,
-    handle: MathematicalTypeHandle,
-) -> bool {
-    if !handle.is_valid() {
-        return false;
-    }
-    let syntax = context.syntax;
-    match syntax.items.mathematical_type(handle) {
-        MathematicalTypeNode::Ordinary(reference) => {
-            type_ref_mentions_maximum_level(context, *reference)
-        }
-        MathematicalTypeNode::Arrow {
-            domain, codomain, ..
-        } => {
-            math_type_mentions_maximum_level(context, *domain)
-                || math_type_mentions_maximum_level(context, *codomain)
-        }
-        MathematicalTypeNode::Application { callee, arguments } => {
-            math_type_mentions_maximum_level(context, *callee)
-                || syntax
-                    .expressions
-                    .expression_handles(*arguments)
-                    .iter()
-                    .any(|&arg| expression_mentions_maximum_level(context, arg))
-        }
-    }
-}
-
-fn type_ref_mentions_maximum_level(
-    context: &SideTableContext<'_>,
-    reference: TypeReferenceHandle,
-) -> bool {
-    if !reference.is_valid() {
-        return false;
-    }
-    let syntax = context.syntax;
-    match syntax.type_references.type_reference(reference) {
-        TypeReferenceNode::ConstExpression(expr) => {
-            expression_mentions_maximum_level(context, *expr)
-        }
-        TypeReferenceNode::Generic { arguments, .. } => syntax
-            .type_references
-            .type_reference_handles(*arguments)
-            .iter()
-            .any(|&arg| type_ref_mentions_maximum_level(context, arg)),
-        TypeReferenceNode::StaticSelection(selection) => {
-            selection.application.as_ref().is_some_and(|app| {
-                app.arguments
-                    .iter()
-                    .any(|arg| static_arg_mentions_maximum_level(context, arg))
-            })
-        }
-        _ => false,
-    }
-}
-
-fn static_arg_mentions_maximum_level(
-    context: &SideTableContext<'_>,
-    arg: &StaticMachineArgument,
-) -> bool {
-    if arg.type_reference.is_valid() && type_ref_mentions_maximum_level(context, arg.type_reference)
-    {
-        return true;
-    }
-    if let Some(app) = &arg.application
-        && app
-            .arguments
-            .iter()
-            .any(|nested| static_arg_mentions_maximum_level(context, nested))
-    {
-        return true;
-    }
-    context
-        .resolved
-        .static_argument_symbol(context.dense_index, arg)
-        .and_then(|sym| context.resolved.intrinsic(sym.raw()))
-        == Some(IntrinsicDeclaration::ProofMaximumLevel)
-}
-
-fn expression_mentions_maximum_level(
-    context: &SideTableContext<'_>,
-    expression: ExpressionHandle,
-) -> bool {
-    if !expression.is_valid() {
-        return false;
-    }
-    if context
-        .resolved
-        .expression_symbol(context.dense_index, expression)
-        .and_then(|sym| context.resolved.intrinsic(sym.raw()))
-        == Some(IntrinsicDeclaration::ProofMaximumLevel)
-    {
-        return true;
-    }
-    let expressions = &context.syntax.expressions;
-    match expressions.expression(expression) {
-        ExpressionNode::Call(_) => {
-            let call = expressions.call(expression);
-            (call.callee.is_valid() && expression_mentions_maximum_level(context, call.callee))
-                || call
-                    .machine_arguments
-                    .iter()
-                    .any(|arg| static_arg_mentions_maximum_level(context, arg))
-                || expressions
-                    .expression_handles(call.arguments)
-                    .iter()
-                    .any(|&arg| expression_mentions_maximum_level(context, arg))
-        }
-        ExpressionNode::Binary(binary) => {
-            expression_mentions_maximum_level(context, binary.left)
-                || expression_mentions_maximum_level(context, binary.right)
-        }
-        ExpressionNode::TypeExpression(type_ref) => {
-            type_ref_mentions_maximum_level(context, *type_ref)
-        }
-        ExpressionNode::Match(matched) => expressions
-            .match_arms(matched.arms)
-            .iter()
-            .any(|arm| expression_mentions_maximum_level(context, arm.value)),
-        ExpressionNode::StructLiteral(lit) => expressions
-            .struct_fields(expressions.struct_literal(*lit).fields)
-            .iter()
-            .any(|field| expression_mentions_maximum_level(context, field.value)),
-        ExpressionNode::Name {
-            application: Some(app),
-            ..
-        } => app
-            .arguments
-            .iter()
-            .any(|arg| static_arg_mentions_maximum_level(context, arg)),
-        _ => false,
-    }
+    let MathematicalTypeNode::Ordinary(result) =
+        context.syntax.items.mathematical_type(definition.result)
+    else {
+        return None;
+    };
+    let symbol = context.resolved.type_symbol(context.dense_index, *result)?;
+    (context.resolved.intrinsic(symbol.raw()) == Some(IntrinsicDeclaration::Strict))
+        .then_some((body, *result))
 }
 
 fn check_definition(
@@ -571,7 +472,7 @@ fn check_definition(
     definition: &syntax_trees::item::MathematicalDefinition,
     symbol_to_index: &[(SymbolId, usize)],
     active_data: &mut Vec<SymbolId>,
-    deps: &mut Vec<usize>,
+    deps: &mut References<'_>,
 ) -> bool {
     let syntax = context.syntax;
     let body_and_inner = match definition.body {
@@ -583,9 +484,12 @@ fn check_definition(
     };
 
     let mut local_params: Vec<SymbolId> = Vec::new();
+    // Inspect the term even if its annotation is outside the kernel fragment.
+    // Keep the failure while locating any unsupported reference in the body.
+    let mut representable = true;
     let static_params = syntax.items.type_parameters(definition.type_parameters);
     for parameter in static_params {
-        if !check_static_parameter(
+        representable &= check_static_parameter(
             context,
             parameter,
             &mut local_params,
@@ -594,61 +498,53 @@ fn check_definition(
             deps,
             /*allow_plain_type=*/ false,
             /*allow_const_level=*/ false,
-        ) {
-            return false;
-        }
+        );
     }
 
     for &param_handle in syntax.items.mathematical_parameters(definition.parameters) {
         let param = syntax.items.mathematical_parameter(param_handle);
-        if !check_mathematical_type(
+        representable &= check_mathematical_type(
             context,
             param.ty,
             &local_params,
             symbol_to_index,
             active_data,
             deps,
-        ) {
-            return false;
-        }
+        );
         if let Some(sym) = context.resolved.parameter_symbol(param.name.source_span()) {
             local_params.push(sym);
         }
     }
 
-    if !check_mathematical_type(
+    representable &= check_mathematical_type(
         context,
         definition.result,
         &local_params,
         symbol_to_index,
         active_data,
         deps,
-    ) {
-        return false;
-    }
+    );
 
     let Some((body, inner_binders)) = body_and_inner else {
-        return true;
+        return representable;
     };
 
     for &param_handle in inner_binders {
         let param = syntax.items.mathematical_parameter(param_handle);
-        if !check_mathematical_type(
+        representable &= check_mathematical_type(
             context,
             param.ty,
             &local_params,
             symbol_to_index,
             active_data,
             deps,
-        ) {
-            return false;
-        }
+        );
         if let Some(sym) = context.resolved.parameter_symbol(param.name.source_span()) {
             local_params.push(sym);
         }
     }
 
-    check_expression(
+    representable &= check_expression(
         context,
         body,
         &local_params,
@@ -656,7 +552,8 @@ fn check_definition(
         active_data,
         deps,
         /*in_level=*/ false,
-    )
+    );
+    representable
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -666,7 +563,7 @@ fn check_static_parameter(
     local_params: &mut Vec<SymbolId>,
     symbol_to_index: &[(SymbolId, usize)],
     active_data: &mut Vec<SymbolId>,
-    deps: &mut Vec<usize>,
+    deps: &mut References<'_>,
     allow_plain_type: bool,
     allow_const_level: bool,
 ) -> bool {
@@ -754,7 +651,7 @@ fn check_mathematical_type(
     local_params: &[SymbolId],
     symbol_to_index: &[(SymbolId, usize)],
     active_data: &mut Vec<SymbolId>,
-    deps: &mut Vec<usize>,
+    deps: &mut References<'_>,
 ) -> bool {
     if !handle.is_valid() {
         return false;
@@ -835,7 +732,7 @@ fn check_data_symbol(
     data_symbol: SymbolId,
     symbol_to_index: &[(SymbolId, usize)],
     active_data: &mut Vec<SymbolId>,
-    deps: &mut Vec<usize>,
+    deps: &mut References<'_>,
 ) -> bool {
     if active_data.contains(&data_symbol) {
         return true;
@@ -873,7 +770,7 @@ fn check_data_definition(
     data: &syntax_trees::item::DataDefinition,
     symbol_to_index: &[(SymbolId, usize)],
     active_data: &mut Vec<SymbolId>,
-    deps: &mut Vec<usize>,
+    deps: &mut References<'_>,
 ) -> bool {
     let syntax = context.syntax;
     let type_parameters = syntax.items.type_parameters(data.type_parameters);
@@ -912,7 +809,7 @@ fn check_data_definition(
             let Some(dep_idx) = lookup_math_def(symbol_to_index, rel_sym) else {
                 return false;
             };
-            deps.push(dep_idx);
+            deps.definitions.push(dep_idx);
         }
         for &arg_ref in syntax
             .type_references
@@ -1102,7 +999,7 @@ fn check_sum_requires_expression(
     local_params: &[SymbolId],
     symbol_to_index: &[(SymbolId, usize)],
     active_data: &mut Vec<SymbolId>,
-    deps: &mut Vec<usize>,
+    deps: &mut References<'_>,
 ) -> bool {
     if !expression.is_valid() {
         return false;
@@ -1164,7 +1061,7 @@ fn check_type_symbol(
     local_params: &[SymbolId],
     symbol_to_index: &[(SymbolId, usize)],
     active_data: &mut Vec<SymbolId>,
-    deps: &mut Vec<usize>,
+    deps: &mut References<'_>,
 ) -> bool {
     if local_params.contains(&symbol) {
         return true;
@@ -1178,7 +1075,7 @@ fn check_type_symbol(
         return true;
     }
     if let Some(dep_idx) = lookup_math_def(symbol_to_index, symbol) {
-        deps.push(dep_idx);
+        deps.definitions.push(dep_idx);
         return true;
     }
     if let Some((owner, _)) = context.resolved.variant_owner(symbol) {
@@ -1193,7 +1090,7 @@ fn check_type_reference(
     local_params: &[SymbolId],
     symbol_to_index: &[(SymbolId, usize)],
     active_data: &mut Vec<SymbolId>,
-    deps: &mut Vec<usize>,
+    deps: &mut References<'_>,
     in_level: bool,
 ) -> bool {
     if !reference.is_valid() {
@@ -1329,7 +1226,7 @@ fn check_static_argument(
     local_params: &[SymbolId],
     symbol_to_index: &[(SymbolId, usize)],
     active_data: &mut Vec<SymbolId>,
-    deps: &mut Vec<usize>,
+    deps: &mut References<'_>,
 ) -> bool {
     if argument.const_literal.is_some() {
         return true;
@@ -1395,7 +1292,7 @@ fn check_expression(
     local_params: &[SymbolId],
     symbol_to_index: &[(SymbolId, usize)],
     active_data: &mut Vec<SymbolId>,
-    deps: &mut Vec<usize>,
+    deps: &mut References<'_>,
     in_level: bool,
 ) -> bool {
     if !expression.is_valid() {
@@ -1667,7 +1564,7 @@ fn check_expression(
                     return true;
                 }
                 if let Some(dep_idx) = lookup_math_def(symbol_to_index, symbol) {
-                    deps.push(dep_idx);
+                    deps.definitions.push(dep_idx);
                     return true;
                 }
                 if let Some(intrinsic) = context.resolved.intrinsic(symbol.raw())
@@ -1683,8 +1580,11 @@ fn check_expression(
                         Item::Data(_) => {
                             check_data_symbol(context, symbol, symbol_to_index, active_data, deps)
                         }
-                        Item::Machine(_)
-                        | Item::Const(_)
+                        Item::Machine(_) => {
+                            deps.machine = Some((expressions.source_span(expression), symbol));
+                            false
+                        }
+                        Item::Const(_)
                         | Item::Domain(_)
                         | Item::TypeAlias(_)
                         | Item::Trait(_)
@@ -1761,15 +1661,17 @@ fn check_expression(
             {
                 return false;
             }
-            if !check_expression(
-                context,
-                call.callee,
-                local_params,
-                symbol_to_index,
-                active_data,
-                deps,
-                in_level,
-            ) {
+            if crate::side_table_lowering::contracts::core_nat_binary_op(context, call).is_none()
+                && !check_expression(
+                    context,
+                    call.callee,
+                    local_params,
+                    symbol_to_index,
+                    active_data,
+                    deps,
+                    in_level,
+                )
+            {
                 return false;
             }
             for arg in call.machine_arguments.iter() {

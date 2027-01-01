@@ -874,6 +874,9 @@ impl Clone for DerivedRecordIndex {
 
 pub(crate) struct SideTableContext<'a> {
     pub(super) checked_numeric: Vec<super::CheckedNumericImplementation>,
+    /// Mathematical definitions referenced by live bodies or their contracts,
+    /// indexed in resolution order. These are proof roots, never runtime calls.
+    pub(super) required_mathematics: Box<[bool]>,
     pub(super) structural_laws: Vec<(&'a Machine, u32, MachineId, u32)>,
     machine_contract_ranges: FlatFnvMap<u64, (MachineId, u32, u32, u32)>,
     machine_contract_texts: Vec<crate::ClauseText>,
@@ -1406,6 +1409,7 @@ impl<'a> SideTableContext<'a> {
             qualified_record_bases: Vec::new(),
             explicit_entry_spec: None,
             callback_dependencies: Default::default(),
+            required_mathematics: Box::default(),
             structural_laws: Vec::new(),
             machine_contract_ranges: FlatFnvMap::new(),
             machine_contract_texts: Vec::new(),

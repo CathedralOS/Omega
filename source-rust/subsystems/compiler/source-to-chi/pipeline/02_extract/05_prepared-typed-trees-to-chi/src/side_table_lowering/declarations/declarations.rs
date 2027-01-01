@@ -66,7 +66,7 @@ pub(super) use self::boundary_methods::{
 pub(super) use self::data_and_indexing::{
     NominalSource, NominalSourceOwner, needs_static_arguments, qualify_cleanup_owners,
 };
-pub(super) use self::reachability::operator_supplier;
+pub(super) use self::reachability::{collect_machine_refs_in_expr, operator_supplier};
 pub(super) use self::signatures::{
     is_directly_recursive_proof_data, register_specialized_boundary_machine,
 };
@@ -84,6 +84,52 @@ pub(super) use self::callback_dependencies::CallbackDependencies;
 use self::data_and_indexing::*;
 pub(super) use self::data_and_indexing::{index_item_tree, lower_monomorphic_data_topological};
 pub(super) use self::positivity::check as positivity_check_prelude;
+
+// Runtime reachability already records body references. Contracts also demand
+// proof declarations, without making their callees executable.
+fn mathematical_roots(
+    context: &SideTableContext<'_>,
+    machines: &[(u32, MachineSource)],
+    reachable: Option<&ReachableProgramInfo>,
+) -> Box<[bool]> {
+    use syntax_trees::item::ProofFact;
+    let items = &context.syntax.items;
+    let mut references = Vec::new();
+    for &(symbol, source) in machines {
+        if reachable.is_some_and(|info| {
+            !info.sources.contains_key(source) && !info.symbols.contains_key(symbol)
+        }) {
+            continue;
+        }
+        let Some(machine) = context.machine_decl(source) else {
+            continue;
+        };
+        let states = (0..).map_while(|index| context.machine_state(source, index));
+        for contracts in
+            std::iter::once(machine.contracts).chain(states.map(|state| state.contracts))
+        {
+            for contract in items.capability_contracts(contracts) {
+                for fact in items.proof_facts(contract.facts) {
+                    let expression = match fact {
+                        ProofFact::Expression(term) => *term,
+                        ProofFact::Membership(membership) => membership.value,
+                    };
+                    collect_machine_refs_in_expr(context, expression, &mut references);
+                }
+            }
+        }
+    }
+    references.sort_unstable();
+    context
+        .resolved
+        .mathematical_definitions
+        .iter()
+        .map(|(symbol, _)| {
+            reachable.is_some_and(|info| info.symbols.contains_key(symbol.raw()))
+                || references.binary_search(&symbol.raw()).is_ok()
+        })
+        .collect()
+}
 
 pub(super) fn collect_prelude_non_scalar_math_defs(context: &SideTableContext<'_>) -> Vec<u32> {
     let mut out = Vec::new();
@@ -731,6 +777,11 @@ pub(crate) fn lower_declarations_and_signatures(
     } else {
         None
     };
+
+    if !context.resolved.mathematical_definitions.is_empty() {
+        context.required_mathematics =
+            mathematical_roots(context, &machine_sources, reachable_info.as_ref());
+    }
 
     // Pass 3b: Register monomorphic bodyless / boundary machine declarations into `context.boundaries`.
     // Generic bodyless declarations (e.g. bundled `core/collections/indexing.omg` primitives)

@@ -5,7 +5,7 @@ use super::*;
 pub(super) const CORE_NAT_MODULE: &[&str] = &["language", "core", "math", "nat"];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum CoreNatBinaryOp {
+pub(in crate::side_table_lowering) enum CoreNatBinaryOp {
     Add,
     Multiply,
 }
@@ -16,7 +16,7 @@ pub(super) enum MathIntegerCastTarget {
     Nat,
 }
 
-pub(super) fn core_nat_binary_op(
+pub(in crate::side_table_lowering) fn core_nat_binary_op(
     context: &SideTableContext<'_>,
     call: &syntax_trees::expression::TableCallExpression,
 ) -> Option<CoreNatBinaryOp> {
