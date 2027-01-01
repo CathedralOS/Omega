@@ -46,6 +46,11 @@ machine configure<'selection>(
         linux_x86_64,
         entry_field(|reflect|::parameter(|imports|::X64Imports::query_pointer::table))
     );
+    Build::bind_native::<|imports|::X64Imports::translate_coordinates>(
+        builder,
+        linux_x86_64,
+        entry_field(|reflect|::parameter(|imports|::X64Imports::translate_coordinates::table))
+    );
     Build::bind_native::<|imports|::X64Imports::randr_query>(
         builder,
         linux_x86_64,
@@ -219,6 +224,11 @@ machine configure<'selection>(
         builder,
         linux_arm64,
         entry_field(|reflect|::parameter(|imports|::Arm64Imports::query_pointer::table))
+    );
+    Build::bind_native::<|imports|::Arm64Imports::translate_coordinates>(
+        builder,
+        linux_arm64,
+        entry_field(|reflect|::parameter(|imports|::Arm64Imports::translate_coordinates::table))
     );
     Build::bind_native::<|imports|::Arm64Imports::randr_query>(
         builder,

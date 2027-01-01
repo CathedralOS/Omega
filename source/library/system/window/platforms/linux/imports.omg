@@ -335,6 +335,19 @@ public boundary trait Calls {
     ) -> i32
         reaches |unsafe|::ForeignCodeExecution + |presentation|::GlobalInputObservation;
 
+    machine translate_coordinates(
+        display: u64,
+        source: u64,
+        destination: u64,
+        x: i32,
+        y: i32,
+        root_x: @mutable i32,
+        root_y: @mutable i32,
+        child: @mutable u64,
+        symbol: @Symbol in Entry::Loaded
+    ) -> i32
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
     machine randr_query(
         display: u64,
         major: @mutable i32,
@@ -783,6 +796,19 @@ boundary trait X64Imports: |abi|::Calling<X64Calling> {
     ) -> i32
         reaches |unsafe|::ForeignCodeExecution + |presentation|::GlobalInputObservation;
 
+    machine translate_coordinates(
+        display: u64,
+        source: u64,
+        destination: u64,
+        x: i32,
+        y: i32,
+        root_x: @mutable i32,
+        root_y: @mutable i32,
+        child: @mutable u64,
+        table: @Symbol in Entry::Loaded
+    ) -> i32
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
     machine randr_query(
         display: u64,
         major: @mutable i32,
@@ -1193,6 +1219,20 @@ X64Calls satisfies Calls {
         symbol: @Symbol in Entry::Loaded
     ) -> i32 {
         X64Imports::query_pointer(display, root, root_return, child, root_x, root_y, local_x, local_y, modifiers, symbol)
+    }
+
+    machine translate_coordinates(
+        display: u64,
+        source: u64,
+        destination: u64,
+        x: i32,
+        y: i32,
+        root_x: @mutable i32,
+        root_y: @mutable i32,
+        child: @mutable u64,
+        symbol: @Symbol in Entry::Loaded
+    ) -> i32 {
+        X64Imports::translate_coordinates(display, source, destination, x, y, root_x, root_y, child, symbol)
     }
 
     machine randr_query(
@@ -1652,6 +1692,19 @@ boundary trait Arm64Imports: |abi|::Calling<Arm64Calling> {
     ) -> i32
         reaches |unsafe|::ForeignCodeExecution + |presentation|::GlobalInputObservation;
 
+    machine translate_coordinates(
+        display: u64,
+        source: u64,
+        destination: u64,
+        x: i32,
+        y: i32,
+        root_x: @mutable i32,
+        root_y: @mutable i32,
+        child: @mutable u64,
+        table: @Symbol in Entry::Loaded
+    ) -> i32
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
     machine randr_query(
         display: u64,
         major: @mutable i32,
@@ -2062,6 +2115,20 @@ Arm64Calls satisfies Calls {
         symbol: @Symbol in Entry::Loaded
     ) -> i32 {
         Arm64Imports::query_pointer(display, root, root_return, child, root_x, root_y, local_x, local_y, modifiers, symbol)
+    }
+
+    machine translate_coordinates(
+        display: u64,
+        source: u64,
+        destination: u64,
+        x: i32,
+        y: i32,
+        root_x: @mutable i32,
+        root_y: @mutable i32,
+        child: @mutable u64,
+        symbol: @Symbol in Entry::Loaded
+    ) -> i32 {
+        Arm64Imports::translate_coordinates(display, source, destination, x, y, root_x, root_y, child, symbol)
     }
 
     machine randr_query(
