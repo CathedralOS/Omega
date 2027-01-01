@@ -32,6 +32,8 @@ const MAGIC: &[u8; 8] = b"PSIALN\0\0";
 const REVISION: u32 = 4;
 const STDLIB_ROW_BYTES: usize = 128;
 const MODULAR_BASE_KEY_BYTES: usize = 64;
+// Bit 0 formerly meant interleaved 96-byte rows. It is not a valid flag.
+const NOMINAL_LOOKUP: u8 = 4;
 const HEADER_BYTES: usize = 146;
 type Digest = [u8; 32];
 
@@ -1771,25 +1773,36 @@ impl ProofLedger {
         publication: Option<&[u8]>,
     ) -> Option<Vec<u8>> {
         let count = self.index.machines.len();
-        let has_identity_hashes = self
+        let identities = self
             .index
             .machines
             .iter()
-            .any(|key| key.identity_hash != [0; 32]);
-        let key_stride = if has_identity_hashes {
-            MODULAR_BASE_KEY_BYTES + 32
+            .filter(|key| key.identity_hash != [0; 32])
+            .count();
+        let mask_bytes = if identities == 0 {
+            0
         } else {
-            MODULAR_BASE_KEY_BYTES
+            count.div_ceil(8)
         };
-
-        let mut header = Vec::with_capacity(HEADER_BYTES + 1 + count.saturating_mul(key_stride));
+        let size = (HEADER_BYTES + 1)
+            .checked_add(count.checked_mul(MODULAR_BASE_KEY_BYTES)?)?
+            .checked_add(mask_bytes)?
+            .checked_add(identities.checked_mul(32)?)?;
+        let mut header = Vec::with_capacity(size);
         write_ledger_header(&mut header, &self.index, module)?;
-        header.push(u8::from(has_identity_hashes));
+        header.push(if identities == 0 { 0 } else { NOMINAL_LOOKUP });
         for key in &self.index.machines {
             header.extend_from_slice(&key.abi_hash);
             header.extend_from_slice(&key.content_sha256);
-            if has_identity_hashes {
-                header.extend_from_slice(&key.identity_hash);
+        }
+        if identities != 0 {
+            let start = header.len();
+            header.resize(start + mask_bytes, 0);
+            for (slot, key) in self.index.machines.iter().enumerate() {
+                if key.identity_hash != [0; 32] {
+                    header[start + slot / 8] |= 1 << (slot % 8);
+                    header.extend_from_slice(&key.identity_hash);
+                }
             }
         }
 
@@ -2189,41 +2202,34 @@ fn parse_modular_columnar(
 ) -> Option<ParsedModularColumnar> {
     let count = header.count;
     let flags = cursor.take(1).ok()?[0];
-    let has_identity_hashes = match flags & !shared::SHARED {
-        0 => false,
-        1 => true,
-        _ => return None,
-    };
-    let key_stride = if has_identity_hashes {
-        MODULAR_BASE_KEY_BYTES + 32
-    } else {
-        MODULAR_BASE_KEY_BYTES
-    };
-    if count > cursor.remaining() / key_stride {
+    if flags & !(shared::SHARED | NOMINAL_LOOKUP) != 0
+        || count > cursor.remaining() / MODULAR_BASE_KEY_BYTES
+    {
         return None;
     }
     let mut machines = Vec::with_capacity(count);
-    let mut saw_nonzero_identity = false;
     for _ in 0..count {
-        let abi_hash = cursor.array().ok()?;
-        let content_sha256 = cursor.array().ok()?;
-        let identity_hash = if has_identity_hashes {
-            let hash: Digest = cursor.array().ok()?;
-            if hash != [0; 32] {
-                saw_nonzero_identity = true;
-            }
-            hash
-        } else {
-            [0; 32]
-        };
         machines.push(MachineKey {
-            abi_hash,
-            content_sha256,
-            identity_hash,
+            abi_hash: cursor.array().ok()?,
+            content_sha256: cursor.array().ok()?,
+            identity_hash: [0; 32],
         });
     }
-    if has_identity_hashes && !saw_nonzero_identity {
-        return None;
+    if flags & NOMINAL_LOOKUP != 0 {
+        let mask = cursor.take(count.div_ceil(8)).ok()?;
+        if !mask.iter().any(|byte| *byte != 0)
+            || (!count.is_multiple_of(8) && mask.last()? >> (count % 8) != 0)
+        {
+            return None;
+        }
+        for (slot, machine) in machines.iter_mut().enumerate() {
+            if mask[slot / 8] & (1 << (slot % 8)) != 0 {
+                machine.identity_hash = cursor.array().ok()?;
+                if machine.identity_hash == [0; 32] {
+                    return None;
+                }
+            }
+        }
     }
     let packed_slice = cursor.take(cursor.remaining()).ok()?;
     let mut packed_reader = Reader::new_untracked(packed_slice);
@@ -2650,6 +2656,57 @@ mod tests {
     }
 
     #[test]
+    fn sparse_lookup_preserves_machine_slots_and_rejects_noncanonical_rows() {
+        let prefix = b"published artifact";
+        let mut ledger = fixture([0; 32]);
+        ledger.index.machines[0].identity_hash = [0; 32];
+        let suffix = ledger.encode(&[prefix], module()).unwrap();
+        let file = [prefix.as_slice(), &suffix].concat();
+        let flags = prefix.len() + HEADER_BYTES;
+        let mask = flags + 1 + 2 * MODULAR_BASE_KEY_BYTES;
+        assert_eq!(file[flags], NOMINAL_LOOKUP);
+        assert_eq!(file[mask], 2);
+        assert_eq!(
+            file[mask + 1..mask + 33],
+            ledger.index.machines[1].identity_hash
+        );
+        let decode = |input: &[u8]| ProofLedger::decode(input, prefix.len(), module());
+        assert_eq!(decode(&file).unwrap().index, ledger.index);
+        let open = |bytes: Vec<u8>| {
+            MappedProofLedger::from_owned_verified_artifact(
+                bytes.into(),
+                prefix.len(),
+                module(),
+                [1; 32],
+            )
+        };
+        let mapped = open(file.clone()).unwrap();
+        assert_eq!(mapped.machines().len(), ledger.index.machines.len());
+        for (span, key) in mapped.machines().iter().zip(&ledger.index.machines) {
+            assert_eq!(span.identity_hash, key.identity_hash);
+            assert_eq!(span.abi_hash, key.abi_hash);
+            assert_eq!(span.content_sha256, key.content_sha256);
+        }
+        for (position, value, length) in [
+            (flags, 1, 1),
+            (mask, 0, 1),
+            (mask, 130, 1),
+            (mask + 1, 0, 32),
+        ] {
+            let mut damaged = file.clone();
+            damaged[position..position + length].fill(value);
+            let (body, commitment) = damaged.split_at_mut(file.len() - 32);
+            commitment.copy_from_slice(blake3::hash(body).as_bytes());
+            assert!(decode(&damaged).is_none());
+            assert!(open(damaged).is_none());
+        }
+        ledger.index.machines[1].identity_hash = [0; 32];
+        let suffix = ledger.encode(&[prefix], module()).unwrap();
+        assert_eq!(suffix[HEADER_BYTES], 0);
+        assert_eq!(suffix.len() + 33, file.len() - prefix.len());
+    }
+
+    #[test]
     fn modular_columnar_ledger_commits_every_byte_and_rejects_rehashed_tamper() {
         let prefix = b"published artifact";
         let ledger = fixture([0; 32]);
@@ -2676,7 +2733,7 @@ mod tests {
             file[position] ^= 1;
         }
         let section_start = prefix.len();
-        let packed_start = section_start + HEADER_BYTES + 1 + 2 * (MODULAR_BASE_KEY_BYTES + 32);
+        let packed_start = section_start + HEADER_BYTES + 2 + 2 * (MODULAR_BASE_KEY_BYTES + 32);
         for position in [
             section_start,
             section_start + 8,
@@ -3056,7 +3113,7 @@ mod tests {
         let (bit_start, bit_end) = data.bit_spans[0];
         assert!(bit_end > bit_start);
         tampered_unpacked[bit_start as usize] ^= 0xff;
-        let header_end = prefix.len() + HEADER_BYTES + 1 + (MODULAR_BASE_KEY_BYTES + 32);
+        let header_end = prefix.len() + HEADER_BYTES + 2 + (MODULAR_BASE_KEY_BYTES + 32);
         let mut writer = Writer::with_bytes(file[prefix.len()..header_end].to_vec());
         crate::packed::write(&mut writer, &tampered_unpacked).unwrap();
         let mut section = writer.finish();

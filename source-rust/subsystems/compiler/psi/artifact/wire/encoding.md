@@ -4175,10 +4175,17 @@ effects and package boundaries. Publication, selection and admission still use t
 complete identities and commitments.
 
 When `source_digest` is all zeros (ordinary modular `.psi` artifacts), a flags
-byte and dense per-machine digests follow the header. Bit 0 is set iff at least
-one nominal identity hash is nonzero. Each machine has `abi_hash`,
-`content_sha256`, and, when bit 0 is set, `identity_hash`. Bit 1 indicates a
-projection of published proofs. Reject other bits.
+byte and dense 64-byte rows (`abi_hash`, `content_sha256`) follow the header.
+Bit 1 indicates a projection of published proofs. Bit 2 indicates a nominal
+lookup column. Reject all other bits, including the old interleaved-row bit.
+
+When bit 2 is set, the dense rows are followed by one bit per machine, low
+bit first, rounded up to whole bytes, then one 32-byte `identity_hash` per
+set bit in slot order. Reject nonzero padding bits, an empty selection or
+an explicitly stored zero digest. An absent slot has no nominal lookup key.
+Ordinary compiler publications omit lookup keys for machines with no proofs,
+counting both local and projected seals. This does not change the declaration
+digest, machine slots, reverse graphs or the shipped stdlib layout.
 
 The single `packed` body starts with the Build companion length and bytes,
 per-machine **local** seal counts and delta-coded reverse ABI and body graphs.
