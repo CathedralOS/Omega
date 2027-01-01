@@ -5071,6 +5071,153 @@ machine test_storage_diamond_join_preserves_and_drops_twins()
     }
 }
 
+// Positive + Negative Twin 5 (Storage write/read facts seeded into `dom_row_index` before Step 3 joins):
+// - mode 0 (POSITIVE): diamond where `b2` writes `a.x = 10` and `b3` writes `a.x = 10` (with NO entry fact on `a.x`)
+//   seeds `write_and_read_facts` into `prepared.dom_row_index` before Step 3 joins -> `current(a.x) > 5` at `b4` ADMITTED.
+// - mode 1 (NEGATIVE): `b2` writes `a.x = 10` and `b3` writes `a.x = 3` -> `current(a.x) > 5` at `b4` REFUSED (fail closed).
+machine test_storage_write_read_facts_seeded_before_step3_joins_twins()
+    satisfies EffectsAndSyncGateTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    run_seeded_join_case(0u8, true, |cverdict|::CHECK_REFUSAL_NONE);
+    run_seeded_join_case(1u8, false, |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
+
+    machine run_seeded_join_case(
+        mode: u8,
+        expect_admitted: bool8,
+        expected_refusal: u8
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        match |lp_ir|::lowered_program_create() {
+            |lp_ir|::LoweredProgramCreateOutcome::Failed -> assert_coord(false),
+            |lp_ir|::LoweredProgramCreateOutcome::Ok { program as prog_init } -> run_seeded_join_owned(mode, expect_admitted, expected_refusal, move prog_init)
+        };
+    }
+
+    machine run_seeded_join_owned(
+        mode: u8,
+        expect_admitted: bool8,
+        expected_refusal: u8,
+        prog_init: |lp_ir|::LoweredProgram
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        mutable program: |lp_ir|::LoweredProgram = move prog_init;
+        run_seeded_join_body(mode, expect_admitted, expected_refusal, @mutable program);
+        |lp_ir|::lowered_program_release(move program);
+    }
+
+    machine run_seeded_join_body(
+        mode: u8,
+        expect_admitted: bool8,
+        expected_refusal: u8,
+        program: @mutable |lp_ir|::LoweredProgram
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        |lp_ir|::init_lowered_program(program);
+        let l_a: u32 = |lp_ir|::append_local(program, 1u32, |lp_ty|::TYPE_U64, true, true);
+        let l_cond: u32 = |lp_ir|::append_local(program, 2u32, |lp_ty|::TYPE_BOOL, true, false);
+        let b1: u32 = |lp_ir|::append_block(program);
+        let b2: u32 = |lp_ir|::append_block(program);
+        let b3: u32 = |lp_ir|::append_block(program);
+        let b4: u32 = |lp_ir|::append_block(program);
+
+        // b1: branch on `l_cond` -> b2 / b3 (no entry fact on `a.x`)
+        |lp_ir|::begin_block_insts(program, b1);
+        let op_cond: u32 = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_LOAD_LOCAL, |lp_ty|::TYPE_BOOL, l_cond, 0u32, 0u64);
+        |lp_ir|::set_block_terminator(program, b1, |lp_ir|::TERM_BRANCH, op_cond, 0u32, b2, b3);
+
+        // b2: writes `a.x = 10`
+        |lp_ir|::begin_block_insts(program, b2);
+        let op_la2: u32 = |lp_ir|::append_inst(program, b2, |lp_ir|::OP_LOAD_LOCAL, |lp_ty|::TYPE_U64, l_a, 0u32, 0u64);
+        let op_c10_l: u32 = |lp_ir|::append_inst(program, b2, |lp_ir|::OP_CONST_UINT, |lp_ty|::TYPE_U64, 0u32, 0u32, 10u64);
+        _ = |lp_ir|::append_inst(program, b2, |lp_ir|::OP_FIELD_WRITE, |lp_ty|::TYPE_UNIT, op_la2, op_c10_l, 1u64);
+        |lp_ir|::set_block_terminator(program, b2, |lp_ir|::TERM_JUMP, 0u32, 0u32, b4, 0u32);
+
+        // b3: writes `a.x = 10` (mode 0) OR `a.x = 3` (mode 1)
+        |lp_ir|::begin_block_insts(program, b3);
+        let op_la3: u32 = |lp_ir|::append_inst(program, b3, |lp_ir|::OP_LOAD_LOCAL, |lp_ty|::TYPE_U64, l_a, 0u32, 0u64);
+        let r_val: u64 = match mode == 0u8 {
+            true -> 10u64,
+            false -> 3u64
+        };
+        let op_cr: u32 = |lp_ir|::append_inst(program, b3, |lp_ir|::OP_CONST_UINT, |lp_ty|::TYPE_U64, 0u32, 0u32, r_val);
+        _ = |lp_ir|::append_inst(program, b3, |lp_ir|::OP_FIELD_WRITE, |lp_ty|::TYPE_UNIT, op_la3, op_cr, 1u64);
+        |lp_ir|::set_block_terminator(program, b3, |lp_ir|::TERM_JUMP, 0u32, 0u32, b4, 0u32);
+
+        // b4 (join): obligation checks `current(a.x) > 5`
+        |lp_ir|::begin_block_insts(program, b4);
+        let op_zero: u32 = |lp_ir|::append_inst(program, b4, |lp_ir|::OP_CONST_UINT, |lp_ty|::TYPE_U64, 0u32, 0u32, 0u64);
+        let op_add: u32 = |lp_ir|::append_inst(program, b4, |lp_ir|::OP_ADD, |lp_ty|::TYPE_U64, op_zero, op_zero, 0u64);
+        |lp_ir|::set_block_terminator(program, b4, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+
+        _ = |lp_ir|::append_machine(
+            program,
+            |lp_ir|::LoweredMachine {
+                sym_id: 406u32,
+                spec_id: 406u32,
+                param_start: 0u32,
+                param_count: 2u32,
+                return_type: |lp_ty|::TYPE_UNIT,
+                entry_block: b1,
+                block_start: 0u32,
+                block_count: 4u32,
+                local_start: 0u32,
+                local_count: 2u32,
+                assembly_verbatim: false
+            }
+        );
+
+        let u64_ity: u32 = intern_u64_ity(@mutable program.wave_tables.body_props);
+        let lit5: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable program.wave_tables.body_props, u64_ity, 5u64, false);
+        let px: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: 1u64 }];
+        let cur_ax: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+            @mutable program.wave_tables.body_props,
+            |st|::SCALAR_KIND_INTEGER_FIELD,
+            |st|::PLACE_VERSION_CURRENT,
+            0u8,
+            1u64,
+            u64_ity,
+            @px[..]
+        );
+        let p_ax_gt5: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable program.wave_tables.body_props, |sa|::PROP_NODE_LESS_THAN, lit5, cur_ax);
+
+        assert_coord(push_block_edge(@mutable program.wave_tables, b1, b2 as u64) != 0u32);
+        assert_coord(push_block_edge(@mutable program.wave_tables, b1, b3 as u64) != 0u32);
+        assert_coord(push_block_edge(@mutable program.wave_tables, b2, b4 as u64) != 0u32);
+        assert_coord(push_block_edge(@mutable program.wave_tables, b3, b4 as u64) != 0u32);
+        assert_coord(push_return_edge(@mutable program.wave_tables, b4) != 0u32);
+        assert_coord(push_storage_safety_obligation(@mutable program.wave_tables, op_add, op_zero, p_ax_gt5) != 0u32);
+        assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+            @mutable program.symbolic_catalog.machine_spans,
+            |prep|::empty_machine_contract_span(1u32)
+        ));
+        assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineWaveSpan>(
+            @mutable program.wave_tables.machine_spans,
+            |sym_tables|::MachineWaveSpan {
+                machine_id: 1u32,
+                knowledge_start: 0u32,
+                knowledge_len: 0u32,
+                edge_start: 0u32,
+                edge_len: 5u32,
+                obligation_start: 0u32,
+                obligation_len: 1u32,
+                ..
+            }
+        ));
+
+        program.wave_start = 0u32;
+        program.wave_end = 1u32;
+        run_single_wave_expect(@$program, expect_admitted, expected_refusal);
+    }
+}
+
 machine test_precompute_wave_result_loan_masks_multihop_and_crosswave_twins()
     satisfies SymbolicMachineCoordinatorTests::run
     reaches |virtual_memory|::OsPageMemory
