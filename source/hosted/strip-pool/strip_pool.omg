@@ -134,7 +134,7 @@ public machine dispatch_strips(
     requires total_units > 0u64, in_stride <= 1048576u64, out_stride <= 1048576u64
     blocks?
     terminates?
-    reaches |core_wait|::WaitWake
+    reaches |core_wait|::WaitWake + |virtual_memory|::OsPageMemory
 {
     let workers: u64 = clamp_workers(requested_workers, total_units);
     let base_units: u64 = total_units / workers;
@@ -398,7 +398,7 @@ public machine dispatch_strips(
         params: [u64; 16]
     ) -> u64
         terminates?
-        reaches |core_wait|::WaitWake
+        reaches |core_wait|::WaitWake + |virtual_memory|::OsPageMemory
     {
         transition wid < workers && sl.length > 0u64 {
             true -> launch_active(@mutable sl[0u64], wid, workers, strip_start, strip_count, input, in_stride, out_stride, job_kind, params),
@@ -418,7 +418,7 @@ public machine dispatch_strips(
             parameters: [u64; 16]
         ) -> u64
             terminates?
-            reaches |core_wait|::WaitWake
+            reaches |core_wait|::WaitWake + |virtual_memory|::OsPageMemory
         {
             let outcome: u64 = match prepare_slot(slot, wid, workers, strip_start, strip_count, input, in_stride, output_stride, job_kind, parameters) {
                 false -> 0u64,
@@ -436,7 +436,7 @@ public machine dispatch_strips(
         machine run_fallback(
             slot: @mutable |strip_state|::StripWorkerSlot
         ) -> u64
-            reaches none
+            reaches |virtual_memory|::OsPageMemory
             terminates?
         {
             |strip_state|::run_strip_worker(slot);
@@ -456,7 +456,7 @@ public machine dispatch_strips(
         job_kind: u64,
         params: [u64; 16]
     )
-        reaches none
+        reaches |virtual_memory|::OsPageMemory
         terminates?
     {
         transition wid < workers && sl.length > 0u64 {
@@ -476,7 +476,7 @@ public machine dispatch_strips(
             job_kind: u64,
             parameters: [u64; 16]
         )
-            reaches none
+            reaches |virtual_memory|::OsPageMemory
             terminates?
         {
             match prepare_slot(slot, wid, workers, strip_start, strip_count, input, in_stride, output_stride, job_kind, parameters) {
