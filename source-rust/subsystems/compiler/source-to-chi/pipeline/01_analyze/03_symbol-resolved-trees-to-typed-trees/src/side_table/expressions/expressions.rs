@@ -1140,7 +1140,10 @@ impl<'input> SideTableTyper<'input> {
                         })
                     {
                         if let Some(actual_ty) = self.type_expression(field.value, None) {
-                            if !field_is_mathematical_evidence {
+                            if !field_is_mathematical_evidence
+                                && !self.in_contract
+                                && !self.in_mathematical_definition
+                            {
                                 self.reject_unsized_boolean_storage(
                                     actual_ty,
                                     "generic field storage",
@@ -1242,6 +1245,8 @@ impl<'input> SideTableTyper<'input> {
                     }
                 }
                 if !element_handles.is_empty()
+                    && !self.in_contract
+                    && !self.in_mathematical_definition
                     && let Some(element_type) = unified_element
                 {
                     self.reject_unsized_boolean_storage(

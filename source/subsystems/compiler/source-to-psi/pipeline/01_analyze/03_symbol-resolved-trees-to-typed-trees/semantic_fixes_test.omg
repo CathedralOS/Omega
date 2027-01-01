@@ -2892,6 +2892,13 @@ public machine test_unsized_boolean_storage_recast_and_generic_refusals()
     assert_ok(!|typed_syntax_side_table|::is_ok(@typed) && typed.refusal.kind == |typed_syntax_side_table|::TYPE_REFUSAL_TYPE_MISMATCH);
     reset_refusal(@mutable typed);
 
+    // Mathematical definitions and contracts are erased and exempt from computational storage layout refusal.
+    |type_declarations|::check_unsized_boolean_storage_application_in_context(@resolved, boxed_bool, true, 16u64, @mutable typed);
+    assert_ok(|typed_syntax_side_table|::is_ok(@typed));
+    |type_declarations|::check_unsized_boolean_storage_application_in_context(@resolved, boxed_bool, false, 16u64, @mutable typed);
+    assert_ok(!|typed_syntax_side_table|::is_ok(@typed) && typed.refusal.kind == |typed_syntax_side_table|::TYPE_REFUSAL_TYPE_MISMATCH);
+    reset_refusal(@mutable typed);
+
     let ok8_arg_start: u32 = typed.pool.args_count;
     assert_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, bool8_type));
     let boxed_bool8: u32 = |typed_syntax_side_table|::intern_type(

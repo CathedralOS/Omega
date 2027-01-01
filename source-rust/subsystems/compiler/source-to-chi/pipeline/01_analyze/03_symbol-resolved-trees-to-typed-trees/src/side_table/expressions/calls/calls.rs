@@ -1509,11 +1509,36 @@ impl<'input> SideTableTyper<'input> {
                         }
                         let saved_generics =
                             self.push_generic_parameters(math_owner, math_def.type_parameters);
+                        let saved_math_locals = self.local_bindings.len();
+                        let math_parameters =
+                            self.ast.items.mathematical_parameters(math_def.parameters);
+                        for &param_handle in math_parameters {
+                            let param = self.ast.items.mathematical_parameter(param_handle);
+                            let param_type = if param.ty.is_valid() {
+                                self.lower_mathematical_field_type(param.ty, span)
+                                    .unwrap_or(TypeId::UNIT)
+                            } else {
+                                TypeId::UNIT
+                            };
+                            self.local_bindings.push(LocalBindingEntry {
+                                type_reference: TypeReferenceHandle::invalid(),
+                                symbol_id: self.resolved.parameter_symbol(param.name.source_span()),
+                                name_text: param.name.as_str(self.ast),
+                                type_id: param_type,
+                                domain: None,
+                                domain_unknown: false,
+                                is_parameter: true,
+                            });
+                        }
                         let result_ty = if math_def.result.is_valid() {
                             match self.ast.items.mathematical_type(math_def.result) {
                                 syntax_trees::item::MathematicalTypeNode::Ordinary(type_ref)
                                     if type_ref.is_valid() =>
                                 {
+                                    let is_dependent_expr = matches!(
+                                        self.ast.type_references.type_reference(*type_ref),
+                                        TypeReferenceNode::ConstExpression(_)
+                                    );
                                     let is_prop_sort = matches!(
                                         self.resolved
                                             .type_symbol(self.dense_index, *type_ref)
@@ -1529,7 +1554,7 @@ impl<'input> SideTableTyper<'input> {
                                                 | IntrinsicDeclaration::ProofEmpty
                                         )
                                     );
-                                    if is_prop_sort {
+                                    if is_dependent_expr || is_prop_sort {
                                         TypeId::BOOL
                                     } else {
                                         self.lower_type_reference(*type_ref, span)
@@ -1549,8 +1574,6 @@ impl<'input> SideTableTyper<'input> {
                         } else {
                             TypeId::BOOL
                         };
-                        let math_parameters =
-                            self.ast.items.mathematical_parameters(math_def.parameters);
                         let final_type = if argument_handles.len() < math_parameters.len() {
                             let mut remaining_param_types =
                                 Vec::with_capacity(math_parameters.len() - argument_handles.len());
@@ -1570,6 +1593,7 @@ impl<'input> SideTableTyper<'input> {
                         } else {
                             result_ty
                         };
+                        self.local_bindings.truncate(saved_math_locals);
                         self.active_generic_params.truncate(saved_generics);
                         let substituted = if math_bindings.is_empty() {
                             final_type
