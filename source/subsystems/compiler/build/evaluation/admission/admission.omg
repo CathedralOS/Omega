@@ -1,0 +1,87 @@
+// Unified pre-effect Build semantic, provider, and grant admission stage.
+// Mirrors `source-rust/subsystems/compiler/build/evaluation/admission/{admission,checking,provider_execution}.rs`.
+
+public const BUILD_ADMIT_OK: u8 = 0u8;
+public const BUILD_ADMIT_ERR_INVALID_PACKAGE: u8 = 1u8;
+public const BUILD_ADMIT_ERR_UNSAFE_ATOMS_FORBIDDEN: u8 = 2u8;
+public const BUILD_ADMIT_ERR_UNGRANTED_NETWORK: u8 = 3u8;
+public const BUILD_ADMIT_ERR_UNGRANTED_PROGRAM_LAUNCH: u8 = 4u8;
+public const BUILD_ADMIT_ERR_UNRESOLVED_CONSTANTS: u8 = 5u8;
+public const BUILD_ADMIT_ERR_MISSING_PROVIDER_BINDINGS: u8 = 6u8;
+
+public data BuildProviderScope [copy] {
+    package_id: u64;
+    allows_unsafe_atoms: bool8;
+    unsafe_atom_count: u64;
+    network_granted: bool8;
+    program_launch_granted: bool8;
+    requires_network: bool8;
+    requires_program_launch: bool8;
+    rejoinable_const_count: u64;
+    resolved_const_count: u64;
+    required_bindings: u64;
+    satisfied_bindings: u64;
+}
+
+public data BuildAdmissionOutcome [copy] {
+    admitted: bool8;
+    status: u8;
+    package_id: u64;
+    admitted_bindings: u64;
+}
+
+public machine admit_build_provider_execution(
+    scope: BuildProviderScope
+) -> BuildAdmissionOutcome {
+    let outcome: BuildAdmissionOutcome = match {
+        scope.package_id == 0u64 ->
+            BuildAdmissionOutcome {
+                admitted: false,
+                status: BUILD_ADMIT_ERR_INVALID_PACKAGE,
+                package_id: 0u64,
+                admitted_bindings: 0u64
+            },
+        scope.unsafe_atom_count > 0u64 && !scope.allows_unsafe_atoms ->
+            BuildAdmissionOutcome {
+                admitted: false,
+                status: BUILD_ADMIT_ERR_UNSAFE_ATOMS_FORBIDDEN,
+                package_id: 0u64,
+                admitted_bindings: 0u64
+            },
+        scope.requires_network && !scope.network_granted ->
+            BuildAdmissionOutcome {
+                admitted: false,
+                status: BUILD_ADMIT_ERR_UNGRANTED_NETWORK,
+                package_id: 0u64,
+                admitted_bindings: 0u64
+            },
+        scope.requires_program_launch && !scope.program_launch_granted ->
+            BuildAdmissionOutcome {
+                admitted: false,
+                status: BUILD_ADMIT_ERR_UNGRANTED_PROGRAM_LAUNCH,
+                package_id: 0u64,
+                admitted_bindings: 0u64
+            },
+        scope.resolved_const_count < scope.rejoinable_const_count ->
+            BuildAdmissionOutcome {
+                admitted: false,
+                status: BUILD_ADMIT_ERR_UNRESOLVED_CONSTANTS,
+                package_id: 0u64,
+                admitted_bindings: 0u64
+            },
+        scope.satisfied_bindings < scope.required_bindings ->
+            BuildAdmissionOutcome {
+                admitted: false,
+                status: BUILD_ADMIT_ERR_MISSING_PROVIDER_BINDINGS,
+                package_id: 0u64,
+                admitted_bindings: 0u64
+            },
+        _ -> BuildAdmissionOutcome {
+                admitted: true,
+                status: BUILD_ADMIT_OK,
+                package_id: scope.package_id,
+                admitted_bindings: scope.satisfied_bindings
+            }
+    };
+    outcome
+}

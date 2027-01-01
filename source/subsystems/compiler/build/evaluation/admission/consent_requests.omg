@@ -1,0 +1,95 @@
+// Portable consent broker for restricted Build operations (`RestrictedProgramLaunch`,
+// `SendDatagram`, `ReceiveDatagram`, real-fs read/write).
+// Mirrors `source-rust/subsystems/compiler/build/evaluation/authority/consent/requests.rs`.
+
+public const OP_RESTRICTED_PROGRAM_LAUNCH: u8 = 1u8;
+public const OP_SEND_DATAGRAM: u8 = 2u8;
+public const OP_RECEIVE_DATAGRAM: u8 = 3u8;
+public const OP_REAL_FS_READ: u8 = 4u8;
+public const OP_REAL_FS_WRITE: u8 = 5u8;
+
+public const GRANT_ROOT_SOURCE: u8 = 1u8;
+public const GRANT_ROOT_BUILD_DIR: u8 = 2u8;
+public const GRANT_ROOT_EXPLICIT_DIR: u8 = 3u8;
+
+public const CONSENT_OK: u8 = 0u8;
+public const CONSENT_ERR_UNKNOWN_OP: u8 = 1u8;
+public const CONSENT_ERR_UNGRANTED: u8 = 2u8;
+public const CONSENT_ERR_ARTIFACT_ONLY_WRITE: u8 = 3u8;
+public const CONSENT_ERR_INVALID_ROOT: u8 = 4u8;
+public const CONSENT_ERR_SPONSOR_LIMIT: u8 = 5u8;
+
+public data RestrictedBuildRequest [copy] {
+    operation_kind: u8;
+    grant_root: u8;
+    narrowed: bool8;
+    artifact_only: bool8;
+    has_explicit_grant: bool8;
+    read_grant_count: u64;
+    write_grant_count: u64;
+    sponsor_byte_limit: u64;
+    requested_bytes: u64;
+}
+
+public data ConsentBrokerOutcome [copy] {
+    admitted: bool8;
+    status: u8;
+    operation_kind: u8;
+}
+
+machine valid_op_kind(
+    kind: u8
+) -> bool8 {
+    kind == OP_RESTRICTED_PROGRAM_LAUNCH || kind == OP_SEND_DATAGRAM || kind == OP_RECEIVE_DATAGRAM || kind == OP_REAL_FS_READ || kind == OP_REAL_FS_WRITE
+}
+
+machine valid_grant_root(
+    root_kind: u8
+) -> bool8 {
+    root_kind == GRANT_ROOT_SOURCE || root_kind == GRANT_ROOT_BUILD_DIR || root_kind == GRANT_ROOT_EXPLICIT_DIR
+}
+
+public machine admit_restricted_build_request(
+    request: RestrictedBuildRequest
+) -> ConsentBrokerOutcome {
+    let outcome: ConsentBrokerOutcome = match {
+        !valid_op_kind(request.operation_kind) -> ConsentBrokerOutcome {
+                admitted: false,
+                status: CONSENT_ERR_UNKNOWN_OP,
+                operation_kind: 0u8
+            },
+        !valid_grant_root(request.grant_root) -> ConsentBrokerOutcome {
+                admitted: false,
+                status: CONSENT_ERR_INVALID_ROOT,
+                operation_kind: 0u8
+            },
+        !request.has_explicit_grant -> ConsentBrokerOutcome {
+                admitted: false,
+                status: CONSENT_ERR_UNGRANTED,
+                operation_kind: 0u8
+            },
+        request.operation_kind == OP_REAL_FS_WRITE && (request.artifact_only || request.write_grant_count == 0u64) ->
+            ConsentBrokerOutcome {
+                admitted: false,
+                status: CONSENT_ERR_ARTIFACT_ONLY_WRITE,
+                operation_kind: 0u8
+            },
+        request.operation_kind == OP_REAL_FS_READ && request.read_grant_count == 0u64 ->
+            ConsentBrokerOutcome {
+                admitted: false,
+                status: CONSENT_ERR_UNGRANTED,
+                operation_kind: 0u8
+            },
+        request.requested_bytes > request.sponsor_byte_limit -> ConsentBrokerOutcome {
+                admitted: false,
+                status: CONSENT_ERR_SPONSOR_LIMIT,
+                operation_kind: 0u8
+            },
+        _ -> ConsentBrokerOutcome {
+                admitted: true,
+                status: CONSENT_OK,
+                operation_kind: request.operation_kind
+            }
+    };
+    outcome
+}

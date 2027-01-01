@@ -1,0 +1,127 @@
+// Positive and fail-closed negative twins for `build_evaluation_admission` (Matrix T.7).
+
+use consent_requests.omg as consent;
+use admission.omg as adm;
+
+public trait BuildEvaluationAdmissionTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_consent_broker_restricted_request_twins()
+    satisfies BuildEvaluationAdmissionTests::run
+    crashes? Trap
+{
+    let ok_req: |consent|::RestrictedBuildRequest = |consent|::RestrictedBuildRequest {
+        operation_kind: |consent|::OP_RESTRICTED_PROGRAM_LAUNCH,
+        grant_root: |consent|::GRANT_ROOT_BUILD_DIR,
+        narrowed: true,
+        artifact_only: false,
+        has_explicit_grant: true,
+        read_grant_count: 1u64,
+        write_grant_count: 1u64,
+        sponsor_byte_limit: 4096u64,
+        requested_bytes: 1024u64
+    };
+    let ok_res: |consent|::ConsentBrokerOutcome = |consent|::admit_restricted_build_request(ok_req);
+    require_ok(ok_res.admitted && ok_res.status == |consent|::CONSENT_OK);
+
+    // Negative twin 1: artifact-only real-fs write fails closed.
+    let art_write: |consent|::RestrictedBuildRequest = |consent|::RestrictedBuildRequest {
+        operation_kind: |consent|::OP_REAL_FS_WRITE,
+        grant_root: |consent|::GRANT_ROOT_BUILD_DIR,
+        narrowed: false,
+        artifact_only: true,
+        has_explicit_grant: true,
+        read_grant_count: 1u64,
+        write_grant_count: 1u64,
+        sponsor_byte_limit: 4096u64,
+        requested_bytes: 512u64
+    };
+    let refused_write: |consent|::ConsentBrokerOutcome = |consent|::admit_restricted_build_request(art_write);
+    require_ok(!refused_write.admitted && refused_write.status == |consent|::CONSENT_ERR_ARTIFACT_ONLY_WRITE);
+
+    // Negative twin 2: sponsor byte limit overflow fails closed.
+    let over_limit: |consent|::RestrictedBuildRequest = |consent|::RestrictedBuildRequest {
+        operation_kind: |consent|::OP_SEND_DATAGRAM,
+        grant_root: |consent|::GRANT_ROOT_EXPLICIT_DIR,
+        narrowed: false,
+        artifact_only: false,
+        has_explicit_grant: true,
+        read_grant_count: 0u64,
+        write_grant_count: 0u64,
+        sponsor_byte_limit: 512u64,
+        requested_bytes: 1024u64
+    };
+    let refused_limit: |consent|::ConsentBrokerOutcome = |consent|::admit_restricted_build_request(over_limit);
+    require_ok(!refused_limit.admitted && refused_limit.status == |consent|::CONSENT_ERR_SPONSOR_LIMIT);
+}
+
+public machine test_pre_effect_build_provider_admission_twins()
+    satisfies BuildEvaluationAdmissionTests::run
+    crashes? Trap
+{
+    let ok_scope: |adm|::BuildProviderScope = |adm|::BuildProviderScope {
+        package_id: 42u64,
+        allows_unsafe_atoms: false,
+        unsafe_atom_count: 0u64,
+        network_granted: true,
+        program_launch_granted: true,
+        requires_network: true,
+        requires_program_launch: true,
+        rejoinable_const_count: 4u64,
+        resolved_const_count: 4u64,
+        required_bindings: 3u64,
+        satisfied_bindings: 3u64
+    };
+    let ok_res: |adm|::BuildAdmissionOutcome = |adm|::admit_build_provider_execution(ok_scope);
+    require_ok(ok_res.admitted && ok_res.status == |adm|::BUILD_ADMIT_OK && ok_res.admitted_bindings == 3u64);
+
+    // Negative twin 1: forbidden unsafe atoms fail closed.
+    let unsafe_scope: |adm|::BuildProviderScope = |adm|::BuildProviderScope {
+        package_id: 42u64,
+        allows_unsafe_atoms: false,
+        unsafe_atom_count: 1u64,
+        network_granted: true,
+        program_launch_granted: true,
+        requires_network: false,
+        requires_program_launch: false,
+        rejoinable_const_count: 0u64,
+        resolved_const_count: 0u64,
+        required_bindings: 1u64,
+        satisfied_bindings: 1u64
+    };
+    let refused_unsafe: |adm|::BuildAdmissionOutcome = |adm|::admit_build_provider_execution(unsafe_scope);
+    require_ok(!refused_unsafe.admitted && refused_unsafe.status == |adm|::BUILD_ADMIT_ERR_UNSAFE_ATOMS_FORBIDDEN);
+
+    // Negative twin 2: ungranted network requirement fails closed.
+    let ungranted_net: |adm|::BuildProviderScope = |adm|::BuildProviderScope {
+        package_id: 42u64,
+        allows_unsafe_atoms: false,
+        unsafe_atom_count: 0u64,
+        network_granted: false,
+        program_launch_granted: true,
+        requires_network: true,
+        requires_program_launch: false,
+        rejoinable_const_count: 0u64,
+        resolved_const_count: 0u64,
+        required_bindings: 1u64,
+        satisfied_bindings: 1u64
+    };
+    let refused_net: |adm|::BuildAdmissionOutcome = |adm|::admit_build_provider_execution(ungranted_net);
+    require_ok(!refused_net.admitted && refused_net.status == |adm|::BUILD_ADMIT_ERR_UNGRANTED_NETWORK);
+}

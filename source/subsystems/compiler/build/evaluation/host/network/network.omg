@@ -1,0 +1,56 @@
+// Per-activation UDP datagram channel admission for Build code granted `--allow Network`.
+// Mirrors `source-rust/subsystems/compiler/build/evaluation/host/network.rs`.
+
+public const MAX_DATAGRAM_BYTES: u16 = 65507u16;
+
+public const DATAGRAM_OP_SEND: u8 = 1u8;
+public const DATAGRAM_OP_RECEIVE: u8 = 2u8;
+
+public const NET_OK: u8 = 0u8;
+public const NET_ERR_UNGRANTED: u8 = 1u8;
+public const NET_ERR_INVALID_OP: u8 = 2u8;
+public const NET_ERR_PAYLOAD_TOO_LARGE: u8 = 3u8;
+public const NET_ERR_PORT_ZERO: u8 = 4u8;
+public const NET_ERR_CHANNEL_LIMIT: u8 = 5u8;
+public const NET_ERR_BUDGET_EXHAUSTED: u8 = 6u8;
+
+public data DatagramChannelPolicy [copy] {
+    network_grant_enabled: bool8;
+    allow_send: bool8;
+    allow_receive: bool8;
+    active_channels: u32;
+    max_channels: u32;
+    datagrams_used: u64;
+    max_datagrams: u64;
+}
+
+public machine admit_datagram_install(
+    policy: DatagramChannelPolicy
+) -> u8 {
+    let outcome: u8 = match {
+        !policy.network_grant_enabled -> NET_ERR_UNGRANTED,
+        !policy.allow_send && !policy.allow_receive -> NET_ERR_INVALID_OP,
+        policy.active_channels >= policy.max_channels -> NET_ERR_CHANNEL_LIMIT,
+        _ -> NET_OK
+    };
+    outcome
+}
+
+public machine admit_datagram_operation(
+    policy: DatagramChannelPolicy,
+    op_kind: u8,
+    port: u16,
+    payload_bytes: u32
+) -> u8 {
+    let outcome: u8 = match {
+        !policy.network_grant_enabled -> NET_ERR_UNGRANTED,
+        op_kind != DATAGRAM_OP_SEND && op_kind != DATAGRAM_OP_RECEIVE -> NET_ERR_INVALID_OP,
+        op_kind == DATAGRAM_OP_SEND && !policy.allow_send -> NET_ERR_UNGRANTED,
+        op_kind == DATAGRAM_OP_RECEIVE && !policy.allow_receive -> NET_ERR_UNGRANTED,
+        port == 0u16 -> NET_ERR_PORT_ZERO,
+        payload_bytes >(MAX_DATAGRAM_BYTES as u32) -> NET_ERR_PAYLOAD_TOO_LARGE,
+        policy.datagrams_used >= policy.max_datagrams -> NET_ERR_BUDGET_EXHAUSTED,
+        _ -> NET_OK
+    };
+    outcome
+}
