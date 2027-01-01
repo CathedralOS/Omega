@@ -81,6 +81,12 @@ must close all type, machine, and evidence arguments when constructed. Existing
 explicitly finite value families keep their declared coverage under
 [Terminal dispatch](../terminal-psi/dynamic_dispatch.md#finite-generic-method-families).
 
+An [executable equation](../proofs/mathematical_bindings.md#executable-realization)
+can supply a callable under these same checks, including its full `requires`.
+Neither a partially applied mathematical term nor a standalone boundary
+assumption supplies an entry. Calls through the value use the callable
+contract even if the chosen implementation is transparent.
+
 Constructing a callable value proves ordinary
 [contract refinement](machines.md#substitution): the selected body must accept
 every input the callable contract allows, provide its guarantees, and stay

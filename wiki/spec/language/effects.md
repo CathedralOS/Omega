@@ -167,7 +167,8 @@ requirements, and members called through conformance evidence binders.
 
 | Context | Omitted `reaches` | Authored clause |
 | --- | --- | --- |
-| Checked body, including public APIs | Infer from checked calls. | Bound the derived reach. |
+| [Transparent equation](../proofs/mathematical_bindings.md#purity-and-contracts) | Require empty reach. | Only `reaches none` is permitted. |
+| Checked braced body, including public APIs | Infer from checked calls. | Bound the derived reach. |
 | Bodyless non-boundary requirement | Open: defer to the selected implementation's published reach. | Bound admitted implementations; `reaches none` requires empty reach. |
 | Boundary requirement | Reject the open contract. | Publish a stable ceiling across providers. |
 | Runtime callable type | Reject the open contract. | Publish a fixed finite ceiling; `reaches none` states empty reach. |
@@ -579,10 +580,10 @@ premises compose in
 
 ### Boundary static-callback delegation
 
-Because a bodyless `boundary machine` or `boundary trait` requirement has no
+Because a `boundary trait` requirement has no
 body for the checker to derive dependencies from, it never infers operational
 dependencies from a static callback binder. Instead, a generic boundary
-declaration may explicitly delegate any of the four relaxed (`?`) operational
+requirement may explicitly delegate any of the four relaxed (`?`) operational
 axes to one or more in-scope static callback binders:
 
 | Clause | Specialized meaning |

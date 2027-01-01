@@ -94,8 +94,9 @@ Every authoritative vocabulary extension must define its encoding, execution, re
 
 ### Named mathematical exports
 
-A receiver can check a named mathematical definition from saved Psi without
-the source compiler. For example, a package can publish Cantor's diagonal
+A receiver can check a named
+[machine equation](../proofs/mathematical_bindings.md#named-mathematical-definitions)
+from saved Psi without the source compiler. For example, a package can publish Cantor's diagonal
 argument even when its product contains only mathematical definitions.
 
 ```omega
@@ -117,7 +118,10 @@ construction. Otherwise publish the exact selected roots in one optional,
 versioned table covered by the artifact's integrity checks. Each root binds
 its package, module, canonical declaration name and checked source content
 identity to a declaration with its full universe parameters, kernel type,
-transparent body and exact assumption dependencies. Two definitions of the
+premises, transparent body, checked guarantees and exact assumption
+dependencies. A receiver must check the equation under its premises and
+require them at each use. Reject a representation that would let a constrained
+equation unfold unconditionally. Two definitions of the
 same type remain independently addressable.
 
 Use the [mathematical evidence encoding](../../../source-rust/subsystems/compiler/psi/artifact/wire/encoding.md#mathematical-proof-evidence)

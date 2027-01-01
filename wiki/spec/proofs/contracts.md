@@ -16,9 +16,10 @@ proves its negation.
 
 Ordinary calls follow
 [explicit call contracts](../language/state_contracts.md#explicit-call-contracts):
-every machine's written `requires` and `ensures` are complete, whether public
-or private, within one file or across packages. Published operational and
-ownership information keeps its own rules.
+a braced machine's written `requires` and `ensures` are complete across all
+visibility and package boundaries. Direct calls to equations additionally
+expose their checked expression under the same precondition discipline.
+Published operational and ownership information keeps its own rules.
 
 The [call-precondition rule](../language/machines.md#call-preconditions) also
 governs forming a mathematical result term, even when the caller ignores the
@@ -147,8 +148,8 @@ supplies the complete bundle. Neither a name, expected shape, nor nearby facts
 can fill a missing law or pick an implementation. Preserve the full telescope,
 trait application, and normalized row map.
 
-Use a [parameterized top-level `const`](mathematical_bindings.md#named-mathematical-definitions)
-definition to name reusable logical expressions.
+Use a [transparent machine equation](mathematical_bindings.md#named-mathematical-definitions)
+to name reusable logical expressions.
 
 ## Mathematical values and quantification
 
@@ -160,8 +161,8 @@ general quantification.
 Use [explicit theorem parameters with named proof contracts](mathematical_bindings.md#logical-hypotheses-and-machine-use)
 for universal evidence, and witness bundles plus squash for existence—no
 quantifier keywords are added. Mathematical parameters range over terms; closed
-top-level mathematical `const` definitions and prefix application build those
-terms without making ordinary machine calls partial. Logical evidence can never
+[equations and permitted prefix applications](mathematical_bindings.md#mathematical-application)
+build those terms without making executable calls partial. Logical evidence can never
 stand in for an operational implementation, even one that returns nothing and
 reaches no service.
 
@@ -703,8 +704,9 @@ Checked evidence classifies mathematical axioms explicitly; result-bearing
 axioms are never ordinary missing provider slots.
 
 Unproved facts enter only through admission-bearing boundary contracts and root
-grants, never scattered unchecked assumptions. A bodyless boundary machine's
-`ensures` is an axiom claim until admitted, not a checked theorem. A receipt
+grants, never scattered unchecked assumptions. A standalone bodyless
+`boundary machine` requires admission for
+its assumed result even without `ensures`, and for any unproved guarantees. A receipt
 binds human policy to a domain-separated digest of the exact provider plan,
 generic machine template, or nongeneric contract; compact report fingerprints
 cannot settle admission.

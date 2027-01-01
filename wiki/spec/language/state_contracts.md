@@ -57,7 +57,9 @@ Machine header clauses never take trailing semicolons. This applies to
 and all other header clauses. The next clause keyword or the body ends a
 clause, and newlines do not change ownership. A checked machine moves directly
 from its last clause to its body; a semicolon before the body cannot terminate
-a clause and continue the same declaration.
+a clause and continue the same declaration. For a
+[transparent equation](machines.md#declaration-forms), `=` starts the body
+and one semicolon follows its complete expression.
 
 A bodyless machine declaration or requirement ends with one semicolon after its
 complete header. That semicolon terminates the declaration, not whichever
@@ -188,7 +190,12 @@ never replace them.
 
 ## Explicit call contracts
 
-Every checked call — public or private, inside one file or across packages —
+A direct call to a [transparent equation](../proofs/mathematical_bindings.md#purity-and-contracts)
+exposes its checked expression after the caller proves its premises. Its
+written guarantees are also available. A call through an abstract requirement
+or callable uses only that interface, even if an equation supplies it.
+
+Every call to a braced machine, public or private and across packages,
 relies strictly on the callee's written contract (`requires`, `ensures`, and
 `crashes` / `crashes?`). The checker never infers extra preconditions from
 callers (`entry_inputs`) and never exports body-derived result, content, or
@@ -197,7 +204,7 @@ crash-route summaries from a private callee's body.
 - **Preconditions (`requires`):** Every machine's written `requires` is complete,
   whether public or private. Omitting `requires` demands every input admitted by
   the declared parameter types and domains.
-- **Postconditions (`ensures`):** Every machine's written `ensures` is its
+- **Postconditions (`ensures`):** A braced machine's written `ensures` is its
   complete semantic guarantee to callers. A body that happens to return a
   narrower range than its `ensures` (or omits `ensures`) never leaks that
   implementation detail into caller proofs; post-check optimization may still

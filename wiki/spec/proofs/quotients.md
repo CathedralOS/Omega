@@ -354,6 +354,20 @@ For example, a pair of `Element : Type<0>` and a value of type `Element` lives i
 and cannot be stored directly as the sequence state, whereas the resulting
 function from `Nat` to `Rat` can.
 
+For example, an addition proof can use a
+[transparent equation](mathematical_bindings.md#mathematical-application)
+over a pair of packed sample sources.
+
+```omega
+machine added(pair: PackedPair, index: Nat) -> Rat =
+    rat_add(sample(pair.left, twice(index)), sample(pair.right, twice(index)));
+```
+
+`added(pair)` has type `Nat -> Rat` in `Type<0>` even when `PackedPair`
+belongs to a higher universe. This stores a mathematical function as sequence
+state without constructing an executable callback. The regularity proof still
+applies to that exact sequence.
+
 Projection requires regularity of the exact sequence: for positive indices `first_index`
 and `second_index`, its samples must lie within `1/first_index + 1/second_index`. Two regular sequences may use
 different state types and samplers; proving their samples converge together
@@ -372,7 +386,7 @@ conformance whose four laws apply to that exact carrier and relation. For
 example, when `sign` classifies representatives:
 
 ```omega
-const same_sign(left: Representative, right: Representative) -> |core|::Type<0> =
+machine same_sign(left: Representative, right: Representative) -> |core|::Type<0> =
     |core|::Identity::<Representative>(sign(left), sign(right));
 
 data Sign = Representative % same_sign
@@ -401,7 +415,7 @@ Core defines the fourth law using a
 whose dependent arrows bind two witnesses of the same relation application:
 
 ```omega
-const IsMere<level: |core|::Level>(Proposition: |core|::Type<level>) -> |core|::Type<level> =
+machine IsMere<level: |core|::Level>(Proposition: |core|::Type<level>) -> |core|::Type<level> =
     (first: Proposition) -> (second: Proposition) -> |core|::Identity::<Proposition>(first, second);
 
 public trait MereRelation<Carrier, Relation: Carrier -> Carrier -> |core|::Type> {

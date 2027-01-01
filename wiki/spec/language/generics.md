@@ -852,7 +852,7 @@ runtime integer parameters). Mathematical function values may appear as
 ordinary parameters and generic value indices under their staging rules, and
 logical uses of machine-shaped hypotheses accept checked term evidence under
 the [logical-use contract](../proofs/mathematical_bindings.md#logical-hypotheses-and-machine-use)
-without widening executable callback selection or making machine calls partial.
+without widening executable callback selection or making executable calls partial.
 Checked interfaces keep logical-evidence vs executable supply, full level
 telescopes, and constraints.
 
