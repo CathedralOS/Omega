@@ -15,20 +15,25 @@ use syntax_trees::expression::{
 use syntax_trees::item::{DataMember, DataProperties, ProofFact, TypeParameter, TypeParameterKind};
 use terminal_check_tables::mathematics::MathematicalExportSelection;
 
+#[derive(Clone, Copy)]
+pub(super) enum ContractDefinitionKind {
+    Predicate(Option<TypeReferenceHandle>),
+    ScalarValue,
+}
+
+pub(super) type EligibleDefinitionEntry = (
+    SymbolId,
+    arena::Handle<syntax_trees::item::MathematicalDefinition>,
+    Option<(ExpressionHandle, ContractDefinitionKind)>,
+);
+
 pub(super) fn ordered_eligible_definition_groups(
     context: &SideTableContext<'_>,
     subject_sources: Option<&[bool]>,
     standalone_signature: bool,
     selected_exports: &[MathematicalExportSelection],
     entry: MachineId,
-) -> Checked<
-    Vec<
-        Vec<(
-            SymbolId,
-            arena::Handle<syntax_trees::item::MathematicalDefinition>,
-        )>,
-    >,
-> {
+) -> Checked<Vec<Vec<EligibleDefinitionEntry>>> {
     let all_defs = &context.resolved.mathematical_definitions;
     let count = all_defs.len();
     if count == 0 {
@@ -109,6 +114,8 @@ pub(super) fn ordered_eligible_definition_groups(
         return Ok(Vec::new());
     }
     let mut deps = vec![Vec::new(); count];
+    let mut contract_kind: Vec<Option<(ExpressionHandle, ContractDefinitionKind)>> =
+        vec![None; count];
     let mut active_data = Vec::new();
     while let Some(index) = pending.pop() {
         let definition = syntax.root_mathematical_definition(all_defs[index].1);
@@ -116,39 +123,7 @@ pub(super) fn ordered_eligible_definition_groups(
             definitions: &mut deps[index],
             machine: None,
         };
-        // Scalar contract comparisons use integer propositions, while named
-        // proofs and dependent types use kernel terms. Both require a judgment.
-        if let Some((body, _)) = integer_predicate(context, definition) {
-            let mut symbols = Vec::new();
-            crate::side_table_lowering::declarations::collect_machine_refs_in_expr(
-                context,
-                body,
-                &mut symbols,
-            );
-            for raw in symbols {
-                let Some(symbol) = SymbolId::new(raw) else {
-                    return Err(
-                        Unserved::Expression("invalid predicate reference").at_machine(entry)
-                    );
-                };
-                if let Some(dependency) = lookup_math_def(&symbol_to_index, symbol) {
-                    references.definitions.push(dependency);
-                } else if let Some(item) = context.item_for_symbol(raw)
-                    && let Item::Machine(machine) = syntax.items.item(item)
-                    && context.resolved.intrinsic(raw).is_none()
-                {
-                    return Err(crate::reject(
-                        entry,
-                        crate::SourceOrigin::of(syntax.expressions.source_span(body)),
-                        format!(
-                            "mathematical definition `{}`: machine `{}` has no checked mathematical meaning",
-                            definition.name.as_str(syntax),
-                            machine.name.as_str(syntax)
-                        ),
-                    ));
-                }
-            }
-        } else if !check_definition(
+        if !check_definition(
             context,
             definition,
             &symbol_to_index,
@@ -169,13 +144,61 @@ pub(super) fn ordered_eligible_definition_groups(
                     ),
                 ));
             }
-            return Err(crate::reject(
-                entry,
-                crate::SourceOrigin::of(definition.name.source_span()),
-                format!(
-                    "mathematical definition `{name}` is not representable in the mathematical kernel"
-                ),
-            ));
+            if let Some((body, kind)) = contract_definition(context, definition) {
+                deps[index].clear();
+                let mut symbols = Vec::new();
+                crate::side_table_lowering::declarations::collect_machine_refs_in_expr(
+                    context,
+                    body,
+                    &mut symbols,
+                );
+                let mut uses_proof_foundation = false;
+                for raw in symbols {
+                    let Some(symbol) = SymbolId::new(raw) else {
+                        return Err(
+                            Unserved::Expression("invalid predicate reference").at_machine(entry)
+                        );
+                    };
+                    if let Some(dependency) = lookup_math_def(&symbol_to_index, symbol) {
+                        deps[index].push(dependency);
+                    } else if let Some(intrinsic) = context.resolved.intrinsic(raw)
+                        && is_proof_foundation_operation(intrinsic)
+                    {
+                        uses_proof_foundation = true;
+                    } else if let Some(item) = context.item_for_symbol(raw)
+                        && let Item::Machine(machine) = syntax.items.item(item)
+                        && context.resolved.intrinsic(raw).is_none()
+                    {
+                        return Err(crate::reject(
+                            entry,
+                            crate::SourceOrigin::of(syntax.expressions.source_span(body)),
+                            format!(
+                                "mathematical definition `{name}`: machine `{}` has no checked mathematical meaning",
+                                machine.name.as_str(syntax)
+                            ),
+                        ));
+                    }
+                }
+                if !uses_proof_foundation {
+                    contract_kind[index] = Some((body, kind));
+                } else {
+                    return Err(crate::reject(
+                        entry,
+                        crate::SourceOrigin::of(definition.name.source_span()),
+                        format!(
+                            "mathematical definition `{name}` is not representable in the mathematical kernel"
+                        ),
+                    ));
+                }
+            } else {
+                return Err(crate::reject(
+                    entry,
+                    crate::SourceOrigin::of(definition.name.source_span()),
+                    format!(
+                        "mathematical definition `{name}` is not representable in the mathematical kernel"
+                    ),
+                ));
+            }
         }
         let edges = &mut deps[index];
         edges.retain(|&dependency| dependency != index);
@@ -185,6 +208,38 @@ pub(super) fn ordered_eligible_definition_groups(
             if !required[dependency] {
                 required[dependency] = true;
                 pending.push(dependency);
+            }
+        }
+    }
+
+    // Any definition depending on a contract-level definition cannot enter the
+    // mathematical kernel; promote eligible dependents to contract-level or
+    // reject kernel-only declarations that depend on contract-only definitions.
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for index in 0..count {
+            if !required[index] || contract_kind[index].is_some() {
+                continue;
+            }
+            if deps[index]
+                .iter()
+                .any(|&dependency| contract_kind[dependency].is_some())
+            {
+                let definition = syntax.root_mathematical_definition(all_defs[index].1);
+                if let Some((body, kind)) = contract_definition(context, definition) {
+                    contract_kind[index] = Some((body, kind));
+                    changed = true;
+                } else {
+                    let name = definition.name.as_str(syntax);
+                    return Err(crate::reject(
+                        entry,
+                        crate::SourceOrigin::of(definition.name.source_span()),
+                        format!(
+                            "mathematical definition `{name}` is not representable in the mathematical kernel"
+                        ),
+                    ));
+                }
             }
         }
     }
@@ -325,7 +380,10 @@ pub(super) fn ordered_eligible_definition_groups(
         ordered.push(
             tarjan.components[comp_id]
                 .iter()
-                .map(|&member| all_defs[member])
+                .map(|&member| {
+                    let (symbol, handle) = all_defs[member];
+                    (symbol, handle, contract_kind[member])
+                })
                 .collect(),
         );
         for &dependent_comp in &comp_dependents[comp_id] {
@@ -435,36 +493,128 @@ struct References<'a> {
     machine: Option<(source_text::SourceSpan, SymbolId)>,
 }
 
-pub(super) fn integer_predicate(
+fn has_non_shared_reference(
+    syntax: &syntax_trees::SyntaxTrees,
+    reference: TypeReferenceHandle,
+) -> bool {
+    if !reference.is_valid() {
+        return false;
+    }
+    match syntax.type_references.type_reference(reference) {
+        TypeReferenceNode::Reference {
+            referee, access, ..
+        } => {
+            *access != language_core::ReferenceAccess::Shared
+                || has_non_shared_reference(syntax, *referee)
+        }
+        TypeReferenceNode::Constrained { base_type, .. } => {
+            has_non_shared_reference(syntax, *base_type)
+        }
+        TypeReferenceNode::FixedArray { element_type, .. }
+        | TypeReferenceNode::Slice { element_type } => {
+            has_non_shared_reference(syntax, *element_type)
+        }
+        TypeReferenceNode::Generic { arguments, .. } => syntax
+            .type_references
+            .type_reference_handles(*arguments)
+            .iter()
+            .any(|&arg| has_non_shared_reference(syntax, arg)),
+        _ => false,
+    }
+}
+
+fn is_foundation_type_ref(context: &SideTableContext<'_>, reference: TypeReferenceHandle) -> bool {
+    if !reference.is_valid() {
+        return false;
+    }
+    if let Some(symbol) = context.resolved.type_symbol(context.dense_index, reference)
+        && let Some(intrinsic) = context.resolved.intrinsic(symbol.raw())
+        && is_kernel_intrinsic(intrinsic)
+    {
+        return true;
+    }
+    false
+}
+
+fn contract_definition(
     context: &SideTableContext<'_>,
     definition: &syntax_trees::item::MathematicalDefinition,
-) -> Option<(ExpressionHandle, TypeReferenceHandle)> {
+) -> Option<(ExpressionHandle, ContractDefinitionKind)> {
     let MathematicalDefinitionBody::Definition(body) = definition.body else {
         return None;
     };
-    if !body.is_valid() || !definition.type_parameters.is_empty() || !definition.result.is_valid() {
+    if !body.is_valid() {
         return None;
     }
-    let ExpressionNode::Binary(binary) = context.syntax.expressions.expression(body) else {
-        return None;
-    };
-    if !matches!(
-        binary.operator,
-        BinaryOperator::Less
-            | BinaryOperator::LessOrEqual
-            | BinaryOperator::Greater
-            | BinaryOperator::GreaterOrEqual
-    ) {
-        return None;
+    let syntax = context.syntax;
+    for parameter in syntax.items.type_parameters(definition.type_parameters) {
+        if parameter.bounds != DataProperties::default()
+            || !matches!(
+                parameter.kind,
+                TypeParameterKind::Const { .. } | TypeParameterKind::Value { .. }
+            )
+        {
+            return None;
+        }
     }
-    let MathematicalTypeNode::Ordinary(result) =
-        context.syntax.items.mathematical_type(definition.result)
+    for &param_handle in syntax.items.mathematical_parameters(definition.parameters) {
+        let param = syntax.items.mathematical_parameter(param_handle);
+        let MathematicalTypeNode::Ordinary(param_ref) = syntax.items.mathematical_type(param.ty)
+        else {
+            return None;
+        };
+        if has_non_shared_reference(syntax, *param_ref)
+            || is_foundation_type_ref(context, *param_ref)
+        {
+            return None;
+        }
+    }
+    if !definition.result.is_valid() {
+        return context
+            .sources
+            .is_none()
+            .then_some((body, ContractDefinitionKind::Predicate(None)));
+    }
+    let MathematicalTypeNode::Ordinary(result) = syntax.items.mathematical_type(definition.result)
     else {
         return None;
     };
-    let symbol = context.resolved.type_symbol(context.dense_index, *result)?;
-    (context.resolved.intrinsic(symbol.raw()) == Some(IntrinsicDeclaration::Strict))
-        .then_some((body, *result))
+    if let Some(symbol) = context.resolved.type_symbol(context.dense_index, *result)
+        && context.resolved.intrinsic(symbol.raw()) == Some(IntrinsicDeclaration::Strict)
+    {
+        return Some((body, ContractDefinitionKind::Predicate(Some(*result))));
+    }
+    if has_non_shared_reference(syntax, *result) || is_foundation_type_ref(context, *result) {
+        return None;
+    }
+    Some((body, ContractDefinitionKind::ScalarValue))
+}
+
+pub(super) fn is_scalar_integer_predicate(
+    context: &SideTableContext<'_>,
+    definition: &syntax_trees::item::MathematicalDefinition,
+) -> bool {
+    if !definition.type_parameters.is_empty() {
+        return false;
+    }
+    let syntax = context.syntax;
+    let params = syntax.items.mathematical_parameters(definition.parameters);
+    if params.is_empty() {
+        return false;
+    }
+    params.iter().all(|&handle| {
+        let param = syntax.items.mathematical_parameter(handle);
+        let MathematicalTypeNode::Ordinary(reference) = syntax.items.mathematical_type(param.ty)
+        else {
+            return false;
+        };
+        context
+            .type_reference_type(*reference)
+            .and_then(|ty| {
+                crate::side_table_lowering::contracts::scalar_type_from_type_id(context, ty)
+            })
+            .is_some_and(|scalar| matches!(scalar, semantic_vocabulary::ScalarType::Integer(_)))
+    })
 }
 
 fn check_definition(

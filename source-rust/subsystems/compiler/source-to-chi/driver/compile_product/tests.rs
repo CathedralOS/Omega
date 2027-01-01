@@ -1087,3 +1087,68 @@ fn mathematical_machine_references_follow_only_required_dependencies() {
         "{errors:?}"
     );
 }
+
+#[test]
+fn contract_mathematical_definitions_admit_structured_predicates_and_scalar_helpers_while_refusing_machines()
+ {
+    let package = PackageKeyIdentity::from_digest([0x64; 32]).unwrap();
+    let build = "use contracts.omg as contracts; machine build() {}";
+    let compile = |source: &str, exports: &[&str]| {
+        compile_math_export_product(
+            build,
+            &[("contracts.omg", source, package)],
+            package,
+            exports,
+        )
+    };
+    let valid_source = "\
+use {omega}/language/core/proof/foundation.omg as proof;
+public data Pair [copy] { a: u64; b: u64; }
+public data Outer [copy] { first: Pair; second: Pair; }
+public let bounded_pair(p: Pair): |proof|::Strict<0> = p.a < 100 && p.b < 200;
+public let bounded_outer(o: Outer): |proof|::Strict<0> = bounded_pair(o.first) && bounded_pair(o.second);
+let matches2<const Size: u64>(first: @[u8; Size], second: @[u8; Size], start: u64): |proof|::Strict<0> =
+    first[start] == second[start] && first[start + 1] == second[start + 1];
+let rotl1(word: u64): u64 = (word <<% 1) | (word >> 63);
+";
+    compile(valid_source, &[])
+        .expect("compound record predicates, const-generic array predicates, and scalar helpers must be admitted");
+
+    // Contract definitions remain non-exportable as kernel terms.
+    for export in ["|contracts|::bounded_outer", "|contracts|::bounded_pair"] {
+        let errors = compile(valid_source, &[export])
+            .err()
+            .expect("contract mathematical definitions must not export as kernel terms");
+        assert!(
+            errors.iter().any(|error| error
+                .message
+                .contains("not representable in the mathematical kernel")),
+            "{export}: {errors:?}"
+        );
+    }
+
+    // Executable machine references inside any contract definition form must still be refused.
+    let prelude = "\
+use {omega}/language/core/proof/foundation.omg as proof;
+public data Pair [copy] { a: u64; b: u64; }
+public machine flag() -> u64 { 1 }
+";
+    for bad in [
+        "public let bad_record(p: Pair): |proof|::Strict<0> = p.a < flag() && p.b < 10;",
+        "let bad_helper(word: u64): u64 = word ^ flag();",
+        "let bad_arr<const N: u64>(xs: @[u8; N]): |proof|::Strict<0> = xs[0] == (flag() as u8);",
+        "let inner(p: Pair): |proof|::Strict<0> = p.a < flag();
+         public let outer(p: Pair): |proof|::Strict<0> = inner(p) && p.b < 10;",
+    ] {
+        let errors = compile(&format!("{prelude}\n{bad}"), &[])
+            .err()
+            .expect("machine reference in contract mathematical definition must be refused");
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.message.contains("machine `flag`")
+                    && error.message.contains("checked mathematical meaning")),
+            "{bad}: {errors:?}"
+        );
+    }
+}
