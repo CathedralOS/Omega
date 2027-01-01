@@ -159,6 +159,7 @@ public data ScalarColdRow [copy] {
 }
 
 public data CaseSubjectRow [copy] {
+    version: u8;
     root_place: u64;
     path_start: u32;
     path_len: u32;
@@ -3155,12 +3156,25 @@ public machine symbolic_arena_intern_case_subject(
 ) -> u32
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: u32 = match all_path_segments_valid_loop(path_segments, 0u64) {
+    symbolic_arena_intern_case_subject_versioned(arena, |st|::PLACE_VERSION_CURRENT, root_place, path_segments)
+}
+
+public machine symbolic_arena_intern_case_subject_versioned(
+    arena: @mutable SymbolicPropArena,
+    version: u8,
+    root_place: u64,
+    path_segments: @[PathSegmentRow]
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let version_ok: bool8 = version == |st|::PLACE_VERSION_ENTRY || version == |st|::PLACE_VERSION_CURRENT;
+    let outcome: u32 = match version_ok && all_path_segments_valid_loop(path_segments, 0u64) {
         false -> SYMBOLIC_NONE,
         true -> {
             let existing: u32 = find_subject_loop(
                 |dynamic_buffer|::as_slice::<CaseSubjectRow>(@arena.cold.subjects),
                 |dynamic_buffer|::as_slice::<PathSegmentRow>(@arena.scalars.path_segments),
+                version,
                 root_place,
                 path_segments,
                 0u64
@@ -3186,6 +3200,7 @@ public machine symbolic_arena_intern_case_subject(
                         },
                         true -> {
                             let row: CaseSubjectRow = CaseSubjectRow {
+                                version: version,
                                 root_place: root_place,
                                 path_start: seg_start as u32,
                                 path_len: path_segments.length as u32
@@ -3208,6 +3223,7 @@ public machine symbolic_arena_intern_case_subject(
     machine find_subject_loop(
         rows: @[CaseSubjectRow],
         seg_pool: @[PathSegmentRow],
+        expected_version: u8,
         expected_root: u64,
         expected_path: @[PathSegmentRow],
         entry_index: u64
@@ -3220,7 +3236,7 @@ public machine symbolic_arena_intern_case_subject(
             false -> SYMBOLIC_NONE,
             true -> {
                 let row: CaseSubjectRow = rows[entry_index];
-                match row.root_place == expected_root && (row.path_len as u64) == expected_path.length && path_segments_equal_range(
+                match row.version == expected_version && row.root_place == expected_root && (row.path_len as u64) == expected_path.length && path_segments_equal_range(
                         seg_pool,
                         row.path_start as u64,
                         expected_path,
@@ -3231,7 +3247,7 @@ public machine symbolic_arena_intern_case_subject(
                             true -> (entry_index + 1u64) as u32,
                             false -> SYMBOLIC_NONE
                         },
-                    false -> find_subject_loop(rows, seg_pool, expected_root, expected_path, entry_index + 1u64)
+                    false -> find_subject_loop(rows, seg_pool, expected_version, expected_root, expected_path, entry_index + 1u64)
                 }
             }
         };
@@ -4320,7 +4336,12 @@ public machine symbolic_arena_get_case_subject(
 ) -> CaseSubjectLookup
     reaches none
 {
-    let empty: CaseSubjectRow = CaseSubjectRow { root_place: 0u64, path_start: 0u32, path_len: 0u32 };
+    let empty: CaseSubjectRow = CaseSubjectRow {
+        version: 0u8,
+        root_place: 0u64,
+        path_start: 0u32,
+        path_len: 0u32
+    };
     let rows: @[CaseSubjectRow] = |dynamic_buffer|::as_slice::<CaseSubjectRow>(@arena.cold.subjects);
     let outcome: CaseSubjectLookup = match subject_id == SYMBOLIC_NONE {
         true -> CaseSubjectLookup { found: false, row: empty },

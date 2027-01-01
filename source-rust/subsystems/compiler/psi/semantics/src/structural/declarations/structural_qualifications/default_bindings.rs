@@ -339,6 +339,7 @@ impl crate::substitution::clauses::ClauseBindings for DefaultBindings {
     }
     fn case(
         &mut self,
+        _: semantic_vocabulary::ContentPlaceVersion,
         _: PlaceId,
         _: &[CanonicalStructuralPathSegment],
         _: StructuralCaseId,
@@ -347,12 +348,14 @@ impl crate::substitution::clauses::ClauseBindings for DefaultBindings {
     }
     fn case_predicate(
         &mut self,
+        version: semantic_vocabulary::ContentPlaceVersion,
         root: PlaceId,
         path: &[CanonicalStructuralPathSegment],
         case: StructuralCaseId,
     ) -> Result<Proposition, Self::Error> {
         Ok(Proposition::StructuralCaseMembership {
-            subject: semantic_vocabulary::StructuralCaseSubject::new(
+            subject: semantic_vocabulary::StructuralCaseSubject::with_version(
+                version,
                 self.0.root,
                 self.0.path(root, path)?,
             ),
@@ -756,6 +759,7 @@ impl crate::substitution::clauses::ClauseBindings for Rerooted {
 
     fn case(
         &mut self,
+        _: semantic_vocabulary::ContentPlaceVersion,
         _: PlaceId,
         _: &[CanonicalStructuralPathSegment],
         _: StructuralCaseId,
@@ -765,12 +769,14 @@ impl crate::substitution::clauses::ClauseBindings for Rerooted {
 
     fn case_predicate(
         &mut self,
+        version: semantic_vocabulary::ContentPlaceVersion,
         root: PlaceId,
         path: &[CanonicalStructuralPathSegment],
         case: StructuralCaseId,
     ) -> Result<Proposition, Self::Error> {
         Ok(Proposition::StructuralCaseMembership {
-            subject: semantic_vocabulary::StructuralCaseSubject::new(
+            subject: semantic_vocabulary::StructuralCaseSubject::with_version(
+                version,
                 self.root,
                 self.path(root, path)?,
             ),

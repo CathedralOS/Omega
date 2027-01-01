@@ -86,6 +86,12 @@ public machine test_node_sizes_and_all_27_propositions()
             let left_float_field: u32 = |sa|::symbolic_arena_intern_float_field(@mutable arena, |st|::PLACE_VERSION_ENTRY, 7u64, @field_path[..]);
             let right_float_field: u32 = |sa|::symbolic_arena_intern_float_field(@mutable arena, |st|::PLACE_VERSION_CURRENT, 8u64, @field_path[..]);
             let case_subject: u32 = |sa|::symbolic_arena_intern_case_subject(@mutable arena, 11u64, @field_path[..]);
+            let entry_case_subject: u32 = |sa|::symbolic_arena_intern_case_subject_versioned(@mutable arena, |st|::PLACE_VERSION_ENTRY, 11u64, @field_path[..]);
+            let bad_case_subject: u32 = |sa|::symbolic_arena_intern_case_subject_versioned(@mutable arena, 9u8, 11u64, @field_path[..]);
+            let cur_lookup: |sa|::CaseSubjectLookup = |sa|::symbolic_arena_get_case_subject(@arena, case_subject);
+            let entry_lookup: |sa|::CaseSubjectLookup = |sa|::symbolic_arena_get_case_subject(@arena, entry_case_subject);
+            require_true(entry_case_subject != 0u32 && entry_case_subject != case_subject && bad_case_subject == |sa|::SYMBOLIC_NONE);
+            require_true(cur_lookup.found && cur_lookup.row.version == |st|::PLACE_VERSION_CURRENT && entry_lookup.found && entry_lookup.row.version == |st|::PLACE_VERSION_ENTRY);
             let empty_args: [u32; 0] = [];
             let op_formal: u32 = |sa|::symbolic_arena_intern_identity_operand(@mutable arena, |sa|::IDENTITY_OP_FORMAL, 0u64, @empty_args[..]);
             let apply_args: [u32; 1] = [op_formal];

@@ -491,6 +491,7 @@ impl ClauseBindings for PlaceFields<'_> {
 
     fn case(
         &mut self,
+        _: ContentPlaceVersion,
         _: PlaceId,
         _: &[Segment],
         _: StructuralCaseId,
@@ -500,6 +501,7 @@ impl ClauseBindings for PlaceFields<'_> {
 
     fn case_predicate(
         &mut self,
+        version: ContentPlaceVersion,
         root: PlaceId,
         path: &[Segment],
         case: StructuralCaseId,
@@ -507,7 +509,7 @@ impl ClauseBindings for PlaceFields<'_> {
         let (mapped_path, trailing) = self.resolve_path(root, path)?;
         let mapped_case = remap_case_id(self.module, trailing, case)?;
         Ok(Proposition::StructuralCaseMembership {
-            subject: StructuralCaseSubject::new(root, mapped_path),
+            subject: StructuralCaseSubject::with_version(version, root, mapped_path),
             case: mapped_case,
         })
     }
@@ -644,6 +646,7 @@ impl ClauseBindings for MemberFields<'_> {
 
     fn case(
         &mut self,
+        _: ContentPlaceVersion,
         _: PlaceId,
         _: &[Segment],
         _: StructuralCaseId,
@@ -653,6 +656,7 @@ impl ClauseBindings for MemberFields<'_> {
 
     fn case_predicate(
         &mut self,
+        version: ContentPlaceVersion,
         root: PlaceId,
         path: &[Segment],
         case: StructuralCaseId,
@@ -660,7 +664,7 @@ impl ClauseBindings for MemberFields<'_> {
         let (mapped_path, trailing) = self.resolve_path(root, path)?;
         let mapped_case = remap_case_id(self.module, trailing, case)?;
         Ok(Proposition::StructuralCaseMembership {
-            subject: StructuralCaseSubject::new(root, mapped_path),
+            subject: StructuralCaseSubject::with_version(version, root, mapped_path),
             case: mapped_case,
         })
     }

@@ -2108,6 +2108,7 @@ impl crate::Bindings for ReturnedOwner<'_, '_> {
 
     fn case(
         &mut self,
+        _version: semantic_vocabulary::ContentPlaceVersion,
         root: PlaceId,
         path: &[CanonicalStructuralPathSegment],
         case: StructuralCaseId,
@@ -2595,6 +2596,7 @@ impl crate::Bindings for EntryOwner<'_, '_> {
 
     fn case(
         &mut self,
+        _version: semantic_vocabulary::ContentPlaceVersion,
         root: PlaceId,
         path: &[CanonicalStructuralPathSegment],
         case: StructuralCaseId,

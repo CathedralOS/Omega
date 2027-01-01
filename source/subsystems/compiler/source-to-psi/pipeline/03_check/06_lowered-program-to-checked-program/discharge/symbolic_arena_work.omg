@@ -831,7 +831,12 @@ machine run_transplant_loop(
                                                         false -> false,
                                                         true -> {
                                                             let mroot: u64 = lookup_remap_place(remap_from_places, remap_to_places, slkp.row.root_place, 0u64);
-                                                            let dsubj: u32 = |sa|::symbolic_arena_intern_case_subject(dst, mroot, @segs_all[ps..(ps + pl)]);
+                                                            let dsubj: u32 = |sa|::symbolic_arena_intern_case_subject_versioned(
+                                                                dst,
+                                                                slkp.row.version,
+                                                                mroot,
+                                                                @segs_all[ps..(ps + pl)]
+                                                            );
                                                             let cp: u32 = match dsubj != |sa|::SYMBOLIC_NONE {
                                                                 true ->
                                                                     |sa|::symbolic_arena_intern_case_membership(

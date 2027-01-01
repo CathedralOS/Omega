@@ -292,6 +292,7 @@ where
 
     fn case(
         &mut self,
+        _version: semantic_vocabulary::ContentPlaceVersion,
         _root: semantic_vocabulary::PlaceId,
         _path: &[semantic_vocabulary::CanonicalStructuralPathSegment],
         _case: semantic_vocabulary::StructuralCaseId,

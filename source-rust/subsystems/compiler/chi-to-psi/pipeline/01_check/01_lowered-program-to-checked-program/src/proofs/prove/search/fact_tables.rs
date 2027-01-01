@@ -277,6 +277,7 @@ fn bounded_structural_fingerprint(root: FingerprintItem<'_>) -> u64 {
                     }
                     Proposition::StructuralCaseMembership { subject, case } => {
                         mix_u8(&mut hash, 13);
+                        mix_content_version(&mut hash, subject.version());
                         mix_u64(&mut hash, case.get());
                         mix_u64(&mut hash, subject.root().get());
                         mix_u64(&mut hash, subject.path().len() as u64);

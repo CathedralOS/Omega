@@ -242,11 +242,13 @@ machine reduce(
         tag == |proposition|::CASE_MEMBERSHIP && edge.source != 0 && edge.source <= locals.slots.length -> {
             let home: |homes|::Place = locals.slots[edge.source - 1];
             mutable subject: |wire|::WireReader = |wire|::WireReader { offset: start + 1 };
+            let version: |wire|::ReadU8Result = |wire|::read_u8(@mutable subject, bytes);
             let root: u64 = |wire|::read_id(@mutable subject, bytes).value;
             let depth: u32 = |wire|::read_u32(@mutable subject, bytes).value;
             let key: u64 = |wire|::read_id(@mutable subject, bytes).value;
             values[base] = home.selected_case == key;
-            depth == 0 && |homes|::local_id(locals, root) == locals.result_place && |homes|::case_fields(locals, home, key, home.case_count).bit != 0
+            version.status == |err|::CODEC_OK && version.value == 2u8 && depth == 0 && |homes|::local_id(locals, root) == locals.result_place
+                && |homes|::case_fields(locals, home, key, home.case_count).bit != 0
         },
         edge.actual in |conditions|::Term::Constant && tag >= |proposition|::EQUAL && tag <= |proposition|::LESS_OR_EQUAL -> {
             let row: |proposition|::Statement = |proposition|::Statement {
@@ -646,9 +648,12 @@ public machine forwarded_clauses_match(
     ) -> bool8 {
         mutable cr: |wire|::WireReader = |wire|::WireReader { offset: c_off };
         mutable kr: |wire|::WireReader = |wire|::WireReader { offset: k_off };
+        let c_ver: |wire|::ReadU8Result = |wire|::read_u8(@mutable cr, bytes);
+        let k_ver: |wire|::ReadU8Result = |wire|::read_u8(@mutable kr, bytes);
         let c_root: |wire|::ReadU64Result = |wire|::read_id(@mutable cr, bytes);
         let k_root: |wire|::ReadU64Result = |wire|::read_id(@mutable kr, bytes);
-        c_root.status == |err|::CODEC_OK && k_root.status == |err|::CODEC_OK && c_root.value == caller_res && k_root.value == callee_res && bytes_equal(
+        c_ver.status == |err|::CODEC_OK && k_ver.status == |err|::CODEC_OK && c_ver.value == 2u8 && k_ver.value == 2u8 && c_root.status == |err|::CODEC_OK
+            && k_root.status == |err|::CODEC_OK && c_root.value == caller_res && k_root.value == callee_res && bytes_equal(
             bytes,
             cr.offset,
             c_end,

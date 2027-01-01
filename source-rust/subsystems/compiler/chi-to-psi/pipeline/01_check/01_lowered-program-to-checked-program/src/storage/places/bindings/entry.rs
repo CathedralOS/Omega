@@ -330,6 +330,7 @@ impl crate::Bindings for AtEntry<'_, '_> {
 
     fn case(
         &mut self,
+        _version: semantic_vocabulary::ContentPlaceVersion,
         root: PlaceId,
         path: &[CanonicalStructuralPathSegment],
         case: StructuralCaseId,

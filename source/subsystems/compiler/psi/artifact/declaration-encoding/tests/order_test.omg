@@ -144,3 +144,41 @@ public machine test_contract_sets_use_strict_checking_identity()
         };
     }
 }
+
+public machine test_case_membership_version_wire_and_order()
+    satisfies OrderTests::run
+    crashes? Trap
+{
+    // Entry (1) and Current (2) structural case membership decode cleanly.
+    check("\x01\0\0\0\x0d\x01\x01\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0", |err|::CODEC_OK);
+    check("\x01\0\0\0\x0d\x02\x01\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0", |err|::CODEC_OK);
+    // In a conjunction, Entry (1) sorts before Current (2).
+    check(
+        "\x03\0\0\0\x0d\x01\x01\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x0d\x02\x01\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x07\x02\0\0\0\0\0\0\0\x01\0\0\0",
+        |err|::CODEC_OK
+    );
+    check(
+        "\x03\0\0\0\x0d\x02\x01\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x0d\x01\x01\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x07\x02\0\0\0\0\0\0\0\x01\0\0\0",
+        |err|::CODEC_ERR_NON_CANONICAL_ORDER
+    );
+    // Invalid version tags (0 and 3) fail closed in framed and canonical modes.
+    check_invalid("\x01\0\0\0\x0d\x00\x01\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0");
+    check_invalid("\x01\0\0\0\x0d\x03\x01\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0");
+
+    machine check_invalid(
+        bytes: @[u8]
+    )
+        crashes? Trap
+    {
+        mutable reader: |wire|::WireReader;
+        let framed: |prop|::Statement = |tables|::read(@mutable reader, bytes, |tables|::Mode::Framed);
+        reader.offset = 0;
+        let canonical: |prop|::Statement = |tables|::read(@mutable reader, bytes, |tables|::Mode::Canonical);
+        match framed.status == |err|::CODEC_ERR_INVALID_TAG && canonical.status == |err|::CODEC_ERR_INVALID_TAG {
+            true -> {},
+            false -> {
+                crash Trap;
+            }
+        };
+    }
+}

@@ -1414,8 +1414,9 @@ machine subst_domain_prop_in_arena(
                                                         );
                                                         let nsubj: u32 = match ok2 {
                                                             true ->
-                                                                |sa|::symbolic_arena_intern_case_subject(
+                                                                |sa|::symbolic_arena_intern_case_subject_versioned(
                                                                     arena,
+                                                                    cs.row.version,
                                                                     rep_root_place,
                                                                     |dynamic_buffer|::as_slice::<|sa|::PathSegmentRow>(@cbuf)
                                                                 ),
@@ -1563,31 +1564,28 @@ public machine lower_membership_proposition(
                     );
                     let res: PropLowerResult = match !resolved_place.ok {
                         true -> prop_err(resolved_place.error_kind),
-                        false ->
-                            match resolved_place.version == |st|::PLACE_VERSION_ENTRY {
-                                true -> prop_err(|sc|::SYM_LOWER_ERR_INVALID_OLD),
+                        false -> {
+                            let segs_all: @[|sa|::PathSegmentRow] = |dynamic_buffer|::as_slice::<|sa|::PathSegmentRow>(@scratch.path_segments);
+                            let segs_ok: bool8 = resolved_place.path_start <= segs_all.length && resolved_place.path_len <= segs_all.length - resolved_place.path_start;
+                            match !segs_ok {
+                                true -> prop_err(|sc|::SYM_LOWER_ERR_INVALID_HANDLE),
                                 false -> {
-                                    let segs_all: @[|sa|::PathSegmentRow] = |dynamic_buffer|::as_slice::<|sa|::PathSegmentRow>(@scratch.path_segments);
-                                    let segs_ok: bool8 = resolved_place.path_start <= segs_all.length && resolved_place.path_len <= segs_all.length - resolved_place.path_start;
-                                    match !segs_ok {
-                                        true -> prop_err(|sc|::SYM_LOWER_ERR_INVALID_HANDLE),
-                                        false -> {
-                                            let subj_id: u32 = |sa|::symbolic_arena_intern_case_subject(
-                                                arena,
-                                                resolved_place.root_place,
-                                                @segs_all[resolved_place.path_start..(resolved_place.path_start + resolved_place.path_len)]
-                                            );
-                                            _ = |sc|::record_prop_input_value(scratch, (resolved_place.root_place & 4294967295u64) as u32);
-                                            _ = |sc|::record_prop_case_subject(scratch, subj_id);
-                                            let pid: u32 = |sa|::symbolic_arena_intern_case_membership(arena, subj_id, target_symbol as u64);
-                                            match pid != |sa|::SYMBOLIC_NONE {
-                                                true -> PropLowerResult { ok: true, error_kind: |sc|::SYM_LOWER_OK, prop_id: pid },
-                                                false -> prop_err(|sc|::SYM_LOWER_ERR_CAPACITY)
-                                            }
-                                        }
+                                    let subj_id: u32 = |sa|::symbolic_arena_intern_case_subject_versioned(
+                                        arena,
+                                        resolved_place.version,
+                                        resolved_place.root_place,
+                                        @segs_all[resolved_place.path_start..(resolved_place.path_start + resolved_place.path_len)]
+                                    );
+                                    _ = |sc|::record_prop_input_value(scratch, (resolved_place.root_place & 4294967295u64) as u32);
+                                    _ = |sc|::record_prop_case_subject(scratch, subj_id);
+                                    let pid: u32 = |sa|::symbolic_arena_intern_case_membership(arena, subj_id, target_symbol as u64);
+                                    match pid != |sa|::SYMBOLIC_NONE {
+                                        true -> PropLowerResult { ok: true, error_kind: |sc|::SYM_LOWER_OK, prop_id: pid },
+                                        false -> prop_err(|sc|::SYM_LOWER_ERR_CAPACITY)
                                     }
                                 }
                             }
+                        }
                     };
                     |dynamic_buffer|::truncate::<|sa|::PathSegmentRow>(@mutable scratch.path_segments, seg_mark);
                     res
@@ -5924,8 +5922,9 @@ public machine remap_contract_prop_params_in_arena(
                                                                 let nsubj: u32 = match ok_copy {
                                                                     false -> |sa|::SYMBOLIC_NONE,
                                                                     true ->
-                                                                        |sa|::symbolic_arena_intern_case_subject(
+                                                                        |sa|::symbolic_arena_intern_case_subject_versioned(
                                                                             arena,
+                                                                            cs.row.version,
                                                                             new_place,
                                                                             |dynamic_buffer|::as_slice::<|sa|::PathSegmentRow>(@cbuf)
                                                                         )

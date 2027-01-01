@@ -441,6 +441,11 @@ fn write_identity(
                 }
             }
             ClauseOperand::Input(subject) => {
+                if subject.version() != semantic_vocabulary::ContentPlaceVersion::Current {
+                    return Err(CodecError::MalformedProposition(
+                        semantic_vocabulary::PropositionError::InvalidClauseIdentity,
+                    ));
+                }
                 writer.u8(0);
                 encode_canonical_structural_field(
                     writer,
@@ -799,6 +804,7 @@ fn write_proposition_row(writer: &mut Writer, proposition: &Proposition) -> Resu
         }
         Proposition::StructuralCaseMembership { subject, case } => {
             writer.u8(13);
+            crate::terms::scalar::encode_content_place_version(writer, subject.version());
             encode_canonical_structural_field(
                 writer,
                 subject.root(),
@@ -955,9 +961,10 @@ fn read_proposition_row_cold(
             right: decode_ieee_float_field(reader)?,
         },
         13 => {
+            let version = crate::terms::scalar::decode_content_place_version(reader)?;
             let (root, path) = decode_canonical_structural_field(reader)?;
             Proposition::StructuralCaseMembership {
-                subject: StructuralCaseSubject::new(root, path),
+                subject: StructuralCaseSubject::with_version(version, root, path),
                 case: reader.id("StructuralCaseId")?,
             }
         }
@@ -1305,6 +1312,59 @@ mod identity_tests {
         assert_eq!(
             decode_proposition(&mut Reader::new(&cons_writer.finish())),
             Err(CodecError::NonCanonicalEncoding)
+        );
+    }
+
+    #[test]
+    fn structural_case_membership_round_trips_entry_and_current_versions_and_rejects_invalid_version()
+     {
+        use semantic_vocabulary::{
+            CanonicalStructuralPathSegment, ContentPlaceVersion, PlaceId, StructuralCaseId,
+            StructuralCaseSubject, StructuralFieldId,
+        };
+        let root = PlaceId::new(2).unwrap();
+        let path = vec![CanonicalStructuralPathSegment::Field(
+            StructuralFieldId::new(4).unwrap(),
+        )];
+        let case = StructuralCaseId::new(7).unwrap();
+        let entry_prop = Proposition::StructuralCaseMembership {
+            subject: StructuralCaseSubject::with_version(
+                ContentPlaceVersion::Entry,
+                root,
+                path.clone(),
+            ),
+            case,
+        };
+        let current_prop = Proposition::StructuralCaseMembership {
+            subject: StructuralCaseSubject::with_version(ContentPlaceVersion::Current, root, path),
+            case,
+        };
+
+        let mut entry_writer = Writer::default();
+        encode_proposition(&mut entry_writer, &entry_prop).unwrap();
+        let entry_bytes = entry_writer.finish();
+
+        let mut current_writer = Writer::default();
+        encode_proposition(&mut current_writer, &current_prop).unwrap();
+        let current_bytes = current_writer.finish();
+
+        assert_ne!(entry_bytes, current_bytes);
+        assert_eq!(
+            decode_proposition(&mut Reader::new(&entry_bytes)).unwrap(),
+            entry_prop
+        );
+        assert_eq!(
+            decode_proposition(&mut Reader::new(&current_bytes)).unwrap(),
+            current_prop
+        );
+
+        let mut invalid_version = entry_bytes.clone();
+        // 4-byte row count + 1-byte proposition tag (13) -> index 5 is the version byte.
+        assert_eq!(invalid_version[4], 13);
+        invalid_version[5] = 9;
+        assert_eq!(
+            decode_proposition(&mut Reader::new(&invalid_version)),
+            Err(CodecError::InvalidTag("ContentPlaceVersion", 9))
         );
     }
 }

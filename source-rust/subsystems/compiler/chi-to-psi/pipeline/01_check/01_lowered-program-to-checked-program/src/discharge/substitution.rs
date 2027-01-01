@@ -1188,11 +1188,12 @@ impl<B: Bindings<Error = Unbound> + ?Sized> Bindings for ErasedTerms<'_, B> {
 
     fn case(
         &mut self,
+        version: semantic_vocabulary::ContentPlaceVersion,
         root: PlaceId,
         path: &[CanonicalStructuralPathSegment],
         case: StructuralCaseId,
     ) -> Result<crate::CaseAnswer, Unbound> {
-        self.runtime.case(root, path, case)
+        self.runtime.case(version, root, path, case)
     }
 }
 
@@ -1282,6 +1283,7 @@ impl Bindings for CollectionContractBindings<'_> {
 
     fn case(
         &mut self,
+        _version: semantic_vocabulary::ContentPlaceVersion,
         _root: PlaceId,
         _path: &[CanonicalStructuralPathSegment],
         _case: StructuralCaseId,

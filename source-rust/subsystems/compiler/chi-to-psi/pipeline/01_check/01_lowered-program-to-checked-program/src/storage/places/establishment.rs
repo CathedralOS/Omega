@@ -104,11 +104,12 @@ impl<B: crate::Bindings<Error = crate::Unbound>> crate::Bindings for SubjectBind
 
     fn case(
         &mut self,
+        version: semantic_vocabulary::ContentPlaceVersion,
         root: PlaceId,
         path: &[CanonicalStructuralPathSegment],
         case: StructuralCaseId,
     ) -> Result<crate::CaseAnswer, Self::Error> {
-        self.inner.case(self.remap(root), path, case)
+        self.inner.case(version, self.remap(root), path, case)
     }
 
     fn validate_float_meaning_source(&mut self, source: &ScalarTerm) -> Result<(), Self::Error> {

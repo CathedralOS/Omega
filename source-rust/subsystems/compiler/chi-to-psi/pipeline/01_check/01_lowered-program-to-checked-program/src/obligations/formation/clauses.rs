@@ -521,11 +521,17 @@ impl ClauseBindings for Scope<'_, '_> {
 
     fn case(
         &mut self,
+        requested_version: Version,
         place: PlaceId,
         path: &[Segment],
         case: StructuralCaseId,
     ) -> Result<crate::CaseAnswer, BindingError> {
         let (index, root) = self.root(place)?;
+        if requested_version == Version::Entry && root.parameter_position.is_none() {
+            return Err(BindingError::Malformed(
+                "a result has no invocation-entry contents",
+            ));
+        }
         let path = self.subject_path(path);
         let selected =
             terminal_semantics::canonical_structural_path_tip(self.type_index, root.ty, &path)
@@ -544,9 +550,12 @@ impl ClauseBindings for Scope<'_, '_> {
         }
         // Owned parameters without a referent hop cannot mutate across the call,
         // so even at completion they refer to `Version::Entry`; borrowed or
-        // referent-reaching paths can change and use `Version::Current`.
+        // referent-reaching paths can change and use `Version::Current` unless
+        // the clause explicitly asks for `Version::Entry` via `old(...)`.
         let live = root.access != StructuralAccess::Owned || path.contains(&Segment::Referent);
-        let version = if root.parameter_position.is_some() && (!self.completion || !live) {
+        let version = if requested_version == Version::Entry
+            || (root.parameter_position.is_some() && (!self.completion || !live))
+        {
             Version::Entry
         } else {
             Version::Current

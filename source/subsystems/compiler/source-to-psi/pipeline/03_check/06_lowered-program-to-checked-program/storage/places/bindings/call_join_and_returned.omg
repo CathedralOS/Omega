@@ -37,7 +37,7 @@ public machine completion_point(
     let field: bool8 = |terms|::field(kind);
     let predicate: bool8 = kind == |st|::SCALAR_KIND_BYTE_SEQUENCE_PREDICATE;
     let known: bool8 = field || predicate || kind == |st|::SCALAR_KIND_STRUCTURAL_READ || kind == |st|::SCALAR_KIND_VIEW_EXTENT || kind == |sa|::PROP_NODE_CASE;
-    let entry: bool8 = (field || kind == |st|::SCALAR_KIND_STRUCTURAL_READ) && version == |st|::PLACE_VERSION_ENTRY;
+    let entry: bool8 = (field || kind == |st|::SCALAR_KIND_STRUCTURAL_READ || kind == |sa|::PROP_NODE_CASE) && version == |st|::PLACE_VERSION_ENTRY;
     transition {
         !known || version > |st|::PLACE_VERSION_CURRENT || access > |base|::ACCESS_WRITE_ONLY || before > after -> |base|::NOT_FOUND,
         entry && (result_place || access == |base|::ACCESS_WRITE_ONLY) -> |base|::NOT_FOUND,

@@ -638,6 +638,7 @@ impl<S: RestatedSources> terminal_semantics::substitution::clauses::ClauseBindin
 
     fn case(
         &mut self,
+        _: semantic_vocabulary::ContentPlaceVersion,
         _: semantic_vocabulary::PlaceId,
         _: &[semantic_vocabulary::CanonicalStructuralPathSegment],
         _: semantic_vocabulary::StructuralCaseId,
@@ -647,6 +648,7 @@ impl<S: RestatedSources> terminal_semantics::substitution::clauses::ClauseBindin
 
     fn case_predicate(
         &mut self,
+        version: semantic_vocabulary::ContentPlaceVersion,
         root: semantic_vocabulary::PlaceId,
         path: &[semantic_vocabulary::CanonicalStructuralPathSegment],
         case: semantic_vocabulary::StructuralCaseId,
@@ -655,7 +657,7 @@ impl<S: RestatedSources> terminal_semantics::substitution::clauses::ClauseBindin
             .static_path(root, path)?
             .ok_or("a case test names storage below an element chosen at run time")?;
         Ok(Proposition::StructuralCaseMembership {
-            subject: semantic_vocabulary::StructuralCaseSubject::new(root, path),
+            subject: semantic_vocabulary::StructuralCaseSubject::with_version(version, root, path),
             case,
         })
     }

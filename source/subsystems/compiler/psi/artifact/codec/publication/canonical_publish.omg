@@ -981,8 +981,12 @@ machine sum_req_write_case_membership(
     bytes: @mutable [u8],
     case_id: u64
 ) -> bool8 {
-    case_id != 0u64 && |decl_wire|::write_u8(writer, bytes, |prop_table|::CASE_MEMBERSHIP) == |decl_err|::CODEC_OK && |decl_wire|::write_id(writer, bytes, 1u64) == |decl_err|::CODEC_OK
-        && |decl_wire|::write_len(writer, bytes, 0u64) == |decl_err|::CODEC_OK && |decl_wire|::write_id(writer, bytes, case_id) == |decl_err|::CODEC_OK
+    case_id != 0u64 && |decl_wire|::write_u8(writer, bytes, |prop_table|::CASE_MEMBERSHIP) == |decl_err|::CODEC_OK && |decl_wire|::write_u8(
+        writer,
+        bytes,
+        |int_leaves|::VERSION_CURRENT
+    ) == |decl_err|::CODEC_OK && |decl_wire|::write_id(writer, bytes, 1u64) == |decl_err|::CODEC_OK && |decl_wire|::write_len(writer, bytes, 0u64) == |decl_err|::CODEC_OK
+        && |decl_wire|::write_id(writer, bytes, case_id) == |decl_err|::CODEC_OK
 }
 
 machine sum_req_write_int_literal(

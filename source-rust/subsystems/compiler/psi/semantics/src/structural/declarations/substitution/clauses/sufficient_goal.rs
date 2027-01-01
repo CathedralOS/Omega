@@ -337,20 +337,22 @@ impl<B: ClauseBindings + ?Sized> ClauseBindings for GoalAlternatives<'_, B> {
 
     fn case(
         &mut self,
+        version: ContentPlaceVersion,
         root: PlaceId,
         path: &[CanonicalStructuralPathSegment],
         case: StructuralCaseId,
     ) -> Result<CaseAnswer, B::Error> {
-        self.bindings.case(root, path, case)
+        self.bindings.case(version, root, path, case)
     }
 
     fn case_predicate(
         &mut self,
+        version: ContentPlaceVersion,
         root: PlaceId,
         path: &[CanonicalStructuralPathSegment],
         case: StructuralCaseId,
     ) -> Result<Proposition, B::Error> {
-        self.bindings.case_predicate(root, path, case)
+        self.bindings.case_predicate(version, root, path, case)
     }
 
     fn validate_float_meaning_source(&mut self, source: &ScalarTerm) -> Result<(), B::Error> {

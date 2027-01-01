@@ -247,7 +247,8 @@ machine write_case_membership(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    case_id != 0u64 && append_u8(bytes, PROP_CASE_MEMBERSHIP) && append_u64_le(bytes, 1u64) && append_u32_le(bytes, 0u32) && append_u64_le(bytes, case_id)
+    case_id != 0u64 && append_u8(bytes, PROP_CASE_MEMBERSHIP) && append_u8(bytes, VERSION_CURRENT) && append_u64_le(bytes, 1u64) && append_u32_le(bytes, 0u32)
+        && append_u64_le(bytes, case_id)
 }
 
 machine write_bound_atom(

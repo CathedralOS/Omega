@@ -698,6 +698,7 @@ impl ClauseBindings for Subjects<'_> {
     }
     fn case(
         &mut self,
+        _: ContentPlaceVersion,
         _: PlaceId,
         _: &[CanonicalStructuralPathSegment],
         _: StructuralCaseId,
@@ -711,6 +712,7 @@ impl ClauseBindings for Subjects<'_> {
     // edge leaves.
     fn case_predicate(
         &mut self,
+        version: ContentPlaceVersion,
         root: PlaceId,
         path: &[CanonicalStructuralPathSegment],
         case: StructuralCaseId,
@@ -719,7 +721,11 @@ impl ClauseBindings for Subjects<'_> {
             return Err("logical application tests a case beneath a sum subject");
         }
         Ok(Proposition::StructuralCaseMembership {
-            subject: semantic_vocabulary::StructuralCaseSubject::new(self.sum(root)?, Vec::new()),
+            subject: semantic_vocabulary::StructuralCaseSubject::with_version(
+                version,
+                self.sum(root)?,
+                Vec::new(),
+            ),
             case,
         })
     }

@@ -2052,7 +2052,8 @@ machine case_subjects_structurally_equal(
         false -> {
             let left_l: |sa|::CaseSubjectLookup = |sa|::symbolic_arena_get_case_subject(arena, left_subject_id);
             let right_l: |sa|::CaseSubjectLookup = |sa|::symbolic_arena_get_case_subject(arena, right_subject_id);
-            match left_l.found && right_l.found && left_l.row.root_place == right_l.row.root_place && left_l.row.path_len == right_l.row.path_len {
+            match left_l.found && right_l.found && left_l.row.version == right_l.row.version && left_l.row.root_place == right_l.row.root_place
+                    && left_l.row.path_len == right_l.row.path_len {
                 false -> false,
                 true -> compare_path_loop(arena, left_l.row, right_l.row, 0u32)
             }

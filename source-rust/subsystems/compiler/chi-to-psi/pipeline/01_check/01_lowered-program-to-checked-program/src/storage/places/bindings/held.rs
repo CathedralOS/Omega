@@ -719,6 +719,7 @@ impl crate::Bindings for Held<'_, '_> {
 
     fn case(
         &mut self,
+        _version: semantic_vocabulary::ContentPlaceVersion,
         root: PlaceId,
         path: &[CanonicalStructuralPathSegment],
         case: StructuralCaseId,
@@ -896,6 +897,7 @@ impl crate::Bindings for Named<'_> {
 
     fn case(
         &mut self,
+        _version: semantic_vocabulary::ContentPlaceVersion,
         root: PlaceId,
         path: &[CanonicalStructuralPathSegment],
         _: StructuralCaseId,
@@ -1018,6 +1020,7 @@ impl crate::Bindings for Observed<'_, '_> {
 
     fn case(
         &mut self,
+        version: semantic_vocabulary::ContentPlaceVersion,
         root: PlaceId,
         path: &[CanonicalStructuralPathSegment],
         case: StructuralCaseId,
@@ -1025,7 +1028,7 @@ impl crate::Bindings for Observed<'_, '_> {
         let place = self.selected.ok_or(crate::Unbound::Unproved(
             "the clause tests a case of a value above the storage the read observes",
         ))?;
-        self.held.at_place(place).case(root, path, case)
+        self.held.at_place(place).case(version, root, path, case)
     }
 }
 

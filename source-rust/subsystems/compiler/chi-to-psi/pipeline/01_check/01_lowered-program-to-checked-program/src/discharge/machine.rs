@@ -3966,7 +3966,17 @@ fn construction_parts<
                 (None, StructuralTypeShape::Record { fields, .. }) => (fields, path),
                 (Some(case), StructuralTypeShape::Sum { cases }) => {
                     let declared = cases.iter().find(|known| known.id == *case)?;
-                    parts.push(returned.case(root, &path, *case).ok()?.proposition());
+                    parts.push(
+                        returned
+                            .case(
+                                semantic_vocabulary::ContentPlaceVersion::Current,
+                                root,
+                                &path,
+                                *case,
+                            )
+                            .ok()?
+                            .proposition(),
+                    );
                     let mut prefix = path;
                     prefix.push(Segment::Case(*case));
                     (&declared.fields, prefix)
