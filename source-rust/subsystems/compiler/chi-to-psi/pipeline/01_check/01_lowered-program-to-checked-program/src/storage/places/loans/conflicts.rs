@@ -1007,6 +1007,15 @@ impl<'a> super::super::Storage<'a> {
         place: &super::super::Lineage,
         concerns: Construct,
     ) -> Checked<terminal_semantics::descriptor_results::DescriptorContentsQuery> {
+        self.lineage_contents_query_with(place, false, concerns)
+    }
+
+    pub(super) fn lineage_contents_query_with(
+        &self,
+        place: &super::super::Lineage,
+        allow_any_element: bool,
+        concerns: Construct,
+    ) -> Checked<terminal_semantics::descriptor_results::DescriptorContentsQuery> {
         use terminal_psi::StructuralTypeShape;
         use terminal_semantics::descriptor_results::{
             DescriptorContentsQuery, DescriptorContentsStep,
@@ -1018,7 +1027,13 @@ impl<'a> super::super::Storage<'a> {
         let mut static_segments = Vec::new();
         for segment in &place.segments {
             match segment {
-                DescriptorPathSegment::RuntimeIndex { .. } => {
+                DescriptorPathSegment::RuntimeIndex { .. } | DescriptorPathSegment::AnyElement => {
+                    if matches!(segment, DescriptorPathSegment::AnyElement) && !allow_any_element {
+                        return Err(self.foreign(
+                            concerns,
+                            "reference authorization has no exact descriptor path",
+                        ));
+                    }
                     if !static_segments.is_empty() {
                         tip = self
                             .type_index
@@ -1061,9 +1076,7 @@ impl<'a> super::super::Storage<'a> {
                     });
                     tip = element;
                 }
-                DescriptorPathSegment::AnyElement
-                | DescriptorPathSegment::Extent
-                | DescriptorPathSegment::UnknownContents => {
+                DescriptorPathSegment::Extent | DescriptorPathSegment::UnknownContents => {
                     return Err(self.foreign(
                         concerns,
                         "reference authorization has no exact descriptor path",
