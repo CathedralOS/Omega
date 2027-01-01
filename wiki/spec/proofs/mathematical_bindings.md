@@ -205,10 +205,18 @@ proposition neither proves it nor requests evaluation.
 `let` binds locals only. Local parameterized definitions and anonymous
 mathematical functions are unavailable.
 
+The compiler must check every mathematical definition in the
+[validation subject and its required dependency closure](../build/validation_subjects.md#closure),
+including private, unused and unexported definitions in the subject. If the
+compiler cannot establish the mathematical meaning of a reference in a
+definition, it must reject the definition with a diagnostic. The same rule
+applies when the failure occurs in a transitive dependency.
+
 Build can [select a public definition](../build/scoped_execution.md#selecting-product-declarations-without-executing-them)
 for [independent checking from saved Psi](../terminal-psi/product.md#named-mathematical-exports).
-Selection preserves the checked statement, body and assumption dependencies
-without creating runtime demand.
+Selection controls publication. It preserves the checked statement, body and
+assumption dependencies without creating runtime demand. Omitting a definition
+from the export list never exempts it from required source checks.
 
 Definitions elaborate into nested dependent functions over their ordered
 parameters. Generic arguments resolve first under their own binder rules, then
