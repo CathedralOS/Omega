@@ -72,7 +72,11 @@ public machine page_import(
         |driver|::Import::Invalid -> Import::Invalid,
         |driver|::Import::End -> Import::End,
         |driver|::Import::Components { begin, end, qualified, product_only } -> {
-            match (product && !qualified) || (!product && !capture_only && product_only) {
+            // Match Stage 1 Rust `files.rs` (`!import.used_in(scope)`): an unused
+            // import (`!qualified`) is skipped in both Product and Build scopes
+            // (unless `capture_only` is set for package snapshot custody), while
+            // Product-only / local-description imports are skipped in Build scope.
+            match (product && !qualified) || (!product && !capture_only && (!qualified || product_only)) {
                 true -> Import::Skip,
                 false -> Import::Request { begin: begin, end: end }
             }

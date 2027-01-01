@@ -1,0 +1,70 @@
+use source/source_declarations.omg as decls;
+use {compiler_source_to_chi}/source-syntax/scalar_syntax.omg as syntax;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public trait SourceDeclarationsTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_build_and_product_page_import_skip_twins()
+    satisfies SourceDeclarationsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // Index 0: `view_policies.omg` (unused -> `!qualified`)
+    // Index 1: `view_tests.omg` (only used in `builder.tests.group::<...>()`, so `product_only`)
+    // Index 2: `helper.omg` (ordinary Build code call `|helper|::configure(builder)`)
+    let source: @[u8] = "use view_policies.omg; use view_tests.omg as tests; use helper.omg; machine build(builder: @mutable BuildPlan) { |helper|::configure(builder); _ = builder.tests.group::<|tests|::Suite::run>(); }";
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as parsed_init } -> {
+            mutable parsed: |syntax|::ParsedText = move parsed_init;
+            let parse_res: |syntax|::ParseResult = |syntax|::parse_scalar_text(source, @mutable parsed);
+            require_ok(parse_res in |syntax|::ParseResult::Complete);
+
+            // Build scope (`product=false, capture_only=false`):
+            // - unused import (0) MUST skip (matches Rust `!import.used_in(Build)`).
+            // - product-only test import (1) MUST skip.
+            // - code-used import (2) MUST be requested.
+            require_ok(|decls|::page_import(@parsed, 0u64, 1u32, 0u64, false, false) in |decls|::Import::Skip);
+            require_ok(|decls|::page_import(@parsed, 0u64, 1u32, 1u64, false, false) in |decls|::Import::Skip);
+            require_ok(|decls|::page_import(@parsed, 0u64, 1u32, 2u64, false, false) in |decls|::Import::Request);
+            require_ok(|decls|::page_import(@parsed, 0u64, 1u32, 3u64, false, false) in |decls|::Import::End);
+
+            // Build capture scope (`product=false, capture_only=true`):
+            // - ALL imports (0, 1, 2) MUST be requested for package snapshot custody.
+            require_ok(|decls|::page_import(@parsed, 0u64, 1u32, 0u64, false, true) in |decls|::Import::Request);
+            require_ok(|decls|::page_import(@parsed, 0u64, 1u32, 1u64, false, true) in |decls|::Import::Request);
+            require_ok(|decls|::page_import(@parsed, 0u64, 1u32, 2u64, false, true) in |decls|::Import::Request);
+
+            // Product scope (`product=true, capture_only=false`):
+            // - unused import (0) MUST skip; qualified imports (1, 2) MUST be requested.
+            require_ok(|decls|::page_import(@parsed, 0u64, 1u32, 0u64, true, false) in |decls|::Import::Skip);
+            require_ok(|decls|::page_import(@parsed, 0u64, 1u32, 1u64, true, false) in |decls|::Import::Request);
+            require_ok(|decls|::page_import(@parsed, 0u64, 1u32, 2u64, true, false) in |decls|::Import::Request);
+
+            // Stale generation MUST fail closed with `Import::Invalid`.
+            require_ok(|decls|::page_import(@parsed, 0u64, 2u32, 0u64, false, false) in |decls|::Import::Invalid);
+
+            |syntax|::parsed_text_release(move parsed);
+        }
+    };
+}
