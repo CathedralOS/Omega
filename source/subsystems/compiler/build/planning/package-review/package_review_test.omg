@@ -1,4 +1,6 @@
 use {compiler_build_inputs_source_consumption}/checked_sources.omg;
+use authority_review.omg as auth_rev;
+use declaration_review.omg as decl_rev;
 use package_review_support_test.omg as support;
 use policy_and_preparations.omg;
 
@@ -989,4 +991,136 @@ public machine test_boundary_applications_provider_families_and_callback_reach()
     expect(|policy_and_preparations|::is_admitted_indirect_call(resolved_indirect));
     expect(|policy_and_preparations|::is_admitted_indirect_call(contractual_deferred));
     expect(!|policy_and_preparations|::is_admitted_indirect_call(unresolved_computed));
+}
+
+public machine test_authority_and_declaration_review_twins()
+    satisfies PackageReviewTests::run
+    crashes? Trap
+{
+    // 1. Unsafe authority review: positive + negative twins (unenabled atom, dependency ceiling, unrecorded path target).
+    let uses_ok: [|auth_rev|::ReviewedUnsafeUse; 1] = [|auth_rev|::ReviewedUnsafeUse { callable_id: 101u64, required_atoms_mask: |auth_rev|::UNSAFE_ATOM_NATIVE_MEMORY | |auth_rev|::UNSAFE_ATOM_RAW_SYSCALL, is_boundary_contract: false }];
+    let deps_ok: [|auth_rev|::ReviewedUnsafeDependency; 1] = [|auth_rev|::ReviewedUnsafeDependency { alias_id: 1u64, target_package_id: 200u64, admitted_atoms_mask: |auth_rev|::UNSAFE_ATOM_NATIVE_MEMORY, ceiling_atoms_mask: |auth_rev|::UNSAFE_ATOM_NATIVE_MEMORY | |auth_rev|::UNSAFE_ATOM_RAW_SYSCALL }];
+    let paths_ok: [|auth_rev|::ReviewedUnsafePath; 1] = [|auth_rev|::ReviewedUnsafePath { target_callable_id: 101u64, call_depth: 2u64, dependency_alias_id: 0u64, from_product_root: true }];
+    let enabled_ok: u64 = |auth_rev|::UNSAFE_ATOM_NATIVE_MEMORY | |auth_rev|::UNSAFE_ATOM_RAW_SYSCALL;
+    expect(|auth_rev|::review_unsafe_authority(enabled_ok, @uses_ok[..], @deps_ok[..], @paths_ok[..]).ok);
+
+    // Negative twin: required atom not enabled -> AUTH_ERR_UNENABLED_UNSAFE_ATOM.
+    let unenabled: |auth_rev|::AuthorityReviewOutcome = |auth_rev|::review_unsafe_authority(
+        |auth_rev|::UNSAFE_ATOM_NATIVE_MEMORY,
+        @uses_ok[..],
+        @deps_ok[..],
+        @paths_ok[..]
+    );
+    expect(!unenabled.ok && unenabled.error_code == |auth_rev|::AUTH_ERR_UNENABLED_UNSAFE_ATOM);
+
+    // Negative twin: dependency edge exceeds ceiling -> AUTH_ERR_DEPENDENCY_EXCEEDS_CEILING.
+    let deps_bad: [|auth_rev|::ReviewedUnsafeDependency; 1] = [|auth_rev|::ReviewedUnsafeDependency { alias_id: 1u64, target_package_id: 200u64, admitted_atoms_mask: |auth_rev|::UNSAFE_ATOM_HARDWARE_CONTROL, ceiling_atoms_mask: |auth_rev|::UNSAFE_ATOM_NATIVE_MEMORY }];
+    let bad_dep: |auth_rev|::AuthorityReviewOutcome = |auth_rev|::review_unsafe_authority(enabled_ok, @uses_ok[..], @deps_bad[..], @paths_ok[..]);
+    expect(!bad_dep.ok && bad_dep.error_code == |auth_rev|::AUTH_ERR_DEPENDENCY_EXCEEDS_CEILING);
+
+    // Negative twin: path target absent from uses -> AUTH_ERR_UNRECORDED_PATH_TARGET.
+    let paths_bad: [|auth_rev|::ReviewedUnsafePath; 1] = [|auth_rev|::ReviewedUnsafePath { target_callable_id: 999u64, call_depth: 1u64, dependency_alias_id: 0u64, from_product_root: true }];
+    let bad_path: |auth_rev|::AuthorityReviewOutcome = |auth_rev|::review_unsafe_authority(enabled_ok, @uses_ok[..], @deps_ok[..], @paths_bad[..]);
+    expect(!bad_path.ok && bad_path.error_code == |auth_rev|::AUTH_ERR_UNRECORDED_PATH_TARGET);
+
+    // 2. Native execution classification (matches `native_execution.rs::native_execution_uses_service_ids_and_checked_ancestors`).
+    let svcs: [|auth_rev|::ServiceAncestorRow; 2] = [
+        |auth_rev|::ServiceAncestorRow { service_id: 2u64, parent_service_id: 7u64 },
+        |auth_rev|::ServiceAncestorRow { service_id: 7u64, parent_service_id: 0u64 }
+    ];
+    let load_roots: [u64; 1] = [7u64];
+    let unsafe_svcs: [|auth_rev|::UnsafeServiceRow; 1] = [|auth_rev|::UnsafeServiceRow { service_id: 2u64, atom_mask: |auth_rev|::UNSAFE_ATOM_FOREIGN_CODE_EXECUTION }];
+    let nat_ok: |auth_rev|::NativeExecutionReviewOutcome = |auth_rev|::classify_native_execution_services(@svcs[..], @load_roots[..], @unsafe_svcs[..]);
+    expect(nat_ok.ok && nat_ok.load_service_count == 2u64 && nat_ok.foreign_service_count == 1u64);
+
+    let absent_roots: [u64; 1] = [9u64];
+    let empty_unsafe: [|auth_rev|::UnsafeServiceRow; 0] = [];
+    let nat_bad: |auth_rev|::NativeExecutionReviewOutcome = |auth_rev|::classify_native_execution_services(@svcs[..], @absent_roots[..], @empty_unsafe[..]);
+    expect(!nat_bad.ok && nat_bad.error_code == |auth_rev|::AUTH_ERR_ABSENT_SERVICE_ID);
+
+    // 3. Terminal permissions coverage twins.
+    expect(|auth_rev|::validate_terminal_permission_coverage(
+        |auth_rev|::REVIEW_ROLE_CONSOLE_IO,
+        |auth_rev|::TERM_PERM_PROCESS_OUTPUT,
+        |auth_rev|::TERM_PERM_PROCESS_INPUT | |auth_rev|::TERM_PERM_PROCESS_OUTPUT
+    ).ok);
+    let forbid_term: |auth_rev|::AuthorityReviewOutcome = |auth_rev|::validate_terminal_permission_coverage(
+        |auth_rev|::REVIEW_ROLE_CONSOLE_IO,
+        |auth_rev|::TERM_PERM_PROCESS_OUTPUT,
+        |auth_rev|::TERM_PERM_PROCESS_TERMINATION
+    );
+    expect(!forbid_term.ok && forbid_term.error_code == |auth_rev|::AUTH_ERR_TERMINAL_PERM_FORBIDDEN);
+    let uncov_term: |auth_rev|::AuthorityReviewOutcome = |auth_rev|::validate_terminal_permission_coverage(
+        |auth_rev|::REVIEW_ROLE_CONSOLE_IO,
+        |auth_rev|::TERM_PERM_PROCESS_INPUT | |auth_rev|::TERM_PERM_PROCESS_OUTPUT,
+        |auth_rev|::TERM_PERM_PROCESS_OUTPUT
+    );
+    expect(!uncov_term.ok && uncov_term.error_code == |auth_rev|::AUTH_ERR_TERMINAL_PERM_UNCOVERED);
+
+    // 4. Declaration review twins: scope ownership, nominal custody, and exported service identity joins.
+    expect(|decl_rev|::owns_in_scope_from_file(true, false, 1u8, 1u8, true, 42u64, 42u64));
+    expect(!|decl_rev|::owns_in_scope_from_file(true, true, 1u8, 1u8, true, 42u64, 42u64));
+    expect(!|decl_rev|::owns_in_scope_from_file(true, false, 1u8, 2u8, true, 42u64, 42u64));
+
+    expect(|decl_rev|::validate_nominal_identity_custody(12u64, true, false, false) == |decl_rev|::DECL_REVIEW_OK);
+    expect(|decl_rev|::validate_nominal_identity_custody(12u64, false, true, true) == |decl_rev|::DECL_REVIEW_OK);
+    expect(|decl_rev|::validate_nominal_identity_custody(0u64, true, false, false) == |decl_rev|::DECL_ERR_EMPTY_PATH);
+    expect(|decl_rev|::validate_nominal_identity_custody(12u64, false, true, false) == |decl_rev|::DECL_ERR_MISSING_TOOLCHAIN_DIGEST);
+    expect(|decl_rev|::validate_nominal_identity_custody(12u64, false, false, false) == |decl_rev|::DECL_ERR_MISSING_CUSTODY);
+
+    let decls: [|decl_rev|::ServiceDeclarationRow; 3] = [
+        |decl_rev|::ServiceDeclarationRow {
+            declaration_key_id: 10u64,
+            nominal_id: 1u64,
+            is_applied: true
+        },
+        |decl_rev|::ServiceDeclarationRow {
+            declaration_key_id: 20u64,
+            nominal_id: 2u64,
+            is_applied: false
+        },
+        |decl_rev|::ServiceDeclarationRow {
+            declaration_key_id: 20u64,
+            nominal_id: 3u64,
+            is_applied: false
+        }
+    ];
+    let schemas: [|decl_rev|::ServiceSchemaRow; 2] = [
+        |decl_rev|::ServiceSchemaRow {
+            application_id: 500u64,
+            declaration_key_id: 10u64,
+            root_application_id: 500u64
+        },
+        |decl_rev|::ServiceSchemaRow {
+            application_id: 600u64,
+            declaration_key_id: 20u64,
+            root_application_id: 600u64
+        }
+    ];
+    // Unused duplicate declaration (key 20) does NOT fail when only service app 500 is exported.
+    let exported_ok: [|decl_rev|::ExportedServiceRow; 1] = [|decl_rev|::ExportedServiceRow { service_id: 1u64, application_id: 500u64 }];
+    let join_ok: |decl_rev|::ServiceDeclarationReviewOutcome = |decl_rev|::validate_service_identities_from_declarations(
+        @decls[..],
+        @schemas[..],
+        @exported_ok[..]
+    );
+    expect(join_ok.ok && join_ok.matched_service_count == 1u64);
+
+    // Exporting service app 600 whose declaration key 20 is duplicated MUST fail closed!
+    let exported_dup: [|decl_rev|::ExportedServiceRow; 1] = [|decl_rev|::ExportedServiceRow { service_id: 2u64, application_id: 600u64 }];
+    let join_dup: |decl_rev|::ServiceDeclarationReviewOutcome = |decl_rev|::validate_service_identities_from_declarations(
+        @decls[..],
+        @schemas[..],
+        @exported_dup[..]
+    );
+    expect(!join_dup.ok && join_dup.error_code == |decl_rev|::DECL_ERR_MISSING_OR_DUPLICATE_DECLARATION);
+
+    // Receiver mismatch between service and schema fails closed!
+    let bad_schemas: [|decl_rev|::ServiceSchemaRow; 1] = [|decl_rev|::ServiceSchemaRow { application_id: 500u64, declaration_key_id: 10u64, root_application_id: 999u64 }];
+    let join_mismatch: |decl_rev|::ServiceDeclarationReviewOutcome = |decl_rev|::validate_service_identities_from_declarations(
+        @decls[..],
+        @bad_schemas[..],
+        @exported_ok[..]
+    );
+    expect(!join_mismatch.ok && join_mismatch.error_code == |decl_rev|::DECL_ERR_RECEIVER_MISMATCH);
 }

@@ -1,0 +1,382 @@
+// Checked unsafe-authority, native-execution, and terminal-permission review
+// rules for package review, ported 1:1 from
+// `source-rust/subsystems/compiler/build/planning/package_review/authority_review/`.
+// Closed `UnsafeAtom` bitmask flags (`core_vocabulary::UnsafeAtom`).
+public const UNSAFE_ATOM_NATIVE_MEMORY: u64 = 1u64 << 0u64;
+public const UNSAFE_ATOM_FOREIGN_CODE_EXECUTION: u64 = 1u64 << 1u64;
+public const UNSAFE_ATOM_HARDWARE_CONTROL: u64 = 1u64 << 2u64;
+public const UNSAFE_ATOM_RAW_SYSCALL: u64 = 1u64 << 3u64;
+public const UNSAFE_ATOM_UNCHECKED_BORROW: u64 = 1u64 << 4u64;
+public const UNSAFE_ATOM_ALL_KNOWN_MASK: u64 = 31u64;
+
+// Terminal permission bitmask flags (`authority_review/terminal_permissions`).
+public const TERM_PERM_PROCESS_INPUT: u64 = 1u64 << 0u64;
+public const TERM_PERM_PROCESS_OUTPUT: u64 = 1u64 << 1u64;
+public const TERM_PERM_PROCESS_TERMINATION: u64 = 1u64 << 2u64;
+public const TERM_PERM_FILESYSTEM: u64 = 1u64 << 3u64;
+public const TERM_PERM_TIME: u64 = 1u64 << 4u64;
+
+// Accepted semantic roles for terminal permission gating.
+public const REVIEW_ROLE_CONSOLE_IO: u8 = 1u8;
+public const REVIEW_ROLE_PROCESS_EXIT_I32: u8 = 2u8;
+public const REVIEW_ROLE_FILESYSTEM_HOST_SERVICE: u8 = 3u8;
+public const REVIEW_ROLE_TIME_HOST_SERVICE: u8 = 4u8;
+
+// Fail-closed review outcome codes.
+public const AUTH_REVIEW_OK: u8 = 0u8;
+public const AUTH_ERR_UNKNOWN_UNSAFE_ATOM: u8 = 1u8;
+public const AUTH_ERR_UNENABLED_UNSAFE_ATOM: u8 = 2u8;
+public const AUTH_ERR_EMPTY_ADMITTED_PATH: u8 = 3u8;
+public const AUTH_ERR_UNRECORDED_PATH_TARGET: u8 = 4u8;
+public const AUTH_ERR_DEPENDENCY_EXCEEDS_CEILING: u8 = 5u8;
+public const AUTH_ERR_ABSENT_SERVICE_ID: u8 = 6u8;
+public const AUTH_ERR_TERMINAL_PERM_FORBIDDEN: u8 = 7u8;
+public const AUTH_ERR_TERMINAL_PERM_UNCOVERED: u8 = 8u8;
+
+public data ReviewedUnsafeUse [copy] {
+    callable_id: u64;
+    required_atoms_mask: u64;
+    is_boundary_contract: bool8;
+}
+
+public data ReviewedUnsafeDependency [copy] {
+    alias_id: u64;
+    target_package_id: u64;
+    admitted_atoms_mask: u64;
+    ceiling_atoms_mask: u64;
+}
+
+public data ReviewedUnsafePath [copy] {
+    target_callable_id: u64;
+    call_depth: u64;
+    dependency_alias_id: u64;
+    from_product_root: bool8;
+}
+
+public data AuthorityReviewOutcome [copy] {
+    ok: bool8;
+    error_code: u8;
+}
+
+public data ServiceAncestorRow [copy] {
+    service_id: u64;
+    parent_service_id: u64;
+}
+
+public data UnsafeServiceRow [copy] {
+    service_id: u64;
+    atom_mask: u64;
+}
+
+public data NativeExecutionReviewOutcome [copy] {
+    ok: bool8;
+    error_code: u8;
+    load_service_count: u64;
+    foreign_service_count: u64;
+}
+
+machine uses_contains_callable(
+    uses: @[ReviewedUnsafeUse],
+    callable_id: u64,
+    cursor: u64
+) -> bool8
+    requires cursor <= uses.length
+    reaches none
+    terminates by uses.length - cursor
+{
+    let outcome: bool8 = match cursor == uses.length {
+        true -> false,
+        false ->
+            match uses[cursor].callable_id == callable_id {
+                true -> true,
+                false -> uses_contains_callable(uses, callable_id, cursor + 1u64)
+            }
+    };
+    outcome
+}
+
+machine check_unsafe_uses_loop(
+    enabled_atoms_mask: u64,
+    uses: @[ReviewedUnsafeUse],
+    cursor: u64
+) -> u8
+    requires cursor <= uses.length
+    reaches none
+    terminates by uses.length - cursor
+{
+    let outcome: u8 = match cursor == uses.length {
+        true -> AUTH_REVIEW_OK,
+        false -> {
+            let row: ReviewedUnsafeUse = uses[cursor];
+            match {
+                (row.required_atoms_mask & (~UNSAFE_ATOM_ALL_KNOWN_MASK)) != 0u64 -> AUTH_ERR_UNKNOWN_UNSAFE_ATOM,
+                (row.required_atoms_mask & (~enabled_atoms_mask)) != 0u64 -> AUTH_ERR_UNENABLED_UNSAFE_ATOM,
+                _ -> check_unsafe_uses_loop(enabled_atoms_mask, uses, cursor + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine check_unsafe_deps_loop(
+    deps: @[ReviewedUnsafeDependency],
+    cursor: u64
+) -> u8
+    requires cursor <= deps.length
+    reaches none
+    terminates by deps.length - cursor
+{
+    let outcome: u8 = match cursor == deps.length {
+        true -> AUTH_REVIEW_OK,
+        false -> {
+            let dep: ReviewedUnsafeDependency = deps[cursor];
+            match {
+                (dep.admitted_atoms_mask & (~UNSAFE_ATOM_ALL_KNOWN_MASK)) != 0u64 -> AUTH_ERR_UNKNOWN_UNSAFE_ATOM,
+                (dep.admitted_atoms_mask & (~dep.ceiling_atoms_mask)) != 0u64 -> AUTH_ERR_DEPENDENCY_EXCEEDS_CEILING,
+                _ -> check_unsafe_deps_loop(deps, cursor + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine check_unsafe_paths_loop(
+    uses: @[ReviewedUnsafeUse],
+    paths: @[ReviewedUnsafePath],
+    cursor: u64
+) -> u8
+    requires cursor <= paths.length
+    reaches none
+    terminates by paths.length - cursor
+{
+    let outcome: u8 = match cursor == paths.length {
+        true -> AUTH_REVIEW_OK,
+        false -> {
+            let path: ReviewedUnsafePath = paths[cursor];
+            match {
+                path.call_depth == 0u64 -> AUTH_ERR_EMPTY_ADMITTED_PATH,
+                !uses_contains_callable(uses, path.target_callable_id, 0u64) -> AUTH_ERR_UNRECORDED_PATH_TARGET,
+                _ -> check_unsafe_paths_loop(uses, paths, cursor + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+// Fail-closed audit of `ReviewedUnsafeAuthority` (`authority_review/unsafe_authority.rs`).
+public machine review_unsafe_authority(
+    enabled_atoms_mask: u64,
+    uses: @[ReviewedUnsafeUse],
+    deps: @[ReviewedUnsafeDependency],
+    paths: @[ReviewedUnsafePath]
+) -> AuthorityReviewOutcome
+    reaches none
+{
+    let err: u8 = match (enabled_atoms_mask & (~UNSAFE_ATOM_ALL_KNOWN_MASK)) != 0u64 {
+        true -> AUTH_ERR_UNKNOWN_UNSAFE_ATOM,
+        false -> {
+            let e1: u8 = check_unsafe_uses_loop(enabled_atoms_mask, uses, 0u64);
+            let e2: u8 = match e1 == AUTH_REVIEW_OK {
+                true -> check_unsafe_deps_loop(deps, 0u64),
+                false -> e1
+            };
+            match e2 == AUTH_REVIEW_OK {
+                true -> check_unsafe_paths_loop(uses, paths, 0u64),
+                false -> e2
+            }
+        }
+    };
+    AuthorityReviewOutcome { ok: err == AUTH_REVIEW_OK, error_code: err }
+}
+
+machine services_contains_id(
+    services: @[ServiceAncestorRow],
+    service_id: u64,
+    cursor: u64
+) -> bool8
+    requires cursor <= services.length
+    reaches none
+    terminates by services.length - cursor
+{
+    let outcome: bool8 = match cursor == services.length {
+        true -> false,
+        false ->
+            match services[cursor].service_id == service_id {
+                true -> true,
+                false -> services_contains_id(services, service_id, cursor + 1u64)
+            }
+    };
+    outcome
+}
+
+machine u64_slice_contains(
+    items: @[u64],
+    target: u64,
+    cursor: u64
+) -> bool8
+    requires cursor <= items.length
+    reaches none
+    terminates by items.length - cursor
+{
+    let outcome: bool8 = match cursor == items.length {
+        true -> false,
+        false ->
+            match items[cursor] == target {
+                true -> true,
+                false -> u64_slice_contains(items, target, cursor + 1u64)
+            }
+    };
+    outcome
+}
+
+machine all_roots_present(
+    services: @[ServiceAncestorRow],
+    load_roots: @[u64],
+    cursor: u64
+) -> bool8
+    requires cursor <= load_roots.length
+    reaches none
+    terminates by load_roots.length - cursor
+{
+    let outcome: bool8 = match cursor == load_roots.length {
+        true -> true,
+        false ->
+            match services_contains_id(services, load_roots[cursor], 0u64) {
+                false -> false,
+                true -> all_roots_present(services, load_roots, cursor + 1u64)
+            }
+    };
+    outcome
+}
+
+machine all_unsafe_services_present(
+    services: @[ServiceAncestorRow],
+    unsafe_rows: @[UnsafeServiceRow],
+    cursor: u64
+) -> bool8
+    requires cursor <= unsafe_rows.length
+    reaches none
+    terminates by unsafe_rows.length - cursor
+{
+    let outcome: bool8 = match cursor == unsafe_rows.length {
+        true -> true,
+        false ->
+            match services_contains_id(services, unsafe_rows[cursor].service_id, 0u64) {
+                false -> false,
+                true -> all_unsafe_services_present(services, unsafe_rows, cursor + 1u64)
+            }
+    };
+    outcome
+}
+
+machine count_load_services_loop(
+    services: @[ServiceAncestorRow],
+    load_roots: @[u64],
+    cursor: u64,
+    acc: u64
+) -> u64
+    requires cursor <= services.length
+    reaches none
+    terminates by services.length - cursor
+{
+    let outcome: u64 = match cursor == services.length {
+        true -> acc,
+        false -> {
+            let svc: ServiceAncestorRow = services[cursor];
+            let is_load: bool8 = u64_slice_contains(load_roots, svc.service_id, 0u64) || (svc.parent_service_id != 0u64 && u64_slice_contains(
+                load_roots,
+                svc.parent_service_id,
+                0u64
+            ));
+            match is_load {
+                true -> count_load_services_loop(services, load_roots, cursor + 1u64, acc +| 1u64),
+                false -> count_load_services_loop(services, load_roots, cursor + 1u64, acc)
+            }
+        }
+    };
+    outcome
+}
+
+machine count_foreign_services_loop(
+    unsafe_rows: @[UnsafeServiceRow],
+    cursor: u64,
+    acc: u64
+) -> u64
+    requires cursor <= unsafe_rows.length
+    reaches none
+    terminates by unsafe_rows.length - cursor
+{
+    let outcome: u64 = match cursor == unsafe_rows.length {
+        true -> acc,
+        false -> {
+            let row: UnsafeServiceRow = unsafe_rows[cursor];
+            let is_foreign: bool8 = (row.atom_mask & UNSAFE_ATOM_FOREIGN_CODE_EXECUTION) != 0u64;
+            match is_foreign {
+                true -> count_foreign_services_loop(unsafe_rows, cursor + 1u64, acc +| 1u64),
+                false -> count_foreign_services_loop(unsafe_rows, cursor + 1u64, acc)
+            }
+        }
+    };
+    outcome
+}
+
+// 1:1 port of `authority_review/native_execution.rs::classify_native_execution_services`:
+// rejects any load root or unsafe service row referring to an absent service ID
+// and classifies both direct load roots and their children plus foreign-code services.
+public machine classify_native_execution_services(
+    services: @[ServiceAncestorRow],
+    load_roots: @[u64],
+    unsafe_rows: @[UnsafeServiceRow]
+) -> NativeExecutionReviewOutcome
+    reaches none
+{
+    let outcome: NativeExecutionReviewOutcome = match all_roots_present(services, load_roots, 0u64) && all_unsafe_services_present(services, unsafe_rows, 0u64) {
+        false -> NativeExecutionReviewOutcome {
+                ok: false,
+                error_code: AUTH_ERR_ABSENT_SERVICE_ID,
+                load_service_count: 0u64,
+                foreign_service_count: 0u64
+            },
+        true ->
+            NativeExecutionReviewOutcome {
+                ok: true,
+                error_code: AUTH_REVIEW_OK,
+                load_service_count: count_load_services_loop(services, load_roots, 0u64, 0u64),
+                foreign_service_count: count_foreign_services_loop(unsafe_rows, 0u64, 0u64)
+            }
+    };
+    outcome
+}
+
+public machine allowed_terminal_perm_mask_for_role(
+    role: u8
+) -> u64
+    reaches none
+{
+    let outcome: u64 = match role {
+        REVIEW_ROLE_CONSOLE_IO -> TERM_PERM_PROCESS_INPUT | TERM_PERM_PROCESS_OUTPUT,
+        REVIEW_ROLE_PROCESS_EXIT_I32 -> TERM_PERM_PROCESS_TERMINATION,
+        REVIEW_ROLE_FILESYSTEM_HOST_SERVICE -> TERM_PERM_FILESYSTEM,
+        REVIEW_ROLE_TIME_HOST_SERVICE -> TERM_PERM_TIME,
+        _ -> 0u64
+    };
+    outcome
+}
+
+// Fail-closed terminal permission gate: verifies granted permissions stay within
+// the role's allowed ceiling and cover every required terminal operation.
+public machine validate_terminal_permission_coverage(
+    role: u8,
+    required_perms_mask: u64,
+    granted_perms_mask: u64
+) -> AuthorityReviewOutcome
+    reaches none
+{
+    let allowed: u64 = allowed_terminal_perm_mask_for_role(role);
+    let err: u8 = match {
+        allowed == 0u64 || (granted_perms_mask & (~allowed)) != 0u64 -> AUTH_ERR_TERMINAL_PERM_FORBIDDEN,
+        (required_perms_mask & (~granted_perms_mask)) != 0u64 -> AUTH_ERR_TERMINAL_PERM_UNCOVERED,
+        _ -> AUTH_REVIEW_OK
+    };
+    AuthorityReviewOutcome { ok: err == AUTH_REVIEW_OK, error_code: err }
+}

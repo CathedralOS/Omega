@@ -1,0 +1,224 @@
+// Source-free declaration ownership, nominal identity custody, and exported
+// service-to-schema identity joining for package review, ported 1:1 from
+// `source-rust/subsystems/compiler/build/planning/package_review/declaration_review/`.
+// Fail-closed declaration review error codes.
+public const DECL_REVIEW_OK: u8 = 0u8;
+public const DECL_ERR_EMPTY_PATH: u8 = 1u8;
+public const DECL_ERR_MISSING_TOOLCHAIN_DIGEST: u8 = 2u8;
+public const DECL_ERR_MISSING_CUSTODY: u8 = 3u8;
+public const DECL_ERR_DUPLICATE_SCHEMA_APPLICATION: u8 = 4u8;
+public const DECL_ERR_MISSING_EXPORTED_SCHEMA: u8 = 5u8;
+public const DECL_ERR_RECEIVER_MISMATCH: u8 = 6u8;
+public const DECL_ERR_MISSING_OR_DUPLICATE_DECLARATION: u8 = 7u8;
+
+public data ServiceDeclarationRow [copy] {
+    declaration_key_id: u64;
+    nominal_id: u64;
+    is_applied: bool8;
+}
+
+public data ServiceSchemaRow [copy] {
+    application_id: u64;
+    declaration_key_id: u64;
+    root_application_id: u64;
+}
+
+public data ExportedServiceRow [copy] {
+    service_id: u64;
+    application_id: u64;
+}
+
+public data ServiceDeclarationReviewOutcome [copy] {
+    ok: bool8;
+    error_code: u8;
+    matched_service_count: u64;
+}
+
+// 1:1 port of `declaration_review/declarations.rs::owns_in_scope_from_file`.
+public machine owns_in_scope_from_file(
+    source_is_selected: bool8,
+    is_toolchain: bool8,
+    file_scope: u8,
+    required_scope: u8,
+    has_package_identity: bool8,
+    file_package_id: u64,
+    required_package_id: u64
+) -> bool8
+    reaches none
+{
+    source_is_selected && !is_toolchain && file_scope == required_scope && has_package_identity && file_package_id == required_package_id
+}
+
+// 1:1 port of `declaration_review/declarations.rs::nominal_identity_from_parts`:
+// every reviewed nominal identity must have a non-empty path and either a
+// package identity or a toolchain source with its exact content digest.
+public machine validate_nominal_identity_custody(
+    declaration_path_len: u64,
+    has_package_identity: bool8,
+    is_toolchain: bool8,
+    has_toolchain_source_digest: bool8
+) -> u8
+    reaches none
+{
+    let outcome: u8 = match {
+        declaration_path_len == 0u64 -> DECL_ERR_EMPTY_PATH,
+        has_package_identity -> DECL_REVIEW_OK,
+        is_toolchain && has_toolchain_source_digest -> DECL_REVIEW_OK,
+        is_toolchain -> DECL_ERR_MISSING_TOOLCHAIN_DIGEST,
+        _ -> DECL_ERR_MISSING_CUSTODY
+    };
+    outcome
+}
+
+machine count_declarations_for_key(
+    declarations: @[ServiceDeclarationRow],
+    key_id: u64,
+    cursor: u64,
+    acc: u64
+) -> u64
+    requires cursor <= declarations.length
+    reaches none
+    terminates by declarations.length - cursor
+{
+    let outcome: u64 = match cursor == declarations.length {
+        true -> acc,
+        false ->
+            match declarations[cursor].declaration_key_id == key_id {
+                true -> count_declarations_for_key(declarations, key_id, cursor + 1u64, acc +| 1u64),
+                false -> count_declarations_for_key(declarations, key_id, cursor + 1u64, acc)
+            }
+    };
+    outcome
+}
+
+machine has_duplicate_schema_application(
+    schemas: @[ServiceSchemaRow],
+    index: u64,
+    probe: u64
+) -> bool8
+    requires probe <= index && index < schemas.length
+    reaches none
+    terminates by index - probe
+{
+    let outcome: bool8 = match probe == index {
+        true -> false,
+        false ->
+            match schemas[probe].application_id == schemas[index].application_id {
+                true -> true,
+                false -> has_duplicate_schema_application(schemas, index, probe + 1u64)
+            }
+    };
+    outcome
+}
+
+machine check_unique_schema_apps_loop(
+    schemas: @[ServiceSchemaRow],
+    cursor: u64
+) -> bool8
+    requires cursor <= schemas.length
+    reaches none
+    terminates by schemas.length - cursor
+{
+    let outcome: bool8 = match cursor == schemas.length {
+        true -> true,
+        false ->
+            match has_duplicate_schema_application(schemas, cursor, 0u64) {
+                true -> false,
+                false -> check_unique_schema_apps_loop(schemas, cursor + 1u64)
+            }
+    };
+    outcome
+}
+
+machine find_schema_by_application(
+    schemas: @[ServiceSchemaRow],
+    application_id: u64,
+    cursor: u64
+) -> u64
+    requires cursor <= schemas.length
+    ensures result <= schemas.length
+    reaches none
+    terminates by schemas.length - cursor
+{
+    let outcome: u64 = match cursor == schemas.length {
+        true -> schemas.length,
+        false ->
+            match schemas[cursor].application_id == application_id {
+                true -> cursor,
+                false -> find_schema_by_application(schemas, application_id, cursor + 1u64)
+            }
+    };
+    outcome
+}
+
+machine match_exported_services_loop(
+    declarations: @[ServiceDeclarationRow],
+    schemas: @[ServiceSchemaRow],
+    exported_services: @[ExportedServiceRow],
+    cursor: u64
+) -> u8
+    requires cursor <= exported_services.length
+    reaches none
+    terminates by exported_services.length - cursor
+{
+    let outcome: u8 = match cursor == exported_services.length {
+        true -> DECL_REVIEW_OK,
+        false -> {
+            let svc: ExportedServiceRow = exported_services[cursor];
+            let schema_idx: u64 = find_schema_by_application(schemas, svc.application_id, 0u64);
+            match schema_idx == schemas.length {
+                true -> DECL_ERR_MISSING_EXPORTED_SCHEMA,
+                false -> {
+                    let schema: ServiceSchemaRow = schemas[schema_idx];
+                    let decl_matches: u64 = count_declarations_for_key(declarations, schema.declaration_key_id, 0u64, 0u64);
+                    match {
+                        schema.root_application_id != svc.application_id -> DECL_ERR_RECEIVER_MISMATCH,
+                        decl_matches != 1u64 -> DECL_ERR_MISSING_OR_DUPLICATE_DECLARATION,
+                        _ -> match_exported_services_loop(declarations, schemas, exported_services, cursor + 1u64)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// 1:1 port of `declaration_review/services.rs::identities_from_declarations`:
+// joins each exported service to its unique receiver schema and unique
+// source-free declaration (deferring duplicate-declaration refusal until an
+// exported service actually resolves to that schema).
+public machine validate_service_identities_from_declarations(
+    declarations: @[ServiceDeclarationRow],
+    schemas: @[ServiceSchemaRow],
+    exported_services: @[ExportedServiceRow]
+) -> ServiceDeclarationReviewOutcome
+    reaches none
+{
+    let outcome: ServiceDeclarationReviewOutcome = match exported_services.length == 0u64 {
+        true -> ServiceDeclarationReviewOutcome {
+                ok: true,
+                error_code: DECL_REVIEW_OK,
+                matched_service_count: 0u64
+            },
+        false ->
+            match !check_unique_schema_apps_loop(schemas, 0u64) {
+                true -> ServiceDeclarationReviewOutcome {
+                        ok: false,
+                        error_code: DECL_ERR_DUPLICATE_SCHEMA_APPLICATION,
+                        matched_service_count: 0u64
+                    },
+                false -> {
+                    let err: u8 = match_exported_services_loop(declarations, schemas, exported_services, 0u64);
+                    ServiceDeclarationReviewOutcome {
+                        ok: err == DECL_REVIEW_OK,
+                        error_code: err,
+                        matched_service_count: match err == DECL_REVIEW_OK {
+                            true -> exported_services.length,
+                            false -> 0u64
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
