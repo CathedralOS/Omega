@@ -8025,7 +8025,7 @@ machine run_join_state_congruent_worklist(
                                             }
                                         },
                                         ln.kind == |st|::SCALAR_KIND_STRUCTURAL_READ ->
-                                            match join_structural_reads_congruent_base(arena, state, lt, rt) {
+                                            match join_push_structural_reads_congruence(arena, lt, rt, work_stack) {
                                                 false -> false,
                                                 true -> run_join_state_congruent_worklist(arena, state, work_stack, fuel - 1u64)
                                             },
@@ -8471,6 +8471,193 @@ machine join_lookup_resolved_term(
     outcome
 }
 
+machine join_push_structural_read_step_pairs(
+    arena: @|sa|::SymbolicPropArena,
+    l_cold: |sa|::ScalarColdRow,
+    r_cold: |sa|::ScalarColdRow,
+    cursor: u32,
+    work_stack: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+) -> bool8
+    requires cursor <= l_cold.span_len
+    terminates by l_cold.span_len - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match cursor >= l_cold.span_len {
+        true -> true,
+        false -> {
+            let ls: |sa|::ReadStepLookup = |sa|::symbolic_arena_read_step_at(arena, l_cold, cursor);
+            let rs: |sa|::ReadStepLookup = |sa|::symbolic_arena_read_step_at(arena, r_cold, cursor);
+            let header_ok: bool8 = ls.found && rs.found && ls.row.proj_kind == rs.row.proj_kind && ls.row.path_seg_kind == rs.row.path_seg_kind
+                && ls.row.payload == rs.row.payload;
+            let pushed: bool8 = match !header_ok {
+                true -> false,
+                false ->
+                    match ls.row.proj_kind == |st|::PROJ_INDEX {
+                        false -> true,
+                        true -> |dynamic_buffer|::push_in_place::<u64>(work_stack, ((ls.row.index_term_id as u64) << 32u64) | (rs.row.index_term_id as u64))
+                    }
+            };
+            match !pushed {
+                true -> false,
+                false -> join_push_structural_read_step_pairs(arena, l_cold, r_cold, cursor + 1u32, work_stack)
+            }
+        }
+    };
+    outcome
+}
+
+machine join_push_structural_reads_congruence(
+    arena: @|sa|::SymbolicPropArena,
+    left_term: u32,
+    right_term: u32,
+    work_stack: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let lsl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, left_term);
+    let rsl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, right_term);
+    let outcome: bool8 = match !lsl.found || !rsl.found || lsl.node.kind != |st|::SCALAR_KIND_STRUCTURAL_READ || rsl.node.kind != |st|::SCALAR_KIND_STRUCTURAL_READ {
+        true -> false,
+        false -> {
+            let lcl: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, lsl.node.a);
+            let rcl: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, rsl.node.a);
+            lcl.found && rcl.found && lcl.row.sub_tag == rcl.row.sub_tag && lcl.row.primary_id == rcl.row.primary_id && lcl.row.secondary_id == rcl.row.secondary_id
+                && lcl.row.span_len == rcl.row.span_len && join_push_structural_read_step_pairs(arena, lcl.row, rcl.row, 0u32, work_stack)
+        }
+    };
+    outcome
+}
+
+machine join_push_structural_read_index_children(
+    arena: @|sa|::SymbolicPropArena,
+    cold: |sa|::ScalarColdRow,
+    cursor: u32,
+    work_stack: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+) -> bool8
+    requires cursor <= cold.span_len
+    terminates by cold.span_len - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match cursor >= cold.span_len {
+        true -> true,
+        false -> {
+            let step: |sa|::ReadStepLookup = |sa|::symbolic_arena_read_step_at(arena, cold, cursor);
+            let pushed: bool8 = match step.found && step.row.proj_kind == |st|::PROJ_INDEX {
+                false -> true,
+                true -> |dynamic_buffer|::push_in_place::<u64>(work_stack, step.row.index_term_id as u64)
+            };
+            match !pushed {
+                true -> false,
+                false -> join_push_structural_read_index_children(arena, cold, cursor + 1u32, work_stack)
+            }
+        }
+    };
+    outcome
+}
+
+machine join_structural_read_steps_equiv_resolved(
+    arena: @|sa|::SymbolicPropArena,
+    state: @JoinRelState,
+    resolved_keys: @[u32],
+    resolved_vals: @[u32],
+    l_cold: |sa|::ScalarColdRow,
+    r_cold: |sa|::ScalarColdRow,
+    cursor: u32
+) -> bool8
+    requires cursor <= l_cold.span_len
+    terminates by l_cold.span_len - cursor
+    reaches none
+{
+    let outcome: bool8 = match cursor >= l_cold.span_len {
+        true -> true,
+        false -> {
+            let ls: |sa|::ReadStepLookup = |sa|::symbolic_arena_read_step_at(arena, l_cold, cursor);
+            let rs: |sa|::ReadStepLookup = |sa|::symbolic_arena_read_step_at(arena, r_cold, cursor);
+            let step_ok: bool8 = ls.found && rs.found && ls.row.proj_kind == rs.row.proj_kind && ls.row.path_seg_kind == rs.row.path_seg_kind
+                && ls.row.payload == rs.row.payload && match ls.row.proj_kind == |st|::PROJ_INDEX {
+                false -> true,
+                true -> {
+                    let l_res: u32 = join_lookup_resolved_term(resolved_keys, resolved_vals, ls.row.index_term_id, 0u64);
+                    join_state_terms_equiv_base(arena, state, l_res, rs.row.index_term_id)
+                }
+            };
+            match !step_ok {
+                true -> false,
+                false -> join_structural_read_steps_equiv_resolved(arena, state, resolved_keys, resolved_vals, l_cold, r_cold, cursor + 1u32)
+            }
+        }
+    };
+    outcome
+}
+
+machine join_structural_reads_congruent_resolved(
+    arena: @|sa|::SymbolicPropArena,
+    state: @JoinRelState,
+    resolved_keys: @[u32],
+    resolved_vals: @[u32],
+    left_term: u32,
+    right_term: u32
+) -> bool8
+    reaches none
+{
+    let lsl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, left_term);
+    let rsl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, right_term);
+    let outcome: bool8 = match !lsl.found || !rsl.found || lsl.node.kind != |st|::SCALAR_KIND_STRUCTURAL_READ || rsl.node.kind != |st|::SCALAR_KIND_STRUCTURAL_READ {
+        true -> false,
+        false -> {
+            let lcl: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, lsl.node.a);
+            let rcl: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, rsl.node.a);
+            lcl.found && rcl.found && lcl.row.sub_tag == rcl.row.sub_tag && lcl.row.primary_id == rcl.row.primary_id && lcl.row.secondary_id == rcl.row.secondary_id
+                && lcl.row.span_len == rcl.row.span_len && join_structural_read_steps_equiv_resolved(
+                arena,
+                state,
+                resolved_keys,
+                resolved_vals,
+                lcl.row,
+                rcl.row,
+                0u32
+            )
+        }
+    };
+    outcome
+}
+
+machine join_find_congruent_struct_read_resolved_step(
+    arena: @|sa|::SymbolicPropArena,
+    state: @JoinRelState,
+    nodes: @[u32],
+    struct_reads: @[u32],
+    resolved_keys: @[u32],
+    resolved_vals: @[u32],
+    target_term: u32,
+    cursor: u64
+) -> u32
+    requires cursor <= struct_reads.length
+    terminates by struct_reads.length - cursor
+    reaches none
+{
+    let outcome: u32 = match cursor >= struct_reads.length {
+        true -> |sa|::SYMBOLIC_NONE,
+        false -> {
+            let nidx: u64 = struct_reads[cursor] as u64;
+            let hit: bool8 = nidx < nodes.length && join_structural_reads_congruent_resolved(
+                arena,
+                state,
+                resolved_keys,
+                resolved_vals,
+                target_term,
+                nodes[nidx]
+            );
+            match hit {
+                true -> nodes[nidx],
+                false ->
+                    join_find_congruent_struct_read_resolved_step(arena, state, nodes, struct_reads, resolved_keys, resolved_vals, target_term, cursor + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
 machine join_resolve_compound_bottom_up_loop(
     arena: @|sa|::SymbolicPropArena,
     state: @JoinRelState,
@@ -8511,13 +8698,27 @@ machine join_resolve_compound_bottom_up_loop(
                                         term_id,
                                         0u64
                                     );
-                                    let rec_sr: bool8 = match sr_hit == |sa|::SYMBOLIC_NONE {
-                                        true -> true,
-                                        false ->
+                                    let rec_sr: bool8 = match sr_hit != |sa|::SYMBOLIC_NONE {
+                                        true ->
                                             |dynamic_buffer|::push_in_place::<u32>(resolved_keys, term_id) && |dynamic_buffer|::push_in_place::<u32>(
                                                 resolved_vals,
                                                 sr_hit
-                                            )
+                                            ),
+                                        false -> {
+                                            let cl: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, sl.node.a);
+                                            match !cl.found {
+                                                true -> true,
+                                                false -> {
+                                                    let reduce_entry: u64 = (1u64 << 32u64) | (term_id as u64);
+                                                    |dynamic_buffer|::push_in_place::<u64>(work_stack, reduce_entry) && join_push_structural_read_index_children(
+                                                        arena,
+                                                        cl.row,
+                                                        0u32,
+                                                        work_stack
+                                                    )
+                                                }
+                                            }
+                                        }
                                     };
                                     match !rec_sr {
                                         true -> false,
@@ -8549,27 +8750,31 @@ machine join_resolve_compound_bottom_up_loop(
                         false -> true,
                         true -> {
                             let sn: |sa|::ScalarTermNode = sl.node;
-                            let is_binary: bool8 = is_binary_scalar_for_scope(sn.kind);
-                            let is_comm: bool8 = is_binary && join_is_commutative_scalar_kind(sn.kind);
                             let keys_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@$resolved_keys);
                             let vals_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@$resolved_vals);
-                            let a_res: u32 = join_lookup_resolved_term(keys_ro, vals_ro, sn.a, 0u64);
-                            let b_res: u32 = match is_binary {
-                                true -> join_lookup_resolved_term(keys_ro, vals_ro, sn.b, 0u64),
-                                false -> 0u32
+                            let hit: u32 = match sn.kind == |st|::SCALAR_KIND_STRUCTURAL_READ {
+                                true ->
+                                    join_find_congruent_struct_read_resolved_step(
+                                        arena,
+                                        state,
+                                        |dynamic_buffer|::as_slice::<u32>(@state.nodes),
+                                        |dynamic_buffer|::as_slice::<u32>(@state.struct_reads),
+                                        keys_ro,
+                                        vals_ro,
+                                        term_id,
+                                        0u64
+                                    ),
+                                false -> {
+                                    let is_binary: bool8 = is_binary_scalar_for_scope(sn.kind);
+                                    let is_comm: bool8 = is_binary && join_is_commutative_scalar_kind(sn.kind);
+                                    let a_res: u32 = join_lookup_resolved_term(keys_ro, vals_ro, sn.a, 0u64);
+                                    let b_res: u32 = match is_binary {
+                                        true -> join_lookup_resolved_term(keys_ro, vals_ro, sn.b, 0u64),
+                                        false -> 0u32
+                                    };
+                                    join_state_match_compound_in_nodes(arena, state, sn.kind, sn.type_tag, sn.aux, sn.flags, is_binary, is_comm, a_res, b_res)
+                                }
                             };
-                            let hit: u32 = join_state_match_compound_in_nodes(
-                                arena,
-                                state,
-                                sn.kind,
-                                sn.type_tag,
-                                sn.aux,
-                                sn.flags,
-                                is_binary,
-                                is_comm,
-                                a_res,
-                                b_res
-                            );
                             match hit == |sa|::SYMBOLIC_NONE {
                                 true -> true,
                                 false ->
@@ -8678,6 +8883,19 @@ machine run_join_state_congruent_resolved_worklist(
                                                     )
                                             }
                                         },
+                                        left_node.kind == |st|::SCALAR_KIND_STRUCTURAL_READ ->
+                                            match join_push_structural_reads_congruence(arena, left_term, right_term, work_stack) {
+                                                false -> false,
+                                                true ->
+                                                    run_join_state_congruent_resolved_worklist(
+                                                        arena,
+                                                        state,
+                                                        resolved_keys,
+                                                        resolved_vals,
+                                                        work_stack,
+                                                        remaining_steps - 1u64
+                                                    )
+                                            },
                                         _ -> false
                                     }
                             }
@@ -8769,9 +8987,33 @@ machine join_state_find_congruent_node(
                         target_term,
                         0u64
                     );
-                    match sr_hit != |sa|::SYMBOLIC_NONE {
-                        true -> sr_hit,
-                        false -> target_term
+                    match {
+                        sr_hit != |sa|::SYMBOLIC_NONE -> sr_hit,
+                        state.struct_reads.length == 0u64 -> target_term,
+                        _ -> {
+                            |dynamic_buffer|::clear::<u64>(@mutable qscratch.cong_work);
+                            |dynamic_buffer|::clear::<u32>(@mutable qscratch.resolved_keys);
+                            |dynamic_buffer|::clear::<u32>(@mutable qscratch.resolved_vals);
+                            let seeded: bool8 = |dynamic_buffer|::push_in_place::<u64>(@mutable qscratch.cong_work, target_term as u64);
+                            let ok: bool8 = seeded && join_resolve_compound_bottom_up_loop(
+                                arena,
+                                state,
+                                @mutable qscratch.cong_work,
+                                @mutable qscratch.resolved_keys,
+                                @mutable qscratch.resolved_vals,
+                                64u64
+                            );
+                            match ok {
+                                true ->
+                                    join_lookup_resolved_term(
+                                        |dynamic_buffer|::as_slice::<u32>(@qscratch.resolved_keys),
+                                        |dynamic_buffer|::as_slice::<u32>(@qscratch.resolved_vals),
+                                        target_term,
+                                        0u64
+                                    ),
+                                false -> target_term
+                            }
+                        }
                     }
                 },
                 false -> {
