@@ -1,0 +1,138 @@
+use pressure_order.omg as pressure;
+use {native_selected_instructions}/selected_instruction_program.omg as selected;
+
+public trait PressureTests {
+    machine run()
+        crashes? Trap;
+}
+public data PressureTest = machine() crashes? Trap;
+
+public machine run_test<const Test: PressureTest>()
+    crashes? Trap
+{
+    Test();
+}
+
+machine check(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_packed_order_and_obligation_barrier()
+    satisfies PressureTests::run
+    crashes? Trap
+{
+    mutable rows: [|selected|::SelectedInstructionEntry; 7];
+    mutable counts: [u16; 9];
+    rows[0u64] = unary(1u16);
+    rows[1u64] = unary(2u16);
+    rows[2u64] = unary(3u16);
+    rows[3u64] = unary(4u16);
+    rows[4u64] = pair(1u16, 2u16, 5u16);
+    rows[5u64] = pair(3u16, 4u16, 6u16);
+    rows[6u64] = pair(5u16, 6u16, 7u16);
+    rows[2u64].psi_obligation = 11u32;
+    check(!|pressure|::schedule(@mutable rows[..], @mutable counts[..], 7u16, 3u32));
+    check(rows[2u64].destination_vreg == 3u16);
+    rows[2u64].psi_obligation = 0u32;
+    check(|pressure|::schedule(@mutable rows[..], @mutable counts[..], 7u16, 3u32));
+    check(rows[2u64].destination_vreg == 5u16 && rows[6u64].destination_vreg == 7u16);
+    check(!|pressure|::schedule(@mutable rows[..], @mutable counts[..], 7u16, 3u32));
+
+    machine unary(
+        destination: u16
+    ) -> |selected|::SelectedInstructionEntry {
+        |selected|::SelectedInstructionEntry {
+            register_class: |selected|::SEL_REG_CLASS_VEC128,
+            opcode: |selected|::SEL_OP_PACKED_INTEGER_UNARY,
+            source_left_vreg: 8u16,
+            destination_vreg: destination,
+            ..
+        }
+    }
+
+    machine pair(
+        left: u16,
+        right: u16,
+        destination: u16
+    ) -> |selected|::SelectedInstructionEntry {
+        |selected|::SelectedInstructionEntry {
+            register_class: |selected|::SEL_REG_CLASS_VEC128,
+            opcode: |selected|::SEL_OP_PACKED_INTEGER_BINARY,
+            source_left_vreg: left,
+            source_right_vreg: right,
+            destination_vreg: destination,
+            ..
+        }
+    }
+}
+
+public machine test_return_block_limits_and_secrecy()
+    satisfies PressureTests::run
+    crashes? Trap
+{
+    mutable functions: [|selected|::SelectedFunctionEntry; 1];
+    mutable blocks: [|selected|::SelectedBlockEntry; 2];
+    mutable terms: [|selected|::SelectedTerminatorEntry; 2];
+    mutable rows: [|selected|::SelectedInstructionEntry; 31];
+    mutable counts: [u16; 1055];
+    functions[0u64] = |selected|::SelectedFunctionEntry { blocks_len: 2u64, has_secret_registers: true, .. };
+    blocks[1u64] = |selected|::SelectedBlockEntry { instructions_len: 31u64, .. };
+    terms[1u64] = |selected|::SelectedTerminatorEntry {
+        terminator_kind: |selected|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 1054u64,
+        ..
+    };
+    seed_pressure_inputs(@mutable rows[..], 0u64);
+    |pressure|::schedule_functions(@functions[..], @blocks[..], @terms[..], @mutable rows[..], @mutable counts[..], |selected|::SEL_ARCH_X86_64, 1u64);
+    check(rows[2u64].destination_vreg == 1026u16);
+    functions[0u64].has_secret_registers = false;
+    |pressure|::schedule_functions(@functions[..], @blocks[..], @terms[..], @mutable rows[..], @mutable counts[..], |selected|::SEL_ARCH_AARCH64, 1u64);
+    check(rows[2u64].destination_vreg == 1026u16);
+    |pressure|::schedule_functions(@functions[..], @blocks[..], @terms[..], @mutable rows[..], @mutable counts[..], |selected|::SEL_ARCH_X86_64, 1u64);
+    check(rows[2u64].destination_vreg == 1040u16 && rows[30u64].destination_vreg == 1054u16);
+}
+
+public machine seed_pressure_inputs(
+    instructions: @mutable [|selected|::SelectedInstructionEntry],
+    cursor: u64
+)
+    requires cursor <= 16u64 && instructions.length == 31u64
+    terminates by 16u64 - cursor
+{
+    match cursor < 16u64 {
+        false -> {},
+        true -> {
+            instructions[cursor] = |selected|::SelectedInstructionEntry {
+                opcode: |selected|::SEL_OP_MOV_IMM64,
+                destination_vreg: (1024u64 + cursor) as u16,
+                immediate_value: cursor,
+                ..
+            };
+            match cursor > 0u64 {
+                false -> {},
+                true -> {
+                    instructions[15u64 + cursor] = |selected|::SelectedInstructionEntry {
+                        opcode: |selected|::SEL_OP_ADD_RR,
+                        destination_vreg: (1039u64 + cursor) as u16,
+                        source_left_vreg: match cursor == 1u64 {
+                            true -> 1024u16,
+                            false -> (1038u64 + cursor) as u16
+                        },
+                        source_right_vreg: (1024u64 + cursor) as u16,
+                        ..
+                    };
+                }
+            };
+            seed_pressure_inputs(instructions, cursor + 1u64)
+        }
+    };
+}

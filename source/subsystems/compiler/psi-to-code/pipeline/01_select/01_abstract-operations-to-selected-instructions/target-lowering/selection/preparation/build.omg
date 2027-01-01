@@ -1,9 +1,17 @@
+use bindings_test.omg as test;
 use {omega}/build/dependency.omg;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
+    _ = builder.tests.group::<|test|::BindingTests::run, |test|::run_binding_test>();
     builder.product = BuildProduct::Package { name: "backend_target_lowering_preparation" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../targets/target" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../targets/calling-conventions" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../targets/target-x86_64" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../targets/target-aarch64" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../representations/program-entry-contracts" }));
     _ = Build::dependency(
         builder,
         |dependency|::from_source(Source::Path { location: "../../../../../../representations/abstract-operations/optimization-unit" })

@@ -1,0 +1,53 @@
+use {backend_target}/target_profile.omg as profile;
+use {compiler_foundation}/language-core/machine/native_arch.omg as arch;
+use model/physical_model.omg as physical;
+use model/form_effects.omg as effects;
+public trait EffectTests {
+    machine run()
+        crashes? Trap;
+}
+public data EffectTest = machine() crashes? Trap;
+
+public machine run_effect_test<const Test: EffectTest>()
+    crashes? Trap
+{
+    Test();
+}
+
+machine check(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_atomic_and_abi_constraints()
+    satisfies EffectTests::run
+    crashes? Trap
+{
+    let platform: |physical|::OptConventionIndex = |physical|::x86_64_preservation_convention_index_for_target(|profile|::target_uefi_x64());
+    let other: |physical|::OptConventionIndex = |physical|::x86_64_preservation_convention_index_for_target(|profile|::target_linux_arm64());
+    check(platform.some && platform.index == 1u64 && !other.some);
+    let bitwise: |effects|::FormSummary = |effects|::atomic_form_summary(|effects|::ATOMIC_OP_FETCH_OR);
+    let swap: |effects|::FormSummary = |effects|::atomic_form_summary(|effects|::ATOMIC_OP_SWAP);
+    check(bitwise.clobbers_flags && bitwise.clobbers_rax && bitwise.control == |effects|::CTRL_ATOMIC_RETRY_UNTIL_COMMIT);
+    check(swap.clobbers_flags && !swap.clobbers_rax && swap.control == |effects|::CTRL_FALL_THROUGH);
+    check(!|effects|::atomic_writes_rflags(|effects|::ATOMIC_OP_LOAD));
+}
+
+public machine test_table_call_scratch_and_address()
+    satisfies EffectTests::run
+    crashes? Trap
+{
+    let valid: |effects|::TableAddressResult = |effects|::x86_64_table_address(true, 2147483647u32, false, false, false, true, |arch|::reg_x86_gpr(9u8));
+    let range_error: |effects|::TableAddressResult = |effects|::x86_64_table_address(true, 2147483648u32, false, false, false, true, |arch|::reg_x86_gpr(9u8));
+    let sib: |effects|::TableAddressResult = |effects|::x86_64_table_address(true, 0u32, false, false, false, true, |arch|::reg_x86_gpr(12u8));
+    let scratch: |effects|::TableAddressResult = |effects|::x86_64_table_address(true, 0u32, false, false, true, true, |arch|::reg_x86_gpr(1u8));
+    check(valid.some && valid.register == 9u8 && !range_error.some && !sib.some && !scratch.some);
+}

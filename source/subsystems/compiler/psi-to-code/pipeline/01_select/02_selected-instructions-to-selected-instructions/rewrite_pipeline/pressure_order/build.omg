@@ -1,0 +1,11 @@
+use {omega}/build/dependency.omg;
+use pressure_order_test.omg as pressure_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "selected_pressure_order" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/machine-forms" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/selected-instructions" }));
+    _ = builder.tests.group::<|pressure_tests|::PressureTests::run, |pressure_tests|::run_test>();
+}

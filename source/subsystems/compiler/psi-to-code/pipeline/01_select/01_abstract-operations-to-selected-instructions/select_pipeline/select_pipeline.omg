@@ -6,6 +6,9 @@
 // - `select_pipeline.omg` — package entry point, abstract-operation selection pipeline, and unified lowering entrypoints
 // - `lowering/` — saturating arithmetic, record result layouts, and indirect result projection (`saturation`, `record_results`, `indirect_results`)
 
+use {backend_target_x86_64}/model/form_effects.omg as x86_effects;
+use {backend_target_aarch64}/model/form_effects.omg as arm_effects;
+use {backend_target_aarch64}/model/saturating_forms.omg as arm_saturation;
 use lowering/saturation.omg;
 use hosted_storage.omg as storage;
 
@@ -1359,6 +1362,30 @@ machine select_integer_arithmetic(
                 },
                 false -> {}
             };
+            let sat_form: |arithmetic|::SaturatingForm = match sat {
+                true ->
+                    |arithmetic|::SaturatingForm {
+                        operation: match operation_entry {
+                            |integer|::OP_ADD -> |arithmetic|::SAT_OP_ADD,
+                            |integer|::OP_SUBTRACT -> |arithmetic|::SAT_OP_SUBTRACT,
+                            |integer|::OP_MULTIPLY -> |arithmetic|::SAT_OP_MULTIPLY,
+                            |integer|::OP_DIVIDE -> |arithmetic|::SAT_OP_DIVIDE,
+                            _ -> |arithmetic|::SAT_OP_REMAINDER
+                        },
+                        carrier: match {
+                            carrier.some -> carrier.carrier,
+                            |abstract_ir|::signed_integer(operation.result_scalar_type) -> |arithmetic|::SAT_I64,
+                            _ -> |arithmetic|::SAT_U64
+                        }
+                    },
+                false -> |arithmetic|::SaturatingForm { .. }
+            };
+            let defines_flags: bool8 = match {
+                !sat || target_arch == |abstract_ir|::TARGET_ARCH_ALPHA -> false,
+                target_arch == |abstract_ir|::TARGET_ARCH_AARCH64 ->
+                    |arm_saturation|::realization_defines_nzcv(|arm_saturation|::realization_of(sat_form.operation, sat_form.carrier)),
+                _ -> target_arch == |abstract_ir|::TARGET_ARCH_X86_64
+            };
             let instruction: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
                 opcode: opcode,
                 register_class: operation.register_class,
@@ -1372,25 +1399,8 @@ machine select_integer_arithmetic(
                     arith.policy == |integer|::OVERFLOW_WRAPPING -> |selected_ir|::SEL_DIV_WRAPPING_SIGNED,
                     _ -> |selected_ir|::SEL_DIV_SIGNED
                 },
-                saturating: match sat {
-                    true ->
-                        |arithmetic|::SaturatingForm {
-                            operation: match operation_entry {
-                                |integer|::OP_ADD -> |arithmetic|::SAT_OP_ADD,
-                                |integer|::OP_SUBTRACT -> |arithmetic|::SAT_OP_SUBTRACT,
-                                |integer|::OP_MULTIPLY -> |arithmetic|::SAT_OP_MULTIPLY,
-                                |integer|::OP_DIVIDE -> |arithmetic|::SAT_OP_DIVIDE,
-                                _ -> |arithmetic|::SAT_OP_REMAINDER
-                            },
-                            carrier: match {
-                                carrier.some -> carrier.carrier,
-                                |abstract_ir|::signed_integer(operation.result_scalar_type) -> |arithmetic|::SAT_I64,
-                                _ -> |arithmetic|::SAT_U64
-                            }
-                        },
-                    false -> |arithmetic|::SaturatingForm { .. }
-                },
-                writes_flags: sat && target_arch != |abstract_ir|::TARGET_ARCH_ALPHA,
+                saturating: sat_form,
+                writes_flags: defines_flags,
                 ..
             };
             let emitted: bool8 = match sat && !carrier.some {
@@ -4275,7 +4285,17 @@ machine select_single_operation_no_inline(
         },
         |abstract_ir|::is_atomic_op(operation_kind) -> {
             let target_ok: bool8 = target_arch == |abstract_ir|::TARGET_ARCH_X86_64 || target_arch == |abstract_ir|::TARGET_ARCH_AARCH64;
-            let base_valid: bool8 = target_ok && operation.psi_operation != 0u64 && !operation.has_immediate && operation.result_value_id < |selected_ir|::VREG_ID_END
+            // Abstract fetch operations use 1..5, selected atomics use 2..6.
+            let atomic_kind: u8 = match {
+                operation_kind == |abstract_ir|::ADMIT_OP_ATOMIC_LOAD -> |x86_effects|::ATOMIC_OP_LOAD,
+                operation_kind == |abstract_ir|::ADMIT_OP_ATOMIC_STORE -> |x86_effects|::ATOMIC_OP_STORE,
+                operation_kind == |abstract_ir|::ADMIT_OP_ATOMIC_SWAP -> |x86_effects|::ATOMIC_OP_SWAP,
+                operation_kind == |abstract_ir|::ADMIT_OP_ATOMIC_CAS -> |x86_effects|::ATOMIC_OP_COMPARE_EXCHANGE,
+                operation_kind == |abstract_ir|::ADMIT_OP_ATOMIC_RMW -> operation.auxiliary_kind +| 1u8,
+                _ -> 255u8
+            };
+            let known_form: bool8 = atomic_kind <= |x86_effects|::ATOMIC_OP_COMPARE_EXCHANGE || operation_kind == |abstract_ir|::ADMIT_OP_ATOMIC_FENCE;
+            let base_valid: bool8 = known_form && target_ok && operation.psi_operation != 0u64 && !operation.has_immediate && operation.result_value_id < |selected_ir|::VREG_ID_END
                 && operation.left_value_id < |selected_ir|::VREG_ID_END && operation.right_value_id < |selected_ir|::VREG_ID_END && operation.third_value_id < |selected_ir|::VREG_ID_END
                 && |abstract_ir|::valid_atomic_op(
                 operation_kind,
@@ -4320,8 +4340,17 @@ machine select_single_operation_no_inline(
                         operation_index
                     ),
                 false -> {
+                    let flags: bool8 = match operation_kind == |abstract_ir|::ADMIT_OP_ATOMIC_FENCE {
+                        true -> false,
+                        false ->
+                            match target_arch == |abstract_ir|::TARGET_ARCH_X86_64 {
+                                true -> |x86_effects|::atomic_writes_rflags(atomic_kind),
+                                false -> |arm_effects|::atomic_writes_nzcv(atomic_kind)
+                            }
+                    };
                     let atomic_inst: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
                         opcode: |abstract_ir|::atomic_op_to_machine_opcode(operation_kind),
+                        writes_flags: flags,
                         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
                         destination_vreg: operation.result_value_id as u16,
                         source_left_vreg: operation.left_value_id as u16,

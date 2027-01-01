@@ -932,6 +932,13 @@ public machine test_select_saturating_arithmetic_and_signed_div(
     |test_support|::require_true(bufs.si_instructions[1u64].opcode == |selected_program|::SEL_OP_SATURATING_INTEGER && !bufs.si_instructions[1u64].writes_flags);
     |test_support|::require_true(bufs.si_instructions[1u64].saturating.operation == |arithmetic|::SAT_OP_REMAINDER && bufs.si_instructions[1u64].saturating.carrier == |arithmetic|::SAT_I64);
 
+    bufs.abstract_program.target_arch = |abstract_program|::TARGET_ARCH_AARCH64;
+    |test_support|::require_true(select_program(bufs, |test_support|::all_opt_selections()) == |selected_program|::SELECT_OK && !bufs.si_instructions[1u64].writes_flags);
+    bufs.ab_operations[1u64].arithmetic.operator = |integer_arithmetic|::OP_DIVIDE;
+    |test_support|::require_true(select_program(bufs, |test_support|::all_opt_selections()) == |selected_program|::SELECT_OK && bufs.si_instructions[1u64].writes_flags);
+    bufs.ab_operations[1u64].result_scalar_type = |abstract_program|::SCALAR_TYPE_U64;
+    |test_support|::require_true(select_program(bufs, |test_support|::all_opt_selections()) == |selected_program|::SELECT_OK && !bufs.si_instructions[1u64].writes_flags);
+
     // 3. Negative twin: saturating ADD with immediate must fail closed.
     seed_shifted_add(bufs, |abstract_program|::TARGET_ARCH_X86_64);
     bufs.ab_operations[1u64].arithmetic.policy = |integer_arithmetic|::OVERFLOW_SATURATING;
@@ -2652,9 +2659,15 @@ public machine test_selects_packed_simd_cpu_supports_and_atomics_with_negative_t
         && bufs.si_instructions[10u64].psi_obligation == 99u32 && bufs.si_instructions[10u64].memory_width_bytes == 8u8);
     |test_support|::require_true(bufs.si_instructions[11u64].opcode == |selected_program|::SEL_OP_ATOMIC_FENCE && bufs.si_instructions[11u64].auxiliary_kind == |machine_forms|::ATOMIC_FENCE_RECEIVE_PUBLISH);
 
+    |test_support|::require_true(!bufs.si_instructions[7u64].writes_flags && !bufs.si_instructions[8u64].writes_flags && bufs.si_instructions[9u64].writes_flags
+        && bufs.si_instructions[10u64].writes_flags && !bufs.si_instructions[11u64].writes_flags);
+
     // 2. Positive twin (AArch64): same batch selects cleanly on AArch64.
     bufs.abstract_program.target_arch = |abstract_program|::TARGET_ARCH_AARCH64;
     |test_support|::require_true(select_program(bufs, optimizations) == |selected_program|::SELECT_OK && bufs.selected_program.admitted);
+
+    |test_support|::require_true(!bufs.si_instructions[7u64].writes_flags && !bufs.si_instructions[8u64].writes_flags && !bufs.si_instructions[9u64].writes_flags
+        && bufs.si_instructions[10u64].writes_flags && !bufs.si_instructions[11u64].writes_flags);
 
     // 3. Negative twin: Alpha rejects packed SIMD / CpuSupports / atomics.
     bufs.abstract_program.target_arch = |abstract_program|::TARGET_ARCH_ALPHA;

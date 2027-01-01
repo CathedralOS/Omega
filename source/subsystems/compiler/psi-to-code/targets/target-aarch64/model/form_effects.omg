@@ -1,0 +1,64 @@
+use {compiler_foundation}/language-core/machine/native_arch.omg as arch;
+
+// Atomic operation ordinals follow Selected AtomicOperation. The retry loop
+// reserves x16 and x17. Only compare-exchange modifies NZCV.
+public data AtomicEffects [copy] {
+    exact_bytes: u16;
+    retry: bool8;
+    clobbers_flags: bool8;
+}
+
+public machine atomic_writes_nzcv(
+    operation: u8
+) -> bool8 {
+    operation == 8u8 || operation == 9u8
+}
+
+public machine atomic_effects(
+    operation: u8,
+    width_bytes: u8
+) -> AtomicEffects
+    requires operation <= 9u8
+    requires width_bytes == 1u8 || width_bytes == 2u8 || width_bytes == 4u8 || width_bytes == 8u8 || width_bytes == 16u8
+{
+    let size: u16 = match {
+        operation <= 1u8 -> 4u16,
+        operation <= 7u8 -> 24u16,
+        operation == 9u8 ->
+            match width_bytes < 4u8 {
+                true -> 44u16,
+                false -> 40u16
+            },
+        width_bytes == 16u8 -> 44u16,
+        width_bytes < 4u8 -> 40u16,
+        _ -> 36u16
+    };
+    AtomicEffects {
+        exact_bytes: size,
+        retry: operation >= 2u8 && operation <= 8u8,
+        clobbers_flags: atomic_writes_nzcv(operation)
+    }
+}
+
+public data TableAddressResult [copy] {
+    some: bool8;
+    register: u8;
+    byte_offset: u32;
+}
+
+// MOVZ/MOVK materialize the offset in x17 before the base is consumed.
+// Dispatch-only invocations additionally use x16.
+public machine aarch64_table_address(
+    base: |arch|::MachineRegister,
+    byte_offset: u32,
+    dispatch_only: bool8,
+    uses_x16: bool8,
+    uses_x17: bool8
+) -> TableAddressResult {
+    let address: TableAddressResult = match base.wire_class == |arch|::REG_CLASS_AARCH64_X && base.index <= 30u8 && base.index != 17u8 && !uses_x17
+            && !(dispatch_only && uses_x16) {
+        true -> TableAddressResult { some: true, register: base.index, byte_offset: byte_offset },
+        false -> TableAddressResult { some: false, .. }
+    };
+    address
+}
