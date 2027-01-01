@@ -116,12 +116,15 @@ public machine validate_baseline_headers(
 public data CallableSummary [copy] {
     identity_id: u64;
     target_context_id: u64;
-    declared_reach_start: u64;
-    declared_reach_len: u64;
+    published_reach_start: u64;
+    published_reach_len: u64;
     realized_reach_start: u64;
     realized_reach_len: u64;
     concrete_reach_start: u64;
     concrete_reach_len: u64;
+    // Sorted union of unresolved installation bounds and declared/realized synchronous service invocations.
+    indirect_reach_start: u64;
+    indirect_reach_len: u64;
     type_param_start: u64;
     type_param_len: u64;
     signature_hash: u64;
@@ -195,6 +198,7 @@ public data ComponentAssumptionRow [copy] {
 }
 
 public data AuditApplyResult [copy] {
+    ok: bool8;
     dangerous_count: u64;
     slack_count: u64;
 }
@@ -207,51 +211,30 @@ public machine binary_search_u64_slice(
 ) -> bool8
     reaches none
 {
-    transition start <= pool.length && byte_length <= pool.length - start {
+    let present: bool8 = match start <= pool.length && byte_length <= pool.length - start {
         false -> false,
-        true -> search(pool, needle, start, byte_length)
-    }
+        true -> {
+            let position: u64 = lower_bound(pool, needle, start, start + byte_length);
+            position < start + byte_length && position < pool.length && pool[position] == needle
+        }
+    };
+    present
+}
 
-    machine search(
-        pool: @[u64],
-        needle: u64,
-        lo: u64,
-        span: u64
-    ) -> bool8
-        terminates by span
-    {
-        let outcome: bool8 = match span > 0u64 {
-            false -> false,
-            true -> {
-                let half: u64 = span / 2u64;
-                match half < span && half <= 18446744073709551615u64 - lo {
-                    false -> false,
-                    true -> {
-                        let mid: u64 = lo + half;
-                        let remaining: u64 = span - half;
-                        match mid < pool.length {
-                            false -> false,
-                            true -> {
-                                let value: u64 = pool[mid];
-                                match value == needle {
-                                    true -> true,
-                                    false ->
-                                        match value < needle {
-                                            true ->
-                                                match remaining >= 1u64 {
-                                                    false -> false,
-                                                    true -> search(pool, needle, mid + 1u64, remaining - 1u64)
-                                                },
-                                            false -> search(pool, needle, lo, half)
-                                        }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        };
-        outcome
+machine lower_bound(
+    values: @[u64],
+    service: u64,
+    start: u64,
+    end: u64
+) -> u64
+    requires start <= end && end <= values.length
+    terminates by end - start
+{
+    let middle: u64 = start + (end - start) / 2u64;
+    transition {
+        start >= end || middle < start || middle >= end -> start,
+        values[middle] < service -> lower_bound(values, service, middle + 1u64, end),
+        _ -> lower_bound(values, service, start, middle)
     }
 }
 
@@ -266,43 +249,19 @@ public machine find_callable_by_id(
     machine search(
         callables: @[CallableSummary],
         id: u64,
-        lo: u64,
-        span: u64
+        start: u64,
+        end: u64
     ) -> u64
-        terminates by span
+        requires start <= end && end <= callables.length
+        terminates by end - start
     {
-        let outcome: u64 = match span > 0u64 {
-            false -> callables.length,
-            true -> {
-                let half: u64 = span / 2u64;
-                match half < span && half <= 18446744073709551615u64 - lo {
-                    false -> callables.length,
-                    true -> {
-                        let mid: u64 = lo + half;
-                        let remaining: u64 = span - half;
-                        match mid < callables.length {
-                            false -> callables.length,
-                            true -> {
-                                let value: u64 = callables[mid].identity_id;
-                                match value == id {
-                                    true -> mid,
-                                    false ->
-                                        match value < id {
-                                            true ->
-                                                match remaining >= 1u64 {
-                                                    false -> callables.length,
-                                                    true -> search(callables, id, mid + 1u64, remaining - 1u64)
-                                                },
-                                            false -> search(callables, id, lo, half)
-                                        }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        };
-        outcome
+        let middle: u64 = start + (end - start) / 2u64;
+        transition {
+            start >= end || middle < start || middle >= end -> callables.length,
+            callables[middle].identity_id == id -> middle,
+            callables[middle].identity_id < id -> search(callables, id, middle + 1u64, end),
+            _ -> search(callables, id, start, middle)
+        }
     }
 }
 
@@ -319,43 +278,20 @@ public machine find_dangerous_authority(
         authorities: @[DangerousAuthorityRow],
         class: u8,
         service_id: u64,
-        lo: u64,
-        span: u64
+        start: u64,
+        end: u64
     ) -> bool8
-        terminates by span
+        requires start <= end && end <= authorities.length
+        terminates by end - start
     {
-        let outcome: bool8 = match span > 0u64 {
-            false -> false,
-            true -> {
-                let half: u64 = span / 2u64;
-                match half < span && half <= 18446744073709551615u64 - lo {
-                    false -> false,
-                    true -> {
-                        let mid: u64 = lo + half;
-                        let remaining: u64 = span - half;
-                        match mid < authorities.length {
-                            false -> false,
-                            true -> {
-                                let row: DangerousAuthorityRow = authorities[mid];
-                                match row.class == class && row.service_id == service_id {
-                                    true -> true,
-                                    false ->
-                                        match row.class < class || (row.class == class && row.service_id < service_id) {
-                                            true ->
-                                                match remaining >= 1u64 {
-                                                    false -> false,
-                                                    true -> search(authorities, class, service_id, mid + 1u64, remaining - 1u64)
-                                                },
-                                            false -> search(authorities, class, service_id, lo, half)
-                                        }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        };
-        outcome
+        let middle: u64 = start + (end - start) / 2u64;
+        transition {
+            start >= end || middle < start || middle >= end -> false,
+            authorities[middle].class == class && authorities[middle].service_id == service_id -> true,
+            authorities[middle].class < class || (authorities[middle].class == class && authorities[middle].service_id < service_id) ->
+                search(authorities, class, service_id, middle + 1u64, end),
+            _ -> search(authorities, class, service_id, start, middle)
+        }
     }
 }
 
@@ -470,16 +406,14 @@ public machine callable_exposes_service(
 ) -> bool8
     reaches none
 {
-    let in_declared: bool8 = match count.has_declared_reach {
-        true -> binary_search_u64_slice(service_pool, count.declared_reach_start, count.declared_reach_len, service_id),
-        false -> false
-    };
+    let in_published: bool8 = binary_search_u64_slice(service_pool, count.published_reach_start, count.published_reach_len, service_id);
+    let in_indirect: bool8 = binary_search_u64_slice(service_pool, count.indirect_reach_start, count.indirect_reach_len, service_id);
     let in_realized: bool8 = match count.has_realized_reach {
         true -> binary_search_u64_slice(service_pool, count.realized_reach_start, count.realized_reach_len, service_id),
         false -> false
     };
     let in_concrete: bool8 = binary_search_u64_slice(service_pool, count.concrete_reach_start, count.concrete_reach_len, service_id);
-    in_declared || in_realized || in_concrete
+    in_published || in_indirect || in_realized || in_concrete
 }
 
 machine any_callable_exposes(
@@ -491,15 +425,11 @@ machine any_callable_exposes(
     requires index <= callables.length
     terminates by callables.length - index
 {
-    let outcome: bool8 = match index < callables.length {
-        false -> false,
-        true ->
-            match callable_exposes_service(callables[index], service_pool, service_id) {
-                true -> true,
-                false -> any_callable_exposes(callables, service_pool, service_id, index + 1u64)
-            }
-    };
-    outcome
+    let exposed: bool8 = index < callables.length && callable_exposes_service(callables[index], service_pool, service_id);
+    transition !exposed && index < callables.length {
+        true -> any_callable_exposes(callables, service_pool, service_id, index + 1u64),
+        false -> exposed
+    }
 }
 
 machine u64_slice_strictly_ordered(
@@ -528,15 +458,11 @@ machine u64_slice_strictly_ordered(
         requires start <= values.length && byte_length <= values.length - start && index >= 1u64 && index <= byte_length
         terminates by byte_length - index
     {
-        let outcome: bool8 = match index < byte_length {
-            false -> true,
-            true ->
-                match values[start + index - 1u64] < values[start + index] {
-                    false -> false,
-                    true -> check(values, start, byte_length, index + 1u64)
-                }
-        };
-        outcome
+        transition {
+            index >= byte_length -> true,
+            values[start + index - 1u64] >= values[start + index] -> false,
+            _ -> check(values, start, byte_length, index + 1u64)
+        }
     }
 }
 
@@ -720,11 +646,14 @@ public machine validate_dangerous_capabilities_and_slack(
                 let right: DangerousAuthorityRow = rows[index];
                 match left.class < right.class || (left.class == right.class && left.service_id < right.service_id) {
                     false -> false,
-                    true -> dangerous_ordered(rows, index + 1u64)
+                    true -> true
                 }
             }
         };
-        outcome
+        transition index < rows.length && outcome == true {
+            true -> dangerous_ordered(rows, index + 1u64),
+            false -> outcome
+        }
     }
 
     machine slack_ordered(
@@ -743,11 +672,14 @@ public machine validate_dangerous_capabilities_and_slack(
                     && left.callable_id == right.callable_id && left.service_id < right.service_id);
                 match lt {
                     false -> false,
-                    true -> slack_ordered(rows, index + 1u64)
+                    true -> true
                 }
             }
         };
-        outcome
+        transition index < rows.length && outcome == true {
+            true -> slack_ordered(rows, index + 1u64),
+            false -> outcome
+        }
     }
 
     machine check_dangerous(
@@ -775,12 +707,15 @@ public machine validate_dangerous_capabilities_and_slack(
                     false ->
                         match !any_callable_exposes(callables, service_pool, row.service_id, 0u64) {
                             true -> BASELINE_ERR_UNEXPOSED_DANGEROUS_CAPABILITY,
-                            false -> check_dangerous(callables, service_pool, service_audits, dangerous, index + 1u64)
+                            false -> BASELINE_OK
                         }
                 }
             }
         };
-        outcome
+        transition index < dangerous.length && outcome == BASELINE_OK {
+            true -> check_dangerous(callables, service_pool, service_audits, dangerous, index + 1u64),
+            false -> outcome
+        }
     }
 
     machine check_slack(
@@ -803,7 +738,7 @@ public machine validate_dangerous_capabilities_and_slack(
                     false -> {
                         let count: CallableSummary = callables[ci];
                         let in_ceiling: bool8 = match count.has_declared_reach {
-                            true -> binary_search_u64_slice(service_pool, count.declared_reach_start, count.declared_reach_len, row.service_id),
+                            true -> binary_search_u64_slice(service_pool, count.published_reach_start, count.published_reach_len, row.service_id),
                             false -> false
                         };
                         let absent_realized: bool8 = match count.has_realized_reach {
@@ -815,14 +750,17 @@ public machine validate_dangerous_capabilities_and_slack(
                             false ->
                                 match !find_dangerous_authority(dangerous, row.class, row.service_id) {
                                     true -> BASELINE_ERR_SLACK_NO_DANGEROUS_CAPABILITY,
-                                    false -> check_slack(callables, service_pool, dangerous, slack, index + 1u64)
+                                    false -> BASELINE_OK
                                 }
                         }
                     }
                 }
             }
         };
-        outcome
+        transition index < slack.length && outcome == BASELINE_OK {
+            true -> check_slack(callables, service_pool, dangerous, slack, index + 1u64),
+            false -> outcome
+        }
     }
 }
 
@@ -1173,13 +1111,294 @@ public machine validate_component_assumptions(
     }
 }
 
-// Mirrors `PackagePolicyBaseline::apply_service_audit_policy` without allocating
-// intermediate service/class vectors: strips prior `ConsumerAudit` rows in place,
-// then appends newly exposed `ConsumerAudit` capabilities and ceiling slack.
+// Rows before and after ConsumerAudit are already canonical. Move the suffix
+// out of the way once, then close the gap after writing the new findings.
+machine reverse_offset(
+    count: u64,
+    index: u64
+) -> u64
+    requires index < count
+    ensures result < count
+{
+    count - index - 1u64
+}
+
+machine move_rows<Row [copy]>(
+    rows: @mutable [Row],
+    source: u64,
+    destination: u64,
+    count: u64,
+    index: u64
+)
+    requires source <= rows.length && count <= rows.length - source
+    requires destination <= rows.length && count <= rows.length - destination
+    requires index <= count
+    terminates by count - index
+{
+    match index < count && source != destination {
+        true -> {
+            match source < destination {
+                true -> {
+                    let offset: u64 = reverse_offset(count, index);
+                    rows[destination + offset] = rows[source + offset];
+                },
+                false -> {
+                    rows[destination + index] = rows[source + index];
+                }
+            };
+        },
+        false -> {}
+    };
+    transition index < count && source != destination {
+        true -> move_rows::<Row>(rows, source, destination, count, index + 1u64),
+        false -> {}
+    }
+}
+
+machine capability_boundary(
+    rows: @[DangerousAuthorityRow],
+    after: bool8,
+    index: u64
+) -> u64
+    requires index <= rows.length
+    ensures result >= index && result <= rows.length
+    terminates by rows.length - index
+{
+    transition index < rows.length && (rows[index].class < DANGEROUS_CLASS_CONSUMER_AUDIT || (after && rows[index].class == DANGEROUS_CLASS_CONSUMER_AUDIT)) {
+        true -> capability_boundary(rows, after, index + 1u64),
+        false -> index
+    }
+}
+
+machine slack_boundary(
+    rows: @[DangerousAuthoritySlackRow],
+    after: bool8,
+    index: u64
+) -> u64
+    requires index <= rows.length
+    ensures result >= index && result <= rows.length
+    terminates by rows.length - index
+{
+    transition index < rows.length && (rows[index].class < DANGEROUS_CLASS_CONSUMER_AUDIT || (after && rows[index].class == DANGEROUS_CLASS_CONSUMER_AUDIT)) {
+        true -> slack_boundary(rows, after, index + 1u64),
+        false -> index
+    }
+}
+
+// Mark only the first registration of each exact identity. Registrations
+// arrive in identity order. No service name or spelling confers authority.
+machine mark_reach(
+    services: @[u64],
+    registrations: @[u64],
+    exposed: @mutable [bool8],
+    index: u64
+)
+    requires index <= services.length && registrations.length <= exposed.length
+    terminates by services.length - index
+{
+    match index < services.length {
+        false -> {},
+        true -> {
+            let position: u64 = lower_bound(registrations, services[index], 0u64, registrations.length);
+            match position < registrations.length && position < exposed.length && registrations[position] == services[index] {
+                true -> {
+                    exposed[position] = true;
+                },
+                false -> {}
+            };
+        }
+    };
+    transition index < services.length {
+        false -> {},
+        true -> mark_reach(services, registrations, exposed, index + 1u64)
+    }
+}
+
+machine prepare_registrations(
+    registrations: @[u64],
+    exposed: @mutable [bool8],
+    index: u64
+) -> bool8
+    requires index <= registrations.length && registrations.length <= exposed.length
+    terminates by registrations.length - index
+{
+    match index < registrations.length {
+        true -> {
+            exposed[index] = false;
+        },
+        false -> {}
+    };
+    transition {
+        index >= registrations.length -> true,
+        index > 0u64 && registrations[index - 1u64] > registrations[index] -> false,
+        _ -> prepare_registrations(registrations, exposed, index + 1u64)
+    }
+}
+
+machine index_exposure(
+    callables: @[CallableSummary],
+    pool: @[u64],
+    registrations: @[u64],
+    exposed: @mutable [bool8],
+    index: u64
+) -> bool8
+    requires index <= callables.length && registrations.length <= exposed.length
+    terminates by callables.length - index
+{
+    let valid: bool8 = match index < callables.length {
+        false -> true,
+        true -> {
+            let row: CallableSummary = callables[index];
+            match (index == 0u64 || callables[index - 1u64].identity_id < row.identity_id) && valid_reach(row, pool) && row.published_reach_start <= pool.length
+                    && row.published_reach_len <= pool.length - row.published_reach_start && row.realized_reach_start <= pool.length && row.realized_reach_len <= pool.length - row.realized_reach_start
+                    && row.concrete_reach_start <= pool.length && row.concrete_reach_len <= pool.length - row.concrete_reach_start && row.indirect_reach_start <= pool.length
+                    && row.indirect_reach_len <= pool.length - row.indirect_reach_start {
+                false -> false,
+                true -> {
+                    mark_reach(@pool[row.published_reach_start..row.published_reach_start + row.published_reach_len], registrations, exposed, 0u64);
+                    mark_reach(@pool[row.realized_reach_start..row.realized_reach_start + row.realized_reach_len], registrations, exposed, 0u64);
+                    mark_reach(@pool[row.concrete_reach_start..row.concrete_reach_start + row.concrete_reach_len], registrations, exposed, 0u64);
+                    mark_reach(@pool[row.indirect_reach_start..row.indirect_reach_start + row.indirect_reach_len], registrations, exposed, 0u64);
+                    true
+                }
+            }
+        }
+    };
+    transition valid && index < callables.length {
+        false -> valid,
+        true -> index_exposure(callables, pool, registrations, exposed, index + 1u64)
+    }
+}
+
+machine valid_reach(
+    row: CallableSummary,
+    pool: @[u64]
+) -> bool8 {
+    (row.has_realized_reach || row.realized_reach_len == 0u64) && u64_slice_strictly_ordered(pool, row.published_reach_start, row.published_reach_len)
+        && u64_slice_strictly_ordered(pool, row.realized_reach_start, row.realized_reach_len) && u64_slice_strictly_ordered(
+        pool,
+        row.concrete_reach_start,
+        row.concrete_reach_len
+    ) && u64_slice_strictly_ordered(pool, row.indirect_reach_start, row.indirect_reach_len)
+}
+
+data Written [copy] {
+    ok: bool8;
+    count: u64;
+}
+
+machine write_capabilities(
+    registrations: @[u64],
+    exposed: @[bool8],
+    rows: @mutable [DangerousAuthorityRow],
+    index: u64,
+    count: u64
+) -> Written
+    requires index <= registrations.length && registrations.length <= exposed.length && count <= rows.length
+    ensures result.count <= rows.length
+    terminates by registrations.length - index
+{
+    match index < registrations.length && exposed[index] && count < rows.length {
+        true -> {
+            rows[count] = DangerousAuthorityRow {
+                class: DANGEROUS_CLASS_CONSUMER_AUDIT,
+                service_id: registrations[index]
+            };
+        },
+        false -> {}
+    };
+    transition {
+        index >= registrations.length -> Written { ok: true, count: count },
+        !exposed[index] -> write_capabilities(registrations, exposed, rows, index + 1u64, count),
+        count >= rows.length -> Written { ok: false, count: count },
+        _ -> write_capabilities(registrations, exposed, rows, index + 1u64, count + 1u64)
+    }
+}
+
+// Visit authored ceilings in callable order, so the emitted coordinates
+// are (class, callable, service) even when several services are registered.
+machine write_slack(
+    callables: @[CallableSummary],
+    pool: @[u64],
+    registrations: @[u64],
+    rows: @mutable [DangerousAuthoritySlackRow],
+    index: u64,
+    count: u64
+) -> Written
+    requires index <= callables.length && count <= rows.length
+    ensures result.count <= rows.length
+    terminates by callables.length - index
+{
+    let written: Written = match index < callables.length {
+        false -> Written { ok: true, count: count },
+        true -> {
+            let row: CallableSummary = callables[index];
+            match {
+                !row.has_declared_reach || !row.has_realized_reach -> Written { ok: true, count: count },
+                row.published_reach_start <= pool.length && row.published_reach_len <= pool.length - row.published_reach_start ->
+                    write_ceiling(row, pool, registrations, rows, 0u64, count),
+                _ -> Written { ok: false, count: count }
+            }
+        }
+    };
+    transition {
+        !written.ok || written.count > rows.length -> Written { ok: false, count: count },
+        index >= callables.length -> written,
+        _ -> write_slack(callables, pool, registrations, rows, index + 1u64, written.count)
+    }
+
+    machine write_ceiling(
+        row: CallableSummary,
+        pool: @[u64],
+        registrations: @[u64],
+        rows: @mutable [DangerousAuthoritySlackRow],
+        offset: u64,
+        count: u64
+    ) -> Written
+        requires offset <= row.published_reach_len && count <= rows.length
+        requires row.published_reach_start <= pool.length && row.published_reach_len <= pool.length - row.published_reach_start
+        ensures result.count <= rows.length
+        terminates by row.published_reach_len - offset
+    {
+        let unused: bool8 = match offset < row.published_reach_len {
+            false -> false,
+            true -> {
+                let service: u64 = pool[row.published_reach_start + offset];
+                binary_search_u64_slice(registrations, 0u64, registrations.length, service) && !binary_search_u64_slice(
+                    pool,
+                    row.realized_reach_start,
+                    row.realized_reach_len,
+                    service
+                )
+            }
+        };
+        match unused && count < rows.length && offset < row.published_reach_len {
+            true -> {
+                rows[count] = DangerousAuthoritySlackRow {
+                    class: DANGEROUS_CLASS_CONSUMER_AUDIT,
+                    callable_id: row.identity_id,
+                    service_id: pool[row.published_reach_start + offset]
+                };
+            },
+            false -> {}
+        };
+        transition {
+            offset >= row.published_reach_len -> Written { ok: true, count: count },
+            !unused -> write_ceiling(row, pool, registrations, rows, offset + 1u64, count),
+            count >= rows.length -> Written { ok: false, count: count },
+            _ -> write_ceiling(row, pool, registrations, rows, offset + 1u64, count + 1u64)
+        }
+    }
+}
+
+// Replace ConsumerAudit rows for an already canonical baseline. Scratch is
+// indexed by registration, independent of the size of the service ID space.
+// On failure discard the output slices. Never publish a partial review.
 public machine apply_service_audit_policy(
     callables: @[CallableSummary],
     service_pool: @[u64],
-    audit_services_sorted: @[u64],
+    registrations: @[u64],
+    exposed: @mutable [bool8],
     dangerous: @mutable [DangerousAuthorityRow],
     dangerous_length: u64,
     slack: @mutable [DangerousAuthoritySlackRow],
@@ -1189,137 +1408,49 @@ public machine apply_service_audit_policy(
     ensures result.dangerous_count <= dangerous.length && result.slack_count <= slack.length
     reaches none
 {
-    let d_kept: u64 = strip_consumer_audit_dangerous(dangerous, dangerous_length, 0u64, 0u64);
-    let s_kept: u64 = strip_consumer_audit_slack(slack, slack_length, 0u64, 0u64);
-    apply_audits(callables, service_pool, audit_services_sorted, dangerous, d_kept, slack, s_kept, 0u64)
-
-    machine strip_consumer_audit_dangerous(
-        rows: @mutable [DangerousAuthorityRow],
-        byte_length: u64,
-        range_value: u64,
-        width: u64
-    ) -> u64
-        requires byte_length <= rows.length && width <= range_value && range_value <= byte_length
-        ensures result <= byte_length
-        terminates by byte_length - range_value
-    {
-        let outcome: u64 = match range_value < byte_length {
-            false -> width,
-            true -> {
-                let row: DangerousAuthorityRow = rows[range_value];
-                match row.class == DANGEROUS_CLASS_CONSUMER_AUDIT {
-                    true -> strip_consumer_audit_dangerous(rows, byte_length, range_value + 1u64, width),
-                    false -> {
-                        rows[width] = row;
-                        strip_consumer_audit_dangerous(rows, byte_length, range_value + 1u64, width + 1u64)
+    let failure: AuditApplyResult = AuditApplyResult { ok: false, dangerous_count: 0u64, slack_count: 0u64 };
+    let outcome: AuditApplyResult = match registrations.length <= exposed.length && prepare_registrations(registrations, exposed, 0u64) && index_exposure(
+            callables,
+            service_pool,
+            registrations,
+            exposed,
+            0u64
+        ) {
+        false -> failure,
+        true -> {
+            let first: u64 = capability_boundary(@dangerous[..dangerous_length], false, 0u64);
+            let slack_first: u64 = slack_boundary(@slack[..slack_length], false, 0u64);
+            let last: u64 = capability_boundary(@dangerous[..dangerous_length], true, first);
+            let slack_last: u64 = slack_boundary(@slack[..slack_length], true, slack_first);
+            let tail: u64 = dangerous_length - last;
+            let slack_tail: u64 = slack_length - slack_last;
+            let end: u64 = dangerous.length - tail;
+            let slack_end: u64 = slack.length - slack_tail;
+            match first <= end && end <= dangerous.length && slack_first <= slack_end && slack_end <= slack.length {
+                false -> failure,
+                true -> {
+                    move_rows::<DangerousAuthorityRow>(dangerous, last, end, tail, 0u64);
+                    move_rows::<DangerousAuthoritySlackRow>(slack, slack_last, slack_end, slack_tail, 0u64);
+                    let capabilities: Written = write_capabilities(registrations, exposed, @mutable dangerous[..end], 0u64, first);
+                    let unused: Written = write_slack(callables, service_pool, registrations, @mutable slack[..slack_end], 0u64, slack_first);
+                    match capabilities.ok && unused.ok && capabilities.count <= end && unused.count <= slack_end {
+                        false -> failure,
+                        true -> {
+                            move_rows::<DangerousAuthorityRow>(dangerous, end, capabilities.count, tail, 0u64);
+                            move_rows::<DangerousAuthoritySlackRow>(slack, slack_end, unused.count, slack_tail, 0u64);
+                            AuditApplyResult {
+                                ok: true,
+                                dangerous_count: capabilities.count + tail,
+                                slack_count: unused.count + slack_tail
+                            }
+                        }
                     }
                 }
             }
-        };
-        outcome
-    }
-
-    machine strip_consumer_audit_slack(
-        rows: @mutable [DangerousAuthoritySlackRow],
-        byte_length: u64,
-        range_value: u64,
-        width: u64
-    ) -> u64
-        requires byte_length <= rows.length && width <= range_value && range_value <= byte_length
-        ensures result <= byte_length
-        terminates by byte_length - range_value
-    {
-        let outcome: u64 = match range_value < byte_length {
-            false -> width,
-            true -> {
-                let row: DangerousAuthoritySlackRow = rows[range_value];
-                match row.class == DANGEROUS_CLASS_CONSUMER_AUDIT {
-                    true -> strip_consumer_audit_slack(rows, byte_length, range_value + 1u64, width),
-                    false -> {
-                        rows[width] = row;
-                        strip_consumer_audit_slack(rows, byte_length, range_value + 1u64, width + 1u64)
-                    }
-                }
-            }
-        };
-        outcome
-    }
-
-    machine append_slack_for_service(
-        callables: @[CallableSummary],
-        service_pool: @[u64],
-        service_id: u64,
-        slack: @mutable [DangerousAuthoritySlackRow],
-        s_len: u64,
-        ci: u64
-    ) -> u64
-        requires s_len <= slack.length && ci <= callables.length
-        ensures result <= slack.length
-        terminates by callables.length - ci
-    {
-        let outcome: u64 = match ci < callables.length {
-            false -> s_len,
-            true -> {
-                let count: CallableSummary = callables[ci];
-                let in_ceiling: bool8 = match count.has_declared_reach {
-                    true -> binary_search_u64_slice(service_pool, count.declared_reach_start, count.declared_reach_len, service_id),
-                    false -> false
-                };
-                let absent_realized: bool8 = match count.has_realized_reach {
-                    true -> !binary_search_u64_slice(service_pool, count.realized_reach_start, count.realized_reach_len, service_id),
-                    false -> false
-                };
-                match in_ceiling && absent_realized && s_len < slack.length {
-                    true -> {
-                        slack[s_len] = DangerousAuthoritySlackRow {
-                            class: DANGEROUS_CLASS_CONSUMER_AUDIT,
-                            callable_id: count.identity_id,
-                            service_id: service_id
-                        };
-                        append_slack_for_service(callables, service_pool, service_id, slack, s_len + 1u64, ci + 1u64)
-                    },
-                    false -> append_slack_for_service(callables, service_pool, service_id, slack, s_len, ci + 1u64)
-                }
-            }
-        };
-        outcome
-    }
-
-    machine apply_audits(
-        callables: @[CallableSummary],
-        service_pool: @[u64],
-        audit_services_sorted: @[u64],
-        dangerous: @mutable [DangerousAuthorityRow],
-        d_len: u64,
-        slack: @mutable [DangerousAuthoritySlackRow],
-        s_len: u64,
-        index: u64
-    ) -> AuditApplyResult
-        requires d_len <= dangerous.length && s_len <= slack.length && index <= audit_services_sorted.length
-        ensures result.dangerous_count <= dangerous.length && result.slack_count <= slack.length
-        terminates by audit_services_sorted.length - index
-    {
-        let outcome: AuditApplyResult = match index < audit_services_sorted.length {
-            false -> AuditApplyResult { dangerous_count: d_len, slack_count: s_len },
-            true -> {
-                let svc: u64 = audit_services_sorted[index];
-                let is_dup: bool8 = index > 0u64 && audit_services_sorted[index - 1u64] == svc;
-                match is_dup || !any_callable_exposes(callables, service_pool, svc, 0u64) {
-                    true -> apply_audits(callables, service_pool, audit_services_sorted, dangerous, d_len, slack, s_len, index + 1u64),
-                    false -> {
-                        let d_next: u64 = match d_len < dangerous.length {
-                            true -> {
-                                dangerous[d_len] = DangerousAuthorityRow { class: DANGEROUS_CLASS_CONSUMER_AUDIT, service_id: svc };
-                                d_len + 1u64
-                            },
-                            false -> d_len
-                        };
-                        let s_next: u64 = append_slack_for_service(callables, service_pool, svc, slack, s_len, 0u64);
-                        apply_audits(callables, service_pool, audit_services_sorted, dangerous, d_next, slack, s_next, index + 1u64)
-                    }
-                }
-            }
-        };
-        outcome
+        }
+    };
+    transition outcome.dangerous_count <= dangerous.length && outcome.slack_count <= slack.length {
+        true -> outcome,
+        false -> failure
     }
 }

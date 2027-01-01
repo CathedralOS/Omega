@@ -3,6 +3,7 @@
 // 1:1 port of review/evidence/src/encoding/encode/policy_rows/{policy_rows.rs,assembly.rs,builder.rs,components.rs,declarations.rs}.
 
 use encoding/policy/policy_rows.omg;
+use validation/baseline_validation.omg as baseline;
 
 public const PACKAGE_POLICY_BASELINE_VERSION: u16 = |policy_rows|::PACKAGE_POLICY_BASELINE_VERSION;
 public const PACKAGE_POLICY_ROW_VERSION: u16 = |policy_rows|::PACKAGE_POLICY_ROW_VERSION;
@@ -52,7 +53,10 @@ public const ERR_INVALID_SCHEMA: u8 = 9u8;
 
 public const MAX_U64: u64 = 0xffffffffffffffffu64;
 
-public data BaselineCounts [copy] {
+// Each component indexes one shared arena of encoded row values. Groups
+// occupy consecutive ranges in wire-tag order. Only the output is sorted
+// by Rust's semantic kind order and lexicographic key rank.
+public data PublicApi [copy] {
     traits: u64;
     conformances: u64;
     domains: u64;
@@ -63,24 +67,66 @@ public data BaselineCounts [copy] {
     data_decls: u64;
     type_aliases: u64;
     mathematical_definitions: u64;
-    callables: u64;
-    acceptance_callables: u64;
-    terminal_services: u64;
-    terminal_permissions: u64;
-    repr_declarations: u64;
-    repr_producer_availability: u64;
-    repr_selected_availability: u64;
-    repr_demands: u64;
-    external_supplies: u64;
+}
+
+public data Activation [copy] {
+    package: u64;
+    target: u8;
+}
+
+public data Callables [copy] {
+    activation: Activation;
+    count: u64;
+}
+
+public data TerminalPermissions [copy] {
+    activation: Activation;
+    services: u64;
+    permissions: u64;
+}
+
+public data Representation [copy] {
+    activation: Activation;
+    declarations: u64;
+    producer_availability: u64;
+    selected_availability: u64;
+    demands: u64;
+}
+
+public data PackagePolicyBaseline [copy] {
+    schema_version: u16;
+    package: u64;
+    target: u8;
+    public_api: PublicApi;
+    callables: Callables;
+    selected_providers: Activation;
+    terminal_permissions: TerminalPermissions;
+    representation: Representation;
     native_bindings: u64;
+    external_supplies: u64;
     dangerous_capabilities: u64;
     slack_uses: u64;
     semantic_dependencies: u64;
-    boundary_demands: u64;
-    restricted_build_requests: u64;
+    boundary_applications: u64;
     service_audits: u64;
+    restricted_build_requests: u64;
     component_assumptions: u64;
 }
+
+public data EncodedValue [copy] {
+    kind: u8;
+    callable_supply: u8;
+    key_id: u64;
+    key_bytes: u64;
+    measured_binary: u64;
+    emitted_binary: u64;
+    measured_text: u64;
+    emitted_text: u64;
+    elements_used: u64;
+}
+
+public const ERR_COMPONENT_MISMATCH: u8 = 10u8;
+public const ERR_INVALID_SUPPLY: u8 = 11u8;
 
 public data CountResult [copy] {
     ok: bool8;
@@ -95,6 +141,7 @@ public data RowLimits [copy] {
 }
 
 public data ProjectedRow [copy] {
+    value_index: u64;
     kind: u8;
     schema: u16;
     key_id: u64;
@@ -148,97 +195,263 @@ machine checked_add_u64(
     outcome
 }
 
-// 1:1 port of `assembly::count` (3 fixed rows: Header, SelectedProviderAssociation, RepresentationTarget).
-public machine count_canonical_rows(
-    count: BaselineCounts
-) -> CountResult {
-    let count_result: CountResult = CountResult { ok: true, total: 3u64 };
-    let count_result_2: CountResult = checked_add_u64(count_result, count.traits);
-    let count_result_3: CountResult = checked_add_u64(count_result_2, count.conformances);
-    let count_result_4: CountResult = checked_add_u64(count_result_3, count.domains);
-    let count_result_5: CountResult = checked_add_u64(count_result_4, count.propositions);
-    let count_result_6: CountResult = checked_add_u64(count_result_5, count.consts);
-    let count_result_7: CountResult = checked_add_u64(count_result_6, count.operators);
-    let count_result_8: CountResult = checked_add_u64(count_result_7, count.data_decls);
-    let count_result_9: CountResult = checked_add_u64(count_result_8, count.type_aliases);
-    let count_result_10: CountResult = checked_add_u64(count_result_9, count.mathematical_definitions);
-    let count_result_11: CountResult = checked_add_u64(count_result_10, count.callables);
-    let count_result_12: CountResult = checked_add_u64(count_result_11, count.terminal_services);
-    let count_result_13: CountResult = checked_add_u64(count_result_12, count.terminal_permissions);
-    let count_result_14: CountResult = checked_add_u64(count_result_13, count.repr_declarations);
-    let count_result_15: CountResult = checked_add_u64(count_result_14, count.repr_producer_availability);
-    let count_result_16: CountResult = checked_add_u64(count_result_15, count.repr_selected_availability);
-    let count_result_17: CountResult = checked_add_u64(count_result_16, count.repr_demands);
-    let count_result_18: CountResult = checked_add_u64(count_result_17, count.external_supplies);
-    let count_result_19: CountResult = checked_add_u64(count_result_18, count.native_bindings);
-    let count_result_20: CountResult = checked_add_u64(count_result_19, count.dangerous_capabilities);
-    let count_result_21: CountResult = checked_add_u64(count_result_20, count.slack_uses);
-    let count_result_22: CountResult = checked_add_u64(count_result_21, count.semantic_dependencies);
-    let count_result_23: CountResult = checked_add_u64(count_result_22, count.boundary_demands);
-    let count_result_24: CountResult = checked_add_u64(count_result_23, count.restricted_build_requests);
-    let count_result_25: CountResult = checked_add_u64(count_result_24, count.service_audits);
-    let count_result_26: CountResult = checked_add_u64(count_result_25, count.component_assumptions);
-    checked_add_u64(count_result_26, count.restricted_issuance_domains)
+machine validate_activation(
+    policy: @PackagePolicyBaseline
+) -> u8 {
+    let header: |baseline|::BaselineHeaderSummary = |baseline|::BaselineHeaderSummary {
+        schema_version: policy.schema_version,
+        package_identity: policy.package,
+        target_profile: policy.target,
+        callables_package: policy.callables.activation.package,
+        callables_target: policy.callables.activation.target,
+        providers_package: policy.selected_providers.package,
+        providers_target: policy.selected_providers.target,
+        terminal_package: policy.terminal_permissions.activation.package,
+        terminal_target: policy.terminal_permissions.activation.target,
+        representation_package: policy.representation.activation.package,
+        representation_target: policy.representation.activation.target
+    };
+    let status: u8 = |baseline|::validate_baseline_headers(header);
+    transition {
+        status == |baseline|::BASELINE_ERR_UNSUPPORTED_VERSION -> ERR_INVALID_SCHEMA,
+        status != |baseline|::BASELINE_OK -> ERR_COMPONENT_MISMATCH,
+        policy.public_api.restricted_issuance_domains > policy.public_api.domains -> ERR_PROJECTION_COUNT_MISMATCH,
+        _ -> ERR_OK
+    }
 }
 
-// 1:1 port of `assembly::acceptance_count`.
-public machine count_acceptance_rows(
-    count: BaselineCounts
+machine component_count(
+    policy: @PackagePolicyBaseline,
+    kind: u8
 ) -> CountResult {
-    let count_result: CountResult = CountResult { ok: true, total: count.acceptance_callables };
-    let count_result_2: CountResult = checked_add_u64(count_result, count.external_supplies);
-    let count_result_3: CountResult = checked_add_u64(count_result_2, count.native_bindings);
-    let count_result_4: CountResult = checked_add_u64(count_result_3, count.dangerous_capabilities);
-    let count_result_5: CountResult = checked_add_u64(count_result_4, count.restricted_build_requests);
-    let count_result_6: CountResult = checked_add_u64(count_result_5, count.service_audits);
-    let count_result_7: CountResult = checked_add_u64(count_result_6, count.component_assumptions);
-    let count_result_8: CountResult = checked_add_u64(count_result_7, count.restricted_issuance_domains);
-    checked_add_u64(count_result_8, count.terminal_permissions)
+    transition {
+        kind == KIND_HEADER -> CountResult { ok: true, total: 1u64 },
+        kind == KIND_PUBLIC_TRAIT -> CountResult { ok: true, total: policy.public_api.traits },
+        kind == KIND_PUBLIC_CONFORMANCE -> CountResult { ok: true, total: policy.public_api.conformances },
+        kind == KIND_PUBLIC_DOMAIN -> CountResult { ok: true, total: policy.public_api.domains },
+        kind == KIND_PUBLIC_PROPOSITION -> CountResult { ok: true, total: policy.public_api.propositions },
+        kind == KIND_PUBLIC_CONST -> CountResult { ok: true, total: policy.public_api.consts },
+        kind == KIND_PUBLIC_OPERATOR -> CountResult { ok: true, total: policy.public_api.operators },
+        kind == KIND_PUBLIC_DATA -> CountResult { ok: true, total: policy.public_api.data_decls },
+        kind == KIND_CALLABLE -> CountResult { ok: true, total: policy.callables.count },
+        kind == KIND_SELECTED_PROVIDER_ASSOCIATION -> CountResult { ok: true, total: 1u64 },
+        kind == KIND_TERMINAL_SERVICE -> CountResult { ok: true, total: policy.terminal_permissions.services },
+        kind == KIND_TERMINAL_PERMISSION -> CountResult { ok: true, total: policy.terminal_permissions.permissions },
+        kind == KIND_REPRESENTATION_TARGET -> CountResult { ok: true, total: 1u64 },
+        kind == KIND_REPRESENTATION_DECLARATION -> CountResult { ok: true, total: policy.representation.declarations },
+        kind == KIND_REPRESENTATION_AVAILABILITY -> CountResult { ok: true, total: policy.representation.producer_availability },
+        kind == KIND_REPRESENTATION_SELECTION -> CountResult { ok: true, total: policy.representation.selected_availability },
+        kind == KIND_REPRESENTATION_DEMAND -> CountResult { ok: true, total: policy.representation.demands },
+        kind == KIND_EXTERNAL_SUPPLY -> CountResult { ok: true, total: policy.external_supplies },
+        kind == KIND_DANGEROUS_CAPABILITY -> CountResult { ok: true, total: policy.dangerous_capabilities },
+        kind == KIND_DANGEROUS_SLACK -> CountResult { ok: true, total: policy.slack_uses },
+        kind == KIND_SEMANTIC_DEPENDENCY -> CountResult { ok: true, total: policy.semantic_dependencies },
+        kind == KIND_SYMBOLIC_BOUNDARY_DEMAND -> CountResult { ok: true, total: policy.boundary_applications },
+        kind == KIND_RESTRICTED_BUILD_REQUEST -> CountResult { ok: true, total: policy.restricted_build_requests },
+        kind == KIND_SERVICE_AUDIT -> CountResult { ok: true, total: policy.service_audits },
+        kind == KIND_NATIVE_BINDING -> CountResult { ok: true, total: policy.native_bindings },
+        kind == KIND_COMPONENT_ASSUMPTION -> CountResult { ok: true, total: policy.component_assumptions },
+        kind == KIND_PUBLIC_TYPE_ALIAS -> CountResult { ok: true, total: policy.public_api.type_aliases },
+        kind == KIND_DOMAIN_ISSUANCE -> CountResult {
+                ok: true,
+                total: policy.public_api.restricted_issuance_domains
+            },
+        kind == KIND_PUBLIC_MATHEMATICAL_DEFINITION -> CountResult { ok: true, total: policy.public_api.mathematical_definitions },
+        _ -> CountResult { ok: false, total: 0u64 }
+    }
 }
 
-machine checked_mul_loop(
-    left: u64,
-    right: u64,
-    accumulator: u64
-) -> CountResult
-    terminates by right
+data Decisions [copy] {
+    initial: bool8;
+    audit: bool8;
+}
+
+machine decisions(
+    kind: u8,
+    supply: u8
+) -> Decisions {
+    let external: bool8 = supply == |baseline|::CALLABLE_SUPPLY_EXTERNAL_REALIZATION;
+    let consent: bool8 = kind == KIND_EXTERNAL_SUPPLY || kind == KIND_NATIVE_BINDING || kind == KIND_DANGEROUS_CAPABILITY || kind == KIND_SERVICE_AUDIT
+        || kind == KIND_COMPONENT_ASSUMPTION || kind == KIND_RESTRICTED_BUILD_REQUEST;
+    transition {
+        kind == KIND_CALLABLE -> Decisions {
+                initial: external || supply == |baseline|::CALLABLE_SUPPLY_ADMISSION_CLAIM,
+                audit: external
+            },
+        consent -> Decisions { initial: true, audit: true },
+        _ -> Decisions {
+                initial: kind == KIND_TERMINAL_PERMISSION,
+                audit: kind == KIND_DANGEROUS_SLACK
+            }
+    }
+}
+
+data Inventory [copy] {
+    status: u8;
+    retained: u64;
+}
+
+// Validate each group before initializing the output. A missing component
+// cannot be hidden by extra rows in another group, even in acceptance mode.
+machine inventory(
+    policy: @PackagePolicyBaseline,
+    values: @[EncodedValue],
+    kind: u8,
+    start: u64,
+    retained: u64
+) -> Inventory
+    requires start <= values.length && retained <= start && kind <= 29u8
+    terminates by 29u8 - kind
 {
-    let outcome: CountResult = match right == 0u64 {
-        true -> CountResult { ok: true, total: accumulator },
-        false -> {
-            let need_add: bool8 = (right & 1u64) != 0u64;
-            let next_b: u64 = right / 2u64;
-            match need_add && accumulator > MAX_U64 - left {
-                true -> CountResult { ok: false, total: 0u64 },
-                false -> {
-                    let next_accumulator: u64 = match need_add {
-                        true -> accumulator + left,
-                        false -> accumulator
+    let group: CountResult = component_count(policy, kind);
+    let checked: Inventory = match group.ok && group.total <= values.length - start {
+        false -> Inventory { status: ERR_PROJECTION_COUNT_MISMATCH, retained: 0u64 },
+        true -> inspect_group(@values[start..start + group.total], kind, 0u64, 0u64)
+    };
+    let next_start: CountResult = checked_add_u64(CountResult { ok: true, total: start }, group.total);
+    let next_count: CountResult = checked_add_u64(CountResult { ok: true, total: retained }, checked.retained);
+    transition {
+        kind == 29u8 && start == values.length -> Inventory { status: ERR_OK, retained: retained },
+        kind >= 29u8 || !group.ok || group.total > values.length - start || checked.retained > group.total ->
+            Inventory { status: ERR_PROJECTION_COUNT_MISMATCH, retained: 0u64 },
+        checked.status != ERR_OK -> checked,
+        !next_start.ok || !next_count.ok || next_start.total > values.length || next_count.total > next_start.total ->
+            Inventory { status: ERR_OVERFLOW, retained: 0u64 },
+        _ -> inventory(policy, values, kind + 1u8, next_start.total, next_count.total)
+    }
+
+    machine inspect_group(
+        values: @[EncodedValue],
+        kind: u8,
+        index: u64,
+        retained: u64
+    ) -> Inventory
+        requires index <= values.length && retained <= index
+        terminates by values.length - index
+    {
+        let item: Inventory = match index < values.length {
+            false -> Inventory { status: ERR_OK, retained: 0u64 },
+            true -> {
+                let row: EncodedValue = values[index];
+                let flags: Decisions = decisions(kind, row.callable_supply);
+                match {
+                    row.kind != kind -> Inventory { status: ERR_PROJECTION_COUNT_MISMATCH, retained: 0u64 },
+                    kind == KIND_CALLABLE && row.callable_supply > |baseline|::CALLABLE_SUPPLY_REQUIREMENT ->
+                        Inventory { status: ERR_INVALID_SUPPLY, retained: 0u64 },
+                    retained_in_acceptance(kind, flags.initial) -> Inventory { status: ERR_OK, retained: 1u64 },
+                    _ -> Inventory { status: ERR_OK, retained: 0u64 }
+                }
+            }
+        };
+        transition {
+            index >= values.length -> Inventory { status: ERR_OK, retained: retained },
+            item.status != ERR_OK -> item,
+            item.retained == 1u64 -> inspect_group(values, kind, index + 1u64, retained + 1u64),
+            _ -> inspect_group(values, kind, index + 1u64, retained)
+        }
+    }
+}
+
+machine set_count(
+    builder: @mutable RowSliceBuilder,
+    count: u64,
+    status: u8
+) -> u8
+    ensures builder.row_count == count
+{
+    builder.row_count = count;
+    status
+}
+
+public machine build_package_policy_baseline(
+    policy: @PackagePolicyBaseline,
+    values: @[EncodedValue],
+    acceptance_only: bool8,
+    limits: RowLimits,
+    builder: @mutable RowSliceBuilder,
+    rows: @mutable [ProjectedRow]
+) -> u8
+    ensures builder.row_count <= rows.length
+{
+    builder.row_count = 0u64;
+    let activation: u8 = validate_activation(policy);
+    let outcome: u8 = match activation == ERR_OK {
+        false -> activation,
+        true -> {
+            let checked: Inventory = inventory(policy, values, 0u8, 0u64, 0u64);
+            match checked.status == ERR_OK {
+                false -> checked.status,
+                true -> {
+                    let expected: u64 = match acceptance_only {
+                        true -> checked.retained,
+                        false -> values.length
                     };
-                    match next_b == 0u64 {
-                        true -> CountResult { ok: true, total: next_accumulator },
-                        false -> {
-                            match left > MAX_U64 - left {
-                                true -> CountResult { ok: false, total: 0u64 },
-                                false -> checked_mul_loop(left + left, next_b, next_accumulator)
-                            }
-                        }
+                    let status: u8 = row_slice_builder_init(limits, expected, acceptance_only, rows.length, builder);
+                    match status == ERR_OK {
+                        false -> status,
+                        true -> project(values, builder, rows, 0u64)
                     }
                 }
             }
         }
     };
-    outcome
+    let count: u64 = builder.row_count;
+    transition count <= rows.length {
+        true -> set_count(builder, count, outcome),
+        false -> set_count(builder, 0u64, ERR_ROW_COUNT_CEILING)
+    }
+
+    machine project(
+        values: @[EncodedValue],
+        builder: @mutable RowSliceBuilder,
+        rows: @mutable [ProjectedRow],
+        index: u64
+    ) -> u8
+        requires index <= values.length && builder.row_count <= rows.length
+        ensures builder.row_count <= rows.length
+        terminates by values.length - index
+    {
+        let status: u8 = match index < values.length {
+            false -> row_slice_builder_finish(builder, rows),
+            true -> {
+                let row: EncodedValue = values[index];
+                let flags: Decisions = decisions(row.kind, row.callable_supply);
+                row_slice_builder_push(
+                    builder,
+                    rows,
+                    index,
+                    row.kind,
+                    flags.initial,
+                    flags.audit,
+                    row.key_id,
+                    row.key_bytes,
+                    row.measured_binary,
+                    row.emitted_binary,
+                    row.measured_text,
+                    row.emitted_text,
+                    row.elements_used
+                )
+            }
+        };
+        let count: u64 = builder.row_count;
+        builder.row_count = count;
+        transition {
+            count > rows.length -> set_count(builder, 0u64, ERR_ROW_COUNT_CEILING),
+            index >= values.length || status != ERR_OK -> set_count(builder, count, status),
+            _ -> project(values, builder, rows, index + 1u64)
+        }
+    }
 }
 
 machine checked_mul_u64(
     left: u64,
     right: u64
 ) -> CountResult {
-    transition left == 0u64 || right == 0u64 {
-        true -> CountResult { ok: true, total: 0u64 },
-        false -> checked_mul_loop(left, right, 0u64)
-    }
+    let outcome: CountResult = match left == 0u64 || right <= MAX_U64 / left {
+        false -> CountResult { ok: false, total: 0u64 },
+        true -> CountResult { ok: true, total: left *| right }
+    };
+    outcome
 }
 
 public machine row_slice_builder_init(
@@ -303,9 +516,10 @@ machine checked_add_bounded(
 }
 
 // Unbounded caller-slice port of `Builder::push` budget charging and measure/emit agreement.
-public machine row_slice_builder_push(
+machine row_slice_builder_push(
     builder: @mutable RowSliceBuilder,
     rows: @mutable [ProjectedRow],
+    value_index: u64,
     kind: u8,
     initial: bool8,
     audit: bool8,
@@ -358,6 +572,7 @@ public machine row_slice_builder_push(
                                                         true -> {
                                                             let index: u64 = builder.row_count;
                                                             rows[index] = ProjectedRow {
+                                                                value_index: value_index,
                                                                 kind: kind,
                                                                 schema: PACKAGE_POLICY_BASELINE_VERSION,
                                                                 key_id: key_id,
@@ -382,14 +597,30 @@ public machine row_slice_builder_push(
                 }
             }
     };
-    outcome
+    let count: u64 = builder.row_count;
+    transition count <= rows.length {
+        true -> set_count(builder, count, outcome),
+        false -> set_count(builder, 0u64, ERR_ROW_COUNT_CEILING)
+    }
+}
+
+// DomainIssuance has an earlier wire tag but follows mathematical
+// definitions in PackagePolicyRowKind's declaration order.
+machine kind_order(
+    kind: u8
+) -> u8 {
+    transition {
+        kind == KIND_DOMAIN_ISSUANCE -> KIND_PUBLIC_MATHEMATICAL_DEFINITION,
+        kind == KIND_PUBLIC_MATHEMATICAL_DEFINITION -> KIND_DOMAIN_ISSUANCE,
+        _ -> kind
+    }
 }
 
 machine row_less(
     left: ProjectedRow,
     right: ProjectedRow
 ) -> bool8 {
-    left.kind < right.kind || (left.kind == right.kind && left.key_id < right.key_id)
+    kind_order(left.kind) < kind_order(right.kind) || (left.kind == right.kind && left.key_id < right.key_id)
 }
 
 machine row_same_coord(
@@ -406,15 +637,11 @@ machine is_strictly_sorted_slice_loop(
     requires index >= 1u64 && index <= rows.length
     terminates by rows.length - index
 {
-    let outcome: bool8 = match index < rows.length {
-        false -> true,
-        true ->
-            match row_less(rows[index - 1u64], rows[index]) {
-                false -> false,
-                true -> is_strictly_sorted_slice_loop(rows, index + 1u64)
-            }
-    };
-    outcome
+    let ordered: bool8 = index < rows.length && row_less(rows[index - 1u64], rows[index]);
+    transition ordered && index < rows.length {
+        false -> index == rows.length,
+        true -> is_strictly_sorted_slice_loop(rows, index + 1u64)
+    }
 }
 
 machine sift_down_row_slice(
@@ -426,8 +653,8 @@ machine sift_down_row_slice(
     terminates by heap_size - root_index
 {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    match root_index < remaining_after_root {
-        false -> {},
+    let next: u64 = match root_index < remaining_after_root {
+        false -> root_index,
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
             let left_child: u64 = heap_size - tail_count;
@@ -442,16 +669,20 @@ machine sift_down_row_slice(
                 false -> left_child
             };
             match heap_size - largest_child < heap_size - root_index && row_less(rows[root_index], rows[largest_child]) {
-                false -> {},
+                false -> root_index,
                 true -> {
                     let saved_row: ProjectedRow = rows[root_index];
                     rows[root_index] = rows[largest_child];
                     rows[largest_child] = saved_row;
-                    sift_down_row_slice(rows, largest_child, heap_size)
+                    largest_child
                 }
             }
         }
     };
+    transition next > root_index && next < heap_size {
+        true -> sift_down_row_slice(rows, next, heap_size),
+        false -> {}
+    }
 }
 
 machine build_heap_rows_slice(
@@ -467,9 +698,12 @@ machine build_heap_rows_slice(
         true -> {
             let root_index: u64 = remaining - 1u64;
             sift_down_row_slice(rows, root_index, byte_length);
-            build_heap_rows_slice(rows, byte_length, root_index)
         }
     };
+    transition remaining > 0u64 {
+        true -> build_heap_rows_slice(rows, byte_length, remaining - 1u64),
+        false -> {}
+    }
 }
 
 machine drain_heap_rows_slice(
@@ -487,9 +721,12 @@ machine drain_heap_rows_slice(
             rows[0u64] = rows[last_index];
             rows[last_index] = saved_row;
             sift_down_row_slice(rows, 0u64, last_index);
-            drain_heap_rows_slice(rows, last_index)
         }
     };
+    transition heap_size > 1u64 {
+        true -> drain_heap_rows_slice(rows, heap_size - 1u64),
+        false -> {}
+    }
 }
 
 machine heapsort_rows_slice(
@@ -514,15 +751,11 @@ machine has_duplicate_coord_slice_loop(
     requires index >= 1u64 && index <= rows.length
     terminates by rows.length - index
 {
-    let outcome: bool8 = match index < rows.length {
-        false -> false,
-        true ->
-            match row_same_coord(rows[index - 1u64], rows[index]) {
-                true -> true,
-                false -> has_duplicate_coord_slice_loop(rows, index + 1u64)
-            }
-    };
-    outcome
+    let duplicate: bool8 = index < rows.length && row_same_coord(rows[index - 1u64], rows[index]);
+    transition index < rows.length && !duplicate {
+        true -> has_duplicate_coord_slice_loop(rows, index + 1u64),
+        false -> duplicate
+    }
 }
 
 machine validate_rows_slice_loop(
@@ -532,21 +765,13 @@ machine validate_rows_slice_loop(
     requires index <= rows.length
     terminates by rows.length - index
 {
-    let outcome: u8 = match index < rows.length {
-        false -> ERR_OK,
-        true -> {
-            let row: ProjectedRow = rows[index];
-            match !is_valid_row_kind(row.kind) {
-                true -> ERR_UNKNOWN_KIND,
-                false ->
-                    match !is_current_schema_version(row.schema) {
-                        true -> ERR_INVALID_SCHEMA,
-                        false -> validate_rows_slice_loop(rows, index + 1u64)
-                    }
-            }
-        }
-    };
-    outcome
+    let valid_kind: bool8 = index < rows.length && is_valid_row_kind(rows[index].kind);
+    transition {
+        index >= rows.length -> ERR_OK,
+        !valid_kind -> ERR_UNKNOWN_KIND,
+        rows[index].schema != PACKAGE_POLICY_BASELINE_VERSION -> ERR_INVALID_SCHEMA,
+        _ -> validate_rows_slice_loop(rows, index + 1u64)
+    }
 }
 
 // Unbounded caller-slice port of `Builder::finish`: exact count check, strictly-sorted

@@ -1,0 +1,354 @@
+use {wire}/hashes/blake3.omg;
+// Project each checked occurrence into the same byte arena as its accepted
+// rows. A target only completes after every occurrence has been compared.
+use {review_evidence}/encoding/policy/policy_rows_encoding.omg as projection;
+use {review_evidence}/encoding/policy/policy_rows.omg as rows;
+use {review_evidence}/validation/baseline_validation.omg as baseline;
+use {package_manager_review_compare}/diff/limits.omg;
+use {package_manager_review_compare}/diff/merge.omg;
+
+// Lock target identifiers and compiler profile codes have different orderings.
+public machine review_profile(
+    target_id: u64
+) -> u8 {
+    transition target_id {
+        1u64 -> 14u8,
+        2u64 -> 7u8,
+        3u64 -> 0u8,
+        4u64 -> 1u8,
+        5u64 -> 8u8,
+        6u64 -> 2u8,
+        7u64 -> 3u8,
+        8u64 -> 6u8,
+        9u64 -> 10u8,
+        10u64 -> 9u8,
+        11u64 -> 11u8,
+        12u64 -> 13u8,
+        13u64 -> 12u8,
+        14u64 -> 5u8,
+        15u64 -> 4u8,
+        _ -> 255u8
+    }
+}
+
+public data Findings [copy] {
+    target_id: u32;
+    expected: u64;
+    compared: u64;
+    failed: bool8;
+    decision: bool8;
+}
+
+public machine complete(
+    findings: Findings,
+    target_id: u32
+) -> bool8 {
+    !findings.failed && target_id != 0u32 && findings.target_id == target_id && findings.expected != 0u64 && findings.compared == findings.expected
+}
+
+// The encoder supplies spans, never decision flags. The baseline builder
+// selects the rows retained for acceptance and their consent requirements.
+public data Payload [copy] {
+    key: u64;
+    binary: u64;
+    text: u64;
+}
+
+machine materialize(
+    pool: @mutable [u8],
+    payload_end: u64,
+    location: u64,
+    values: @[|projection|::EncodedValue],
+    spans: @[Payload],
+    projected: @[|projection|::ProjectedRow],
+    output: @mutable [|merge|::AcceptanceRowRecord],
+    index: u64
+) -> bool8
+    requires index <= projected.length && projected.length <= output.length
+    terminates by projected.length - index
+{
+    let valid: bool8 = match index < projected.length {
+        false -> true,
+        true -> {
+            let row: |projection|::ProjectedRow = projected[index];
+            let slot: u64 = row.value_index;
+            match slot < spans.length && slot < values.length {
+                false -> false,
+                true -> {
+                    let span: Payload = spans[slot];
+                    let key_bytes: u64 = values[slot].key_bytes;
+                    // Lock acceptance owns the digest and readable meaning only.
+                    let consent: bool8 = row.kind != |rows|::ROW_KIND_DOMAIN_ISSUANCE;
+                    match payload_end <= pool.length && span.key <= payload_end && key_bytes <= payload_end - span.key && span.text <= payload_end
+                            && row.text_bytes <= payload_end - span.text && row.text_bytes != 0u64 && span.binary <= payload_end && row.binary_bytes <= payload_end - span.binary
+                            && location <= pool.length && 32u64 <= pool.length - location {
+                        false -> false,
+                        true -> {
+                            let digest: [u8; 32] = |blake3|::hash(@pool[span.key..span.key + key_bytes]).bytes;
+                            output[index] = |merge|::AcceptanceRowRecord {
+                                kind_tag: row.kind,
+                                key_start: location,
+                                key_len: 32u64,
+                                canonical_bytes_start: span.text,
+                                canonical_bytes_len: row.text_bytes,
+                                canonical_text_start: span.text,
+                                canonical_text_len: row.text_bytes,
+                                initial_requires_decision: consent,
+                                update_requires_decision: consent,
+                                audit_recommended_when_present: consent,
+                                audit_recommended_on_change: true
+                            };
+                            store_digest(pool, location, @digest, 0u64)
+                        }
+                    }
+                }
+            }
+        }
+    };
+    transition {
+        index == projected.length -> valid,
+        valid && index < projected.length && location <= pool.length && 32u64 <= pool.length - location ->
+            materialize(pool, payload_end, location + 32u64, values, spans, projected, output, index + 1u64),
+        _ -> false
+    }
+}
+
+machine needs_decision(
+    changes: @[|merge|::PolicyRowChangeRecord],
+    index: u64
+) -> bool8
+    requires index <= changes.length
+    terminates by changes.length - index
+{
+    transition {
+        index >= changes.length -> false,
+        changes[index].requires_decision -> true,
+        _ -> needs_decision(changes, index + 1u64)
+    }
+}
+
+public machine compare_occurrence(
+    findings: @mutable Findings,
+    policy: @|projection|::PackagePolicyBaseline,
+    registrations: @[u64],
+    callables: @[|baseline|::CallableSummary],
+    service_pool: @[u64],
+    capabilities: @[|baseline|::DangerousAuthorityRow],
+    slack: @[|baseline|::DangerousAuthoritySlackRow],
+    values: @[|projection|::EncodedValue],
+    spans: @[Payload],
+    pool: @mutable [u8],
+    payload_end: u64,
+    accepted: @[|merge|::AcceptanceRowRecord],
+    existing_package: bool8,
+    prior: |merge|::CheckedContextSummary,
+    current: |merge|::CheckedContextSummary,
+    budget: @mutable |limits|::Budget,
+    projected: @mutable [|projection|::ProjectedRow],
+    candidate: @mutable [|merge|::AcceptanceRowRecord],
+    changes: @mutable [|merge|::PolicyRowChangeRecord]
+) -> bool8 {
+    mutable builder: |projection|::RowSliceBuilder;
+    let ceilings: |projection|::RowLimits = |projection|::RowLimits {
+        maximum_rows: budget.limits.maximum_rows,
+        maximum_owned_bytes: budget.limits.maximum_projection_owned_bytes,
+        maximum_sequence_elements: budget.limits.maximum_projection_elements,
+        row_slot_bytes: 80u64
+    };
+    let valid: bool8 = !findings.failed && findings.compared < findings.expected && policy.target != 255u8 && review_profile(findings.target_id as u64) == policy.target
+        && payload_end <= pool.length && |merge|::occurrence_in_pool(@pool[..payload_end], @prior, accepted) && |merge|::occurrence_in_pool(
+        @pool[..payload_end],
+        @current,
+        @accepted[..0u64]
+    ) && ordered(@pool[..payload_end], accepted, 0u64) && current.present && (prior.present || accepted.length == 0u64) && spans.length == values.length
+        && policy.service_audits == registrations.length && policy.callables.count == callables.length && policy.dangerous_capabilities == capabilities.length
+        && policy.slack_uses == slack.length && |baseline|::validate_dangerous_capabilities_and_slack(
+        callables,
+        service_pool,
+        registrations,
+        capabilities,
+        slack
+    ) == |baseline|::BASELINE_OK && |projection|::build_package_policy_baseline(policy, values, true, ceilings, @mutable builder, projected) == |projection|::ERR_OK;
+    let count: u64 = builder.row_count;
+    let result: bool8 = match valid && count <= projected.length && count <= candidate.length && materialize(
+            pool,
+            payload_end,
+            payload_end,
+            values,
+            spans,
+            @projected[..count],
+            candidate,
+            0u64
+        ) && count <= candidate.length && canonical_order(@$pool, @mutable candidate[..count]) && |limits|::budget_charge_projected(
+            budget,
+            count,
+            builder.owned_bytes,
+            builder.sequence_elements
+        ) == |limits|::CMP_OK {
+        false -> false,
+        true -> {
+            let diff: |merge|::MergeRowsResult = |merge|::append_rows(
+                @$pool,
+                accepted,
+                @candidate[..count],
+                existing_package,
+                prior,
+                current,
+                budget,
+                changes,
+                0u64
+            );
+            match diff.status == |limits|::CMP_OK && diff.written <= changes.length && findings.compared < findings.expected {
+                false -> false,
+                true -> {
+                    findings.decision = findings.decision || needs_decision(@changes[..diff.written], 0u64);
+                    findings.compared = findings.compared + 1u64;
+                    true
+                }
+            }
+        }
+    };
+    findings.failed = !result;
+    result
+}
+
+machine store_digest(
+    pool: @mutable [u8],
+    location: u64,
+    digest: @[u8; 32],
+    index: u64
+) -> bool8
+    requires index <= 32u64
+    terminates by 32u64 - index
+{
+    match index < 32u64 && location < pool.length {
+        true -> {
+            pool[location] = digest[index];
+        },
+        false -> {}
+    };
+    transition {
+        index == 32u64 -> true,
+        index < 32u64 && location < pool.length -> store_digest(pool, location + 1u64, digest, index + 1u64),
+        _ -> false
+    }
+}
+
+// Digest order can differ from nominal order. Reorder records, never payloads.
+machine canonical_order(
+    pool: @[u8],
+    records: @mutable [|merge|::AcceptanceRowRecord]
+) -> bool8 {
+    let result: bool8 = match ordered(pool, @$records, 0u64) {
+        true -> true,
+        false -> {
+            build_heap_rows_slice(pool, records, records.length, records.length / 2u64);
+            drain_heap_rows_slice(pool, records, records.length);
+            ordered(pool, @$records, 0u64)
+        }
+    };
+    result
+}
+
+machine ordered(
+    pool: @[u8],
+    records: @[|merge|::AcceptanceRowRecord],
+    index: u64
+) -> bool8
+    requires index <= records.length
+    terminates by records.length - index
+{
+    let valid: bool8 = index == 0u64 || index == records.length || |merge|::acceptance_row_key_cmp(pool, @records[index - 1u64], @records[index]) == -1i8;
+    transition valid && index < records.length {
+        true -> ordered(pool, records, index + 1u64),
+        false -> valid
+    }
+}
+
+machine sift_down_row_slice(
+    pool: @[u8],
+    rows: @mutable [|merge|::AcceptanceRowRecord],
+    root_index: u64,
+    heap_size: u64
+)
+    requires heap_size <= rows.length && root_index < heap_size
+    terminates by heap_size - root_index
+{
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    let next: u64 = match root_index < remaining_after_root {
+        false -> root_index,
+        true -> {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                true -> {
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match |merge|::acceptance_row_key_cmp(pool, @rows[left_child], @rows[right_child]) == -1i8 {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            match heap_size - largest_child < heap_size - root_index && |merge|::acceptance_row_key_cmp(pool, @rows[root_index], @rows[largest_child]) == -1i8 {
+                false -> root_index,
+                true -> {
+                    let saved_row: |merge|::AcceptanceRowRecord = rows[root_index];
+                    rows[root_index] = rows[largest_child];
+                    rows[largest_child] = saved_row;
+                    largest_child
+                }
+            }
+        }
+    };
+    transition next > root_index && next < heap_size {
+        true -> sift_down_row_slice(pool, rows, next, heap_size),
+        false -> {}
+    }
+}
+
+machine build_heap_rows_slice(
+    pool: @[u8],
+    rows: @mutable [|merge|::AcceptanceRowRecord],
+    row_count: u64,
+    remaining: u64
+)
+    requires row_count <= rows.length && remaining <= row_count
+    terminates by remaining
+{
+    match remaining > 0u64 {
+        false -> {},
+        true -> {
+            let root_index: u64 = remaining - 1u64;
+            sift_down_row_slice(pool, rows, root_index, row_count);
+        }
+    };
+    transition remaining > 0u64 {
+        true -> build_heap_rows_slice(pool, rows, row_count, remaining - 1u64),
+        false -> {}
+    }
+}
+
+machine drain_heap_rows_slice(
+    pool: @[u8],
+    rows: @mutable [|merge|::AcceptanceRowRecord],
+    heap_size: u64
+)
+    requires heap_size <= rows.length
+    terminates by heap_size
+{
+    match heap_size > 1u64 {
+        false -> {},
+        true -> {
+            let last_index: u64 = heap_size - 1u64;
+            let saved_row: |merge|::AcceptanceRowRecord = rows[0u64];
+            rows[0u64] = rows[last_index];
+            rows[last_index] = saved_row;
+            sift_down_row_slice(pool, rows, 0u64, last_index);
+        }
+    };
+    transition heap_size > 1u64 {
+        true -> drain_heap_rows_slice(pool, rows, heap_size - 1u64),
+        false -> {}
+    }
+}

@@ -124,6 +124,16 @@ public machine text_compare(
     }
 }
 
+// Check the immutable prefix before a caller appends candidate key digests.
+// An accepted key must never refer to the space reserved for new keys.
+public machine occurrence_in_pool(
+    pool: @[u8],
+    context: @CheckedContextSummary,
+    records: @[AcceptanceRowRecord]
+) -> bool8 {
+    context_valid(pool, context) && rows_valid(pool, records, 0u64)
+}
+
 machine context_valid(
     text_pool: @[u8],
     context: @CheckedContextSummary
@@ -267,8 +277,7 @@ public machine append_rows(
     requires out_offset <= output.length
     ensures result.written <= output.length
 {
-    let inputs_ok: bool8 = context_valid(text_pool, @baseline_context) && context_valid(text_pool, @candidate_context) && rows_valid(text_pool, baseline, 0u64)
-        && rows_valid(text_pool, candidate, 0u64);
+    let inputs_ok: bool8 = occurrence_in_pool(text_pool, @baseline_context, baseline) && occurrence_in_pool(text_pool, @candidate_context, candidate);
     let occurrence_changed: bool8 = !checked_context_eq(text_pool, @baseline_context, @candidate_context);
     let outcome: MergeRowsResult = match !inputs_ok {
         true -> MergeRowsResult { status: |limits|::CMP_ERR_INVALID_INPUT, written: 0u64 },

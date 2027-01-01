@@ -492,7 +492,7 @@ machine execute(
             |usage|::packages_audit(true);
             |process_exit|::ProcessExit::exit_process(|command_policies|::USAGE_ERROR_EXIT);
         },
-        |invocation|::Invocation::PackagesAuditProject { has_project, project_length, details, offline, allow_network, allow_program_launch, build_dir_mapping_count, build_input_count, verbose } -> {
+        |invocation|::Invocation::PackagesAuditProject { has_project, project_length, details, offline, allow_network, allow_program_launch, build_dir_mapping_count as _, build_input_count as _, verbose } -> {
             match !has_project || project_length <= work.argument.length {
                 false -> {
                     |stderr|::ErrorConsole::write_line("omega: could not read a complete command-line argument");
@@ -518,8 +518,8 @@ machine execute(
                                 offline,
                                 allow_network,
                                 allow_program_launch,
-                                build_dir_mapping_count,
-                                build_input_count,
+                                @mutable arguments.build_directories,
+                                @work.inputs,
                                 verbose
                             )
                     }

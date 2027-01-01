@@ -1,3 +1,10 @@
+use {wire}/hashes/blake3.omg;
+use {review_evidence}/encoding/policy/service_row.omg;
+use target_policy.omg;
+use {review_evidence}/encoding/policy/policy_rows_encoding.omg as projection;
+use {review_evidence}/validation/baseline_validation.omg as baseline;
+use {package_manager_review_compare}/diff/limits.omg as change_limits;
+use {package_manager_review_compare}/diff/merge.omg as change_merge;
 use inspect.omg;
 use inspect_packages.omg;
 use policy/policy_authority_render.omg;
@@ -2386,10 +2393,10 @@ public machine test_inspect_packages_transaction_and_sources_orchestration(
     let span_app: |rendering|::TextSpan = append_pool_text(@mutable buffers.secondary_out_buf[0u64..512u64], @mutable pool_cursor, "app");
     let pool: @[u8] = @buffers.secondary_out_buf[0u64..512u64];
 
-    let target_arm: |inspect_packages|::TargetIdentityEntry = |inspect_packages|::TargetIdentityEntry { target_id: 1u32, identity_span: span_arm };
-    let target_x64: |inspect_packages|::TargetIdentityEntry = |inspect_packages|::TargetIdentityEntry { target_id: 2u32, identity_span: span_x64 };
-    let target_mac: |inspect_packages|::TargetIdentityEntry = |inspect_packages|::TargetIdentityEntry { target_id: 3u32, identity_span: span_mac };
-    let target_win: |inspect_packages|::TargetIdentityEntry = |inspect_packages|::TargetIdentityEntry { target_id: 4u32, identity_span: span_win };
+    let target_arm: |inspect_packages|::TargetIdentityEntry = |inspect_packages|::TargetIdentityEntry { target_id: 3u32, identity_span: span_arm };
+    let target_x64: |inspect_packages|::TargetIdentityEntry = |inspect_packages|::TargetIdentityEntry { target_id: 4u32, identity_span: span_x64 };
+    let target_mac: |inspect_packages|::TargetIdentityEntry = |inspect_packages|::TargetIdentityEntry { target_id: 6u32, identity_span: span_mac };
+    let target_win: |inspect_packages|::TargetIdentityEntry = |inspect_packages|::TargetIdentityEntry { target_id: 15u32, identity_span: span_win };
     let accepted: [|inspect_packages|::TargetIdentityEntry; 3] = [target_arm, target_x64, target_mac];
     let empty_request: [|inspect_packages|::TargetIdentityEntry; 0] = [];
     mutable selected_buffer: [|inspect_packages|::TargetIdentityEntry; 16];
@@ -2403,8 +2410,8 @@ public machine test_inspect_packages_transaction_and_sources_orchestration(
         pool,
         @mutable selected_buffer[..]
     );
-    assert_true(accepted_selection.status == |inspect_packages|::INSPECT_OK && accepted_selection.count == 3u64 && selected_buffer[0u64].target_id == 1u32
-        && selected_buffer[1u64].target_id == 2u32 && selected_buffer[2u64].target_id == 3u32);
+    assert_true(accepted_selection.status == |inspect_packages|::INSPECT_OK && accepted_selection.count == 3u64 && selected_buffer[0u64].target_id == 3u32
+        && selected_buffer[1u64].target_id == 4u32 && selected_buffer[2u64].target_id == 6u32);
 
     let host_selection: |inspect_packages|::SelectTargetsResult = |inspect|::inspect_select_targets_into(
         @empty_request[..],
@@ -2415,7 +2422,7 @@ public machine test_inspect_packages_transaction_and_sources_orchestration(
         pool,
         @mutable selected_buffer[..]
     );
-    assert_true(host_selection.status == |inspect_packages|::INSPECT_OK && host_selection.count == 1u64 && selected_buffer[0u64].target_id == 2u32);
+    assert_true(host_selection.status == |inspect_packages|::INSPECT_OK && host_selection.count == 1u64 && selected_buffer[0u64].target_id == 4u32);
     assert_true(|inspect|::inspect_select_targets_into(@empty_request[..], false, @accepted[0u64..0u64], false, target_x64, pool, @mutable selected_buffer[..]).status == |inspect_packages|::INSPECT_ERR_NO_HOST_PROFILE);
 
     let unsorted_request: [|inspect_packages|::TargetIdentityEntry; 3] = [target_mac, target_arm, target_x64];
@@ -2428,8 +2435,8 @@ public machine test_inspect_packages_transaction_and_sources_orchestration(
         pool,
         @mutable selected_buffer[..]
     );
-    assert_true(sorted_selection.status == |inspect_packages|::INSPECT_OK && sorted_selection.count == 3u64 && selected_buffer[0u64].target_id == 1u32
-        && selected_buffer[1u64].target_id == 2u32 && selected_buffer[2u64].target_id == 3u32);
+    assert_true(sorted_selection.status == |inspect_packages|::INSPECT_OK && sorted_selection.count == 3u64 && selected_buffer[0u64].target_id == 3u32
+        && selected_buffer[1u64].target_id == 4u32 && selected_buffer[2u64].target_id == 6u32);
 
     let duplicate_request: [|inspect_packages|::TargetIdentityEntry; 3] = [target_x64, target_arm, target_x64];
     assert_true(|inspect|::inspect_select_targets_into(@duplicate_request[..], true, @accepted[..], true, target_x64, pool, @mutable selected_buffer[..]).status == |inspect_packages|::INSPECT_ERR_DUPLICATE_TARGET);
@@ -2443,7 +2450,7 @@ public machine test_inspect_packages_transaction_and_sources_orchestration(
         pool,
         @mutable selected_buffer[..]
     );
-    assert_true(missing_selection.status == |inspect_packages|::INSPECT_ERR_TARGET_NOT_IN_LOCK && missing_selection.offending_target_id == 4u32);
+    assert_true(missing_selection.status == |inspect_packages|::INSPECT_ERR_TARGET_NOT_IN_LOCK && missing_selection.offending_target_id == 15u32);
 
     assert_true(|inspect_packages|::select_root_capture_mode(|inspect_packages|::SNAPSHOT_CAPTURE_NONE) == |inspect_packages|::CAPTURE_MODE_DISCOVERED);
     assert_true(|inspect_packages|::select_root_capture_mode(|inspect_packages|::SNAPSHOT_CAPTURE_SCOPED) == |inspect_packages|::CAPTURE_MODE_SCOPED);
@@ -2523,7 +2530,7 @@ public machine test_inspect_packages_transaction_and_sources_orchestration(
         @mutable state_targets[..],
         @mutable header
     );
-    assert_true(ok_begin.status == |inspect_packages|::INSPECT_OK && ok_begin.target_count == 2u64 && state_targets[0u64].target_id == 1u32 && state_targets[1u64].target_id == 2u32);
+    assert_true(ok_begin.status == |inspect_packages|::INSPECT_OK && ok_begin.target_count == 2u64 && state_targets[0u64].target_id == 3u32 && state_targets[1u64].target_id == 4u32);
 
     let root_graph: |package_report_render|::GraphSummary = |package_report_render|::GraphSummary {
         root_name: span_app,
@@ -2555,8 +2562,7 @@ public machine test_inspect_packages_transaction_and_sources_orchestration(
         sources_identity_token: 777u64,
         has_accepted_baseline: true,
         local_graph_matches: true,
-        fresh_review_succeeded: true,
-        target_requires_decision: true,
+        findings: service_review(false, true),
         unavailable_reason_span: span_drift,
         has_explicit_unavailable_reason: false
     };
@@ -2581,7 +2587,7 @@ public machine test_inspect_packages_transaction_and_sources_orchestration(
 
     review_input.target = target_x64;
     review_input.local_graph_matches = false;
-    review_input.target_requires_decision = false;
+    review_input.findings = service_review(true, true);
     review_input.has_explicit_unavailable_reason = true;
     let target_one_result: |inspect_packages|::ReviewTargetResult = review_empty_target(
         @mutable header,
@@ -3359,4 +3365,204 @@ public machine test_policy_renderers_atomicity_and_escaping_hardening(
     );
     assert_true(baseline_short.failed && baseline_short.error_code == |package_report|::REPORT_ERR_BYTE_LIMIT && baseline_short.writer.len == 0u64
         && all_bytes_equal(@buffers.out_buf[0u64..1024u64], 165u8, 0u64));
+}
+
+// One Product occurrence, with and without a root service registration.
+// The accepted twin compares the exact row produced by the first inspection.
+machine service_review(
+    accepted: bool8,
+    registered: bool8
+) -> |target_policy|::Findings
+    crashes? Trap
+{
+    let activation: |projection|::Activation = |projection|::Activation { package: 7u64, target: 0u8 };
+    let count: u64 = match registered {
+        true -> 1u64,
+        false -> 0u64
+    };
+    let policy: |projection|::PackagePolicyBaseline = |projection|::PackagePolicyBaseline {
+        schema_version: |projection|::PACKAGE_POLICY_BASELINE_VERSION,
+        package: 7u64,
+        target: 0u8,
+        callables: |projection|::Callables { activation: activation, .. },
+        selected_providers: activation,
+        terminal_permissions: |projection|::TerminalPermissions { activation: activation, .. },
+        representation: |projection|::Representation { activation: activation, .. },
+        service_audits: count,
+        ..
+    };
+    let identities: [u64; 1] = [20u64];
+    let empty_callables: [|baseline|::CallableSummary; 0] = [];
+    let empty_capabilities: [|baseline|::DangerousAuthorityRow; 0] = [];
+    let empty_slack: [|baseline|::DangerousAuthoritySlackRow; 0] = [];
+    mutable pool: [u8; 1024];
+    mutable package_digest: [u8; 32];
+    mutable source_digest: [u8; 32];
+    source_digest[0] = 1u8;
+    let encoded: |service_row|::ServiceRow = |service_row|::encode(
+        @package_digest[..],
+        "omega.target-profile.v1:linux_arm64",
+        true,
+        @source_digest[..],
+        "Declassification",
+        0u64,
+        @mutable pool[..]
+    );
+    assert_true(encoded.ok);
+    mutable values: [|projection|::EncodedValue; 4];
+    values[0].kind = |projection|::KIND_HEADER;
+    values[1].kind = |projection|::KIND_SELECTED_PROVIDER_ASSOCIATION;
+    values[2].kind = |projection|::KIND_REPRESENTATION_TARGET;
+    values[3] = encoded.value;
+    mutable spans: [|target_policy|::Payload; 4];
+    spans[3] = |target_policy|::Payload {
+        key: encoded.key_start,
+        binary: 0u64,
+        text: encoded.text_start
+    };
+    mutable budget: |change_limits|::Budget = |change_limits|::budget_new(|change_limits|::default_limits());
+    mutable projected: [|projection|::ProjectedRow; 1];
+    mutable candidate: [|change_merge|::AcceptanceRowRecord; 1];
+    mutable changes: [|change_merge|::PolicyRowChangeRecord; 1];
+    mutable findings: |target_policy|::Findings = |target_policy|::Findings { target_id: 3u32, expected: 1u64, .. };
+    let current: |change_merge|::CheckedContextSummary = |change_merge|::CheckedContextSummary { present: true, target_start: 69u64, target_len: 35u64, .. };
+    mutable prior: [|change_merge|::AcceptanceRowRecord; 1];
+    assert_true(count <= 1u64);
+    match count <= 1u64 {
+        true -> {
+            assert_true(|target_policy|::compare_occurrence(
+                @mutable findings,
+                @policy,
+                @identities[..count],
+                @empty_callables[..],
+                @identities[..0u64],
+                @empty_capabilities[..],
+                @empty_slack[..],
+                @values[..3u64 + count],
+                @spans[..3u64 + count],
+                @mutable pool[..],
+                encoded.end,
+                @prior[..0u64],
+                false,
+                |change_merge|::empty_context(),
+                current,
+                @mutable budget,
+                @mutable projected[..],
+                @mutable candidate[..],
+                @mutable changes[..]
+            ));
+            match accepted {
+                false -> {},
+                true -> {
+                    prior[0] = candidate[0];
+                    findings = |target_policy|::Findings { target_id: 3u32, expected: 1u64, .. };
+                    assert_true(|target_policy|::compare_occurrence(
+                        @mutable findings,
+                        @policy,
+                        @identities[..count],
+                        @empty_callables[..],
+                        @identities[..0u64],
+                        @empty_capabilities[..],
+                        @empty_slack[..],
+                        @values[..3u64 + count],
+                        @spans[..3u64 + count],
+                        @mutable pool[..],
+                        encoded.end +| 32u64,
+                        @prior[..count],
+                        true,
+                        current,
+                        current,
+                        @mutable budget,
+                        @mutable projected[..],
+                        @mutable candidate[..],
+                        @mutable changes[..]
+                    ));
+                }
+            };
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    findings
+}
+
+public machine test_target_service_decisions(
+    _buffers: @mutable ReviewInspectTestBufs
+)
+    satisfies ReviewInspectTests::run
+    crashes? Trap
+{
+    let ordinary: |target_policy|::Findings = service_review(false, false);
+    let subscribed: |target_policy|::Findings = service_review(false, true);
+    let accepted: |target_policy|::Findings = service_review(true, true);
+    assert_true(|target_policy|::complete(ordinary, 3u32) && !ordinary.decision);
+    assert_true(|target_policy|::complete(subscribed, 3u32) && subscribed.decision);
+    assert_true(|target_policy|::complete(accepted, 3u32) && !accepted.decision);
+    assert_true(!|target_policy|::complete(accepted, 4u32));
+    mutable partial: |target_policy|::Findings = accepted;
+    partial.expected = 2u64;
+    assert_true(!|target_policy|::complete(partial, 3u32));
+}
+
+// Rust packages update --target linux_x86_64, schema 82.
+machine matches_oracle(
+    bytes: @[u8],
+    expected: @[u8],
+    index: u64
+) -> bool8
+    requires index <= bytes.length
+    terminates by bytes.length - index
+{
+    transition {
+        bytes.length != expected.length -> false,
+        index == bytes.length -> true,
+        index < bytes.length && index < expected.length && bytes[index] == expected[index] -> matches_oracle(bytes, expected, index + 1u64),
+        _ -> false
+    }
+}
+
+public machine test_registered_service_wire(
+    _buffers: @mutable ReviewInspectTestBufs
+)
+    satisfies ReviewInspectTests::run
+    crashes? Trap
+{
+    let package_digest: [u8; 32] = [
+        159u8, 130u8, 167u8, 54u8, 163u8, 76u8, 31u8, 148u8, 227u8, 245u8, 228u8, 47u8, 174u8, 44u8, 221u8, 94u8, 242u8, 41u8, 1u8, 241u8, 204u8, 28u8, 126u8,
+        230u8, 56u8, 17u8, 164u8, 248u8, 72u8, 205u8, 150u8, 23u8
+    ];
+    let source_digest: [u8; 32] = [
+        117u8, 141u8, 100u8, 122u8, 230u8, 51u8, 160u8, 241u8, 215u8, 160u8, 66u8, 43u8, 197u8, 131u8, 216u8, 146u8, 221u8, 6u8, 91u8, 149u8, 212u8, 226u8,
+        128u8, 16u8, 218u8, 248u8, 74u8, 15u8, 144u8, 171u8, 70u8, 221u8
+    ];
+    let expected: @[u8] = "omega_package_policy_row_text 1\nfield binary_format {\n  fixed \"OMEGA-PACKAGE-POLICY-ROW\\x00\"\n}\nfield row_schema {\n  u16 82\n}\nfield baseline_schema {\n  u16 82\n}\nfield package {\n  digest 9f82a736a34c1f94e3f5e42fae2cdd5ef22901f1cc1c7ee63811a4f848cd9617\n}\nfield target {\n  string \"omega.target-profile.v1:linux_x86_64\"\n}\nfield kind {\n  tag service_audit 23\n}\nfield initial_requires_decision {\n  bool true\n}\nfield update_requires_decision {\n  bool true\n}\nfield audit_recommended_when_present {\n  bool true\n}\nfield audit_recommended_on_change {\n  bool true\n}\nfield value {\n  field owner {\n    tag toolchain_source 1\n    field source_digest {\n      digest 758d647ae633a0f1d7a0422bc583d892dd065b95d4e28010daf84a0f90ab46dd\n    }\n  }\n  field path {\n    string \"Declassification\"\n  }\n}\n";
+    mutable pool: [u8; 1024];
+    let encoded: |service_row|::ServiceRow = |service_row|::encode(
+        @package_digest[..],
+        "omega.target-profile.v1:linux_x86_64",
+        true,
+        @source_digest[..],
+        "Declassification",
+        0u64,
+        @mutable pool[..]
+    );
+    assert_true(encoded.ok && encoded.key_start == 110u64 && encoded.text_start == 167u64 && encoded.end == 942u64);
+    let expected_key: [u8; 32] = [
+        184u8, 104u8, 124u8, 215u8, 172u8, 102u8, 84u8, 162u8, 217u8, 63u8, 98u8, 24u8, 128u8, 31u8, 5u8, 25u8, 8u8, 105u8, 145u8, 119u8, 188u8, 178u8, 38u8,
+        37u8, 149u8, 51u8, 61u8, 29u8, 157u8, 125u8, 229u8, 70u8
+    ];
+    let digest: [u8; 32] = |blake3|::hash(@pool[110u64..167u64]).bytes;
+    assert_true(matches_oracle(@digest[..], @expected_key[..], 0u64));
+    assert_true(matches_oracle(@pool[167u64..942u64], expected, 0u64));
+    let truncated: |service_row|::ServiceRow = |service_row|::encode(
+        @package_digest[..],
+        "omega.target-profile.v1:linux_x86_64",
+        true,
+        @source_digest[..],
+        "Declassification",
+        0u64,
+        @mutable pool[..941u64]
+    );
+    assert_true(!truncated.ok);
 }

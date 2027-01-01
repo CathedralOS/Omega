@@ -8,9 +8,15 @@
 // so the command runs cleanly under Linux's default 8 MiB stack limit.
 
 use commands/packages/build_edit.omg;
+use project_build/inputs/host_target.omg as hosted;
 use commands/packages/git_host.omg;
 use commands/packages/recovery.omg as publication;
 use arguments/build_inputs.omg as capture;
+use arguments/directory_inputs.omg;
+use commands/run/directories.omg as mapped;
+use project_build/inputs/build_inputs.omg as selected_inputs;
+use project_build/planning/staged_entry.omg as staged;
+use {omega_package_manager}/driver/staged_entry.omg as entry_path;
 use {omega_package_manager}/driver/planning/command_plan.omg as planning;
 use {omega_package_manager}/driver/review/build_edit.omg as edit;
 use {wire}/record_views.omg as views;
@@ -477,97 +483,107 @@ machine report_lock_audit_failure(
     code
 }
 
-machine audit_missing_lock_via_review_driver(
+machine audit_files_unchanged(
+    project_path: @[u8],
+    before: @[u8],
+    had_lock: bool8,
+    before_lock_length: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+{
+    let unchanged: bool8 = match |dynamic_buffer|::allocate_zeroed::<u8>(before.length) {
+        |dynamic_buffer|::CreateOutcome::Failed -> false,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable after: |dynamic_buffer|::DynamicBuffer<u8> = move buffer;
+            let observed: |publication|::AuditSnapshot = blocks? |publication|::audit_snapshot(
+                project_path,
+                |dynamic_buffer|::as_mut_slice::<u8>(@mutable after)
+            );
+            let equal: bool8 = match observed {
+                |publication|::AuditSnapshot::Ready { has_lock, lock_length, build_length } ->
+                    had_lock == has_lock && before_lock_length == lock_length && lock_length <= before.length && build_length == before.length - lock_length
+                        && |slice_operations|::bytes_equal(before, |dynamic_buffer|::as_slice::<u8>(@after)),
+                _ -> false
+            };
+            |dynamic_buffer|::release::<u8>(move after);
+            equal
+        }
+    };
+    unchanged
+}
+
+machine render_project_audit(
+    scratch: @mutable |pm_inspect_driver|::InspectDriverScratch,
     profiles: @[u8],
+    has_lock: bool8,
+    lock_bytes: @[u8],
+    include_details: bool8
+) -> |pm_lock_audit|::LockAuditReportOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let maximum: u64 = |package_manager|::pm_review_maximum_report_bytes();
+    let allocation_failed: |pm_lock_audit|::LockAuditReportOutcome = |pm_lock_audit|::LockAuditReportOutcome {
+        status: |pm_lock_audit|::LOCK_AUDIT_ERR_ALLOCATION,
+        ..
+    };
+    let outcome: |pm_lock_audit|::LockAuditReportOutcome = match |dynamic_buffer|::allocate_zeroed::<u64>(profiles.length) {
+        |dynamic_buffer|::CreateOutcome::Failed -> allocation_failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable ids: |dynamic_buffer|::DynamicBuffer<u64> = move buffer;
+            let target_ids: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable ids);
+            let result: |pm_lock_audit|::LockAuditReportOutcome = match profiles.length <= target_ids.length {
+                false -> allocation_failed,
+                true -> {
+                    fill_requested_target_ids(profiles, target_ids, 0u64);
+                    match has_lock {
+                        true -> |package_manager|::pm_review_audit_omega_lock_v4(scratch, lock_bytes, @target_ids[..profiles.length], include_details, maximum),
+                        false -> {
+                            let host_id: u64 = |package_driver|::parse_target_profile_id(|profile|::profile_identity(|hosted|::HostTarget::profile()));
+                            |package_manager|::pm_review_audit_missing_lock(scratch, @target_ids[..profiles.length], host_id, include_details, maximum)
+                        }
+                    }
+                }
+            };
+            |dynamic_buffer|::release::<u64>(move ids);
+            result
+        }
+    };
+    outcome
+}
+
+machine audit_observed_project(
+    profiles: @[u8],
+    project_path: @[u8],
+    pair: @[u8],
+    has_lock: bool8,
+    lock_length: u64,
     include_details: bool8,
     verbose: bool8
 ) -> i32
-    reaches |virtual_memory|::OsPageMemory + |process|::StandardOutput + |process|::StandardError
+    requires lock_length <= pair.length
+    reaches |virtual_memory|::OsPageMemory + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
 {
     let code: i32 = match |package_manager|::pm_review_inspect_scratch_create() {
         |pm_inspect_driver|::InspectScratchCreateOutcome::AllocationFailed -> audit_error("virtual memory allocation failed", verbose),
         |pm_inspect_driver|::InspectScratchCreateOutcome::Ok { scratch as raw_scratch } -> {
             mutable scratch: |pm_inspect_driver|::InspectDriverScratch = move raw_scratch;
-            let target_identity: @[u8] = match profiles.length == 1u64 {
-                true -> |profile|::profile_identity(profiles[0u64]),
-                false -> "all"
-            };
-            let rendered: |pm_lock_audit|::LockAuditReportOutcome = |package_manager|::pm_review_audit_missing_lock(
-                @mutable scratch,
-                target_identity,
-                include_details,
-                |package_manager|::pm_review_maximum_report_bytes()
-            );
-            let status: i32 = match rendered.status == |pm_lock_audit|::LOCK_AUDIT_OK {
-                false -> audit_error("cannot render missing-lock inspection report", verbose),
-                true -> {
+            let lock_bytes: @[u8] = @pair[..lock_length];
+            let result: |pm_lock_audit|::LockAuditReportOutcome = render_project_audit(@mutable scratch, profiles, has_lock, lock_bytes, include_details);
+            let status: i32 = match {
+                result.status != |pm_lock_audit|::LOCK_AUDIT_OK -> report_lock_audit_failure(result, profiles, lock_bytes, verbose),
+                !blocks? audit_files_unchanged(project_path, pair, has_lock, lock_length) ->
+                    audit_error("project build.omg or omega.lock changed during inspection; rerun the command", verbose),
+                _ -> {
                     let report_bytes: @[u8] = |package_manager|::pm_review_inspect_report_bytes(@scratch);
                     write_stdout_chunks(report_bytes, 0u64);
-                    |command_policies|::package_audit_exit_status(true, true)
+                    |command_policies|::package_audit_exit_status(result.complete, result.requires_decision)
                 }
             };
             |package_manager|::pm_review_inspect_scratch_release(move scratch);
-            status
-        }
-    };
-    code
-}
-
-machine populate_requested_target_ids_buf(
-    profiles: @[u8],
-    target_ids: @mutable |dynamic_buffer|::DynamicBuffer<u64>
-)
-    reaches none
-{
-    let ids_mut: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(target_ids);
-    match profiles.length <= ids_mut.length {
-        true -> fill_requested_target_ids(profiles, ids_mut, 0u64),
-        false -> {}
-    };
-}
-
-machine audit_ready_lock_via_review_driver(
-    profiles: @[u8],
-    lock_bytes: @[u8],
-    include_details: bool8,
-    verbose: bool8
-) -> i32
-    reaches |virtual_memory|::OsPageMemory + |process|::StandardOutput + |process|::StandardError
-{
-    let req_alloc_len: u64 = match profiles.length > 0u64 {
-        true -> profiles.length,
-        false -> 1u64
-    };
-    let code: i32 = match |dynamic_buffer|::allocate_zeroed::<u64>(req_alloc_len) {
-        |dynamic_buffer|::CreateOutcome::Failed -> audit_error("virtual memory allocation failed", verbose),
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_ids } -> {
-            mutable target_ids: |dynamic_buffer|::DynamicBuffer<u64> = move raw_ids;
-            populate_requested_target_ids_buf(profiles, @mutable target_ids);
-            let status: i32 = match |package_manager|::pm_review_inspect_scratch_create() {
-                |pm_inspect_driver|::InspectScratchCreateOutcome::AllocationFailed -> audit_error("virtual memory allocation failed", verbose),
-                |pm_inspect_driver|::InspectScratchCreateOutcome::Ok { scratch as raw_scratch } -> {
-                    mutable scratch: |pm_inspect_driver|::InspectDriverScratch = move raw_scratch;
-                    let ids_view: @[u64] = |dynamic_buffer|::as_slice::<u64>(@target_ids);
-                    let result: |pm_lock_audit|::LockAuditReportOutcome = |package_manager|::pm_review_audit_omega_lock_v4(
-                        @mutable scratch,
-                        lock_bytes,
-                        @ids_view[0u64..profiles.length],
-                        include_details,
-                        |package_manager|::pm_review_maximum_report_bytes()
-                    );
-                    let audit_status: i32 = match result.status == |pm_lock_audit|::LOCK_AUDIT_OK {
-                        false -> report_lock_audit_failure(result, profiles, lock_bytes, verbose),
-                        true -> {
-                            let report_bytes: @[u8] = |package_manager|::pm_review_inspect_report_bytes(@scratch);
-                            write_stdout_chunks(report_bytes, 0u64);
-                            |command_policies|::package_audit_exit_status(true, false)
-                        }
-                    };
-                    |package_manager|::pm_review_inspect_scratch_release(move scratch);
-                    audit_status
-                }
-            };
-            |dynamic_buffer|::release::<u64>(move target_ids);
             status
         }
     };
@@ -606,7 +622,6 @@ machine audit_project_with_storage(
                 true -> audit_error("omega.lock is present without build.omg", verbose),
                 false -> audit_error("missing build.omg in project directory", verbose)
             },
-        |publication|::AuditSnapshot::MissingLock -> audit_missing_lock_via_review_driver(profiles, include_details, verbose),
         |publication|::AuditSnapshot::NeedsStorage { required } -> {
             let current: u64 = |dynamic_buffer|::len::<u8>(storage);
             match required > current && |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(storage, required) {
@@ -614,11 +629,20 @@ machine audit_project_with_storage(
                 true -> blocks? audit_project_with_storage(profiles, project_path, include_details, verbose, storage)
             }
         },
-        |publication|::AuditSnapshot::Ready { length } -> {
-            let lockfile_bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(storage);
-            match length <= lockfile_bytes.length {
-                false -> audit_error("omega.lock exceeds buffer capacity", verbose),
-                true -> audit_ready_lock_via_review_driver(profiles, @lockfile_bytes[0u64..length], include_details, verbose)
+        |publication|::AuditSnapshot::Ready { has_lock, lock_length, build_length } -> {
+            let bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(storage);
+            match lock_length <= bytes.length && build_length <= bytes.length - lock_length {
+                false -> audit_error("project files exceed buffer capacity", verbose),
+                true ->
+                    blocks? audit_observed_project(
+                        profiles,
+                        project_path,
+                        @bytes[..lock_length + build_length],
+                        has_lock,
+                        lock_length,
+                        include_details,
+                        verbose
+                    )
             }
         }
     };
@@ -1776,25 +1800,26 @@ public machine run_project_audit(
     offline: bool8,
     allow_network: bool8,
     allow_program_launch: bool8,
-    build_dir_mapping_count: u64,
-    build_input_count: u64,
+    directories: @mutable |directory_inputs|::Scope,
+    inputs: @|capture|::Inventory,
     verbose: bool8
 )
-    reaches |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    reaches |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort
 {
-    match |cli_subcommands|::admit_package_audit_grants(
-            has_project,
-            project_path.length,
-            offline,
-            allow_network,
-            allow_program_launch,
-            build_dir_mapping_count,
-            build_input_count
-        ) {
+    let policy: |cli_subcommands|::PackageGrantPolicy = |cli_subcommands|::admit_package_audit_grants(
+        has_project,
+        project_path.length,
+        offline,
+        allow_network,
+        allow_program_launch,
+        directories.header.count,
+        inputs.count
+    );
+    match policy {
         |cli_subcommands|::PackageGrantPolicy::InvalidProjectPath -> {
             write_stderr_diagnostic_line("cannot inspect packages: ", "--project requires a non-empty path", verbose);
             |process_exit|::ProcessExit::exit_process(|command_policies|::USAGE_ERROR_EXIT);
@@ -1811,30 +1836,83 @@ public machine run_project_audit(
             write_stderr_diagnostic_line("cannot inspect packages: ", "invalid Build input combination", verbose);
             |process_exit|::ProcessExit::exit_process(|command_policies|::USAGE_ERROR_EXIT);
         },
-        |cli_subcommands|::PackageGrantPolicy::BuildInputsRequireRootCapture -> {
-            write_stderr_diagnostic_line(
-                "cannot inspect packages: ",
-                "--build-input and --optional-build-input require hosted root Build source capture",
-                verbose
-            );
-            |process_exit|::ProcessExit::exit_process(1);
-        },
-        |cli_subcommands|::PackageGrantPolicy::Admitted -> {
-            // Hosted lockfile inspection exercises zero network, program-launch,
-            // and mapped-directory operations, strictly within admitted ceilings.
-            let effective_path: @[u8] = match has_project {
-                true -> project_path,
-                false -> "."
-            };
-            let exit_code: i32 = blocks? audit_project_in_scratch(profiles, effective_path, include_details, verbose);
-            match exit_code == 0i32 {
-                true -> {},
-                false -> {
-                    |process_exit|::ProcessExit::exit_process(exit_code);
+        |cli_subcommands|::PackageGrantPolicy::BuildInputsRequireRootCapture ->
+            blocks? inspect_selected_project(profiles, project_path, has_project, include_details, inputs, directories, verbose),
+        |cli_subcommands|::PackageGrantPolicy::Admitted ->
+            blocks? inspect_selected_project(profiles, project_path, has_project, include_details, inputs, directories, verbose)
+    };
+}
+
+machine inspect_selected_project(
+    profiles: @[u8],
+    project_path: @[u8],
+    has_project: bool8,
+    include_details: bool8,
+    inputs: @|capture|::Inventory,
+    directories: @mutable |directory_inputs|::Scope,
+    verbose: bool8
+)
+    reaches |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let root: @[u8] = match has_project {
+        true -> project_path,
+        false -> "."
+    };
+    let requested: bool8 = directories.header.count != 0u64;
+    let installation: |mapped|::Installation = blocks? |mapped|::install(directories);
+    let code: i32 = match {
+        requested && !(installation in |mapped|::Installation::Ready) -> audit_error("cannot open the requested Build directories", verbose),
+        inputs.count != 0u64 && !(blocks? admit_audit_inventory(root, inputs)) -> audit_error("cannot select the requested root Build inputs", verbose),
+        _ -> blocks? audit_project_in_scratch(profiles, root, include_details, verbose)
+    };
+    |mapped|::finish(move installation);
+    match code == 0i32 {
+        true -> {},
+        false -> |process_exit|::ProcessExit::exit_process(code)
+    };
+}
+
+// Canonicalize only the project parent. The compiler's inventory admission
+// checks every required member, directory and link and requires build.omg
+// itself to be in the caller's selection.
+machine admit_audit_inventory(
+    root: @[u8],
+    inputs: @|capture|::Inventory
+) -> bool8
+    reaches |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+{
+    let host: u8 = |hosted|::HostTarget::profile();
+    let windows: bool8 = host == |profile|::PROFILE_WINDOWS_X64 || host == |profile|::PROFILE_WINDOWS_ARM64;
+    let admitted: bool8 = match allocate_bytes_buffer(root.length +| 10u64 +| INITIAL_AUDIT_PATH_BYTES) {
+        |dynamic_buffer|::CreateOutcome::Failed -> false,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable paths: |dynamic_buffer|::DynamicBuffer<u8> = move buffer;
+            let bytes: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable paths);
+            let accepted: bool8 = match root.length < bytes.length && 10u64 <= bytes.length - root.length {
+                false -> false,
+                true -> {
+                    copy_bytes_at(bytes, 0u64, root, 0u64);
+                    copy_bytes_at(bytes, root.length, "/build.omg", 0u64);
+                    let end: u64 = root.length + 10u64;
+                    let entry: @[u8] = @bytes[..end];
+                    let parts: |entry_path|::StagedEntry = |entry_path|::staged_entry(entry, windows);
+                    let canonical: @mutable [u8] = @mutable bytes[end..];
+                    let prepared: |staged|::Preparation = blocks? |staged|::prepare(parts, entry, windows, canonical);
+                    let result: |selected_inputs|::Admission = blocks? |selected_inputs|::admit(inputs, prepared, canonical, |selected_inputs|::Mode::Build);
+                    (result in |selected_inputs|::Admission::Selected) && (prepared in |staged|::Preparation::Ready)
                 }
             };
+            |dynamic_buffer|::release::<u8>(move paths);
+            accepted
         }
     };
+    admitted
 }
 
 machine run_source_audit_in_slots(
