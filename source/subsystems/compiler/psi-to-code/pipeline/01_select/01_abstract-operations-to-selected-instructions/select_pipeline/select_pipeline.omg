@@ -2239,6 +2239,160 @@ machine select_field_memory_op(
     outcome
 }
 
+// The wide definition is the address of a private, limb-aligned frame slot.
+// Validate the whole span before publishing any instruction for this site.
+machine select_wide_constant(
+    words: @[u32],
+    active: u64,
+    operation: @|abstract_ir|::AbstractOperationEntry,
+    operation_index: u64,
+    state: @mutable BlockSelectionState,
+    output_selected: @mutable |selected_ir|::SelectedInstructionProgram,
+    selected_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    selected_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    selected_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    selected_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    selected_argument_virtual_registers: @mutable [u64],
+    selected_argument_parameter_bits: @mutable [u16],
+    b_use_owner: @mutable [u32],
+    b_defined: @mutable [bool8],
+    b_count_block: @mutable [u32],
+    b_use_counts: @mutable [u64]
+) -> u32
+    requires operation.result_value_id < |selected_ir|::VREG_ID_END
+    requires b_use_owner.length >= b_defined.length
+        && b_defined.length > 0u64
+        && b_defined.length <= |selected_ir|::VREG_ID_END
+        && b_count_block.length >= b_defined.length
+        && b_use_counts.length >= b_defined.length
+{
+    let span: |abstract_ir|::WideIntegerSpan = operation.wide;
+    let count: u64 = span.limbs as u64;
+    let start: u64 = span.start as u64;
+    let result_id: u64 = operation.result_value_id;
+    let cursor: u64 = output_selected.instruction_count;
+    let status: u32 = match {
+        result_id == 0 || operation.register_class != |selected_ir|::SEL_REG_CLASS_GPR64 || operation.has_immediate || operation.immediate_magnitude != 0 || operation.immediate_negative || operation.obligation != 0 || operation.left_value_id != 0 || operation.right_value_id != 0 || operation.third_value_id != 0 || operation.arguments.count != 0 || operation.local_storage_bytes != 0 || operation.result_field_count != 0 || !|abstract_ir|::wide_integer_limbs_valid(operation.result_scalar_type, span, words, active) ->
+            |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND,
+        cursor > selected_instructions.length || count * 2 + 1 > selected_instructions.length - cursor || !note_vreg_defined(state, result_id, b_use_owner, b_defined, b_count_block, b_use_counts) || state.highest_vreg >= |selected_ir|::VREG_ID_END || count > |selected_ir|::VREG_ID_END - state.highest_vreg ->
+            |selected_ir|::SELECT_REFUSAL_CAPACITY,
+        !append_frame_address(output_selected, selected_functions, selected_blocks, selected_instructions, selected_terminators, si_trapping, selected_argument_virtual_registers, selected_argument_parameter_bits, result_id, (span.limbs as u32) * 8) ->
+            |selected_ir|::SELECT_REFUSAL_CAPACITY,
+        emit_wide_limbs(words, start, count, 0, result_id as u16, state, output_selected, selected_functions, selected_blocks, selected_instructions, selected_terminators, si_trapping, selected_argument_virtual_registers, selected_argument_parameter_bits) ->
+            |selected_ir|::SELECT_OK,
+        _ -> |selected_ir|::SELECT_REFUSAL_CAPACITY
+    };
+    transition status == |selected_ir|::SELECT_OK {
+        true -> status,
+        false ->
+            record_select_refusal(
+                output_selected,
+                selected_functions,
+                selected_blocks,
+                selected_instructions,
+                selected_terminators,
+                si_trapping,
+                selected_argument_virtual_registers,
+                selected_argument_parameter_bits,
+                status,
+                operation_index
+            )
+    }
+}
+
+machine emit_wide_limbs(
+    words: @[u32],
+    start: u64,
+    count: u64,
+    index: u64,
+    address: u16,
+    state: @mutable BlockSelectionState,
+    output_selected: @mutable |selected_ir|::SelectedInstructionProgram,
+    selected_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    selected_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    selected_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    selected_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    selected_argument_virtual_registers: @mutable [u64],
+    selected_argument_parameter_bits: @mutable [u16]
+) -> bool8
+    requires index <= count && count <= 65535 && start <= 4294967295
+    terminates by count - index
+{
+    let offset: u64 = start + index * 2;
+    let emitted: bool8 = match {
+        index == count -> true,
+        offset >= words.length || words.length - offset < 2 -> false,
+        _ -> {
+            let temporary: u64 = alloc_scratch_vreg(state);
+            match temporary < |selected_ir|::VREG_ID_END {
+                false -> false,
+                true -> {
+                    let load: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
+                        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+                        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+                        destination_vreg: temporary as u16,
+                        immediate_value: |abstract_ir|::wide_limb(words, offset),
+                        ..
+                    };
+                    let store: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
+                        opcode: |selected_ir|::SEL_OP_STORE_MEM,
+                        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+                        source_left_vreg: address,
+                        source_right_vreg: temporary as u16,
+                        memory_offset: (index as u32) * 8,
+                        memory_width_bytes: 8,
+                        memory_offset_folded: true,
+                        ..
+                    };
+                    match |word|::append(
+                            output_selected,
+                            selected_functions,
+                            selected_blocks,
+                            selected_instructions,
+                            selected_terminators,
+                            si_trapping,
+                            selected_argument_virtual_registers,
+                            selected_argument_parameter_bits,
+                            @load
+                        ) && |word|::append(
+                            output_selected,
+                            selected_functions,
+                            selected_blocks,
+                            selected_instructions,
+                            selected_terminators,
+                            si_trapping,
+                            selected_argument_virtual_registers,
+                            selected_argument_parameter_bits,
+                            @store
+                        ) {
+                        false -> false,
+                        true ->
+                            emit_wide_limbs(
+                                words,
+                                start,
+                                count,
+                                index + 1,
+                                address,
+                                state,
+                                output_selected,
+                                selected_functions,
+                                selected_blocks,
+                                selected_instructions,
+                                selected_terminators,
+                                si_trapping,
+                                selected_argument_virtual_registers,
+                                selected_argument_parameter_bits
+                            )
+                    }
+                }
+            }
+        }
+    };
+    emitted
+}
+
 machine select_scalar_constant_op(
     operation: @|abstract_ir|::AbstractOperationEntry,
     operation_index: u64,
@@ -3591,6 +3745,9 @@ machine select_single_operation_no_inline(
     let pcc_inst_start: u64 = output_selected.instruction_count;
     let operation_kind: u8 = operation.operation_kind;
     let immediate_arch: u8 = to_imm_fold_arch(target_arch);
+    let is_wide: bool8 = operation_kind == |abstract_ir|::ADMIT_OP_WIDE_INTEGER_CONSTANT;
+    let wide_metadata: bool8 = |abstract_ir|::wide_integer_type(operation.result_scalar_type) || operation.wide.bits != 0 || operation.wide.limbs != 0
+        || operation.wide.start != 0;
     let projection: u32 = match valid_integer_operands(operation) {
         true ->
             project_integer(
@@ -3629,6 +3786,19 @@ machine select_single_operation_no_inline(
                 selected_argument_virtual_registers,
                 selected_argument_parameter_bits,
                 |selected_ir|::SELECT_REFUSAL_INVALID_REG_CLASS,
+                operation_index
+            ),
+        !is_wide && wide_metadata ->
+            record_select_refusal(
+                output_selected,
+                selected_functions,
+                selected_blocks,
+                selected_instructions,
+                selected_terminators,
+                si_trapping,
+                selected_argument_virtual_registers,
+                selected_argument_parameter_bits,
+                |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND,
                 operation_index
             ),
         projection != |selected_ir|::SELECT_OK ->
@@ -3794,6 +3964,26 @@ machine select_single_operation_no_inline(
             select_trapping_integer(
                 operation,
                 target_arch,
+                operation_index,
+                state,
+                output_selected,
+                selected_functions,
+                selected_blocks,
+                selected_instructions,
+                selected_terminators,
+                si_trapping,
+                selected_argument_virtual_registers,
+                selected_argument_parameter_bits,
+                b_use_owner,
+                b_defined,
+                b_count_block,
+                b_use_counts
+            ),
+        is_wide ->
+            select_wide_constant(
+                argument_values,
+                argument_count_pool,
+                operation,
                 operation_index,
                 state,
                 output_selected,
@@ -5418,9 +5608,9 @@ machine remap_frame_op(
     ret: @|acyclic_inline|::DirectReturnTarget
 ) -> |abstract_ir|::AbstractOperationEntry {
     let operation_kind: u8 = raw_operation.operation_kind;
-    let ignores_left: bool8 = |abstract_ir|::scalar_constant(operation_kind) || operation_kind == |abstract_ir|::ADMIT_OP_CPU_PAUSE || operation_kind == |abstract_ir|::ADMIT_OP_CPU_NOP
-        || operation_kind == |abstract_ir|::ADMIT_OP_CPU_SUPPORTS || operation_kind == |abstract_ir|::ADMIT_OP_ATOMIC_FENCE || operation_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS
-        || operation_kind == |abstract_ir|::ADMIT_OP_LITERAL_ADDRESS;
+    let ignores_left: bool8 = operation_kind == |abstract_ir|::ADMIT_OP_WIDE_INTEGER_CONSTANT || |abstract_ir|::scalar_constant(operation_kind)
+        || operation_kind == |abstract_ir|::ADMIT_OP_CPU_PAUSE || operation_kind == |abstract_ir|::ADMIT_OP_CPU_NOP || operation_kind == |abstract_ir|::ADMIT_OP_CPU_SUPPORTS
+        || operation_kind == |abstract_ir|::ADMIT_OP_ATOMIC_FENCE || operation_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS || operation_kind == |abstract_ir|::ADMIT_OP_LITERAL_ADDRESS;
     let ignores_right: bool8 = ignores_left || operation_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE || operation_kind == |abstract_ir|::ADMIT_OP_ZEXT
         || operation_kind == |abstract_ir|::ADMIT_OP_SEXT || operation_kind == |abstract_ir|::ADMIT_OP_NOT || operation_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD
         || operation_kind == |abstract_ir|::ADMIT_OP_LEADING_ZEROS || operation_kind == |abstract_ir|::ADMIT_OP_TRAILING_ZEROS || operation_kind == |abstract_ir|::ADMIT_OP_SWAP_BYTES
@@ -5451,6 +5641,7 @@ machine remap_frame_op(
         false -> raw_operation.psi_machine
     };
     |abstract_ir|::AbstractOperationEntry {
+        wide: raw_operation.wide,
         literal: raw_operation.literal,
         psi_machine: mapped_psi_machine,
         psi_operation: raw_operation.psi_operation,
@@ -9813,7 +10004,7 @@ machine collect_use_owners(
                             false -> {}
                         };
                     },
-                    |abstract_ir|::scalar_constant(operation_kind) -> {},
+                    operation_kind == |abstract_ir|::ADMIT_OP_WIDE_INTEGER_CONSTANT || |abstract_ir|::scalar_constant(operation_kind) -> {},
                     _ -> {
                         let lv: u64 = operations[index].left_value_id;
                         let rv: u64 = operations[index].right_value_id;

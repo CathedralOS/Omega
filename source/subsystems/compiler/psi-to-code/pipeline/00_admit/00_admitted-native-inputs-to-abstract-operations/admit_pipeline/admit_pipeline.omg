@@ -551,6 +551,7 @@ machine write_operation(
     window_root_kind: u8,
     row: @mutable |abstract_ir|::AbstractOperationEntry
 ) {
+    row.wide = |abstract_ir|::WideIntegerSpan { .. };
     row.literal.start = source_operation.literal.start;
     row.literal.length = source_operation.literal.length;
     row.comparison.predicate = source_operation.comparison.predicate;
@@ -618,6 +619,7 @@ machine write_plain_operation(
     arithmetic: bool8,
     row: @mutable |abstract_ir|::AbstractOperationEntry
 ) {
+    row.wide = |abstract_ir|::WideIntegerSpan { .. };
     row.literal.start = source_operation.literal.start;
     row.literal.length = source_operation.literal.length;
     row.comparison.predicate = source_operation.comparison.predicate;
@@ -707,9 +709,10 @@ machine lower_operation_entry(
     let source_operation: @|abstract_ir|::AdmittedOpInput = @admitted_operations[operation_index];
     $has_obligation = source_operation.obligation != 0u64;
     let operation_kind: u8 = source_operation.operation_kind;
-    let plain_metadata_ok: bool8 = source_operation.local_storage_bytes == 0u64 && source_operation.conversion_source_type == |abstract_ir|::SCALAR_TYPE_UNIT
+    let scalar_metadata_ok: bool8 = source_operation.local_storage_bytes == 0u64 && source_operation.conversion_source_type == |abstract_ir|::SCALAR_TYPE_UNIT
         && source_operation.shift_site.count_type == |abstract_ir|::SCALAR_TYPE_UNIT && !source_operation.shift_site.right && source_operation.trapping.primitive == 0u8
-        && source_operation.trapping.operand_type == |abstract_ir|::SCALAR_TYPE_UNIT && source_operation.arguments.count == 0u64 && source_operation.result_field_count == 0u32;
+        && source_operation.trapping.operand_type == |abstract_ir|::SCALAR_TYPE_UNIT && source_operation.result_field_count == 0u32;
+    let plain_metadata_ok: bool8 = scalar_metadata_ok && source_operation.arguments.count == 0u64;
     let bitwise_valid: bool8 = |abstract_ir|::is_integer(source_operation.result_scalar_type) && source_operation.result_value_id != 0u64 && source_operation.left_value_id != 0u64
         && (source_operation.has_immediate == (source_operation.right_value_id == 0u64));
     let fast_status: u32 = match plain_metadata_ok {
@@ -903,9 +906,55 @@ machine lower_operation_entry(
                 _ -> 99u32
             }
     };
-    let outcome: u32 = match fast_status == |abstract_ir|::ADMIT_OK {
-        true -> |abstract_ir|::ADMIT_OK,
-        false ->
+    let outcome: u32 = match {
+        operation_kind == |abstract_ir|::ADMIT_OP_WIDE_INTEGER_CONSTANT -> {
+            let words: |abstract_ir|::CallArgumentSpan = source_operation.arguments;
+            let limbs: u16 = match words.count <= (|abstract_ir|::WIDE_INTEGER_BITS_LIMIT as u32) / 32 && (words.count & 1) == 0 {
+                true -> (words.count / 2) as u16,
+                false -> 0
+            };
+            let wide: |abstract_ir|::WideIntegerSpan = |abstract_ir|::WideIntegerSpan {
+                start: words.start,
+                bits: source_operation.wide_bits,
+                limbs: limbs
+            };
+            let valid: bool8 = scalar_metadata_ok && source_operation.result_value_id != 0 && source_operation.psi_operation != 0 && source_operation.call_target_id == 0
+                && source_operation.literal.length == 0 && source_operation.auxiliary_kind == 0 && source_operation.storage_access_bytes == 0
+                && source_operation.register_class == |abstract_ir|::REG_CLASS_GPR64 && source_operation.obligation == 0 && source_operation.overflow_policy == 0
+                && source_operation.left_value_id == 0 && source_operation.right_value_id == 0 && source_operation.third_value_id == 0 && !source_operation.has_immediate
+                && !source_operation.immediate_negative && source_operation.immediate_magnitude == 0 && source_operation.external_parameter_types.count == 0
+                && |abstract_ir|::wide_integer_limbs_valid(source_operation.result_scalar_type, wide, admitted_arguments, input.arguments.count);
+            match valid {
+                false -> fail_state(state, |abstract_ir|::ADMIT_REFUSAL_SCALAR_MATERIALIZE, operation_index),
+                true -> {
+                    let copied: SpanCopy = admit_arguments(
+                        @input.arguments,
+                        admitted_arguments,
+                        words,
+                        output_arguments,
+                        @mutable state.argument_count,
+                        require_exact_spans
+                    );
+                    match copied.ok {
+                        false -> fail_state(state, |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN, operation_index),
+                        true -> {
+                            write_plain_operation(source_operation, operation_kind, false, @mutable output_operations[destination_operation_index]);
+                            output_operations[destination_operation_index].arguments = |abstract_ir|::CallArgumentSpan { .. };
+                            output_operations[destination_operation_index].wide = |abstract_ir|::WideIntegerSpan {
+                                start: copied.span.start,
+                                bits: wide.bits,
+                                limbs: wide.limbs
+                            };
+                            |abstract_ir|::ADMIT_OK
+                        }
+                    }
+                }
+            }
+        },
+        source_operation.wide_bits != 0 || |abstract_ir|::wide_integer_type(source_operation.result_scalar_type) ->
+            fail_state(state, |abstract_ir|::ADMIT_REFUSAL_SCALAR_MATERIALIZE, operation_index),
+        fast_status == |abstract_ir|::ADMIT_OK -> |abstract_ir|::ADMIT_OK,
+        _ ->
             match operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD || operation_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD {
                 true -> {
                     match source_operation.local_storage_bytes != 0 || source_operation.conversion_source_type != |abstract_ir|::SCALAR_TYPE_UNIT {

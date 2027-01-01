@@ -1947,8 +1947,12 @@ public machine test_admits_packed_simd_cpu_supports_and_atomics_with_negative_tw
     |test_support|::require_ok(admit_program(bufs) != |abstract_ir|::ADMIT_OK);
     bufs.ad_ops[3u64].register_class = |abstract_ir|::REG_CLASS_VEC128;
 
-    // 5. Negative twin: invalid packed selector (88) fails closed.
+    // Unary tags 88 and 89 are assigned. The next tag must fail closed.
     bufs.ad_ops[3u64].auxiliary_kind = 88u8;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
+    bufs.ad_ops[3u64].auxiliary_kind = 89u8;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
+    bufs.ad_ops[3u64].auxiliary_kind = 90u8;
     |test_support|::require_ok(admit_program(bufs) != |abstract_ir|::ADMIT_OK);
     bufs.ad_ops[3u64].auxiliary_kind = 0u8;
 
@@ -2275,4 +2279,51 @@ public machine test_secret_data_oblivious_lowering_twins(
     bufs.ad_blks[0u64] = |test_support|::return_scalar_block(1u64, 1u64, 0u32, 4u32, 1u32);
     bufs.ad_ops[3u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_UNIT;
     |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
+}
+
+public machine test_wide_integer_admission(
+    bufs: @mutable AdmitTestBufs
+)
+    satisfies AdmitPipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
+    bufs.input_program.operation_count = 2;
+    bufs.ad_blks[0] = |test_support|::return_scalar_block(1, 1, 0, 2, 2);
+    bufs.ad_ops[0] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_WIDE_INTEGER_CONSTANT,
+        psi_operation: 1,
+        result_value_id: 1,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_WIDE_SIGNED,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        wide_bits: 129,
+        arguments: |abstract_ir|::CallArgumentSpan { start: 0, count: 6 },
+        ..
+    };
+    bufs.ad_ops[1] = |test_support|::const_int_op(2, |abstract_ir|::SCALAR_TYPE_U64, 9);
+    bufs.input_program.arguments.count = 6;
+    bufs.ad_args[0] = 42;
+    bufs.ad_args[4] = 4294967295u32;
+    bufs.ad_args[5] = 4294967295u32;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
+    |test_support|::require_ok(bufs.ab_operations[0].wide.bits == 129 && bufs.abstract_program.arguments.count == 6);
+    |test_support|::require_ok(bufs.ab_arguments[0] == 42 && bufs.ab_arguments[5] == 4294967295u32);
+    bufs.ad_args[4] = 1;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_SCALAR_MATERIALIZE);
+    bufs.ad_args[5] = 0;
+    bufs.ad_ops[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_WIDE_UNSIGNED;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
+    bufs.input_program.arguments.count = 5;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_SCALAR_MATERIALIZE);
+    bufs.ad_ops[0].arguments.count = 5;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_SCALAR_MATERIALIZE);
+    bufs.input_program.arguments.count = 128;
+    bufs.ad_ops[0].arguments.count = 128;
+    bufs.ad_ops[0].wide_bits = 4096;
+    bufs.ad_args[127] = 2147483648u32;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK && bufs.ab_arguments[127] == 2147483648u32 && bufs.ab_operations[0].wide.limbs == 64
+        && bufs.ab_operations[0].arguments.count == 0);
+    bufs.ad_ops[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_F64;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_SCALAR_MATERIALIZE);
 }
