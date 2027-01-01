@@ -1,0 +1,762 @@
+// Public Chi vocabulary tags, scalar/secrecy/overflow/borrow enums, cold
+// diagnostic origins, and fail-closed tag predicates.
+//
+// Mirrors `wiki/spec/chi/chi.md` and the canonical Chi wire contract 1:1.
+// Every tag predicate fails closed on unknown values.
+// ---------------------------------------------------------------------------
+// Scalar types (`ChiScalarType`: u8)
+// ---------------------------------------------------------------------------
+
+public const SCALAR_BOOL8: u8 = 1u8;
+public const SCALAR_U8: u8 = 2u8;
+public const SCALAR_U16: u8 = 3u8;
+public const SCALAR_U32: u8 = 4u8;
+public const SCALAR_U64: u8 = 5u8;
+public const SCALAR_U128: u8 = 6u8;
+public const SCALAR_I8: u8 = 7u8;
+public const SCALAR_I16: u8 = 8u8;
+public const SCALAR_I32: u8 = 9u8;
+public const SCALAR_I64: u8 = 10u8;
+public const SCALAR_I128: u8 = 11u8;
+public const SCALAR_F32: u8 = 12u8;
+public const SCALAR_F64: u8 = 13u8;
+public const SCALAR_USIZE: u8 = 14u8;
+public const SCALAR_ISIZE: u8 = 15u8;
+public const SCALAR_F16: u8 = 16u8;
+
+// ---------------------------------------------------------------------------
+// Secrecy, overflow policy, borrow mode, nominal kind, multiplicity
+// ---------------------------------------------------------------------------
+
+public const SECRECY_PUBLIC: u8 = 0u8;
+public const SECRECY_SECRET: u8 = 1u8;
+
+public const OVERFLOW_EXACT: u8 = 0u8;
+public const OVERFLOW_WRAPPING: u8 = 1u8;
+public const OVERFLOW_SATURATING: u8 = 2u8;
+
+public const BORROW_OWNED: u8 = 0u8;
+public const BORROW_SHARED: u8 = 1u8;
+public const BORROW_MUTABLE: u8 = 2u8;
+
+public const NOMINAL_RECORD: u8 = 1u8;
+public const NOMINAL_SUM: u8 = 2u8;
+
+public const MULTIPLICITY_COPY: u8 = 0u8;
+public const MULTIPLICITY_LINEAR: u8 = 1u8;
+
+// ---------------------------------------------------------------------------
+// Value type tags (`ChiType`: u8)
+// ---------------------------------------------------------------------------
+
+public const TYPE_UNIT: u8 = 1u8;
+public const TYPE_SCALAR: u8 = 2u8;
+public const TYPE_FIXED_ARRAY: u8 = 3u8;
+public const TYPE_SHARED_SLICE: u8 = 4u8;
+public const TYPE_MUTABLE_SLICE: u8 = 5u8;
+public const TYPE_SHARED_REF: u8 = 6u8;
+public const TYPE_MUTABLE_REF: u8 = 7u8;
+public const TYPE_LOCAL_NOMINAL: u8 = 8u8;
+public const TYPE_IMPORTED_NOMINAL: u8 = 9u8;
+public const TYPE_PACKED_VECTOR: u8 = 10u8;
+
+// ---------------------------------------------------------------------------
+// Cold origin tags (`ChiOrigin`: u8)
+// ---------------------------------------------------------------------------
+
+public const ORIGIN_NONE: u8 = 0u8;
+public const ORIGIN_SOURCE_SPAN: u8 = 1u8;
+public const ORIGIN_GENERATOR_LOCATION: u8 = 2u8;
+
+// ---------------------------------------------------------------------------
+// Expression tags (`ChiExprKind`: u8, 1..=22)
+// ---------------------------------------------------------------------------
+
+public const EXPR_CONST_BOOL: u8 = 1u8;
+public const EXPR_CONST_INT: u8 = 2u8;
+public const EXPR_CONST_FLOAT: u8 = 3u8;
+public const EXPR_PARAM: u8 = 4u8;
+public const EXPR_LOCAL: u8 = 5u8;
+public const EXPR_BINARY: u8 = 6u8;
+public const EXPR_UNARY: u8 = 7u8;
+public const EXPR_CAST: u8 = 8u8;
+public const EXPR_CLASSIFY: u8 = 9u8;
+public const EXPR_DECLASSIFY: u8 = 10u8;
+public const EXPR_SELECT: u8 = 11u8;
+public const EXPR_SLICE_LENGTH: u8 = 12u8;
+public const EXPR_INDEX_LOAD: u8 = 13u8;
+public const EXPR_SUBSLICE: u8 = 14u8;
+public const EXPR_FIELD_READ: u8 = 15u8;
+public const EXPR_BORROW_PLACE: u8 = 16u8;
+public const EXPR_RECORD_LITERAL: u8 = 17u8;
+public const EXPR_SUM_LITERAL: u8 = 18u8;
+public const EXPR_ARRAY_LITERAL: u8 = 19u8;
+public const EXPR_CALL: u8 = 20u8;
+public const EXPR_SIMD_OP: u8 = 21u8;
+public const EXPR_MOVE: u8 = 22u8;
+
+// ---------------------------------------------------------------------------
+// Binary, unary, call target, and SIMD op tags
+// ---------------------------------------------------------------------------
+
+public const BINOP_ADD: u8 = 1u8;
+public const BINOP_SUB: u8 = 2u8;
+public const BINOP_MUL: u8 = 3u8;
+public const BINOP_DIV: u8 = 4u8;
+public const BINOP_REM: u8 = 5u8;
+public const BINOP_BIT_AND: u8 = 6u8;
+public const BINOP_BIT_OR: u8 = 7u8;
+public const BINOP_BIT_XOR: u8 = 8u8;
+public const BINOP_SHL: u8 = 9u8;
+public const BINOP_SHR: u8 = 10u8;
+public const BINOP_EQ: u8 = 11u8;
+public const BINOP_NE: u8 = 12u8;
+public const BINOP_LT: u8 = 13u8;
+public const BINOP_LE: u8 = 14u8;
+public const BINOP_GT: u8 = 15u8;
+public const BINOP_GE: u8 = 16u8;
+public const BINOP_LOG_AND: u8 = 17u8;
+public const BINOP_LOG_OR: u8 = 18u8;
+
+public const UNOP_NEG: u8 = 1u8;
+public const UNOP_NOT: u8 = 2u8;
+public const UNOP_BIT_NOT: u8 = 3u8;
+
+public const CALL_TARGET_LOCAL_MACHINE: u8 = 1u8;
+public const CALL_TARGET_IMPORTED_MACHINE: u8 = 2u8;
+public const CALL_TARGET_NESTED_MACHINE: u8 = 3u8;
+
+public const SIMD_ADD: u8 = 1u8;
+public const SIMD_SUB: u8 = 2u8;
+public const SIMD_MUL: u8 = 3u8;
+public const SIMD_FMA: u8 = 4u8;
+public const SIMD_BIT_AND: u8 = 5u8;
+public const SIMD_BIT_OR: u8 = 6u8;
+public const SIMD_BIT_XOR: u8 = 7u8;
+public const SIMD_MIN: u8 = 8u8;
+public const SIMD_MAX: u8 = 9u8;
+public const SIMD_SPLAT: u8 = 10u8;
+public const SIMD_EXTRACT_LANE: u8 = 11u8;
+public const SIMD_INSERT_LANE: u8 = 12u8;
+public const SIMD_SHUFFLE: u8 = 13u8;
+public const SIMD_PAIRED_SINGLE_MUL_ADD: u8 = 14u8;
+
+// ---------------------------------------------------------------------------
+// Statement, pattern, and crash cause tags
+// ---------------------------------------------------------------------------
+
+public const STMT_LET: u8 = 1u8;
+public const STMT_ASSIGN_LOCAL: u8 = 2u8;
+public const STMT_ASSIGN_FIELD: u8 = 3u8;
+public const STMT_INDEX_STORE: u8 = 4u8;
+public const STMT_EXPR: u8 = 5u8;
+public const STMT_LOCAL_MATCH: u8 = 6u8;
+public const STMT_RETURN: u8 = 7u8;
+public const STMT_TRANSITION: u8 = 8u8;
+public const STMT_CRASH: u8 = 9u8;
+
+public const PATTERN_WILDCARD: u8 = 1u8;
+public const PATTERN_BOOL_LITERAL: u8 = 2u8;
+public const PATTERN_INT_LITERAL: u8 = 3u8;
+public const PATTERN_SUM_CASE: u8 = 4u8;
+
+public const CRASH_TRAP: u8 = 1u8;
+public const CRASH_ABORT: u8 = 2u8;
+
+// ---------------------------------------------------------------------------
+// Propositions, scalar terms, and termination ranking tags
+// ---------------------------------------------------------------------------
+
+public const PROP_BOOL_CONST: u8 = 1u8;
+public const PROP_COMPARE: u8 = 2u8;
+public const PROP_AND: u8 = 3u8;
+public const PROP_OR: u8 = 4u8;
+public const PROP_NOT: u8 = 5u8;
+public const PROP_IMPLIES: u8 = 6u8;
+
+public const COMPARE_EQ: u8 = 1u8;
+public const COMPARE_NE: u8 = 2u8;
+public const COMPARE_LT: u8 = 3u8;
+public const COMPARE_LE: u8 = 4u8;
+public const COMPARE_GT: u8 = 5u8;
+public const COMPARE_GE: u8 = 6u8;
+
+public const TERM_INT_CONST: u8 = 1u8;
+public const TERM_PARAM: u8 = 2u8;
+public const TERM_RESULT: u8 = 3u8;
+public const TERM_SLICE_LENGTH: u8 = 4u8;
+public const TERM_FIELD: u8 = 5u8;
+public const TERM_BINARY: u8 = 6u8;
+public const TERM_OLD: u8 = 7u8;
+
+public const TERM_BINOP_ADD: u8 = 1u8;
+public const TERM_BINOP_SUB: u8 = 2u8;
+public const TERM_BINOP_MUL: u8 = 3u8;
+public const TERM_BINOP_BIT_AND: u8 = 4u8;
+public const TERM_BINOP_BIT_OR: u8 = 5u8;
+public const TERM_BINOP_BIT_XOR: u8 = 6u8;
+public const TERM_BINOP_SHL: u8 = 7u8;
+public const TERM_BINOP_SHR: u8 = 8u8;
+
+public const RANKING_NONE: u8 = 0u8;
+public const RANKING_TERM: u8 = 1u8;
+public const RANKING_LEXICOGRAPHIC: u8 = 2u8;
+
+// ---------------------------------------------------------------------------
+// Dense sentinel and cold origin record
+// ---------------------------------------------------------------------------
+
+public const CHI_NONE_ID: u32 = 0u32;
+
+public data ChiOrigin [copy] {
+    kind: u8;
+    file_id: u32;
+    start_byte: u32;
+    byte_len: u32;
+    guest_pc: u64;
+    op_index: u32;
+    tag: u32;
+}
+
+public machine origin_none(
+) -> ChiOrigin
+    reaches none
+{
+    ChiOrigin {
+        kind: ORIGIN_NONE,
+        file_id: 0u32,
+        start_byte: 0u32,
+        byte_len: 0u32,
+        guest_pc: 0u64,
+        op_index: 0u32,
+        tag: CHI_NONE_ID
+    }
+}
+
+public machine origin_source_span(
+    file_id: u32,
+    start_byte: u32,
+    byte_len: u32
+) -> ChiOrigin
+    reaches none
+{
+    ChiOrigin {
+        kind: ORIGIN_SOURCE_SPAN,
+        file_id: file_id,
+        start_byte: start_byte,
+        byte_len: byte_len,
+        guest_pc: 0u64,
+        op_index: 0u32,
+        tag: CHI_NONE_ID
+    }
+}
+
+public machine origin_generator_location(
+    guest_pc: u64,
+    op_index: u32,
+    tag: u32
+) -> ChiOrigin
+    reaches none
+{
+    ChiOrigin {
+        kind: ORIGIN_GENERATOR_LOCATION,
+        file_id: 0u32,
+        start_byte: 0u32,
+        byte_len: 0u32,
+        guest_pc: guest_pc,
+        op_index: op_index,
+        tag: tag
+    }
+}
+
+public machine origins_equal(
+    left: ChiOrigin,
+    right: ChiOrigin
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match left.kind == right.kind {
+        false -> false,
+        true ->
+            match left.kind {
+                0u8 -> true,
+                1u8 -> left.file_id == right.file_id && left.start_byte == right.start_byte && left.byte_len == right.byte_len,
+                2u8 -> left.guest_pc == right.guest_pc && left.op_index == right.op_index && left.tag == right.tag,
+                _ -> false
+            }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// Fail-closed tag validation predicates
+// ---------------------------------------------------------------------------
+
+public machine scalar_type_is_valid(
+    scalar_tag: u8
+) -> bool8
+    reaches none
+{
+    transition scalar_tag {
+        1u8 -> true,
+        2u8 -> true,
+        3u8 -> true,
+        4u8 -> true,
+        5u8 -> true,
+        6u8 -> true,
+        7u8 -> true,
+        8u8 -> true,
+        9u8 -> true,
+        10u8 -> true,
+        11u8 -> true,
+        12u8 -> true,
+        13u8 -> true,
+        14u8 -> true,
+        15u8 -> true,
+        16u8 -> true,
+        _ -> false
+    }
+}
+
+public machine scalar_is_unsigned_integer(
+    scalar_tag: u8
+) -> bool8
+    reaches none
+{
+    transition scalar_tag {
+        2u8 -> true,
+        3u8 -> true,
+        4u8 -> true,
+        5u8 -> true,
+        6u8 -> true,
+        14u8 -> true,
+        _ -> false
+    }
+}
+
+public machine scalar_is_signed_integer(
+    scalar_tag: u8
+) -> bool8
+    reaches none
+{
+    transition scalar_tag {
+        7u8 -> true,
+        8u8 -> true,
+        9u8 -> true,
+        10u8 -> true,
+        11u8 -> true,
+        15u8 -> true,
+        _ -> false
+    }
+}
+
+public machine scalar_is_integer(
+    scalar_tag: u8
+) -> bool8
+    reaches none
+{
+    scalar_is_unsigned_integer(scalar_tag) || scalar_is_signed_integer(scalar_tag)
+}
+
+public machine scalar_is_float(
+    scalar_tag: u8
+) -> bool8
+    reaches none
+{
+    transition scalar_tag {
+        12u8 -> true,
+        13u8 -> true,
+        16u8 -> true,
+        _ -> false
+    }
+}
+
+public machine scalar_is_index_compatible(
+    scalar_tag: u8
+) -> bool8
+    reaches none
+{
+    transition scalar_tag {
+        2u8 -> true,
+        3u8 -> true,
+        4u8 -> true,
+        5u8 -> true,
+        14u8 -> true,
+        _ -> false
+    }
+}
+
+public machine scalar_simd_bit_width(
+    scalar_tag: u8
+) -> u32
+    reaches none
+{
+    transition scalar_tag {
+        2u8 -> 8u32,
+        3u8 -> 16u32,
+        4u8 -> 32u32,
+        5u8 -> 64u32,
+        7u8 -> 8u32,
+        8u8 -> 16u32,
+        9u8 -> 32u32,
+        10u8 -> 64u32,
+        12u8 -> 32u32,
+        13u8 -> 64u32,
+        16u8 -> 16u32,
+        _ -> 0u32
+    }
+}
+
+public machine packed_vector_is_valid(
+    element_scalar: u8,
+    lanes: u16,
+    secrecy: u8
+) -> bool8
+    reaches none
+{
+    let element_bits: u32 = scalar_simd_bit_width(element_scalar);
+    let lanes_valid: bool8 = match lanes {
+        2u16 -> true,
+        4u16 -> true,
+        8u16 -> true,
+        16u16 -> true,
+        32u16 -> true,
+        64u16 -> true,
+        _ -> false
+    };
+    let total_bits: u32 = match lanes_valid && element_bits > 0u32 {
+        true -> element_bits *| (lanes as u32),
+        false -> 0u32
+    };
+    secrecy_is_valid(secrecy) && lanes_valid && element_bits > 0u32 && total_bits >= 32u32 && total_bits <= 512u32
+}
+
+public machine secrecy_is_valid(
+    secrecy_tag: u8
+) -> bool8
+    reaches none
+{
+    transition secrecy_tag {
+        0u8 -> true,
+        1u8 -> true,
+        _ -> false
+    }
+}
+
+public machine overflow_policy_is_valid(
+    policy_tag: u8
+) -> bool8
+    reaches none
+{
+    transition policy_tag {
+        0u8 -> true,
+        1u8 -> true,
+        2u8 -> true,
+        _ -> false
+    }
+}
+
+public machine borrow_mode_is_valid(
+    borrow_tag: u8
+) -> bool8
+    reaches none
+{
+    transition borrow_tag {
+        0u8 -> true,
+        1u8 -> true,
+        2u8 -> true,
+        _ -> false
+    }
+}
+
+public machine nominal_kind_is_valid(
+    kind_tag: u8
+) -> bool8
+    reaches none
+{
+    transition kind_tag {
+        1u8 -> true,
+        2u8 -> true,
+        _ -> false
+    }
+}
+
+public machine multiplicity_is_valid(
+    multiplicity_tag: u8
+) -> bool8
+    reaches none
+{
+    transition multiplicity_tag {
+        0u8 -> true,
+        1u8 -> true,
+        _ -> false
+    }
+}
+
+public machine type_tag_is_valid(
+    type_tag: u8
+) -> bool8
+    reaches none
+{
+    transition type_tag {
+        1u8 -> true,
+        2u8 -> true,
+        3u8 -> true,
+        4u8 -> true,
+        5u8 -> true,
+        6u8 -> true,
+        7u8 -> true,
+        8u8 -> true,
+        9u8 -> true,
+        10u8 -> true,
+        _ -> false
+    }
+}
+
+public machine origin_kind_is_valid(
+    origin_kind: u8
+) -> bool8
+    reaches none
+{
+    transition origin_kind {
+        0u8 -> true,
+        1u8 -> true,
+        2u8 -> true,
+        _ -> false
+    }
+}
+
+public machine binary_op_is_valid(
+    operator_tag: u8
+) -> bool8
+    reaches none
+{
+    transition operator_tag {
+        1u8 -> true,
+        2u8 -> true,
+        3u8 -> true,
+        4u8 -> true,
+        5u8 -> true,
+        6u8 -> true,
+        7u8 -> true,
+        8u8 -> true,
+        9u8 -> true,
+        10u8 -> true,
+        11u8 -> true,
+        12u8 -> true,
+        13u8 -> true,
+        14u8 -> true,
+        15u8 -> true,
+        16u8 -> true,
+        17u8 -> true,
+        18u8 -> true,
+        _ -> false
+    }
+}
+
+public machine unary_op_is_valid(
+    operator_tag: u8
+) -> bool8
+    reaches none
+{
+    transition operator_tag {
+        1u8 -> true,
+        2u8 -> true,
+        3u8 -> true,
+        _ -> false
+    }
+}
+
+public machine call_target_kind_is_valid(
+    target_kind: u8
+) -> bool8
+    reaches none
+{
+    transition target_kind {
+        1u8 -> true,
+        2u8 -> true,
+        3u8 -> true,
+        _ -> false
+    }
+}
+
+public machine simd_op_is_valid(
+    simd_tag: u8
+) -> bool8
+    reaches none
+{
+    transition simd_tag {
+        1u8 -> true,
+        2u8 -> true,
+        3u8 -> true,
+        4u8 -> true,
+        5u8 -> true,
+        6u8 -> true,
+        7u8 -> true,
+        8u8 -> true,
+        9u8 -> true,
+        10u8 -> true,
+        11u8 -> true,
+        12u8 -> true,
+        13u8 -> true,
+        14u8 -> true,
+        _ -> false
+    }
+}
+
+public machine expr_kind_is_valid(
+    expr_tag: u8
+) -> bool8
+    reaches none
+{
+    transition expr_tag {
+        1u8 -> true,
+        2u8 -> true,
+        3u8 -> true,
+        4u8 -> true,
+        5u8 -> true,
+        6u8 -> true,
+        7u8 -> true,
+        8u8 -> true,
+        9u8 -> true,
+        10u8 -> true,
+        11u8 -> true,
+        12u8 -> true,
+        13u8 -> true,
+        14u8 -> true,
+        15u8 -> true,
+        16u8 -> true,
+        17u8 -> true,
+        18u8 -> true,
+        19u8 -> true,
+        20u8 -> true,
+        21u8 -> true,
+        22u8 -> true,
+        _ -> false
+    }
+}
+
+public machine stmt_kind_is_valid(
+    stmt_tag: u8
+) -> bool8
+    reaches none
+{
+    transition stmt_tag {
+        1u8 -> true,
+        2u8 -> true,
+        3u8 -> true,
+        4u8 -> true,
+        5u8 -> true,
+        6u8 -> true,
+        7u8 -> true,
+        8u8 -> true,
+        9u8 -> true,
+        _ -> false
+    }
+}
+
+public machine pattern_kind_is_valid(
+    pattern_tag: u8
+) -> bool8
+    reaches none
+{
+    transition pattern_tag {
+        1u8 -> true,
+        2u8 -> true,
+        3u8 -> true,
+        4u8 -> true,
+        _ -> false
+    }
+}
+
+public machine crash_cause_is_valid(
+    cause_tag: u8
+) -> bool8
+    reaches none
+{
+    transition cause_tag {
+        1u8 -> true,
+        2u8 -> true,
+        _ -> false
+    }
+}
+
+public machine compare_op_is_valid(
+    compare_tag: u8
+) -> bool8
+    reaches none
+{
+    transition compare_tag {
+        1u8 -> true,
+        2u8 -> true,
+        3u8 -> true,
+        4u8 -> true,
+        5u8 -> true,
+        6u8 -> true,
+        _ -> false
+    }
+}
+
+public machine prop_kind_is_valid(
+    prop_tag: u8
+) -> bool8
+    reaches none
+{
+    transition prop_tag {
+        1u8 -> true,
+        2u8 -> true,
+        3u8 -> true,
+        4u8 -> true,
+        5u8 -> true,
+        6u8 -> true,
+        _ -> false
+    }
+}
+
+public machine term_binary_op_is_valid(
+    operator_tag: u8
+) -> bool8
+    reaches none
+{
+    transition operator_tag {
+        1u8 -> true,
+        2u8 -> true,
+        3u8 -> true,
+        4u8 -> true,
+        5u8 -> true,
+        6u8 -> true,
+        7u8 -> true,
+        8u8 -> true,
+        _ -> false
+    }
+}
+
+public machine term_kind_is_valid(
+    term_tag: u8
+) -> bool8
+    reaches none
+{
+    transition term_tag {
+        1u8 -> true,
+        2u8 -> true,
+        3u8 -> true,
+        4u8 -> true,
+        5u8 -> true,
+        6u8 -> true,
+        7u8 -> true,
+        _ -> false
+    }
+}
+
+public machine ranking_kind_is_valid(
+    ranking_tag: u8
+) -> bool8
+    reaches none
+{
+    transition ranking_tag {
+        0u8 -> true,
+        1u8 -> true,
+        2u8 -> true,
+        _ -> false
+    }
+}

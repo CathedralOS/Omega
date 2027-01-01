@@ -1,0 +1,3147 @@
+// Fail-closed budgeted `CHI\0` Version 1 wire decoder (`decode_chi_module`,
+// `decode_and_admit_chi`).
+//
+// Validates:
+// - Magic `b"CHI\0"` (`0x43, 0x48, 0x49, 0x00`)
+// - Exact format version `== 1`
+// - Reserved flags `== 0`
+// - Checked counts against `ChiDecodeLimits` and remaining input bytes before
+//   any allocation
+// - Strict RFC 3629 UTF-8 on every string entry
+// - Strict postorder acyclicity (`1 <= child < current_id`) for terms, props,
+//   exprs, and nested stmts
+// - Valid tags and booleans (`0 | 1`)
+// - Exact end-of-stream (rejects any trailing bytes)
+//
+// `decode_and_admit_chi` routes decoded modules through `admit_external_chi`
+// so wire bytes enjoy zero trust advantage over in-memory builder input.
+
+use vocabulary.omg as vocab;
+use ir.omg;
+use builder.omg;
+use admission/environment.omg as env;
+use admission/checks.omg;
+use admission/admission.omg;
+use wire/limits.omg;
+use wire/encoder.omg as enc;
+use {wire}/cursor.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public const DECODE_OK: u8 = 0u8;
+public const DECODE_ERR_TRUNCATED: u8 = 1u8;
+public const DECODE_ERR_WRONG_MAGIC: u8 = 2u8;
+public const DECODE_ERR_UNSUPPORTED_VERSION: u8 = 3u8;
+public const DECODE_ERR_NONZERO_FLAGS: u8 = 4u8;
+public const DECODE_ERR_LIMIT_EXCEEDED: u8 = 5u8;
+public const DECODE_ERR_INVALID_UTF8: u8 = 6u8;
+public const DECODE_ERR_BAD_TAG: u8 = 7u8;
+public const DECODE_ERR_BAD_BOOL: u8 = 8u8;
+public const DECODE_ERR_INVALID_ID: u8 = 9u8;
+public const DECODE_ERR_CYCLIC_DEF: u8 = 10u8;
+public const DECODE_ERR_TRAILING_BYTES: u8 = 11u8;
+public const DECODE_ERR_ALLOCATION: u8 = 12u8;
+
+public data ChiDecodeError [copy] {
+    status: u8;
+    byte_offset: u64;
+}
+
+public data ChiDecodeOutcome {
+    case Ok(module: |ir|::ChiModule);
+    case Err(error: ChiDecodeError);
+}
+
+public data ChiDecodeAndAdmitOutcome {
+    case Admitted(chi: |admission|::AdmittedChi);
+    case DecodeFailed(error: ChiDecodeError);
+    case AdmissionRefused(refusal: |checks|::ChiRefusal);
+}
+
+machine err_at(
+    status: u8,
+    offset: u64
+) -> ChiDecodeError
+    reaches none
+{
+    ChiDecodeError { status: status, byte_offset: offset }
+}
+
+machine ok_err(
+) -> ChiDecodeError
+    reaches none
+{
+    ChiDecodeError { status: DECODE_OK, byte_offset: 0u64 }
+}
+
+data ReadBoolResult [copy] {
+    status: u8;
+    value: bool8;
+}
+
+machine read_bool(
+    encoded: @[u8],
+    cursor: @mutable |cursor|::Cursor
+) -> ReadBoolResult
+    reaches none
+{
+    let raw: |cursor|::ReadU8Result = |cursor|::cursor_byte(encoded, cursor);
+    let outcome: ReadBoolResult = match raw.ok {
+        false -> ReadBoolResult { status: DECODE_ERR_TRUNCATED, value: false },
+        true ->
+            match raw.value {
+                0u8 -> ReadBoolResult { status: DECODE_OK, value: false },
+                1u8 -> ReadBoolResult { status: DECODE_OK, value: true },
+                _ -> ReadBoolResult { status: DECODE_ERR_BAD_BOOL, value: false }
+            }
+    };
+    outcome
+}
+
+data ReadCountResult [copy] {
+    status: u8;
+    count: u32;
+}
+
+machine read_checked_count(
+    encoded: @[u8],
+    cursor: @mutable |cursor|::Cursor,
+    max_allowed: u32,
+    min_item_bytes: u64
+) -> ReadCountResult
+    reaches none
+{
+    let raw: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor);
+    let outcome: ReadCountResult = match raw.ok {
+        false -> ReadCountResult { status: DECODE_ERR_TRUNCATED, count: 0u32 },
+        true ->
+            match raw.value > max_allowed {
+                true -> ReadCountResult { status: DECODE_ERR_LIMIT_EXCEEDED, count: 0u32 },
+                false -> {
+                    let remaining: u64 = |cursor|::cursor_remaining(encoded, @$cursor);
+                    let count_u64: u64 = raw.value as u64;
+                    let fits: bool8 = match min_item_bytes == 0u64 {
+                        true -> true,
+                        false -> count_u64 <= remaining / min_item_bytes
+                    };
+                    match fits {
+                        true -> ReadCountResult { status: DECODE_OK, count: raw.value },
+                        false -> ReadCountResult { status: DECODE_ERR_TRUNCATED, count: 0u32 }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+data ReadOriginResult [copy] {
+    error: ChiDecodeError;
+    origin: |vocab|::ChiOrigin;
+}
+
+machine read_origin(
+    encoded: @[u8],
+    cursor: @mutable |cursor|::Cursor,
+    string_count: u32
+) -> ReadOriginResult
+    reaches none
+{
+    let start_pos: u64 = cursor.offset;
+    let tag_r: |cursor|::ReadU8Result = |cursor|::cursor_byte(encoded, cursor);
+    let outcome: ReadOriginResult = match tag_r.ok {
+        false -> ReadOriginResult {
+                error: err_at(DECODE_ERR_TRUNCATED, start_pos),
+                origin: |vocab|::origin_none()
+            },
+        true ->
+            match tag_r.value {
+                0u8 -> ReadOriginResult { error: ok_err(), origin: |vocab|::origin_none() },
+                1u8 -> {
+                    let fid: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor);
+                    let sb: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor);
+                    let bl: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor);
+                    match fid.ok && sb.ok && bl.ok {
+                        false -> ReadOriginResult {
+                                error: err_at(DECODE_ERR_TRUNCATED, start_pos),
+                                origin: |vocab|::origin_none()
+                            },
+                        true -> ReadOriginResult {
+                                error: ok_err(),
+                                origin: |vocab|::origin_source_span(fid.value, sb.value, bl.value)
+                            }
+                    }
+                },
+                2u8 -> {
+                    let pc: |cursor|::ReadU64Result = |cursor|::cursor_u64(encoded, cursor);
+                    let op_idx: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor);
+                    let tag_id: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor);
+                    match pc.ok && op_idx.ok && tag_id.ok {
+                        false -> ReadOriginResult {
+                                error: err_at(DECODE_ERR_TRUNCATED, start_pos),
+                                origin: |vocab|::origin_none()
+                            },
+                        true ->
+                            match tag_id.value <= string_count {
+                                false -> ReadOriginResult {
+                                        error: err_at(DECODE_ERR_INVALID_ID, start_pos),
+                                        origin: |vocab|::origin_none()
+                                    },
+                                true -> ReadOriginResult {
+                                        error: ok_err(),
+                                        origin: |vocab|::origin_generator_location(pc.value, op_idx.value, tag_id.value)
+                                    }
+                            }
+                    }
+                },
+                _ -> ReadOriginResult {
+                        error: err_at(DECODE_ERR_BAD_TAG, start_pos),
+                        origin: |vocab|::origin_none()
+                    }
+            }
+    };
+    outcome
+}
+
+// Section 1: string_pool
+machine decode_string_pool(
+    encoded: @[u8],
+    cursor: @mutable |cursor|::Cursor,
+    limits_cfg: @|limits|::ChiDecodeLimits,
+    module: @mutable |ir|::ChiModule
+) -> ChiDecodeError
+    reaches |virtual_memory|::OsPageMemory
+{
+    let start_pos: u64 = cursor.offset;
+    let count_r: ReadCountResult = read_checked_count(encoded, cursor, limits_cfg.max_strings, 4u64);
+    transition count_r.status != DECODE_OK {
+        true -> err_at(count_r.status, start_pos),
+        false -> read_each(encoded, cursor, limits_cfg, module, count_r.count, 0u32, 0u64)
+    }
+
+    machine read_each(
+        encoded: @[u8],
+        cursor_mut: @mutable |cursor|::Cursor,
+        limits_ref: @|limits|::ChiDecodeLimits,
+        module_mut: @mutable |ir|::ChiModule,
+        total: u32,
+        index: u32,
+        total_bytes_so_far: u64
+    ) -> ChiDecodeError
+        requires index <= total
+        terminates by ((total - index) as u64)
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: ChiDecodeError = match index < total {
+            false -> ok_err(),
+            true -> {
+                let item_pos: u64 = cursor_mut.offset;
+                let len_r: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                match len_r.ok {
+                    false -> err_at(DECODE_ERR_TRUNCATED, item_pos),
+                    true ->
+                        match len_r.value > limits_ref.max_string_bytes {
+                            true -> err_at(DECODE_ERR_LIMIT_EXCEEDED, item_pos),
+                            false -> {
+                                let byte_len: u64 = len_r.value as u64;
+                                match byte_len > limits_ref.max_total_string_bytes || total_bytes_so_far > limits_ref.max_total_string_bytes - byte_len {
+                                    true -> err_at(DECODE_ERR_LIMIT_EXCEEDED, item_pos),
+                                    false -> {
+                                        let slice_r: |cursor|::TakeRangeResult = |cursor|::cursor_take(encoded, cursor_mut, byte_len);
+                                        match slice_r.ok && slice_r.start <= slice_r.end && slice_r.end <= encoded.length {
+                                            false -> err_at(DECODE_ERR_TRUNCATED, item_pos),
+                                            true -> {
+                                                let str_slice: @[u8] = @encoded[slice_r.start..slice_r.end];
+                                                match |limits|::is_valid_utf8(str_slice) {
+                                                    false -> err_at(DECODE_ERR_INVALID_UTF8, item_pos),
+                                                    true -> {
+                                                        let pushed: |builder|::ChiAppendIdResult = |builder|::module_push_raw_string(module_mut, str_slice);
+                                                        match pushed.ok {
+                                                            false -> err_at(DECODE_ERR_ALLOCATION, item_pos),
+                                                            true ->
+                                                                read_each(
+                                                                    encoded,
+                                                                    cursor_mut,
+                                                                    limits_ref,
+                                                                    module_mut,
+                                                                    total,
+                                                                    index + 1u32,
+                                                                    total_bytes_so_far + byte_len
+                                                                )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Section 2: types
+machine decode_types(
+    encoded: @[u8],
+    cursor: @mutable |cursor|::Cursor,
+    limits_cfg: @|limits|::ChiDecodeLimits,
+    module: @mutable |ir|::ChiModule
+) -> ChiDecodeError
+    reaches |virtual_memory|::OsPageMemory
+{
+    let start_pos: u64 = cursor.offset;
+    let count_r: ReadCountResult = read_checked_count(encoded, cursor, limits_cfg.max_types, 1u64);
+    transition count_r.status != DECODE_OK {
+        true -> err_at(count_r.status, start_pos),
+        false -> read_each(encoded, cursor, module, count_r.count, 0u32)
+    }
+
+    machine read_each(
+        encoded: @[u8],
+        cursor_mut: @mutable |cursor|::Cursor,
+        module_mut: @mutable |ir|::ChiModule,
+        total: u32,
+        index: u32
+    ) -> ChiDecodeError
+        requires index <= total
+        terminates by ((total - index) as u64)
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: ChiDecodeError = match index < total {
+            false -> ok_err(),
+            true -> {
+                let item_pos: u64 = cursor_mut.offset;
+                let tag_r: |cursor|::ReadU8Result = |cursor|::cursor_byte(encoded, cursor_mut);
+                match tag_r.ok {
+                    false -> err_at(DECODE_ERR_TRUNCATED, item_pos),
+                    true ->
+                        match tag_r.value {
+                            1u8 ->
+                                match |builder|::module_add_type(module_mut, |builder|::make_type_unit()).ok {
+                                    true -> read_each(encoded, cursor_mut, module_mut, total, index + 1u32),
+                                    false -> err_at(DECODE_ERR_ALLOCATION, item_pos)
+                                },
+                            2u8 -> {
+                                let sc: |cursor|::ReadU8Result = |cursor|::cursor_byte(encoded, cursor_mut);
+                                let sec: |cursor|::ReadU8Result = |cursor|::cursor_byte(encoded, cursor_mut);
+                                let pol: |cursor|::ReadU8Result = |cursor|::cursor_byte(encoded, cursor_mut);
+                                match sc.ok && sec.ok && pol.ok {
+                                    false -> err_at(DECODE_ERR_TRUNCATED, item_pos),
+                                    true ->
+                                        match |vocab|::scalar_type_is_valid(sc.value) && |vocab|::secrecy_is_valid(sec.value) && |vocab|::overflow_policy_is_valid(pol.value) {
+                                            false -> err_at(DECODE_ERR_BAD_TAG, item_pos),
+                                            true ->
+                                                match |builder|::module_add_type(module_mut, |builder|::make_type_scalar(sc.value, sec.value, pol.value)).ok {
+                                                    true -> read_each(encoded, cursor_mut, module_mut, total, index + 1u32),
+                                                    false -> err_at(DECODE_ERR_ALLOCATION, item_pos)
+                                                }
+                                        }
+                                }
+                            },
+                            3u8 -> {
+                                let elem: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                                let len: |cursor|::ReadU64Result = |cursor|::cursor_u64(encoded, cursor_mut);
+                                match elem.ok && len.ok {
+                                    false -> err_at(DECODE_ERR_TRUNCATED, item_pos),
+                                    true ->
+                                        match elem.value > 0u32 && elem.value <= total {
+                                            false -> err_at(DECODE_ERR_INVALID_ID, item_pos),
+                                            true ->
+                                                match |builder|::module_add_type(module_mut, |builder|::make_type_fixed_array(elem.value, len.value)).ok {
+                                                    true -> read_each(encoded, cursor_mut, module_mut, total, index + 1u32),
+                                                    false -> err_at(DECODE_ERR_ALLOCATION, item_pos)
+                                                }
+                                        }
+                                }
+                            },
+                            4u8 -> decode_single_type_ref(encoded, cursor_mut, module_mut, total, index, item_pos, 4u8),
+                            5u8 -> decode_single_type_ref(encoded, cursor_mut, module_mut, total, index, item_pos, 5u8),
+                            6u8 -> decode_single_type_ref(encoded, cursor_mut, module_mut, total, index, item_pos, 6u8),
+                            7u8 -> decode_single_type_ref(encoded, cursor_mut, module_mut, total, index, item_pos, 7u8),
+                            8u8 -> {
+                                let decl_idx: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                                match decl_idx.ok {
+                                    false -> err_at(DECODE_ERR_TRUNCATED, item_pos),
+                                    true ->
+                                        match |builder|::module_add_type(module_mut, |builder|::make_type_local_nominal(decl_idx.value)).ok {
+                                            true -> read_each(encoded, cursor_mut, module_mut, total, index + 1u32),
+                                            false -> err_at(DECODE_ERR_ALLOCATION, item_pos)
+                                        }
+                                }
+                            },
+                            9u8 -> {
+                                let imp_idx: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                                match imp_idx.ok {
+                                    false -> err_at(DECODE_ERR_TRUNCATED, item_pos),
+                                    true ->
+                                        match |builder|::module_add_type(module_mut, |builder|::make_type_imported_nominal(imp_idx.value)).ok {
+                                            true -> read_each(encoded, cursor_mut, module_mut, total, index + 1u32),
+                                            false -> err_at(DECODE_ERR_ALLOCATION, item_pos)
+                                        }
+                                }
+                            },
+                            10u8 -> {
+                                let sc: |cursor|::ReadU8Result = |cursor|::cursor_byte(encoded, cursor_mut);
+                                let lanes: |cursor|::ReadU16Result = |cursor|::cursor_u16(encoded, cursor_mut);
+                                let sec: |cursor|::ReadU8Result = |cursor|::cursor_byte(encoded, cursor_mut);
+                                match sc.ok && lanes.ok && sec.ok {
+                                    false -> err_at(DECODE_ERR_TRUNCATED, item_pos),
+                                    true ->
+                                        match |vocab|::scalar_type_is_valid(sc.value) && |vocab|::secrecy_is_valid(sec.value) {
+                                            false -> err_at(DECODE_ERR_BAD_TAG, item_pos),
+                                            true ->
+                                                match |builder|::module_add_type(
+                                                        module_mut,
+                                                        |builder|::make_type_packed_vector(sc.value, lanes.value, sec.value)
+                                                    ).ok {
+                                                    true -> read_each(encoded, cursor_mut, module_mut, total, index + 1u32),
+                                                    false -> err_at(DECODE_ERR_ALLOCATION, item_pos)
+                                                }
+                                        }
+                                }
+                            },
+                            _ -> err_at(DECODE_ERR_BAD_TAG, item_pos)
+                        }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine decode_single_type_ref(
+        encoded: @[u8],
+        cursor_mut: @mutable |cursor|::Cursor,
+        module_mut: @mutable |ir|::ChiModule,
+        total: u32,
+        index: u32,
+        item_pos: u64,
+        tag: u8
+    ) -> ChiDecodeError
+        requires index < total
+        terminates by ((total - index) as u64)
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let target: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+        let outcome: ChiDecodeError = match target.ok {
+            false -> err_at(DECODE_ERR_TRUNCATED, item_pos),
+            true ->
+                match target.value > 0u32 && target.value <= total {
+                    false -> err_at(DECODE_ERR_INVALID_ID, item_pos),
+                    true -> {
+                        let row: |ir|::ChiType = match tag {
+                            4u8 -> |builder|::make_type_shared_slice(target.value),
+                            5u8 -> |builder|::make_type_mutable_slice(target.value),
+                            6u8 -> |builder|::make_type_shared_ref(target.value),
+                            _ -> |builder|::make_type_mutable_ref(target.value)
+                        };
+                        match |builder|::module_add_type(module_mut, row).ok {
+                            true -> read_each(encoded, cursor_mut, module_mut, total, index + 1u32),
+                            false -> err_at(DECODE_ERR_ALLOCATION, item_pos)
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+}
+
+// Helper: decode a counted list of `u32` IDs into a target DynamicBuffer.
+data ReadRangeResult [copy] {
+    error: ChiDecodeError;
+    range: |ir|::ChiRange;
+}
+
+machine decode_u32_id_list(
+    encoded: @[u8],
+    cursor: @mutable |cursor|::Cursor,
+    target_buf: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    max_items: u32,
+    min_id: u32,
+    max_id: u32,
+    strict_postorder: bool8
+) -> ReadRangeResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let start_pos: u64 = cursor.offset;
+    let count_r: ReadCountResult = read_checked_count(encoded, cursor, max_items, 4u64);
+    let empty_r: |ir|::ChiRange = |ir|::ChiRange { start: 0u32, count: 0u32 };
+    let outcome: ReadRangeResult = match count_r.status != DECODE_OK {
+        true -> ReadRangeResult { error: err_at(count_r.status, start_pos), range: empty_r },
+        false -> {
+            let start_idx: u64 = |dynamic_buffer|::len::<u32>(@$target_buf);
+            match start_idx > 4294967295u64 {
+                true -> ReadRangeResult {
+                        error: err_at(DECODE_ERR_LIMIT_EXCEEDED, start_pos),
+                        range: empty_r
+                    },
+                false -> {
+                    let err: ChiDecodeError = read_items(encoded, cursor, target_buf, count_r.count, min_id, max_id, strict_postorder, 0u32);
+                    match err.status != DECODE_OK {
+                        true -> ReadRangeResult { error: err, range: empty_r },
+                        false -> ReadRangeResult {
+                                error: ok_err(),
+                                range: |ir|::ChiRange { start: start_idx as u32, count: count_r.count }
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine read_items(
+        encoded: @[u8],
+        cursor_mut: @mutable |cursor|::Cursor,
+        buf_mut: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        total: u32,
+        min_id: u32,
+        max_id: u32,
+        strict_postorder: bool8,
+        index: u32
+    ) -> ChiDecodeError
+        requires index <= total
+        terminates by ((total - index) as u64)
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: ChiDecodeError = match index < total {
+            false -> ok_err(),
+            true -> {
+                let item_pos: u64 = cursor_mut.offset;
+                let item: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                match item.ok {
+                    false -> err_at(DECODE_ERR_TRUNCATED, item_pos),
+                    true ->
+                        match item.value < min_id || item.value > max_id {
+                            true ->
+                                match strict_postorder && item.value >= min_id {
+                                    true -> err_at(DECODE_ERR_CYCLIC_DEF, item_pos),
+                                    false -> err_at(DECODE_ERR_INVALID_ID, item_pos)
+                                },
+                            false ->
+                                match |dynamic_buffer|::push_in_place::<u32>(buf_mut, item.value) {
+                                    false -> err_at(DECODE_ERR_ALLOCATION, item_pos),
+                                    true -> read_items(encoded, cursor_mut, buf_mut, total, min_id, max_id, strict_postorder, index + 1u32)
+                                }
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine decode_params_list(
+    encoded: @[u8],
+    cursor: @mutable |cursor|::Cursor,
+    module: @mutable |ir|::ChiModule,
+    max_params: u32,
+    string_count: u32,
+    type_count: u32
+) -> ReadRangeResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let start_pos: u64 = cursor.offset;
+    let count_r: ReadCountResult = read_checked_count(encoded, cursor, max_params, 9u64);
+    let empty_r: |ir|::ChiRange = |ir|::ChiRange { start: 0u32, count: 0u32 };
+    let outcome: ReadRangeResult = match count_r.status != DECODE_OK {
+        true -> ReadRangeResult { error: err_at(count_r.status, start_pos), range: empty_r },
+        false -> {
+            let start_idx: u64 = |dynamic_buffer|::len::<|ir|::ChiParam>(@module.params);
+            match start_idx > 4294967295u64 {
+                true -> ReadRangeResult {
+                        error: err_at(DECODE_ERR_LIMIT_EXCEEDED, start_pos),
+                        range: empty_r
+                    },
+                false -> {
+                    let err: ChiDecodeError = read_each(encoded, cursor, module, count_r.count, string_count, type_count, 0u32);
+                    match err.status != DECODE_OK {
+                        true -> ReadRangeResult { error: err, range: empty_r },
+                        false -> ReadRangeResult {
+                                error: ok_err(),
+                                range: |ir|::ChiRange { start: start_idx as u32, count: count_r.count }
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine read_each(
+        encoded: @[u8],
+        cursor_mut: @mutable |cursor|::Cursor,
+        module_mut: @mutable |ir|::ChiModule,
+        total: u32,
+        string_count: u32,
+        type_count: u32,
+        index: u32
+    ) -> ChiDecodeError
+        requires index <= total
+        terminates by ((total - index) as u64)
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: ChiDecodeError = match index < total {
+            false -> ok_err(),
+            true -> {
+                let item_pos: u64 = cursor_mut.offset;
+                let name_r: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                let type_r: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                let mode_r: |cursor|::ReadU8Result = |cursor|::cursor_byte(encoded, cursor_mut);
+                match name_r.ok && type_r.ok && mode_r.ok {
+                    false -> err_at(DECODE_ERR_TRUNCATED, item_pos),
+                    true ->
+                        match {
+                            !|vocab|::borrow_mode_is_valid(mode_r.value) -> err_at(DECODE_ERR_BAD_TAG, item_pos),
+                            name_r.value > string_count || type_r.value == 0u32 || type_r.value > type_count -> err_at(DECODE_ERR_INVALID_ID, item_pos),
+                            _ -> {
+                                let row: |ir|::ChiParam = |ir|::ChiParam {
+                                    name: name_r.value,
+                                    param_type: type_r.value,
+                                    borrow_mode: mode_r.value
+                                };
+                                match |dynamic_buffer|::push_in_place::<|ir|::ChiParam>(@mutable module_mut.params, row) {
+                                    false -> err_at(DECODE_ERR_ALLOCATION, item_pos),
+                                    true -> read_each(encoded, cursor_mut, module_mut, total, string_count, type_count, index + 1u32)
+                                }
+                            }
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Section 3: local_nominals
+machine decode_local_nominals(
+    encoded: @[u8],
+    cursor: @mutable |cursor|::Cursor,
+    limits_cfg: @|limits|::ChiDecodeLimits,
+    module: @mutable |ir|::ChiModule,
+    string_count: u32,
+    type_count: u32
+) -> ChiDecodeError
+    reaches |virtual_memory|::OsPageMemory
+{
+    let start_pos: u64 = cursor.offset;
+    let count_r: ReadCountResult = read_checked_count(encoded, cursor, limits_cfg.max_local_nominals, 11u64);
+    transition count_r.status != DECODE_OK {
+        true -> err_at(count_r.status, start_pos),
+        false -> read_each(encoded, cursor, limits_cfg, module, count_r.count, string_count, type_count, 0u32)
+    }
+
+    machine read_fields(
+        encoded: @[u8],
+        cursor_mut: @mutable |cursor|::Cursor,
+        module_mut: @mutable |ir|::ChiModule,
+        total: u32,
+        string_count: u32,
+        type_count: u32,
+        index: u32
+    ) -> ChiDecodeError
+        requires index <= total
+        terminates by ((total - index) as u64)
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: ChiDecodeError = match index < total {
+            false -> ok_err(),
+            true -> {
+                let pos: u64 = cursor_mut.offset;
+                let fname: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                let ftype: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                match fname.ok && ftype.ok {
+                    false -> err_at(DECODE_ERR_TRUNCATED, pos),
+                    true ->
+                        match fname.value > string_count || ftype.value == 0u32 || ftype.value > type_count {
+                            true -> err_at(DECODE_ERR_INVALID_ID, pos),
+                            false ->
+                                match |dynamic_buffer|::push_in_place::<|ir|::ChiRecordField>(
+                                        @mutable module_mut.record_fields,
+                                        |ir|::ChiRecordField { name: fname.value, field_type: ftype.value }
+                                    ) {
+                                    false -> err_at(DECODE_ERR_ALLOCATION, pos),
+                                    true -> read_fields(encoded, cursor_mut, module_mut, total, string_count, type_count, index + 1u32)
+                                }
+                        }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine read_cases(
+        encoded: @[u8],
+        cursor_mut: @mutable |cursor|::Cursor,
+        module_mut: @mutable |ir|::ChiModule,
+        total: u32,
+        string_count: u32,
+        type_count: u32,
+        index: u32
+    ) -> ChiDecodeError
+        requires index <= total
+        terminates by ((total - index) as u64)
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: ChiDecodeError = match index < total {
+            false -> ok_err(),
+            true -> {
+                let pos: u64 = cursor_mut.offset;
+                let cname: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                let ptype: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                match cname.ok && ptype.ok {
+                    false -> err_at(DECODE_ERR_TRUNCATED, pos),
+                    true ->
+                        match cname.value > string_count || ptype.value > type_count {
+                            true -> err_at(DECODE_ERR_INVALID_ID, pos),
+                            false ->
+                                match |dynamic_buffer|::push_in_place::<|ir|::ChiSumCase>(
+                                        @mutable module_mut.sum_cases,
+                                        |ir|::ChiSumCase { name: cname.value, payload_type: ptype.value }
+                                    ) {
+                                    false -> err_at(DECODE_ERR_ALLOCATION, pos),
+                                    true -> read_cases(encoded, cursor_mut, module_mut, total, string_count, type_count, index + 1u32)
+                                }
+                        }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine read_each(
+        encoded: @[u8],
+        cursor_mut: @mutable |cursor|::Cursor,
+        limits_ref: @|limits|::ChiDecodeLimits,
+        module_mut: @mutable |ir|::ChiModule,
+        total: u32,
+        string_count: u32,
+        type_count: u32,
+        index: u32
+    ) -> ChiDecodeError
+        requires index <= total
+        terminates by ((total - index) as u64)
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: ChiDecodeError = match index < total {
+            false -> ok_err(),
+            true -> {
+                let pos: u64 = cursor_mut.offset;
+                let name_r: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                let kind_r: |cursor|::ReadU8Result = |cursor|::cursor_byte(encoded, cursor_mut);
+                let mult_r: |cursor|::ReadU8Result = |cursor|::cursor_byte(encoded, cursor_mut);
+                match name_r.ok && kind_r.ok && mult_r.ok {
+                    false -> err_at(DECODE_ERR_TRUNCATED, pos),
+                    true ->
+                        match {
+                            !|vocab|::nominal_kind_is_valid(kind_r.value) || !|vocab|::multiplicity_is_valid(mult_r.value) -> err_at(DECODE_ERR_BAD_TAG, pos),
+                            name_r.value > string_count -> err_at(DECODE_ERR_INVALID_ID, pos),
+                            _ -> {
+                                let origin_r: ReadOriginResult = read_origin(encoded, cursor_mut, string_count);
+                                match origin_r.error.status != DECODE_OK {
+                                    true -> origin_r.error,
+                                    false ->
+                                        match kind_r.value {
+                                            1u8 -> {
+                                                let fcount: ReadCountResult = read_checked_count(encoded, cursor_mut, limits_ref.max_fields_per_nominal, 8u64);
+                                                match fcount.status != DECODE_OK {
+                                                    true -> err_at(fcount.status, cursor_mut.offset),
+                                                    false -> {
+                                                        let start_f: u64 = |dynamic_buffer|::len::<|ir|::ChiRecordField>(@module_mut.record_fields);
+                                                        let ferr: ChiDecodeError = read_fields(
+                                                            encoded,
+                                                            cursor_mut,
+                                                            module_mut,
+                                                            fcount.count,
+                                                            string_count,
+                                                            type_count,
+                                                            0u32
+                                                        );
+                                                        match ferr.status != DECODE_OK {
+                                                            true -> ferr,
+                                                            false ->
+                                                                match |builder|::module_add_local_nominal(
+                                                                        module_mut,
+                                                                        |ir|::ChiLocalNominal {
+                                                                            name: name_r.value,
+                                                                            kind: 1u8,
+                                                                            multiplicity: mult_r.value,
+                                                                            members: |ir|::ChiRange {
+                                                                                start: |checks|::clamp_u64_to_u32(start_f),
+                                                                                count: fcount.count
+                                                                            },
+                                                                            origin: origin_r.origin
+                                                                        }
+                                                                    ).ok {
+                                                                    false -> err_at(DECODE_ERR_ALLOCATION, pos),
+                                                                    true ->
+                                                                        read_each(
+                                                                            encoded,
+                                                                            cursor_mut,
+                                                                            limits_ref,
+                                                                            module_mut,
+                                                                            total,
+                                                                            string_count,
+                                                                            type_count,
+                                                                            index + 1u32
+                                                                        )
+                                                                }
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            2u8 -> {
+                                                let ccount: ReadCountResult = read_checked_count(encoded, cursor_mut, limits_ref.max_cases_per_nominal, 8u64);
+                                                match ccount.status != DECODE_OK {
+                                                    true -> err_at(ccount.status, cursor_mut.offset),
+                                                    false -> {
+                                                        let start_c: u64 = |dynamic_buffer|::len::<|ir|::ChiSumCase>(@module_mut.sum_cases);
+                                                        let cerr: ChiDecodeError = read_cases(
+                                                            encoded,
+                                                            cursor_mut,
+                                                            module_mut,
+                                                            ccount.count,
+                                                            string_count,
+                                                            type_count,
+                                                            0u32
+                                                        );
+                                                        match cerr.status != DECODE_OK {
+                                                            true -> cerr,
+                                                            false ->
+                                                                match |builder|::module_add_local_nominal(
+                                                                        module_mut,
+                                                                        |ir|::ChiLocalNominal {
+                                                                            name: name_r.value,
+                                                                            kind: 2u8,
+                                                                            multiplicity: mult_r.value,
+                                                                            members: |ir|::ChiRange {
+                                                                                start: |checks|::clamp_u64_to_u32(start_c),
+                                                                                count: ccount.count
+                                                                            },
+                                                                            origin: origin_r.origin
+                                                                        }
+                                                                    ).ok {
+                                                                    false -> err_at(DECODE_ERR_ALLOCATION, pos),
+                                                                    true ->
+                                                                        read_each(
+                                                                            encoded,
+                                                                            cursor_mut,
+                                                                            limits_ref,
+                                                                            module_mut,
+                                                                            total,
+                                                                            string_count,
+                                                                            type_count,
+                                                                            index + 1u32
+                                                                        )
+                                                                }
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            _ -> err_at(DECODE_ERR_BAD_TAG, pos)
+                                        }
+                                }
+                            }
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Section 4: imported_nominals
+machine decode_imported_nominals(
+    encoded: @[u8],
+    cursor: @mutable |cursor|::Cursor,
+    limits_cfg: @|limits|::ChiDecodeLimits,
+    module: @mutable |ir|::ChiModule,
+    string_count: u32,
+    type_count: u32
+) -> ChiDecodeError
+    reaches |virtual_memory|::OsPageMemory
+{
+    let start_pos: u64 = cursor.offset;
+    let count_r: ReadCountResult = read_checked_count(encoded, cursor, limits_cfg.max_imported_nominals, 17u64);
+    transition count_r.status != DECODE_OK {
+        true -> err_at(count_r.status, start_pos),
+        false -> read_each(encoded, cursor, limits_cfg, module, count_r.count, string_count, type_count, 0u32)
+    }
+
+    machine read_each(
+        encoded: @[u8],
+        cursor_mut: @mutable |cursor|::Cursor,
+        limits_ref: @|limits|::ChiDecodeLimits,
+        module_mut: @mutable |ir|::ChiModule,
+        total: u32,
+        string_count: u32,
+        type_count: u32,
+        index: u32
+    ) -> ChiDecodeError
+        requires index <= total
+        terminates by ((total - index) as u64)
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: ChiDecodeError = match index < total {
+            false -> ok_err(),
+            true -> {
+                let pos: u64 = cursor_mut.offset;
+                let pkg: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                let mod_p: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                let decl: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                match pkg.ok && mod_p.ok && decl.ok {
+                    false -> err_at(DECODE_ERR_TRUNCATED, pos),
+                    true ->
+                        match pkg.value > string_count || mod_p.value > string_count || decl.value > string_count {
+                            true -> err_at(DECODE_ERR_INVALID_ID, pos),
+                            false -> {
+                                let args_r: ReadRangeResult = decode_u32_id_list(
+                                    encoded,
+                                    cursor_mut,
+                                    @mutable module_mut.type_args,
+                                    limits_ref.max_type_args,
+                                    1u32,
+                                    type_count,
+                                    false
+                                );
+                                match args_r.error.status != DECODE_OK {
+                                    true -> args_r.error,
+                                    false -> {
+                                        let origin_r: ReadOriginResult = read_origin(encoded, cursor_mut, string_count);
+                                        match origin_r.error.status != DECODE_OK {
+                                            true -> origin_r.error,
+                                            false ->
+                                                match |builder|::module_add_imported_nominal(
+                                                        module_mut,
+                                                        |ir|::ChiImportedNominal {
+                                                            package_name: pkg.value,
+                                                            module_path: mod_p.value,
+                                                            declaration_name: decl.value,
+                                                            type_args: args_r.range,
+                                                            origin: origin_r.origin
+                                                        }
+                                                    ).ok {
+                                                    false -> err_at(DECODE_ERR_ALLOCATION, pos),
+                                                    true ->
+                                                        read_each(encoded, cursor_mut, limits_ref, module_mut, total, string_count, type_count, index + 1u32)
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Section 5: imported_machines
+machine decode_imported_machines(
+    encoded: @[u8],
+    cursor: @mutable |cursor|::Cursor,
+    limits_cfg: @|limits|::ChiDecodeLimits,
+    module: @mutable |ir|::ChiModule,
+    string_count: u32,
+    type_count: u32
+) -> ChiDecodeError
+    reaches |virtual_memory|::OsPageMemory
+{
+    let start_pos: u64 = cursor.offset;
+    let count_r: ReadCountResult = read_checked_count(encoded, cursor, limits_cfg.max_imported_machines, 26u64);
+    transition count_r.status != DECODE_OK {
+        true -> err_at(count_r.status, start_pos),
+        false -> read_each(encoded, cursor, limits_cfg, module, count_r.count, string_count, type_count, 0u32)
+    }
+
+    machine read_each(
+        encoded: @[u8],
+        cursor_mut: @mutable |cursor|::Cursor,
+        limits_ref: @|limits|::ChiDecodeLimits,
+        module_mut: @mutable |ir|::ChiModule,
+        total: u32,
+        string_count: u32,
+        type_count: u32,
+        index: u32
+    ) -> ChiDecodeError
+        requires index <= total
+        terminates by ((total - index) as u64)
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: ChiDecodeError = match index < total {
+            false -> ok_err(),
+            true -> {
+                let pos: u64 = cursor_mut.offset;
+                let pkg: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                let mod_p: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                let decl: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                let req_r: ReadBoolResult = read_bool(encoded, cursor_mut);
+                match pkg.ok && mod_p.ok && decl.ok {
+                    false -> err_at(DECODE_ERR_TRUNCATED, pos),
+                    true ->
+                        match {
+                            req_r.status != DECODE_OK -> err_at(req_r.status, pos),
+                            pkg.value > string_count || mod_p.value > string_count || decl.value > string_count -> err_at(DECODE_ERR_INVALID_ID, pos),
+                            _ -> {
+                                let params_r: ReadRangeResult = decode_params_list(
+                                    encoded,
+                                    cursor_mut,
+                                    module_mut,
+                                    limits_ref.max_params,
+                                    string_count,
+                                    type_count
+                                );
+                                match params_r.error.status != DECODE_OK {
+                                    true -> params_r.error,
+                                    false -> {
+                                        let ret_r: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                                        match ret_r.ok {
+                                            false -> err_at(DECODE_ERR_TRUNCATED, pos),
+                                            true ->
+                                                match ret_r.value == 0u32 || ret_r.value > type_count {
+                                                    true -> err_at(DECODE_ERR_INVALID_ID, pos),
+                                                    false -> {
+                                                        let reaches_r: ReadRangeResult = decode_u32_id_list(
+                                                            encoded,
+                                                            cursor_mut,
+                                                            @mutable module_mut.reaches,
+                                                            limits_ref.max_reaches,
+                                                            1u32,
+                                                            string_count,
+                                                            false
+                                                        );
+                                                        match reaches_r.error.status != DECODE_OK {
+                                                            true -> reaches_r.error,
+                                                            false -> {
+                                                                let origin_r: ReadOriginResult = read_origin(encoded, cursor_mut, string_count);
+                                                                match origin_r.error.status != DECODE_OK {
+                                                                    true -> origin_r.error,
+                                                                    false ->
+                                                                        match |builder|::module_add_imported_machine(
+                                                                                module_mut,
+                                                                                |ir|::ChiImportedMachine {
+                                                                                    package_name: pkg.value,
+                                                                                    module_path: mod_p.value,
+                                                                                    declaration_name: decl.value,
+                                                                                    is_requirement_slot: req_r.value,
+                                                                                    parameters: params_r.range,
+                                                                                    return_type: ret_r.value,
+                                                                                    declared_reaches: reaches_r.range,
+                                                                                    origin: origin_r.origin
+                                                                                }
+                                                                            ).ok {
+                                                                            false -> err_at(DECODE_ERR_ALLOCATION, pos),
+                                                                            true ->
+                                                                                read_each(
+                                                                                    encoded,
+                                                                                    cursor_mut,
+                                                                                    limits_ref,
+                                                                                    module_mut,
+                                                                                    total,
+                                                                                    string_count,
+                                                                                    type_count,
+                                                                                    index + 1u32
+                                                                                )
+                                                                        }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+data ReadTermPayloadResult [copy] {
+    error: ChiDecodeError;
+    term: |ir|::ChiTerm;
+}
+
+// Section 6: terms (strict postorder: child < current_id; each followed by origin)
+machine decode_terms(
+    encoded: @[u8],
+    cursor: @mutable |cursor|::Cursor,
+    limits_cfg: @|limits|::ChiDecodeLimits,
+    module: @mutable |ir|::ChiModule,
+    string_count: u32
+) -> ChiDecodeError
+    reaches |virtual_memory|::OsPageMemory
+{
+    let start_pos: u64 = cursor.offset;
+    let count_r: ReadCountResult = read_checked_count(encoded, cursor, limits_cfg.max_terms, 2u64);
+    transition count_r.status != DECODE_OK {
+        true -> err_at(count_r.status, start_pos),
+        false -> read_each(encoded, cursor, module, count_r.count, string_count, 0u32)
+    }
+
+    machine read_term_payload(
+        encoded: @[u8],
+        cursor_mut: @mutable |cursor|::Cursor,
+        tag: u8,
+        current_id: u32,
+        string_count: u32,
+        pos: u64
+    ) -> ReadTermPayloadResult
+        reaches none
+    {
+        let dummy: |ir|::ChiTerm = |builder|::make_term_result();
+        let outcome: ReadTermPayloadResult = match tag {
+            1u8 -> {
+                let iv: |cursor|::ReadI128Result = |cursor|::cursor_i128(encoded, cursor_mut);
+                match iv.ok {
+                    false -> ReadTermPayloadResult { error: err_at(DECODE_ERR_TRUNCATED, pos), term: dummy },
+                    true -> ReadTermPayloadResult {
+                            error: ok_err(),
+                            term: |builder|::make_term_int(iv.lo, iv.hi)
+                        }
+                }
+            },
+            2u8 -> {
+                let pidx: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                match pidx.ok {
+                    false -> ReadTermPayloadResult { error: err_at(DECODE_ERR_TRUNCATED, pos), term: dummy },
+                    true -> ReadTermPayloadResult {
+                            error: ok_err(),
+                            term: |builder|::make_term_param(pidx.value)
+                        }
+                }
+            },
+            3u8 -> ReadTermPayloadResult { error: ok_err(), term: |builder|::make_term_result() },
+            4u8 -> {
+                let inner: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                match inner.ok {
+                    false -> ReadTermPayloadResult { error: err_at(DECODE_ERR_TRUNCATED, pos), term: dummy },
+                    true ->
+                        match {
+                            inner.value == 0u32 -> ReadTermPayloadResult { error: err_at(DECODE_ERR_INVALID_ID, pos), term: dummy },
+                            inner.value >= current_id -> ReadTermPayloadResult { error: err_at(DECODE_ERR_CYCLIC_DEF, pos), term: dummy },
+                            _ -> ReadTermPayloadResult {
+                                    error: ok_err(),
+                                    term: |builder|::make_term_slice_length(inner.value)
+                                }
+                        }
+                }
+            },
+            5u8 -> {
+                let base: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                let fname: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                match base.ok && fname.ok {
+                    false -> ReadTermPayloadResult { error: err_at(DECODE_ERR_TRUNCATED, pos), term: dummy },
+                    true ->
+                        match {
+                            base.value == 0u32 || fname.value == 0u32 || fname.value > string_count ->
+                                ReadTermPayloadResult { error: err_at(DECODE_ERR_INVALID_ID, pos), term: dummy },
+                            base.value >= current_id -> ReadTermPayloadResult { error: err_at(DECODE_ERR_CYCLIC_DEF, pos), term: dummy },
+                            _ -> ReadTermPayloadResult {
+                                    error: ok_err(),
+                                    term: |builder|::make_term_field(base.value, fname.value)
+                                }
+                        }
+                }
+            },
+            6u8 -> {
+                let op: |cursor|::ReadU8Result = |cursor|::cursor_byte(encoded, cursor_mut);
+                let left: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                let right: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                match op.ok && left.ok && right.ok {
+                    false -> ReadTermPayloadResult { error: err_at(DECODE_ERR_TRUNCATED, pos), term: dummy },
+                    true ->
+                        match {
+                            !|vocab|::term_binary_op_is_valid(op.value) -> ReadTermPayloadResult { error: err_at(DECODE_ERR_BAD_TAG, pos), term: dummy },
+                            left.value == 0u32 || right.value == 0u32 -> ReadTermPayloadResult { error: err_at(DECODE_ERR_INVALID_ID, pos), term: dummy },
+                            left.value >= current_id || right.value >= current_id ->
+                                ReadTermPayloadResult { error: err_at(DECODE_ERR_CYCLIC_DEF, pos), term: dummy },
+                            _ -> ReadTermPayloadResult {
+                                    error: ok_err(),
+                                    term: |builder|::make_term_binary(op.value, left.value, right.value)
+                                }
+                        }
+                }
+            },
+            7u8 -> {
+                let inner: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                match inner.ok {
+                    false -> ReadTermPayloadResult { error: err_at(DECODE_ERR_TRUNCATED, pos), term: dummy },
+                    true ->
+                        match {
+                            inner.value == 0u32 -> ReadTermPayloadResult { error: err_at(DECODE_ERR_INVALID_ID, pos), term: dummy },
+                            inner.value >= current_id -> ReadTermPayloadResult { error: err_at(DECODE_ERR_CYCLIC_DEF, pos), term: dummy },
+                            _ -> ReadTermPayloadResult { error: ok_err(), term: |builder|::make_term_old(inner.value) }
+                        }
+                }
+            },
+            _ -> ReadTermPayloadResult { error: err_at(DECODE_ERR_BAD_TAG, pos), term: dummy }
+        };
+        outcome
+    }
+
+    machine read_each(
+        encoded: @[u8],
+        cursor_mut: @mutable |cursor|::Cursor,
+        module_mut: @mutable |ir|::ChiModule,
+        total: u32,
+        string_count: u32,
+        index: u32
+    ) -> ChiDecodeError
+        requires index <= total
+        terminates by ((total - index) as u64)
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: ChiDecodeError = match index < total {
+            false -> ok_err(),
+            true -> {
+                let pos: u64 = cursor_mut.offset;
+                let current_id: u32 = index + 1u32;
+                let tag_r: |cursor|::ReadU8Result = |cursor|::cursor_byte(encoded, cursor_mut);
+                match tag_r.ok {
+                    false -> err_at(DECODE_ERR_TRUNCATED, pos),
+                    true -> {
+                        let payload_r: ReadTermPayloadResult = read_term_payload(encoded, cursor_mut, tag_r.value, current_id, string_count, pos);
+                        match payload_r.error.status != DECODE_OK {
+                            true -> payload_r.error,
+                            false -> {
+                                let origin_r: ReadOriginResult = read_origin(encoded, cursor_mut, string_count);
+                                match origin_r.error.status != DECODE_OK {
+                                    true -> origin_r.error,
+                                    false -> {
+                                        let row: |ir|::ChiTerm = |builder|::with_term_origin(payload_r.term, origin_r.origin);
+                                        match |builder|::module_add_term(module_mut, row).ok {
+                                            false -> err_at(DECODE_ERR_ALLOCATION, pos),
+                                            true -> read_each(encoded, cursor_mut, module_mut, total, string_count, index + 1u32)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+data ReadPropPayloadResult [copy] {
+    error: ChiDecodeError;
+    prop: |ir|::ChiProp;
+}
+
+// Section 7: props (strict postorder: child < current_id; each followed by origin)
+machine decode_props(
+    encoded: @[u8],
+    cursor: @mutable |cursor|::Cursor,
+    limits_cfg: @|limits|::ChiDecodeLimits,
+    module: @mutable |ir|::ChiModule,
+    string_count: u32,
+    term_count: u32
+) -> ChiDecodeError
+    reaches |virtual_memory|::OsPageMemory
+{
+    let start_pos: u64 = cursor.offset;
+    let count_r: ReadCountResult = read_checked_count(encoded, cursor, limits_cfg.max_props, 3u64);
+    transition count_r.status != DECODE_OK {
+        true -> err_at(count_r.status, start_pos),
+        false -> read_each(encoded, cursor, module, count_r.count, string_count, term_count, 0u32)
+    }
+
+    machine read_bin_prop(
+        encoded: @[u8],
+        cursor_mut: @mutable |cursor|::Cursor,
+        current_id: u32,
+        pos: u64,
+        prop_tag: u8
+    ) -> ReadPropPayloadResult
+        reaches none
+    {
+        let dummy: |ir|::ChiProp = |builder|::make_prop_bool(false);
+        let left: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+        let right: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+        let outcome: ReadPropPayloadResult = match left.ok && right.ok {
+            false -> ReadPropPayloadResult { error: err_at(DECODE_ERR_TRUNCATED, pos), prop: dummy },
+            true ->
+                match {
+                    left.value == 0u32 || right.value == 0u32 -> ReadPropPayloadResult { error: err_at(DECODE_ERR_INVALID_ID, pos), prop: dummy },
+                    left.value >= current_id || right.value >= current_id -> ReadPropPayloadResult { error: err_at(DECODE_ERR_CYCLIC_DEF, pos), prop: dummy },
+                    _ -> ReadPropPayloadResult {
+                            error: ok_err(),
+                            prop: |builder|::make_prop_binary(prop_tag, left.value, right.value)
+                        }
+                }
+        };
+        outcome
+    }
+
+    machine read_prop_payload(
+        encoded: @[u8],
+        cursor_mut: @mutable |cursor|::Cursor,
+        tag: u8,
+        current_id: u32,
+        term_count: u32,
+        pos: u64
+    ) -> ReadPropPayloadResult
+        reaches none
+    {
+        let dummy: |ir|::ChiProp = |builder|::make_prop_bool(false);
+        let outcome: ReadPropPayloadResult = match tag {
+            1u8 -> {
+                let bval: ReadBoolResult = read_bool(encoded, cursor_mut);
+                match bval.status != DECODE_OK {
+                    true -> ReadPropPayloadResult { error: err_at(bval.status, pos), prop: dummy },
+                    false -> ReadPropPayloadResult { error: ok_err(), prop: |builder|::make_prop_bool(bval.value) }
+                }
+            },
+            2u8 -> {
+                let op: |cursor|::ReadU8Result = |cursor|::cursor_byte(encoded, cursor_mut);
+                let left: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                let right: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                match op.ok && left.ok && right.ok {
+                    false -> ReadPropPayloadResult { error: err_at(DECODE_ERR_TRUNCATED, pos), prop: dummy },
+                    true ->
+                        match {
+                            !|vocab|::compare_op_is_valid(op.value) -> ReadPropPayloadResult { error: err_at(DECODE_ERR_BAD_TAG, pos), prop: dummy },
+                            left.value == 0u32 || left.value > term_count || right.value == 0u32 || right.value > term_count ->
+                                ReadPropPayloadResult { error: err_at(DECODE_ERR_INVALID_ID, pos), prop: dummy },
+                            _ -> ReadPropPayloadResult {
+                                    error: ok_err(),
+                                    prop: |builder|::make_prop_compare(op.value, left.value, right.value)
+                                }
+                        }
+                }
+            },
+            3u8 -> read_bin_prop(encoded, cursor_mut, current_id, pos, 3u8),
+            4u8 -> read_bin_prop(encoded, cursor_mut, current_id, pos, 4u8),
+            5u8 -> {
+                let inner: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                match inner.ok {
+                    false -> ReadPropPayloadResult { error: err_at(DECODE_ERR_TRUNCATED, pos), prop: dummy },
+                    true ->
+                        match {
+                            inner.value == 0u32 -> ReadPropPayloadResult { error: err_at(DECODE_ERR_INVALID_ID, pos), prop: dummy },
+                            inner.value >= current_id -> ReadPropPayloadResult { error: err_at(DECODE_ERR_CYCLIC_DEF, pos), prop: dummy },
+                            _ -> ReadPropPayloadResult { error: ok_err(), prop: |builder|::make_prop_not(inner.value) }
+                        }
+                }
+            },
+            6u8 -> read_bin_prop(encoded, cursor_mut, current_id, pos, 6u8),
+            _ -> ReadPropPayloadResult { error: err_at(DECODE_ERR_BAD_TAG, pos), prop: dummy }
+        };
+        outcome
+    }
+
+    machine read_each(
+        encoded: @[u8],
+        cursor_mut: @mutable |cursor|::Cursor,
+        module_mut: @mutable |ir|::ChiModule,
+        total: u32,
+        string_count: u32,
+        term_count: u32,
+        index: u32
+    ) -> ChiDecodeError
+        requires index <= total
+        terminates by ((total - index) as u64)
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: ChiDecodeError = match index < total {
+            false -> ok_err(),
+            true -> {
+                let pos: u64 = cursor_mut.offset;
+                let current_id: u32 = index + 1u32;
+                let tag_r: |cursor|::ReadU8Result = |cursor|::cursor_byte(encoded, cursor_mut);
+                match tag_r.ok {
+                    false -> err_at(DECODE_ERR_TRUNCATED, pos),
+                    true -> {
+                        let payload_r: ReadPropPayloadResult = read_prop_payload(encoded, cursor_mut, tag_r.value, current_id, term_count, pos);
+                        match payload_r.error.status != DECODE_OK {
+                            true -> payload_r.error,
+                            false -> {
+                                let origin_r: ReadOriginResult = read_origin(encoded, cursor_mut, string_count);
+                                match origin_r.error.status != DECODE_OK {
+                                    true -> origin_r.error,
+                                    false -> {
+                                        let row: |ir|::ChiProp = |builder|::with_prop_origin(payload_r.prop, origin_r.origin);
+                                        match |builder|::module_add_prop(module_mut, row).ok {
+                                            false -> err_at(DECODE_ERR_ALLOCATION, pos),
+                                            true -> read_each(encoded, cursor_mut, module_mut, total, string_count, term_count, index + 1u32)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+data ReadExprPayloadResult [copy] {
+    error: ChiDecodeError;
+    expr: |ir|::ChiExpr;
+}
+
+// Section 8: exprs (strict postorder: child < current_id)
+machine decode_exprs(
+    encoded: @[u8],
+    cursor: @mutable |cursor|::Cursor,
+    limits_cfg: @|limits|::ChiDecodeLimits,
+    module: @mutable |ir|::ChiModule,
+    string_count: u32,
+    type_count: u32,
+    imported_machine_count: u32
+) -> ChiDecodeError
+    reaches |virtual_memory|::OsPageMemory
+{
+    let start_pos: u64 = cursor.offset;
+    let count_r: ReadCountResult = read_checked_count(encoded, cursor, limits_cfg.max_exprs, 2u64);
+    transition count_r.status != DECODE_OK {
+        true -> err_at(count_r.status, start_pos),
+        false -> read_each(encoded, cursor, limits_cfg, module, count_r.count, string_count, type_count, imported_machine_count, 0u32)
+    }
+
+    machine read_field_inits(
+        encoded: @[u8],
+        cursor_mut: @mutable |cursor|::Cursor,
+        module_mut: @mutable |ir|::ChiModule,
+        total: u32,
+        string_count: u32,
+        current_expr_id: u32,
+        index: u32
+    ) -> ChiDecodeError
+        requires index <= total
+        terminates by ((total - index) as u64)
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: ChiDecodeError = match index < total {
+            false -> ok_err(),
+            true -> {
+                let pos: u64 = cursor_mut.offset;
+                let fname: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                let vexpr: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                match fname.ok && vexpr.ok {
+                    false -> err_at(DECODE_ERR_TRUNCATED, pos),
+                    true ->
+                        match {
+                            fname.value == 0u32 || fname.value > string_count || vexpr.value == 0u32 -> err_at(DECODE_ERR_INVALID_ID, pos),
+                            vexpr.value >= current_expr_id -> err_at(DECODE_ERR_CYCLIC_DEF, pos),
+                            _ ->
+                                match |dynamic_buffer|::push_in_place::<|ir|::ChiFieldInit>(
+                                        @mutable module_mut.field_inits,
+                                        |ir|::ChiFieldInit { field_name: fname.value, value_expr: vexpr.value }
+                                    ) {
+                                    false -> err_at(DECODE_ERR_ALLOCATION, pos),
+                                    true -> read_field_inits(encoded, cursor_mut, module_mut, total, string_count, current_expr_id, index + 1u32)
+                                }
+                        }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_postorder_child(
+        child_id: u32,
+        current_id: u32,
+        pos: u64
+    ) -> ChiDecodeError
+        reaches none
+    {
+        transition {
+            child_id == 0u32 -> err_at(DECODE_ERR_INVALID_ID, pos),
+            child_id >= current_id -> err_at(DECODE_ERR_CYCLIC_DEF, pos),
+            _ -> ok_err()
+        }
+    }
+
+    machine read_expr_payload(
+        encoded: @[u8],
+        cursor_mut: @mutable |cursor|::Cursor,
+        limits_ref: @|limits|::ChiDecodeLimits,
+        module_mut: @mutable |ir|::ChiModule,
+        tag: u8,
+        current_id: u32,
+        string_count: u32,
+        type_count: u32,
+        imported_machine_count: u32,
+        pos: u64
+    ) -> ReadExprPayloadResult
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let zero_origin: |vocab|::ChiOrigin = |vocab|::origin_none();
+        let dummy: |ir|::ChiExpr = |builder|::make_expr_const_bool(false, zero_origin);
+        let max_child: u32 = match current_id > 1u32 {
+            true -> current_id - 1u32,
+            false -> 0u32
+        };
+        let outcome: ReadExprPayloadResult = match tag {
+            1u8 -> {
+                let bool_read: ReadBoolResult = read_bool(encoded, cursor_mut);
+                match bool_read.status != DECODE_OK {
+                    true -> ReadExprPayloadResult { error: err_at(bool_read.status, pos), expr: dummy },
+                    false -> ReadExprPayloadResult {
+                            error: ok_err(),
+                            expr: |builder|::make_expr_const_bool(bool_read.value, zero_origin)
+                        }
+                }
+            },
+            2u8 -> {
+                let iv: |cursor|::ReadI128Result = |cursor|::cursor_i128(encoded, cursor_mut);
+                let sc: |cursor|::ReadU8Result = |cursor|::cursor_byte(encoded, cursor_mut);
+                let sec: |cursor|::ReadU8Result = |cursor|::cursor_byte(encoded, cursor_mut);
+                let pol: |cursor|::ReadU8Result = |cursor|::cursor_byte(encoded, cursor_mut);
+                match iv.ok && sc.ok && sec.ok && pol.ok {
+                    false -> ReadExprPayloadResult { error: err_at(DECODE_ERR_TRUNCATED, pos), expr: dummy },
+                    true ->
+                        match |vocab|::scalar_type_is_valid(sc.value) && |vocab|::secrecy_is_valid(sec.value) && |vocab|::overflow_policy_is_valid(pol.value) {
+                            false -> ReadExprPayloadResult { error: err_at(DECODE_ERR_BAD_TAG, pos), expr: dummy },
+                            true ->
+                                ReadExprPayloadResult {
+                                    error: ok_err(),
+                                    expr: |builder|::make_expr_const_int(iv.lo, iv.hi, sc.value, sec.value, pol.value, zero_origin)
+                                }
+                        }
+                }
+            },
+            3u8 -> {
+                let bits: |cursor|::ReadU64Result = |cursor|::cursor_u64(encoded, cursor_mut);
+                let sc: |cursor|::ReadU8Result = |cursor|::cursor_byte(encoded, cursor_mut);
+                match bits.ok && sc.ok {
+                    false -> ReadExprPayloadResult { error: err_at(DECODE_ERR_TRUNCATED, pos), expr: dummy },
+                    true ->
+                        match |vocab|::scalar_is_float(sc.value) {
+                            false -> ReadExprPayloadResult { error: err_at(DECODE_ERR_BAD_TAG, pos), expr: dummy },
+                            true -> ReadExprPayloadResult {
+                                    error: ok_err(),
+                                    expr: |builder|::make_expr_const_float(bits.value, sc.value, zero_origin)
+                                }
+                        }
+                }
+            },
+            4u8 -> {
+                let param_read: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                match param_read.ok {
+                    false -> ReadExprPayloadResult { error: err_at(DECODE_ERR_TRUNCATED, pos), expr: dummy },
+                    true -> ReadExprPayloadResult {
+                            error: ok_err(),
+                            expr: |builder|::make_expr_param(param_read.value, zero_origin)
+                        }
+                }
+            },
+            5u8 -> {
+                let local_read: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                match local_read.ok {
+                    false -> ReadExprPayloadResult { error: err_at(DECODE_ERR_TRUNCATED, pos), expr: dummy },
+                    true -> ReadExprPayloadResult {
+                            error: ok_err(),
+                            expr: |builder|::make_expr_local(local_read.value, zero_origin)
+                        }
+                }
+            },
+            6u8 -> {
+                let op_read: |cursor|::ReadU8Result = |cursor|::cursor_byte(encoded, cursor_mut);
+                let left_read: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                let right_read: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                match op_read.ok && left_read.ok && right_read.ok {
+                    false -> ReadExprPayloadResult { error: err_at(DECODE_ERR_TRUNCATED, pos), expr: dummy },
+                    true -> {
+                        let e1: ChiDecodeError = check_postorder_child(left_read.value, current_id, pos);
+                        let e2: ChiDecodeError = check_postorder_child(right_read.value, current_id, pos);
+                        match {
+                            !|vocab|::binary_op_is_valid(op_read.value) -> ReadExprPayloadResult { error: err_at(DECODE_ERR_BAD_TAG, pos), expr: dummy },
+                            e1.status != DECODE_OK -> ReadExprPayloadResult { error: e1, expr: dummy },
+                            e2.status != DECODE_OK -> ReadExprPayloadResult { error: e2, expr: dummy },
+                            _ ->
+                                ReadExprPayloadResult {
+                                    error: ok_err(),
+                                    expr: |builder|::make_expr_binary(op_read.value, left_read.value, right_read.value, zero_origin)
+                                }
+                        }
+                    }
+                }
+            },
+            7u8 -> {
+                let op_read: |cursor|::ReadU8Result = |cursor|::cursor_byte(encoded, cursor_mut);
+                let val_read: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                match op_read.ok && val_read.ok {
+                    false -> ReadExprPayloadResult { error: err_at(DECODE_ERR_TRUNCATED, pos), expr: dummy },
+                    true -> {
+                        let e1: ChiDecodeError = check_postorder_child(val_read.value, current_id, pos);
+                        match {
+                            !|vocab|::unary_op_is_valid(op_read.value) -> ReadExprPayloadResult { error: err_at(DECODE_ERR_BAD_TAG, pos), expr: dummy },
+                            e1.status != DECODE_OK -> ReadExprPayloadResult { error: e1, expr: dummy },
+                            _ -> ReadExprPayloadResult {
+                                    error: ok_err(),
+                                    expr: |builder|::make_expr_unary(op_read.value, val_read.value, zero_origin)
+                                }
+                        }
+                    }
+                }
+            },
+            8u8 -> {
+                let val_read: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                let target_read: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                match val_read.ok && target_read.ok {
+                    false -> ReadExprPayloadResult { error: err_at(DECODE_ERR_TRUNCATED, pos), expr: dummy },
+                    true -> {
+                        let e1: ChiDecodeError = check_postorder_child(val_read.value, current_id, pos);
+                        match {
+                            e1.status != DECODE_OK -> ReadExprPayloadResult { error: e1, expr: dummy },
+                            target_read.value == 0u32 || target_read.value > type_count ->
+                                ReadExprPayloadResult { error: err_at(DECODE_ERR_INVALID_ID, pos), expr: dummy },
+                            _ -> ReadExprPayloadResult {
+                                    error: ok_err(),
+                                    expr: |builder|::make_expr_cast(val_read.value, target_read.value, zero_origin)
+                                }
+                        }
+                    }
+                }
+            },
+            9u8 -> {
+                let val_read: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                match val_read.ok {
+                    false -> ReadExprPayloadResult { error: err_at(DECODE_ERR_TRUNCATED, pos), expr: dummy },
+                    true -> {
+                        let e1: ChiDecodeError = check_postorder_child(val_read.value, current_id, pos);
+                        match e1.status != DECODE_OK {
+                            true -> ReadExprPayloadResult { error: e1, expr: dummy },
+                            false -> ReadExprPayloadResult {
+                                    error: ok_err(),
+                                    expr: |builder|::make_expr_classify(val_read.value, zero_origin)
+                                }
+                        }
+                    }
+                }
+            },
+            10u8 -> {
+                let val_read: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                let svc_read: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                match val_read.ok && svc_read.ok {
+                    false -> ReadExprPayloadResult { error: err_at(DECODE_ERR_TRUNCATED, pos), expr: dummy },
+                    true -> {
+                        let e1: ChiDecodeError = check_postorder_child(val_read.value, current_id, pos);
+                        match {
+                            e1.status != DECODE_OK -> ReadExprPayloadResult { error: e1, expr: dummy },
+                            svc_read.value >= imported_machine_count -> ReadExprPayloadResult { error: err_at(DECODE_ERR_INVALID_ID, pos), expr: dummy },
+                            _ -> ReadExprPayloadResult {
+                                    error: ok_err(),
+                                    expr: |builder|::make_expr_declassify(val_read.value, svc_read.value, zero_origin)
+                                }
+                        }
+                    }
+                }
+            },
+            11u8 -> {
+                let cond_read: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                let true_read: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                let false_read: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                match cond_read.ok && true_read.ok && false_read.ok {
+                    false -> ReadExprPayloadResult { error: err_at(DECODE_ERR_TRUNCATED, pos), expr: dummy },
+                    true -> {
+                        let e1: ChiDecodeError = check_postorder_child(cond_read.value, current_id, pos);
+                        let e2: ChiDecodeError = check_postorder_child(true_read.value, current_id, pos);
+                        let e3: ChiDecodeError = check_postorder_child(false_read.value, current_id, pos);
+                        match {
+                            e1.status != DECODE_OK -> ReadExprPayloadResult { error: e1, expr: dummy },
+                            e2.status != DECODE_OK -> ReadExprPayloadResult { error: e2, expr: dummy },
+                            e3.status != DECODE_OK -> ReadExprPayloadResult { error: e3, expr: dummy },
+                            _ ->
+                                ReadExprPayloadResult {
+                                    error: ok_err(),
+                                    expr: |builder|::make_expr_select(cond_read.value, true_read.value, false_read.value, zero_origin)
+                                }
+                        }
+                    }
+                }
+            },
+            12u8 -> {
+                let slice_read: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                match slice_read.ok {
+                    false -> ReadExprPayloadResult { error: err_at(DECODE_ERR_TRUNCATED, pos), expr: dummy },
+                    true -> {
+                        let e1: ChiDecodeError = check_postorder_child(slice_read.value, current_id, pos);
+                        match e1.status != DECODE_OK {
+                            true -> ReadExprPayloadResult { error: e1, expr: dummy },
+                            false -> ReadExprPayloadResult {
+                                    error: ok_err(),
+                                    expr: |builder|::make_expr_slice_length(slice_read.value, zero_origin)
+                                }
+                        }
+                    }
+                }
+            },
+            13u8 -> {
+                let base_read: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                let index_read: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                match base_read.ok && index_read.ok {
+                    false -> ReadExprPayloadResult { error: err_at(DECODE_ERR_TRUNCATED, pos), expr: dummy },
+                    true -> {
+                        let e1: ChiDecodeError = check_postorder_child(base_read.value, current_id, pos);
+                        let e2: ChiDecodeError = check_postorder_child(index_read.value, current_id, pos);
+                        match {
+                            e1.status != DECODE_OK -> ReadExprPayloadResult { error: e1, expr: dummy },
+                            e2.status != DECODE_OK -> ReadExprPayloadResult { error: e2, expr: dummy },
+                            _ ->
+                                ReadExprPayloadResult {
+                                    error: ok_err(),
+                                    expr: |builder|::make_expr_index_load(base_read.value, index_read.value, zero_origin)
+                                }
+                        }
+                    }
+                }
+            },
+            14u8 -> {
+                let base_read: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                let start_read: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                let end_read: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                let mut_read: ReadBoolResult = read_bool(encoded, cursor_mut);
+                match base_read.ok && start_read.ok && end_read.ok {
+                    false -> ReadExprPayloadResult { error: err_at(DECODE_ERR_TRUNCATED, pos), expr: dummy },
+                    true -> {
+                        let e1: ChiDecodeError = check_postorder_child(base_read.value, current_id, pos);
+                        let e2: ChiDecodeError = check_postorder_child(start_read.value, current_id, pos);
+                        let e3: ChiDecodeError = check_postorder_child(end_read.value, current_id, pos);
+                        match {
+                            mut_read.status != DECODE_OK -> ReadExprPayloadResult { error: err_at(mut_read.status, pos), expr: dummy },
+                            e1.status != DECODE_OK -> ReadExprPayloadResult { error: e1, expr: dummy },
+                            e2.status != DECODE_OK -> ReadExprPayloadResult { error: e2, expr: dummy },
+                            e3.status != DECODE_OK -> ReadExprPayloadResult { error: e3, expr: dummy },
+                            _ ->
+                                ReadExprPayloadResult {
+                                    error: ok_err(),
+                                    expr: |builder|::make_expr_subslice(base_read.value, start_read.value, end_read.value, mut_read.value, zero_origin)
+                                }
+                        }
+                    }
+                }
+            },
+            15u8 -> {
+                let base_read: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                let field_read: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                match base_read.ok && field_read.ok {
+                    false -> ReadExprPayloadResult { error: err_at(DECODE_ERR_TRUNCATED, pos), expr: dummy },
+                    true -> {
+                        let e1: ChiDecodeError = check_postorder_child(base_read.value, current_id, pos);
+                        match {
+                            e1.status != DECODE_OK -> ReadExprPayloadResult { error: e1, expr: dummy },
+                            field_read.value == 0u32 || field_read.value > string_count ->
+                                ReadExprPayloadResult { error: err_at(DECODE_ERR_INVALID_ID, pos), expr: dummy },
+                            _ ->
+                                ReadExprPayloadResult {
+                                    error: ok_err(),
+                                    expr: |builder|::make_expr_field_read(base_read.value, field_read.value, zero_origin)
+                                }
+                        }
+                    }
+                }
+            },
+            16u8 -> {
+                let base_read: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                let mut_read: ReadBoolResult = read_bool(encoded, cursor_mut);
+                match base_read.ok {
+                    false -> ReadExprPayloadResult { error: err_at(DECODE_ERR_TRUNCATED, pos), expr: dummy },
+                    true -> {
+                        let e1: ChiDecodeError = check_postorder_child(base_read.value, current_id, pos);
+                        match {
+                            mut_read.status != DECODE_OK -> ReadExprPayloadResult { error: err_at(mut_read.status, pos), expr: dummy },
+                            e1.status != DECODE_OK -> ReadExprPayloadResult { error: e1, expr: dummy },
+                            _ ->
+                                ReadExprPayloadResult {
+                                    error: ok_err(),
+                                    expr: |builder|::make_expr_borrow_place(base_read.value, mut_read.value, zero_origin)
+                                }
+                        }
+                    }
+                }
+            },
+            17u8 -> {
+                let nom: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                match nom.ok {
+                    false -> ReadExprPayloadResult { error: err_at(DECODE_ERR_TRUNCATED, pos), expr: dummy },
+                    true ->
+                        match nom.value == 0u32 || nom.value > type_count {
+                            true -> ReadExprPayloadResult { error: err_at(DECODE_ERR_INVALID_ID, pos), expr: dummy },
+                            false -> {
+                                let fc: ReadCountResult = read_checked_count(encoded, cursor_mut, limits_ref.max_fields_per_nominal, 8u64);
+                                match fc.status != DECODE_OK {
+                                    true -> ReadExprPayloadResult { error: err_at(fc.status, pos), expr: dummy },
+                                    false -> {
+                                        let start_i: u64 = |dynamic_buffer|::len::<|ir|::ChiFieldInit>(@module_mut.field_inits);
+                                        let ierr: ChiDecodeError = read_field_inits(encoded, cursor_mut, module_mut, fc.count, string_count, current_id, 0u32);
+                                        match ierr.status != DECODE_OK {
+                                            true -> ReadExprPayloadResult { error: ierr, expr: dummy },
+                                            false ->
+                                                ReadExprPayloadResult {
+                                                    error: ok_err(),
+                                                    expr: |builder|::make_expr_record_literal(
+                                                        nom.value,
+                                                        |ir|::ChiRange { start: |checks|::clamp_u64_to_u32(start_i), count: fc.count },
+                                                        zero_origin
+                                                    )
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            },
+            18u8 -> {
+                let nom: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                let cname: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                let payload: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                match nom.ok && cname.ok && payload.ok {
+                    false -> ReadExprPayloadResult { error: err_at(DECODE_ERR_TRUNCATED, pos), expr: dummy },
+                    true ->
+                        match {
+                            nom.value == 0u32 || nom.value > type_count || cname.value == 0u32 || cname.value > string_count ->
+                                ReadExprPayloadResult { error: err_at(DECODE_ERR_INVALID_ID, pos), expr: dummy },
+                            payload.value != 0u32 && payload.value >= current_id ->
+                                ReadExprPayloadResult { error: err_at(DECODE_ERR_CYCLIC_DEF, pos), expr: dummy },
+                            _ ->
+                                ReadExprPayloadResult {
+                                    error: ok_err(),
+                                    expr: |builder|::make_expr_sum_literal(nom.value, cname.value, payload.value, zero_origin)
+                                }
+                        }
+                }
+            },
+            19u8 -> {
+                let elem_t: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                match elem_t.ok {
+                    false -> ReadExprPayloadResult { error: err_at(DECODE_ERR_TRUNCATED, pos), expr: dummy },
+                    true ->
+                        match elem_t.value == 0u32 || elem_t.value > type_count {
+                            true -> ReadExprPayloadResult { error: err_at(DECODE_ERR_INVALID_ID, pos), expr: dummy },
+                            false -> {
+                                let args_r: ReadRangeResult = decode_u32_id_list(
+                                    encoded,
+                                    cursor_mut,
+                                    @mutable module_mut.expr_args,
+                                    limits_ref.max_list_items,
+                                    1u32,
+                                    max_child,
+                                    true
+                                );
+                                match args_r.error.status != DECODE_OK {
+                                    true -> ReadExprPayloadResult { error: args_r.error, expr: dummy },
+                                    false ->
+                                        ReadExprPayloadResult {
+                                            error: ok_err(),
+                                            expr: |builder|::make_expr_array_literal(elem_t.value, args_r.range, zero_origin)
+                                        }
+                                }
+                            }
+                        }
+                }
+            },
+            20u8 -> {
+                let tkind: |cursor|::ReadU8Result = |cursor|::cursor_byte(encoded, cursor_mut);
+                let tidx: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                match tkind.ok && tidx.ok {
+                    false -> ReadExprPayloadResult { error: err_at(DECODE_ERR_TRUNCATED, pos), expr: dummy },
+                    true ->
+                        match !|vocab|::call_target_kind_is_valid(tkind.value) {
+                            true -> ReadExprPayloadResult { error: err_at(DECODE_ERR_BAD_TAG, pos), expr: dummy },
+                            false -> {
+                                let args_r: ReadRangeResult = decode_u32_id_list(
+                                    encoded,
+                                    cursor_mut,
+                                    @mutable module_mut.expr_args,
+                                    limits_ref.max_list_items,
+                                    1u32,
+                                    max_child,
+                                    true
+                                );
+                                match args_r.error.status != DECODE_OK {
+                                    true -> ReadExprPayloadResult { error: args_r.error, expr: dummy },
+                                    false ->
+                                        ReadExprPayloadResult {
+                                            error: ok_err(),
+                                            expr: |builder|::make_expr_call(tkind.value, tidx.value, args_r.range, zero_origin)
+                                        }
+                                }
+                            }
+                        }
+                }
+            },
+            21u8 -> {
+                let sop: |cursor|::ReadU8Result = |cursor|::cursor_byte(encoded, cursor_mut);
+                let lmask: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                match sop.ok && lmask.ok {
+                    false -> ReadExprPayloadResult { error: err_at(DECODE_ERR_TRUNCATED, pos), expr: dummy },
+                    true ->
+                        match !|vocab|::simd_op_is_valid(sop.value) {
+                            true -> ReadExprPayloadResult { error: err_at(DECODE_ERR_BAD_TAG, pos), expr: dummy },
+                            false -> {
+                                let args_r: ReadRangeResult = decode_u32_id_list(
+                                    encoded,
+                                    cursor_mut,
+                                    @mutable module_mut.expr_args,
+                                    limits_ref.max_list_items,
+                                    1u32,
+                                    max_child,
+                                    true
+                                );
+                                match args_r.error.status != DECODE_OK {
+                                    true -> ReadExprPayloadResult { error: args_r.error, expr: dummy },
+                                    false ->
+                                        ReadExprPayloadResult {
+                                            error: ok_err(),
+                                            expr: |builder|::make_expr_simd_op(sop.value, lmask.value, args_r.range, zero_origin)
+                                        }
+                                }
+                            }
+                        }
+                }
+            },
+            22u8 -> {
+                let val_read: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                match val_read.ok {
+                    false -> ReadExprPayloadResult { error: err_at(DECODE_ERR_TRUNCATED, pos), expr: dummy },
+                    true -> {
+                        let e1: ChiDecodeError = check_postorder_child(val_read.value, current_id, pos);
+                        match e1.status != DECODE_OK {
+                            true -> ReadExprPayloadResult { error: e1, expr: dummy },
+                            false -> ReadExprPayloadResult {
+                                    error: ok_err(),
+                                    expr: |builder|::make_expr_move(val_read.value, zero_origin)
+                                }
+                        }
+                    }
+                }
+            },
+            _ -> ReadExprPayloadResult { error: err_at(DECODE_ERR_BAD_TAG, pos), expr: dummy }
+        };
+        outcome
+    }
+
+    machine read_each(
+        encoded: @[u8],
+        cursor_mut: @mutable |cursor|::Cursor,
+        limits_ref: @|limits|::ChiDecodeLimits,
+        module_mut: @mutable |ir|::ChiModule,
+        total: u32,
+        string_count: u32,
+        type_count: u32,
+        imported_machine_count: u32,
+        index: u32
+    ) -> ChiDecodeError
+        requires index <= total
+        terminates by ((total - index) as u64)
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: ChiDecodeError = match index < total {
+            false -> ok_err(),
+            true -> {
+                let pos: u64 = cursor_mut.offset;
+                let current_id: u32 = index + 1u32;
+                let tag_r: |cursor|::ReadU8Result = |cursor|::cursor_byte(encoded, cursor_mut);
+                match tag_r.ok {
+                    false -> err_at(DECODE_ERR_TRUNCATED, pos),
+                    true -> {
+                        let payload_r: ReadExprPayloadResult = read_expr_payload(
+                            encoded,
+                            cursor_mut,
+                            limits_ref,
+                            module_mut,
+                            tag_r.value,
+                            current_id,
+                            string_count,
+                            type_count,
+                            imported_machine_count,
+                            pos
+                        );
+                        match payload_r.error.status != DECODE_OK {
+                            true -> payload_r.error,
+                            false -> {
+                                let origin_r: ReadOriginResult = read_origin(encoded, cursor_mut, string_count);
+                                match origin_r.error.status != DECODE_OK {
+                                    true -> origin_r.error,
+                                    false -> {
+                                        mutable row: |ir|::ChiExpr = payload_r.expr;
+                                        row.origin = origin_r.origin;
+                                        match |builder|::module_add_expr(module_mut, row).ok {
+                                            false -> err_at(DECODE_ERR_ALLOCATION, pos),
+                                            true ->
+                                                read_each(
+                                                    encoded,
+                                                    cursor_mut,
+                                                    limits_ref,
+                                                    module_mut,
+                                                    total,
+                                                    string_count,
+                                                    type_count,
+                                                    imported_machine_count,
+                                                    index + 1u32
+                                                )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+data ReadStmtPayloadResult [copy] {
+    error: ChiDecodeError;
+    stmt: |ir|::ChiStmt;
+}
+
+// Section 9: stmts (strict postorder: nested stmt < current_id)
+machine decode_stmts(
+    encoded: @[u8],
+    cursor: @mutable |cursor|::Cursor,
+    limits_cfg: @|limits|::ChiDecodeLimits,
+    module: @mutable |ir|::ChiModule,
+    string_count: u32,
+    type_count: u32,
+    expr_count: u32
+) -> ChiDecodeError
+    reaches |virtual_memory|::OsPageMemory
+{
+    let start_pos: u64 = cursor.offset;
+    let count_r: ReadCountResult = read_checked_count(encoded, cursor, limits_cfg.max_stmts, 2u64);
+    transition count_r.status != DECODE_OK {
+        true -> err_at(count_r.status, start_pos),
+        false -> read_each(encoded, cursor, limits_cfg, module, count_r.count, string_count, type_count, expr_count, 0u32)
+    }
+
+    machine read_match_arms(
+        encoded: @[u8],
+        cursor_mut: @mutable |cursor|::Cursor,
+        limits_ref: @|limits|::ChiDecodeLimits,
+        module_mut: @mutable |ir|::ChiModule,
+        total: u32,
+        string_count: u32,
+        expr_count: u32,
+        current_stmt_id: u32,
+        index: u32
+    ) -> ChiDecodeError
+        requires index <= total
+        terminates by ((total - index) as u64)
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let max_nested: u32 = match current_stmt_id > 1u32 {
+            true -> current_stmt_id - 1u32,
+            false -> 0u32
+        };
+        let outcome: ChiDecodeError = match index < total {
+            false -> ok_err(),
+            true -> {
+                let pos: u64 = cursor_mut.offset;
+                let ptag: |cursor|::ReadU8Result = |cursor|::cursor_byte(encoded, cursor_mut);
+                match ptag.ok {
+                    false -> err_at(DECODE_ERR_TRUNCATED, pos),
+                    true -> {
+                        mutable arm: |ir|::ChiMatchArm = |ir|::ChiMatchArm {
+                            pattern_tag: ptag.value,
+                            bool_value: false,
+                            has_binding: false,
+                            int_lo: 0u64,
+                            int_hi: 0i64,
+                            case_name: 0u32,
+                            binding_local: 0u32,
+                            result_expr: 0u32,
+                            body_stmts: |ir|::ChiRange { start: 0u32, count: 0u32 },
+                            origin: |vocab|::origin_none()
+                        };
+                        let pat_err: ChiDecodeError = match ptag.value {
+                            1u8 -> ok_err(),
+                            2u8 -> {
+                                let bool_read: ReadBoolResult = read_bool(encoded, cursor_mut);
+                                match bool_read.status != DECODE_OK {
+                                    true -> err_at(bool_read.status, pos),
+                                    false -> {
+                                        arm.bool_value = bool_read.value;
+                                        ok_err()
+                                    }
+                                }
+                            },
+                            3u8 -> {
+                                let iv: |cursor|::ReadI128Result = |cursor|::cursor_i128(encoded, cursor_mut);
+                                match iv.ok {
+                                    false -> err_at(DECODE_ERR_TRUNCATED, pos),
+                                    true -> {
+                                        arm.int_lo = iv.lo;
+                                        arm.int_hi = iv.hi;
+                                        ok_err()
+                                    }
+                                }
+                            },
+                            4u8 -> {
+                                let cname: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                                let has_b: ReadBoolResult = read_bool(encoded, cursor_mut);
+                                match cname.ok {
+                                    false -> err_at(DECODE_ERR_TRUNCATED, pos),
+                                    true ->
+                                        match {
+                                            has_b.status != DECODE_OK -> err_at(has_b.status, pos),
+                                            cname.value == 0u32 || cname.value > string_count -> err_at(DECODE_ERR_INVALID_ID, pos),
+                                            _ -> {
+                                                arm.case_name = cname.value;
+                                                arm.has_binding = has_b.value;
+                                                match has_b.value {
+                                                    false -> ok_err(),
+                                                    true -> {
+                                                        let blocal: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                                                        match blocal.ok {
+                                                            false -> err_at(DECODE_ERR_TRUNCATED, pos),
+                                                            true -> {
+                                                                arm.binding_local = blocal.value;
+                                                                ok_err()
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                }
+                            },
+                            _ -> err_at(DECODE_ERR_BAD_TAG, pos)
+                        };
+                        match pat_err.status != DECODE_OK {
+                            true -> pat_err,
+                            false -> {
+                                let body_r: ReadRangeResult = decode_u32_id_list(
+                                    encoded,
+                                    cursor_mut,
+                                    @mutable module_mut.stmt_lists,
+                                    limits_ref.max_list_items,
+                                    1u32,
+                                    max_nested,
+                                    true
+                                );
+                                match body_r.error.status != DECODE_OK {
+                                    true -> body_r.error,
+                                    false -> {
+                                        arm.body_stmts = body_r.range;
+                                        let res_e: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                                        match res_e.ok {
+                                            false -> err_at(DECODE_ERR_TRUNCATED, pos),
+                                            true ->
+                                                match res_e.value > expr_count {
+                                                    true -> err_at(DECODE_ERR_INVALID_ID, pos),
+                                                    false -> {
+                                                        arm.result_expr = res_e.value;
+                                                        let origin_r: ReadOriginResult = read_origin(encoded, cursor_mut, string_count);
+                                                        match origin_r.error.status != DECODE_OK {
+                                                            true -> origin_r.error,
+                                                            false -> {
+                                                                arm.origin = origin_r.origin;
+                                                                match |dynamic_buffer|::push_in_place::<|ir|::ChiMatchArm>(@mutable module_mut.match_arms, arm) {
+                                                                    false -> err_at(DECODE_ERR_ALLOCATION, pos),
+                                                                    true ->
+                                                                        read_match_arms(
+                                                                            encoded,
+                                                                            cursor_mut,
+                                                                            limits_ref,
+                                                                            module_mut,
+                                                                            total,
+                                                                            string_count,
+                                                                            expr_count,
+                                                                            current_stmt_id,
+                                                                            index + 1u32
+                                                                        )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine read_stmt_payload(
+        encoded: @[u8],
+        cursor_mut: @mutable |cursor|::Cursor,
+        limits_ref: @|limits|::ChiDecodeLimits,
+        module_mut: @mutable |ir|::ChiModule,
+        tag: u8,
+        current_id: u32,
+        string_count: u32,
+        type_count: u32,
+        expr_count: u32,
+        pos: u64
+    ) -> ReadStmtPayloadResult
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let zero_origin: |vocab|::ChiOrigin = |vocab|::origin_none();
+        let dummy: |ir|::ChiStmt = |builder|::make_stmt_return(0u32, zero_origin);
+        let outcome: ReadStmtPayloadResult = match tag {
+            1u8 -> {
+                let lidx: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                let name: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                let vtype: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                let mut_f: ReadBoolResult = read_bool(encoded, cursor_mut);
+                let init: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                match lidx.ok && name.ok && vtype.ok && init.ok {
+                    false -> ReadStmtPayloadResult { error: err_at(DECODE_ERR_TRUNCATED, pos), stmt: dummy },
+                    true ->
+                        match {
+                            mut_f.status != DECODE_OK -> ReadStmtPayloadResult { error: err_at(mut_f.status, pos), stmt: dummy },
+                            name.value == 0u32 || name.value > string_count || vtype.value == 0u32 || vtype.value > type_count || init.value == 0u32 || init.value > expr_count ->
+                                ReadStmtPayloadResult { error: err_at(DECODE_ERR_INVALID_ID, pos), stmt: dummy },
+                            _ ->
+                                ReadStmtPayloadResult {
+                                    error: ok_err(),
+                                    stmt: |builder|::make_stmt_let(lidx.value, name.value, vtype.value, mut_f.value, init.value, zero_origin)
+                                }
+                        }
+                }
+            },
+            2u8 -> {
+                let lidx: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                let val: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                match lidx.ok && val.ok {
+                    false -> ReadStmtPayloadResult { error: err_at(DECODE_ERR_TRUNCATED, pos), stmt: dummy },
+                    true ->
+                        match val.value == 0u32 || val.value > expr_count {
+                            true -> ReadStmtPayloadResult { error: err_at(DECODE_ERR_INVALID_ID, pos), stmt: dummy },
+                            false -> ReadStmtPayloadResult {
+                                    error: ok_err(),
+                                    stmt: |builder|::make_stmt_assign_local(lidx.value, val.value, zero_origin)
+                                }
+                        }
+                }
+            },
+            3u8 -> {
+                let base: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                let fname: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                let val: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                match base.ok && fname.ok && val.ok {
+                    false -> ReadStmtPayloadResult { error: err_at(DECODE_ERR_TRUNCATED, pos), stmt: dummy },
+                    true ->
+                        match base.value == 0u32 || base.value > expr_count || fname.value == 0u32 || fname.value > string_count || val.value == 0u32
+                                || val.value > expr_count {
+                            true -> ReadStmtPayloadResult { error: err_at(DECODE_ERR_INVALID_ID, pos), stmt: dummy },
+                            false ->
+                                ReadStmtPayloadResult {
+                                    error: ok_err(),
+                                    stmt: |builder|::make_stmt_assign_field(base.value, fname.value, val.value, zero_origin)
+                                }
+                        }
+                }
+            },
+            4u8 -> {
+                let base: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                let idx: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                let val: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                match base.ok && idx.ok && val.ok {
+                    false -> ReadStmtPayloadResult { error: err_at(DECODE_ERR_TRUNCATED, pos), stmt: dummy },
+                    true ->
+                        match base.value == 0u32 || base.value > expr_count || idx.value == 0u32 || idx.value > expr_count || val.value == 0u32
+                                || val.value > expr_count {
+                            true -> ReadStmtPayloadResult { error: err_at(DECODE_ERR_INVALID_ID, pos), stmt: dummy },
+                            false ->
+                                ReadStmtPayloadResult {
+                                    error: ok_err(),
+                                    stmt: |builder|::make_stmt_index_store(base.value, idx.value, val.value, zero_origin)
+                                }
+                        }
+                }
+            },
+            5u8 -> {
+                let ev: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                match ev.ok {
+                    false -> ReadStmtPayloadResult { error: err_at(DECODE_ERR_TRUNCATED, pos), stmt: dummy },
+                    true ->
+                        match ev.value == 0u32 || ev.value > expr_count {
+                            true -> ReadStmtPayloadResult { error: err_at(DECODE_ERR_INVALID_ID, pos), stmt: dummy },
+                            false -> ReadStmtPayloadResult {
+                                    error: ok_err(),
+                                    stmt: |builder|::make_stmt_expr(ev.value, zero_origin)
+                                }
+                        }
+                }
+            },
+            6u8 -> {
+                let scrut: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                match scrut.ok {
+                    false -> ReadStmtPayloadResult { error: err_at(DECODE_ERR_TRUNCATED, pos), stmt: dummy },
+                    true ->
+                        match scrut.value == 0u32 || scrut.value > expr_count {
+                            true -> ReadStmtPayloadResult { error: err_at(DECODE_ERR_INVALID_ID, pos), stmt: dummy },
+                            false -> {
+                                let acount: ReadCountResult = read_checked_count(encoded, cursor_mut, limits_ref.max_arms_per_match, 9u64);
+                                match acount.status != DECODE_OK {
+                                    true -> ReadStmtPayloadResult { error: err_at(acount.status, pos), stmt: dummy },
+                                    false -> {
+                                        let start_a: u64 = |dynamic_buffer|::len::<|ir|::ChiMatchArm>(@module_mut.match_arms);
+                                        let aerr: ChiDecodeError = read_match_arms(
+                                            encoded,
+                                            cursor_mut,
+                                            limits_ref,
+                                            module_mut,
+                                            acount.count,
+                                            string_count,
+                                            expr_count,
+                                            current_id,
+                                            0u32
+                                        );
+                                        match aerr.status != DECODE_OK {
+                                            true -> ReadStmtPayloadResult { error: aerr, stmt: dummy },
+                                            false ->
+                                                ReadStmtPayloadResult {
+                                                    error: ok_err(),
+                                                    stmt: |builder|::make_stmt_local_match(
+                                                        scrut.value,
+                                                        |ir|::ChiRange {
+                                                            start: |checks|::clamp_u64_to_u32(start_a),
+                                                            count: acount.count
+                                                        },
+                                                        zero_origin
+                                                    )
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            },
+            7u8 -> {
+                let val: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                match val.ok {
+                    false -> ReadStmtPayloadResult { error: err_at(DECODE_ERR_TRUNCATED, pos), stmt: dummy },
+                    true ->
+                        match val.value > expr_count {
+                            true -> ReadStmtPayloadResult { error: err_at(DECODE_ERR_INVALID_ID, pos), stmt: dummy },
+                            false -> ReadStmtPayloadResult {
+                                    error: ok_err(),
+                                    stmt: |builder|::make_stmt_return(val.value, zero_origin)
+                                }
+                        }
+                }
+            },
+            8u8 -> {
+                let tkind: |cursor|::ReadU8Result = |cursor|::cursor_byte(encoded, cursor_mut);
+                let tidx: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                match tkind.ok && tidx.ok {
+                    false -> ReadStmtPayloadResult { error: err_at(DECODE_ERR_TRUNCATED, pos), stmt: dummy },
+                    true ->
+                        match !|vocab|::call_target_kind_is_valid(tkind.value) {
+                            true -> ReadStmtPayloadResult { error: err_at(DECODE_ERR_BAD_TAG, pos), stmt: dummy },
+                            false -> {
+                                let args_r: ReadRangeResult = decode_u32_id_list(
+                                    encoded,
+                                    cursor_mut,
+                                    @mutable module_mut.expr_args,
+                                    limits_ref.max_list_items,
+                                    1u32,
+                                    expr_count,
+                                    false
+                                );
+                                match args_r.error.status != DECODE_OK {
+                                    true -> ReadStmtPayloadResult { error: args_r.error, stmt: dummy },
+                                    false ->
+                                        ReadStmtPayloadResult {
+                                            error: ok_err(),
+                                            stmt: |builder|::make_stmt_transition(tkind.value, tidx.value, args_r.range, zero_origin)
+                                        }
+                                }
+                            }
+                        }
+                }
+            },
+            9u8 -> {
+                let cause: |cursor|::ReadU8Result = |cursor|::cursor_byte(encoded, cursor_mut);
+                match cause.ok {
+                    false -> ReadStmtPayloadResult { error: err_at(DECODE_ERR_TRUNCATED, pos), stmt: dummy },
+                    true ->
+                        match !|vocab|::crash_cause_is_valid(cause.value) {
+                            true -> ReadStmtPayloadResult { error: err_at(DECODE_ERR_BAD_TAG, pos), stmt: dummy },
+                            false -> ReadStmtPayloadResult {
+                                    error: ok_err(),
+                                    stmt: |builder|::make_stmt_crash(cause.value, zero_origin)
+                                }
+                        }
+                }
+            },
+            _ -> ReadStmtPayloadResult { error: err_at(DECODE_ERR_BAD_TAG, pos), stmt: dummy }
+        };
+        outcome
+    }
+
+    machine read_each(
+        encoded: @[u8],
+        cursor_mut: @mutable |cursor|::Cursor,
+        limits_ref: @|limits|::ChiDecodeLimits,
+        module_mut: @mutable |ir|::ChiModule,
+        total: u32,
+        string_count: u32,
+        type_count: u32,
+        expr_count: u32,
+        index: u32
+    ) -> ChiDecodeError
+        requires index <= total
+        terminates by ((total - index) as u64)
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: ChiDecodeError = match index < total {
+            false -> ok_err(),
+            true -> {
+                let pos: u64 = cursor_mut.offset;
+                let current_id: u32 = index + 1u32;
+                let tag_r: |cursor|::ReadU8Result = |cursor|::cursor_byte(encoded, cursor_mut);
+                match tag_r.ok {
+                    false -> err_at(DECODE_ERR_TRUNCATED, pos),
+                    true -> {
+                        let payload_r: ReadStmtPayloadResult = read_stmt_payload(
+                            encoded,
+                            cursor_mut,
+                            limits_ref,
+                            module_mut,
+                            tag_r.value,
+                            current_id,
+                            string_count,
+                            type_count,
+                            expr_count,
+                            pos
+                        );
+                        match payload_r.error.status != DECODE_OK {
+                            true -> payload_r.error,
+                            false -> {
+                                let origin_r: ReadOriginResult = read_origin(encoded, cursor_mut, string_count);
+                                match origin_r.error.status != DECODE_OK {
+                                    true -> origin_r.error,
+                                    false -> {
+                                        mutable row: |ir|::ChiStmt = payload_r.stmt;
+                                        row.origin = origin_r.origin;
+                                        match |builder|::module_add_stmt(module_mut, row).ok {
+                                            false -> err_at(DECODE_ERR_ALLOCATION, pos),
+                                            true ->
+                                                read_each(
+                                                    encoded,
+                                                    cursor_mut,
+                                                    limits_ref,
+                                                    module_mut,
+                                                    total,
+                                                    string_count,
+                                                    type_count,
+                                                    expr_count,
+                                                    index + 1u32
+                                                )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Section 10: machines + entry_machine
+machine decode_machines(
+    encoded: @[u8],
+    cursor: @mutable |cursor|::Cursor,
+    limits_cfg: @|limits|::ChiDecodeLimits,
+    module: @mutable |ir|::ChiModule,
+    string_count: u32,
+    type_count: u32,
+    term_count: u32,
+    prop_count: u32,
+    stmt_count: u32
+) -> ChiDecodeError
+    reaches |virtual_memory|::OsPageMemory
+{
+    let start_pos: u64 = cursor.offset;
+    let count_r: ReadCountResult = read_checked_count(encoded, cursor, limits_cfg.max_machines, 38u64);
+    let outcome: ChiDecodeError = match count_r.status != DECODE_OK {
+        true -> err_at(count_r.status, start_pos),
+        false -> {
+            let entry_r: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor);
+            match entry_r.ok {
+                false -> err_at(DECODE_ERR_TRUNCATED, cursor.offset),
+                true ->
+                    match entry_r.value > count_r.count {
+                        true -> err_at(DECODE_ERR_INVALID_ID, cursor.offset),
+                        false -> {
+                            module.entry_machine = entry_r.value;
+                            read_each(encoded, cursor, limits_cfg, module, count_r.count, string_count, type_count, term_count, prop_count, stmt_count, 0u32)
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+
+    machine read_crashes_list(
+        encoded: @[u8],
+        cursor_mut: @mutable |cursor|::Cursor,
+        module_mut: @mutable |ir|::ChiModule,
+        max_items: u32
+    ) -> ReadRangeResult
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let pos: u64 = cursor_mut.offset;
+        let cr: ReadCountResult = read_checked_count(encoded, cursor_mut, max_items, 1u64);
+        let empty_r: |ir|::ChiRange = |ir|::ChiRange { start: 0u32, count: 0u32 };
+        let outcome: ReadRangeResult = match cr.status != DECODE_OK {
+            true -> ReadRangeResult { error: err_at(cr.status, pos), range: empty_r },
+            false -> {
+                let start_c: u64 = |dynamic_buffer|::len::<u8>(@module_mut.crash_lists);
+                let err: ChiDecodeError = read_each_crash(encoded, cursor_mut, module_mut, cr.count, 0u32);
+                match err.status != DECODE_OK {
+                    true -> ReadRangeResult { error: err, range: empty_r },
+                    false -> ReadRangeResult {
+                            error: ok_err(),
+                            range: |ir|::ChiRange { start: |checks|::clamp_u64_to_u32(start_c), count: cr.count }
+                        }
+                }
+            }
+        };
+        outcome
+
+        machine read_each_crash(
+            encoded: @[u8],
+            cursor_mut: @mutable |cursor|::Cursor,
+            module_mut: @mutable |ir|::ChiModule,
+            total: u32,
+            index: u32
+        ) -> ChiDecodeError
+            requires index <= total
+            terminates by ((total - index) as u64)
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let outcome: ChiDecodeError = match index < total {
+                false -> ok_err(),
+                true -> {
+                    let cpos: u64 = cursor_mut.offset;
+                    let crash_byte: |cursor|::ReadU8Result = |cursor|::cursor_byte(encoded, cursor_mut);
+                    match crash_byte.ok {
+                        false -> err_at(DECODE_ERR_TRUNCATED, cpos),
+                        true ->
+                            match |vocab|::crash_cause_is_valid(crash_byte.value) {
+                                false -> err_at(DECODE_ERR_BAD_TAG, cpos),
+                                true ->
+                                    match |dynamic_buffer|::push_in_place::<u8>(@mutable module_mut.crash_lists, crash_byte.value) {
+                                        false -> err_at(DECODE_ERR_ALLOCATION, cpos),
+                                        true -> read_each_crash(encoded, cursor_mut, module_mut, total, index + 1u32)
+                                    }
+                            }
+                    }
+                }
+            };
+            outcome
+        }
+    }
+
+    machine read_each(
+        encoded: @[u8],
+        cursor_mut: @mutable |cursor|::Cursor,
+        limits_ref: @|limits|::ChiDecodeLimits,
+        module_mut: @mutable |ir|::ChiModule,
+        total: u32,
+        string_count: u32,
+        type_count: u32,
+        term_count: u32,
+        prop_count: u32,
+        stmt_count: u32,
+        index: u32
+    ) -> ChiDecodeError
+        requires index <= total
+        terminates by ((total - index) as u64)
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: ChiDecodeError = match index < total {
+            false -> ok_err(),
+            true -> {
+                let pos: u64 = cursor_mut.offset;
+                let name_r: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                let pub_r: ReadBoolResult = read_bool(encoded, cursor_mut);
+                let parent_r: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                match name_r.ok && parent_r.ok {
+                    false -> err_at(DECODE_ERR_TRUNCATED, pos),
+                    true ->
+                        match {
+                            pub_r.status != DECODE_OK -> err_at(pub_r.status, pos),
+                            name_r.value == 0u32 || name_r.value > string_count || parent_r.value > total -> err_at(DECODE_ERR_INVALID_ID, pos),
+                            _ -> {
+                                let params_r: ReadRangeResult = decode_params_list(
+                                    encoded,
+                                    cursor_mut,
+                                    module_mut,
+                                    limits_ref.max_params,
+                                    string_count,
+                                    type_count
+                                );
+                                match params_r.error.status != DECODE_OK {
+                                    true -> params_r.error,
+                                    false -> {
+                                        let ret_r: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, cursor_mut);
+                                        match ret_r.ok {
+                                            false -> err_at(DECODE_ERR_TRUNCATED, pos),
+                                            true ->
+                                                match ret_r.value == 0u32 || ret_r.value > type_count {
+                                                    true -> err_at(DECODE_ERR_INVALID_ID, pos),
+                                                    false -> {
+                                                        let reqs_r: ReadRangeResult = decode_u32_id_list(
+                                                            encoded,
+                                                            cursor_mut,
+                                                            @mutable module_mut.prop_lists,
+                                                            limits_ref.max_list_items,
+                                                            1u32,
+                                                            prop_count,
+                                                            false
+                                                        );
+                                                        match reqs_r.error.status != DECODE_OK {
+                                                            true -> reqs_r.error,
+                                                            false -> {
+                                                                let enss_r: ReadRangeResult = decode_u32_id_list(
+                                                                    encoded,
+                                                                    cursor_mut,
+                                                                    @mutable module_mut.prop_lists,
+                                                                    limits_ref.max_list_items,
+                                                                    1u32,
+                                                                    prop_count,
+                                                                    false
+                                                                );
+                                                                match enss_r.error.status != DECODE_OK {
+                                                                    true -> enss_r.error,
+                                                                    false -> {
+                                                                        let reaches_r: ReadRangeResult = decode_u32_id_list(
+                                                                            encoded,
+                                                                            cursor_mut,
+                                                                            @mutable module_mut.reaches,
+                                                                            limits_ref.max_reaches,
+                                                                            1u32,
+                                                                            string_count,
+                                                                            false
+                                                                        );
+                                                                        match reaches_r.error.status != DECODE_OK {
+                                                                            true -> reaches_r.error,
+                                                                            false -> {
+                                                                                let crashes_r: ReadRangeResult = read_crashes_list(
+                                                                                    encoded,
+                                                                                    cursor_mut,
+                                                                                    module_mut,
+                                                                                    limits_ref.max_list_items
+                                                                                );
+                                                                                match crashes_r.error.status != DECODE_OK {
+                                                                                    true -> crashes_r.error,
+                                                                                    false -> {
+                                                                                        let rtag_r: |cursor|::ReadU8Result = |cursor|::cursor_byte(
+                                                                                            encoded,
+                                                                                            cursor_mut
+                                                                                        );
+                                                                                        match rtag_r.ok {
+                                                                                            false -> err_at(DECODE_ERR_TRUNCATED, pos),
+                                                                                            true -> {
+                                                                                                mutable rterm: u32 = 0u32;
+                                                                                                mutable rterms: |ir|::ChiRange = |ir|::ChiRange {
+                                                                                                    start: 0u32,
+                                                                                                    count: 0u32
+                                                                                                };
+                                                                                                let rank_err: ChiDecodeError = match rtag_r.value {
+                                                                                                    0u8 -> ok_err(),
+                                                                                                    1u8 -> {
+                                                                                                        let tid: |cursor|::ReadU32Result = |cursor|::cursor_u32(
+                                                                                                            encoded,
+                                                                                                            cursor_mut
+                                                                                                        );
+                                                                                                        match tid.ok {
+                                                                                                            false -> err_at(DECODE_ERR_TRUNCATED, pos),
+                                                                                                            true ->
+                                                                                                                match tid.value == 0u32 || tid.value > term_count {
+                                                                                                                    true -> err_at(DECODE_ERR_INVALID_ID, pos),
+                                                                                                                    false -> {
+                                                                                                                        rterm = tid.value;
+                                                                                                                        ok_err()
+                                                                                                                    }
+                                                                                                                }
+                                                                                                        }
+                                                                                                    },
+                                                                                                    2u8 -> {
+                                                                                                        let lr: ReadRangeResult = decode_u32_id_list(
+                                                                                                            encoded,
+                                                                                                            cursor_mut,
+                                                                                                            @mutable module_mut.ranking_terms,
+                                                                                                            limits_ref.max_list_items,
+                                                                                                            1u32,
+                                                                                                            term_count,
+                                                                                                            false
+                                                                                                        );
+                                                                                                        match lr.error.status != DECODE_OK {
+                                                                                                            true -> lr.error,
+                                                                                                            false -> {
+                                                                                                                rterms = lr.range;
+                                                                                                                ok_err()
+                                                                                                            }
+                                                                                                        }
+                                                                                                    },
+                                                                                                    _ -> err_at(DECODE_ERR_BAD_TAG, pos)
+                                                                                                };
+                                                                                                match rank_err.status != DECODE_OK {
+                                                                                                    true -> rank_err,
+                                                                                                    false -> {
+                                                                                                        let body_r: ReadRangeResult = decode_u32_id_list(
+                                                                                                            encoded,
+                                                                                                            cursor_mut,
+                                                                                                            @mutable module_mut.stmt_lists,
+                                                                                                            limits_ref.max_list_items,
+                                                                                                            1u32,
+                                                                                                            stmt_count,
+                                                                                                            false
+                                                                                                        );
+                                                                                                        match body_r.error.status != DECODE_OK {
+                                                                                                            true -> body_r.error,
+                                                                                                            false -> {
+                                                                                                                let origin_r: ReadOriginResult = read_origin(
+                                                                                                                    encoded,
+                                                                                                                    cursor_mut,
+                                                                                                                    string_count
+                                                                                                                );
+                                                                                                                match origin_r.error.status != DECODE_OK {
+                                                                                                                    true -> origin_r.error,
+                                                                                                                    false ->
+                                                                                                                        match |builder|::module_add_machine(
+                                                                                                                                module_mut,
+                                                                                                                                |ir|::ChiMachine {
+                                                                                                                                    name: name_r.value,
+                                                                                                                                    is_public: pub_r.value,
+                                                                                                                                    parent_machine: parent_r.value,
+                                                                                                                                    parameters: params_r.range,
+                                                                                                                                    return_type: ret_r.value,
+                                                                                                                                    requires_props: reqs_r.range,
+                                                                                                                                    ensures_props: enss_r.range,
+                                                                                                                                    reaches_services: reaches_r.range,
+                                                                                                                                    crashes_causes: crashes_r.range,
+                                                                                                                                    ranking_tag: rtag_r.value,
+                                                                                                                                    ranking_term: rterm,
+                                                                                                                                    ranking_terms: rterms,
+                                                                                                                                    body_stmts: body_r.range,
+                                                                                                                                    origin: origin_r.origin
+                                                                                                                                }
+                                                                                                                            ).ok {
+                                                                                                                            false ->
+                                                                                                                                err_at(
+                                                                                                                                    DECODE_ERR_ALLOCATION,
+                                                                                                                                    pos
+                                                                                                                                ),
+                                                                                                                            true ->
+                                                                                                                                read_each(
+                                                                                                                                    encoded,
+                                                                                                                                    cursor_mut,
+                                                                                                                                    limits_ref,
+                                                                                                                                    module_mut,
+                                                                                                                                    total,
+                                                                                                                                    string_count,
+                                                                                                                                    type_count,
+                                                                                                                                    term_count,
+                                                                                                                                    prop_count,
+                                                                                                                                    stmt_count,
+                                                                                                                                    index + 1u32
+                                                                                                                                )
+                                                                                                                        }
+                                                                                                                }
+                                                                                                            }
+                                                                                                        }
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Validates local/imported nominal indices in `types` and call target indices
+// in `exprs`/`stmts` once all tables are decoded.
+machine validate_cross_table_indices(
+    module: @|ir|::ChiModule
+) -> ChiDecodeError
+    reaches none
+{
+    let types: @[|ir|::ChiType] = |ir|::types_view(module);
+    let local_count: u64 = |ir|::local_nominals_view(module).length;
+    let imported_count: u64 = |ir|::imported_nominals_view(module).length;
+    let machine_count: u64 = |ir|::machines_view(module).length;
+    let imp_mach_count: u64 = |ir|::imported_machines_view(module).length;
+    let e1: ChiDecodeError = check_type_noms(types, local_count, imported_count, 0u64);
+    let outcome: ChiDecodeError = match e1.status != DECODE_OK {
+        true -> e1,
+        false -> {
+            let e2: ChiDecodeError = check_expr_calls(|ir|::exprs_view(module), machine_count, imp_mach_count, 0u64);
+            match e2.status != DECODE_OK {
+                true -> e2,
+                false -> check_stmt_transitions(|ir|::stmts_view(module), machine_count, imp_mach_count, 0u64)
+            }
+        }
+    };
+    outcome
+
+    machine check_type_noms(
+        types: @[|ir|::ChiType],
+        local_count: u64,
+        imported_count: u64,
+        index: u64
+    ) -> ChiDecodeError
+        requires index <= types.length
+        terminates by types.length - index
+        reaches none
+    {
+        let outcome: ChiDecodeError = match index < types.length {
+            false -> ok_err(),
+            true -> {
+                let row: |ir|::ChiType = types[index];
+                let ok: bool8 = match row.tag {
+                    1u8 -> true,
+                    2u8 -> true,
+                    3u8 -> true,
+                    4u8 -> true,
+                    5u8 -> true,
+                    6u8 -> true,
+                    7u8 -> true,
+                    8u8 -> (row.target_id as u64) < local_count,
+                    9u8 -> (row.target_id as u64) < imported_count,
+                    10u8 -> true,
+                    _ -> false
+                };
+                match ok {
+                    false -> err_at(DECODE_ERR_INVALID_ID, index),
+                    true -> check_type_noms(types, local_count, imported_count, index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_expr_calls(
+        exprs: @[|ir|::ChiExpr],
+        machine_count: u64,
+        imp_mach_count: u64,
+        index: u64
+    ) -> ChiDecodeError
+        requires index <= exprs.length
+        terminates by exprs.length - index
+        reaches none
+    {
+        let outcome: ChiDecodeError = match index < exprs.length {
+            false -> ok_err(),
+            true -> {
+                let row: |ir|::ChiExpr = exprs[index];
+                let ok: bool8 = match row.tag == |vocab|::EXPR_CALL {
+                    false -> true,
+                    true ->
+                        match row.call_target_kind {
+                            1u8 -> (row.first_id as u64) < machine_count,
+                            2u8 -> (row.first_id as u64) < imp_mach_count,
+                            3u8 -> (row.first_id as u64) < machine_count,
+                            _ -> false
+                        }
+                };
+                match ok {
+                    false -> err_at(DECODE_ERR_INVALID_ID, index),
+                    true -> check_expr_calls(exprs, machine_count, imp_mach_count, index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_stmt_transitions(
+        stmts: @[|ir|::ChiStmt],
+        machine_count: u64,
+        imp_mach_count: u64,
+        index: u64
+    ) -> ChiDecodeError
+        requires index <= stmts.length
+        terminates by stmts.length - index
+        reaches none
+    {
+        let outcome: ChiDecodeError = match index < stmts.length {
+            false -> ok_err(),
+            true -> {
+                let row: |ir|::ChiStmt = stmts[index];
+                let ok: bool8 = match row.tag == |vocab|::STMT_TRANSITION {
+                    false -> true,
+                    true ->
+                        match row.call_target_kind {
+                            1u8 -> (row.first_id as u64) < machine_count,
+                            2u8 -> (row.first_id as u64) < imp_mach_count,
+                            3u8 -> (row.first_id as u64) < machine_count,
+                            _ -> false
+                        }
+                };
+                match ok {
+                    false -> err_at(DECODE_ERR_INVALID_ID, index),
+                    true -> check_stmt_transitions(stmts, machine_count, imp_mach_count, index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine decode_chi_module(
+    encoded: @[u8],
+    limits_cfg: @|limits|::ChiDecodeLimits
+) -> ChiDecodeOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ChiDecodeOutcome = match encoded.length > limits_cfg.max_total_bytes {
+        true -> ChiDecodeOutcome::Err { error: err_at(DECODE_ERR_LIMIT_EXCEEDED, 0u64) },
+        false ->
+            match encoded.length < 12u64 {
+                true -> ChiDecodeOutcome::Err { error: err_at(DECODE_ERR_TRUNCATED, 0u64) },
+                false -> {
+                    let magic_ok: bool8 = encoded[0] == 67u8 && encoded[1] == 72u8 && encoded[2] == 73u8 && encoded[3] == 0u8;
+                    match magic_ok {
+                        false -> ChiDecodeOutcome::Err { error: err_at(DECODE_ERR_WRONG_MAGIC, 0u64) },
+                        true -> {
+                            mutable cur: |cursor|::Cursor = |cursor|::Cursor { offset: 4u64 };
+                            let ver_r: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, @mutable cur);
+                            let flg_r: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, @mutable cur);
+                            match {
+                                !ver_r.ok || !flg_r.ok -> ChiDecodeOutcome::Err { error: err_at(DECODE_ERR_TRUNCATED, 4u64) },
+                                ver_r.value != |enc|::CHI_WIRE_VERSION -> ChiDecodeOutcome::Err { error: err_at(DECODE_ERR_UNSUPPORTED_VERSION, 4u64) },
+                                flg_r.value != |enc|::CHI_WIRE_FLAGS_NONE -> ChiDecodeOutcome::Err { error: err_at(DECODE_ERR_NONZERO_FLAGS, 8u64) },
+                                _ -> decode_sections(encoded, @mutable cur, limits_cfg)
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+
+    machine decode_sections(
+        encoded: @[u8],
+        cur: @mutable |cursor|::Cursor,
+        limits_ref: @|limits|::ChiDecodeLimits
+    ) -> ChiDecodeOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: ChiDecodeOutcome = match |ir|::allocate_chi_module() {
+            |ir|::ChiModuleOutcome::Failed -> ChiDecodeOutcome::Err { error: err_at(DECODE_ERR_ALLOCATION, cur.offset) },
+            |ir|::ChiModuleOutcome::Ok { module as allocated } -> {
+                mutable module: |ir|::ChiModule = move allocated;
+                let e1: ChiDecodeError = decode_string_pool(encoded, cur, limits_ref, @mutable module);
+                match e1.status != DECODE_OK {
+                    true -> {
+                        |ir|::release_chi_module(move module);
+                        ChiDecodeOutcome::Err { error: e1 }
+                    },
+                    false -> {
+                        let string_count: u32 = |checks|::clamp_u64_to_u32(|ir|::strings_view(@module).length);
+                        let e2: ChiDecodeError = decode_types(encoded, cur, limits_ref, @mutable module);
+                        match e2.status != DECODE_OK {
+                            true -> {
+                                |ir|::release_chi_module(move module);
+                                ChiDecodeOutcome::Err { error: e2 }
+                            },
+                            false -> {
+                                let type_count: u32 = |checks|::clamp_u64_to_u32(|ir|::types_view(@module).length);
+                                let e3: ChiDecodeError = decode_local_nominals(encoded, cur, limits_ref, @mutable module, string_count, type_count);
+                                match e3.status != DECODE_OK {
+                                    true -> {
+                                        |ir|::release_chi_module(move module);
+                                        ChiDecodeOutcome::Err { error: e3 }
+                                    },
+                                    false -> {
+                                        let e4: ChiDecodeError = decode_imported_nominals(encoded, cur, limits_ref, @mutable module, string_count, type_count);
+                                        match e4.status != DECODE_OK {
+                                            true -> {
+                                                |ir|::release_chi_module(move module);
+                                                ChiDecodeOutcome::Err { error: e4 }
+                                            },
+                                            false -> {
+                                                let e5: ChiDecodeError = decode_imported_machines(
+                                                    encoded,
+                                                    cur,
+                                                    limits_ref,
+                                                    @mutable module,
+                                                    string_count,
+                                                    type_count
+                                                );
+                                                match e5.status != DECODE_OK {
+                                                    true -> {
+                                                        |ir|::release_chi_module(move module);
+                                                        ChiDecodeOutcome::Err { error: e5 }
+                                                    },
+                                                    false -> {
+                                                        let imp_mach_count: u32 = |checks|::clamp_u64_to_u32(|ir|::imported_machines_view(@module).length);
+                                                        let e6: ChiDecodeError = decode_terms(encoded, cur, limits_ref, @mutable module, string_count);
+                                                        match e6.status != DECODE_OK {
+                                                            true -> {
+                                                                |ir|::release_chi_module(move module);
+                                                                ChiDecodeOutcome::Err { error: e6 }
+                                                            },
+                                                            false -> {
+                                                                let term_count: u32 = |checks|::clamp_u64_to_u32(|ir|::terms_view(@module).length);
+                                                                let e7: ChiDecodeError = decode_props(
+                                                                    encoded,
+                                                                    cur,
+                                                                    limits_ref,
+                                                                    @mutable module,
+                                                                    string_count,
+                                                                    term_count
+                                                                );
+                                                                match e7.status != DECODE_OK {
+                                                                    true -> {
+                                                                        |ir|::release_chi_module(move module);
+                                                                        ChiDecodeOutcome::Err { error: e7 }
+                                                                    },
+                                                                    false -> {
+                                                                        let prop_count: u32 = |checks|::clamp_u64_to_u32(|ir|::props_view(@module).length);
+                                                                        let e8: ChiDecodeError = decode_exprs(
+                                                                            encoded,
+                                                                            cur,
+                                                                            limits_ref,
+                                                                            @mutable module,
+                                                                            string_count,
+                                                                            type_count,
+                                                                            imp_mach_count
+                                                                        );
+                                                                        match e8.status != DECODE_OK {
+                                                                            true -> {
+                                                                                |ir|::release_chi_module(move module);
+                                                                                ChiDecodeOutcome::Err { error: e8 }
+                                                                            },
+                                                                            false -> {
+                                                                                let expr_count: u32 = |checks|::clamp_u64_to_u32(|ir|::exprs_view(@module).length);
+                                                                                let e9: ChiDecodeError = decode_stmts(
+                                                                                    encoded,
+                                                                                    cur,
+                                                                                    limits_ref,
+                                                                                    @mutable module,
+                                                                                    string_count,
+                                                                                    type_count,
+                                                                                    expr_count
+                                                                                );
+                                                                                match e9.status != DECODE_OK {
+                                                                                    true -> {
+                                                                                        |ir|::release_chi_module(move module);
+                                                                                        ChiDecodeOutcome::Err { error: e9 }
+                                                                                    },
+                                                                                    false -> {
+                                                                                        let stmt_count: u32 = |checks|::clamp_u64_to_u32(|ir|::stmts_view(@module).length);
+                                                                                        let e10: ChiDecodeError = decode_machines(
+                                                                                            encoded,
+                                                                                            cur,
+                                                                                            limits_ref,
+                                                                                            @mutable module,
+                                                                                            string_count,
+                                                                                            type_count,
+                                                                                            term_count,
+                                                                                            prop_count,
+                                                                                            stmt_count
+                                                                                        );
+                                                                                        match e10.status != DECODE_OK {
+                                                                                            true -> {
+                                                                                                |ir|::release_chi_module(move module);
+                                                                                                ChiDecodeOutcome::Err { error: e10 }
+                                                                                            },
+                                                                                            false ->
+                                                                                                match cur.offset != encoded.length {
+                                                                                                    true -> {
+                                                                                                        let pos: u64 = cur.offset;
+                                                                                                        |ir|::release_chi_module(move module);
+                                                                                                        ChiDecodeOutcome::Err {
+                                                                                                            error: err_at(DECODE_ERR_TRAILING_BYTES, pos)
+                                                                                                        }
+                                                                                                    },
+                                                                                                    false -> {
+                                                                                                        let xerr: ChiDecodeError = validate_cross_table_indices(@module);
+                                                                                                        match xerr.status != DECODE_OK {
+                                                                                                            true -> {
+                                                                                                                |ir|::release_chi_module(move module);
+                                                                                                                ChiDecodeOutcome::Err { error: xerr }
+                                                                                                            },
+                                                                                                            false ->
+                                                                                                                ChiDecodeOutcome::Ok { module: move module }
+                                                                                                        }
+                                                                                                    }
+                                                                                                }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Decodes untrusted `CHI\0` v1 wire bytes and immediately routes the decoded
+// `ChiModule` through `admission::admit_external_chi`.
+public machine decode_and_admit_chi(
+    encoded: @[u8],
+    limits_cfg: @|limits|::ChiDecodeLimits,
+    environment: @|env|::ReceivingEnvironment
+) -> ChiDecodeAndAdmitOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ChiDecodeAndAdmitOutcome = match decode_chi_module(encoded, limits_cfg) {
+        ChiDecodeOutcome::Err { error } -> ChiDecodeAndAdmitOutcome::DecodeFailed { error: error },
+        ChiDecodeOutcome::Ok { module } ->
+            match |admission|::admit_external_chi(move module, environment) {
+                |admission|::ChiAdmissionOutcome::Admitted { chi } -> ChiDecodeAndAdmitOutcome::Admitted { chi: move chi },
+                |admission|::ChiAdmissionOutcome::Refused { module as rejected, refusal } -> {
+                    |ir|::release_chi_module(move rejected);
+                    ChiDecodeAndAdmitOutcome::AdmissionRefused { refusal: refusal }
+                }
+            }
+    };
+    outcome
+}

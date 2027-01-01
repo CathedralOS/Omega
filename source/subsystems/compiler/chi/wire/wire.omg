@@ -1,0 +1,46 @@
+// Entry point for the `CHI\0` Version 1 wire codec (`chi/wire`).
+// Re-exports `encode_chi_module`, `decode_chi_module`, `decode_and_admit_chi`,
+// and `default_decode_limits`.
+
+use ir.omg;
+use admission/environment.omg as env;
+use wire/limits.omg;
+use wire/encoder.omg as enc;
+use wire/decoder.omg as dec;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public machine wire_default_limits(
+) -> |limits|::ChiDecodeLimits
+    reaches none
+{
+    |limits|::default_decode_limits()
+}
+
+public machine wire_encode(
+    module: @|ir|::ChiModule,
+    output: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+) -> |enc|::ChiEncodeResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    |enc|::encode_chi_module(module, output)
+}
+
+public machine wire_decode(
+    encoded: @[u8],
+    limits_cfg: @|limits|::ChiDecodeLimits
+) -> |dec|::ChiDecodeOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dec|::decode_chi_module(encoded, limits_cfg)
+}
+
+public machine wire_decode_and_admit(
+    encoded: @[u8],
+    limits_cfg: @|limits|::ChiDecodeLimits,
+    environment: @|env|::ReceivingEnvironment
+) -> |dec|::ChiDecodeAndAdmitOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dec|::decode_and_admit_chi(encoded, limits_cfg, environment)
+}

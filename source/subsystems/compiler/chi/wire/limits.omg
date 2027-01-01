@@ -1,0 +1,137 @@
+// Decode resource limits (`ChiDecodeLimits`) and strict RFC 3629 UTF-8
+// validation shared by Chi admission and the `CHI\0` v1 wire decoder.
+//
+// Zero fixed-capacity buffer limits: callers may configure arbitrary budgets
+// in `ChiDecodeLimits`, and every wire count is validated against both the
+// caller budget and remaining input bytes before allocating.
+
+public data ChiDecodeLimits [copy] {
+    max_total_bytes: u64;
+    max_strings: u32;
+    max_string_bytes: u32;
+    max_total_string_bytes: u64;
+    max_types: u32;
+    max_local_nominals: u32;
+    max_fields_per_nominal: u32;
+    max_cases_per_nominal: u32;
+    max_imported_nominals: u32;
+    max_type_args: u32;
+    max_imported_machines: u32;
+    max_params: u32;
+    max_reaches: u32;
+    max_terms: u32;
+    max_props: u32;
+    max_exprs: u32;
+    max_stmts: u32;
+    max_arms_per_match: u32;
+    max_machines: u32;
+    max_list_items: u32;
+}
+
+public machine default_decode_limits(
+) -> ChiDecodeLimits
+    reaches none
+{
+    ChiDecodeLimits {
+        max_total_bytes: 67108864u64,
+        max_strings: 65536u32,
+        max_string_bytes: 65536u32,
+        max_total_string_bytes: 16777216u64,
+        max_types: 65536u32,
+        max_local_nominals: 16384u32,
+        max_fields_per_nominal: 4096u32,
+        max_cases_per_nominal: 4096u32,
+        max_imported_nominals: 16384u32,
+        max_type_args: 256u32,
+        max_imported_machines: 16384u32,
+        max_params: 256u32,
+        max_reaches: 256u32,
+        max_terms: 131072u32,
+        max_props: 131072u32,
+        max_exprs: 262144u32,
+        max_stmts: 262144u32,
+        max_arms_per_match: 4096u32,
+        max_machines: 16384u32,
+        max_list_items: 65536u32
+    }
+}
+
+// Strict RFC 3629 UTF-8 validation (rejects overlong forms, UTF-16 surrogates
+// U+D800..U+DFFF, truncated sequences, stray continuation bytes, and values
+// above U+10FFFF).
+public machine is_valid_utf8(
+    bytes: @[u8]
+) -> bool8
+    reaches none
+{
+    validate_at(bytes, 0u64)
+
+    machine is_continuation(
+        byte_value: u8
+    ) -> bool8
+        reaches none
+    {
+        (byte_value & 192u8) == 128u8
+    }
+
+    machine validate_at(
+        source: @[u8],
+        byte_index: u64
+    ) -> bool8
+        requires byte_index <= source.length
+        terminates by source.length - byte_index
+        reaches none
+    {
+        let outcome: bool8 = match byte_index < source.length {
+            false -> true,
+            true -> {
+                let lead: u8 = source[byte_index];
+                match {
+                    lead <= 127u8 -> validate_at(source, byte_index + 1u64),
+                    lead >= 194u8 && lead <= 223u8 ->
+                        match source.length - byte_index >= 2u64 && is_continuation(source[byte_index + 1u64]) {
+                            true -> validate_at(source, byte_index + 2u64),
+                            false -> false
+                        },
+                    lead >= 224u8 && lead <= 239u8 ->
+                        match source.length - byte_index >= 3u64 {
+                            false -> false,
+                            true -> {
+                                let second: u8 = source[byte_index + 1u64];
+                                let third: u8 = source[byte_index + 2u64];
+                                let second_ok: bool8 = match {
+                                    lead == 224u8 -> second >= 160u8 && second <= 191u8,
+                                    lead == 237u8 -> second >= 128u8 && second <= 159u8,
+                                    _ -> is_continuation(second)
+                                };
+                                match second_ok && is_continuation(third) {
+                                    true -> validate_at(source, byte_index + 3u64),
+                                    false -> false
+                                }
+                            }
+                        },
+                    lead >= 240u8 && lead <= 244u8 ->
+                        match source.length - byte_index >= 4u64 {
+                            false -> false,
+                            true -> {
+                                let second: u8 = source[byte_index + 1u64];
+                                let third: u8 = source[byte_index + 2u64];
+                                let fourth: u8 = source[byte_index + 3u64];
+                                let second_ok: bool8 = match {
+                                    lead == 240u8 -> second >= 144u8 && second <= 191u8,
+                                    lead == 244u8 -> second >= 128u8 && second <= 143u8,
+                                    _ -> is_continuation(second)
+                                };
+                                match second_ok && is_continuation(third) && is_continuation(fourth) {
+                                    true -> validate_at(source, byte_index + 4u64),
+                                    false -> false
+                                }
+                            }
+                        },
+                    _ -> false
+                }
+            }
+        };
+        outcome
+    }
+}

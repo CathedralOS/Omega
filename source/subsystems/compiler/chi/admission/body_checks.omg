@@ -1,0 +1,3717 @@
+// Phase 6 of external Chi admission: machine declarations, contract scope,
+// iterative call-graph cycle-ranking enforcement, and explicit-stack body
+// typing, borrow/mutability, secrecy, SIMD, reach, and crash validation.
+//
+// Zero non-tail recursion and zero fixed-capacity arrays: expression and
+// statement evaluation use flat `DynamicBuffer` postorder tables and worklists.
+
+use vocabulary.omg as vocab;
+use ir.omg;
+use admission/environment.omg as env;
+use admission/checks.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+data LocalSlotInfo [copy] {
+    active: bool8;
+    is_mutable: bool8;
+    moved: bool8;
+    value_type: u32;
+}
+
+data InferredValue [copy] {
+    refusal: |checks|::ChiRefusal;
+    resolved_type: |ir|::ChiType;
+    is_place: bool8;
+    is_mutable_place: bool8;
+    is_local: bool8;
+    local_index: u32;
+}
+
+data ExprStackFrame [copy] {
+    expr_id: u32;
+    expanded: bool8;
+}
+
+data FieldLookupResult [copy] {
+    status: u16;
+    field_type: |ir|::ChiType;
+    mutable_allowed: bool8;
+}
+
+machine unit_type(
+) -> |ir|::ChiType
+    reaches none
+{
+    |ir|::ChiType {
+        tag: |vocab|::TYPE_UNIT,
+        scalar: 0u8,
+        secrecy: 0u8,
+        policy: 0u8,
+        lanes: 0u16,
+        target_id: 0u32,
+        array_length: 0u64
+    }
+}
+
+machine inferred_ok(
+    resolved_type: |ir|::ChiType,
+    is_place: bool8,
+    is_mutable_place: bool8,
+    is_local: bool8,
+    local_index: u32
+) -> InferredValue
+    reaches none
+{
+    InferredValue {
+        refusal: |checks|::refusal_ok(),
+        resolved_type: resolved_type,
+        is_place: is_place,
+        is_mutable_place: is_mutable_place,
+        is_local: is_local,
+        local_index: local_index
+    }
+}
+
+machine inferred_err(
+    code: u16,
+    subject_index: u32,
+    origin: |vocab|::ChiOrigin
+) -> InferredValue
+    reaches none
+{
+    InferredValue {
+        refusal: |checks|::refusal_at(code, subject_index, origin),
+        resolved_type: unit_type(),
+        is_place: false,
+        is_mutable_place: false,
+        is_local: false,
+        local_index: 0u32
+    }
+}
+
+machine lookup_type_or_unit(
+    types: @[|ir|::ChiType],
+    type_id: u32
+) -> |ir|::ChiType
+    reaches none
+{
+    let outcome: |ir|::ChiType = match type_id > 0u32 && (type_id as u64) <= types.length {
+        true -> types[(type_id - 1u32) as u64],
+        false -> unit_type()
+    };
+    outcome
+}
+
+machine lookup_inferred_or_err(
+    inferred_table: @[InferredValue],
+    expr_id: u32,
+    origin: |vocab|::ChiOrigin
+) -> InferredValue
+    reaches none
+{
+    let outcome: InferredValue = match expr_id > 0u32 && (expr_id as u64) <= inferred_table.length {
+        true -> inferred_table[(expr_id - 1u32) as u64],
+        false -> inferred_err(|checks|::REFUSAL_INVALID_EXPR, expr_id, origin)
+    };
+    outcome
+}
+
+machine lookup_u32_or_zero(
+    table: @[u32],
+    index: u64
+) -> u32
+    reaches none
+{
+    let outcome: u32 = match index < table.length {
+        true -> table[index],
+        false -> 0u32
+    };
+    outcome
+}
+
+machine lookup_flag_1based(
+    flags: @[u8],
+    one_based_id: u32
+) -> u8
+    reaches none
+{
+    let outcome: u8 = match one_based_id > 0u32 && (one_based_id as u64) <= flags.length {
+        true -> flags[(one_based_id - 1u32) as u64],
+        false -> 0u8
+    };
+    outcome
+}
+
+// Tail-recursive structural equality over `ChiType`.
+machine chi_types_equal(
+    module: @|ir|::ChiModule,
+    resolved_nominal_indices: @[u32],
+    environment: @|env|::ReceivingEnvironment,
+    left: |ir|::ChiType,
+    right: |ir|::ChiType,
+    depth_budget: u64
+) -> bool8
+    terminates by depth_budget
+    reaches none
+{
+    let mod_types: @[|ir|::ChiType] = |ir|::types_view(module);
+    let outcome: bool8 = match depth_budget == 0u64 || left.tag != right.tag {
+        true -> false,
+        false ->
+            match left.tag {
+                1u8 -> true,
+                2u8 -> left.scalar == right.scalar && left.secrecy == right.secrecy && left.policy == right.policy,
+                3u8 ->
+                    match left.array_length == right.array_length && |checks|::type_id_is_valid(module, left.target_id) && |checks|::type_id_is_valid(
+                            module,
+                            right.target_id
+                        ) {
+                        false -> false,
+                        true ->
+                            chi_types_equal(
+                                module,
+                                resolved_nominal_indices,
+                                environment,
+                                mod_types[(left.target_id - 1u32) as u64],
+                                mod_types[(right.target_id - 1u32) as u64],
+                                depth_budget - 1u64
+                            )
+                    },
+                4u8 ->
+                    match |checks|::type_id_is_valid(module, left.target_id) && |checks|::type_id_is_valid(module, right.target_id) {
+                        false -> false,
+                        true ->
+                            chi_types_equal(
+                                module,
+                                resolved_nominal_indices,
+                                environment,
+                                mod_types[(left.target_id - 1u32) as u64],
+                                mod_types[(right.target_id - 1u32) as u64],
+                                depth_budget - 1u64
+                            )
+                    },
+                5u8 ->
+                    match |checks|::type_id_is_valid(module, left.target_id) && |checks|::type_id_is_valid(module, right.target_id) {
+                        false -> false,
+                        true ->
+                            chi_types_equal(
+                                module,
+                                resolved_nominal_indices,
+                                environment,
+                                mod_types[(left.target_id - 1u32) as u64],
+                                mod_types[(right.target_id - 1u32) as u64],
+                                depth_budget - 1u64
+                            )
+                    },
+                6u8 ->
+                    match |checks|::type_id_is_valid(module, left.target_id) && |checks|::type_id_is_valid(module, right.target_id) {
+                        false -> false,
+                        true ->
+                            chi_types_equal(
+                                module,
+                                resolved_nominal_indices,
+                                environment,
+                                mod_types[(left.target_id - 1u32) as u64],
+                                mod_types[(right.target_id - 1u32) as u64],
+                                depth_budget - 1u64
+                            )
+                    },
+                7u8 ->
+                    match |checks|::type_id_is_valid(module, left.target_id) && |checks|::type_id_is_valid(module, right.target_id) {
+                        false -> false,
+                        true ->
+                            chi_types_equal(
+                                module,
+                                resolved_nominal_indices,
+                                environment,
+                                mod_types[(left.target_id - 1u32) as u64],
+                                mod_types[(right.target_id - 1u32) as u64],
+                                depth_budget - 1u64
+                            )
+                    },
+                8u8 -> left.target_id == right.target_id,
+                9u8 ->
+                    match (left.target_id as u64) < resolved_nominal_indices.length && (right.target_id as u64) < resolved_nominal_indices.length {
+                        false -> false,
+                        true -> {
+                            let env_noms: @[|env|::HostNominalDecl] = |env|::env_nominals_view(environment);
+                            let left_env: u32 = resolved_nominal_indices[left.target_id as u64];
+                            let right_env: u32 = resolved_nominal_indices[right.target_id as u64];
+                            (left_env as u64) < env_noms.length && (right_env as u64) < env_noms.length && env_noms[left_env as u64].host_id == env_noms[right_env as u64].host_id
+                        }
+                    },
+                10u8 -> left.scalar == right.scalar && left.lanes == right.lanes && left.secrecy == right.secrecy,
+                _ -> false
+            }
+    };
+    outcome
+}
+
+machine type_is_secret(
+    chi_type: |ir|::ChiType
+) -> bool8
+    reaches none
+{
+    transition chi_type.tag {
+        2u8 -> chi_type.secrecy == |vocab|::SECRECY_SECRET,
+        10u8 -> chi_type.secrecy == |vocab|::SECRECY_SECRET,
+        _ -> false
+    }
+}
+
+machine machine_reaches_contains(
+    module: @|ir|::ChiModule,
+    machine_reaches: |ir|::ChiRange,
+    needle: @[u8]
+) -> bool8
+    reaches none
+{
+    let reaches_table: @[u32] = |ir|::reaches_view(module);
+    scan(module, reaches_table, machine_reaches.start as u64, machine_reaches.count as u64, needle, 0u64)
+
+    machine scan(
+        module_ref: @|ir|::ChiModule,
+        reaches_table: @[u32],
+        start: u64,
+        count: u64,
+        needle: @[u8],
+        offset: u64
+    ) -> bool8
+        requires offset <= count
+        terminates by count - offset
+        reaches none
+    {
+        let outcome: bool8 = match offset < count {
+            false -> false,
+            true -> {
+                let entry_index: u64 = start +| offset;
+                match entry_index < reaches_table.length {
+                    false -> false,
+                    true ->
+                        match |ir|::bytes_equal(|ir|::string_bytes_for_id(module_ref, reaches_table[entry_index]), needle) {
+                            true -> true,
+                            false -> scan(module_ref, reaches_table, start, count, needle, offset + 1u64)
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine machine_crashes_contains(
+    module: @|ir|::ChiModule,
+    machine_crashes: |ir|::ChiRange,
+    cause: u8
+) -> bool8
+    reaches none
+{
+    let crash_table: @[u8] = |ir|::crash_lists_view(module);
+    scan(crash_table, machine_crashes.start as u64, machine_crashes.count as u64, cause, 0u64)
+
+    machine scan(
+        crash_table: @[u8],
+        start: u64,
+        count: u64,
+        cause: u8,
+        offset: u64
+    ) -> bool8
+        requires offset <= count
+        terminates by count - offset
+        reaches none
+    {
+        let outcome: bool8 = match offset < count {
+            false -> false,
+            true -> {
+                let entry_index: u64 = start +| offset;
+                match entry_index < crash_table.length {
+                    false -> false,
+                    true ->
+                        match crash_table[entry_index] == cause {
+                            true -> true,
+                            false -> scan(crash_table, start, count, cause, offset + 1u64)
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine reaches_subset_of(
+    module: @|ir|::ChiModule,
+    callee_reaches: |ir|::ChiRange,
+    caller_reaches: |ir|::ChiRange
+) -> bool8
+    reaches none
+{
+    let reaches_table: @[u32] = |ir|::reaches_view(module);
+    check_each(module, reaches_table, callee_reaches.start as u64, callee_reaches.count as u64, caller_reaches, 0u64)
+
+    machine check_each(
+        module_ref: @|ir|::ChiModule,
+        reaches_table: @[u32],
+        start: u64,
+        count: u64,
+        caller_reaches: |ir|::ChiRange,
+        offset: u64
+    ) -> bool8
+        requires offset <= count
+        terminates by count - offset
+        reaches none
+    {
+        let outcome: bool8 = match offset < count {
+            false -> true,
+            true -> {
+                let entry_index: u64 = start +| offset;
+                match entry_index < reaches_table.length {
+                    false -> false,
+                    true -> {
+                        let service_bytes: @[u8] = |ir|::string_bytes_for_id(module_ref, reaches_table[entry_index]);
+                        match machine_reaches_contains(module_ref, caller_reaches, service_bytes) {
+                            false -> false,
+                            true -> check_each(module_ref, reaches_table, start, count, caller_reaches, offset + 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine crashes_subset_of(
+    module: @|ir|::ChiModule,
+    callee_crashes: |ir|::ChiRange,
+    caller_crashes: |ir|::ChiRange
+) -> bool8
+    reaches none
+{
+    let crash_table: @[u8] = |ir|::crash_lists_view(module);
+    check_each(module, crash_table, callee_crashes.start as u64, callee_crashes.count as u64, caller_crashes, 0u64)
+
+    machine check_each(
+        module_ref: @|ir|::ChiModule,
+        crash_table: @[u8],
+        start: u64,
+        count: u64,
+        caller_crashes: |ir|::ChiRange,
+        offset: u64
+    ) -> bool8
+        requires offset <= count
+        terminates by count - offset
+        reaches none
+    {
+        let outcome: bool8 = match offset < count {
+            false -> true,
+            true -> {
+                let entry_index: u64 = start +| offset;
+                match entry_index < crash_table.length {
+                    false -> false,
+                    true ->
+                        match machine_crashes_contains(module_ref, caller_crashes, crash_table[entry_index]) {
+                            false -> false,
+                            true -> check_each(module_ref, crash_table, start, count, caller_crashes, offset + 1u64)
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine env_crashes_subset_of_machine(
+    module: @|ir|::ChiModule,
+    environment: @|env|::ReceivingEnvironment,
+    host_crashes: |ir|::ChiRange,
+    caller_crashes: |ir|::ChiRange
+) -> bool8
+    reaches none
+{
+    let env_crashes: @[u8] = |env|::env_crashes_view(environment);
+    check_each(module, env_crashes, host_crashes.start as u64, host_crashes.count as u64, caller_crashes, 0u64)
+
+    machine check_each(
+        module_ref: @|ir|::ChiModule,
+        env_crashes: @[u8],
+        start: u64,
+        count: u64,
+        caller_crashes: |ir|::ChiRange,
+        offset: u64
+    ) -> bool8
+        requires offset <= count
+        terminates by count - offset
+        reaches none
+    {
+        let outcome: bool8 = match offset < count {
+            false -> true,
+            true -> {
+                let entry_index: u64 = start +| offset;
+                match entry_index < env_crashes.length {
+                    false -> false,
+                    true ->
+                        match machine_crashes_contains(module_ref, caller_crashes, env_crashes[entry_index]) {
+                            false -> false,
+                            true -> check_each(module_ref, env_crashes, start, count, caller_crashes, offset + 1u64)
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine nested_machine_in_scope(
+    machines: @[|ir|::ChiMachine],
+    caller_index: u32,
+    nested_index: u32
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match (nested_index as u64) >= machines.length {
+        true -> false,
+        false -> {
+            let parent_1based: u32 = machines[nested_index as u64].parent_machine;
+            match parent_1based == 0u32 {
+                true -> false,
+                false -> is_ancestor_or_self(machines, caller_index, parent_1based - 1u32, machines.length)
+            }
+        }
+    };
+    outcome
+
+    machine is_ancestor_or_self(
+        machines: @[|ir|::ChiMachine],
+        current_index: u32,
+        target_parent: u32,
+        steps_left: u64
+    ) -> bool8
+        terminates by steps_left
+        reaches none
+    {
+        let outcome: bool8 = match current_index == target_parent {
+            true -> true,
+            false ->
+                match steps_left == 0u64 || (current_index as u64) >= machines.length {
+                    true -> false,
+                    false -> {
+                        let up_1based: u32 = machines[current_index as u64].parent_machine;
+                        match up_1based == 0u32 {
+                            true -> false,
+                            false -> is_ancestor_or_self(machines, up_1based - 1u32, target_parent, steps_left - 1u64)
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+}
+
+machine convert_env_type_to_chi(
+    environment: @|env|::ReceivingEnvironment,
+    env_type_id: u32
+) -> |ir|::ChiType
+    reaches none
+{
+    let env_types: @[|ir|::ChiType] = |env|::env_types_view(environment);
+    transition env_type_id == 0u32 || (env_type_id as u64) > env_types.length {
+        true -> unit_type(),
+        false -> env_types[(env_type_id - 1u32) as u64]
+    }
+}
+
+machine lookup_nominal_field(
+    module: @|ir|::ChiModule,
+    environment: @|env|::ReceivingEnvironment,
+    resolved_nominal_indices: @[u32],
+    base_type: |ir|::ChiType,
+    field_name_id: u32
+) -> FieldLookupResult
+    reaches none
+{
+    let mod_types: @[|ir|::ChiType] = |ir|::types_view(module);
+    let field_bytes: @[u8] = |ir|::string_bytes_for_id(module, field_name_id);
+    let target_type: |ir|::ChiType = match base_type.tag {
+        6u8 ->
+            match |checks|::type_id_is_valid(module, base_type.target_id) {
+                true -> mod_types[(base_type.target_id - 1u32) as u64],
+                false -> base_type
+            },
+        7u8 ->
+            match |checks|::type_id_is_valid(module, base_type.target_id) {
+                true -> mod_types[(base_type.target_id - 1u32) as u64],
+                false -> base_type
+            },
+        _ -> base_type
+    };
+    transition target_type.tag {
+        8u8 -> lookup_local_field(module, target_type.target_id, field_bytes),
+        9u8 -> lookup_imported_field(module, environment, resolved_nominal_indices, target_type.target_id, field_bytes),
+        _ -> FieldLookupResult {
+                status: |checks|::REFUSAL_TYPE_MISMATCH,
+                field_type: target_type,
+                mutable_allowed: false
+            }
+    }
+
+    machine lookup_local_field(
+        module_ref: @|ir|::ChiModule,
+        decl_index: u32,
+        needle: @[u8]
+    ) -> FieldLookupResult
+        reaches none
+    {
+        let nominals: @[|ir|::ChiLocalNominal] = |ir|::local_nominals_view(module_ref);
+        let outcome: FieldLookupResult = match (decl_index as u64) >= nominals.length || nominals[decl_index as u64].kind != |vocab|::NOMINAL_RECORD {
+            true -> FieldLookupResult {
+                    status: |checks|::REFUSAL_TYPE_MISMATCH,
+                    field_type: unit_type(),
+                    mutable_allowed: false
+                },
+            false -> scan_local(module_ref, nominals[decl_index as u64].members, needle, 0u64)
+        };
+        outcome
+
+        machine scan_local(
+            module_ref: @|ir|::ChiModule,
+            range: |ir|::ChiRange,
+            needle: @[u8],
+            offset: u64
+        ) -> FieldLookupResult
+            requires offset <= (range.count as u64)
+            terminates by ((range.count as u64) - offset)
+            reaches none
+        {
+            let fields: @[|ir|::ChiRecordField] = |ir|::record_fields_view(module_ref);
+            let types: @[|ir|::ChiType] = |ir|::types_view(module_ref);
+            let outcome: FieldLookupResult = match offset < (range.count as u64) {
+                false -> FieldLookupResult {
+                        status: |checks|::REFUSAL_UNKNOWN_FIELD,
+                        field_type: unit_type(),
+                        mutable_allowed: false
+                    },
+                true -> {
+                    let field_index: u64 = (range.start as u64) +| offset;
+                    match field_index < fields.length {
+                        false -> FieldLookupResult {
+                                status: |checks|::REFUSAL_UNKNOWN_FIELD,
+                                field_type: unit_type(),
+                                mutable_allowed: false
+                            },
+                        true -> {
+                            let row: |ir|::ChiRecordField = fields[field_index];
+                            match |ir|::bytes_equal(|ir|::string_bytes_for_id(module_ref, row.name), needle) {
+                                true ->
+                                    FieldLookupResult {
+                                        status: |checks|::REFUSAL_OK,
+                                        field_type: lookup_type_or_unit(types, row.field_type),
+                                        mutable_allowed: true
+                                    },
+                                false -> scan_local(module_ref, range, needle, offset + 1u64)
+                            }
+                        }
+                    }
+                }
+            };
+            outcome
+        }
+    }
+
+    machine lookup_imported_field(
+        module_ref: @|ir|::ChiModule,
+        env_ref: @|env|::ReceivingEnvironment,
+        resolved_nominals: @[u32],
+        import_index: u32,
+        needle: @[u8]
+    ) -> FieldLookupResult
+        reaches none
+    {
+        let outcome: FieldLookupResult = match (import_index as u64) >= resolved_nominals.length {
+            true -> FieldLookupResult {
+                    status: |checks|::REFUSAL_UNKNOWN_IMPORTED_NOMINAL,
+                    field_type: unit_type(),
+                    mutable_allowed: false
+                },
+            false -> {
+                let host_idx: u32 = resolved_nominals[import_index as u64];
+                let hosts: @[|env|::HostNominalDecl] = |env|::env_nominals_view(env_ref);
+                match (host_idx as u64) >= hosts.length || hosts[host_idx as u64].kind != |vocab|::NOMINAL_RECORD {
+                    true -> FieldLookupResult {
+                            status: |checks|::REFUSAL_TYPE_MISMATCH,
+                            field_type: unit_type(),
+                            mutable_allowed: false
+                        },
+                    false -> {
+                        let range: |ir|::ChiRange = hosts[host_idx as u64].members;
+                        match |ir|::range_within(range, |env|::env_fields_view(env_ref).length) {
+                            false -> FieldLookupResult {
+                                    status: |checks|::REFUSAL_UNKNOWN_FIELD,
+                                    field_type: unit_type(),
+                                    mutable_allowed: false
+                                },
+                            true -> scan_host(env_ref, range, needle, 0u64)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+
+        machine scan_host(
+            env_ref: @|env|::ReceivingEnvironment,
+            range: |ir|::ChiRange,
+            needle: @[u8],
+            offset: u64
+        ) -> FieldLookupResult
+            requires offset <= (range.count as u64)
+            terminates by ((range.count as u64) - offset)
+            reaches none
+        {
+            let fields: @[|env|::HostRecordField] = |env|::env_fields_view(env_ref);
+            let outcome: FieldLookupResult = match offset < (range.count as u64) {
+                false -> FieldLookupResult {
+                        status: |checks|::REFUSAL_UNKNOWN_FIELD,
+                        field_type: unit_type(),
+                        mutable_allowed: false
+                    },
+                true -> {
+                    let field_index: u64 = (range.start as u64) +| offset;
+                    match field_index < fields.length {
+                        false -> FieldLookupResult {
+                                status: |checks|::REFUSAL_UNKNOWN_FIELD,
+                                field_type: unit_type(),
+                                mutable_allowed: false
+                            },
+                        true -> {
+                            let row: |env|::HostRecordField = fields[field_index];
+                            match |ir|::bytes_equal(|env|::env_string_bytes(env_ref, row.name), needle) {
+                                true ->
+                                    match row.accessible {
+                                        false ->
+                                            FieldLookupResult {
+                                                status: |checks|::REFUSAL_INACCESSIBLE_FIELD,
+                                                field_type: unit_type(),
+                                                mutable_allowed: false
+                                            },
+                                        true ->
+                                            FieldLookupResult {
+                                                status: |checks|::REFUSAL_OK,
+                                                field_type: convert_env_type_to_chi(env_ref, row.field_type),
+                                                mutable_allowed: row.mutable_allowed
+                                            }
+                                    },
+                                false -> scan_host(env_ref, range, needle, offset + 1u64)
+                            }
+                        }
+                    }
+                }
+            };
+            outcome
+        }
+    }
+}
+
+machine find_matching_type_id(
+    module: @|ir|::ChiModule,
+    resolved_nominal_indices: @[u32],
+    environment: @|env|::ReceivingEnvironment,
+    needle: |ir|::ChiType,
+    type_index: u64
+) -> u32
+    requires type_index <= module.types.length
+    terminates by module.types.length - type_index
+    reaches none
+{
+    let types: @[|ir|::ChiType] = |ir|::types_view(module);
+    let outcome: u32 = match type_index < types.length {
+        false -> 0u32,
+        true ->
+            match chi_types_equal(module, resolved_nominal_indices, environment, types[type_index], needle, 32u64) {
+                true -> |checks|::clamp_u64_to_u32(type_index +| 1u64),
+                false -> find_matching_type_id(module, resolved_nominal_indices, environment, needle, type_index + 1u64)
+            }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// Explicit-stack expression evaluator (zero non-tail recursion!)
+// ---------------------------------------------------------------------------
+
+machine push_expr_child(
+    stack: @mutable |dynamic_buffer|::DynamicBuffer<ExprStackFrame>,
+    child_id: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    transition child_id == 0u32 {
+        true -> true,
+        false -> |dynamic_buffer|::push_in_place::<ExprStackFrame>(stack, ExprStackFrame { expr_id: child_id, expanded: false })
+    }
+}
+
+machine push_u32_range_reverse(
+    stack: @mutable |dynamic_buffer|::DynamicBuffer<ExprStackFrame>,
+    ids: @[u32],
+    start: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match remaining == 0u64 {
+        true -> true,
+        false -> {
+            let entry_index: u64 = start +| (remaining - 1u64);
+            match entry_index < ids.length {
+                false -> false,
+                true ->
+                    match push_expr_child(stack, ids[entry_index]) {
+                        false -> false,
+                        true -> push_u32_range_reverse(stack, ids, start, remaining - 1u64)
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine push_field_inits_reverse(
+    stack: @mutable |dynamic_buffer|::DynamicBuffer<ExprStackFrame>,
+    inits: @[|ir|::ChiFieldInit],
+    start: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match remaining == 0u64 {
+        true -> true,
+        false -> {
+            let entry_index: u64 = start +| (remaining - 1u64);
+            match entry_index < inits.length {
+                false -> false,
+                true ->
+                    match push_expr_child(stack, inits[entry_index].value_expr) {
+                        false -> false,
+                        true -> push_field_inits_reverse(stack, inits, start, remaining - 1u64)
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine expand_expr_children(
+    module: @|ir|::ChiModule,
+    stack: @mutable |dynamic_buffer|::DynamicBuffer<ExprStackFrame>,
+    row: |ir|::ChiExpr
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match row.tag {
+        1u8 -> true,
+        2u8 -> true,
+        3u8 -> true,
+        4u8 -> true,
+        5u8 -> true,
+        6u8 -> push_expr_child(stack, row.second_id) && push_expr_child(stack, row.first_id),
+        7u8 -> push_expr_child(stack, row.first_id),
+        8u8 -> push_expr_child(stack, row.first_id),
+        9u8 -> push_expr_child(stack, row.first_id),
+        10u8 -> push_expr_child(stack, row.first_id),
+        11u8 -> push_expr_child(stack, row.third_id) && push_expr_child(stack, row.second_id) && push_expr_child(stack, row.first_id),
+        12u8 -> push_expr_child(stack, row.first_id),
+        13u8 -> push_expr_child(stack, row.second_id) && push_expr_child(stack, row.first_id),
+        14u8 -> push_expr_child(stack, row.third_id) && push_expr_child(stack, row.second_id) && push_expr_child(stack, row.first_id),
+        15u8 -> push_expr_child(stack, row.first_id),
+        16u8 -> push_expr_child(stack, row.first_id),
+        17u8 -> push_field_inits_reverse(stack, |ir|::field_inits_view(module), row.items.start as u64, row.items.count as u64),
+        18u8 -> push_expr_child(stack, row.third_id),
+        19u8 -> push_u32_range_reverse(stack, |ir|::expr_args_view(module), row.items.start as u64, row.items.count as u64),
+        20u8 -> push_u32_range_reverse(stack, |ir|::expr_args_view(module), row.items.start as u64, row.items.count as u64),
+        21u8 -> push_u32_range_reverse(stack, |ir|::expr_args_view(module), row.items.start as u64, row.items.count as u64),
+        22u8 -> push_expr_child(stack, row.first_id),
+        _ -> false
+    };
+    outcome
+}
+
+// Evaluates a single `ChiExpr` assuming all its children already have valid
+// results stored in `inferred_table`.
+machine compute_expr_node(
+    module: @|ir|::ChiModule,
+    environment: @|env|::ReceivingEnvironment,
+    resolved_nominal_indices: @[u32],
+    resolved_machine_indices: @[u32],
+    machine_index: u32,
+    locals: @mutable [LocalSlotInfo],
+    inferred_table: @[InferredValue],
+    expr_id: u32,
+    row: |ir|::ChiExpr
+) -> InferredValue
+    reaches none
+{
+    let mod_types: @[|ir|::ChiType] = |ir|::types_view(module);
+    let machines: @[|ir|::ChiMachine] = |ir|::machines_view(module);
+    let outcome: InferredValue = match (machine_index as u64) >= machines.length {
+        true -> inferred_err(|checks|::REFUSAL_INVALID_MACHINE, machine_index, row.origin),
+        false -> {
+            let caller: |ir|::ChiMachine = machines[machine_index as u64];
+            match row.tag {
+                1u8 ->
+                    inferred_ok(
+                        |ir|::ChiType {
+                            tag: |vocab|::TYPE_SCALAR,
+                            scalar: |vocab|::SCALAR_BOOL8,
+                            secrecy: |vocab|::SECRECY_PUBLIC,
+                            policy: |vocab|::OVERFLOW_EXACT,
+                            lanes: 0u16,
+                            target_id: 0u32,
+                            array_length: 0u64
+                        },
+                        false,
+                        false,
+                        false,
+                        0u32
+                    ),
+                2u8 ->
+                    inferred_ok(
+                        |ir|::ChiType {
+                            tag: |vocab|::TYPE_SCALAR,
+                            scalar: row.scalar,
+                            secrecy: row.secrecy,
+                            policy: row.policy,
+                            lanes: 0u16,
+                            target_id: 0u32,
+                            array_length: 0u64
+                        },
+                        false,
+                        false,
+                        false,
+                        0u32
+                    ),
+                3u8 ->
+                    inferred_ok(
+                        |ir|::ChiType {
+                            tag: |vocab|::TYPE_SCALAR,
+                            scalar: row.scalar,
+                            secrecy: |vocab|::SECRECY_PUBLIC,
+                            policy: |vocab|::OVERFLOW_EXACT,
+                            lanes: 0u16,
+                            target_id: 0u32,
+                            array_length: 0u64
+                        },
+                        false,
+                        false,
+                        false,
+                        0u32
+                    ),
+                4u8 -> {
+                    let params: @[|ir|::ChiParam] = |ir|::params_view(module);
+                    let param_entry: u64 = (caller.parameters.start as u64) +| (row.first_id as u64);
+                    match row.first_id < caller.parameters.count && param_entry < params.length {
+                        false -> inferred_err(|checks|::REFUSAL_INVALID_EXPR, expr_id, row.origin),
+                        true -> {
+                            let param: |ir|::ChiParam = params[param_entry];
+                            let param_type: |ir|::ChiType = lookup_type_or_unit(mod_types, param.param_type);
+                            let is_mut: bool8 = param.borrow_mode == |vocab|::BORROW_MUTABLE || param_type.tag == |vocab|::TYPE_MUTABLE_SLICE
+                                || param_type.tag == |vocab|::TYPE_MUTABLE_REF;
+                            inferred_ok(param_type, true, is_mut, false, 0u32)
+                        }
+                    }
+                },
+                5u8 ->
+                    match (row.first_id as u64) < locals.length && locals[row.first_id as u64].active {
+                        false -> inferred_err(|checks|::REFUSAL_INVALID_EXPR, expr_id, row.origin),
+                        true -> {
+                            let slot: LocalSlotInfo = locals[row.first_id as u64];
+                            match slot.moved {
+                                true -> inferred_err(|checks|::REFUSAL_USE_AFTER_MOVE, expr_id, row.origin),
+                                false -> {
+                                    let local_type: |ir|::ChiType = lookup_type_or_unit(mod_types, slot.value_type);
+                                    let is_mut: bool8 = slot.is_mutable || local_type.tag == |vocab|::TYPE_MUTABLE_SLICE || local_type.tag == |vocab|::TYPE_MUTABLE_REF;
+                                    inferred_ok(local_type, true, is_mut, true, row.first_id)
+                                }
+                            }
+                        }
+                    },
+                6u8 -> {
+                    let left_type: |ir|::ChiType = lookup_inferred_or_err(inferred_table, row.first_id, row.origin).resolved_type;
+                    let right_type: |ir|::ChiType = lookup_inferred_or_err(inferred_table, row.second_id, row.origin).resolved_type;
+                    match left_type.tag != |vocab|::TYPE_SCALAR || right_type.tag != |vocab|::TYPE_SCALAR || left_type.scalar != right_type.scalar
+                            || left_type.secrecy != right_type.secrecy || left_type.policy != right_type.policy {
+                        true -> inferred_err(|checks|::REFUSAL_TYPE_MISMATCH, expr_id, row.origin),
+                        false ->
+                            match {
+                                row.operator_tag >= |vocab|::BINOP_ADD && row.operator_tag <= |vocab|::BINOP_REM ->
+                                    match |vocab|::scalar_is_integer(left_type.scalar) || |vocab|::scalar_is_float(left_type.scalar) {
+                                        true -> inferred_ok(left_type, false, false, false, 0u32),
+                                        false -> inferred_err(|checks|::REFUSAL_TYPE_MISMATCH, expr_id, row.origin)
+                                    },
+                                row.operator_tag >= |vocab|::BINOP_BIT_AND && row.operator_tag <= |vocab|::BINOP_SHR ->
+                                    match |vocab|::scalar_is_integer(left_type.scalar) {
+                                        true -> inferred_ok(left_type, false, false, false, 0u32),
+                                        false -> inferred_err(|checks|::REFUSAL_TYPE_MISMATCH, expr_id, row.origin)
+                                    },
+                                row.operator_tag >= |vocab|::BINOP_EQ && row.operator_tag <= |vocab|::BINOP_GE ->
+                                    inferred_ok(
+                                        |ir|::ChiType {
+                                            tag: |vocab|::TYPE_SCALAR,
+                                            scalar: |vocab|::SCALAR_BOOL8,
+                                            secrecy: left_type.secrecy,
+                                            policy: |vocab|::OVERFLOW_EXACT,
+                                            lanes: 0u16,
+                                            target_id: 0u32,
+                                            array_length: 0u64
+                                        },
+                                        false,
+                                        false,
+                                        false,
+                                        0u32
+                                    ),
+                                row.operator_tag == |vocab|::BINOP_LOG_AND || row.operator_tag == |vocab|::BINOP_LOG_OR ->
+                                    match left_type.scalar == |vocab|::SCALAR_BOOL8 {
+                                        true -> inferred_ok(left_type, false, false, false, 0u32),
+                                        false -> inferred_err(|checks|::REFUSAL_TYPE_MISMATCH, expr_id, row.origin)
+                                    },
+                                _ -> inferred_err(|checks|::REFUSAL_INVALID_EXPR, expr_id, row.origin)
+                            }
+                    }
+                },
+                7u8 -> {
+                    let operand_type: |ir|::ChiType = lookup_inferred_or_err(inferred_table, row.first_id, row.origin).resolved_type;
+                    match operand_type.tag != |vocab|::TYPE_SCALAR {
+                        true -> inferred_err(|checks|::REFUSAL_TYPE_MISMATCH, expr_id, row.origin),
+                        false ->
+                            match row.operator_tag {
+                                1u8 ->
+                                    match |vocab|::scalar_is_signed_integer(operand_type.scalar) || |vocab|::scalar_is_float(operand_type.scalar) {
+                                        true -> inferred_ok(operand_type, false, false, false, 0u32),
+                                        false -> inferred_err(|checks|::REFUSAL_TYPE_MISMATCH, expr_id, row.origin)
+                                    },
+                                2u8 ->
+                                    match operand_type.scalar == |vocab|::SCALAR_BOOL8 {
+                                        true -> inferred_ok(operand_type, false, false, false, 0u32),
+                                        false -> inferred_err(|checks|::REFUSAL_TYPE_MISMATCH, expr_id, row.origin)
+                                    },
+                                3u8 ->
+                                    match |vocab|::scalar_is_integer(operand_type.scalar) {
+                                        true -> inferred_ok(operand_type, false, false, false, 0u32),
+                                        false -> inferred_err(|checks|::REFUSAL_TYPE_MISMATCH, expr_id, row.origin)
+                                    },
+                                _ -> inferred_err(|checks|::REFUSAL_INVALID_EXPR, expr_id, row.origin)
+                            }
+                    }
+                },
+                8u8 -> {
+                    let src_type: |ir|::ChiType = lookup_inferred_or_err(inferred_table, row.first_id, row.origin).resolved_type;
+                    let target_type: |ir|::ChiType = lookup_type_or_unit(mod_types, row.second_id);
+                    match src_type.tag != |vocab|::TYPE_SCALAR || target_type.tag != |vocab|::TYPE_SCALAR {
+                        true -> inferred_err(|checks|::REFUSAL_TYPE_MISMATCH, expr_id, row.origin),
+                        false ->
+                            match src_type.secrecy == |vocab|::SECRECY_SECRET && target_type.secrecy == |vocab|::SECRECY_PUBLIC {
+                                true -> inferred_err(|checks|::REFUSAL_SECRET_LEAK, expr_id, row.origin),
+                                false -> inferred_ok(target_type, false, false, false, 0u32)
+                            }
+                    }
+                },
+                9u8 -> {
+                    mutable out_type: |ir|::ChiType = lookup_inferred_or_err(inferred_table, row.first_id, row.origin).resolved_type;
+                    match out_type.tag {
+                        2u8 ->
+                            match out_type.secrecy == |vocab|::SECRECY_PUBLIC {
+                                false -> inferred_err(|checks|::REFUSAL_TYPE_MISMATCH, expr_id, row.origin),
+                                true -> {
+                                    out_type.secrecy = |vocab|::SECRECY_SECRET;
+                                    inferred_ok(out_type, false, false, false, 0u32)
+                                }
+                            },
+                        10u8 ->
+                            match out_type.secrecy == |vocab|::SECRECY_PUBLIC {
+                                false -> inferred_err(|checks|::REFUSAL_TYPE_MISMATCH, expr_id, row.origin),
+                                true -> {
+                                    out_type.secrecy = |vocab|::SECRECY_SECRET;
+                                    inferred_ok(out_type, false, false, false, 0u32)
+                                }
+                            },
+                        _ -> inferred_err(|checks|::REFUSAL_TYPE_MISMATCH, expr_id, row.origin)
+                    }
+                },
+                10u8 -> {
+                    let service_idx: u32 = row.second_id;
+                    let imports: @[|ir|::ChiImportedMachine] = |ir|::imported_machines_view(module);
+                    let hosts: @[|env|::HostMachineDecl] = |env|::env_machines_view(environment);
+                    match (service_idx as u64) >= imports.length || (service_idx as u64) >= resolved_machine_indices.length {
+                        true -> inferred_err(|checks|::REFUSAL_UNAUTHORIZED_DECLASSIFY, expr_id, row.origin),
+                        false -> {
+                            let imp: |ir|::ChiImportedMachine = imports[service_idx as u64];
+                            let host_idx: u64 = resolved_machine_indices[service_idx as u64] as u64;
+                            match host_idx >= hosts.length {
+                                true -> inferred_err(|checks|::REFUSAL_UNAUTHORIZED_DECLASSIFY, expr_id, row.origin),
+                                false -> {
+                                    let host: |env|::HostMachineDecl = hosts[host_idx];
+                                    let authorized: bool8 = imp.is_requirement_slot && host.is_declassification_service && host.build_admitted
+                                        && reaches_subset_of(module, imp.declared_reaches, caller.reaches_services);
+                                    match authorized {
+                                        false -> inferred_err(|checks|::REFUSAL_UNAUTHORIZED_DECLASSIFY, expr_id, row.origin),
+                                        true -> {
+                                            mutable out_type: |ir|::ChiType = lookup_inferred_or_err(inferred_table, row.first_id, row.origin).resolved_type;
+                                            match out_type.tag {
+                                                2u8 ->
+                                                    match out_type.secrecy == |vocab|::SECRECY_SECRET {
+                                                        false -> inferred_err(|checks|::REFUSAL_TYPE_MISMATCH, expr_id, row.origin),
+                                                        true -> {
+                                                            out_type.secrecy = |vocab|::SECRECY_PUBLIC;
+                                                            inferred_ok(out_type, false, false, false, 0u32)
+                                                        }
+                                                    },
+                                                10u8 ->
+                                                    match out_type.secrecy == |vocab|::SECRECY_SECRET {
+                                                        false -> inferred_err(|checks|::REFUSAL_TYPE_MISMATCH, expr_id, row.origin),
+                                                        true -> {
+                                                            out_type.secrecy = |vocab|::SECRECY_PUBLIC;
+                                                            inferred_ok(out_type, false, false, false, 0u32)
+                                                        }
+                                                    },
+                                                _ -> inferred_err(|checks|::REFUSAL_TYPE_MISMATCH, expr_id, row.origin)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                11u8 -> {
+                    let cond_type: |ir|::ChiType = lookup_inferred_or_err(inferred_table, row.first_id, row.origin).resolved_type;
+                    let true_type: |ir|::ChiType = lookup_inferred_or_err(inferred_table, row.second_id, row.origin).resolved_type;
+                    let false_type: |ir|::ChiType = lookup_inferred_or_err(inferred_table, row.third_id, row.origin).resolved_type;
+                    match {
+                        cond_type.tag != |vocab|::TYPE_SCALAR || cond_type.scalar != |vocab|::SCALAR_BOOL8 ->
+                            inferred_err(|checks|::REFUSAL_TYPE_MISMATCH, expr_id, row.origin),
+                        !chi_types_equal(module, resolved_nominal_indices, environment, true_type, false_type, 64u64) ->
+                            inferred_err(|checks|::REFUSAL_TYPE_MISMATCH, expr_id, row.origin),
+                        type_is_secret(cond_type) && !type_is_secret(true_type) -> inferred_err(|checks|::REFUSAL_SECRET_LEAK, expr_id, row.origin),
+                        _ -> inferred_ok(true_type, false, false, false, 0u32)
+                    }
+                },
+                12u8 -> {
+                    let slice_type: |ir|::ChiType = lookup_inferred_or_err(inferred_table, row.first_id, row.origin).resolved_type;
+                    match slice_type.tag == |vocab|::TYPE_SHARED_SLICE || slice_type.tag == |vocab|::TYPE_MUTABLE_SLICE {
+                        false -> inferred_err(|checks|::REFUSAL_TYPE_MISMATCH, expr_id, row.origin),
+                        true ->
+                            inferred_ok(
+                                |ir|::ChiType {
+                                    tag: |vocab|::TYPE_SCALAR,
+                                    scalar: |vocab|::SCALAR_U64,
+                                    secrecy: |vocab|::SECRECY_PUBLIC,
+                                    policy: |vocab|::OVERFLOW_EXACT,
+                                    lanes: 0u16,
+                                    target_id: 0u32,
+                                    array_length: 0u64
+                                },
+                                false,
+                                false,
+                                false,
+                                0u32
+                            )
+                    }
+                },
+                13u8 -> {
+                    let base: InferredValue = lookup_inferred_or_err(inferred_table, row.first_id, row.origin);
+                    let index_type: |ir|::ChiType = lookup_inferred_or_err(inferred_table, row.second_id, row.origin).resolved_type;
+                    match {
+                        index_type.tag != |vocab|::TYPE_SCALAR || !|vocab|::scalar_is_index_compatible(index_type.scalar) ->
+                            inferred_err(|checks|::REFUSAL_TYPE_MISMATCH, expr_id, row.origin),
+                        index_type.secrecy == |vocab|::SECRECY_SECRET -> inferred_err(|checks|::REFUSAL_SECRET_INDEX, expr_id, row.origin),
+                        _ ->
+                            match base.resolved_type.tag {
+                                3u8 -> inferred_ok(lookup_type_or_unit(mod_types, base.resolved_type.target_id), true, base.is_mutable_place, false, 0u32),
+                                4u8 -> inferred_ok(lookup_type_or_unit(mod_types, base.resolved_type.target_id), true, false, false, 0u32),
+                                5u8 -> inferred_ok(lookup_type_or_unit(mod_types, base.resolved_type.target_id), true, true, false, 0u32),
+                                _ -> inferred_err(|checks|::REFUSAL_TYPE_MISMATCH, expr_id, row.origin)
+                            }
+                    }
+                },
+                14u8 -> {
+                    let base: InferredValue = lookup_inferred_or_err(inferred_table, row.first_id, row.origin);
+                    let start_type: |ir|::ChiType = lookup_inferred_or_err(inferred_table, row.second_id, row.origin).resolved_type;
+                    let end_type: |ir|::ChiType = lookup_inferred_or_err(inferred_table, row.third_id, row.origin).resolved_type;
+                    let base_type: |ir|::ChiType = base.resolved_type;
+                    let can_slice: bool8 = base_type.tag == |vocab|::TYPE_FIXED_ARRAY || base_type.tag == |vocab|::TYPE_SHARED_SLICE || base_type.tag == |vocab|::TYPE_MUTABLE_SLICE;
+                    let can_mut: bool8 = base_type.tag == |vocab|::TYPE_MUTABLE_SLICE || (base_type.tag == |vocab|::TYPE_FIXED_ARRAY && base.is_mutable_place);
+                    match {
+                        start_type.tag != |vocab|::TYPE_SCALAR || !|vocab|::scalar_is_index_compatible(start_type.scalar) || end_type.tag != |vocab|::TYPE_SCALAR || !|vocab|::scalar_is_index_compatible(end_type.scalar) ->
+                            inferred_err(|checks|::REFUSAL_TYPE_MISMATCH, expr_id, row.origin),
+                        start_type.secrecy == |vocab|::SECRECY_SECRET || end_type.secrecy == |vocab|::SECRECY_SECRET ->
+                            inferred_err(|checks|::REFUSAL_SECRET_INDEX, expr_id, row.origin),
+                        !can_slice -> inferred_err(|checks|::REFUSAL_TYPE_MISMATCH, expr_id, row.origin),
+                        row.bool_value && !can_mut -> inferred_err(|checks|::REFUSAL_BORROW_VIOLATION, expr_id, row.origin),
+                        _ -> {
+                            let out_tag: u8 = match row.bool_value {
+                                true -> |vocab|::TYPE_MUTABLE_SLICE,
+                                false -> |vocab|::TYPE_SHARED_SLICE
+                            };
+                            inferred_ok(
+                                |ir|::ChiType {
+                                    tag: out_tag,
+                                    scalar: 0u8,
+                                    secrecy: 0u8,
+                                    policy: 0u8,
+                                    lanes: 0u16,
+                                    target_id: base_type.target_id,
+                                    array_length: 0u64
+                                },
+                                false,
+                                false,
+                                false,
+                                0u32
+                            )
+                        }
+                    }
+                },
+                15u8 -> {
+                    let base: InferredValue = lookup_inferred_or_err(inferred_table, row.first_id, row.origin);
+                    let lookup: FieldLookupResult = lookup_nominal_field(module, environment, resolved_nominal_indices, base.resolved_type, row.second_id);
+                    match lookup.status != |checks|::REFUSAL_OK {
+                        true -> inferred_err(lookup.status, expr_id, row.origin),
+                        false -> {
+                            let is_mut: bool8 = base.is_mutable_place && lookup.mutable_allowed && base.resolved_type.tag != |vocab|::TYPE_SHARED_REF;
+                            inferred_ok(lookup.field_type, true, is_mut, false, 0u32)
+                        }
+                    }
+                },
+                16u8 -> {
+                    let base: InferredValue = lookup_inferred_or_err(inferred_table, row.first_id, row.origin);
+                    match {
+                        !base.is_place -> inferred_err(|checks|::REFUSAL_BORROW_VIOLATION, expr_id, row.origin),
+                        row.bool_value && !base.is_mutable_place -> inferred_err(|checks|::REFUSAL_BORROW_VIOLATION, expr_id, row.origin),
+                        _ -> {
+                            let target_type_id: u32 = find_matching_type_id(module, resolved_nominal_indices, environment, base.resolved_type, 0u64);
+                            let ref_tag: u8 = match row.bool_value {
+                                true -> |vocab|::TYPE_MUTABLE_REF,
+                                false -> |vocab|::TYPE_SHARED_REF
+                            };
+                            inferred_ok(
+                                |ir|::ChiType {
+                                    tag: ref_tag,
+                                    scalar: 0u8,
+                                    secrecy: 0u8,
+                                    policy: 0u8,
+                                    lanes: 0u16,
+                                    target_id: target_type_id,
+                                    array_length: 0u64
+                                },
+                                false,
+                                false,
+                                false,
+                                0u32
+                            )
+                        }
+                    }
+                },
+                17u8 -> compute_record_literal(module, environment, resolved_nominal_indices, inferred_table, expr_id, row),
+                18u8 -> compute_sum_literal(module, environment, resolved_nominal_indices, inferred_table, expr_id, row),
+                19u8 -> compute_array_literal(module, environment, resolved_nominal_indices, inferred_table, expr_id, row),
+                20u8 ->
+                    compute_call_from_inferred(
+                        module,
+                        environment,
+                        resolved_nominal_indices,
+                        resolved_machine_indices,
+                        machine_index,
+                        inferred_table,
+                        expr_id,
+                        row.call_target_kind,
+                        row.first_id,
+                        row.items,
+                        row.origin
+                    ),
+                21u8 -> compute_simd_from_inferred(module, environment, resolved_nominal_indices, inferred_table, expr_id, row),
+                22u8 -> {
+                    let operand: InferredValue = lookup_inferred_or_err(inferred_table, row.first_id, row.origin);
+                    match !operand.is_place {
+                        true -> inferred_err(|checks|::REFUSAL_BORROW_VIOLATION, expr_id, row.origin),
+                        false -> {
+                            match operand.is_local && (operand.local_index as u64) < locals.length {
+                                true -> {
+                                    locals[operand.local_index as u64].moved = true;
+                                },
+                                false -> {}
+                            };
+                            inferred_ok(operand.resolved_type, false, false, false, 0u32)
+                        }
+                    }
+                },
+                _ -> inferred_err(|checks|::REFUSAL_INVALID_EXPR, expr_id, row.origin)
+            }
+        }
+    };
+    outcome
+}
+
+machine compute_record_literal(
+    module: @|ir|::ChiModule,
+    environment: @|env|::ReceivingEnvironment,
+    resolved_nominal_indices: @[u32],
+    inferred_table: @[InferredValue],
+    expr_id: u32,
+    row: |ir|::ChiExpr
+) -> InferredValue
+    reaches none
+{
+    let nom_type: |ir|::ChiType = lookup_type_or_unit(|ir|::types_view(module), row.first_id);
+    let local_noms: @[|ir|::ChiLocalNominal] = |ir|::local_nominals_view(module);
+    let env_noms: @[|env|::HostNominalDecl] = |env|::env_nominals_view(environment);
+    let outcome: InferredValue = match nom_type.tag {
+        8u8 ->
+            match (nom_type.target_id as u64) >= local_noms.length {
+                true -> inferred_err(|checks|::REFUSAL_TYPE_MISMATCH, expr_id, row.origin),
+                false -> {
+                    let decl: |ir|::ChiLocalNominal = local_noms[nom_type.target_id as u64];
+                    match decl.kind != |vocab|::NOMINAL_RECORD || decl.members.count != row.items.count {
+                        true -> inferred_err(|checks|::REFUSAL_TYPE_MISMATCH, expr_id, row.origin),
+                        false -> check_inits(module, environment, resolved_nominal_indices, inferred_table, expr_id, row, nom_type, 0u64)
+                    }
+                }
+            },
+        9u8 ->
+            match (nom_type.target_id as u64) >= resolved_nominal_indices.length {
+                true -> inferred_err(|checks|::REFUSAL_INACCESSIBLE_FIELD, expr_id, row.origin),
+                false -> {
+                    let host_idx: u64 = resolved_nominal_indices[nom_type.target_id as u64] as u64;
+                    match host_idx >= env_noms.length {
+                        true -> inferred_err(|checks|::REFUSAL_INACCESSIBLE_FIELD, expr_id, row.origin),
+                        false -> {
+                            let host: |env|::HostNominalDecl = env_noms[host_idx];
+                            match host.kind != |vocab|::NOMINAL_RECORD || !host.constructible || host.members.count != row.items.count {
+                                true -> inferred_err(|checks|::REFUSAL_INACCESSIBLE_FIELD, expr_id, row.origin),
+                                false -> check_inits(module, environment, resolved_nominal_indices, inferred_table, expr_id, row, nom_type, 0u64)
+                            }
+                        }
+                    }
+                }
+            },
+        _ -> inferred_err(|checks|::REFUSAL_TYPE_MISMATCH, expr_id, row.origin)
+    };
+    outcome
+
+    machine check_inits(
+        module_ref: @|ir|::ChiModule,
+        env_ref: @|env|::ReceivingEnvironment,
+        resolved_nominals: @[u32],
+        inferred_ref: @[InferredValue],
+        eid: u32,
+        expr_row: |ir|::ChiExpr,
+        nom_type: |ir|::ChiType,
+        offset: u64
+    ) -> InferredValue
+        requires offset <= (expr_row.items.count as u64)
+        terminates by ((expr_row.items.count as u64) - offset)
+        reaches none
+    {
+        let inits: @[|ir|::ChiFieldInit] = |ir|::field_inits_view(module_ref);
+        let outcome: InferredValue = match offset < (expr_row.items.count as u64) {
+            false -> inferred_ok(nom_type, false, false, false, 0u32),
+            true -> {
+                let entry_index: u64 = (expr_row.items.start as u64) +| offset;
+                match entry_index < inits.length {
+                    false -> inferred_err(|checks|::REFUSAL_INVALID_EXPR, eid, expr_row.origin),
+                    true -> {
+                        let item: |ir|::ChiFieldInit = inits[entry_index];
+                        let lookup: FieldLookupResult = lookup_nominal_field(module_ref, env_ref, resolved_nominals, nom_type, item.field_name);
+                        match lookup.status != |checks|::REFUSAL_OK {
+                            true -> inferred_err(lookup.status, eid, expr_row.origin),
+                            false -> {
+                                let val_inf: InferredValue = lookup_inferred_or_err(inferred_ref, item.value_expr, expr_row.origin);
+                                match chi_types_equal(module_ref, resolved_nominals, env_ref, val_inf.resolved_type, lookup.field_type, 64u64) {
+                                    false -> inferred_err(|checks|::REFUSAL_TYPE_MISMATCH, eid, expr_row.origin),
+                                    true -> check_inits(module_ref, env_ref, resolved_nominals, inferred_ref, eid, expr_row, nom_type, offset + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine compute_sum_literal(
+    module: @|ir|::ChiModule,
+    environment: @|env|::ReceivingEnvironment,
+    resolved_nominal_indices: @[u32],
+    inferred_table: @[InferredValue],
+    expr_id: u32,
+    row: |ir|::ChiExpr
+) -> InferredValue
+    reaches none
+{
+    let nom_type: |ir|::ChiType = lookup_type_or_unit(|ir|::types_view(module), row.first_id);
+    let local_noms: @[|ir|::ChiLocalNominal] = |ir|::local_nominals_view(module);
+    let case_bytes: @[u8] = |ir|::string_bytes_for_id(module, row.second_id);
+    let outcome: InferredValue = match nom_type.tag {
+        8u8 ->
+            match (nom_type.target_id as u64) >= local_noms.length {
+                true -> inferred_err(|checks|::REFUSAL_TYPE_MISMATCH, expr_id, row.origin),
+                false -> {
+                    let decl: |ir|::ChiLocalNominal = local_noms[nom_type.target_id as u64];
+                    match decl.kind != |vocab|::NOMINAL_SUM {
+                        true -> inferred_err(|checks|::REFUSAL_TYPE_MISMATCH, expr_id, row.origin),
+                        false ->
+                            find_case(module, environment, resolved_nominal_indices, inferred_table, expr_id, row, nom_type, decl.members, case_bytes, 0u64)
+                    }
+                }
+            },
+        _ -> inferred_err(|checks|::REFUSAL_TYPE_MISMATCH, expr_id, row.origin)
+    };
+    outcome
+
+    machine find_case(
+        module_ref: @|ir|::ChiModule,
+        env_ref: @|env|::ReceivingEnvironment,
+        resolved_nominals: @[u32],
+        inferred_ref: @[InferredValue],
+        eid: u32,
+        expr_row: |ir|::ChiExpr,
+        nom_type: |ir|::ChiType,
+        range: |ir|::ChiRange,
+        needle: @[u8],
+        offset: u64
+    ) -> InferredValue
+        requires offset <= (range.count as u64)
+        terminates by ((range.count as u64) - offset)
+        reaches none
+    {
+        let cases: @[|ir|::ChiSumCase] = |ir|::sum_cases_view(module_ref);
+        let mod_types: @[|ir|::ChiType] = |ir|::types_view(module_ref);
+        let outcome: InferredValue = match offset < (range.count as u64) {
+            false -> inferred_err(|checks|::REFUSAL_UNKNOWN_FIELD, eid, expr_row.origin),
+            true -> {
+                let entry_index: u64 = (range.start as u64) +| offset;
+                match entry_index < cases.length {
+                    false -> inferred_err(|checks|::REFUSAL_UNKNOWN_FIELD, eid, expr_row.origin),
+                    true -> {
+                        let sum_case: |ir|::ChiSumCase = cases[entry_index];
+                        match |ir|::bytes_equal(|ir|::string_bytes_for_id(module_ref, sum_case.name), needle) {
+                            false -> find_case(module_ref, env_ref, resolved_nominals, inferred_ref, eid, expr_row, nom_type, range, needle, offset + 1u64),
+                            true ->
+                                match sum_case.payload_type == 0u32 {
+                                    true ->
+                                        match expr_row.third_id == 0u32 {
+                                            true -> inferred_ok(nom_type, false, false, false, 0u32),
+                                            false -> inferred_err(|checks|::REFUSAL_TYPE_MISMATCH, eid, expr_row.origin)
+                                        },
+                                    false ->
+                                        match expr_row.third_id == 0u32 {
+                                            true -> inferred_err(|checks|::REFUSAL_TYPE_MISMATCH, eid, expr_row.origin),
+                                            false -> {
+                                                let expected: |ir|::ChiType = lookup_type_or_unit(mod_types, sum_case.payload_type);
+                                                let got: |ir|::ChiType = lookup_inferred_or_err(inferred_ref, expr_row.third_id, expr_row.origin).resolved_type;
+                                                match chi_types_equal(module_ref, resolved_nominals, env_ref, got, expected, 64u64) {
+                                                    true -> inferred_ok(nom_type, false, false, false, 0u32),
+                                                    false -> inferred_err(|checks|::REFUSAL_TYPE_MISMATCH, eid, expr_row.origin)
+                                                }
+                                            }
+                                        }
+                                }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine compute_array_literal(
+    module: @|ir|::ChiModule,
+    environment: @|env|::ReceivingEnvironment,
+    resolved_nominal_indices: @[u32],
+    inferred_table: @[InferredValue],
+    expr_id: u32,
+    row: |ir|::ChiExpr
+) -> InferredValue
+    reaches none
+{
+    let elem_type: |ir|::ChiType = lookup_type_or_unit(|ir|::types_view(module), row.first_id);
+    check_elems(module, environment, resolved_nominal_indices, inferred_table, expr_id, row, elem_type, 0u64)
+
+    machine check_elems(
+        module_ref: @|ir|::ChiModule,
+        env_ref: @|env|::ReceivingEnvironment,
+        resolved_nominals: @[u32],
+        inferred_ref: @[InferredValue],
+        eid: u32,
+        expr_row: |ir|::ChiExpr,
+        elem_type: |ir|::ChiType,
+        offset: u64
+    ) -> InferredValue
+        requires offset <= (expr_row.items.count as u64)
+        terminates by ((expr_row.items.count as u64) - offset)
+        reaches none
+    {
+        let args: @[u32] = |ir|::expr_args_view(module_ref);
+        let outcome: InferredValue = match offset < (expr_row.items.count as u64) {
+            false ->
+                inferred_ok(
+                    |ir|::ChiType {
+                        tag: |vocab|::TYPE_FIXED_ARRAY,
+                        scalar: 0u8,
+                        secrecy: 0u8,
+                        policy: 0u8,
+                        lanes: 0u16,
+                        target_id: expr_row.first_id,
+                        array_length: expr_row.items.count as u64
+                    },
+                    false,
+                    false,
+                    false,
+                    0u32
+                ),
+            true -> {
+                let arg_expr_id: u32 = lookup_u32_or_zero(args, (expr_row.items.start as u64) +| offset);
+                let got: |ir|::ChiType = lookup_inferred_or_err(inferred_ref, arg_expr_id, expr_row.origin).resolved_type;
+                match chi_types_equal(module_ref, resolved_nominals, env_ref, got, elem_type, 64u64) {
+                    false -> inferred_err(|checks|::REFUSAL_TYPE_MISMATCH, eid, expr_row.origin),
+                    true -> check_elems(module_ref, env_ref, resolved_nominals, inferred_ref, eid, expr_row, elem_type, offset + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine compute_call_from_inferred(
+    module: @|ir|::ChiModule,
+    environment: @|env|::ReceivingEnvironment,
+    resolved_nominal_indices: @[u32],
+    resolved_machine_indices: @[u32],
+    machine_index: u32,
+    inferred_table: @[InferredValue],
+    subject_id: u32,
+    target_kind: u8,
+    target_index: u32,
+    args_range: |ir|::ChiRange,
+    origin: |vocab|::ChiOrigin
+) -> InferredValue
+    reaches none
+{
+    let machines: @[|ir|::ChiMachine] = |ir|::machines_view(module);
+    let imports: @[|ir|::ChiImportedMachine] = |ir|::imported_machines_view(module);
+    let hosts: @[|env|::HostMachineDecl] = |env|::env_machines_view(environment);
+    let mod_types: @[|ir|::ChiType] = |ir|::types_view(module);
+    let outcome: InferredValue = match (machine_index as u64) >= machines.length {
+        true -> inferred_err(|checks|::REFUSAL_INVALID_MACHINE, machine_index, origin),
+        false -> {
+            let caller: |ir|::ChiMachine = machines[machine_index as u64];
+            match target_kind {
+                1u8 ->
+                    match (target_index as u64) >= machines.length {
+                        true -> inferred_err(|checks|::REFUSAL_INVALID_EXPR, subject_id, origin),
+                        false -> {
+                            let callee: |ir|::ChiMachine = machines[target_index as u64];
+                            match {
+                                callee.parent_machine != 0u32 -> inferred_err(|checks|::REFUSAL_OUT_OF_SCOPE_NESTED_CALL, subject_id, origin),
+                                !reaches_subset_of(module, callee.reaches_services, caller.reaches_services) ->
+                                    inferred_err(|checks|::REFUSAL_CALL_REACH_EXCEEDS_CALLER, subject_id, origin),
+                                !crashes_subset_of(module, callee.crashes_causes, caller.crashes_causes) ->
+                                    inferred_err(|checks|::REFUSAL_CALL_CRASH_EXCEEDS_CALLER, subject_id, origin),
+                                callee.parameters.count != args_range.count -> inferred_err(|checks|::REFUSAL_TYPE_MISMATCH, subject_id, origin),
+                                _ ->
+                                    check_args(
+                                        module,
+                                        environment,
+                                        resolved_nominal_indices,
+                                        inferred_table,
+                                        subject_id,
+                                        callee.parameters,
+                                        args_range,
+                                        lookup_type_or_unit(mod_types, callee.return_type),
+                                        origin,
+                                        0u64
+                                    )
+                            }
+                        }
+                    },
+                2u8 ->
+                    match (target_index as u64) >= imports.length || (target_index as u64) >= resolved_machine_indices.length {
+                        true -> inferred_err(|checks|::REFUSAL_UNKNOWN_IMPORTED_MACHINE, subject_id, origin),
+                        false -> {
+                            let imp: |ir|::ChiImportedMachine = imports[target_index as u64];
+                            let host_idx: u64 = resolved_machine_indices[target_index as u64] as u64;
+                            match host_idx >= hosts.length {
+                                true -> inferred_err(|checks|::REFUSAL_UNKNOWN_IMPORTED_MACHINE, subject_id, origin),
+                                false -> {
+                                    let host: |env|::HostMachineDecl = hosts[host_idx];
+                                    match {
+                                        !reaches_subset_of(module, imp.declared_reaches, caller.reaches_services) ->
+                                            inferred_err(|checks|::REFUSAL_CALL_REACH_EXCEEDS_CALLER, subject_id, origin),
+                                        !env_crashes_subset_of_machine(module, environment, host.crashes, caller.crashes_causes) ->
+                                            inferred_err(|checks|::REFUSAL_CALL_CRASH_EXCEEDS_CALLER, subject_id, origin),
+                                        imp.parameters.count != args_range.count -> inferred_err(|checks|::REFUSAL_TYPE_MISMATCH, subject_id, origin),
+                                        _ ->
+                                            check_args(
+                                                module,
+                                                environment,
+                                                resolved_nominal_indices,
+                                                inferred_table,
+                                                subject_id,
+                                                imp.parameters,
+                                                args_range,
+                                                lookup_type_or_unit(mod_types, imp.return_type),
+                                                origin,
+                                                0u64
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    },
+                3u8 ->
+                    match (target_index as u64) >= machines.length {
+                        true -> inferred_err(|checks|::REFUSAL_OUT_OF_SCOPE_NESTED_CALL, subject_id, origin),
+                        false -> {
+                            let callee: |ir|::ChiMachine = machines[target_index as u64];
+                            match {
+                                !nested_machine_in_scope(machines, machine_index, target_index) ->
+                                    inferred_err(|checks|::REFUSAL_OUT_OF_SCOPE_NESTED_CALL, subject_id, origin),
+                                !reaches_subset_of(module, callee.reaches_services, caller.reaches_services) ->
+                                    inferred_err(|checks|::REFUSAL_CALL_REACH_EXCEEDS_CALLER, subject_id, origin),
+                                !crashes_subset_of(module, callee.crashes_causes, caller.crashes_causes) ->
+                                    inferred_err(|checks|::REFUSAL_CALL_CRASH_EXCEEDS_CALLER, subject_id, origin),
+                                callee.parameters.count != args_range.count -> inferred_err(|checks|::REFUSAL_TYPE_MISMATCH, subject_id, origin),
+                                _ ->
+                                    check_args(
+                                        module,
+                                        environment,
+                                        resolved_nominal_indices,
+                                        inferred_table,
+                                        subject_id,
+                                        callee.parameters,
+                                        args_range,
+                                        lookup_type_or_unit(mod_types, callee.return_type),
+                                        origin,
+                                        0u64
+                                    )
+                            }
+                        }
+                    },
+                _ -> inferred_err(|checks|::REFUSAL_INVALID_EXPR, subject_id, origin)
+            }
+        }
+    };
+    outcome
+
+    machine check_args(
+        module_ref: @|ir|::ChiModule,
+        env_ref: @|env|::ReceivingEnvironment,
+        resolved_nominals: @[u32],
+        inferred_ref: @[InferredValue],
+        sid: u32,
+        param_range: |ir|::ChiRange,
+        arg_range: |ir|::ChiRange,
+        ret_type: |ir|::ChiType,
+        origin: |vocab|::ChiOrigin,
+        offset: u64
+    ) -> InferredValue
+        requires offset <= (arg_range.count as u64)
+        terminates by ((arg_range.count as u64) - offset)
+        reaches none
+    {
+        let params: @[|ir|::ChiParam] = |ir|::params_view(module_ref);
+        let args: @[u32] = |ir|::expr_args_view(module_ref);
+        let types: @[|ir|::ChiType] = |ir|::types_view(module_ref);
+        let outcome: InferredValue = match offset < (arg_range.count as u64) {
+            false -> inferred_ok(ret_type, false, false, false, 0u32),
+            true -> {
+                let param_entry: u64 = (param_range.start as u64) +| offset;
+                let arg_entry: u64 = (arg_range.start as u64) +| offset;
+                match param_entry < params.length && arg_entry < args.length {
+                    false -> inferred_err(|checks|::REFUSAL_INVALID_EXPR, sid, origin),
+                    true -> {
+                        let param: |ir|::ChiParam = params[param_entry];
+                        let expected: |ir|::ChiType = lookup_type_or_unit(types, param.param_type);
+                        let arg_val: InferredValue = lookup_inferred_or_err(inferred_ref, args[arg_entry], origin);
+                        match chi_types_equal(module_ref, resolved_nominals, env_ref, arg_val.resolved_type, expected, 64u64) {
+                            false -> inferred_err(|checks|::REFUSAL_TYPE_MISMATCH, sid, origin),
+                            true -> {
+                                let borrow_ok: bool8 = match param.borrow_mode {
+                                    0u8 -> true,
+                                    1u8 -> true,
+                                    2u8 ->
+                                        arg_val.is_mutable_place || arg_val.resolved_type.tag == |vocab|::TYPE_MUTABLE_REF || arg_val.resolved_type.tag == |vocab|::TYPE_MUTABLE_SLICE,
+                                    _ -> false
+                                };
+                                match borrow_ok {
+                                    false -> inferred_err(|checks|::REFUSAL_BORROW_VIOLATION, sid, origin),
+                                    true ->
+                                        check_args(
+                                            module_ref,
+                                            env_ref,
+                                            resolved_nominals,
+                                            inferred_ref,
+                                            sid,
+                                            param_range,
+                                            arg_range,
+                                            ret_type,
+                                            origin,
+                                            offset + 1u64
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine compute_simd_from_inferred(
+    module: @|ir|::ChiModule,
+    environment: @|env|::ReceivingEnvironment,
+    resolved_nominal_indices: @[u32],
+    inferred_table: @[InferredValue],
+    expr_id: u32,
+    row: |ir|::ChiExpr
+) -> InferredValue
+    reaches none
+{
+    let args: @[u32] = |ir|::expr_args_view(module);
+    let simd_op: u8 = row.operator_tag;
+    let lane_mask: u32 = row.first_id;
+    let argc: u32 = row.items.count;
+    let base: u64 = row.items.start as u64;
+    let outcome: InferredValue = match {
+        simd_op == |vocab|::SIMD_ADD || simd_op == |vocab|::SIMD_SUB || simd_op == |vocab|::SIMD_MUL || simd_op == |vocab|::SIMD_BIT_AND || simd_op == |vocab|::SIMD_BIT_OR || simd_op == |vocab|::SIMD_BIT_XOR || simd_op == |vocab|::SIMD_MIN || simd_op == |vocab|::SIMD_MAX || simd_op == |vocab|::SIMD_SHUFFLE ->
+            match argc == 2u32 {
+                false -> inferred_err(|checks|::REFUSAL_INVALID_SIMD_OP, expr_id, row.origin),
+                true -> {
+                    let vec_type_0: |ir|::ChiType = lookup_inferred_or_err(inferred_table, lookup_u32_or_zero(args, base), row.origin).resolved_type;
+                    let vec_type_1: |ir|::ChiType = lookup_inferred_or_err(inferred_table, lookup_u32_or_zero(args, base +| 1u64), row.origin).resolved_type;
+                    let bitwise_ok: bool8 = !(simd_op == |vocab|::SIMD_BIT_AND || simd_op == |vocab|::SIMD_BIT_OR || simd_op == |vocab|::SIMD_BIT_XOR)
+                        || |vocab|::scalar_is_integer(vec_type_0.scalar);
+                    match vec_type_0.tag == |vocab|::TYPE_PACKED_VECTOR && chi_types_equal(
+                            module,
+                            resolved_nominal_indices,
+                            environment,
+                            vec_type_0,
+                            vec_type_1,
+                            16u64
+                        ) && bitwise_ok {
+                        true -> inferred_ok(vec_type_0, false, false, false, 0u32),
+                        false -> inferred_err(|checks|::REFUSAL_INVALID_SIMD_OP, expr_id, row.origin)
+                    }
+                }
+            },
+        simd_op == |vocab|::SIMD_FMA || simd_op == |vocab|::SIMD_PAIRED_SINGLE_MUL_ADD ->
+            match argc == 3u32 {
+                false -> inferred_err(|checks|::REFUSAL_INVALID_SIMD_OP, expr_id, row.origin),
+                true -> {
+                    let vec_type_0: |ir|::ChiType = lookup_inferred_or_err(inferred_table, lookup_u32_or_zero(args, base), row.origin).resolved_type;
+                    let vec_type_1: |ir|::ChiType = lookup_inferred_or_err(inferred_table, lookup_u32_or_zero(args, base +| 1u64), row.origin).resolved_type;
+                    let vec_type_2: |ir|::ChiType = lookup_inferred_or_err(inferred_table, lookup_u32_or_zero(args, base +| 2u64), row.origin).resolved_type;
+                    let paired_ok: bool8 = match simd_op == |vocab|::SIMD_PAIRED_SINGLE_MUL_ADD {
+                        true -> vec_type_0.scalar == |vocab|::SCALAR_F32 && vec_type_0.lanes == 2u16,
+                        false -> |vocab|::scalar_is_float(vec_type_0.scalar)
+                    };
+                    match vec_type_0.tag == |vocab|::TYPE_PACKED_VECTOR && paired_ok && chi_types_equal(
+                            module,
+                            resolved_nominal_indices,
+                            environment,
+                            vec_type_0,
+                            vec_type_1,
+                            16u64
+                        ) && chi_types_equal(module, resolved_nominal_indices, environment, vec_type_0, vec_type_2, 16u64) {
+                        true -> inferred_ok(vec_type_0, false, false, false, 0u32),
+                        false -> inferred_err(|checks|::REFUSAL_INVALID_SIMD_OP, expr_id, row.origin)
+                    }
+                }
+            },
+        simd_op == |vocab|::SIMD_SPLAT ->
+            match argc == 1u32 && lane_mask <= 64u32 {
+                false -> inferred_err(|checks|::REFUSAL_INVALID_SIMD_OP, expr_id, row.origin),
+                true -> {
+                    let scalar_type: |ir|::ChiType = lookup_inferred_or_err(inferred_table, lookup_u32_or_zero(args, base), row.origin).resolved_type;
+                    match scalar_type.tag == |vocab|::TYPE_SCALAR && |vocab|::packed_vector_is_valid(scalar_type.scalar, lane_mask as u16, scalar_type.secrecy) {
+                        false -> inferred_err(|checks|::REFUSAL_INVALID_SIMD_OP, expr_id, row.origin),
+                        true ->
+                            inferred_ok(
+                                |ir|::ChiType {
+                                    tag: |vocab|::TYPE_PACKED_VECTOR,
+                                    scalar: scalar_type.scalar,
+                                    secrecy: scalar_type.secrecy,
+                                    policy: 0u8,
+                                    lanes: lane_mask as u16,
+                                    target_id: 0u32,
+                                    array_length: 0u64
+                                },
+                                false,
+                                false,
+                                false,
+                                0u32
+                            )
+                    }
+                }
+            },
+        simd_op == |vocab|::SIMD_EXTRACT_LANE ->
+            match argc == 1u32 {
+                false -> inferred_err(|checks|::REFUSAL_INVALID_SIMD_OP, expr_id, row.origin),
+                true -> {
+                    let vec_type: |ir|::ChiType = lookup_inferred_or_err(inferred_table, lookup_u32_or_zero(args, base), row.origin).resolved_type;
+                    match vec_type.tag == |vocab|::TYPE_PACKED_VECTOR && lane_mask < (vec_type.lanes as u32) {
+                        false -> inferred_err(|checks|::REFUSAL_INVALID_SIMD_OP, expr_id, row.origin),
+                        true ->
+                            inferred_ok(
+                                |ir|::ChiType {
+                                    tag: |vocab|::TYPE_SCALAR,
+                                    scalar: vec_type.scalar,
+                                    secrecy: vec_type.secrecy,
+                                    policy: |vocab|::OVERFLOW_EXACT,
+                                    lanes: 0u16,
+                                    target_id: 0u32,
+                                    array_length: 0u64
+                                },
+                                false,
+                                false,
+                                false,
+                                0u32
+                            )
+                    }
+                }
+            },
+        simd_op == |vocab|::SIMD_INSERT_LANE ->
+            match argc == 2u32 {
+                false -> inferred_err(|checks|::REFUSAL_INVALID_SIMD_OP, expr_id, row.origin),
+                true -> {
+                    let vec_type: |ir|::ChiType = lookup_inferred_or_err(inferred_table, lookup_u32_or_zero(args, base), row.origin).resolved_type;
+                    let elem_type: |ir|::ChiType = lookup_inferred_or_err(inferred_table, lookup_u32_or_zero(args, base +| 1u64), row.origin).resolved_type;
+                    match vec_type.tag == |vocab|::TYPE_PACKED_VECTOR && lane_mask < (vec_type.lanes as u32) && elem_type.tag == |vocab|::TYPE_SCALAR
+                            && elem_type.scalar == vec_type.scalar && elem_type.secrecy == vec_type.secrecy {
+                        true -> inferred_ok(vec_type, false, false, false, 0u32),
+                        false -> inferred_err(|checks|::REFUSAL_INVALID_SIMD_OP, expr_id, row.origin)
+                    }
+                }
+            },
+        _ -> inferred_err(|checks|::REFUSAL_INVALID_SIMD_OP, expr_id, row.origin)
+    };
+    outcome
+}
+
+// Evaluates `root_expr_id` iteratively using an explicit stack and flat
+// `inferred_table` sized to `module.exprs.length`.
+machine evaluate_expr_iterative(
+    module: @|ir|::ChiModule,
+    environment: @|env|::ReceivingEnvironment,
+    resolved_nominal_indices: @[u32],
+    resolved_machine_indices: @[u32],
+    machine_index: u32,
+    locals: @mutable [LocalSlotInfo],
+    stack: @mutable |dynamic_buffer|::DynamicBuffer<ExprStackFrame>,
+    inferred_table: @mutable [InferredValue],
+    root_expr_id: u32
+) -> InferredValue
+    requires inferred_table.length == module.exprs.length
+    reaches |virtual_memory|::OsPageMemory
+{
+    let expr_count: u64 = |ir|::exprs_view(module).length;
+    let outcome: InferredValue = match root_expr_id == 0u32 || (root_expr_id as u64) > expr_count {
+        true -> inferred_err(|checks|::REFUSAL_INVALID_EXPR, root_expr_id, |vocab|::origin_none()),
+        false -> {
+            |dynamic_buffer|::clear::<ExprStackFrame>(stack);
+            match |dynamic_buffer|::push_in_place::<ExprStackFrame>(stack, ExprStackFrame { expr_id: root_expr_id, expanded: false }) {
+                false -> inferred_err(|checks|::REFUSAL_ALLOCATION_FAILED, root_expr_id, |vocab|::origin_none()),
+                true -> {
+                    let step_budget: u64 = (expr_count *| 16u64) +| 64u64;
+                    let status: |checks|::ChiRefusal = drain_expr_stack(
+                        module,
+                        environment,
+                        resolved_nominal_indices,
+                        resolved_machine_indices,
+                        machine_index,
+                        locals,
+                        stack,
+                        inferred_table,
+                        step_budget
+                    );
+                    match status.code != |checks|::REFUSAL_OK {
+                        true ->
+                            InferredValue {
+                                refusal: status,
+                                resolved_type: unit_type(),
+                                is_place: false,
+                                is_mutable_place: false,
+                                is_local: false,
+                                local_index: 0u32
+                            },
+                        false -> inferred_table[(root_expr_id - 1u32) as u64]
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine drain_expr_stack(
+        module_ref: @|ir|::ChiModule,
+        env_ref: @|env|::ReceivingEnvironment,
+        resolved_nominals: @[u32],
+        resolved_machines: @[u32],
+        caller_machine_index: u32,
+        locals_ref: @mutable [LocalSlotInfo],
+        stack_mut: @mutable |dynamic_buffer|::DynamicBuffer<ExprStackFrame>,
+        table_mut: @mutable [InferredValue],
+        budget: u64
+    ) -> |checks|::ChiRefusal
+        requires table_mut.length == module_ref.exprs.length
+        terminates by budget
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let stack_len: u64 = |dynamic_buffer|::len::<ExprStackFrame>(@$stack_mut);
+        let outcome: |checks|::ChiRefusal = match stack_len == 0u64 {
+            true -> |checks|::refusal_ok(),
+            false ->
+                match budget == 0u64 {
+                    true -> |checks|::refusal_at(|checks|::REFUSAL_CYCLIC_EXPR, 0u32, |vocab|::origin_none()),
+                    false -> {
+                        let top_idx: u64 = stack_len - 1u64;
+                        let frame: ExprStackFrame = |dynamic_buffer|::as_slice::<ExprStackFrame>(@$stack_mut)[top_idx];
+                        let exprs: @[|ir|::ChiExpr] = |ir|::exprs_view(module_ref);
+                        match frame.expr_id == 0u32 || (frame.expr_id as u64) > exprs.length {
+                            true -> |checks|::refusal_at(|checks|::REFUSAL_INVALID_EXPR, frame.expr_id, |vocab|::origin_none()),
+                            false -> {
+                                let row: |ir|::ChiExpr = exprs[(frame.expr_id - 1u32) as u64];
+                                match frame.expanded {
+                                    false -> {
+                                        let stack_mut_slice: @mutable [ExprStackFrame] = |dynamic_buffer|::as_mut_slice::<ExprStackFrame>(stack_mut);
+                                        stack_mut_slice[top_idx].expanded = true;
+                                        match expand_expr_children(module_ref, stack_mut, row) {
+                                            false -> |checks|::refusal_at(|checks|::REFUSAL_ALLOCATION_FAILED, frame.expr_id, row.origin),
+                                            true ->
+                                                drain_expr_stack(
+                                                    module_ref,
+                                                    env_ref,
+                                                    resolved_nominals,
+                                                    resolved_machines,
+                                                    caller_machine_index,
+                                                    locals_ref,
+                                                    stack_mut,
+                                                    table_mut,
+                                                    budget - 1u64
+                                                )
+                                        }
+                                    },
+                                    true -> {
+                                        |dynamic_buffer|::truncate::<ExprStackFrame>(stack_mut, top_idx);
+                                        let computed: InferredValue = compute_expr_node(
+                                            module_ref,
+                                            env_ref,
+                                            resolved_nominals,
+                                            resolved_machines,
+                                            caller_machine_index,
+                                            locals_ref,
+                                            @table_mut[..],
+                                            frame.expr_id,
+                                            row
+                                        );
+                                        match computed.refusal.code != |checks|::REFUSAL_OK {
+                                            true -> computed.refusal,
+                                            false -> {
+                                                table_mut[(frame.expr_id - 1u32) as u64] = computed;
+                                                drain_expr_stack(
+                                                    module_ref,
+                                                    env_ref,
+                                                    resolved_nominals,
+                                                    resolved_machines,
+                                                    caller_machine_index,
+                                                    locals_ref,
+                                                    stack_mut,
+                                                    table_mut,
+                                                    budget - 1u64
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Explicit-worklist statement & body checker (zero non-tail recursion!)
+// ---------------------------------------------------------------------------
+
+machine ensure_local_slot(
+    locals: @mutable |dynamic_buffer|::DynamicBuffer<LocalSlotInfo>,
+    local_index: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let needed: u64 = (local_index as u64) +| 1u64;
+    |dynamic_buffer|::ensure_len_zeroed_in_place::<LocalSlotInfo>(locals, needed)
+}
+
+machine eval_expr_range(
+    module: @|ir|::ChiModule,
+    environment: @|env|::ReceivingEnvironment,
+    resolved_nominal_indices: @[u32],
+    resolved_machine_indices: @[u32],
+    machine_index: u32,
+    locals: @mutable [LocalSlotInfo],
+    expr_stack: @mutable |dynamic_buffer|::DynamicBuffer<ExprStackFrame>,
+    inferred_table: @mutable [InferredValue],
+    args_range: |ir|::ChiRange,
+    offset: u64
+) -> |checks|::ChiRefusal
+    requires inferred_table.length == module.exprs.length
+    requires offset <= (args_range.count as u64)
+    terminates by ((args_range.count as u64) - offset)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let args: @[u32] = |ir|::expr_args_view(module);
+    let outcome: |checks|::ChiRefusal = match offset < (args_range.count as u64) {
+        false -> |checks|::refusal_ok(),
+        true -> {
+            let entry_index: u64 = (args_range.start as u64) +| offset;
+            match entry_index < args.length {
+                false -> |checks|::refusal_at(|checks|::REFUSAL_INVALID_EXPR, 0u32, |vocab|::origin_none()),
+                true -> {
+                    let arg_id: u32 = args[entry_index];
+                    let evaluated: InferredValue = evaluate_expr_iterative(
+                        module,
+                        environment,
+                        resolved_nominal_indices,
+                        resolved_machine_indices,
+                        machine_index,
+                        locals,
+                        expr_stack,
+                        inferred_table,
+                        arg_id
+                    );
+                    match evaluated.refusal.code != |checks|::REFUSAL_OK {
+                        true -> evaluated.refusal,
+                        false ->
+                            eval_expr_range(
+                                module,
+                                environment,
+                                resolved_nominal_indices,
+                                resolved_machine_indices,
+                                machine_index,
+                                locals,
+                                expr_stack,
+                                inferred_table,
+                                args_range,
+                                offset + 1u64
+                            )
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine check_arm_pattern(
+    module: @|ir|::ChiModule,
+    locals: @mutable |dynamic_buffer|::DynamicBuffer<LocalSlotInfo>,
+    stmt_id: u32,
+    origin: |vocab|::ChiOrigin,
+    scrutinee_type: |ir|::ChiType,
+    arm: |ir|::ChiMatchArm
+) -> |checks|::ChiRefusal
+    reaches |virtual_memory|::OsPageMemory
+{
+    let local_noms: @[|ir|::ChiLocalNominal] = |ir|::local_nominals_view(module);
+    let outcome: |checks|::ChiRefusal = match arm.pattern_tag {
+        1u8 -> |checks|::refusal_ok(),
+        2u8 ->
+            match scrutinee_type.tag == |vocab|::TYPE_SCALAR && scrutinee_type.scalar == |vocab|::SCALAR_BOOL8 {
+                true -> |checks|::refusal_ok(),
+                false -> |checks|::refusal_at(|checks|::REFUSAL_TYPE_MISMATCH, stmt_id, origin)
+            },
+        3u8 ->
+            match scrutinee_type.tag == |vocab|::TYPE_SCALAR && |vocab|::scalar_is_integer(scrutinee_type.scalar) {
+                true -> |checks|::refusal_ok(),
+                false -> |checks|::refusal_at(|checks|::REFUSAL_TYPE_MISMATCH, stmt_id, origin)
+            },
+        4u8 ->
+            match scrutinee_type.tag == |vocab|::TYPE_LOCAL_NOMINAL && (scrutinee_type.target_id as u64) < local_noms.length {
+                false -> |checks|::refusal_at(|checks|::REFUSAL_TYPE_MISMATCH, stmt_id, origin),
+                true -> {
+                    let decl: |ir|::ChiLocalNominal = local_noms[scrutinee_type.target_id as u64];
+                    match decl.kind != |vocab|::NOMINAL_SUM {
+                        true -> |checks|::refusal_at(|checks|::REFUSAL_TYPE_MISMATCH, stmt_id, origin),
+                        false -> bind_sum_case(module, locals, stmt_id, origin, decl.members, arm, 0u64)
+                    }
+                }
+            },
+        _ -> |checks|::refusal_at(|checks|::REFUSAL_INVALID_STMT, stmt_id, origin)
+    };
+    outcome
+
+    machine bind_sum_case(
+        module_ref: @|ir|::ChiModule,
+        locals_mut: @mutable |dynamic_buffer|::DynamicBuffer<LocalSlotInfo>,
+        sid: u32,
+        origin: |vocab|::ChiOrigin,
+        cases_range: |ir|::ChiRange,
+        arm: |ir|::ChiMatchArm,
+        offset: u64
+    ) -> |checks|::ChiRefusal
+        requires offset <= (cases_range.count as u64)
+        terminates by ((cases_range.count as u64) - offset)
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let cases: @[|ir|::ChiSumCase] = |ir|::sum_cases_view(module_ref);
+        let needle: @[u8] = |ir|::string_bytes_for_id(module_ref, arm.case_name);
+        let outcome: |checks|::ChiRefusal = match offset < (cases_range.count as u64) {
+            false -> |checks|::refusal_at(|checks|::REFUSAL_UNKNOWN_FIELD, sid, origin),
+            true -> {
+                let entry_index: u64 = (cases_range.start as u64) +| offset;
+                match entry_index < cases.length {
+                    false -> |checks|::refusal_at(|checks|::REFUSAL_UNKNOWN_FIELD, sid, origin),
+                    true -> {
+                        let row: |ir|::ChiSumCase = cases[entry_index];
+                        match |ir|::bytes_equal(|ir|::string_bytes_for_id(module_ref, row.name), needle) {
+                            false -> bind_sum_case(module_ref, locals_mut, sid, origin, cases_range, arm, offset + 1u64),
+                            true ->
+                                match arm.has_binding {
+                                    false -> |checks|::refusal_ok(),
+                                    true ->
+                                        match row.payload_type == 0u32 {
+                                            true -> |checks|::refusal_at(|checks|::REFUSAL_TYPE_MISMATCH, sid, origin),
+                                            false ->
+                                                match ensure_local_slot(locals_mut, arm.binding_local) {
+                                                    false -> |checks|::refusal_at(|checks|::REFUSAL_ALLOCATION_FAILED, sid, origin),
+                                                    true -> {
+                                                        let slots: @mutable [LocalSlotInfo] = |dynamic_buffer|::as_mut_slice::<LocalSlotInfo>(locals_mut);
+                                                        let idx: u64 = arm.binding_local as u64;
+                                                        match idx < slots.length {
+                                                            false -> |checks|::refusal_at(|checks|::REFUSAL_ALLOCATION_FAILED, sid, origin),
+                                                            true -> {
+                                                                slots[idx] = LocalSlotInfo {
+                                                                    active: true,
+                                                                    is_mutable: false,
+                                                                    moved: false,
+                                                                    value_type: row.payload_type
+                                                                };
+                                                                |checks|::refusal_ok()
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine queue_match_arms(
+    module: @|ir|::ChiModule,
+    environment: @|env|::ReceivingEnvironment,
+    resolved_nominal_indices: @[u32],
+    resolved_machine_indices: @[u32],
+    machine_index: u32,
+    locals: @mutable |dynamic_buffer|::DynamicBuffer<LocalSlotInfo>,
+    expr_stack: @mutable |dynamic_buffer|::DynamicBuffer<ExprStackFrame>,
+    inferred_table: @mutable [InferredValue],
+    stmt_worklist: @mutable |dynamic_buffer|::DynamicBuffer<|ir|::ChiRange>,
+    stmt_id: u32,
+    stmt: |ir|::ChiStmt,
+    scrutinee_type: |ir|::ChiType,
+    offset: u64
+) -> |checks|::ChiRefusal
+    requires inferred_table.length == module.exprs.length
+    requires offset <= (stmt.items.count as u64)
+    terminates by ((stmt.items.count as u64) - offset)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let arms: @[|ir|::ChiMatchArm] = |ir|::match_arms_view(module);
+    let outcome: |checks|::ChiRefusal = match offset < (stmt.items.count as u64) {
+        false -> |checks|::refusal_ok(),
+        true -> {
+            let entry_index: u64 = (stmt.items.start as u64) +| offset;
+            match entry_index < arms.length {
+                false -> |checks|::refusal_at(|checks|::REFUSAL_INVALID_STMT, stmt_id, stmt.origin),
+                true -> {
+                    let arm: |ir|::ChiMatchArm = arms[entry_index];
+                    let pat_ref: |checks|::ChiRefusal = check_arm_pattern(module, locals, stmt_id, stmt.origin, scrutinee_type, arm);
+                    match pat_ref.code != |checks|::REFUSAL_OK {
+                        true -> pat_ref,
+                        false -> {
+                            let res_ref: |checks|::ChiRefusal = match arm.result_expr == 0u32 {
+                                true -> |checks|::refusal_ok(),
+                                false ->
+                                    evaluate_expr_iterative(
+                                        module,
+                                        environment,
+                                        resolved_nominal_indices,
+                                        resolved_machine_indices,
+                                        machine_index,
+                                        |dynamic_buffer|::as_mut_slice::<LocalSlotInfo>(locals),
+                                        expr_stack,
+                                        inferred_table,
+                                        arm.result_expr
+                                    ).refusal
+                            };
+                            match res_ref.code != |checks|::REFUSAL_OK {
+                                true -> res_ref,
+                                false ->
+                                    match |dynamic_buffer|::push_in_place::<|ir|::ChiRange>(stmt_worklist, arm.body_stmts) {
+                                        false -> |checks|::refusal_at(|checks|::REFUSAL_ALLOCATION_FAILED, stmt_id, stmt.origin),
+                                        true ->
+                                            queue_match_arms(
+                                                module,
+                                                environment,
+                                                resolved_nominal_indices,
+                                                resolved_machine_indices,
+                                                machine_index,
+                                                locals,
+                                                expr_stack,
+                                                inferred_table,
+                                                stmt_worklist,
+                                                stmt_id,
+                                                stmt,
+                                                scrutinee_type,
+                                                offset + 1u64
+                                            )
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine check_single_stmt(
+    module: @|ir|::ChiModule,
+    environment: @|env|::ReceivingEnvironment,
+    resolved_nominal_indices: @[u32],
+    resolved_machine_indices: @[u32],
+    machine_index: u32,
+    locals: @mutable |dynamic_buffer|::DynamicBuffer<LocalSlotInfo>,
+    expr_stack: @mutable |dynamic_buffer|::DynamicBuffer<ExprStackFrame>,
+    inferred_table: @mutable [InferredValue],
+    stmt_worklist: @mutable |dynamic_buffer|::DynamicBuffer<|ir|::ChiRange>,
+    stmt_id: u32,
+    stmt: |ir|::ChiStmt
+) -> |checks|::ChiRefusal
+    requires inferred_table.length == module.exprs.length
+    reaches |virtual_memory|::OsPageMemory
+{
+    let mod_types: @[|ir|::ChiType] = |ir|::types_view(module);
+    let machines: @[|ir|::ChiMachine] = |ir|::machines_view(module);
+    let outcome: |checks|::ChiRefusal = match (machine_index as u64) >= machines.length {
+        true -> |checks|::refusal_at(|checks|::REFUSAL_INVALID_MACHINE, machine_index, stmt.origin),
+        false -> {
+            let current_machine: |ir|::ChiMachine = machines[machine_index as u64];
+            match stmt.tag {
+                1u8 -> {
+                    let init_val: InferredValue = evaluate_expr_iterative(
+                        module,
+                        environment,
+                        resolved_nominal_indices,
+                        resolved_machine_indices,
+                        machine_index,
+                        |dynamic_buffer|::as_mut_slice::<LocalSlotInfo>(locals),
+                        expr_stack,
+                        inferred_table,
+                        stmt.fourth_id
+                    );
+                    match init_val.refusal.code != |checks|::REFUSAL_OK {
+                        true -> init_val.refusal,
+                        false -> {
+                            let declared_type: |ir|::ChiType = lookup_type_or_unit(mod_types, stmt.third_id);
+                            match chi_types_equal(module, resolved_nominal_indices, environment, init_val.resolved_type, declared_type, 64u64) {
+                                false -> |checks|::refusal_at(|checks|::REFUSAL_TYPE_MISMATCH, stmt_id, stmt.origin),
+                                true ->
+                                    match ensure_local_slot(locals, stmt.first_id) {
+                                        false -> |checks|::refusal_at(|checks|::REFUSAL_ALLOCATION_FAILED, stmt_id, stmt.origin),
+                                        true -> {
+                                            let slots: @mutable [LocalSlotInfo] = |dynamic_buffer|::as_mut_slice::<LocalSlotInfo>(locals);
+                                            let idx: u64 = stmt.first_id as u64;
+                                            match idx < slots.length {
+                                                false -> |checks|::refusal_at(|checks|::REFUSAL_ALLOCATION_FAILED, stmt_id, stmt.origin),
+                                                true -> {
+                                                    slots[idx] = LocalSlotInfo {
+                                                        active: true,
+                                                        is_mutable: stmt.mutable_flag,
+                                                        moved: false,
+                                                        value_type: stmt.third_id
+                                                    };
+                                                    |checks|::refusal_ok()
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                },
+                2u8 -> {
+                    let val_inf: InferredValue = evaluate_expr_iterative(
+                        module,
+                        environment,
+                        resolved_nominal_indices,
+                        resolved_machine_indices,
+                        machine_index,
+                        |dynamic_buffer|::as_mut_slice::<LocalSlotInfo>(locals),
+                        expr_stack,
+                        inferred_table,
+                        stmt.second_id
+                    );
+                    match val_inf.refusal.code != |checks|::REFUSAL_OK {
+                        true -> val_inf.refusal,
+                        false -> {
+                            let slots: @mutable [LocalSlotInfo] = |dynamic_buffer|::as_mut_slice::<LocalSlotInfo>(locals);
+                            let idx: u64 = stmt.first_id as u64;
+                            match idx < slots.length && slots[idx].active {
+                                false -> |checks|::refusal_at(|checks|::REFUSAL_INVALID_STMT, stmt_id, stmt.origin),
+                                true ->
+                                    match !slots[idx].is_mutable {
+                                        true -> |checks|::refusal_at(|checks|::REFUSAL_IMMUTABLE_WRITE, stmt_id, stmt.origin),
+                                        false -> {
+                                            let expected: |ir|::ChiType = lookup_type_or_unit(mod_types, slots[idx].value_type);
+                                            match chi_types_equal(module, resolved_nominal_indices, environment, val_inf.resolved_type, expected, 64u64) {
+                                                false -> |checks|::refusal_at(|checks|::REFUSAL_TYPE_MISMATCH, stmt_id, stmt.origin),
+                                                true -> {
+                                                    slots[idx].moved = false;
+                                                    |checks|::refusal_ok()
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                },
+                3u8 -> {
+                    let base: InferredValue = evaluate_expr_iterative(
+                        module,
+                        environment,
+                        resolved_nominal_indices,
+                        resolved_machine_indices,
+                        machine_index,
+                        |dynamic_buffer|::as_mut_slice::<LocalSlotInfo>(locals),
+                        expr_stack,
+                        inferred_table,
+                        stmt.first_id
+                    );
+                    match base.refusal.code != |checks|::REFUSAL_OK {
+                        true -> base.refusal,
+                        false -> {
+                            let val_inf: InferredValue = evaluate_expr_iterative(
+                                module,
+                                environment,
+                                resolved_nominal_indices,
+                                resolved_machine_indices,
+                                machine_index,
+                                |dynamic_buffer|::as_mut_slice::<LocalSlotInfo>(locals),
+                                expr_stack,
+                                inferred_table,
+                                stmt.third_id
+                            );
+                            match val_inf.refusal.code != |checks|::REFUSAL_OK {
+                                true -> val_inf.refusal,
+                                false -> {
+                                    let lookup: FieldLookupResult = lookup_nominal_field(
+                                        module,
+                                        environment,
+                                        resolved_nominal_indices,
+                                        base.resolved_type,
+                                        stmt.second_id
+                                    );
+                                    match {
+                                        lookup.status != |checks|::REFUSAL_OK -> |checks|::refusal_at(lookup.status, stmt_id, stmt.origin),
+                                        !base.is_mutable_place || base.resolved_type.tag == |vocab|::TYPE_SHARED_REF || !lookup.mutable_allowed ->
+                                            |checks|::refusal_at(|checks|::REFUSAL_IMMUTABLE_WRITE, stmt_id, stmt.origin),
+                                        !chi_types_equal(module, resolved_nominal_indices, environment, val_inf.resolved_type, lookup.field_type, 64u64) ->
+                                            |checks|::refusal_at(|checks|::REFUSAL_TYPE_MISMATCH, stmt_id, stmt.origin),
+                                        _ -> |checks|::refusal_ok()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                4u8 -> {
+                    let base: InferredValue = evaluate_expr_iterative(
+                        module,
+                        environment,
+                        resolved_nominal_indices,
+                        resolved_machine_indices,
+                        machine_index,
+                        |dynamic_buffer|::as_mut_slice::<LocalSlotInfo>(locals),
+                        expr_stack,
+                        inferred_table,
+                        stmt.first_id
+                    );
+                    match base.refusal.code != |checks|::REFUSAL_OK {
+                        true -> base.refusal,
+                        false -> {
+                            let idx: InferredValue = evaluate_expr_iterative(
+                                module,
+                                environment,
+                                resolved_nominal_indices,
+                                resolved_machine_indices,
+                                machine_index,
+                                |dynamic_buffer|::as_mut_slice::<LocalSlotInfo>(locals),
+                                expr_stack,
+                                inferred_table,
+                                stmt.second_id
+                            );
+                            match idx.refusal.code != |checks|::REFUSAL_OK {
+                                true -> idx.refusal,
+                                false -> {
+                                    let val_inf: InferredValue = evaluate_expr_iterative(
+                                        module,
+                                        environment,
+                                        resolved_nominal_indices,
+                                        resolved_machine_indices,
+                                        machine_index,
+                                        |dynamic_buffer|::as_mut_slice::<LocalSlotInfo>(locals),
+                                        expr_stack,
+                                        inferred_table,
+                                        stmt.third_id
+                                    );
+                                    match val_inf.refusal.code != |checks|::REFUSAL_OK {
+                                        true -> val_inf.refusal,
+                                        false -> {
+                                            let base_type: |ir|::ChiType = base.resolved_type;
+                                            let index_type: |ir|::ChiType = idx.resolved_type;
+                                            match {
+                                                index_type.tag != |vocab|::TYPE_SCALAR || !|vocab|::scalar_is_index_compatible(index_type.scalar) ->
+                                                    |checks|::refusal_at(|checks|::REFUSAL_TYPE_MISMATCH, stmt_id, stmt.origin),
+                                                index_type.secrecy == |vocab|::SECRECY_SECRET ->
+                                                    |checks|::refusal_at(|checks|::REFUSAL_SECRET_INDEX, stmt_id, stmt.origin),
+                                                base_type.tag == |vocab|::TYPE_SHARED_SLICE ->
+                                                    |checks|::refusal_at(|checks|::REFUSAL_IMMUTABLE_WRITE, stmt_id, stmt.origin),
+                                                base_type.tag == |vocab|::TYPE_FIXED_ARRAY && !base.is_mutable_place ->
+                                                    |checks|::refusal_at(|checks|::REFUSAL_IMMUTABLE_WRITE, stmt_id, stmt.origin),
+                                                base_type.tag != |vocab|::TYPE_MUTABLE_SLICE && base_type.tag != |vocab|::TYPE_FIXED_ARRAY ->
+                                                    |checks|::refusal_at(|checks|::REFUSAL_TYPE_MISMATCH, stmt_id, stmt.origin),
+                                                !chi_types_equal(module, resolved_nominal_indices, environment, val_inf.resolved_type, lookup_type_or_unit(mod_types, base_type.target_id), 64u64) ->
+                                                    |checks|::refusal_at(|checks|::REFUSAL_TYPE_MISMATCH, stmt_id, stmt.origin),
+                                                _ -> |checks|::refusal_ok()
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                5u8 ->
+                    evaluate_expr_iterative(
+                        module,
+                        environment,
+                        resolved_nominal_indices,
+                        resolved_machine_indices,
+                        machine_index,
+                        |dynamic_buffer|::as_mut_slice::<LocalSlotInfo>(locals),
+                        expr_stack,
+                        inferred_table,
+                        stmt.first_id
+                    ).refusal,
+                6u8 -> {
+                    let scrut: InferredValue = evaluate_expr_iterative(
+                        module,
+                        environment,
+                        resolved_nominal_indices,
+                        resolved_machine_indices,
+                        machine_index,
+                        |dynamic_buffer|::as_mut_slice::<LocalSlotInfo>(locals),
+                        expr_stack,
+                        inferred_table,
+                        stmt.first_id
+                    );
+                    match scrut.refusal.code != |checks|::REFUSAL_OK {
+                        true -> scrut.refusal,
+                        false ->
+                            match type_is_secret(scrut.resolved_type) {
+                                true -> |checks|::refusal_at(|checks|::REFUSAL_SECRET_CONTROL_FLOW, stmt_id, stmt.origin),
+                                false ->
+                                    queue_match_arms(
+                                        module,
+                                        environment,
+                                        resolved_nominal_indices,
+                                        resolved_machine_indices,
+                                        machine_index,
+                                        locals,
+                                        expr_stack,
+                                        inferred_table,
+                                        stmt_worklist,
+                                        stmt_id,
+                                        stmt,
+                                        scrut.resolved_type,
+                                        0u64
+                                    )
+                            }
+                    }
+                },
+                7u8 -> {
+                    let expected_ret: |ir|::ChiType = lookup_type_or_unit(mod_types, current_machine.return_type);
+                    match stmt.first_id == 0u32 {
+                        true ->
+                            match expected_ret.tag == |vocab|::TYPE_UNIT {
+                                true -> |checks|::refusal_ok(),
+                                false -> |checks|::refusal_at(|checks|::REFUSAL_TYPE_MISMATCH, stmt_id, stmt.origin)
+                            },
+                        false -> {
+                            let return_val: InferredValue = evaluate_expr_iterative(
+                                module,
+                                environment,
+                                resolved_nominal_indices,
+                                resolved_machine_indices,
+                                machine_index,
+                                |dynamic_buffer|::as_mut_slice::<LocalSlotInfo>(locals),
+                                expr_stack,
+                                inferred_table,
+                                stmt.first_id
+                            );
+                            match return_val.refusal.code != |checks|::REFUSAL_OK {
+                                true -> return_val.refusal,
+                                false ->
+                                    match chi_types_equal(module, resolved_nominal_indices, environment, return_val.resolved_type, expected_ret, 64u64) {
+                                        true -> |checks|::refusal_ok(),
+                                        false -> |checks|::refusal_at(|checks|::REFUSAL_TYPE_MISMATCH, stmt_id, stmt.origin)
+                                    }
+                            }
+                        }
+                    }
+                },
+                8u8 -> {
+                    let eval_args_res: |checks|::ChiRefusal = eval_expr_range(
+                        module,
+                        environment,
+                        resolved_nominal_indices,
+                        resolved_machine_indices,
+                        machine_index,
+                        |dynamic_buffer|::as_mut_slice::<LocalSlotInfo>(locals),
+                        expr_stack,
+                        inferred_table,
+                        stmt.items,
+                        0u64
+                    );
+                    match eval_args_res.code != |checks|::REFUSAL_OK {
+                        true -> eval_args_res,
+                        false -> {
+                            let call_inf: InferredValue = compute_call_from_inferred(
+                                module,
+                                environment,
+                                resolved_nominal_indices,
+                                resolved_machine_indices,
+                                machine_index,
+                                @inferred_table[..],
+                                stmt_id,
+                                stmt.call_target_kind,
+                                stmt.first_id,
+                                stmt.items,
+                                stmt.origin
+                            );
+                            match call_inf.refusal.code != |checks|::REFUSAL_OK {
+                                true -> call_inf.refusal,
+                                false -> {
+                                    let expected_ret: |ir|::ChiType = lookup_type_or_unit(mod_types, current_machine.return_type);
+                                    match chi_types_equal(module, resolved_nominal_indices, environment, call_inf.resolved_type, expected_ret, 64u64) {
+                                        true -> |checks|::refusal_ok(),
+                                        false -> |checks|::refusal_at(|checks|::REFUSAL_TYPE_MISMATCH, stmt_id, stmt.origin)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                9u8 ->
+                    match machine_crashes_contains(module, current_machine.crashes_causes, stmt.crash_cause) {
+                        true -> |checks|::refusal_ok(),
+                        false -> |checks|::refusal_at(|checks|::REFUSAL_UNDECLARED_CRASH, stmt_id, stmt.origin)
+                    },
+                _ -> |checks|::refusal_at(|checks|::REFUSAL_INVALID_STMT, stmt_id, stmt.origin)
+            }
+        }
+    };
+    outcome
+}
+
+machine check_stmt_range_linear(
+    module: @|ir|::ChiModule,
+    environment: @|env|::ReceivingEnvironment,
+    resolved_nominal_indices: @[u32],
+    resolved_machine_indices: @[u32],
+    machine_index: u32,
+    locals: @mutable |dynamic_buffer|::DynamicBuffer<LocalSlotInfo>,
+    expr_stack: @mutable |dynamic_buffer|::DynamicBuffer<ExprStackFrame>,
+    inferred_table: @mutable [InferredValue],
+    stmt_worklist: @mutable |dynamic_buffer|::DynamicBuffer<|ir|::ChiRange>,
+    stmt_range: |ir|::ChiRange,
+    offset: u64
+) -> |checks|::ChiRefusal
+    requires inferred_table.length == module.exprs.length
+    requires offset <= (stmt_range.count as u64)
+    terminates by ((stmt_range.count as u64) - offset)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let stmt_lists: @[u32] = |ir|::stmt_lists_view(module);
+    let stmts: @[|ir|::ChiStmt] = |ir|::stmts_view(module);
+    let outcome: |checks|::ChiRefusal = match offset < (stmt_range.count as u64) {
+        false -> |checks|::refusal_ok(),
+        true -> {
+            let entry_index: u64 = (stmt_range.start as u64) +| offset;
+            match entry_index < stmt_lists.length {
+                false -> |checks|::refusal_at(|checks|::REFUSAL_INVALID_STMT, 0u32, |vocab|::origin_none()),
+                true -> {
+                    let stmt_id: u32 = stmt_lists[entry_index];
+                    match stmt_id == 0u32 || (stmt_id as u64) > stmts.length {
+                        true -> |checks|::refusal_at(|checks|::REFUSAL_INVALID_STMT, stmt_id, |vocab|::origin_none()),
+                        false -> {
+                            let stmt: |ir|::ChiStmt = stmts[(stmt_id - 1u32) as u64];
+                            let is_last: bool8 = offset + 1u64 == (stmt_range.count as u64);
+                            let is_terminal: bool8 = stmt.tag == |vocab|::STMT_RETURN || stmt.tag == |vocab|::STMT_TRANSITION || stmt.tag == |vocab|::STMT_CRASH;
+                            match is_terminal && !is_last {
+                                true -> |checks|::refusal_at(|checks|::REFUSAL_NON_TERMINAL_TRANSFER, stmt_id, stmt.origin),
+                                false -> {
+                                    let step: |checks|::ChiRefusal = check_single_stmt(
+                                        module,
+                                        environment,
+                                        resolved_nominal_indices,
+                                        resolved_machine_indices,
+                                        machine_index,
+                                        locals,
+                                        expr_stack,
+                                        inferred_table,
+                                        stmt_worklist,
+                                        stmt_id,
+                                        stmt
+                                    );
+                                    match step.code != |checks|::REFUSAL_OK {
+                                        true -> step,
+                                        false ->
+                                            check_stmt_range_linear(
+                                                module,
+                                                environment,
+                                                resolved_nominal_indices,
+                                                resolved_machine_indices,
+                                                machine_index,
+                                                locals,
+                                                expr_stack,
+                                                inferred_table,
+                                                stmt_worklist,
+                                                stmt_range,
+                                                offset + 1u64
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine drain_stmt_worklist(
+    module: @|ir|::ChiModule,
+    environment: @|env|::ReceivingEnvironment,
+    resolved_nominal_indices: @[u32],
+    resolved_machine_indices: @[u32],
+    machine_index: u32,
+    locals: @mutable |dynamic_buffer|::DynamicBuffer<LocalSlotInfo>,
+    expr_stack: @mutable |dynamic_buffer|::DynamicBuffer<ExprStackFrame>,
+    inferred_table: @mutable [InferredValue],
+    stmt_worklist: @mutable |dynamic_buffer|::DynamicBuffer<|ir|::ChiRange>,
+    budget: u64
+) -> |checks|::ChiRefusal
+    requires inferred_table.length == module.exprs.length
+    terminates by budget
+    reaches |virtual_memory|::OsPageMemory
+{
+    let wlen: u64 = |dynamic_buffer|::len::<|ir|::ChiRange>(@$stmt_worklist);
+    let outcome: |checks|::ChiRefusal = match wlen == 0u64 {
+        true -> |checks|::refusal_ok(),
+        false ->
+            match budget == 0u64 {
+                true -> |checks|::refusal_at(|checks|::REFUSAL_CYCLIC_STMT, 0u32, |vocab|::origin_none()),
+                false -> {
+                    let next_range: |ir|::ChiRange = |dynamic_buffer|::as_slice::<|ir|::ChiRange>(@$stmt_worklist)[wlen - 1u64];
+                    |dynamic_buffer|::truncate::<|ir|::ChiRange>(stmt_worklist, wlen - 1u64);
+                    let step: |checks|::ChiRefusal = check_stmt_range_linear(
+                        module,
+                        environment,
+                        resolved_nominal_indices,
+                        resolved_machine_indices,
+                        machine_index,
+                        locals,
+                        expr_stack,
+                        inferred_table,
+                        stmt_worklist,
+                        next_range,
+                        0u64
+                    );
+                    match step.code != |checks|::REFUSAL_OK {
+                        true -> step,
+                        false ->
+                            drain_stmt_worklist(
+                                module,
+                                environment,
+                                resolved_nominal_indices,
+                                resolved_machine_indices,
+                                machine_index,
+                                locals,
+                                expr_stack,
+                                inferred_table,
+                                stmt_worklist,
+                                budget - 1u64
+                            )
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// Bottom-up postorder contract scope checker (zero recursion!)
+// ---------------------------------------------------------------------------
+
+// Bit 0 (1u8) = valid in pre/ranking scope (no Result/Old)
+// Bit 1 (2u8) = valid in post scope (Result & Old allowed)
+// 0u8 = refused in all scopes
+const SCOPE_REFUSED_MASK: u8 = 0u8;
+
+machine compute_term_scope_table(
+    module: @|ir|::ChiModule,
+    param_count: u32,
+    term_flags: @mutable [u8],
+    term_index: u64
+)
+    requires term_index <= term_flags.length && term_flags.length == module.terms.length
+    terminates by term_flags.length - term_index
+    reaches none
+{
+    let has_next: bool8 = term_index < term_flags.length;
+    match has_next {
+        false -> {},
+        true -> {
+            let row: |ir|::ChiTerm = |ir|::terms_view(module)[term_index];
+            let mask: u8 = match row.tag {
+                1u8 -> 3u8,
+                2u8 ->
+                    match row.left_id < param_count {
+                        true -> 3u8,
+                        false -> 0u8
+                    },
+                3u8 -> 2u8,
+                4u8 -> lookup_flag_1based(@term_flags[..], row.left_id),
+                5u8 -> lookup_flag_1based(@term_flags[..], row.left_id),
+                6u8 -> lookup_flag_1based(@term_flags[..], row.left_id) & lookup_flag_1based(@term_flags[..], row.right_id),
+                7u8 ->
+                    match (lookup_flag_1based(@term_flags[..], row.left_id) & 1u8) != 0u8 {
+                        true -> 2u8,
+                        false -> 0u8
+                    },
+                _ -> SCOPE_REFUSED_MASK
+            };
+            term_flags[term_index] = mask;
+        }
+    };
+    transition has_next {
+        true -> compute_term_scope_table(module, param_count, term_flags, term_index + 1u64),
+        false -> {}
+    }
+}
+
+machine compute_prop_scope_table(
+    module: @|ir|::ChiModule,
+    term_flags: @[u8],
+    prop_flags: @mutable [u8],
+    prop_index: u64
+)
+    requires prop_index <= prop_flags.length && prop_flags.length == module.props.length && term_flags.length == module.terms.length
+    terminates by prop_flags.length - prop_index
+    reaches none
+{
+    let has_next: bool8 = prop_index < prop_flags.length;
+    match has_next {
+        false -> {},
+        true -> {
+            let row: |ir|::ChiProp = |ir|::props_view(module)[prop_index];
+            let mask: u8 = match row.tag {
+                1u8 -> 3u8,
+                2u8 -> lookup_flag_1based(term_flags, row.left_id) & lookup_flag_1based(term_flags, row.right_id),
+                3u8 -> lookup_flag_1based(@prop_flags[..], row.left_id) & lookup_flag_1based(@prop_flags[..], row.right_id),
+                4u8 -> lookup_flag_1based(@prop_flags[..], row.left_id) & lookup_flag_1based(@prop_flags[..], row.right_id),
+                5u8 -> lookup_flag_1based(@prop_flags[..], row.left_id),
+                6u8 -> lookup_flag_1based(@prop_flags[..], row.left_id) & lookup_flag_1based(@prop_flags[..], row.right_id),
+                _ -> SCOPE_REFUSED_MASK
+            };
+            prop_flags[prop_index] = mask;
+        }
+    };
+    transition has_next {
+        true -> compute_prop_scope_table(module, term_flags, prop_flags, prop_index + 1u64),
+        false -> {}
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Iterative call-graph cycle detector (zero non-tail recursion!)
+// ---------------------------------------------------------------------------
+
+machine enqueue_call_target(
+    visited: @mutable [u8],
+    machine_queue: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    target_kind: u8,
+    callee_index: u32,
+    start_machine: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match target_kind != |vocab|::CALL_TARGET_LOCAL_MACHINE && target_kind != |vocab|::CALL_TARGET_NESTED_MACHINE {
+        true -> false,
+        false ->
+            match callee_index == start_machine {
+                true -> true,
+                false -> {
+                    match (callee_index as u64) < visited.length && visited[callee_index as u64] == 0u8 {
+                        true -> {
+                            visited[callee_index as u64] = 1u8;
+                            _ = |dynamic_buffer|::push_in_place::<u32>(machine_queue, callee_index);
+                        },
+                        false -> {}
+                    };
+                    false
+                }
+            }
+    };
+    outcome
+}
+
+machine scan_expr_worklist_for_calls(
+    module: @|ir|::ChiModule,
+    visited: @mutable [u8],
+    machine_queue: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    expr_queue: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    start_machine: u32,
+    budget: u64
+) -> bool8
+    terminates by budget
+    reaches |virtual_memory|::OsPageMemory
+{
+    let qlen: u64 = |dynamic_buffer|::len::<u32>(@$expr_queue);
+    let outcome: bool8 = match qlen == 0u64 || budget == 0u64 {
+        true -> false,
+        false -> {
+            let eid: u32 = |dynamic_buffer|::as_slice::<u32>(@$expr_queue)[qlen - 1u64];
+            |dynamic_buffer|::truncate::<u32>(expr_queue, qlen - 1u64);
+            let exprs: @[|ir|::ChiExpr] = |ir|::exprs_view(module);
+            match eid == 0u32 || (eid as u64) > exprs.length {
+                true -> scan_expr_worklist_for_calls(module, visited, machine_queue, expr_queue, start_machine, budget - 1u64),
+                false -> {
+                    let row: |ir|::ChiExpr = exprs[(eid - 1u32) as u64];
+                    let hit_direct: bool8 = match row.tag == |vocab|::EXPR_CALL {
+                        true -> enqueue_call_target(visited, machine_queue, row.call_target_kind, row.first_id, start_machine),
+                        false -> false
+                    };
+                    match hit_direct {
+                        true -> true,
+                        false -> {
+                            match push_expr_children_for_cycle(module, expr_queue, row) {
+                                false -> true,
+                                true -> scan_expr_worklist_for_calls(module, visited, machine_queue, expr_queue, start_machine, budget - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine push_if_nonzero(
+        queue: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        expr_id: u32
+    )
+        reaches |virtual_memory|::OsPageMemory
+    {
+        match expr_id != 0u32 {
+            true -> {
+                _ = |dynamic_buffer|::push_in_place::<u32>(queue, expr_id);
+            },
+            false -> {}
+        };
+    }
+
+    machine push_u32_args(
+        queue: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        args: @[u32],
+        start: u64,
+        count: u64,
+        offset: u64
+    )
+        requires offset <= count
+        terminates by count - offset
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let has_next: bool8 = offset < count;
+        match has_next {
+            false -> {},
+            true -> {
+                let entry_index: u64 = start +| offset;
+                match entry_index < args.length {
+                    true -> push_if_nonzero(queue, args[entry_index]),
+                    false -> {}
+                };
+            }
+        };
+        transition has_next {
+            true -> push_u32_args(queue, args, start, count, offset + 1u64),
+            false -> {}
+        }
+    }
+
+    machine push_field_init_exprs(
+        queue: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        inits: @[|ir|::ChiFieldInit],
+        start: u64,
+        count: u64,
+        offset: u64
+    )
+        requires offset <= count
+        terminates by count - offset
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let has_next: bool8 = offset < count;
+        match has_next {
+            false -> {},
+            true -> {
+                let entry_index: u64 = start +| offset;
+                match entry_index < inits.length {
+                    true -> push_if_nonzero(queue, inits[entry_index].value_expr),
+                    false -> {}
+                };
+            }
+        };
+        transition has_next {
+            true -> push_field_init_exprs(queue, inits, start, count, offset + 1u64),
+            false -> {}
+        }
+    }
+
+    machine push_expr_children_for_cycle(
+        module_ref: @|ir|::ChiModule,
+        queue: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        row: |ir|::ChiExpr
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let valid_tag: bool8 = match row.tag {
+            1u8 -> true,
+            2u8 -> true,
+            3u8 -> true,
+            4u8 -> true,
+            5u8 -> true,
+            6u8 -> {
+                push_if_nonzero(queue, row.first_id);
+                push_if_nonzero(queue, row.second_id);
+                true
+            },
+            7u8 -> {
+                push_if_nonzero(queue, row.first_id);
+                true
+            },
+            8u8 -> {
+                push_if_nonzero(queue, row.first_id);
+                true
+            },
+            9u8 -> {
+                push_if_nonzero(queue, row.first_id);
+                true
+            },
+            10u8 -> {
+                push_if_nonzero(queue, row.first_id);
+                true
+            },
+            11u8 -> {
+                push_if_nonzero(queue, row.first_id);
+                push_if_nonzero(queue, row.second_id);
+                push_if_nonzero(queue, row.third_id);
+                true
+            },
+            12u8 -> {
+                push_if_nonzero(queue, row.first_id);
+                true
+            },
+            13u8 -> {
+                push_if_nonzero(queue, row.first_id);
+                push_if_nonzero(queue, row.second_id);
+                true
+            },
+            14u8 -> {
+                push_if_nonzero(queue, row.first_id);
+                push_if_nonzero(queue, row.second_id);
+                push_if_nonzero(queue, row.third_id);
+                true
+            },
+            15u8 -> {
+                push_if_nonzero(queue, row.first_id);
+                true
+            },
+            16u8 -> {
+                push_if_nonzero(queue, row.first_id);
+                true
+            },
+            17u8 -> {
+                push_field_init_exprs(queue, |ir|::field_inits_view(module_ref), row.items.start as u64, row.items.count as u64, 0u64);
+                true
+            },
+            18u8 -> {
+                push_if_nonzero(queue, row.third_id);
+                true
+            },
+            19u8 -> {
+                push_u32_args(queue, |ir|::expr_args_view(module_ref), row.items.start as u64, row.items.count as u64, 0u64);
+                true
+            },
+            20u8 -> {
+                push_u32_args(queue, |ir|::expr_args_view(module_ref), row.items.start as u64, row.items.count as u64, 0u64);
+                true
+            },
+            21u8 -> {
+                push_u32_args(queue, |ir|::expr_args_view(module_ref), row.items.start as u64, row.items.count as u64, 0u64);
+                true
+            },
+            22u8 -> {
+                push_if_nonzero(queue, row.first_id);
+                true
+            },
+            _ -> false
+        };
+        valid_tag
+    }
+}
+
+machine machine_reaches_self_in_call_graph(
+    module: @|ir|::ChiModule,
+    start_machine: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let mcount: u64 = |ir|::machines_view(module).length;
+    let alloc_vis: |dynamic_buffer|::CreateOutcome<u8> = |dynamic_buffer|::allocate_zeroed::<u8>(mcount);
+    let outcome: bool8 = match alloc_vis {
+        |dynamic_buffer|::CreateOutcome::Failed -> true,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as vis_buf } ->
+            match |dynamic_buffer|::allocate::<u32>(16u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u8>(move vis_buf);
+                    true
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as mq_buf } ->
+                    match |dynamic_buffer|::allocate::<|ir|::ChiRange>(16u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u8>(move vis_buf);
+                            |dynamic_buffer|::release::<u32>(move mq_buf);
+                            true
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as sq_buf } ->
+                            match |dynamic_buffer|::allocate::<u32>(32u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u8>(move vis_buf);
+                                    |dynamic_buffer|::release::<u32>(move mq_buf);
+                                    |dynamic_buffer|::release::<|ir|::ChiRange>(move sq_buf);
+                                    true
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as eq_buf } -> {
+                                    mutable visited: |dynamic_buffer|::DynamicBuffer<u8> = move vis_buf;
+                                    mutable mqueue: |dynamic_buffer|::DynamicBuffer<u32> = move mq_buf;
+                                    mutable squeue: |dynamic_buffer|::DynamicBuffer<|ir|::ChiRange> = move sq_buf;
+                                    mutable equeue: |dynamic_buffer|::DynamicBuffer<u32> = move eq_buf;
+                                    _ = |dynamic_buffer|::push_in_place::<u32>(@mutable mqueue, start_machine);
+                                    let cyclic: bool8 = drain_machines(
+                                        module,
+                                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable visited),
+                                        @mutable mqueue,
+                                        @mutable squeue,
+                                        @mutable equeue,
+                                        start_machine,
+                                        mcount +| 4u64
+                                    );
+                                    |dynamic_buffer|::release::<u8>(move visited);
+                                    |dynamic_buffer|::release::<u32>(move mqueue);
+                                    |dynamic_buffer|::release::<|ir|::ChiRange>(move squeue);
+                                    |dynamic_buffer|::release::<u32>(move equeue);
+                                    cyclic
+                                }
+                            }
+                    }
+            }
+    };
+    outcome
+
+    machine queue_arms_for_cycle(
+        arms: @[|ir|::ChiMatchArm],
+        squeue: @mutable |dynamic_buffer|::DynamicBuffer<|ir|::ChiRange>,
+        equeue: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        start: u64,
+        count: u64,
+        offset: u64
+    )
+        requires offset <= count
+        terminates by count - offset
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let has_next: bool8 = offset < count;
+        match has_next {
+            false -> {},
+            true -> {
+                let entry_index: u64 = start +| offset;
+                match entry_index < arms.length {
+                    false -> {},
+                    true -> {
+                        let arm: |ir|::ChiMatchArm = arms[entry_index];
+                        _ = |dynamic_buffer|::push_in_place::<|ir|::ChiRange>(squeue, arm.body_stmts);
+                        match arm.result_expr != 0u32 {
+                            true -> {
+                                _ = |dynamic_buffer|::push_in_place::<u32>(equeue, arm.result_expr);
+                            },
+                            false -> {}
+                        };
+                    }
+                };
+            }
+        };
+        transition has_next {
+            true -> queue_arms_for_cycle(arms, squeue, equeue, start, count, offset + 1u64),
+            false -> {}
+        }
+    }
+
+    machine scan_range_stmts(
+        module_ref: @|ir|::ChiModule,
+        visited: @mutable [u8],
+        mqueue: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        squeue: @mutable |dynamic_buffer|::DynamicBuffer<|ir|::ChiRange>,
+        equeue: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        start_machine: u32,
+        range: |ir|::ChiRange,
+        offset: u64
+    ) -> bool8
+        requires offset <= (range.count as u64)
+        terminates by ((range.count as u64) - offset)
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let lists: @[u32] = |ir|::stmt_lists_view(module_ref);
+        let stmts: @[|ir|::ChiStmt] = |ir|::stmts_view(module_ref);
+        let outcome: bool8 = match offset < (range.count as u64) {
+            false -> false,
+            true -> {
+                let list_entry: u64 = (range.start as u64) +| offset;
+                match list_entry < lists.length {
+                    false -> false,
+                    true -> {
+                        let stmt_id: u32 = lists[list_entry];
+                        match stmt_id == 0u32 || (stmt_id as u64) > stmts.length {
+                            true -> false,
+                            false -> {
+                                let stmt: |ir|::ChiStmt = stmts[(stmt_id - 1u32) as u64];
+                                let hit_direct: bool8 = match stmt.tag {
+                                    1u8 -> {
+                                        _ = |dynamic_buffer|::push_in_place::<u32>(equeue, stmt.fourth_id);
+                                        false
+                                    },
+                                    2u8 -> {
+                                        _ = |dynamic_buffer|::push_in_place::<u32>(equeue, stmt.second_id);
+                                        false
+                                    },
+                                    3u8 -> {
+                                        _ = |dynamic_buffer|::push_in_place::<u32>(equeue, stmt.first_id);
+                                        _ = |dynamic_buffer|::push_in_place::<u32>(equeue, stmt.third_id);
+                                        false
+                                    },
+                                    4u8 -> {
+                                        _ = |dynamic_buffer|::push_in_place::<u32>(equeue, stmt.first_id);
+                                        _ = |dynamic_buffer|::push_in_place::<u32>(equeue, stmt.second_id);
+                                        _ = |dynamic_buffer|::push_in_place::<u32>(equeue, stmt.third_id);
+                                        false
+                                    },
+                                    5u8 -> {
+                                        _ = |dynamic_buffer|::push_in_place::<u32>(equeue, stmt.first_id);
+                                        false
+                                    },
+                                    6u8 -> {
+                                        _ = |dynamic_buffer|::push_in_place::<u32>(equeue, stmt.first_id);
+                                        queue_arms_for_cycle(
+                                            |ir|::match_arms_view(module_ref),
+                                            squeue,
+                                            equeue,
+                                            stmt.items.start as u64,
+                                            stmt.items.count as u64,
+                                            0u64
+                                        );
+                                        false
+                                    },
+                                    7u8 -> {
+                                        match stmt.first_id != 0u32 {
+                                            true -> {
+                                                _ = |dynamic_buffer|::push_in_place::<u32>(equeue, stmt.first_id);
+                                            },
+                                            false -> {}
+                                        };
+                                        false
+                                    },
+                                    8u8 -> enqueue_call_target(visited, mqueue, stmt.call_target_kind, stmt.first_id, start_machine),
+                                    _ -> false
+                                };
+                                match hit_direct {
+                                    true -> true,
+                                    false -> scan_range_stmts(module_ref, visited, mqueue, squeue, equeue, start_machine, range, offset + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine drain_stmts_for_cycle(
+        module_ref: @|ir|::ChiModule,
+        visited: @mutable [u8],
+        mqueue: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        squeue: @mutable |dynamic_buffer|::DynamicBuffer<|ir|::ChiRange>,
+        equeue: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        start_machine: u32,
+        budget: u64
+    ) -> bool8
+        terminates by budget
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let slen: u64 = |dynamic_buffer|::len::<|ir|::ChiRange>(@$squeue);
+        let outcome: bool8 = match slen == 0u64 || budget == 0u64 {
+            true -> false,
+            false -> {
+                let rng: |ir|::ChiRange = |dynamic_buffer|::as_slice::<|ir|::ChiRange>(@$squeue)[slen - 1u64];
+                |dynamic_buffer|::truncate::<|ir|::ChiRange>(squeue, slen - 1u64);
+                match scan_range_stmts(module_ref, visited, mqueue, squeue, equeue, start_machine, rng, 0u64) {
+                    true -> true,
+                    false -> drain_stmts_for_cycle(module_ref, visited, mqueue, squeue, equeue, start_machine, budget - 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine drain_machines(
+        module_ref: @|ir|::ChiModule,
+        visited: @mutable [u8],
+        mqueue: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        squeue: @mutable |dynamic_buffer|::DynamicBuffer<|ir|::ChiRange>,
+        equeue: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        start_machine: u32,
+        budget: u64
+    ) -> bool8
+        terminates by budget
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let mlen: u64 = |dynamic_buffer|::len::<u32>(@$mqueue);
+        let outcome: bool8 = match mlen == 0u64 || budget == 0u64 {
+            true -> false,
+            false -> {
+                let current: u32 = |dynamic_buffer|::as_slice::<u32>(@$mqueue)[mlen - 1u64];
+                |dynamic_buffer|::truncate::<u32>(mqueue, mlen - 1u64);
+                |dynamic_buffer|::clear::<|ir|::ChiRange>(squeue);
+                |dynamic_buffer|::clear::<u32>(equeue);
+                let all_machines: @[|ir|::ChiMachine] = |ir|::machines_view(module_ref);
+                match (current as u64) >= all_machines.length {
+                    true -> drain_machines(module_ref, visited, mqueue, squeue, equeue, start_machine, budget - 1u64),
+                    false -> {
+                        let body: |ir|::ChiRange = all_machines[current as u64].body_stmts;
+                        _ = |dynamic_buffer|::push_in_place::<|ir|::ChiRange>(squeue, body);
+                        let stmt_budget: u64 = (|ir|::stmts_view(module_ref).length *| 4u64) +| 16u64;
+                        let expr_budget: u64 = (|ir|::exprs_view(module_ref).length *| 8u64) +| 16u64;
+                        match drain_stmts_for_cycle(module_ref, visited, mqueue, squeue, equeue, start_machine, stmt_budget) {
+                            true -> true,
+                            false ->
+                                match scan_expr_worklist_for_calls(module_ref, visited, mqueue, equeue, start_machine, expr_budget) {
+                                    true -> true,
+                                    false -> drain_machines(module_ref, visited, mqueue, squeue, equeue, start_machine, budget - 1u64)
+                                }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Public Phase 6 entry point: `validate_machines`
+// ---------------------------------------------------------------------------
+
+public machine validate_machines(
+    module: @|ir|::ChiModule,
+    environment: @|env|::ReceivingEnvironment,
+    resolved_nominal_indices: @[u32],
+    resolved_machine_indices: @[u32]
+) -> |checks|::ChiRefusal
+    reaches |virtual_memory|::OsPageMemory
+{
+    let machines: @[|ir|::ChiMachine] = |ir|::machines_view(module);
+    let outcome: |checks|::ChiRefusal = match (module.entry_machine as u64) > machines.length {
+        true -> |checks|::refusal_at(|checks|::REFUSAL_INVALID_ENTRY_MACHINE, module.entry_machine, |vocab|::origin_none()),
+        false -> {
+            let term_count: u64 = |ir|::terms_view(module).length;
+            let prop_count: u64 = |ir|::props_view(module).length;
+            match |dynamic_buffer|::allocate_zeroed::<u8>(term_count) {
+                |dynamic_buffer|::CreateOutcome::Failed -> |checks|::refusal_at(|checks|::REFUSAL_ALLOCATION_FAILED, 0u32, |vocab|::origin_none()),
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as tflags_buf } ->
+                    match |dynamic_buffer|::allocate_zeroed::<u8>(prop_count) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u8>(move tflags_buf);
+                            |checks|::refusal_at(|checks|::REFUSAL_ALLOCATION_FAILED, 0u32, |vocab|::origin_none())
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as pflags_buf } -> {
+                            mutable term_flags: |dynamic_buffer|::DynamicBuffer<u8> = move tflags_buf;
+                            mutable prop_flags: |dynamic_buffer|::DynamicBuffer<u8> = move pflags_buf;
+                            let decl_refusal: |checks|::ChiRefusal = check_machine_decls(
+                                module,
+                                environment,
+                                machines,
+                                |dynamic_buffer|::as_mut_slice::<u8>(@mutable term_flags),
+                                |dynamic_buffer|::as_mut_slice::<u8>(@mutable prop_flags),
+                                0u64
+                            );
+                            |dynamic_buffer|::release::<u8>(move term_flags);
+                            |dynamic_buffer|::release::<u8>(move prop_flags);
+                            match decl_refusal.code != |checks|::REFUSAL_OK {
+                                true -> decl_refusal,
+                                false -> check_all_bodies(module, environment, resolved_nominal_indices, resolved_machine_indices, machines)
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+
+    machine parent_chain_acyclic(
+        machines: @[|ir|::ChiMachine],
+        start_index: u32,
+        current_parent_1based: u32,
+        steps_left: u64
+    ) -> bool8
+        terminates by steps_left
+        reaches none
+    {
+        let outcome: bool8 = match current_parent_1based == 0u32 {
+            true -> true,
+            false ->
+                match steps_left == 0u64 || (current_parent_1based as u64) > machines.length || (current_parent_1based - 1u32) == start_index {
+                    true -> false,
+                    false -> parent_chain_acyclic(machines, start_index, machines[(current_parent_1based - 1u32) as u64].parent_machine, steps_left - 1u64)
+                }
+        };
+        outcome
+    }
+
+    machine check_machine_params(
+        module_ref: @|ir|::ChiModule,
+        range: |ir|::ChiRange,
+        offset: u64
+    ) -> bool8
+        requires offset <= (range.count as u64)
+        terminates by ((range.count as u64) - offset)
+        reaches none
+    {
+        let params: @[|ir|::ChiParam] = |ir|::params_view(module_ref);
+        let outcome: bool8 = match offset < (range.count as u64) {
+            false -> true,
+            true -> {
+                let entry_index: u64 = (range.start as u64) +| offset;
+                match entry_index < params.length {
+                    false -> false,
+                    true -> {
+                        let row: |ir|::ChiParam = params[entry_index];
+                        match |checks|::non_empty_string_id_is_valid(module_ref, row.name) && |checks|::type_id_is_valid(module_ref, row.param_type)
+                                && |vocab|::borrow_mode_is_valid(row.borrow_mode) {
+                            false -> false,
+                            true -> check_machine_params(module_ref, range, offset + 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_machine_reaches_approved(
+        module_ref: @|ir|::ChiModule,
+        env_ref: @|env|::ReceivingEnvironment,
+        range: |ir|::ChiRange,
+        offset: u64
+    ) -> bool8
+        requires offset <= (range.count as u64)
+        terminates by ((range.count as u64) - offset)
+        reaches none
+    {
+        let reaches: @[u32] = |ir|::reaches_view(module_ref);
+        let outcome: bool8 = match offset < (range.count as u64) {
+            false -> true,
+            true -> {
+                let entry_index: u64 = (range.start as u64) +| offset;
+                match entry_index < reaches.length {
+                    false -> false,
+                    true -> {
+                        let reach_id: u32 = reaches [entry_index];
+                        match |checks|::non_empty_string_id_is_valid(module_ref, reach_id) && |env|::env_reach_is_allowed(
+                                env_ref,
+                                |ir|::string_bytes_for_id(module_ref, reach_id)
+                            ) {
+                            false -> false,
+                            true -> check_machine_reaches_approved(module_ref, env_ref, range, offset + 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_machine_crashes(
+        module_ref: @|ir|::ChiModule,
+        range: |ir|::ChiRange,
+        offset: u64
+    ) -> bool8
+        requires offset <= (range.count as u64)
+        terminates by ((range.count as u64) - offset)
+        reaches none
+    {
+        let crashes: @[u8] = |ir|::crash_lists_view(module_ref);
+        let outcome: bool8 = match offset < (range.count as u64) {
+            false -> true,
+            true -> {
+                let entry_index: u64 = (range.start as u64) +| offset;
+                match entry_index < crashes.length && |vocab|::crash_cause_is_valid(crashes[entry_index]) {
+                    false -> false,
+                    true -> check_machine_crashes(module_ref, range, offset + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_prop_list_bits(
+        prop_lists: @[u32],
+        prop_flags: @[u8],
+        range: |ir|::ChiRange,
+        required_bit: u8,
+        offset: u64
+    ) -> bool8
+        requires offset <= (range.count as u64)
+        terminates by ((range.count as u64) - offset)
+        reaches none
+    {
+        let outcome: bool8 = match offset < (range.count as u64) {
+            false -> true,
+            true -> {
+                let entry_index: u64 = (range.start as u64) +| offset;
+                match entry_index < prop_lists.length {
+                    false -> false,
+                    true -> {
+                        let prop_id: u32 = prop_lists[entry_index];
+                        match prop_id > 0u32 && (prop_id as u64) <= prop_flags.length && (prop_flags[(prop_id - 1u32) as u64] & required_bit) != 0u8 {
+                            false -> false,
+                            true -> check_prop_list_bits(prop_lists, prop_flags, range, required_bit, offset + 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_ranking_term_bits(
+        rterms: @[u32],
+        term_flags: @[u8],
+        range: |ir|::ChiRange,
+        offset: u64
+    ) -> bool8
+        requires offset <= (range.count as u64)
+        terminates by ((range.count as u64) - offset)
+        reaches none
+    {
+        let outcome: bool8 = match offset < (range.count as u64) {
+            false -> true,
+            true -> {
+                let entry_index: u64 = (range.start as u64) +| offset;
+                match entry_index < rterms.length {
+                    false -> false,
+                    true -> {
+                        let term_id: u32 = rterms[entry_index];
+                        match term_id > 0u32 && (term_id as u64) <= term_flags.length && (term_flags[(term_id - 1u32) as u64] & 1u8) != 0u8 {
+                            false -> false,
+                            true -> check_ranking_term_bits(rterms, term_flags, range, offset + 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_stmt_list_ids(
+        module_ref: @|ir|::ChiModule,
+        range: |ir|::ChiRange,
+        offset: u64
+    ) -> bool8
+        requires offset <= (range.count as u64)
+        terminates by ((range.count as u64) - offset)
+        reaches none
+    {
+        let lists: @[u32] = |ir|::stmt_lists_view(module_ref);
+        let stmt_count: u64 = |ir|::stmts_view(module_ref).length;
+        let outcome: bool8 = match offset < (range.count as u64) {
+            false -> true,
+            true -> {
+                let entry_index: u64 = (range.start as u64) +| offset;
+                match entry_index < lists.length {
+                    false -> false,
+                    true -> {
+                        let stmt_id: u32 = lists[entry_index];
+                        match stmt_id > 0u32 && (stmt_id as u64) <= stmt_count {
+                            false -> false,
+                            true -> check_stmt_list_ids(module_ref, range, offset + 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_machine_decls(
+        module_ref: @|ir|::ChiModule,
+        env_ref: @|env|::ReceivingEnvironment,
+        machines: @[|ir|::ChiMachine],
+        term_flags: @mutable [u8],
+        prop_flags: @mutable [u8],
+        machine_index: u64
+    ) -> |checks|::ChiRefusal
+        requires machine_index <= machines.length
+        requires term_flags.length == module_ref.terms.length
+        requires prop_flags.length == module_ref.props.length
+        terminates by machines.length - machine_index
+        reaches none
+    {
+        let outcome: |checks|::ChiRefusal = match machine_index < machines.length {
+            false -> |checks|::refusal_ok(),
+            true -> {
+                let machine_row: |ir|::ChiMachine = machines[machine_index];
+                let idx_u32: u32 = |checks|::clamp_u64_to_u32(machine_index);
+                compute_term_scope_table(module_ref, machine_row.parameters.count, term_flags, 0u64);
+                compute_prop_scope_table(module_ref, @term_flags[..], prop_flags, 0u64);
+                let ranking_ok: bool8 = match machine_row.ranking_tag {
+                    0u8 -> true,
+                    1u8 ->
+                        machine_row.ranking_term > 0u32 && (machine_row.ranking_term as u64) <= term_flags.length && (term_flags[(machine_row.ranking_term - 1u32) as u64] & 1u8) != 0u8,
+                    2u8 ->
+                        machine_row.ranking_terms.count > 0u32 && |ir|::range_within(machine_row.ranking_terms, |ir|::ranking_terms_view(module_ref).length)
+                            && check_ranking_term_bits(|ir|::ranking_terms_view(module_ref), @term_flags[..], machine_row.ranking_terms, 0u64),
+                    _ -> false
+                };
+                let step: |checks|::ChiRefusal = match {
+                    !|checks|::origin_is_valid(module_ref, machine_row.origin) ->
+                        |checks|::refusal_at(|checks|::REFUSAL_INVALID_ORIGIN, idx_u32, machine_row.origin),
+                    !|checks|::non_empty_string_id_is_valid(module_ref, machine_row.name) ->
+                        |checks|::refusal_at(|checks|::REFUSAL_INVALID_MACHINE, idx_u32, machine_row.origin),
+                    !|checks|::type_id_is_valid(module_ref, machine_row.return_type) ->
+                        |checks|::refusal_at(|checks|::REFUSAL_INVALID_TYPE_REF, idx_u32, machine_row.origin),
+                    !parent_chain_acyclic(machines, idx_u32, machine_row.parent_machine, machines.length +| 1u64) ->
+                        |checks|::refusal_at(|checks|::REFUSAL_CYCLIC_MACHINE_PARENT, idx_u32, machine_row.origin),
+                    !|ir|::range_within(machine_row.parameters, |ir|::params_view(module_ref).length) || !check_machine_params(module_ref, machine_row.parameters, 0u64) ->
+                        |checks|::refusal_at(|checks|::REFUSAL_INVALID_MACHINE, idx_u32, machine_row.origin),
+                    !|ir|::range_within(machine_row.reaches_services, |ir|::reaches_view(module_ref).length) ->
+                        |checks|::refusal_at(|checks|::REFUSAL_INVALID_MACHINE, idx_u32, machine_row.origin),
+                    !check_machine_reaches_approved(module_ref, env_ref, machine_row.reaches_services, 0u64) ->
+                        |checks|::refusal_at(|checks|::REFUSAL_UNAPPROVED_REACH, idx_u32, machine_row.origin),
+                    !|ir|::range_within(machine_row.crashes_causes, |ir|::crash_lists_view(module_ref).length) || !check_machine_crashes(module_ref, machine_row.crashes_causes, 0u64) ->
+                        |checks|::refusal_at(|checks|::REFUSAL_INVALID_MACHINE, idx_u32, machine_row.origin),
+                    !|ir|::range_within(machine_row.requires_props, |ir|::prop_lists_view(module_ref).length) || !check_prop_list_bits(|ir|::prop_lists_view(module_ref), @prop_flags[..], machine_row.requires_props, 1u8, 0u64) ->
+                        |checks|::refusal_at(|checks|::REFUSAL_CONTRACT_SCOPE_VIOLATION, idx_u32, machine_row.origin),
+                    !|ir|::range_within(machine_row.ensures_props, |ir|::prop_lists_view(module_ref).length) || !check_prop_list_bits(|ir|::prop_lists_view(module_ref), @prop_flags[..], machine_row.ensures_props, 2u8, 0u64) ->
+                        |checks|::refusal_at(|checks|::REFUSAL_CONTRACT_SCOPE_VIOLATION, idx_u32, machine_row.origin),
+                    !ranking_ok -> |checks|::refusal_at(|checks|::REFUSAL_CONTRACT_SCOPE_VIOLATION, idx_u32, machine_row.origin),
+                    !|ir|::range_within(machine_row.body_stmts, |ir|::stmt_lists_view(module_ref).length) || !check_stmt_list_ids(module_ref, machine_row.body_stmts, 0u64) ->
+                        |checks|::refusal_at(|checks|::REFUSAL_INVALID_MACHINE, idx_u32, machine_row.origin),
+                    _ -> |checks|::refusal_ok()
+                };
+                match step.code != |checks|::REFUSAL_OK {
+                    true -> step,
+                    false -> check_machine_decls(module_ref, env_ref, machines, term_flags, prop_flags, machine_index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_all_bodies(
+        module_ref: @|ir|::ChiModule,
+        env_ref: @|env|::ReceivingEnvironment,
+        resolved_nominals: @[u32],
+        resolved_machines: @[u32],
+        machines: @[|ir|::ChiMachine]
+    ) -> |checks|::ChiRefusal
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let expr_count: u64 = |ir|::exprs_view(module_ref).length;
+        let outcome: |checks|::ChiRefusal = match |dynamic_buffer|::allocate::<LocalSlotInfo>(16u64) {
+            |dynamic_buffer|::CreateOutcome::Failed -> |checks|::refusal_at(|checks|::REFUSAL_ALLOCATION_FAILED, 0u32, |vocab|::origin_none()),
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as locals_buf } ->
+                match |dynamic_buffer|::allocate::<ExprStackFrame>(32u64) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                        |dynamic_buffer|::release::<LocalSlotInfo>(move locals_buf);
+                        |checks|::refusal_at(|checks|::REFUSAL_ALLOCATION_FAILED, 0u32, |vocab|::origin_none())
+                    },
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as estack_buf } ->
+                        match |dynamic_buffer|::allocate_zeroed::<InferredValue>(expr_count) {
+                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                |dynamic_buffer|::release::<LocalSlotInfo>(move locals_buf);
+                                |dynamic_buffer|::release::<ExprStackFrame>(move estack_buf);
+                                |checks|::refusal_at(|checks|::REFUSAL_ALLOCATION_FAILED, 0u32, |vocab|::origin_none())
+                            },
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as inf_buf } ->
+                                match |dynamic_buffer|::allocate::<|ir|::ChiRange>(16u64) {
+                                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                                        |dynamic_buffer|::release::<LocalSlotInfo>(move locals_buf);
+                                        |dynamic_buffer|::release::<ExprStackFrame>(move estack_buf);
+                                        |dynamic_buffer|::release::<InferredValue>(move inf_buf);
+                                        |checks|::refusal_at(|checks|::REFUSAL_ALLOCATION_FAILED, 0u32, |vocab|::origin_none())
+                                    },
+                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as sw_buf } -> {
+                                        mutable locals: |dynamic_buffer|::DynamicBuffer<LocalSlotInfo> = move locals_buf;
+                                        mutable estack: |dynamic_buffer|::DynamicBuffer<ExprStackFrame> = move estack_buf;
+                                        mutable inf_table: |dynamic_buffer|::DynamicBuffer<InferredValue> = move inf_buf;
+                                        mutable swork: |dynamic_buffer|::DynamicBuffer<|ir|::ChiRange> = move sw_buf;
+                                        let body_res: |checks|::ChiRefusal = check_each_body(
+                                            module_ref,
+                                            env_ref,
+                                            resolved_nominals,
+                                            resolved_machines,
+                                            machines,
+                                            @mutable locals,
+                                            @mutable estack,
+                                            |dynamic_buffer|::as_mut_slice::<InferredValue>(@mutable inf_table),
+                                            @mutable swork,
+                                            0u64
+                                        );
+                                        |dynamic_buffer|::release::<LocalSlotInfo>(move locals);
+                                        |dynamic_buffer|::release::<ExprStackFrame>(move estack);
+                                        |dynamic_buffer|::release::<InferredValue>(move inf_table);
+                                        |dynamic_buffer|::release::<|ir|::ChiRange>(move swork);
+                                        body_res
+                                    }
+                                }
+                        }
+                }
+        };
+        outcome
+    }
+
+    machine check_each_body(
+        module_ref: @|ir|::ChiModule,
+        env_ref: @|env|::ReceivingEnvironment,
+        resolved_nominals: @[u32],
+        resolved_machines: @[u32],
+        machines: @[|ir|::ChiMachine],
+        locals: @mutable |dynamic_buffer|::DynamicBuffer<LocalSlotInfo>,
+        estack: @mutable |dynamic_buffer|::DynamicBuffer<ExprStackFrame>,
+        inf_table: @mutable [InferredValue],
+        swork: @mutable |dynamic_buffer|::DynamicBuffer<|ir|::ChiRange>,
+        machine_index: u64
+    ) -> |checks|::ChiRefusal
+        requires machine_index <= machines.length
+        requires inf_table.length == module_ref.exprs.length
+        terminates by machines.length - machine_index
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: |checks|::ChiRefusal = match machine_index < machines.length {
+            false -> |checks|::refusal_ok(),
+            true -> {
+                let machine_row: |ir|::ChiMachine = machines[machine_index];
+                let idx_u32: u32 = |checks|::clamp_u64_to_u32(machine_index);
+                let cycle_refusal: |checks|::ChiRefusal = match machine_row.ranking_tag == |vocab|::RANKING_NONE && machine_reaches_self_in_call_graph(
+                        module_ref,
+                        idx_u32
+                    ) {
+                    true -> |checks|::refusal_at(|checks|::REFUSAL_UNRANKED_CYCLE, idx_u32, machine_row.origin),
+                    false -> |checks|::refusal_ok()
+                };
+                match cycle_refusal.code != |checks|::REFUSAL_OK {
+                    true -> cycle_refusal,
+                    false -> {
+                        |dynamic_buffer|::clear::<LocalSlotInfo>(locals);
+                        |dynamic_buffer|::clear::<|ir|::ChiRange>(swork);
+                        match |dynamic_buffer|::push_in_place::<|ir|::ChiRange>(swork, machine_row.body_stmts) {
+                            false -> |checks|::refusal_at(|checks|::REFUSAL_ALLOCATION_FAILED, idx_u32, machine_row.origin),
+                            true -> {
+                                let wbudget: u64 = (|ir|::stmts_view(module_ref).length *| 4u64) +| 16u64;
+                                let step_res: |checks|::ChiRefusal = drain_stmt_worklist(
+                                    module_ref,
+                                    env_ref,
+                                    resolved_nominals,
+                                    resolved_machines,
+                                    idx_u32,
+                                    locals,
+                                    estack,
+                                    inf_table,
+                                    swork,
+                                    wbudget
+                                );
+                                match step_res.code != |checks|::REFUSAL_OK {
+                                    true -> step_res,
+                                    false ->
+                                        check_each_body(
+                                            module_ref,
+                                            env_ref,
+                                            resolved_nominals,
+                                            resolved_machines,
+                                            machines,
+                                            locals,
+                                            estack,
+                                            inf_table,
+                                            swork,
+                                            machine_index + 1u64
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}

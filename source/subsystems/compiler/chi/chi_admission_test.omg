@@ -1,0 +1,1041 @@
+// Unit and adversarial tests for external Chi admission (`admit_external_chi`):
+// - Valid `read_byte` slice load
+// - Invalid `read_byte` shared-slice write & secret-index refusals with exact
+//   `GeneratorLocation` origin preservation
+// - Full vocabulary (`GuestState` borrowed host record, MMIO requirement slot,
+//   secrets + branchless select + authorized declassify, checked SIMD including
+//   Paired-Singles, nested machines, local match, terminal transition, rankings)
+// - Adversarial host identity (unknown, stale, ambiguous, inaccessible,
+//   unadmitted requirement slot, signature mismatch), unapproved reach,
+//   undeclared crash, secret control flow, secret cast leak, unauthorized
+//   declassify, invalid SIMD, cyclic type, unranked recursion, use-after-move.
+
+use vocabulary.omg as vocab;
+use ir.omg;
+use builder.omg;
+use admission/environment.omg as env;
+use admission/checks.omg;
+use admission/admission.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public trait ChiAdmissionTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine expect(
+    condition: bool8
+)
+    crashes? Trap
+    reaches none
+    ensures condition
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine alloc_module(
+) -> |ir|::ChiModule
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let allocated: |ir|::ChiModuleOutcome = |ir|::allocate_chi_module();
+    transition allocated {
+        |ir|::ChiModuleOutcome::Ok { module } -> move module,
+        |ir|::ChiModuleOutcome::Failed -> {
+            crash Trap;
+        }
+    }
+}
+
+machine alloc_env(
+    epoch: u64
+) -> |env|::ReceivingEnvironment
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let allocated: |env|::ReceivingEnvironmentOutcome = |env|::allocate_receiving_environment(epoch);
+    transition allocated {
+        |env|::ReceivingEnvironmentOutcome::Ok { environment } -> move environment,
+        |env|::ReceivingEnvironmentOutcome::Failed -> {
+            crash Trap;
+        }
+    }
+}
+
+// Builds canonical `read_byte(bytes: @[u8], index: u64) -> u8` with
+// `requires index < bytes.length`.
+machine populate_read_byte_module(
+    module: @mutable |ir|::ChiModule,
+    write_through_shared_slice: bool8,
+    secret_index: bool8
+) -> |vocab|::ChiOrigin
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let s_read_byte: u32 = |builder|::module_intern_string(module, "read_byte").id;
+    let s_bytes: u32 = |builder|::module_intern_string(module, "bytes").id;
+    let s_index: u32 = |builder|::module_intern_string(module, "index").id;
+    let s_tag: u32 = |builder|::module_intern_string(module, "load_u8").id;
+    let origin: |vocab|::ChiOrigin = |vocab|::origin_generator_location(2147483904u64, 3u32, s_tag);
+
+    let idx_secrecy: u8 = match secret_index {
+        true -> |vocab|::SECRECY_SECRET,
+        false -> |vocab|::SECRECY_PUBLIC
+    };
+    let t_u8: u32 = |builder|::module_add_type(module, |builder|::make_type_scalar(|vocab|::SCALAR_U8, |vocab|::SECRECY_PUBLIC, |vocab|::OVERFLOW_EXACT)).id;
+    let t_u64: u32 = |builder|::module_add_type(module, |builder|::make_type_scalar(|vocab|::SCALAR_U64, idx_secrecy, |vocab|::OVERFLOW_EXACT)).id;
+    let t_slice: u32 = |builder|::module_add_type(module, |builder|::make_type_shared_slice(t_u8)).id;
+
+    let p_arr: [|ir|::ChiParam; 2] = [
+        |ir|::ChiParam {
+            name: s_bytes,
+            param_type: t_slice,
+            borrow_mode: |vocab|::BORROW_SHARED
+        },
+        |ir|::ChiParam {
+            name: s_index,
+            param_type: t_u64,
+            borrow_mode: |vocab|::BORROW_OWNED
+        }
+    ];
+    let p_range: |ir|::ChiRange = |builder|::module_add_params(module, @p_arr[..]).range;
+
+    let tm_bytes: u32 = |builder|::module_add_term(module, |builder|::make_term_param(0u32)).id;
+    let tm_len: u32 = |builder|::module_add_term(module, |builder|::make_term_slice_length(tm_bytes)).id;
+    let tm_idx: u32 = |builder|::module_add_term(module, |builder|::make_term_param(1u32)).id;
+    let pr_lt: u32 = |builder|::module_add_prop(module, |builder|::make_prop_compare(|vocab|::COMPARE_LT, tm_idx, tm_len)).id;
+    let req_arr: [u32; 1] = [pr_lt];
+    let req_range: |ir|::ChiRange = |builder|::module_add_prop_list(module, @req_arr[..]).range;
+
+    let e_bytes: u32 = |builder|::module_add_expr(module, |builder|::make_expr_param(0u32, origin)).id;
+    let e_idx: u32 = |builder|::module_add_expr(module, |builder|::make_expr_param(1u32, origin)).id;
+    let e_load: u32 = |builder|::module_add_expr(module, |builder|::make_expr_index_load(e_bytes, e_idx, origin)).id;
+    let e_zero: u32 = |builder|::module_add_expr(
+        module,
+        |builder|::make_expr_const_int(0u64, 0i64, |vocab|::SCALAR_U8, |vocab|::SECRECY_PUBLIC, |vocab|::OVERFLOW_EXACT, origin)
+    ).id;
+
+    let body_range: |ir|::ChiRange = match write_through_shared_slice {
+        false -> {
+            let st_ret: u32 = |builder|::module_add_stmt(module, |builder|::make_stmt_return(e_load, origin)).id;
+            let st_arr: [u32; 1] = [st_ret];
+            |builder|::module_add_stmt_list(module, @st_arr[..]).range
+        },
+        true -> {
+            let st_store: u32 = |builder|::module_add_stmt(module, |builder|::make_stmt_index_store(e_bytes, e_idx, e_zero, origin)).id;
+            let st_ret: u32 = |builder|::module_add_stmt(module, |builder|::make_stmt_return(e_load, origin)).id;
+            let st_arr: [u32; 2] = [st_store, st_ret];
+            |builder|::module_add_stmt_list(module, @st_arr[..]).range
+        }
+    };
+
+    let m_idx: u32 = |builder|::module_add_machine(
+        module,
+        |ir|::ChiMachine {
+            name: s_read_byte,
+            is_public: true,
+            parent_machine: 0u32,
+            parameters: p_range,
+            return_type: t_u8,
+            requires_props: req_range,
+            ensures_props: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            reaches_services: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            crashes_causes: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            ranking_tag: |vocab|::RANKING_NONE,
+            ranking_term: 0u32,
+            ranking_terms: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            body_stmts: body_range,
+            origin: origin
+        }
+    ).id;
+    |builder|::module_set_entry_machine(module, m_idx +| 1u32);
+    origin
+}
+
+public machine test_valid_read_byte_admitted()
+    satisfies ChiAdmissionTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable module: |ir|::ChiModule = alloc_module();
+    mutable environment: |env|::ReceivingEnvironment = alloc_env(42u64);
+    _ = populate_read_byte_module(@mutable module, false, false);
+    match |admission|::admit_external_chi(move module, @environment) {
+        |admission|::ChiAdmissionOutcome::Refused { module as rejected, refusal as _ } -> {
+            |ir|::release_chi_module(move rejected);
+            |env|::release_receiving_environment(move environment);
+            crash Trap;
+        },
+        |admission|::ChiAdmissionOutcome::Admitted { chi } -> {
+            expect(|admission|::admitted_environment_epoch(@chi) == 42u64);
+            expect(|ir|::machines_view(|admission|::admitted_module_view(@chi)).length == 1u64);
+            |admission|::release_admitted_chi(move chi);
+            |env|::release_receiving_environment(move environment);
+        }
+    };
+}
+
+public machine test_invalid_read_byte_shared_slice_write_and_secret_index()
+    satisfies ChiAdmissionTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable environment: |env|::ReceivingEnvironment = alloc_env(7u64);
+
+    // 1. Shared-slice write must be refused with exact GeneratorLocation origin.
+    mutable mod_write: |ir|::ChiModule = alloc_module();
+    let expected_origin: |vocab|::ChiOrigin = populate_read_byte_module(@mutable mod_write, true, false);
+    match |admission|::admit_external_chi(move mod_write, @environment) {
+        |admission|::ChiAdmissionOutcome::Admitted { chi } -> {
+            |admission|::release_admitted_chi(move chi);
+            |env|::release_receiving_environment(move environment);
+            crash Trap;
+        },
+        |admission|::ChiAdmissionOutcome::Refused { module as rejected, refusal } -> {
+            expect(refusal.code == |checks|::REFUSAL_IMMUTABLE_WRITE);
+            expect(|vocab|::origins_equal(refusal.origin, expected_origin));
+            |ir|::release_chi_module(move rejected);
+        }
+    };
+
+    // 2. Secret index into slice must be refused with REFUSAL_SECRET_INDEX.
+    mutable mod_secret: |ir|::ChiModule = alloc_module();
+    let secret_origin: |vocab|::ChiOrigin = populate_read_byte_module(@mutable mod_secret, false, true);
+    match |admission|::admit_external_chi(move mod_secret, @environment) {
+        |admission|::ChiAdmissionOutcome::Admitted { chi } -> {
+            |admission|::release_admitted_chi(move chi);
+            |env|::release_receiving_environment(move environment);
+            crash Trap;
+        },
+        |admission|::ChiAdmissionOutcome::Refused { module as rejected, refusal } -> {
+            expect(refusal.code == |checks|::REFUSAL_SECRET_INDEX);
+            expect(|vocab|::origins_equal(refusal.origin, secret_origin));
+            |ir|::release_chi_module(move rejected);
+        }
+    };
+
+    |env|::release_receiving_environment(move environment);
+}
+
+// Populates a rich ReceivingEnvironment with `GuestState`, an admitted MMIO
+// requirement slot, an admitted Declassification service, and an authored helper.
+machine populate_silicon_env(
+    environment: @mutable |env|::ReceivingEnvironment
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let s_pkg: u32 = |env|::env_intern_string(environment, "silicon").id;
+    let s_mod: u32 = |env|::env_intern_string(environment, "guest/state").id;
+    let s_guest: u32 = |env|::env_intern_string(environment, "GuestState").id;
+    let s_pc: u32 = |env|::env_intern_string(environment, "pc").id;
+    let s_secret_tag: u32 = |env|::env_intern_string(environment, "internal_tag").id;
+    let s_mmio_mod: u32 = |env|::env_intern_string(environment, "bus/mmio").id;
+    let s_mmio_read: u32 = |env|::env_intern_string(environment, "mmio_read_u32").id;
+    let s_addr: u32 = |env|::env_intern_string(environment, "addr").id;
+    let s_mmio_svc: u32 = |env|::env_intern_string(environment, "MmioBus").id;
+    let s_declass_mod: u32 = |env|::env_intern_string(environment, "security/declass").id;
+    let s_declass_fn: u32 = |env|::env_intern_string(environment, "declassify_u32").id;
+    let s_declass_svc: u32 = |env|::env_intern_string(environment, "Declassification").id;
+    let s_val: u32 = |env|::env_intern_string(environment, "value").id;
+
+    let t_u32: u32 = |env|::env_add_type(environment, |builder|::make_type_scalar(|vocab|::SCALAR_U32, |vocab|::SECRECY_PUBLIC, |vocab|::OVERFLOW_EXACT)).id;
+    let t_sec_u32: u32 = |env|::env_add_type(environment, |builder|::make_type_scalar(|vocab|::SCALAR_U32, |vocab|::SECRECY_SECRET, |vocab|::OVERFLOW_EXACT)).id;
+    let t_u64: u32 = |env|::env_add_type(environment, |builder|::make_type_scalar(|vocab|::SCALAR_U64, |vocab|::SECRECY_PUBLIC, |vocab|::OVERFLOW_EXACT)).id;
+
+    let fields: [|env|::HostRecordField; 2] = [
+        |env|::HostRecordField {
+            name: s_pc,
+            field_type: t_u64,
+            accessible: true,
+            mutable_allowed: true
+        },
+        |env|::HostRecordField {
+            name: s_secret_tag,
+            field_type: t_u32,
+            accessible: false,
+            mutable_allowed: false
+        }
+    ];
+    let frange: |ir|::ChiRange = |env|::env_add_host_fields(environment, @fields[..]).range;
+    _ = |env|::env_add_host_nominal(
+        environment,
+        |env|::HostNominalDecl {
+            host_id: 1001u32,
+            package_name: s_pkg,
+            module_path: s_mod,
+            declaration_name: s_guest,
+            kind: |vocab|::NOMINAL_RECORD,
+            multiplicity: |vocab|::MULTIPLICITY_COPY,
+            type_arg_count: 0u32,
+            members: frange,
+            accessible: true,
+            stale: false,
+            constructible: false
+        }
+    );
+
+    let mmio_p: [|ir|::ChiParam; 1] = [|ir|::ChiParam { name: s_addr, param_type: t_u32, borrow_mode: |vocab|::BORROW_OWNED }];
+    let mmio_pr: |ir|::ChiRange = |env|::env_add_host_params(environment, @mmio_p[..]).range;
+    let mmio_r: [u32; 1] = [s_mmio_svc];
+    let mmio_rr: |ir|::ChiRange = |env|::env_add_host_reaches(environment, @mmio_r[..]).range;
+    _ = |env|::env_add_host_machine(
+        environment,
+        |env|::HostMachineDecl {
+            host_id: 2001u32,
+            package_name: s_pkg,
+            module_path: s_mmio_mod,
+            declaration_name: s_mmio_read,
+            is_requirement_slot: true,
+            is_declassification_service: false,
+            parameters: mmio_pr,
+            return_type: t_u32,
+            reaches: mmio_rr,
+            crashes: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            accessible: true,
+            build_admitted: true,
+            stale: false
+        }
+    );
+
+    let dec_p: [|ir|::ChiParam; 1] = [|ir|::ChiParam { name: s_val, param_type: t_sec_u32, borrow_mode: |vocab|::BORROW_OWNED }];
+    let dec_pr: |ir|::ChiRange = |env|::env_add_host_params(environment, @dec_p[..]).range;
+    let dec_r: [u32; 1] = [s_declass_svc];
+    let dec_rr: |ir|::ChiRange = |env|::env_add_host_reaches(environment, @dec_r[..]).range;
+    _ = |env|::env_add_host_machine(
+        environment,
+        |env|::HostMachineDecl {
+            host_id: 2002u32,
+            package_name: s_pkg,
+            module_path: s_declass_mod,
+            declaration_name: s_declass_fn,
+            is_requirement_slot: true,
+            is_declassification_service: true,
+            parameters: dec_pr,
+            return_type: t_u32,
+            reaches: dec_rr,
+            crashes: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            accessible: true,
+            build_admitted: true,
+            stale: false
+        }
+    );
+
+    expect(|env|::env_allow_reach(environment, "MmioBus"));
+    expect(|env|::env_allow_reach(environment, "Declassification"));
+}
+
+public machine test_full_vocabulary_guest_state_mmio_secrets_simd_nested()
+    satisfies ChiAdmissionTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable environment: |env|::ReceivingEnvironment = alloc_env(99u64);
+    populate_silicon_env(@mutable environment);
+
+    mutable module: |ir|::ChiModule = alloc_module();
+    let s_pkg: u32 = |builder|::module_intern_string(@mutable module, "silicon").id;
+    let s_mod: u32 = |builder|::module_intern_string(@mutable module, "guest/state").id;
+    let s_guest: u32 = |builder|::module_intern_string(@mutable module, "GuestState").id;
+    let s_pc: u32 = |builder|::module_intern_string(@mutable module, "pc").id;
+    let s_mmio_mod: u32 = |builder|::module_intern_string(@mutable module, "bus/mmio").id;
+    let s_mmio_read: u32 = |builder|::module_intern_string(@mutable module, "mmio_read_u32").id;
+    let s_addr: u32 = |builder|::module_intern_string(@mutable module, "addr").id;
+    let s_mmio_svc: u32 = |builder|::module_intern_string(@mutable module, "MmioBus").id;
+    let s_dec_mod: u32 = |builder|::module_intern_string(@mutable module, "security/declass").id;
+    let s_dec_fn: u32 = |builder|::module_intern_string(@mutable module, "declassify_u32").id;
+    let s_dec_svc: u32 = |builder|::module_intern_string(@mutable module, "Declassification").id;
+    let s_val: u32 = |builder|::module_intern_string(@mutable module, "value").id;
+    let s_step: u32 = |builder|::module_intern_string(@mutable module, "step_block").id;
+    let s_nested: u32 = |builder|::module_intern_string(@mutable module, "ps_helper").id;
+    let s_state: u32 = |builder|::module_intern_string(@mutable module, "state").id;
+    let s_vec: u32 = |builder|::module_intern_string(@mutable module, "ps_vec").id;
+    let s_tmp: u32 = |builder|::module_intern_string(@mutable module, "bus_val").id;
+    let s_tag: u32 = |builder|::module_intern_string(@mutable module, "ps_madd").id;
+    let origin: |vocab|::ChiOrigin = |vocab|::origin_generator_location(2147500032u64, 7u32, s_tag);
+
+    let t_u32: u32 = |builder|::module_add_type(
+        @mutable module,
+        |builder|::make_type_scalar(|vocab|::SCALAR_U32, |vocab|::SECRECY_PUBLIC, |vocab|::OVERFLOW_EXACT)
+    ).id;
+    let t_sec_u32: u32 = |builder|::module_add_type(
+        @mutable module,
+        |builder|::make_type_scalar(|vocab|::SCALAR_U32, |vocab|::SECRECY_SECRET, |vocab|::OVERFLOW_EXACT)
+    ).id;
+    let t_u64: u32 = |builder|::module_add_type(
+        @mutable module,
+        |builder|::make_type_scalar(|vocab|::SCALAR_U64, |vocab|::SECRECY_PUBLIC, |vocab|::OVERFLOW_EXACT)
+    ).id;
+    let t_ps2: u32 = |builder|::module_add_type(@mutable module, |builder|::make_type_packed_vector(|vocab|::SCALAR_F32, 2u16, |vocab|::SECRECY_PUBLIC)).id;
+
+    let imp_guest: u32 = |builder|::module_add_imported_nominal(
+        @mutable module,
+        |ir|::ChiImportedNominal {
+            package_name: s_pkg,
+            module_path: s_mod,
+            declaration_name: s_guest,
+            type_args: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            origin: origin
+        }
+    ).id;
+    let t_guest: u32 = |builder|::module_add_type(@mutable module, |builder|::make_type_imported_nominal(imp_guest)).id;
+    let t_mut_guest: u32 = |builder|::module_add_type(@mutable module, |builder|::make_type_mutable_ref(t_guest)).id;
+
+    let mmio_p: [|ir|::ChiParam; 1] = [|ir|::ChiParam { name: s_addr, param_type: t_u32, borrow_mode: |vocab|::BORROW_OWNED }];
+    let mmio_pr: |ir|::ChiRange = |builder|::module_add_params(@mutable module, @mmio_p[..]).range;
+    let mmio_r: [u32; 1] = [s_mmio_svc];
+    let mmio_rr: |ir|::ChiRange = |builder|::module_add_reaches(@mutable module, @mmio_r[..]).range;
+    let imp_mmio: u32 = |builder|::module_add_imported_machine(
+        @mutable module,
+        |ir|::ChiImportedMachine {
+            package_name: s_pkg,
+            module_path: s_mmio_mod,
+            declaration_name: s_mmio_read,
+            is_requirement_slot: true,
+            parameters: mmio_pr,
+            return_type: t_u32,
+            declared_reaches: mmio_rr,
+            origin: origin
+        }
+    ).id;
+
+    let dec_p: [|ir|::ChiParam; 1] = [|ir|::ChiParam { name: s_val, param_type: t_sec_u32, borrow_mode: |vocab|::BORROW_OWNED }];
+    let dec_pr: |ir|::ChiRange = |builder|::module_add_params(@mutable module, @dec_p[..]).range;
+    let dec_r: [u32; 1] = [s_dec_svc];
+    let dec_rr: |ir|::ChiRange = |builder|::module_add_reaches(@mutable module, @dec_r[..]).range;
+    let imp_declass: u32 = |builder|::module_add_imported_machine(
+        @mutable module,
+        |ir|::ChiImportedMachine {
+            package_name: s_pkg,
+            module_path: s_dec_mod,
+            declaration_name: s_dec_fn,
+            is_requirement_slot: true,
+            parameters: dec_pr,
+            return_type: t_u32,
+            declared_reaches: dec_rr,
+            origin: origin
+        }
+    ).id;
+
+    // Machine 0 (`step_block`): reads/writes `state.pc`, calls MMIO, classifies,
+    // branchless secret select, declassifies, calls nested `ps_helper` (Machine 1).
+    let e_state: u32 = |builder|::module_add_expr(@mutable module, |builder|::make_expr_param(0u32, origin)).id;
+    let e_vec: u32 = |builder|::module_add_expr(@mutable module, |builder|::make_expr_param(1u32, origin)).id;
+    let e_pc: u32 = |builder|::module_add_expr(@mutable module, |builder|::make_expr_field_read(e_state, s_pc, origin)).id;
+    let e_four: u32 = |builder|::module_add_expr(
+        @mutable module,
+        |builder|::make_expr_const_int(4u64, 0i64, |vocab|::SCALAR_U64, |vocab|::SECRECY_PUBLIC, |vocab|::OVERFLOW_EXACT, origin)
+    ).id;
+    let e_next_pc: u32 = |builder|::module_add_expr(@mutable module, |builder|::make_expr_binary(|vocab|::BINOP_ADD, e_pc, e_four, origin)).id;
+    let e_mmio_addr: u32 = |builder|::module_add_expr(@mutable module, |builder|::make_expr_cast(e_pc, t_u32, origin)).id;
+    let mmio_args_arr: [u32; 1] = [e_mmio_addr];
+    let mmio_args: |ir|::ChiRange = |builder|::module_add_expr_args(@mutable module, @mmio_args_arr[..]).range;
+    let e_mmio_call: u32 = |builder|::module_add_expr(
+        @mutable module,
+        |builder|::make_expr_call(|vocab|::CALL_TARGET_IMPORTED_MACHINE, imp_mmio, mmio_args, origin)
+    ).id;
+    let e_secret: u32 = |builder|::module_add_expr(@mutable module, |builder|::make_expr_classify(e_mmio_call, origin)).id;
+    let e_sec_eq: u32 = |builder|::module_add_expr(@mutable module, |builder|::make_expr_binary(|vocab|::BINOP_EQ, e_secret, e_secret, origin)).id;
+    let e_sel: u32 = |builder|::module_add_expr(@mutable module, |builder|::make_expr_select(e_sec_eq, e_secret, e_secret, origin)).id;
+    let e_pub: u32 = |builder|::module_add_expr(@mutable module, |builder|::make_expr_declassify(e_sel, imp_declass, origin)).id;
+
+    let nested_args_arr: [u32; 1] = [e_vec];
+    let nested_args: |ir|::ChiRange = |builder|::module_add_expr_args(@mutable module, @nested_args_arr[..]).range;
+    let e_nested_call: u32 = |builder|::module_add_expr(
+        @mutable module,
+        |builder|::make_expr_call(|vocab|::CALL_TARGET_NESTED_MACHINE, 1u32, nested_args, origin)
+    ).id;
+    let e_local_tmp: u32 = |builder|::module_add_expr(@mutable module, |builder|::make_expr_local(0u32, origin)).id;
+
+    let st_assign_pc: u32 = |builder|::module_add_stmt(@mutable module, |builder|::make_stmt_assign_field(e_state, s_pc, e_next_pc, origin)).id;
+    let st_let_tmp: u32 = |builder|::module_add_stmt(@mutable module, |builder|::make_stmt_let(0u32, s_tmp, t_u32, false, e_pub, origin)).id;
+    let st_call_nested: u32 = |builder|::module_add_stmt(@mutable module, |builder|::make_stmt_expr(e_nested_call, origin)).id;
+    let st_ret: u32 = |builder|::module_add_stmt(@mutable module, |builder|::make_stmt_return(e_local_tmp, origin)).id;
+    let m0_body_arr: [u32; 4] = [st_assign_pc, st_let_tmp, st_call_nested, st_ret];
+    let m0_body: |ir|::ChiRange = |builder|::module_add_stmt_list(@mutable module, @m0_body_arr[..]).range;
+
+    let m0_params_arr: [|ir|::ChiParam; 2] = [
+        |ir|::ChiParam {
+            name: s_state,
+            param_type: t_mut_guest,
+            borrow_mode: |vocab|::BORROW_MUTABLE
+        },
+        |ir|::ChiParam {
+            name: s_vec,
+            param_type: t_ps2,
+            borrow_mode: |vocab|::BORROW_OWNED
+        }
+    ];
+    let m0_params: |ir|::ChiRange = |builder|::module_add_params(@mutable module, @m0_params_arr[..]).range;
+    let m0_reaches_arr: [u32; 2] = [s_mmio_svc, s_dec_svc];
+    let m0_reaches: |ir|::ChiRange = |builder|::module_add_reaches(@mutable module, @m0_reaches_arr[..]).range;
+
+    let m0_idx: u32 = |builder|::module_add_machine(
+        @mutable module,
+        |ir|::ChiMachine {
+            name: s_step,
+            is_public: true,
+            parent_machine: 0u32,
+            parameters: m0_params,
+            return_type: t_u32,
+            requires_props: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            ensures_props: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            reaches_services: m0_reaches,
+            crashes_causes: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            ranking_tag: |vocab|::RANKING_NONE,
+            ranking_term: 0u32,
+            ranking_terms: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            body_stmts: m0_body,
+            origin: origin
+        }
+    ).id;
+
+    // Machine 1 (nested inside Machine 0): checked PairedSingleMulAdd on 2xF32.
+    let e_n_vec: u32 = |builder|::module_add_expr(@mutable module, |builder|::make_expr_param(0u32, origin)).id;
+    let ps_args_arr: [u32; 3] = [e_n_vec, e_n_vec, e_n_vec];
+    let ps_args: |ir|::ChiRange = |builder|::module_add_expr_args(@mutable module, @ps_args_arr[..]).range;
+    let e_ps_madd: u32 = |builder|::module_add_expr(@mutable module, |builder|::make_expr_simd_op(|vocab|::SIMD_PAIRED_SINGLE_MUL_ADD, 0u32, ps_args, origin)).id;
+    let st_n_ret: u32 = |builder|::module_add_stmt(@mutable module, |builder|::make_stmt_return(e_ps_madd, origin)).id;
+    let m1_body_arr: [u32; 1] = [st_n_ret];
+    let m1_body: |ir|::ChiRange = |builder|::module_add_stmt_list(@mutable module, @m1_body_arr[..]).range;
+    let m1_params_arr: [|ir|::ChiParam; 1] = [|ir|::ChiParam { name: s_vec, param_type: t_ps2, borrow_mode: |vocab|::BORROW_OWNED }];
+    let m1_params: |ir|::ChiRange = |builder|::module_add_params(@mutable module, @m1_params_arr[..]).range;
+    _ = |builder|::module_add_machine(
+        @mutable module,
+        |ir|::ChiMachine {
+            name: s_nested,
+            is_public: false,
+            parent_machine: m0_idx +| 1u32,
+            parameters: m1_params,
+            return_type: t_ps2,
+            requires_props: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            ensures_props: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            reaches_services: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            crashes_causes: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            ranking_tag: |vocab|::RANKING_NONE,
+            ranking_term: 0u32,
+            ranking_terms: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            body_stmts: m1_body,
+            origin: origin
+        }
+    );
+    |builder|::module_set_entry_machine(@mutable module, m0_idx +| 1u32);
+
+    match |admission|::admit_external_chi(move module, @environment) {
+        |admission|::ChiAdmissionOutcome::Refused { module as rejected, refusal as _ } -> {
+            |ir|::release_chi_module(move rejected);
+            |env|::release_receiving_environment(move environment);
+            crash Trap;
+        },
+        |admission|::ChiAdmissionOutcome::Admitted { chi } -> {
+            let r_noms: @[u32] = |admission|::admitted_resolved_nominals_view(@chi);
+            let r_machs: @[u32] = |admission|::admitted_resolved_machines_view(@chi);
+            expect(r_noms.length == 1u64 && r_machs.length == 2u64);
+            expect(r_noms[0] == 1001u32);
+            expect(r_machs[0] == 2001u32);
+            expect(r_machs[1] == 2002u32);
+            |admission|::release_admitted_chi(move chi);
+            |env|::release_receiving_environment(move environment);
+        }
+    };
+}
+
+public machine test_adversarial_host_import_refusals()
+    satisfies ChiAdmissionTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable environment: |env|::ReceivingEnvironment = alloc_env(1u64);
+    let s_pkg: u32 = |env|::env_intern_string(@mutable environment, "host").id;
+    let s_mod: u32 = |env|::env_intern_string(@mutable environment, "m").id;
+    let s_stale: u32 = |env|::env_intern_string(@mutable environment, "StaleRec").id;
+    let s_priv: u32 = |env|::env_intern_string(@mutable environment, "PrivateRec").id;
+    let s_amb: u32 = |env|::env_intern_string(@mutable environment, "AmbRec").id;
+    let s_unadmitted: u32 = |env|::env_intern_string(@mutable environment, "unadmitted_slot").id;
+    let t_unit: u32 = |env|::env_add_type(@mutable environment, |builder|::make_type_unit()).id;
+
+    _ = |env|::env_add_host_nominal(
+        @mutable environment,
+        |env|::HostNominalDecl {
+            host_id: 1u32,
+            package_name: s_pkg,
+            module_path: s_mod,
+            declaration_name: s_stale,
+            kind: 1u8,
+            multiplicity: 0u8,
+            type_arg_count: 0u32,
+            members: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            accessible: true,
+            stale: true,
+            constructible: true
+        }
+    );
+    _ = |env|::env_add_host_nominal(
+        @mutable environment,
+        |env|::HostNominalDecl {
+            host_id: 2u32,
+            package_name: s_pkg,
+            module_path: s_mod,
+            declaration_name: s_priv,
+            kind: 1u8,
+            multiplicity: 0u8,
+            type_arg_count: 0u32,
+            members: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            accessible: false,
+            stale: false,
+            constructible: true
+        }
+    );
+    _ = |env|::env_add_host_nominal(
+        @mutable environment,
+        |env|::HostNominalDecl {
+            host_id: 3u32,
+            package_name: s_pkg,
+            module_path: s_mod,
+            declaration_name: s_amb,
+            kind: 1u8,
+            multiplicity: 0u8,
+            type_arg_count: 0u32,
+            members: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            accessible: true,
+            stale: false,
+            constructible: true
+        }
+    );
+    _ = |env|::env_add_host_nominal(
+        @mutable environment,
+        |env|::HostNominalDecl {
+            host_id: 4u32,
+            package_name: s_pkg,
+            module_path: s_mod,
+            declaration_name: s_amb,
+            kind: 1u8,
+            multiplicity: 0u8,
+            type_arg_count: 0u32,
+            members: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            accessible: true,
+            stale: false,
+            constructible: true
+        }
+    );
+    _ = |env|::env_add_host_machine(
+        @mutable environment,
+        |env|::HostMachineDecl {
+            host_id: 5u32,
+            package_name: s_pkg,
+            module_path: s_mod,
+            declaration_name: s_unadmitted,
+            is_requirement_slot: true,
+            is_declassification_service: false,
+            parameters: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            return_type: t_unit,
+            reaches: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            crashes: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            accessible: true,
+            build_admitted: false,
+            stale: false
+        }
+    );
+
+    // Stale nominal
+    mutable m_stale: |ir|::ChiModule = alloc_module();
+    let ms_pkg: u32 = |builder|::module_intern_string(@mutable m_stale, "host").id;
+    let ms_mod: u32 = |builder|::module_intern_string(@mutable m_stale, "m").id;
+    let ms_name: u32 = |builder|::module_intern_string(@mutable m_stale, "StaleRec").id;
+    let orig: |vocab|::ChiOrigin = |vocab|::origin_source_span(1u32, 10u32, 8u32);
+    _ = |builder|::module_add_imported_nominal(
+        @mutable m_stale,
+        |ir|::ChiImportedNominal {
+            package_name: ms_pkg,
+            module_path: ms_mod,
+            declaration_name: ms_name,
+            type_args: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            origin: orig
+        }
+    );
+    match |admission|::admit_external_chi(move m_stale, @environment) {
+        |admission|::ChiAdmissionOutcome::Admitted { chi } -> {
+            |admission|::release_admitted_chi(move chi);
+            crash Trap;
+        },
+        |admission|::ChiAdmissionOutcome::Refused { module as rej, refusal } -> {
+            expect(refusal.code == |checks|::REFUSAL_STALE_IMPORTED_NOMINAL);
+            expect(|vocab|::origins_equal(refusal.origin, orig));
+            |ir|::release_chi_module(move rej);
+        }
+    };
+
+    // Inaccessible nominal
+    mutable m_priv: |ir|::ChiModule = alloc_module();
+    let mp_pkg: u32 = |builder|::module_intern_string(@mutable m_priv, "host").id;
+    let mp_mod: u32 = |builder|::module_intern_string(@mutable m_priv, "m").id;
+    let mp_name: u32 = |builder|::module_intern_string(@mutable m_priv, "PrivateRec").id;
+    _ = |builder|::module_add_imported_nominal(
+        @mutable m_priv,
+        |ir|::ChiImportedNominal {
+            package_name: mp_pkg,
+            module_path: mp_mod,
+            declaration_name: mp_name,
+            type_args: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            origin: orig
+        }
+    );
+    match |admission|::admit_external_chi(move m_priv, @environment) {
+        |admission|::ChiAdmissionOutcome::Admitted { chi } -> {
+            |admission|::release_admitted_chi(move chi);
+            crash Trap;
+        },
+        |admission|::ChiAdmissionOutcome::Refused { module as rej, refusal } -> {
+            expect(refusal.code == |checks|::REFUSAL_INACCESSIBLE_IMPORTED_NOMINAL);
+            |ir|::release_chi_module(move rej);
+        }
+    };
+
+    // Ambiguous nominal
+    mutable m_amb: |ir|::ChiModule = alloc_module();
+    let ma_pkg: u32 = |builder|::module_intern_string(@mutable m_amb, "host").id;
+    let ma_mod: u32 = |builder|::module_intern_string(@mutable m_amb, "m").id;
+    let ma_name: u32 = |builder|::module_intern_string(@mutable m_amb, "AmbRec").id;
+    _ = |builder|::module_add_imported_nominal(
+        @mutable m_amb,
+        |ir|::ChiImportedNominal {
+            package_name: ma_pkg,
+            module_path: ma_mod,
+            declaration_name: ma_name,
+            type_args: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            origin: orig
+        }
+    );
+    match |admission|::admit_external_chi(move m_amb, @environment) {
+        |admission|::ChiAdmissionOutcome::Admitted { chi } -> {
+            |admission|::release_admitted_chi(move chi);
+            crash Trap;
+        },
+        |admission|::ChiAdmissionOutcome::Refused { module as rej, refusal } -> {
+            expect(refusal.code == |checks|::REFUSAL_AMBIGUOUS_IMPORTED_NOMINAL);
+            |ir|::release_chi_module(move rej);
+        }
+    };
+
+    // Unadmitted requirement slot
+    mutable m_unad: |ir|::ChiModule = alloc_module();
+    let mu_pkg: u32 = |builder|::module_intern_string(@mutable m_unad, "host").id;
+    let mu_mod: u32 = |builder|::module_intern_string(@mutable m_unad, "m").id;
+    let mu_name: u32 = |builder|::module_intern_string(@mutable m_unad, "unadmitted_slot").id;
+    let mu_unit: u32 = |builder|::module_add_type(@mutable m_unad, |builder|::make_type_unit()).id;
+    _ = |builder|::module_add_imported_machine(
+        @mutable m_unad,
+        |ir|::ChiImportedMachine {
+            package_name: mu_pkg,
+            module_path: mu_mod,
+            declaration_name: mu_name,
+            is_requirement_slot: true,
+            parameters: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            return_type: mu_unit,
+            declared_reaches: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            origin: orig
+        }
+    );
+    match |admission|::admit_external_chi(move m_unad, @environment) {
+        |admission|::ChiAdmissionOutcome::Admitted { chi } -> {
+            |admission|::release_admitted_chi(move chi);
+            crash Trap;
+        },
+        |admission|::ChiAdmissionOutcome::Refused { module as rej, refusal } -> {
+            expect(refusal.code == |checks|::REFUSAL_UNADMITTED_REQUIREMENT_SLOT);
+            |ir|::release_chi_module(move rej);
+        }
+    };
+
+    |env|::release_receiving_environment(move environment);
+}
+
+public machine test_adversarial_reach_secret_simd_cycle_refusals()
+    satisfies ChiAdmissionTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable environment: |env|::ReceivingEnvironment = alloc_env(2u64);
+    let orig: |vocab|::ChiOrigin = |vocab|::origin_generator_location(4096u64, 1u32, 0u32);
+
+    // 1. Unapproved reach
+    mutable m_reach: |ir|::ChiModule = alloc_module();
+    let s_fn: u32 = |builder|::module_intern_string(@mutable m_reach, "bad_reach").id;
+    let s_svc: u32 = |builder|::module_intern_string(@mutable m_reach, "UnauthorizedService").id;
+    let t_u: u32 = |builder|::module_add_type(@mutable m_reach, |builder|::make_type_unit()).id;
+    let r_arr: [u32; 1] = [s_svc];
+    let r_rng: |ir|::ChiRange = |builder|::module_add_reaches(@mutable m_reach, @r_arr[..]).range;
+    _ = |builder|::module_add_machine(
+        @mutable m_reach,
+        |ir|::ChiMachine {
+            name: s_fn,
+            is_public: true,
+            parent_machine: 0u32,
+            parameters: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            return_type: t_u,
+            requires_props: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            ensures_props: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            reaches_services: r_rng,
+            crashes_causes: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            ranking_tag: 0u8,
+            ranking_term: 0u32,
+            ranking_terms: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            body_stmts: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            origin: orig
+        }
+    );
+    match |admission|::admit_external_chi(move m_reach, @environment) {
+        |admission|::ChiAdmissionOutcome::Admitted { chi } -> {
+            |admission|::release_admitted_chi(move chi);
+            crash Trap;
+        },
+        |admission|::ChiAdmissionOutcome::Refused { module as rej, refusal } -> {
+            expect(refusal.code == |checks|::REFUSAL_UNAPPROVED_REACH);
+            |ir|::release_chi_module(move rej);
+        }
+    };
+
+    // 2. Secret control flow in LocalMatch
+    mutable m_sec_cf: |ir|::ChiModule = alloc_module();
+    let scf_name: u32 = |builder|::module_intern_string(@mutable m_sec_cf, "secret_branch").id;
+    let scf_p: u32 = |builder|::module_intern_string(@mutable m_sec_cf, "flag").id;
+    let t_sbool: u32 = |builder|::module_add_type(
+        @mutable m_sec_cf,
+        |builder|::make_type_scalar(|vocab|::SCALAR_BOOL8, |vocab|::SECRECY_SECRET, |vocab|::OVERFLOW_EXACT)
+    ).id;
+    let t_u2: u32 = |builder|::module_add_type(@mutable m_sec_cf, |builder|::make_type_unit()).id;
+    let p_scf: [|ir|::ChiParam; 1] = [|ir|::ChiParam { name: scf_p, param_type: t_sbool, borrow_mode: 0u8 }];
+    let pr_scf: |ir|::ChiRange = |builder|::module_add_params(@mutable m_sec_cf, @p_scf[..]).range;
+    let e_flag: u32 = |builder|::module_add_expr(@mutable m_sec_cf, |builder|::make_expr_param(0u32, orig)).id;
+    let arm_arr: [|ir|::ChiMatchArm; 1] = [|ir|::ChiMatchArm { pattern_tag: |vocab|::PATTERN_WILDCARD, bool_value: false, has_binding: false, int_lo: 0u64, int_hi: 0i64, case_name: 0u32, binding_local: 0u32, result_expr: 0u32, body_stmts: |ir|::ChiRange { start: 0u32, count: 0u32 }, origin: orig }];
+    let arm_rng: |ir|::ChiRange = |builder|::module_add_match_arms(@mutable m_sec_cf, @arm_arr[..]).range;
+    let st_match: u32 = |builder|::module_add_stmt(@mutable m_sec_cf, |builder|::make_stmt_local_match(e_flag, arm_rng, orig)).id;
+    let sl_scf: [u32; 1] = [st_match];
+    let body_scf: |ir|::ChiRange = |builder|::module_add_stmt_list(@mutable m_sec_cf, @sl_scf[..]).range;
+    _ = |builder|::module_add_machine(
+        @mutable m_sec_cf,
+        |ir|::ChiMachine {
+            name: scf_name,
+            is_public: true,
+            parent_machine: 0u32,
+            parameters: pr_scf,
+            return_type: t_u2,
+            requires_props: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            ensures_props: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            reaches_services: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            crashes_causes: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            ranking_tag: 0u8,
+            ranking_term: 0u32,
+            ranking_terms: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            body_stmts: body_scf,
+            origin: orig
+        }
+    );
+    match |admission|::admit_external_chi(move m_sec_cf, @environment) {
+        |admission|::ChiAdmissionOutcome::Admitted { chi } -> {
+            |admission|::release_admitted_chi(move chi);
+            crash Trap;
+        },
+        |admission|::ChiAdmissionOutcome::Refused { module as rej, refusal } -> {
+            expect(refusal.code == |checks|::REFUSAL_SECRET_CONTROL_FLOW);
+            expect(|vocab|::origins_equal(refusal.origin, orig));
+            |ir|::release_chi_module(move rej);
+        }
+    };
+
+    // 3. Invalid SIMD op: ExtractLane out of bounds (lane 4 on 4-lane vector)
+    mutable m_simd: |ir|::ChiModule = alloc_module();
+    let sm_name: u32 = |builder|::module_intern_string(@mutable m_simd, "bad_simd").id;
+    let sm_p: u32 = |builder|::module_intern_string(@mutable m_simd, "v").id;
+    let t_v4: u32 = |builder|::module_add_type(@mutable m_simd, |builder|::make_type_packed_vector(|vocab|::SCALAR_F32, 4u16, |vocab|::SECRECY_PUBLIC)).id;
+    let t_f32: u32 = |builder|::module_add_type(
+        @mutable m_simd,
+        |builder|::make_type_scalar(|vocab|::SCALAR_F32, |vocab|::SECRECY_PUBLIC, |vocab|::OVERFLOW_EXACT)
+    ).id;
+    let p_sm: [|ir|::ChiParam; 1] = [|ir|::ChiParam { name: sm_p, param_type: t_v4, borrow_mode: 0u8 }];
+    let pr_sm: |ir|::ChiRange = |builder|::module_add_params(@mutable m_simd, @p_sm[..]).range;
+    let e_v: u32 = |builder|::module_add_expr(@mutable m_simd, |builder|::make_expr_param(0u32, orig)).id;
+    let a_sm: [u32; 1] = [e_v];
+    let ar_sm: |ir|::ChiRange = |builder|::module_add_expr_args(@mutable m_simd, @a_sm[..]).range;
+    let e_bad_ext: u32 = |builder|::module_add_expr(@mutable m_simd, |builder|::make_expr_simd_op(|vocab|::SIMD_EXTRACT_LANE, 4u32, ar_sm, orig)).id;
+    let st_sret: u32 = |builder|::module_add_stmt(@mutable m_simd, |builder|::make_stmt_return(e_bad_ext, orig)).id;
+    let sl_sm: [u32; 1] = [st_sret];
+    let body_sm: |ir|::ChiRange = |builder|::module_add_stmt_list(@mutable m_simd, @sl_sm[..]).range;
+    _ = |builder|::module_add_machine(
+        @mutable m_simd,
+        |ir|::ChiMachine {
+            name: sm_name,
+            is_public: true,
+            parent_machine: 0u32,
+            parameters: pr_sm,
+            return_type: t_f32,
+            requires_props: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            ensures_props: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            reaches_services: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            crashes_causes: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            ranking_tag: 0u8,
+            ranking_term: 0u32,
+            ranking_terms: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            body_stmts: body_sm,
+            origin: orig
+        }
+    );
+    match |admission|::admit_external_chi(move m_simd, @environment) {
+        |admission|::ChiAdmissionOutcome::Admitted { chi } -> {
+            |admission|::release_admitted_chi(move chi);
+            crash Trap;
+        },
+        |admission|::ChiAdmissionOutcome::Refused { module as rej, refusal } -> {
+            expect(refusal.code == |checks|::REFUSAL_INVALID_SIMD_OP);
+            |ir|::release_chi_module(move rej);
+        }
+    };
+
+    // 4. Cyclic type definition (type 1 = FixedArray(type 1, 4))
+    mutable m_cyc_t: |ir|::ChiModule = alloc_module();
+    _ = |builder|::module_add_type(@mutable m_cyc_t, |builder|::make_type_fixed_array(1u32, 4u64));
+    match |admission|::admit_external_chi(move m_cyc_t, @environment) {
+        |admission|::ChiAdmissionOutcome::Admitted { chi } -> {
+            |admission|::release_admitted_chi(move chi);
+            crash Trap;
+        },
+        |admission|::ChiAdmissionOutcome::Refused { module as rej, refusal } -> {
+            expect(refusal.code == |checks|::REFUSAL_CYCLIC_TYPE);
+            |ir|::release_chi_module(move rej);
+        }
+    };
+
+    // 5. Unranked self-recursive transition cycle
+    mutable m_cyc_m: |ir|::ChiModule = alloc_module();
+    let cm_name: u32 = |builder|::module_intern_string(@mutable m_cyc_m, "loop_forever").id;
+    let t_u3: u32 = |builder|::module_add_type(@mutable m_cyc_m, |builder|::make_type_unit()).id;
+    let st_tr: u32 = |builder|::module_add_stmt(
+        @mutable m_cyc_m,
+        |builder|::make_stmt_transition(|vocab|::CALL_TARGET_LOCAL_MACHINE, 0u32, |ir|::ChiRange { start: 0u32, count: 0u32 }, orig)
+    ).id;
+    let sl_cm: [u32; 1] = [st_tr];
+    let body_cm: |ir|::ChiRange = |builder|::module_add_stmt_list(@mutable m_cyc_m, @sl_cm[..]).range;
+    _ = |builder|::module_add_machine(
+        @mutable m_cyc_m,
+        |ir|::ChiMachine {
+            name: cm_name,
+            is_public: true,
+            parent_machine: 0u32,
+            parameters: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            return_type: t_u3,
+            requires_props: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            ensures_props: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            reaches_services: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            crashes_causes: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            ranking_tag: 0u8,
+            ranking_term: 0u32,
+            ranking_terms: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            body_stmts: body_cm,
+            origin: orig
+        }
+    );
+    match |admission|::admit_external_chi(move m_cyc_m, @environment) {
+        |admission|::ChiAdmissionOutcome::Admitted { chi } -> {
+            |admission|::release_admitted_chi(move chi);
+            crash Trap;
+        },
+        |admission|::ChiAdmissionOutcome::Refused { module as rej, refusal } -> {
+            expect(refusal.code == |checks|::REFUSAL_UNRANKED_CYCLE);
+            |ir|::release_chi_module(move rej);
+        }
+    };
+
+    // 6. Undeclared crash cause
+    mutable m_crash: |ir|::ChiModule = alloc_module();
+    let cr_name: u32 = |builder|::module_intern_string(@mutable m_crash, "undeclared_trap").id;
+    let t_u4: u32 = |builder|::module_add_type(@mutable m_crash, |builder|::make_type_unit()).id;
+    let st_cr: u32 = |builder|::module_add_stmt(@mutable m_crash, |builder|::make_stmt_crash(|vocab|::CRASH_TRAP, orig)).id;
+    let sl_cr: [u32; 1] = [st_cr];
+    let body_cr: |ir|::ChiRange = |builder|::module_add_stmt_list(@mutable m_crash, @sl_cr[..]).range;
+    _ = |builder|::module_add_machine(
+        @mutable m_crash,
+        |ir|::ChiMachine {
+            name: cr_name,
+            is_public: true,
+            parent_machine: 0u32,
+            parameters: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            return_type: t_u4,
+            requires_props: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            ensures_props: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            reaches_services: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            crashes_causes: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            ranking_tag: 0u8,
+            ranking_term: 0u32,
+            ranking_terms: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            body_stmts: body_cr,
+            origin: orig
+        }
+    );
+    match |admission|::admit_external_chi(move m_crash, @environment) {
+        |admission|::ChiAdmissionOutcome::Admitted { chi } -> {
+            |admission|::release_admitted_chi(move chi);
+            crash Trap;
+        },
+        |admission|::ChiAdmissionOutcome::Refused { module as rej, refusal } -> {
+            expect(refusal.code == |checks|::REFUSAL_UNDECLARED_CRASH);
+            |ir|::release_chi_module(move rej);
+        }
+    };
+
+    // 7. Secret cast leak (`Secret<u32> -> Public u32`)
+    mutable m_leak: |ir|::ChiModule = alloc_module();
+    let lk_name: u32 = |builder|::module_intern_string(@mutable m_leak, "secret_leak").id;
+    let lk_p: u32 = |builder|::module_intern_string(@mutable m_leak, "sec").id;
+    let t_su32: u32 = |builder|::module_add_type(
+        @mutable m_leak,
+        |builder|::make_type_scalar(|vocab|::SCALAR_U32, |vocab|::SECRECY_SECRET, |vocab|::OVERFLOW_EXACT)
+    ).id;
+    let t_pu32: u32 = |builder|::module_add_type(
+        @mutable m_leak,
+        |builder|::make_type_scalar(|vocab|::SCALAR_U32, |vocab|::SECRECY_PUBLIC, |vocab|::OVERFLOW_EXACT)
+    ).id;
+    let p_lk: [|ir|::ChiParam; 1] = [|ir|::ChiParam { name: lk_p, param_type: t_su32, borrow_mode: 0u8 }];
+    let pr_lk: |ir|::ChiRange = |builder|::module_add_params(@mutable m_leak, @p_lk[..]).range;
+    let e_sec: u32 = |builder|::module_add_expr(@mutable m_leak, |builder|::make_expr_param(0u32, orig)).id;
+    let e_cast: u32 = |builder|::module_add_expr(@mutable m_leak, |builder|::make_expr_cast(e_sec, t_pu32, orig)).id;
+    let st_lret: u32 = |builder|::module_add_stmt(@mutable m_leak, |builder|::make_stmt_return(e_cast, orig)).id;
+    let sl_lk: [u32; 1] = [st_lret];
+    let body_lk: |ir|::ChiRange = |builder|::module_add_stmt_list(@mutable m_leak, @sl_lk[..]).range;
+    _ = |builder|::module_add_machine(
+        @mutable m_leak,
+        |ir|::ChiMachine {
+            name: lk_name,
+            is_public: true,
+            parent_machine: 0u32,
+            parameters: pr_lk,
+            return_type: t_pu32,
+            requires_props: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            ensures_props: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            reaches_services: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            crashes_causes: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            ranking_tag: 0u8,
+            ranking_term: 0u32,
+            ranking_terms: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            body_stmts: body_lk,
+            origin: orig
+        }
+    );
+    match |admission|::admit_external_chi(move m_leak, @environment) {
+        |admission|::ChiAdmissionOutcome::Admitted { chi } -> {
+            |admission|::release_admitted_chi(move chi);
+            crash Trap;
+        },
+        |admission|::ChiAdmissionOutcome::Refused { module as rej, refusal } -> {
+            expect(refusal.code == |checks|::REFUSAL_SECRET_LEAK);
+            |ir|::release_chi_module(move rej);
+        }
+    };
+
+    |env|::release_receiving_environment(move environment);
+}

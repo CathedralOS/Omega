@@ -1,0 +1,749 @@
+// Receiving compilation environment (`ReceivingEnvironment`) against which
+// external Chi modules are resolved and admitted.
+//
+// Host nominals, host helpers/requirement slots, and authorized Build reaches
+// live in growable `DynamicBuffer<T>` tables with zero fixed-capacity ceilings.
+// By default `allowed_reaches` is empty (`reaches none`).
+
+use vocabulary.omg as vocab;
+use ir.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public data HostRecordField [copy] {
+    name: u32;
+    field_type: u32;
+    accessible: bool8;
+    mutable_allowed: bool8;
+}
+
+public data HostSumCase [copy] {
+    name: u32;
+    payload_type: u32;
+}
+
+public data HostNominalDecl [copy] {
+    host_id: u32;
+    package_name: u32;
+    module_path: u32;
+    declaration_name: u32;
+    kind: u8;
+    multiplicity: u8;
+    type_arg_count: u32;
+    members: |ir|::ChiRange;
+    accessible: bool8;
+    stale: bool8;
+    constructible: bool8;
+}
+
+public data HostMachineDecl [copy] {
+    host_id: u32;
+    package_name: u32;
+    module_path: u32;
+    declaration_name: u32;
+    is_requirement_slot: bool8;
+    is_declassification_service: bool8;
+    parameters: |ir|::ChiRange;
+    return_type: u32;
+    reaches: |ir|::ChiRange;
+    crashes: |ir|::ChiRange;
+    accessible: bool8;
+    build_admitted: bool8;
+    stale: bool8;
+}
+
+public data ReceivingEnvironment [linear] {
+    environment_epoch: u64;
+    string_bytes: |dynamic_buffer|::DynamicBuffer<u8>;
+    strings: |dynamic_buffer|::DynamicBuffer<|ir|::ChiStringSpan>;
+    types: |dynamic_buffer|::DynamicBuffer<|ir|::ChiType>;
+    host_nominals: |dynamic_buffer|::DynamicBuffer<HostNominalDecl>;
+    host_fields: |dynamic_buffer|::DynamicBuffer<HostRecordField>;
+    host_cases: |dynamic_buffer|::DynamicBuffer<HostSumCase>;
+    host_machines: |dynamic_buffer|::DynamicBuffer<HostMachineDecl>;
+    host_params: |dynamic_buffer|::DynamicBuffer<|ir|::ChiParam>;
+    host_reaches: |dynamic_buffer|::DynamicBuffer<u32>;
+    host_crashes: |dynamic_buffer|::DynamicBuffer<u8>;
+    allowed_reaches: |dynamic_buffer|::DynamicBuffer<u32>;
+}
+
+public data ReceivingEnvironmentOutcome {
+    case Ok(environment: ReceivingEnvironment);
+    case Failed;
+}
+
+public data EnvAppendIdResult [copy] {
+    ok: bool8;
+    id: u32;
+}
+
+public data EnvAppendRangeResult [copy] {
+    ok: bool8;
+    range: |ir|::ChiRange;
+}
+
+data EnvFirstHalf [linear] {
+    string_bytes: |dynamic_buffer|::DynamicBuffer<u8>;
+    strings: |dynamic_buffer|::DynamicBuffer<|ir|::ChiStringSpan>;
+    types: |dynamic_buffer|::DynamicBuffer<|ir|::ChiType>;
+    host_nominals: |dynamic_buffer|::DynamicBuffer<HostNominalDecl>;
+    host_fields: |dynamic_buffer|::DynamicBuffer<HostRecordField>;
+    host_cases: |dynamic_buffer|::DynamicBuffer<HostSumCase>;
+}
+
+data EnvFirstHalfOutcome {
+    case Ok(tables: EnvFirstHalf);
+    case Failed;
+}
+
+data EnvSecondHalf [linear] {
+    host_machines: |dynamic_buffer|::DynamicBuffer<HostMachineDecl>;
+    host_params: |dynamic_buffer|::DynamicBuffer<|ir|::ChiParam>;
+    host_reaches: |dynamic_buffer|::DynamicBuffer<u32>;
+    host_crashes: |dynamic_buffer|::DynamicBuffer<u8>;
+    allowed_reaches: |dynamic_buffer|::DynamicBuffer<u32>;
+}
+
+data EnvSecondHalfOutcome {
+    case Ok(tables: EnvSecondHalf);
+    case Failed;
+}
+
+machine release_first_half(
+    tables: EnvFirstHalf
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        string_bytes,
+        strings,
+        types,
+        host_nominals,
+        host_fields,
+        host_cases
+    } = move tables;
+    |dynamic_buffer|::release::<u8>(move string_bytes);
+    |dynamic_buffer|::release::<|ir|::ChiStringSpan>(move strings);
+    |dynamic_buffer|::release::<|ir|::ChiType>(move types);
+    |dynamic_buffer|::release::<HostNominalDecl>(move host_nominals);
+    |dynamic_buffer|::release::<HostRecordField>(move host_fields);
+    |dynamic_buffer|::release::<HostSumCase>(move host_cases);
+}
+
+machine allocate_first_half(
+) -> EnvFirstHalfOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: EnvFirstHalfOutcome = match |dynamic_buffer|::allocate::<u8>(256u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> EnvFirstHalfOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as string_bytes } ->
+            match |dynamic_buffer|::allocate::<|ir|::ChiStringSpan>(32u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u8>(move string_bytes);
+                    EnvFirstHalfOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as strings } ->
+                    match |dynamic_buffer|::allocate::<|ir|::ChiType>(32u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u8>(move string_bytes);
+                            |dynamic_buffer|::release::<|ir|::ChiStringSpan>(move strings);
+                            EnvFirstHalfOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as types } ->
+                            match |dynamic_buffer|::allocate::<HostNominalDecl>(16u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u8>(move string_bytes);
+                                    |dynamic_buffer|::release::<|ir|::ChiStringSpan>(move strings);
+                                    |dynamic_buffer|::release::<|ir|::ChiType>(move types);
+                                    EnvFirstHalfOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as host_nominals } ->
+                                    match |dynamic_buffer|::allocate::<HostRecordField>(32u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<u8>(move string_bytes);
+                                            |dynamic_buffer|::release::<|ir|::ChiStringSpan>(move strings);
+                                            |dynamic_buffer|::release::<|ir|::ChiType>(move types);
+                                            |dynamic_buffer|::release::<HostNominalDecl>(move host_nominals);
+                                            EnvFirstHalfOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as host_fields } ->
+                                            match |dynamic_buffer|::allocate::<HostSumCase>(16u64) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                    |dynamic_buffer|::release::<u8>(move string_bytes);
+                                                    |dynamic_buffer|::release::<|ir|::ChiStringSpan>(move strings);
+                                                    |dynamic_buffer|::release::<|ir|::ChiType>(move types);
+                                                    |dynamic_buffer|::release::<HostNominalDecl>(move host_nominals);
+                                                    |dynamic_buffer|::release::<HostRecordField>(move host_fields);
+                                                    EnvFirstHalfOutcome::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as host_cases } ->
+                                                    EnvFirstHalfOutcome::Ok {
+                                                        tables: EnvFirstHalf {
+                                                            string_bytes: move string_bytes,
+                                                            strings: move strings,
+                                                            types: move types,
+                                                            host_nominals: move host_nominals,
+                                                            host_fields: move host_fields,
+                                                            host_cases: move host_cases
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine allocate_second_half(
+) -> EnvSecondHalfOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: EnvSecondHalfOutcome = match |dynamic_buffer|::allocate::<HostMachineDecl>(16u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> EnvSecondHalfOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as host_machines } ->
+            match |dynamic_buffer|::allocate::<|ir|::ChiParam>(32u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<HostMachineDecl>(move host_machines);
+                    EnvSecondHalfOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as host_params } ->
+                    match |dynamic_buffer|::allocate::<u32>(32u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<HostMachineDecl>(move host_machines);
+                            |dynamic_buffer|::release::<|ir|::ChiParam>(move host_params);
+                            EnvSecondHalfOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as host_reaches } ->
+                            match |dynamic_buffer|::allocate::<u8>(16u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<HostMachineDecl>(move host_machines);
+                                    |dynamic_buffer|::release::<|ir|::ChiParam>(move host_params);
+                                    |dynamic_buffer|::release::<u32>(move host_reaches);
+                                    EnvSecondHalfOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as host_crashes } ->
+                                    match |dynamic_buffer|::allocate::<u32>(16u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<HostMachineDecl>(move host_machines);
+                                            |dynamic_buffer|::release::<|ir|::ChiParam>(move host_params);
+                                            |dynamic_buffer|::release::<u32>(move host_reaches);
+                                            |dynamic_buffer|::release::<u8>(move host_crashes);
+                                            EnvSecondHalfOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as allowed_reaches } ->
+                                            EnvSecondHalfOutcome::Ok {
+                                                tables: EnvSecondHalf {
+                                                    host_machines: move host_machines,
+                                                    host_params: move host_params,
+                                                    host_reaches: move host_reaches,
+                                                    host_crashes: move host_crashes,
+                                                    allowed_reaches: move allowed_reaches
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine allocate_receiving_environment(
+    environment_epoch: u64
+) -> ReceivingEnvironmentOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ReceivingEnvironmentOutcome = match allocate_first_half() {
+        EnvFirstHalfOutcome::Failed -> ReceivingEnvironmentOutcome::Failed,
+        EnvFirstHalfOutcome::Ok { tables as first } ->
+            match allocate_second_half() {
+                EnvSecondHalfOutcome::Failed -> {
+                    release_first_half(move first);
+                    ReceivingEnvironmentOutcome::Failed
+                },
+                EnvSecondHalfOutcome::Ok { tables as second } -> {
+                    let {
+                        string_bytes,
+                        strings,
+                        types,
+                        host_nominals,
+                        host_fields,
+                        host_cases
+                    } = move first;
+                    let {
+                        host_machines,
+                        host_params,
+                        host_reaches,
+                        host_crashes,
+                        allowed_reaches
+                    } = move second;
+                    ReceivingEnvironmentOutcome::Ok {
+                        environment: ReceivingEnvironment {
+                            environment_epoch: environment_epoch,
+                            string_bytes: move string_bytes,
+                            strings: move strings,
+                            types: move types,
+                            host_nominals: move host_nominals,
+                            host_fields: move host_fields,
+                            host_cases: move host_cases,
+                            host_machines: move host_machines,
+                            host_params: move host_params,
+                            host_reaches: move host_reaches,
+                            host_crashes: move host_crashes,
+                            allowed_reaches: move allowed_reaches
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+public machine release_receiving_environment(
+    environment: ReceivingEnvironment
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        environment_epoch as _,
+        string_bytes,
+        strings,
+        types,
+        host_nominals,
+        host_fields,
+        host_cases,
+        host_machines,
+        host_params,
+        host_reaches,
+        host_crashes,
+        allowed_reaches
+    } = move environment;
+    |dynamic_buffer|::release::<u8>(move string_bytes);
+    |dynamic_buffer|::release::<|ir|::ChiStringSpan>(move strings);
+    |dynamic_buffer|::release::<|ir|::ChiType>(move types);
+    |dynamic_buffer|::release::<HostNominalDecl>(move host_nominals);
+    |dynamic_buffer|::release::<HostRecordField>(move host_fields);
+    |dynamic_buffer|::release::<HostSumCase>(move host_cases);
+    |dynamic_buffer|::release::<HostMachineDecl>(move host_machines);
+    |dynamic_buffer|::release::<|ir|::ChiParam>(move host_params);
+    |dynamic_buffer|::release::<u32>(move host_reaches);
+    |dynamic_buffer|::release::<u8>(move host_crashes);
+    |dynamic_buffer|::release::<u32>(move allowed_reaches);
+}
+
+// ---------------------------------------------------------------------------
+// Zero-copy read-only view helpers (`reaches none`)
+// ---------------------------------------------------------------------------
+
+public machine env_string_bytes<'view>(
+    environment: @'view ReceivingEnvironment,
+    string_id: u32
+) -> @'view [u8]
+    reaches none
+{
+    let spans: @'view [|ir|::ChiStringSpan] = |dynamic_buffer|::as_slice::<|ir|::ChiStringSpan>(@environment.strings);
+    let raw_bytes: @'view [u8] = |dynamic_buffer|::as_slice::<u8>(@environment.string_bytes);
+    let outcome: @'view [u8] = match string_id == 0u32 || (string_id as u64) > spans.length {
+        true -> @raw_bytes[0u64..0u64],
+        false -> {
+            let span: |ir|::ChiStringSpan = spans[(string_id - 1u32) as u64];
+            let start: u64 = span.offset as u64;
+            let span_len: u64 = span.length as u64;
+            match start <= raw_bytes.length && span_len <= raw_bytes.length - start {
+                true -> @raw_bytes[start..start + span_len],
+                false -> @raw_bytes[0u64..0u64]
+            }
+        }
+    };
+    outcome
+}
+
+public machine env_types_view<'view>(
+    environment: @'view ReceivingEnvironment
+) -> @'view [|ir|::ChiType]
+    reaches none
+    ensures result.length == environment.types.length
+{
+    |dynamic_buffer|::as_slice::<|ir|::ChiType>(@environment.types)
+}
+
+public machine env_nominals_view<'view>(
+    environment: @'view ReceivingEnvironment
+) -> @'view [HostNominalDecl]
+    reaches none
+    ensures result.length == environment.host_nominals.length
+{
+    |dynamic_buffer|::as_slice::<HostNominalDecl>(@environment.host_nominals)
+}
+
+public machine env_fields_view<'view>(
+    environment: @'view ReceivingEnvironment
+) -> @'view [HostRecordField]
+    reaches none
+    ensures result.length == environment.host_fields.length
+{
+    |dynamic_buffer|::as_slice::<HostRecordField>(@environment.host_fields)
+}
+
+public machine env_cases_view<'view>(
+    environment: @'view ReceivingEnvironment
+) -> @'view [HostSumCase]
+    reaches none
+    ensures result.length == environment.host_cases.length
+{
+    |dynamic_buffer|::as_slice::<HostSumCase>(@environment.host_cases)
+}
+
+public machine env_machines_view<'view>(
+    environment: @'view ReceivingEnvironment
+) -> @'view [HostMachineDecl]
+    reaches none
+    ensures result.length == environment.host_machines.length
+{
+    |dynamic_buffer|::as_slice::<HostMachineDecl>(@environment.host_machines)
+}
+
+public machine env_params_view<'view>(
+    environment: @'view ReceivingEnvironment
+) -> @'view [|ir|::ChiParam]
+    reaches none
+    ensures result.length == environment.host_params.length
+{
+    |dynamic_buffer|::as_slice::<|ir|::ChiParam>(@environment.host_params)
+}
+
+public machine env_reaches_view<'view>(
+    environment: @'view ReceivingEnvironment
+) -> @'view [u32]
+    reaches none
+    ensures result.length == environment.host_reaches.length
+{
+    |dynamic_buffer|::as_slice::<u32>(@environment.host_reaches)
+}
+
+public machine env_crashes_view<'view>(
+    environment: @'view ReceivingEnvironment
+) -> @'view [u8]
+    reaches none
+    ensures result.length == environment.host_crashes.length
+{
+    |dynamic_buffer|::as_slice::<u8>(@environment.host_crashes)
+}
+
+public machine env_allowed_reaches_view<'view>(
+    environment: @'view ReceivingEnvironment
+) -> @'view [u32]
+    reaches none
+    ensures result.length == environment.allowed_reaches.length
+{
+    |dynamic_buffer|::as_slice::<u32>(@environment.allowed_reaches)
+}
+
+// ---------------------------------------------------------------------------
+// Environment population helpers
+// ---------------------------------------------------------------------------
+
+public machine env_intern_string(
+    environment: @mutable ReceivingEnvironment,
+    text: @[u8]
+) -> EnvAppendIdResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: EnvAppendIdResult = match text.length == 0u64 {
+        true -> EnvAppendIdResult { ok: true, id: |vocab|::CHI_NONE_ID },
+        false -> {
+            let existing: u32 = find_existing(@$environment, text, 0u64);
+            match existing != |vocab|::CHI_NONE_ID {
+                true -> EnvAppendIdResult { ok: true, id: existing },
+                false -> append_raw(environment, text)
+            }
+        }
+    };
+    outcome
+
+    machine find_existing(
+        env_ref: @ReceivingEnvironment,
+        needle: @[u8],
+        slot_index: u64
+    ) -> u32
+        requires slot_index <= env_ref.strings.length
+        terminates by env_ref.strings.length - slot_index
+        reaches none
+    {
+        let count: u64 = |dynamic_buffer|::len::<|ir|::ChiStringSpan>(@env_ref.strings);
+        let outcome: u32 = match slot_index < count && slot_index < 4294967295u64 {
+            false -> |vocab|::CHI_NONE_ID,
+            true -> {
+                let candidate_id: u32 = (slot_index + 1u64) as u32;
+                let candidate: @[u8] = env_string_bytes(env_ref, candidate_id);
+                match |ir|::bytes_equal(candidate, needle) {
+                    true -> candidate_id,
+                    false -> find_existing(env_ref, needle, slot_index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine append_raw(
+        env_mut: @mutable ReceivingEnvironment,
+        bytes: @[u8]
+    ) -> EnvAppendIdResult
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let byte_offset: u64 = |dynamic_buffer|::len::<u8>(@env_mut.string_bytes);
+        let string_count: u64 = |dynamic_buffer|::len::<|ir|::ChiStringSpan>(@env_mut.strings);
+        let outcome: EnvAppendIdResult = match byte_offset > 4294967295u64 || bytes.length > 4294967295u64 || string_count >= 4294967294u64 {
+            true -> EnvAppendIdResult { ok: false, id: 0u32 },
+            false ->
+                match |dynamic_buffer|::extend_bytes_in_place(@mutable env_mut.string_bytes, bytes) {
+                    false -> EnvAppendIdResult { ok: false, id: 0u32 },
+                    true -> {
+                        let span: |ir|::ChiStringSpan = |ir|::ChiStringSpan { offset: byte_offset as u32, length: bytes.length as u32 };
+                        match |dynamic_buffer|::push_in_place::<|ir|::ChiStringSpan>(@mutable env_mut.strings, span) {
+                            false -> EnvAppendIdResult { ok: false, id: 0u32 },
+                            true -> EnvAppendIdResult { ok: true, id: (string_count + 1u64) as u32 }
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+}
+
+public machine env_add_type(
+    environment: @mutable ReceivingEnvironment,
+    row: |ir|::ChiType
+) -> EnvAppendIdResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let count: u64 = |dynamic_buffer|::len::<|ir|::ChiType>(@environment.types);
+    let outcome: EnvAppendIdResult = match count >= 4294967294u64 {
+        true -> EnvAppendIdResult { ok: false, id: 0u32 },
+        false ->
+            match |dynamic_buffer|::push_in_place::<|ir|::ChiType>(@mutable environment.types, row) {
+                false -> EnvAppendIdResult { ok: false, id: 0u32 },
+                true -> EnvAppendIdResult { ok: true, id: (count + 1u64) as u32 }
+            }
+    };
+    outcome
+}
+
+public machine env_add_host_fields(
+    environment: @mutable ReceivingEnvironment,
+    fields: @[HostRecordField]
+) -> EnvAppendRangeResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let start: u64 = |dynamic_buffer|::len::<HostRecordField>(@environment.host_fields);
+    let outcome: EnvAppendRangeResult = match start > 4294967295u64 || fields.length > 4294967295u64 {
+        true -> EnvAppendRangeResult {
+                ok: false,
+                range: |ir|::ChiRange { start: 0u32, count: 0u32 }
+            },
+        false ->
+            match |dynamic_buffer|::extend_from_slice_in_place::<HostRecordField>(@mutable environment.host_fields, fields) {
+                false -> EnvAppendRangeResult {
+                        ok: false,
+                        range: |ir|::ChiRange { start: 0u32, count: 0u32 }
+                    },
+                true -> EnvAppendRangeResult {
+                        ok: true,
+                        range: |ir|::ChiRange { start: start as u32, count: fields.length as u32 }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine env_add_host_cases(
+    environment: @mutable ReceivingEnvironment,
+    cases: @[HostSumCase]
+) -> EnvAppendRangeResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let start: u64 = |dynamic_buffer|::len::<HostSumCase>(@environment.host_cases);
+    let outcome: EnvAppendRangeResult = match start > 4294967295u64 || cases.length > 4294967295u64 {
+        true -> EnvAppendRangeResult {
+                ok: false,
+                range: |ir|::ChiRange { start: 0u32, count: 0u32 }
+            },
+        false ->
+            match |dynamic_buffer|::extend_from_slice_in_place::<HostSumCase>(@mutable environment.host_cases, cases) {
+                false -> EnvAppendRangeResult {
+                        ok: false,
+                        range: |ir|::ChiRange { start: 0u32, count: 0u32 }
+                    },
+                true -> EnvAppendRangeResult {
+                        ok: true,
+                        range: |ir|::ChiRange { start: start as u32, count: cases.length as u32 }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine env_add_host_nominal(
+    environment: @mutable ReceivingEnvironment,
+    decl: HostNominalDecl
+) -> EnvAppendIdResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let index: u64 = |dynamic_buffer|::len::<HostNominalDecl>(@environment.host_nominals);
+    let outcome: EnvAppendIdResult = match index >= 4294967294u64 {
+        true -> EnvAppendIdResult { ok: false, id: 0u32 },
+        false ->
+            match |dynamic_buffer|::push_in_place::<HostNominalDecl>(@mutable environment.host_nominals, decl) {
+                false -> EnvAppendIdResult { ok: false, id: 0u32 },
+                true -> EnvAppendIdResult { ok: true, id: index as u32 }
+            }
+    };
+    outcome
+}
+
+public machine env_add_host_params(
+    environment: @mutable ReceivingEnvironment,
+    params: @[|ir|::ChiParam]
+) -> EnvAppendRangeResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let start: u64 = |dynamic_buffer|::len::<|ir|::ChiParam>(@environment.host_params);
+    let outcome: EnvAppendRangeResult = match start > 4294967295u64 || params.length > 4294967295u64 {
+        true -> EnvAppendRangeResult {
+                ok: false,
+                range: |ir|::ChiRange { start: 0u32, count: 0u32 }
+            },
+        false ->
+            match |dynamic_buffer|::extend_from_slice_in_place::<|ir|::ChiParam>(@mutable environment.host_params, params) {
+                false -> EnvAppendRangeResult {
+                        ok: false,
+                        range: |ir|::ChiRange { start: 0u32, count: 0u32 }
+                    },
+                true -> EnvAppendRangeResult {
+                        ok: true,
+                        range: |ir|::ChiRange { start: start as u32, count: params.length as u32 }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine env_add_host_reaches(
+    environment: @mutable ReceivingEnvironment,
+    reaches: @[u32]
+) -> EnvAppendRangeResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let start: u64 = |dynamic_buffer|::len::<u32>(@environment.host_reaches);
+    let outcome: EnvAppendRangeResult = match start > 4294967295u64 || reaches.length > 4294967295u64 {
+        true -> EnvAppendRangeResult {
+                ok: false,
+                range: |ir|::ChiRange { start: 0u32, count: 0u32 }
+            },
+        false ->
+            match |dynamic_buffer|::extend_from_slice_in_place::<u32>(@mutable environment.host_reaches, reaches) {
+                false -> EnvAppendRangeResult {
+                        ok: false,
+                        range: |ir|::ChiRange { start: 0u32, count: 0u32 }
+                    },
+                true -> EnvAppendRangeResult {
+                        ok: true,
+                        range: |ir|::ChiRange { start: start as u32, count: reaches.length as u32 }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine env_add_host_crashes(
+    environment: @mutable ReceivingEnvironment,
+    crashes: @[u8]
+) -> EnvAppendRangeResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let start: u64 = |dynamic_buffer|::len::<u8>(@environment.host_crashes);
+    let outcome: EnvAppendRangeResult = match start > 4294967295u64 || crashes.length > 4294967295u64 {
+        true -> EnvAppendRangeResult {
+                ok: false,
+                range: |ir|::ChiRange { start: 0u32, count: 0u32 }
+            },
+        false ->
+            match |dynamic_buffer|::extend_bytes_in_place(@mutable environment.host_crashes, crashes) {
+                false -> EnvAppendRangeResult {
+                        ok: false,
+                        range: |ir|::ChiRange { start: 0u32, count: 0u32 }
+                    },
+                true -> EnvAppendRangeResult {
+                        ok: true,
+                        range: |ir|::ChiRange { start: start as u32, count: crashes.length as u32 }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine env_add_host_machine(
+    environment: @mutable ReceivingEnvironment,
+    decl: HostMachineDecl
+) -> EnvAppendIdResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let index: u64 = |dynamic_buffer|::len::<HostMachineDecl>(@environment.host_machines);
+    let outcome: EnvAppendIdResult = match index >= 4294967294u64 {
+        true -> EnvAppendIdResult { ok: false, id: 0u32 },
+        false ->
+            match |dynamic_buffer|::push_in_place::<HostMachineDecl>(@mutable environment.host_machines, decl) {
+                false -> EnvAppendIdResult { ok: false, id: 0u32 },
+                true -> EnvAppendIdResult { ok: true, id: index as u32 }
+            }
+    };
+    outcome
+}
+
+public machine env_allow_reach(
+    environment: @mutable ReceivingEnvironment,
+    service_name: @[u8]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let interned: EnvAppendIdResult = env_intern_string(environment, service_name);
+    transition interned.ok && interned.id != |vocab|::CHI_NONE_ID {
+        false -> false,
+        true -> |dynamic_buffer|::push_in_place::<u32>(@mutable environment.allowed_reaches, interned.id)
+    }
+}
+
+public machine env_reach_is_allowed(
+    environment: @ReceivingEnvironment,
+    service_bytes: @[u8]
+) -> bool8
+    reaches none
+{
+    let allowed: @[u32] = env_allowed_reaches_view(environment);
+    scan_allowed(environment, allowed, service_bytes, 0u64)
+
+    machine scan_allowed(
+        env_ref: @ReceivingEnvironment,
+        allowed_ids: @[u32],
+        needle: @[u8],
+        slot_index: u64
+    ) -> bool8
+        requires slot_index <= allowed_ids.length
+        terminates by allowed_ids.length - slot_index
+        reaches none
+    {
+        let outcome: bool8 = match slot_index < allowed_ids.length {
+            false -> false,
+            true -> {
+                let candidate: @[u8] = env_string_bytes(env_ref, allowed_ids[slot_index]);
+                match |ir|::bytes_equal(candidate, needle) {
+                    true -> true,
+                    false -> scan_allowed(env_ref, allowed_ids, needle, slot_index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}

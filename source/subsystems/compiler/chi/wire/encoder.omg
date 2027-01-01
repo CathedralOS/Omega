@@ -1,0 +1,1473 @@
+// Deterministic `CHI\0` Version 1 wire encoder (`encode_chi_module`).
+//
+// Encodes only producer-visible Chi IR declarations, operations, contracts,
+// import requests, and cold origins into a growable `DynamicBuffer<u8>`.
+// Never encodes admission seals, process addresses, live compiler handles,
+// proof evidence, or deployment grants. Rejects any invalid/unsupported tag
+// rather than silently dropping it.
+
+use vocabulary.omg as vocab;
+use ir.omg;
+use {wire}/codec_bytes.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public const CHI_WIRE_VERSION: u32 = 1u32;
+public const CHI_WIRE_FLAGS_NONE: u32 = 0u32;
+
+public const ENCODE_OK: u8 = 0u8;
+public const ENCODE_ERR_ALLOCATION: u8 = 1u8;
+public const ENCODE_ERR_UNSUPPORTED_CONSTRUCT: u8 = 2u8;
+public const ENCODE_ERR_INVALID_RANGE: u8 = 3u8;
+public const ENCODE_ERR_COUNT_OVERFLOW: u8 = 4u8;
+
+public data ChiEncodeResult [copy] {
+    status: u8;
+    bytes_written: u64;
+}
+
+machine push_u8(
+    output: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    value: u8
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::push_in_place::<u8>(output, value)
+}
+
+machine push_bool(
+    output: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    value: bool8
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let raw: u8 = match value {
+        true -> 1u8,
+        false -> 0u8
+    };
+    push_u8(output, raw)
+}
+
+machine push_u16(
+    output: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    value: u16
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let encoded: [u8; 2] = |codec_bytes|::u16_to_le_bytes(value);
+    |dynamic_buffer|::extend_bytes_in_place(output, @encoded[..])
+}
+
+machine push_u32(
+    output: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    value: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let encoded: [u8; 4] = |codec_bytes|::u32_to_le_bytes(value);
+    |dynamic_buffer|::extend_bytes_in_place(output, @encoded[..])
+}
+
+machine push_u64(
+    output: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    value: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let encoded: [u8; 8] = |codec_bytes|::u64_to_le_bytes(value);
+    |dynamic_buffer|::extend_bytes_in_place(output, @encoded[..])
+}
+
+machine push_i128_parts(
+    output: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    low_word: u64,
+    high_word: i64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let low_bytes: [u8; 8] = |codec_bytes|::u64_to_le_bytes(low_word);
+    let high_bytes: [u8; 8] = |codec_bytes|::i64_to_le_bytes(high_word);
+    |dynamic_buffer|::extend_bytes_in_place(output, @low_bytes[..]) && |dynamic_buffer|::extend_bytes_in_place(output, @high_bytes[..])
+}
+
+machine encode_origin(
+    output: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    origin: |vocab|::ChiOrigin
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u8 = match origin.kind {
+        0u8 ->
+            match push_u8(output, 0u8) {
+                true -> ENCODE_OK,
+                false -> ENCODE_ERR_ALLOCATION
+            },
+        1u8 ->
+            match push_u8(output, 1u8) && push_u32(output, origin.file_id) && push_u32(output, origin.start_byte) && push_u32(output, origin.byte_len) {
+                true -> ENCODE_OK,
+                false -> ENCODE_ERR_ALLOCATION
+            },
+        2u8 ->
+            match push_u8(output, 2u8) && push_u64(output, origin.guest_pc) && push_u32(output, origin.op_index) && push_u32(output, origin.tag) {
+                true -> ENCODE_OK,
+                false -> ENCODE_ERR_ALLOCATION
+            },
+        _ -> ENCODE_ERR_UNSUPPORTED_CONSTRUCT
+    };
+    outcome
+}
+
+machine encode_u32_range(
+    output: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    table: @[u32],
+    range: |ir|::ChiRange
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let in_bounds: bool8 = |ir|::range_within(range, table.length);
+    let outcome: u8 = match in_bounds {
+        false -> ENCODE_ERR_INVALID_RANGE,
+        true ->
+            match push_u32(output, range.count) {
+                false -> ENCODE_ERR_ALLOCATION,
+                true -> write_items(output, table, range.start as u64, range.count as u64, 0u64)
+            }
+    };
+    outcome
+
+    machine write_items(
+        output_mut: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        items: @[u32],
+        start: u64,
+        count: u64,
+        offset: u64
+    ) -> u8
+        requires offset <= count && start <= items.length && count <= items.length - start
+        terminates by count - offset
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: u8 = match offset < count {
+            false -> ENCODE_OK,
+            true ->
+                match push_u32(output_mut, items[start + offset]) {
+                    false -> ENCODE_ERR_ALLOCATION,
+                    true -> write_items(output_mut, items, start, count, offset + 1u64)
+                }
+        };
+        outcome
+    }
+}
+
+machine encode_params_range(
+    output: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    params: @[|ir|::ChiParam],
+    range: |ir|::ChiRange
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let in_bounds: bool8 = |ir|::range_within(range, params.length);
+    let outcome: u8 = match in_bounds {
+        false -> ENCODE_ERR_INVALID_RANGE,
+        true ->
+            match push_u32(output, range.count) {
+                false -> ENCODE_ERR_ALLOCATION,
+                true -> write_params(output, params, range.start as u64, range.count as u64, 0u64)
+            }
+    };
+    outcome
+
+    machine write_params(
+        output_mut: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        items: @[|ir|::ChiParam],
+        start: u64,
+        count: u64,
+        offset: u64
+    ) -> u8
+        requires offset <= count && start <= items.length && count <= items.length - start
+        terminates by count - offset
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: u8 = match offset < count {
+            false -> ENCODE_OK,
+            true -> {
+                let param: |ir|::ChiParam = items[start + offset];
+                match |vocab|::borrow_mode_is_valid(param.borrow_mode) {
+                    false -> ENCODE_ERR_UNSUPPORTED_CONSTRUCT,
+                    true ->
+                        match push_u32(output_mut, param.name) && push_u32(output_mut, param.param_type) && push_u8(output_mut, param.borrow_mode) {
+                            false -> ENCODE_ERR_ALLOCATION,
+                            true -> write_params(output_mut, items, start, count, offset + 1u64)
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Section 1: string_pool
+machine encode_string_pool(
+    module: @|ir|::ChiModule,
+    output: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let spans: @[|ir|::ChiStringSpan] = |ir|::strings_view(module);
+    let raw_bytes: @[u8] = |ir|::string_bytes_view(module);
+    let outcome: u8 = match spans.length > 4294967295u64 {
+        true -> ENCODE_ERR_COUNT_OVERFLOW,
+        false ->
+            match push_u32(output, spans.length as u32) {
+                false -> ENCODE_ERR_ALLOCATION,
+                true -> write_strings(output, spans, raw_bytes, 0u64)
+            }
+    };
+    outcome
+
+    machine write_strings(
+        output_mut: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        spans: @[|ir|::ChiStringSpan],
+        raw_bytes: @[u8],
+        slot_index: u64
+    ) -> u8
+        requires slot_index <= spans.length
+        terminates by spans.length - slot_index
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: u8 = match slot_index < spans.length {
+            false -> ENCODE_OK,
+            true -> {
+                let span: |ir|::ChiStringSpan = spans[slot_index];
+                let start: u64 = span.offset as u64;
+                let byte_len: u64 = span.length as u64;
+                match start <= raw_bytes.length && byte_len <= raw_bytes.length - start {
+                    false -> ENCODE_ERR_INVALID_RANGE,
+                    true ->
+                        match push_u32(output_mut, span.length) && |dynamic_buffer|::extend_bytes_in_place(output_mut, @raw_bytes[start..start + byte_len]) {
+                            false -> ENCODE_ERR_ALLOCATION,
+                            true -> write_strings(output_mut, spans, raw_bytes, slot_index + 1u64)
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Section 2: types
+machine encode_types(
+    module: @|ir|::ChiModule,
+    output: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let types: @[|ir|::ChiType] = |ir|::types_view(module);
+    let outcome: u8 = match types.length > 4294967295u64 {
+        true -> ENCODE_ERR_COUNT_OVERFLOW,
+        false ->
+            match push_u32(output, types.length as u32) {
+                false -> ENCODE_ERR_ALLOCATION,
+                true -> write_types(output, types, 0u64)
+            }
+    };
+    outcome
+
+    machine write_types(
+        output_mut: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        types: @[|ir|::ChiType],
+        type_index: u64
+    ) -> u8
+        requires type_index <= types.length
+        terminates by types.length - type_index
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: u8 = match type_index < types.length {
+            false -> ENCODE_OK,
+            true -> {
+                let row: |ir|::ChiType = types[type_index];
+                let step: u8 = match row.tag {
+                    1u8 ->
+                        match push_u8(output_mut, 1u8) {
+                            true -> ENCODE_OK,
+                            false -> ENCODE_ERR_ALLOCATION
+                        },
+                    2u8 ->
+                        match |vocab|::scalar_type_is_valid(row.scalar) && |vocab|::secrecy_is_valid(row.secrecy) && |vocab|::overflow_policy_is_valid(row.policy) {
+                            false -> ENCODE_ERR_UNSUPPORTED_CONSTRUCT,
+                            true ->
+                                match push_u8(output_mut, 2u8) && push_u8(output_mut, row.scalar) && push_u8(output_mut, row.secrecy) && push_u8(
+                                        output_mut,
+                                        row.policy
+                                    ) {
+                                    true -> ENCODE_OK,
+                                    false -> ENCODE_ERR_ALLOCATION
+                                }
+                        },
+                    3u8 ->
+                        match push_u8(output_mut, 3u8) && push_u32(output_mut, row.target_id) && push_u64(output_mut, row.array_length) {
+                            true -> ENCODE_OK,
+                            false -> ENCODE_ERR_ALLOCATION
+                        },
+                    4u8 ->
+                        match push_u8(output_mut, 4u8) && push_u32(output_mut, row.target_id) {
+                            true -> ENCODE_OK,
+                            false -> ENCODE_ERR_ALLOCATION
+                        },
+                    5u8 ->
+                        match push_u8(output_mut, 5u8) && push_u32(output_mut, row.target_id) {
+                            true -> ENCODE_OK,
+                            false -> ENCODE_ERR_ALLOCATION
+                        },
+                    6u8 ->
+                        match push_u8(output_mut, 6u8) && push_u32(output_mut, row.target_id) {
+                            true -> ENCODE_OK,
+                            false -> ENCODE_ERR_ALLOCATION
+                        },
+                    7u8 ->
+                        match push_u8(output_mut, 7u8) && push_u32(output_mut, row.target_id) {
+                            true -> ENCODE_OK,
+                            false -> ENCODE_ERR_ALLOCATION
+                        },
+                    8u8 ->
+                        match push_u8(output_mut, 8u8) && push_u32(output_mut, row.target_id) {
+                            true -> ENCODE_OK,
+                            false -> ENCODE_ERR_ALLOCATION
+                        },
+                    9u8 ->
+                        match push_u8(output_mut, 9u8) && push_u32(output_mut, row.target_id) {
+                            true -> ENCODE_OK,
+                            false -> ENCODE_ERR_ALLOCATION
+                        },
+                    10u8 ->
+                        match |vocab|::scalar_type_is_valid(row.scalar) && |vocab|::secrecy_is_valid(row.secrecy) {
+                            false -> ENCODE_ERR_UNSUPPORTED_CONSTRUCT,
+                            true ->
+                                match push_u8(output_mut, 10u8) && push_u8(output_mut, row.scalar) && push_u16(output_mut, row.lanes) && push_u8(
+                                        output_mut,
+                                        row.secrecy
+                                    ) {
+                                    true -> ENCODE_OK,
+                                    false -> ENCODE_ERR_ALLOCATION
+                                }
+                        },
+                    _ -> ENCODE_ERR_UNSUPPORTED_CONSTRUCT
+                };
+                match step != ENCODE_OK {
+                    true -> step,
+                    false -> write_types(output_mut, types, type_index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Section 3: local_nominals
+machine encode_local_nominals(
+    module: @|ir|::ChiModule,
+    output: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let nominals: @[|ir|::ChiLocalNominal] = |ir|::local_nominals_view(module);
+    let outcome: u8 = match nominals.length > 4294967295u64 {
+        true -> ENCODE_ERR_COUNT_OVERFLOW,
+        false ->
+            match push_u32(output, nominals.length as u32) {
+                false -> ENCODE_ERR_ALLOCATION,
+                true -> write_nominals(module, output, nominals, 0u64)
+            }
+    };
+    outcome
+
+    machine write_record_fields(
+        output_mut: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        fields: @[|ir|::ChiRecordField],
+        start: u64,
+        count: u64,
+        offset: u64
+    ) -> u8
+        requires offset <= count && start <= fields.length && count <= fields.length - start
+        terminates by count - offset
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: u8 = match offset < count {
+            false -> ENCODE_OK,
+            true -> {
+                let row: |ir|::ChiRecordField = fields[start + offset];
+                match push_u32(output_mut, row.name) && push_u32(output_mut, row.field_type) {
+                    false -> ENCODE_ERR_ALLOCATION,
+                    true -> write_record_fields(output_mut, fields, start, count, offset + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine write_sum_cases(
+        output_mut: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        cases: @[|ir|::ChiSumCase],
+        start: u64,
+        count: u64,
+        offset: u64
+    ) -> u8
+        requires offset <= count && start <= cases.length && count <= cases.length - start
+        terminates by count - offset
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: u8 = match offset < count {
+            false -> ENCODE_OK,
+            true -> {
+                let row: |ir|::ChiSumCase = cases[start + offset];
+                match push_u32(output_mut, row.name) && push_u32(output_mut, row.payload_type) {
+                    false -> ENCODE_ERR_ALLOCATION,
+                    true -> write_sum_cases(output_mut, cases, start, count, offset + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine write_nominals(
+        module_ref: @|ir|::ChiModule,
+        output_mut: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        nominals: @[|ir|::ChiLocalNominal],
+        decl_index: u64
+    ) -> u8
+        requires decl_index <= nominals.length
+        terminates by nominals.length - decl_index
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: u8 = match decl_index < nominals.length {
+            false -> ENCODE_OK,
+            true -> {
+                let decl: |ir|::ChiLocalNominal = nominals[decl_index];
+                let step: u8 = match |vocab|::nominal_kind_is_valid(decl.kind) && |vocab|::multiplicity_is_valid(decl.multiplicity) {
+                    false -> ENCODE_ERR_UNSUPPORTED_CONSTRUCT,
+                    true ->
+                        match push_u32(output_mut, decl.name) && push_u8(output_mut, decl.kind) && push_u8(output_mut, decl.multiplicity) {
+                            false -> ENCODE_ERR_ALLOCATION,
+                            true -> {
+                                let origin_status: u8 = encode_origin(output_mut, decl.origin);
+                                match origin_status != ENCODE_OK {
+                                    true -> origin_status,
+                                    false ->
+                                        match decl.kind {
+                                            1u8 -> {
+                                                let fields: @[|ir|::ChiRecordField] = |ir|::record_fields_view(module_ref);
+                                                match |ir|::range_within(decl.members, fields.length) {
+                                                    false -> ENCODE_ERR_INVALID_RANGE,
+                                                    true ->
+                                                        match push_u32(output_mut, decl.members.count) {
+                                                            false -> ENCODE_ERR_ALLOCATION,
+                                                            true ->
+                                                                write_record_fields(
+                                                                    output_mut,
+                                                                    fields,
+                                                                    decl.members.start as u64,
+                                                                    decl.members.count as u64,
+                                                                    0u64
+                                                                )
+                                                        }
+                                                }
+                                            },
+                                            2u8 -> {
+                                                let cases: @[|ir|::ChiSumCase] = |ir|::sum_cases_view(module_ref);
+                                                match |ir|::range_within(decl.members, cases.length) {
+                                                    false -> ENCODE_ERR_INVALID_RANGE,
+                                                    true ->
+                                                        match push_u32(output_mut, decl.members.count) {
+                                                            false -> ENCODE_ERR_ALLOCATION,
+                                                            true ->
+                                                                write_sum_cases(output_mut, cases, decl.members.start as u64, decl.members.count as u64, 0u64)
+                                                        }
+                                                }
+                                            },
+                                            _ -> ENCODE_ERR_UNSUPPORTED_CONSTRUCT
+                                        }
+                                }
+                            }
+                        }
+                };
+                match step != ENCODE_OK {
+                    true -> step,
+                    false -> write_nominals(module_ref, output_mut, nominals, decl_index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Section 4: imported_nominals
+machine encode_imported_nominals(
+    module: @|ir|::ChiModule,
+    output: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let imports: @[|ir|::ChiImportedNominal] = |ir|::imported_nominals_view(module);
+    let outcome: u8 = match imports.length > 4294967295u64 {
+        true -> ENCODE_ERR_COUNT_OVERFLOW,
+        false ->
+            match push_u32(output, imports.length as u32) {
+                false -> ENCODE_ERR_ALLOCATION,
+                true -> write_imports(module, output, imports, 0u64)
+            }
+    };
+    outcome
+
+    machine write_imports(
+        module_ref: @|ir|::ChiModule,
+        output_mut: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        imports: @[|ir|::ChiImportedNominal],
+        import_index: u64
+    ) -> u8
+        requires import_index <= imports.length
+        terminates by imports.length - import_index
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: u8 = match import_index < imports.length {
+            false -> ENCODE_OK,
+            true -> {
+                let row: |ir|::ChiImportedNominal = imports[import_index];
+                let step: u8 = match push_u32(output_mut, row.package_name) && push_u32(output_mut, row.module_path) && push_u32(
+                        output_mut,
+                        row.declaration_name
+                    ) {
+                    false -> ENCODE_ERR_ALLOCATION,
+                    true -> {
+                        let args_status: u8 = encode_u32_range(output_mut, |ir|::type_args_view(module_ref), row.type_args);
+                        match args_status != ENCODE_OK {
+                            true -> args_status,
+                            false -> encode_origin(output_mut, row.origin)
+                        }
+                    }
+                };
+                match step != ENCODE_OK {
+                    true -> step,
+                    false -> write_imports(module_ref, output_mut, imports, import_index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Section 5: imported_machines
+machine encode_imported_machines(
+    module: @|ir|::ChiModule,
+    output: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let imports: @[|ir|::ChiImportedMachine] = |ir|::imported_machines_view(module);
+    let outcome: u8 = match imports.length > 4294967295u64 {
+        true -> ENCODE_ERR_COUNT_OVERFLOW,
+        false ->
+            match push_u32(output, imports.length as u32) {
+                false -> ENCODE_ERR_ALLOCATION,
+                true -> write_imports(module, output, imports, 0u64)
+            }
+    };
+    outcome
+
+    machine write_imports(
+        module_ref: @|ir|::ChiModule,
+        output_mut: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        imports: @[|ir|::ChiImportedMachine],
+        import_index: u64
+    ) -> u8
+        requires import_index <= imports.length
+        terminates by imports.length - import_index
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: u8 = match import_index < imports.length {
+            false -> ENCODE_OK,
+            true -> {
+                let row: |ir|::ChiImportedMachine = imports[import_index];
+                let step: u8 = match push_u32(output_mut, row.package_name) && push_u32(output_mut, row.module_path) && push_u32(
+                        output_mut,
+                        row.declaration_name
+                    ) && push_bool(output_mut, row.is_requirement_slot) {
+                    false -> ENCODE_ERR_ALLOCATION,
+                    true -> {
+                        let params_status: u8 = encode_params_range(output_mut, |ir|::params_view(module_ref), row.parameters);
+                        match params_status != ENCODE_OK {
+                            true -> params_status,
+                            false ->
+                                match push_u32(output_mut, row.return_type) {
+                                    false -> ENCODE_ERR_ALLOCATION,
+                                    true -> {
+                                        let reaches_status: u8 = encode_u32_range(output_mut, |ir|::reaches_view(module_ref), row.declared_reaches);
+                                        match reaches_status != ENCODE_OK {
+                                            true -> reaches_status,
+                                            false -> encode_origin(output_mut, row.origin)
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                };
+                match step != ENCODE_OK {
+                    true -> step,
+                    false -> write_imports(module_ref, output_mut, imports, import_index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Section 6: terms
+machine encode_terms(
+    module: @|ir|::ChiModule,
+    output: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let terms: @[|ir|::ChiTerm] = |ir|::terms_view(module);
+    let outcome: u8 = match terms.length > 4294967295u64 {
+        true -> ENCODE_ERR_COUNT_OVERFLOW,
+        false ->
+            match push_u32(output, terms.length as u32) {
+                false -> ENCODE_ERR_ALLOCATION,
+                true -> write_terms(output, terms, 0u64)
+            }
+    };
+    outcome
+
+    machine write_terms(
+        output_mut: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        terms: @[|ir|::ChiTerm],
+        term_index: u64
+    ) -> u8
+        requires term_index <= terms.length
+        terminates by terms.length - term_index
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: u8 = match term_index < terms.length {
+            false -> ENCODE_OK,
+            true -> {
+                let row: |ir|::ChiTerm = terms[term_index];
+                let step: u8 = match row.tag {
+                    1u8 ->
+                        match push_u8(output_mut, 1u8) && push_i128_parts(output_mut, row.int_lo, row.int_hi) {
+                            true -> ENCODE_OK,
+                            false -> ENCODE_ERR_ALLOCATION
+                        },
+                    2u8 ->
+                        match push_u8(output_mut, 2u8) && push_u32(output_mut, row.left_id) {
+                            true -> ENCODE_OK,
+                            false -> ENCODE_ERR_ALLOCATION
+                        },
+                    3u8 ->
+                        match push_u8(output_mut, 3u8) {
+                            true -> ENCODE_OK,
+                            false -> ENCODE_ERR_ALLOCATION
+                        },
+                    4u8 ->
+                        match push_u8(output_mut, 4u8) && push_u32(output_mut, row.left_id) {
+                            true -> ENCODE_OK,
+                            false -> ENCODE_ERR_ALLOCATION
+                        },
+                    5u8 ->
+                        match push_u8(output_mut, 5u8) && push_u32(output_mut, row.left_id) && push_u32(output_mut, row.field_name) {
+                            true -> ENCODE_OK,
+                            false -> ENCODE_ERR_ALLOCATION
+                        },
+                    6u8 ->
+                        match |vocab|::term_binary_op_is_valid(row.operator_tag) {
+                            false -> ENCODE_ERR_UNSUPPORTED_CONSTRUCT,
+                            true ->
+                                match push_u8(output_mut, 6u8) && push_u8(output_mut, row.operator_tag) && push_u32(output_mut, row.left_id) && push_u32(
+                                        output_mut,
+                                        row.right_id
+                                    ) {
+                                    true -> ENCODE_OK,
+                                    false -> ENCODE_ERR_ALLOCATION
+                                }
+                        },
+                    7u8 ->
+                        match push_u8(output_mut, 7u8) && push_u32(output_mut, row.left_id) {
+                            true -> ENCODE_OK,
+                            false -> ENCODE_ERR_ALLOCATION
+                        },
+                    _ -> ENCODE_ERR_UNSUPPORTED_CONSTRUCT
+                };
+                match step != ENCODE_OK {
+                    true -> step,
+                    false -> {
+                        let origin_status: u8 = encode_origin(output_mut, row.origin);
+                        match origin_status != ENCODE_OK {
+                            true -> origin_status,
+                            false -> write_terms(output_mut, terms, term_index + 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Section 7: props
+machine encode_props(
+    module: @|ir|::ChiModule,
+    output: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let props: @[|ir|::ChiProp] = |ir|::props_view(module);
+    let outcome: u8 = match props.length > 4294967295u64 {
+        true -> ENCODE_ERR_COUNT_OVERFLOW,
+        false ->
+            match push_u32(output, props.length as u32) {
+                false -> ENCODE_ERR_ALLOCATION,
+                true -> write_props(output, props, 0u64)
+            }
+    };
+    outcome
+
+    machine write_props(
+        output_mut: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        props: @[|ir|::ChiProp],
+        prop_index: u64
+    ) -> u8
+        requires prop_index <= props.length
+        terminates by props.length - prop_index
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: u8 = match prop_index < props.length {
+            false -> ENCODE_OK,
+            true -> {
+                let row: |ir|::ChiProp = props[prop_index];
+                let step: u8 = match row.tag {
+                    1u8 ->
+                        match push_u8(output_mut, 1u8) && push_bool(output_mut, row.bool_value) {
+                            true -> ENCODE_OK,
+                            false -> ENCODE_ERR_ALLOCATION
+                        },
+                    2u8 ->
+                        match |vocab|::compare_op_is_valid(row.compare_op) {
+                            false -> ENCODE_ERR_UNSUPPORTED_CONSTRUCT,
+                            true ->
+                                match push_u8(output_mut, 2u8) && push_u8(output_mut, row.compare_op) && push_u32(output_mut, row.left_id) && push_u32(
+                                        output_mut,
+                                        row.right_id
+                                    ) {
+                                    true -> ENCODE_OK,
+                                    false -> ENCODE_ERR_ALLOCATION
+                                }
+                        },
+                    3u8 ->
+                        match push_u8(output_mut, 3u8) && push_u32(output_mut, row.left_id) && push_u32(output_mut, row.right_id) {
+                            true -> ENCODE_OK,
+                            false -> ENCODE_ERR_ALLOCATION
+                        },
+                    4u8 ->
+                        match push_u8(output_mut, 4u8) && push_u32(output_mut, row.left_id) && push_u32(output_mut, row.right_id) {
+                            true -> ENCODE_OK,
+                            false -> ENCODE_ERR_ALLOCATION
+                        },
+                    5u8 ->
+                        match push_u8(output_mut, 5u8) && push_u32(output_mut, row.left_id) {
+                            true -> ENCODE_OK,
+                            false -> ENCODE_ERR_ALLOCATION
+                        },
+                    6u8 ->
+                        match push_u8(output_mut, 6u8) && push_u32(output_mut, row.left_id) && push_u32(output_mut, row.right_id) {
+                            true -> ENCODE_OK,
+                            false -> ENCODE_ERR_ALLOCATION
+                        },
+                    _ -> ENCODE_ERR_UNSUPPORTED_CONSTRUCT
+                };
+                match step != ENCODE_OK {
+                    true -> step,
+                    false -> {
+                        let origin_status: u8 = encode_origin(output_mut, row.origin);
+                        match origin_status != ENCODE_OK {
+                            true -> origin_status,
+                            false -> write_props(output_mut, props, prop_index + 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Section 8: exprs
+machine encode_exprs(
+    module: @|ir|::ChiModule,
+    output: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let exprs: @[|ir|::ChiExpr] = |ir|::exprs_view(module);
+    let outcome: u8 = match exprs.length > 4294967295u64 {
+        true -> ENCODE_ERR_COUNT_OVERFLOW,
+        false ->
+            match push_u32(output, exprs.length as u32) {
+                false -> ENCODE_ERR_ALLOCATION,
+                true -> write_exprs(module, output, exprs, 0u64)
+            }
+    };
+    outcome
+
+    machine write_field_inits(
+        output_mut: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        inits: @[|ir|::ChiFieldInit],
+        start: u64,
+        count: u64,
+        offset: u64
+    ) -> u8
+        requires offset <= count && start <= inits.length && count <= inits.length - start
+        terminates by count - offset
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: u8 = match offset < count {
+            false -> ENCODE_OK,
+            true -> {
+                let item: |ir|::ChiFieldInit = inits[start + offset];
+                match push_u32(output_mut, item.field_name) && push_u32(output_mut, item.value_expr) {
+                    false -> ENCODE_ERR_ALLOCATION,
+                    true -> write_field_inits(output_mut, inits, start, count, offset + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine write_exprs(
+        module_ref: @|ir|::ChiModule,
+        output_mut: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        exprs: @[|ir|::ChiExpr],
+        expr_index: u64
+    ) -> u8
+        requires expr_index <= exprs.length
+        terminates by exprs.length - expr_index
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: u8 = match expr_index < exprs.length {
+            false -> ENCODE_OK,
+            true -> {
+                let row: |ir|::ChiExpr = exprs[expr_index];
+                let payload_status: u8 = match row.tag {
+                    1u8 ->
+                        match push_u8(output_mut, 1u8) && push_bool(output_mut, row.bool_value) {
+                            true -> ENCODE_OK,
+                            false -> ENCODE_ERR_ALLOCATION
+                        },
+                    2u8 ->
+                        match |vocab|::scalar_type_is_valid(row.scalar) && |vocab|::secrecy_is_valid(row.secrecy) && |vocab|::overflow_policy_is_valid(row.policy) {
+                            false -> ENCODE_ERR_UNSUPPORTED_CONSTRUCT,
+                            true ->
+                                match push_u8(output_mut, 2u8) && push_i128_parts(output_mut, row.int_lo, row.int_hi) && push_u8(output_mut, row.scalar)
+                                        && push_u8(output_mut, row.secrecy) && push_u8(output_mut, row.policy) {
+                                    true -> ENCODE_OK,
+                                    false -> ENCODE_ERR_ALLOCATION
+                                }
+                        },
+                    3u8 ->
+                        match |vocab|::scalar_is_float(row.scalar) {
+                            false -> ENCODE_ERR_UNSUPPORTED_CONSTRUCT,
+                            true ->
+                                match push_u8(output_mut, 3u8) && push_u64(output_mut, row.int_lo) && push_u8(output_mut, row.scalar) {
+                                    true -> ENCODE_OK,
+                                    false -> ENCODE_ERR_ALLOCATION
+                                }
+                        },
+                    4u8 ->
+                        match push_u8(output_mut, 4u8) && push_u32(output_mut, row.first_id) {
+                            true -> ENCODE_OK,
+                            false -> ENCODE_ERR_ALLOCATION
+                        },
+                    5u8 ->
+                        match push_u8(output_mut, 5u8) && push_u32(output_mut, row.first_id) {
+                            true -> ENCODE_OK,
+                            false -> ENCODE_ERR_ALLOCATION
+                        },
+                    6u8 ->
+                        match |vocab|::binary_op_is_valid(row.operator_tag) {
+                            false -> ENCODE_ERR_UNSUPPORTED_CONSTRUCT,
+                            true ->
+                                match push_u8(output_mut, 6u8) && push_u8(output_mut, row.operator_tag) && push_u32(output_mut, row.first_id)
+                                        && push_u32(output_mut, row.second_id) {
+                                    true -> ENCODE_OK,
+                                    false -> ENCODE_ERR_ALLOCATION
+                                }
+                        },
+                    7u8 ->
+                        match |vocab|::unary_op_is_valid(row.operator_tag) {
+                            false -> ENCODE_ERR_UNSUPPORTED_CONSTRUCT,
+                            true ->
+                                match push_u8(output_mut, 7u8) && push_u8(output_mut, row.operator_tag) && push_u32(output_mut, row.first_id) {
+                                    true -> ENCODE_OK,
+                                    false -> ENCODE_ERR_ALLOCATION
+                                }
+                        },
+                    8u8 ->
+                        match push_u8(output_mut, 8u8) && push_u32(output_mut, row.first_id) && push_u32(output_mut, row.second_id) {
+                            true -> ENCODE_OK,
+                            false -> ENCODE_ERR_ALLOCATION
+                        },
+                    9u8 ->
+                        match push_u8(output_mut, 9u8) && push_u32(output_mut, row.first_id) {
+                            true -> ENCODE_OK,
+                            false -> ENCODE_ERR_ALLOCATION
+                        },
+                    10u8 ->
+                        match push_u8(output_mut, 10u8) && push_u32(output_mut, row.first_id) && push_u32(output_mut, row.second_id) {
+                            true -> ENCODE_OK,
+                            false -> ENCODE_ERR_ALLOCATION
+                        },
+                    11u8 ->
+                        match push_u8(output_mut, 11u8) && push_u32(output_mut, row.first_id) && push_u32(output_mut, row.second_id) && push_u32(
+                                output_mut,
+                                row.third_id
+                            ) {
+                            true -> ENCODE_OK,
+                            false -> ENCODE_ERR_ALLOCATION
+                        },
+                    12u8 ->
+                        match push_u8(output_mut, 12u8) && push_u32(output_mut, row.first_id) {
+                            true -> ENCODE_OK,
+                            false -> ENCODE_ERR_ALLOCATION
+                        },
+                    13u8 ->
+                        match push_u8(output_mut, 13u8) && push_u32(output_mut, row.first_id) && push_u32(output_mut, row.second_id) {
+                            true -> ENCODE_OK,
+                            false -> ENCODE_ERR_ALLOCATION
+                        },
+                    14u8 ->
+                        match push_u8(output_mut, 14u8) && push_u32(output_mut, row.first_id) && push_u32(output_mut, row.second_id) && push_u32(
+                                output_mut,
+                                row.third_id
+                            ) && push_bool(output_mut, row.bool_value) {
+                            true -> ENCODE_OK,
+                            false -> ENCODE_ERR_ALLOCATION
+                        },
+                    15u8 ->
+                        match push_u8(output_mut, 15u8) && push_u32(output_mut, row.first_id) && push_u32(output_mut, row.second_id) {
+                            true -> ENCODE_OK,
+                            false -> ENCODE_ERR_ALLOCATION
+                        },
+                    16u8 ->
+                        match push_u8(output_mut, 16u8) && push_u32(output_mut, row.first_id) && push_bool(output_mut, row.bool_value) {
+                            true -> ENCODE_OK,
+                            false -> ENCODE_ERR_ALLOCATION
+                        },
+                    17u8 -> {
+                        let inits: @[|ir|::ChiFieldInit] = |ir|::field_inits_view(module_ref);
+                        match |ir|::range_within(row.items, inits.length) {
+                            false -> ENCODE_ERR_INVALID_RANGE,
+                            true ->
+                                match push_u8(output_mut, 17u8) && push_u32(output_mut, row.first_id) && push_u32(output_mut, row.items.count) {
+                                    false -> ENCODE_ERR_ALLOCATION,
+                                    true -> write_field_inits(output_mut, inits, row.items.start as u64, row.items.count as u64, 0u64)
+                                }
+                        }
+                    },
+                    18u8 ->
+                        match push_u8(output_mut, 18u8) && push_u32(output_mut, row.first_id) && push_u32(output_mut, row.second_id) && push_u32(
+                                output_mut,
+                                row.third_id
+                            ) {
+                            true -> ENCODE_OK,
+                            false -> ENCODE_ERR_ALLOCATION
+                        },
+                    19u8 ->
+                        match push_u8(output_mut, 19u8) && push_u32(output_mut, row.first_id) {
+                            false -> ENCODE_ERR_ALLOCATION,
+                            true -> encode_u32_range(output_mut, |ir|::expr_args_view(module_ref), row.items)
+                        },
+                    20u8 ->
+                        match |vocab|::call_target_kind_is_valid(row.call_target_kind) {
+                            false -> ENCODE_ERR_UNSUPPORTED_CONSTRUCT,
+                            true ->
+                                match push_u8(output_mut, 20u8) && push_u8(output_mut, row.call_target_kind) && push_u32(output_mut, row.first_id) {
+                                    false -> ENCODE_ERR_ALLOCATION,
+                                    true -> encode_u32_range(output_mut, |ir|::expr_args_view(module_ref), row.items)
+                                }
+                        },
+                    21u8 ->
+                        match |vocab|::simd_op_is_valid(row.operator_tag) {
+                            false -> ENCODE_ERR_UNSUPPORTED_CONSTRUCT,
+                            true ->
+                                match push_u8(output_mut, 21u8) && push_u8(output_mut, row.operator_tag) && push_u32(output_mut, row.first_id) {
+                                    false -> ENCODE_ERR_ALLOCATION,
+                                    true -> encode_u32_range(output_mut, |ir|::expr_args_view(module_ref), row.items)
+                                }
+                        },
+                    22u8 ->
+                        match push_u8(output_mut, 22u8) && push_u32(output_mut, row.first_id) {
+                            true -> ENCODE_OK,
+                            false -> ENCODE_ERR_ALLOCATION
+                        },
+                    _ -> ENCODE_ERR_UNSUPPORTED_CONSTRUCT
+                };
+                match payload_status != ENCODE_OK {
+                    true -> payload_status,
+                    false -> {
+                        let origin_status: u8 = encode_origin(output_mut, row.origin);
+                        match origin_status != ENCODE_OK {
+                            true -> origin_status,
+                            false -> write_exprs(module_ref, output_mut, exprs, expr_index + 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Section 9: stmts
+machine encode_stmts(
+    module: @|ir|::ChiModule,
+    output: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let stmts: @[|ir|::ChiStmt] = |ir|::stmts_view(module);
+    let outcome: u8 = match stmts.length > 4294967295u64 {
+        true -> ENCODE_ERR_COUNT_OVERFLOW,
+        false ->
+            match push_u32(output, stmts.length as u32) {
+                false -> ENCODE_ERR_ALLOCATION,
+                true -> write_stmts(module, output, stmts, 0u64)
+            }
+    };
+    outcome
+
+    machine write_match_arms(
+        module_ref: @|ir|::ChiModule,
+        output_mut: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        arms: @[|ir|::ChiMatchArm],
+        start: u64,
+        count: u64,
+        offset: u64
+    ) -> u8
+        requires offset <= count && start <= arms.length && count <= arms.length - start
+        terminates by count - offset
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: u8 = match offset < count {
+            false -> ENCODE_OK,
+            true -> {
+                let arm: |ir|::ChiMatchArm = arms[start + offset];
+                let pat_status: u8 = match arm.pattern_tag {
+                    1u8 ->
+                        match push_u8(output_mut, 1u8) {
+                            true -> ENCODE_OK,
+                            false -> ENCODE_ERR_ALLOCATION
+                        },
+                    2u8 ->
+                        match push_u8(output_mut, 2u8) && push_bool(output_mut, arm.bool_value) {
+                            true -> ENCODE_OK,
+                            false -> ENCODE_ERR_ALLOCATION
+                        },
+                    3u8 ->
+                        match push_u8(output_mut, 3u8) && push_i128_parts(output_mut, arm.int_lo, arm.int_hi) {
+                            true -> ENCODE_OK,
+                            false -> ENCODE_ERR_ALLOCATION
+                        },
+                    4u8 ->
+                        match push_u8(output_mut, 4u8) && push_u32(output_mut, arm.case_name) && push_bool(output_mut, arm.has_binding) {
+                            false -> ENCODE_ERR_ALLOCATION,
+                            true ->
+                                match arm.has_binding {
+                                    false -> ENCODE_OK,
+                                    true ->
+                                        match push_u32(output_mut, arm.binding_local) {
+                                            true -> ENCODE_OK,
+                                            false -> ENCODE_ERR_ALLOCATION
+                                        }
+                                }
+                        },
+                    _ -> ENCODE_ERR_UNSUPPORTED_CONSTRUCT
+                };
+                match pat_status != ENCODE_OK {
+                    true -> pat_status,
+                    false -> {
+                        let body_status: u8 = encode_u32_range(output_mut, |ir|::stmt_lists_view(module_ref), arm.body_stmts);
+                        match body_status != ENCODE_OK {
+                            true -> body_status,
+                            false ->
+                                match push_u32(output_mut, arm.result_expr) {
+                                    false -> ENCODE_ERR_ALLOCATION,
+                                    true -> {
+                                        let arm_origin_status: u8 = encode_origin(output_mut, arm.origin);
+                                        match arm_origin_status != ENCODE_OK {
+                                            true -> arm_origin_status,
+                                            false -> write_match_arms(module_ref, output_mut, arms, start, count, offset + 1u64)
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine write_stmts(
+        module_ref: @|ir|::ChiModule,
+        output_mut: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        stmts: @[|ir|::ChiStmt],
+        stmt_index: u64
+    ) -> u8
+        requires stmt_index <= stmts.length
+        terminates by stmts.length - stmt_index
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: u8 = match stmt_index < stmts.length {
+            false -> ENCODE_OK,
+            true -> {
+                let row: |ir|::ChiStmt = stmts[stmt_index];
+                let payload_status: u8 = match row.tag {
+                    1u8 ->
+                        match push_u8(output_mut, 1u8) && push_u32(output_mut, row.first_id) && push_u32(output_mut, row.second_id) && push_u32(
+                                output_mut,
+                                row.third_id
+                            ) && push_bool(output_mut, row.mutable_flag) && push_u32(output_mut, row.fourth_id) {
+                            true -> ENCODE_OK,
+                            false -> ENCODE_ERR_ALLOCATION
+                        },
+                    2u8 ->
+                        match push_u8(output_mut, 2u8) && push_u32(output_mut, row.first_id) && push_u32(output_mut, row.second_id) {
+                            true -> ENCODE_OK,
+                            false -> ENCODE_ERR_ALLOCATION
+                        },
+                    3u8 ->
+                        match push_u8(output_mut, 3u8) && push_u32(output_mut, row.first_id) && push_u32(output_mut, row.second_id) && push_u32(
+                                output_mut,
+                                row.third_id
+                            ) {
+                            true -> ENCODE_OK,
+                            false -> ENCODE_ERR_ALLOCATION
+                        },
+                    4u8 ->
+                        match push_u8(output_mut, 4u8) && push_u32(output_mut, row.first_id) && push_u32(output_mut, row.second_id) && push_u32(
+                                output_mut,
+                                row.third_id
+                            ) {
+                            true -> ENCODE_OK,
+                            false -> ENCODE_ERR_ALLOCATION
+                        },
+                    5u8 ->
+                        match push_u8(output_mut, 5u8) && push_u32(output_mut, row.first_id) {
+                            true -> ENCODE_OK,
+                            false -> ENCODE_ERR_ALLOCATION
+                        },
+                    6u8 -> {
+                        let arms: @[|ir|::ChiMatchArm] = |ir|::match_arms_view(module_ref);
+                        match |ir|::range_within(row.items, arms.length) {
+                            false -> ENCODE_ERR_INVALID_RANGE,
+                            true ->
+                                match push_u8(output_mut, 6u8) && push_u32(output_mut, row.first_id) && push_u32(output_mut, row.items.count) {
+                                    false -> ENCODE_ERR_ALLOCATION,
+                                    true -> write_match_arms(module_ref, output_mut, arms, row.items.start as u64, row.items.count as u64, 0u64)
+                                }
+                        }
+                    },
+                    7u8 ->
+                        match push_u8(output_mut, 7u8) && push_u32(output_mut, row.first_id) {
+                            true -> ENCODE_OK,
+                            false -> ENCODE_ERR_ALLOCATION
+                        },
+                    8u8 ->
+                        match |vocab|::call_target_kind_is_valid(row.call_target_kind) {
+                            false -> ENCODE_ERR_UNSUPPORTED_CONSTRUCT,
+                            true ->
+                                match push_u8(output_mut, 8u8) && push_u8(output_mut, row.call_target_kind) && push_u32(output_mut, row.first_id) {
+                                    false -> ENCODE_ERR_ALLOCATION,
+                                    true -> encode_u32_range(output_mut, |ir|::expr_args_view(module_ref), row.items)
+                                }
+                        },
+                    9u8 ->
+                        match |vocab|::crash_cause_is_valid(row.crash_cause) {
+                            false -> ENCODE_ERR_UNSUPPORTED_CONSTRUCT,
+                            true ->
+                                match push_u8(output_mut, 9u8) && push_u8(output_mut, row.crash_cause) {
+                                    true -> ENCODE_OK,
+                                    false -> ENCODE_ERR_ALLOCATION
+                                }
+                        },
+                    _ -> ENCODE_ERR_UNSUPPORTED_CONSTRUCT
+                };
+                match payload_status != ENCODE_OK {
+                    true -> payload_status,
+                    false -> {
+                        let origin_status: u8 = encode_origin(output_mut, row.origin);
+                        match origin_status != ENCODE_OK {
+                            true -> origin_status,
+                            false -> write_stmts(module_ref, output_mut, stmts, stmt_index + 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Section 10: machines + entry_machine
+machine encode_machines(
+    module: @|ir|::ChiModule,
+    output: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let machines: @[|ir|::ChiMachine] = |ir|::machines_view(module);
+    let outcome: u8 = match machines.length > 4294967295u64 {
+        true -> ENCODE_ERR_COUNT_OVERFLOW,
+        false ->
+            match push_u32(output, machines.length as u32) && push_u32(output, module.entry_machine) {
+                false -> ENCODE_ERR_ALLOCATION,
+                true -> write_machines(module, output, machines, 0u64)
+            }
+    };
+    outcome
+
+    machine write_crashes(
+        output_mut: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        crashes: @[u8],
+        range: |ir|::ChiRange
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let in_bounds: bool8 = |ir|::range_within(range, crashes.length);
+        let outcome: u8 = match in_bounds {
+            false -> ENCODE_ERR_INVALID_RANGE,
+            true ->
+                match push_u32(output_mut, range.count) {
+                    false -> ENCODE_ERR_ALLOCATION,
+                    true -> write_each(output_mut, crashes, range.start as u64, range.count as u64, 0u64)
+                }
+        };
+        outcome
+
+        machine write_each(
+            output_mut: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+            crashes: @[u8],
+            start: u64,
+            count: u64,
+            offset: u64
+        ) -> u8
+            requires offset <= count && start <=
+            crashes.length && count <=
+            crashes.length - start
+            terminates by count - offset
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let outcome: u8 = match offset < count {
+                false -> ENCODE_OK,
+                true -> {
+                    let cause: u8 = crashes[start + offset];
+                    match |vocab|::crash_cause_is_valid(cause) {
+                        false -> ENCODE_ERR_UNSUPPORTED_CONSTRUCT,
+                        true ->
+                            match push_u8(output_mut, cause) {
+                                false -> ENCODE_ERR_ALLOCATION,
+                                true -> write_each(output_mut, crashes, start, count, offset + 1u64)
+                            }
+                    }
+                }
+            };
+            outcome
+        }
+    }
+
+    machine write_machines(
+        module_ref: @|ir|::ChiModule,
+        output_mut: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        machines: @[|ir|::ChiMachine],
+        machine_index: u64
+    ) -> u8
+        requires machine_index <= machines.length
+        terminates by machines.length - machine_index
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: u8 = match machine_index < machines.length {
+            false -> ENCODE_OK,
+            true -> {
+                let machine_row: |ir|::ChiMachine = machines[machine_index];
+                let step: u8 = match push_u32(output_mut, machine_row.name) && push_bool(output_mut, machine_row.is_public) && push_u32(
+                        output_mut,
+                        machine_row.parent_machine
+                    ) {
+                    false -> ENCODE_ERR_ALLOCATION,
+                    true -> {
+                        let s1: u8 = encode_params_range(output_mut, |ir|::params_view(module_ref), machine_row.parameters);
+                        match s1 != ENCODE_OK {
+                            true -> s1,
+                            false ->
+                                match push_u32(output_mut, machine_row.return_type) {
+                                    false -> ENCODE_ERR_ALLOCATION,
+                                    true -> {
+                                        let s2: u8 = encode_u32_range(output_mut, |ir|::prop_lists_view(module_ref), machine_row.requires_props);
+                                        match s2 != ENCODE_OK {
+                                            true -> s2,
+                                            false -> {
+                                                let s3: u8 = encode_u32_range(output_mut, |ir|::prop_lists_view(module_ref), machine_row.ensures_props);
+                                                match s3 != ENCODE_OK {
+                                                    true -> s3,
+                                                    false -> {
+                                                        let s4: u8 = encode_u32_range(output_mut, |ir|::reaches_view(module_ref), machine_row.reaches_services);
+                                                        match s4 != ENCODE_OK {
+                                                            true -> s4,
+                                                            false -> {
+                                                                let s5: u8 = write_crashes(
+                                                                    output_mut,
+                                                                    |ir|::crash_lists_view(module_ref),
+                                                                    machine_row.crashes_causes
+                                                                );
+                                                                match s5 != ENCODE_OK {
+                                                                    true -> s5,
+                                                                    false -> {
+                                                                        let s6: u8 = match machine_row.ranking_tag {
+                                                                            0u8 ->
+                                                                                match push_u8(output_mut, 0u8) {
+                                                                                    true -> ENCODE_OK,
+                                                                                    false -> ENCODE_ERR_ALLOCATION
+                                                                                },
+                                                                            1u8 ->
+                                                                                match push_u8(output_mut, 1u8) && push_u32(output_mut, machine_row.ranking_term) {
+                                                                                    true -> ENCODE_OK,
+                                                                                    false -> ENCODE_ERR_ALLOCATION
+                                                                                },
+                                                                            2u8 ->
+                                                                                match push_u8(output_mut, 2u8) {
+                                                                                    false -> ENCODE_ERR_ALLOCATION,
+                                                                                    true ->
+                                                                                        encode_u32_range(
+                                                                                            output_mut,
+                                                                                            |ir|::ranking_terms_view(module_ref),
+                                                                                            machine_row.ranking_terms
+                                                                                        )
+                                                                                },
+                                                                            _ -> ENCODE_ERR_UNSUPPORTED_CONSTRUCT
+                                                                        };
+                                                                        match s6 != ENCODE_OK {
+                                                                            true -> s6,
+                                                                            false -> {
+                                                                                let s7: u8 = encode_u32_range(
+                                                                                    output_mut,
+                                                                                    |ir|::stmt_lists_view(module_ref),
+                                                                                    machine_row.body_stmts
+                                                                                );
+                                                                                match s7 != ENCODE_OK {
+                                                                                    true -> s7,
+                                                                                    false -> encode_origin(output_mut, machine_row.origin)
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                };
+                match step != ENCODE_OK {
+                    true -> step,
+                    false -> write_machines(module_ref, output_mut, machines, machine_index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine encode_chi_module(
+    module: @|ir|::ChiModule,
+    output: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+) -> ChiEncodeResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<u8>(output);
+    let magic: [u8; 4] = [67u8, 72u8, 73u8, 0u8];
+    let header_ok: bool8 = |dynamic_buffer|::extend_bytes_in_place(output, @magic[..]) && push_u32(output, CHI_WIRE_VERSION) && push_u32(
+        output,
+        CHI_WIRE_FLAGS_NONE
+    );
+    let outcome: ChiEncodeResult = match header_ok {
+        false -> ChiEncodeResult { status: ENCODE_ERR_ALLOCATION, bytes_written: 0u64 },
+        true -> {
+            let s1: u8 = encode_string_pool(module, output);
+            match s1 != ENCODE_OK {
+                true -> ChiEncodeResult { status: s1, bytes_written: 0u64 },
+                false -> {
+                    let s2: u8 = encode_types(module, output);
+                    match s2 != ENCODE_OK {
+                        true -> ChiEncodeResult { status: s2, bytes_written: 0u64 },
+                        false -> {
+                            let s3: u8 = encode_local_nominals(module, output);
+                            match s3 != ENCODE_OK {
+                                true -> ChiEncodeResult { status: s3, bytes_written: 0u64 },
+                                false -> {
+                                    let s4: u8 = encode_imported_nominals(module, output);
+                                    match s4 != ENCODE_OK {
+                                        true -> ChiEncodeResult { status: s4, bytes_written: 0u64 },
+                                        false -> {
+                                            let s5: u8 = encode_imported_machines(module, output);
+                                            match s5 != ENCODE_OK {
+                                                true -> ChiEncodeResult { status: s5, bytes_written: 0u64 },
+                                                false -> {
+                                                    let s6: u8 = encode_terms(module, output);
+                                                    match s6 != ENCODE_OK {
+                                                        true -> ChiEncodeResult { status: s6, bytes_written: 0u64 },
+                                                        false -> {
+                                                            let s7: u8 = encode_props(module, output);
+                                                            match s7 != ENCODE_OK {
+                                                                true -> ChiEncodeResult { status: s7, bytes_written: 0u64 },
+                                                                false -> {
+                                                                    let s8: u8 = encode_exprs(module, output);
+                                                                    match s8 != ENCODE_OK {
+                                                                        true -> ChiEncodeResult { status: s8, bytes_written: 0u64 },
+                                                                        false -> {
+                                                                            let s9: u8 = encode_stmts(module, output);
+                                                                            match s9 != ENCODE_OK {
+                                                                                true -> ChiEncodeResult { status: s9, bytes_written: 0u64 },
+                                                                                false -> {
+                                                                                    let s10: u8 = encode_machines(module, output);
+                                                                                    match s10 != ENCODE_OK {
+                                                                                        true -> ChiEncodeResult { status: s10, bytes_written: 0u64 },
+                                                                                        false ->
+                                                                                            ChiEncodeResult {
+                                                                                                status: ENCODE_OK,
+                                                                                                bytes_written: |dynamic_buffer|::len::<u8>(@$output)
+                                                                                            }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}

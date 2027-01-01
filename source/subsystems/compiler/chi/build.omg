@@ -1,0 +1,18 @@
+// Structured Chi IR, external admission, and CHI\0 v1 wire codec package.
+use {omega}/build/dependency.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use chi_ir_test.omg as ir_tests;
+use chi_admission_test.omg as admission_tests;
+use chi_wire_test.omg as wire_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_chi" };
+    let vm_reach: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @vm_reach[..]);
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/wire" }));
+    _ = builder.tests.group::<|ir_tests|::ChiIrTests::run>();
+    _ = builder.tests.group::<|admission_tests|::ChiAdmissionTests::run>();
+    _ = builder.tests.group::<|wire_tests|::ChiWireTests::run>();
+}

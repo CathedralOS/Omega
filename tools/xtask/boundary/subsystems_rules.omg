@@ -5,14 +5,14 @@ use support.omg;
 use {xtask_shared}/byte_buffer.omg;
 
 public const RULE_COUNT: u64 = 20u64;
-public const TOTAL_SUBSYSTEM_RULES: u64 = 27u64;
+public const TOTAL_SUBSYSTEM_RULES: u64 = 28u64;
 
 public machine subsystem_rule_owner(
     rule_index: u64
 ) -> @[u8]
     reaches none
 {
-    let owners: [@[u8]; 27] = [
+    let owners: [@[u8]; 28] = [
         "source/subsystems/compiler/facade",
         "source/subsystems/compiler/build",
         "source/subsystems/source",
@@ -39,7 +39,8 @@ public machine subsystem_rule_owner(
         "source/subsystems/compiler/source-to-psi",
         "source/subsystems/compiler/psi-to-code",
         "source/subsystems/interpreter",
-        "source/subsystems/package-manager"
+        "source/subsystems/package-manager",
+        "source/subsystems/compiler/chi"
     ];
     transition rule_index < TOTAL_SUBSYSTEM_RULES {
         true -> owners[rule_index],
@@ -63,7 +64,7 @@ public machine subsystem_rule_reason(
 ) -> @[u8]
     reaches none
 {
-    let reasons: [@[u8]; 27] = [
+    let reasons: [@[u8]; 28] = [
         "the compiler facade orchestrates build planning, Psi inspection, and native compilation without depending on the interpreter or package manager",
         "Build may depend on Build packages, foundation data and declared input contracts",
         "omega_source must not depend on compiler, interpreter, or package-manager subsystems",
@@ -90,7 +91,8 @@ public machine subsystem_rule_reason(
         "compiler_source_to_psi must not depend on psi-to-code or interpreter",
         "compiler_psi_to_code must not depend on omega_source, compiler_source_to_psi, or interpreter",
         "omega_interpreter must not depend on omega_source, compiler_source_to_psi, or compiler_psi_to_code",
-        "omega_package_manager must not depend on compiler pipelines or interpreter"
+        "omega_package_manager must not depend on compiler pipelines or interpreter",
+        "portable Chi IR, admission, and wire packages must not depend on omega_source, source-to-psi, psi-to-code, or interpreter"
     ];
     transition rule_index < TOTAL_SUBSYSTEM_RULES {
         true -> reasons[rule_index],
@@ -104,7 +106,7 @@ public machine subsystem_rule_allows(
 ) -> bool8
     reaches none
 {
-    let allowed_tables: [@[u8]; 27] = [
+    let allowed_tables: [@[u8]; 28] = [
         "|omega|system|wire|omega_arena|compiler_build_manifest_planner|build_inputs|psi_artifact_codec|psi_artifact_wire|psi_publication_records|backend_target|native_driver_saved_psi_to_native|",
         "|omega|system|wire|omega_arena|omega_record_storage|omega_source_text|compiler_foundation|bounded_process_capture_and_syscalls|",
         "|omega|omega_source_text|wire|",
@@ -131,7 +133,8 @@ public machine subsystem_rule_allows(
         "|omega|system|hardware|wire|omega_arena|omega_source_text|omega_source|compiler_foundation|compiler_math_kernel|compiler_compile_time_fixed_layouts_reflection|compiler_compile_time_fixed_layouts_schema|compiler_psi|sync_model|stage06_proof_arithmetic|omega_bignum|source_admission|source_declarations|psi_tokens|syntax_trees_text|",
         "|omega|system|wire|omega_arena|omega_bignum|omega_source_text|omega_record_storage|omega_diagnostics|compiler_foundation|compiler_psi|psi_program_identity|backend_target|backend_register_model|backend_calling_conventions|backend_target_x86_64|backend_target_aarch64|backend_x86_64_encoding|backend_isa_x86_64|backend_isa_aarch64|backend_isa_alpha|backend_isa_riscv64|native_selected_instructions|bound_framed_machine|selected_instruction_operations|selected_aegraph_dp_extract|allocate_ipra|frame_admission|native_encoding_admission|backend_target_abi_driver|backend_target_layout|native_intrinsics|operation_evidence|image_macho|image_pe|native_image|native_image_elf|backend_wasm|backend_numeric_intrinsics|published_object_verification|native_pcc_verifier|native_pcc_witness|",
         "|omega|system|wire|compiler_foundation|compiler_psi|omega_bignum|interpreter_byte_sequences|interpreter_memory_extents|interpreter_storage_access|interpreter_host_numerics|interpreter_numeric_imports|interpreter_atomics_and_call_args|",
-        "|omega|system|wire|omega_arena|compiler_foundation|omega_source|package_manager_local_capture_policy_and_identity|package_manager_lockfile_primitives|package_manager_review_build_session|package_manager_review_candidate|package_manager_review_compare|package_manager_review_inspect|package_manager_subject_text_framing|package_manager_transaction_review_and_state|package_review_decision|pm_candidate_review_and_roster|pm_dependency_declarations_edit|pm_dependency_graph_reconcile|pm_lockfile_compilation_text|pm_lockfile_decisions|pm_lockfile_target_and_acceptance|pm_lockfile_text_and_framing|pm_publication_transaction|pm_review_document_and_report|source_acquisition_selection|"
+        "|omega|system|wire|omega_arena|compiler_foundation|omega_source|package_manager_local_capture_policy_and_identity|package_manager_lockfile_primitives|package_manager_review_build_session|package_manager_review_candidate|package_manager_review_compare|package_manager_review_inspect|package_manager_subject_text_framing|package_manager_transaction_review_and_state|package_review_decision|pm_candidate_review_and_roster|pm_dependency_declarations_edit|pm_dependency_graph_reconcile|pm_lockfile_compilation_text|pm_lockfile_decisions|pm_lockfile_target_and_acceptance|pm_lockfile_text_and_framing|pm_publication_transaction|pm_review_document_and_report|source_acquisition_selection|",
+        "|omega|system|wire|"
     ];
     transition rule_index < TOTAL_SUBSYSTEM_RULES {
         true -> |support|::pipe_contains(allowed_tables[rule_index], package_name),
