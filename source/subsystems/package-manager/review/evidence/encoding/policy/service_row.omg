@@ -1,0 +1,199 @@
+// Executed Build audit registrations select unapplied service declarations.
+// Their nominal binary value is also the key. Share the suffix in the arena.
+use encoding/policy/text_encoder_and_membership.omg as text;
+use encoding/policy/policy_rows_encoding.omg as policy;
+
+const MAGIC: [u8; 25] = [
+    79u8, 77u8, 69u8, 71u8, 65u8, 45u8, 80u8, 65u8, 67u8, 75u8, 65u8, 71u8, 69u8, 45u8, 80u8, 79u8, 76u8, 73u8, 67u8, 89u8, 45u8, 82u8, 79u8, 87u8, 0u8
+];
+
+public data ServiceRow [copy] {
+    ok: bool8;
+    value: |policy|::EncodedValue;
+    key_start: u64;
+    text_start: u64;
+    end: u64;
+}
+
+machine render(
+    package_digest: @[u8],
+    target: @[u8],
+    toolchain: bool8,
+    owner: @[u8],
+    path: @[u8],
+    mode: u8,
+    out: @mutable [u8]
+) -> u64 {
+    mutable writer: |text|::PolicyTextWriterSlice = |text|::text_writer_init(mode, out.length, true, out, "");
+    // value -> owner -> digest is the deepest possible plain identity.
+    mutable scopes: [|text|::TextScope; 3];
+    |text|::text_writer_scope(@mutable writer, @mutable scopes[..], out, "", |text|::SCOPE_FIELD, "binary_format");
+    |text|::text_writer_bytes(@mutable writer, @mutable scopes[..], out, "", "fixed", @MAGIC[..]);
+    |text|::text_writer_end(@mutable writer, out, "");
+    |text|::text_writer_scope(@mutable writer, @mutable scopes[..], out, "", |text|::SCOPE_FIELD, "row_schema");
+    |text|::text_writer_number_u64(@mutable writer, @mutable scopes[..], out, "", "u16", |policy|::PACKAGE_POLICY_ROW_VERSION as u64);
+    |text|::text_writer_end(@mutable writer, out, "");
+    |text|::text_writer_scope(@mutable writer, @mutable scopes[..], out, "", |text|::SCOPE_FIELD, "baseline_schema");
+    |text|::text_writer_number_u64(@mutable writer, @mutable scopes[..], out, "", "u16", |policy|::PACKAGE_POLICY_BASELINE_VERSION as u64);
+    |text|::text_writer_end(@mutable writer, out, "");
+    |text|::text_writer_scope(@mutable writer, @mutable scopes[..], out, "", |text|::SCOPE_FIELD, "package");
+    |text|::text_writer_bytes(@mutable writer, @mutable scopes[..], out, "", "fixed", package_digest);
+    |text|::text_writer_end(@mutable writer, out, "");
+    |text|::text_writer_scope(@mutable writer, @mutable scopes[..], out, "", |text|::SCOPE_FIELD, "target");
+    |text|::text_writer_bytes(@mutable writer, @mutable scopes[..], out, "", "string", target);
+    |text|::text_writer_end(@mutable writer, out, "");
+    |text|::text_writer_scope(@mutable writer, @mutable scopes[..], out, "", |text|::SCOPE_FIELD, "kind");
+    |text|::text_writer_tag(@mutable writer, @mutable scopes[..], out, "", "service_audit", |policy|::KIND_SERVICE_AUDIT);
+    |text|::text_writer_end(@mutable writer, out, "");
+    |text|::text_writer_scope(@mutable writer, @mutable scopes[..], out, "", |text|::SCOPE_FIELD, "initial_requires_decision");
+    |text|::text_writer_boolean(@mutable writer, @mutable scopes[..], out, "", true);
+    |text|::text_writer_end(@mutable writer, out, "");
+    |text|::text_writer_scope(@mutable writer, @mutable scopes[..], out, "", |text|::SCOPE_FIELD, "update_requires_decision");
+    |text|::text_writer_boolean(@mutable writer, @mutable scopes[..], out, "", true);
+    |text|::text_writer_end(@mutable writer, out, "");
+    |text|::text_writer_scope(@mutable writer, @mutable scopes[..], out, "", |text|::SCOPE_FIELD, "audit_recommended_when_present");
+    |text|::text_writer_boolean(@mutable writer, @mutable scopes[..], out, "", true);
+    |text|::text_writer_end(@mutable writer, out, "");
+    |text|::text_writer_scope(@mutable writer, @mutable scopes[..], out, "", |text|::SCOPE_FIELD, "audit_recommended_on_change");
+    |text|::text_writer_boolean(@mutable writer, @mutable scopes[..], out, "", true);
+    |text|::text_writer_end(@mutable writer, out, "");
+    |text|::text_writer_scope(@mutable writer, @mutable scopes[..], out, "", |text|::SCOPE_FIELD, "value");
+    |text|::text_writer_scope(@mutable writer, @mutable scopes[..], out, "", |text|::SCOPE_FIELD, "owner");
+
+    match toolchain {
+        true -> {
+            |text|::text_writer_tag(@mutable writer, @mutable scopes[..], out, "", "toolchain_source", 1u8);
+            |text|::text_writer_scope(@mutable writer, @mutable scopes[..], out, "", |text|::SCOPE_FIELD, "source_digest");
+            |text|::text_writer_bytes(@mutable writer, @mutable scopes[..], out, "", "fixed", owner);
+            |text|::text_writer_end(@mutable writer, out, "");
+        },
+        false -> {
+            |text|::text_writer_tag(@mutable writer, @mutable scopes[..], out, "", "package", 0u8);
+            |text|::text_writer_scope(@mutable writer, @mutable scopes[..], out, "", |text|::SCOPE_FIELD, "package");
+            |text|::text_writer_bytes(@mutable writer, @mutable scopes[..], out, "", "fixed", owner);
+            |text|::text_writer_end(@mutable writer, out, "");
+        }
+    };
+    |text|::text_writer_end(@mutable writer, out, "");
+    |text|::text_writer_scope(@mutable writer, @mutable scopes[..], out, "", |text|::SCOPE_FIELD, "path");
+    |text|::text_writer_bytes(@mutable writer, @mutable scopes[..], out, "", "string", path);
+    |text|::text_writer_end(@mutable writer, out, "");
+    |text|::text_writer_end(@mutable writer, out, "");
+
+    let status: u8 = |text|::text_writer_finish(writer, "");
+    transition status == |text|::TW_OK {
+        true -> writer.position,
+        false -> 0u64
+    }
+}
+
+machine append(
+    out: @mutable [u8],
+    offset: u64,
+    bytes: @[u8],
+    index: u64
+) -> bool8
+    requires index <= bytes.length
+    terminates by bytes.length - index
+{
+    match index < bytes.length && offset < out.length {
+        true -> {
+            out[offset] = bytes[index];
+        },
+        false -> {}
+    };
+    transition {
+        index == bytes.length -> true,
+        offset < out.length && index < bytes.length -> append(out, offset + 1u64, bytes, index + 1u64),
+        _ -> false
+    }
+}
+
+machine length_bytes(
+    length: u64
+) -> [u8; 8] {
+    [
+        ((length >> 0u64) & 255u64) as u8,
+        ((length >> 8u64) & 255u64) as u8,
+        ((length >> 16u64) & 255u64) as u8,
+        ((length >> 24u64) & 255u64) as u8,
+        ((length >> 32u64) & 255u64) as u8,
+        ((length >> 40u64) & 255u64) as u8,
+        ((length >> 48u64) & 255u64) as u8,
+        ((length >> 56u64) & 255u64) as u8
+    ]
+}
+
+public machine encode(
+    package_digest: @[u8],
+    target: @[u8],
+    toolchain: bool8,
+    owner: @[u8],
+    path: @[u8],
+    ordinal: u64,
+    arena: @mutable [u8]
+) -> ServiceRow {
+    let rejected: ServiceRow = ServiceRow { .. };
+    let tag: u8 = match toolchain {
+        true -> 1u8,
+        false -> 0u8
+    };
+    let schema: u16 = |policy|::PACKAGE_POLICY_ROW_VERSION;
+    let baseline: u16 = |policy|::PACKAGE_POLICY_BASELINE_VERSION;
+    let versions: [u8; 4] = [
+        (schema & 255u16) as u8,
+        (schema >> 8u16) as u8,
+        (baseline & 255u16) as u8,
+        (baseline >> 8u16) as u8
+    ];
+    let flags: [u8; 6] = [|policy|::KIND_SERVICE_AUDIT, 1u8, 1u8, 1u8, 1u8, tag];
+    let target_length: [u8; 8] = length_bytes(target.length);
+    let path_length: [u8; 8] = length_bytes(path.length);
+    // 25 magic + 4 schema + 32 package + 8 length, then target and 5 flags.
+    let result: ServiceRow = match package_digest.length == 32u64 && owner.length == 32u64 && target.length > 0u64 && path.length > 0u64 && arena.length >= 115u64
+            && target.length <= arena.length - 115u64 && path.length <= arena.length - 115u64 - target.length {
+        false -> rejected,
+        true -> {
+            let key: u64 = 74u64 + target.length;
+            let binary: u64 = 115u64 + target.length + path.length;
+            match binary <= arena.length && append(arena, 0u64, @MAGIC[..], 0u64) && append(arena, 25u64, @versions[..], 0u64) && append(
+                    arena,
+                    29u64,
+                    package_digest,
+                    0u64
+                ) && append(arena, 61u64, @target_length[..], 0u64) && append(arena, 69u64, target, 0u64) && append(
+                    arena,
+                    69u64 + target.length,
+                    @flags[..],
+                    0u64
+                ) && append(arena, key + 1u64, owner, 0u64) && append(arena, key + 33u64, @path_length[..], 0u64) && append(arena, key + 41u64, path, 0u64) {
+                false -> rejected,
+                true -> {
+                    let measured: u64 = render(package_digest, target, toolchain, owner, path, |text|::TW_MODE_MEASURE, @mutable arena[binary..]);
+                    let written: u64 = render(package_digest, target, toolchain, owner, path, |text|::TW_MODE_WRITE, @mutable arena[binary..]);
+                    match measured > 0u64 && measured == written && written <= arena.length - binary {
+                        false -> rejected,
+                        true ->
+                            ServiceRow {
+                                ok: true,
+                                key_start: key,
+                                text_start: binary,
+                                end: binary + written,
+                                value: |policy|::EncodedValue {
+                                    kind: |policy|::KIND_SERVICE_AUDIT,
+                                    key_id: ordinal,
+                                    key_bytes: binary - key,
+                                    measured_binary: binary,
+                                    emitted_binary: binary,
+                                    measured_text: measured,
+                                    emitted_text: written,
+                                    ..
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    };
+    result
+}
