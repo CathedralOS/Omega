@@ -361,6 +361,7 @@ public machine read_atomic_access(
 
 public machine read_packed_operation(
     bytes: @[u8],
+    arguments: @mutable [u64],
     cursor_position: @mutable |cursor|::Cursor,
     runtime_indices: @mutable |scalar|::RuntimeIndexPool,
     rt_rows: @mutable [|scalar|::RuntimeIndex],
@@ -379,13 +380,26 @@ public machine read_packed_operation(
                 && produced.qualifications.count == 0u32 && produced.projected_qualifications.count == 0u32 && produced.claims.count == 0u32;
             mutable rt: |scalar|::RuntimeIndex;
             mutable first_src: u64 = 0u64;
-            let args_ok: bool8 = match dest_ok {
+            let args_ok: bool8 = match dest_ok && operation.argument_start <= arguments.length && detail.count - 1u64 <= arguments.length - operation.argument_start {
                 false -> false,
-                true -> read_packed_operands(bytes, @mutable reader, locals, dest_place, @mutable rt, @mutable first_src, detail.count, 0u64)
+                true ->
+                    read_packed_operands(
+                        bytes,
+                        @mutable reader,
+                        locals,
+                        dest_place,
+                        @mutable rt,
+                        @mutable first_src,
+                        arguments,
+                        operation.argument_start,
+                        detail.count,
+                        0u64
+                    )
             };
             cursor_position.offset = reader.offset;
             operation.left = dest_place;
             operation.right = first_src;
+            operation.argument_count = detail.count - 1u64;
             operation.constant = detail.selector as u64;
             operation.constant_high = detail.immediate;
             args_ok && commit_runtime_obligations(runtime_indices, rt_rows, operation, rt)
@@ -400,6 +414,8 @@ public machine read_packed_operation(
         dest_place: u64,
         rt: @mutable |scalar|::RuntimeIndex,
         first_src: @mutable u64,
+        arguments: @mutable [u64],
+        start: u64,
         total: u64,
         idx: u64
     ) -> bool8
@@ -417,15 +433,22 @@ public machine read_packed_operation(
                     arg.place,
                     true
                 ) && accumulate_path_runtime_obligations(@arg.path, rt, 0u64);
-                match idx == 0u64 {
-                    true -> {
+                let slot: u64 = start +| (idx -| 1u64);
+                let recorded: bool8 = match {
+                    !ok_arg -> false,
+                    idx == 0u64 -> {
                         $first_src = arg.place;
+                        true
                     },
-                    false -> {}
+                    slot < arguments.length -> {
+                        arguments[slot] = arg.place;
+                        true
+                    },
+                    _ -> false
                 };
-                match ok_arg {
+                match recorded {
                     false -> false,
-                    true -> read_packed_operands(bytes, reader, locals, dest_place, rt, first_src, total, idx + 1u64)
+                    true -> read_packed_operands(bytes, reader, locals, dest_place, rt, first_src, arguments, start, total, idx + 1u64)
                 }
             }
         };

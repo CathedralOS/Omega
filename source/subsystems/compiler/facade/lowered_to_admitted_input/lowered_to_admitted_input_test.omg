@@ -1844,18 +1844,33 @@ public machine test_packed_register_classes(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    check_operand(bufs, true);
-    check_operand(bufs, false);
+    check_operand(bufs, true, false, false);
+    check_operand(bufs, false, false, false);
+    check_operand(bufs, true, true, false);
+    check_operand(bufs, true, true, true);
 
     machine check_operand(
         bufs: @mutable BridgeTestBufs,
-        readable: bool8
+        readable: bool8,
+        secret: bool8,
+        forbidden: bool8
     )
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
     {
         mutable program: |lowered_ir|::LoweredProgram = create_seeded_program();
-        let vector: u32 = push_array_type(@mutable program.types.pool, |lowered_types|::TYPE_U32, 4u64);
+        let lane: u32 = match secret {
+            true ->
+                push_pool_type(
+                    @mutable program.types.pool,
+                    |lowered_types|::TY_KIND_CLASSIFIED_SCALAR,
+                    |lowered_types|::TYPE_U32,
+                    |lowered_types|::SECRECY_MODALITY_SECRET,
+                    0u32
+                ),
+            false -> |lowered_types|::TYPE_U32
+        };
+        let vector: u32 = push_array_type(@mutable program.types.pool, lane, 4u64);
         let reference: u32 = push_pool_type(@mutable program.types.pool, |lowered_types|::TY_KIND_REFERENCE, vector, |lowered_types|::REF_ACCESS_SHARED, 0u32);
         let input: u32 = match readable {
             true -> reference,
@@ -1871,11 +1886,16 @@ public machine test_packed_register_classes(
         require_ok(|lowered_ir|::append_arg(@mutable program, row));
         let add: u32 = |lowered_ir|::pack_packed_op_meta(142u8, 8u8, 2u8);
         let sum: u32 = |lowered_ir|::append_inst(@mutable program, block, |lowered_ir|::OP_PACKED_OPERATION, vector, add, 1u32, 0u64);
-        require_ok(|lowered_ir|::append_arg(@mutable program, sum));
-        require_ok(|lowered_ir|::append_arg(@mutable program, row));
-        require_ok(|lowered_ir|::append_arg(@mutable program, shuffled));
-        let ternary: u32 = |lowered_ir|::pack_packed_op_meta(156u8, 1u8, 3u8);
-        _ = |lowered_ir|::append_inst(@mutable program, block, |lowered_ir|::OP_PACKED_OPERATION, vector, ternary, 3u32, 0u64);
+        match !secret || forbidden {
+            true -> {
+                require_ok(|lowered_ir|::append_arg(@mutable program, sum));
+                require_ok(|lowered_ir|::append_arg(@mutable program, row));
+                require_ok(|lowered_ir|::append_arg(@mutable program, shuffled));
+                let ternary: u32 = |lowered_ir|::pack_packed_op_meta(156u8, 1u8, 3u8);
+                _ = |lowered_ir|::append_inst(@mutable program, block, |lowered_ir|::OP_PACKED_OPERATION, vector, ternary, 3u32, 0u64);
+            },
+            false -> {}
+        };
         |lowered_ir|::set_block_terminator(@mutable program, block, |lowered_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
         _ = |lowered_ir|::append_machine(
             @mutable program,
@@ -1892,11 +1912,27 @@ public machine test_packed_register_classes(
         );
         mutable tables: |bridge|::AdmittedInputTables = create_tables();
         let status: u8 = |bridge|::lower_program_to_admitted(@program, 1u64, |target_profile|::PROFILE_LINUX_X64, @mutable tables);
-        match readable {
-            false -> {
+        match {
+            forbidden -> require_ok(status == |bridge|::BRIDGE_ERR_UNSUPPORTED_TARGET_OP),
+            secret -> {
+                require_ok(status == |bridge|::BRIDGE_OK);
+                let operations: @[|abstract_ir|::AdmittedOpInput] = |dynamic_buffer|::as_slice::<|abstract_ir|::AdmittedOpInput>(@tables.ad_ops);
+                match operations.length == 9u64 {
+                    false -> {
+                        crash Trap;
+                    },
+                    true -> {
+                        require_ok(!operations[0].packed_result_secret && operations[1].packed_result_secret && operations[2].packed_result_secret);
+                        require_ok(!operations[4].packed_result_secret && operations[5].packed_result_secret && operations[6].packed_result_secret
+                            && operations[7].packed_result_secret);
+                    }
+                };
+                verify_stage00_admits(@tables, bufs);
+            },
+            !readable -> {
                 require_ok(status == |bridge|::BRIDGE_ERR_INVALID_OPERAND);
             },
-            true -> {
+            _ -> {
                 require_ok(status == |bridge|::BRIDGE_OK);
                 let operations: @[|abstract_ir|::AdmittedOpInput] = |dynamic_buffer|::as_slice::<|abstract_ir|::AdmittedOpInput>(@tables.ad_ops);
                 match operations.length == 15u64 {

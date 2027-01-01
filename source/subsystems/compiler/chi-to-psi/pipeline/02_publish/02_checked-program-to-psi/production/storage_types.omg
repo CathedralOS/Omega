@@ -1290,9 +1290,14 @@ machine leaf(
     input: @mutable |canonical_publish|::CanonicalPublishInput
 ) -> Declaration {
     let array: bool8 = |typed_table|::type_kind(@typed.pool, ty) == |typed_table|::TY_KIND_ARRAY;
-    let element: u32 = match array {
+    let lane: u32 = match array {
         true -> |typed_table|::runtime_carrier(typed, |typed_table|::type_data_a(@typed.pool, ty)),
         false -> ty
+    };
+    let secret: bool8 = array && |typed_table|::secret_integer_lane(@typed.pool, lane);
+    let element: u32 = match secret {
+        true -> |typed_table|::type_data_a(@typed.pool, lane),
+        false -> lane
     };
     let extent: |typed_table|::FixedArrayLength = |typed_table|::array_length(@typed.pool, ty);
     let length: u64 = match extent {
@@ -1306,7 +1311,9 @@ machine leaf(
     let outcome: Declaration = match {
         !supported -> Declaration::Unsupported,
         _ -> {
-            let entry_id: u64 = |canonical_publish|::scalar_storage_type(input, scalar_type_for_type_id(typed, element), array, length);
+            mutable scalar: |scalar_body|::ScalarType = scalar_type_for_type_id(typed, element);
+            scalar.is_secret = secret;
+            let entry_id: u64 = |canonical_publish|::scalar_storage_type(input, scalar, array, length);
             match entry_id == 0 {
                 true -> Declaration::Full,
                 false -> Declaration::Ready { id: entry_id }

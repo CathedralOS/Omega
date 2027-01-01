@@ -274,6 +274,43 @@ pub fn check_x86_64_doit_instruction(
         }),
 
         // ── Fixed-slot frame loads & stores (address is static frame slot) ──
+        // Fixed-width integer SIMD and immediate lane permutations preserve flags.
+        Kind::PackedAddI16x8Reg
+        | Kind::PackedSubI16x8Reg
+        | Kind::PackedAddU8x16Reg
+        | Kind::PackedSubU8x16Reg
+        | Kind::PackedAddU32x4Reg
+        | Kind::PackedSubI32x4Reg
+        | Kind::PackedAddU64x2Reg
+        | Kind::PackedSubU64x2Reg
+        | Kind::PackedBitAndI16x8Reg
+        | Kind::PackedBitAndNotI16x8Reg
+        | Kind::PackedBitXorU64x2Reg
+        | Kind::PackedBitOrU8x16Reg
+        | Kind::PackedBitAndU8x16Reg
+        | Kind::PackedBitAndU32x4Reg
+        | Kind::PackedBitAndNotU32x4Reg
+        | Kind::PackedBitXorU32x4Reg
+        | Kind::PackedBitOrU32x4Reg
+        | Kind::PackedShiftRightArithmeticI16x8Reg { .. }
+        | Kind::PackedShiftRightArithmeticI32x4Reg { .. }
+        | Kind::PackedShiftLeftU32x4Reg { .. }
+        | Kind::PackedShiftRightLogicalU32x4Reg { .. }
+        | Kind::PackedShiftLeftI16x8Reg { .. }
+        | Kind::PackedShiftRightLogicalI16x8Reg { .. }
+        | Kind::PackedShiftLeftU64x2Reg { .. }
+        | Kind::PackedShiftRightLogicalU64x2Reg { .. }
+        | Kind::PackedShiftLeftBytesU8x16Reg { .. }
+        | Kind::PackedShiftRightBytesU8x16Reg { .. }
+        | Kind::PackedShuffleU32x4Reg { .. }
+        | Kind::PackedCopy128Reg
+        | Kind::PackedFromGpr64ZeroExtend
+        | Kind::PackedFromGpr64Pair
+        | Kind::PackedToGpr64
+        | Kind::PackedHighToGpr64
+        | Kind::PackedLoad128Frame { .. }
+        | Kind::PackedStore128Frame { .. } => Ok(X86DoitFlagsEffect::Unchanged),
+
         Kind::Load8Frame { .. }
         | Kind::Load16Frame { .. }
         | Kind::Load32Frame { .. }
@@ -284,7 +321,8 @@ pub fn check_x86_64_doit_instruction(
         | Kind::Store64 { .. } => Ok(X86DoitFlagsEffect::Unchanged),
 
         // ── Pointer-based loads & stores (address/index operands MUST be public)
-        Kind::Load8 { .. }
+        Kind::PackedLoad128 { .. }
+        | Kind::Load8 { .. }
         | Kind::Load16 { .. }
         | Kind::Load32 { .. }
         | Kind::Load64 { .. }
@@ -297,7 +335,7 @@ pub fn check_x86_64_doit_instruction(
             }
             Ok(X86DoitFlagsEffect::Unchanged)
         }
-        Kind::Store { .. } | Kind::Store64Pair { .. } => {
+        Kind::PackedStore128 { .. } | Kind::Store { .. } | Kind::Store64Pair { .. } => {
             if operand_is_secret(instruction, 0, &is_secret_reg) {
                 return reject(
                     SecretTimingViolationKind::SecretMemoryAddressing,
@@ -407,6 +445,57 @@ mod tests {
             clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::default(),
         }
+    }
+
+    #[test]
+    fn packed_secret_lanes_preserve_flags_and_require_public_addresses() {
+        use SelectedInstructionKind as Kind;
+        let secret = |register: VirtualRegisterId| register.0 == 1;
+        let inputs = [
+            (1, RegisterOperandAccess::Use),
+            (2, RegisterOperandAccess::Use),
+            (3, RegisterOperandAccess::Def),
+        ];
+        for kind in [
+            Kind::PackedAddU32x4Reg,
+            Kind::PackedBitXorU32x4Reg,
+            Kind::PackedBitOrU32x4Reg,
+        ] {
+            assert_eq!(
+                check_x86_64_doit_instruction(&inst(1, kind, &inputs), true, secret).unwrap(),
+                X86DoitFlagsEffect::Unchanged
+            );
+        }
+        for kind in [
+            Kind::PackedShiftLeftU32x4Reg { count: 7 },
+            Kind::PackedShuffleU32x4Reg { control: 27 },
+        ] {
+            assert_eq!(
+                check_x86_64_doit_instruction(
+                    &inst(2, kind, &[inputs[0], inputs[2]]),
+                    true,
+                    secret
+                )
+                .unwrap(),
+                X86DoitFlagsEffect::Unchanged
+            );
+        }
+        for kind in [Kind::PackedShiftLanesI16x8Reg, Kind::PackedAddF32x4Reg] {
+            assert_eq!(
+                check_x86_64_doit_instruction(&inst(3, kind, &inputs), false, |_| true)
+                    .unwrap_err()
+                    .kind,
+                SecretTimingViolationKind::UnadmittedSecretInstruction
+            );
+        }
+        let store = inst(4, Kind::PackedStore128 { byte_offset: 0 }, &inputs[..2]);
+        assert_eq!(
+            check_x86_64_doit_instruction(&store, false, secret)
+                .unwrap_err()
+                .kind,
+            SecretTimingViolationKind::SecretMemoryAddressing
+        );
+        assert!(check_x86_64_doit_instruction(&store, false, |register| register.0 == 2).is_ok());
     }
 
     #[test]

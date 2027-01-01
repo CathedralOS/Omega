@@ -255,6 +255,7 @@ public data PublishedStructuralCase [copy] {
 }
 
 public data PublishedStructuralTypeSpec [copy] {
+    secret_primitive: bool8;
     id: u64;
     name_start: u64;
     name_len: u64;
@@ -3804,6 +3805,10 @@ machine fixed_array_type(
         false -> {}
     };
     |identity|::append(@mutable text[..], @mutable writer, "named(name(");
+    match scalar.is_secret {
+        true -> |identity|::append(@mutable text[..], @mutable writer, "secret "),
+        false -> {}
+    };
     scalar_spelling(@mutable text[..], @mutable writer, scalar);
     |identity|::append(@mutable text[..], @mutable writer, "))");
     match element != 0 {
@@ -3816,7 +3821,7 @@ machine fixed_array_type(
     };
     let used: u64 = writer.length;
     let outcome: u64 = match writer.ok && used <= 64 {
-        true -> intern_storage_type(input, @text[0..used], publication_type(scalar), element, length, 0),
+        true -> intern_storage_type(input, @text[0..used], publication_type(scalar), scalar.is_secret, element, length, 0),
         false -> 0
     };
     outcome
@@ -3826,6 +3831,7 @@ machine intern_storage_type(
     input: @mutable CanonicalPublishInput,
     description: @[u8],
     scalar: |places|::ScalarTypeWire,
+    secret: bool8,
     element: u64,
     length: u64,
     slot: u64
@@ -3866,6 +3872,7 @@ machine intern_storage_type(
                         target_type: element,
                         array_length: length,
                         primitive_scalar: scalar,
+                        secret_primitive: secret && element == 0,
                         ..
                     };
                     input.structural_type_count = slot + 1;
@@ -3878,19 +3885,19 @@ machine intern_storage_type(
             let start: u64 = row.name_start;
             let size: u64 = row.name_len;
             let kind: bool8 = match element == 0 {
-                true -> row.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR && same_scalar_wire(row.primitive_scalar, scalar),
+                true -> row.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR && row.secret_primitive == secret && same_scalar_wire(row.primitive_scalar, scalar),
                 false -> row.shape_tag == |stype|::TAG_FIXED_ARRAY && row.target_type == element && row.array_length == length
             };
             match {
                 start > input.name_pool.length || size > input.name_pool.length - start -> 0,
-                size != description.length -> intern_storage_type(input, description, scalar, element, length, slot + 1),
+                size != description.length -> intern_storage_type(input, description, scalar, secret, element, length, slot + 1),
                 !kind || row.id != slot + 1 || row.owns_linear_claim || row.multiplicity != |decl_tags|::MULTIPLICITY_UNRESTRICTED ->
                     match |publication_lists|::bytes_equal(@input.name_pool[start..start + size], description, 0) {
                         true -> 0,
-                        false -> intern_storage_type(input, description, scalar, element, length, slot + 1)
+                        false -> intern_storage_type(input, description, scalar, secret, element, length, slot + 1)
                     },
                 |publication_lists|::bytes_equal(@input.name_pool[start..start + size], description, 0) -> row.id,
-                _ -> intern_storage_type(input, description, scalar, element, length, slot + 1)
+                _ -> intern_storage_type(input, description, scalar, secret, element, length, slot + 1)
             }
         }
     };
@@ -3919,7 +3926,7 @@ machine entry_scalar(
                         false -> 0,
                         true -> {
                             |publication_lists|::copy_bytes(@mutable name[..], 0, @input.name_pool[start..start + size], 0);
-                            intern_storage_type(input, @name[..size], scalar_spec_to_wire(spec), 0, 0, 0)
+                            intern_storage_type(input, @name[..size], scalar_spec_to_wire(spec), false, 0, 0, 0)
                         }
                     }
                 }
@@ -3953,8 +3960,8 @@ machine extent_record(
     let first: u64 = input.structural_field_count;
     let base: PublishedScalarSpec = PublishedScalarSpec { kind: SCALAR_KIND_ADDRESS, width: address_bits };
     let length: PublishedScalarSpec = PublishedScalarSpec { kind: SCALAR_KIND_UNSIGNED, width: 64 };
-    let address_id: u64 = intern_storage_type(input, "named(name(address))", scalar_spec_to_wire(base), 0, 0, 0);
-    let length_id: u64 = intern_storage_type(input, "named(name(u64))", scalar_spec_to_wire(length), 0, 0, 0);
+    let address_id: u64 = intern_storage_type(input, "named(name(address))", scalar_spec_to_wire(base), false, 0, 0, 0);
+    let length_id: u64 = intern_storage_type(input, "named(name(u64))", scalar_spec_to_wire(length), false, 0, 0, 0);
     let slot: u64 = input.structural_type_count;
     let outcome: u64 = match {
         address_id == 0 || length_id == 0 || slot >= input.structural_types.length -> 0,

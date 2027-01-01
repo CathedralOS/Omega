@@ -6,6 +6,21 @@ public data DataObliviousTimingModel [copy] {
     case Aarch64Dit;
 }
 
+public machine packed_integer_allowed(
+    integer_unary: bool8,
+    integer_binary: bool8,
+    selector: u8
+) -> bool8 {
+    // Psi packed selectors. Only immediate shifts and fixed shuffles,
+    // wrapping add/subtract and register bitwise operations are covered.
+    let unary: bool8 = selector == 0u8 || selector == 7u8 || selector == 20u8 || selector == 21u8 || (selector >= 23u8 && selector <= 26u8) || (selector >= 29u8
+        && selector <= 33u8);
+    let binary: bool8 = selector == 0u8 || selector == 1u8 || selector == 3u8 || (selector >= 6u8 && selector <= 8u8) || selector == 10u8 || selector == 15u8
+        || selector == 16u8 || selector == 18u8 || (selector >= 24u8 && selector <= 28u8) || selector == 33u8 || selector == 40u8 || selector == 41u8
+        || selector == 44u8 || (selector >= 72u8 && selector <= 75u8);
+    (integer_unary && unary) || (integer_binary && binary)
+}
+
 // Takes deployment-profile architecture tags, not selected opcode tags.
 public machine for_architecture(
     architecture: u8
@@ -103,6 +118,7 @@ public data TimingForm [copy] {
     case Multiply;
     case Bitwise;
     case ImmediateShift;
+    case PackedInteger;
     case ShiftLeft;
     case ShiftRightSigned;
     case ShiftRightUnsigned;

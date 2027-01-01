@@ -126,6 +126,7 @@ pub(super) fn lower_machine<'module>(
     }
 
     let lowered_blocks = super::assembly_adjacency::physical_blocks(machine, lowered_blocks)?;
+    let mut packed_types = Vec::new();
     let mut secret_values: Vec<semantic_vocabulary::ValueId> = Vec::new();
     for parameter in &machine.parameters {
         if parameter.secrecy == semantic_vocabulary::ScalarSecrecy::Secret {
@@ -148,11 +149,34 @@ pub(super) fn lower_machine<'module>(
                 && scalar_result.secrecy == semantic_vocabulary::ScalarSecrecy::Secret
             {
                 secret_values.push(scalar_result.id);
+            } else if matches!(
+                operation.kind,
+                terminal_psi::OperationKind::PackedIntegerUnary { .. }
+                    | terminal_psi::OperationKind::PackedIntegerBinary { .. }
+            ) {
+                let result = operation
+                    .result
+                    .structural()
+                    .ok_or(LoweringError::UnsupportedSecretOperation(operation.id))?;
+                let Some(terminal_psi::StructuralTypeShape::FixedArray { element, .. }) =
+                    type_index
+                        .find(result.structural_type)
+                        .map(|decl| &decl.shape)
+                else {
+                    return Err(LoweringError::UnsupportedSecretOperation(operation.id));
+                };
+                if terminal_semantics::scalar_qualifications::primitive_secrecy(module, *element)
+                    .is_secret()
+                {
+                    packed_types.push(result.structural_type);
+                }
             }
         }
     }
     secret_values.sort_unstable();
     secret_values.dedup();
+    packed_types.sort_unstable();
+    packed_types.dedup();
     let mut function = AbstractFunction {
         machine: machine.id,
         attachment: machine.attachment,
@@ -183,7 +207,10 @@ pub(super) fn lower_machine<'module>(
         blocks: lowered_blocks,
         place_facts: Default::default(),
         inlined_origins: abstract_operations::InlinedProvenanceOrigins::default(),
-        secret_values: secret_values.into(),
+        secret_values: abstract_operations::SecretValues {
+            scalars: secret_values.into(),
+            packed_types: packed_types.into(),
+        },
     };
     function.place_facts = abstract_operations::compute_function_place_facts_with_table(
         &function,

@@ -92,6 +92,23 @@ machine timing_twins(
 {
     seed_add_and_call(bufs, architecture);
     check_timing(bufs, 6u64, 0u32, 0u64);
+    bufs.si_instructions[0].register_class = |selected|::SEL_REG_CLASS_VEC128;
+    bufs.si_instructions[0].opcode = |machine_forms|::OP_PACKED_INTEGER_BINARY;
+    bufs.si_instructions[0].auxiliary_kind = 8u8;
+    check_timing(bufs, 14u64, 0u32, 0u64);
+    bufs.si_instructions[0].auxiliary_kind = 119u8;
+    check_timing(bufs, 4u64, 315u32, 0u64);
+    bufs.si_instructions[0].opcode = |machine_forms|::OP_PACKED_FLOAT_BINARY;
+    bufs.si_instructions[0].auxiliary_kind = 0u8;
+    check_timing(bufs, 8u64, 315u32, 0u64);
+    bufs.si_instructions[0].opcode = |machine_forms|::OP_PACKED_INTEGER_UNARY;
+    bufs.si_instructions[0].source_right_vreg = 0u16;
+    bufs.si_instructions[0].auxiliary_kind = 20u8;
+    bufs.si_instructions[0].immediate_value = 7u64;
+    check_timing(bufs, 10u64, 0u32, 0u64);
+    bufs.si_instructions[0].immediate_value = 32u64;
+    check_timing(bufs, 10u64, 315u32, 0u64);
+    seed_add_and_call(bufs, architecture);
     bufs.si_instructions[0].opcode = |machine_forms|::OP_SHR_U_RR;
     check_timing(bufs, 2u64, 0u32, 0u64);
     check_timing(bufs, 6u64, 312u32, 0u64);

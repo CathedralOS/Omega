@@ -1220,6 +1220,7 @@ public machine copy_call_arguments(
 }
 
 public data AdmittedOpInput [copy] {
+    packed_result_secret: bool8;
     literal: |literals|::Span;
     // Original machine-local Psi site. Auxiliary instructions have no site.
     psi_machine: u64;
@@ -1422,6 +1423,7 @@ public data AbstractBlockEntry [copy] {
 }
 
 public data AbstractOperationEntry [copy] {
+    packed_result_secret: bool8;
     wide: WideIntegerSpan;
     literal: |literals|::Span;
     // Original machine-local Psi site. Auxiliary instructions have no site.

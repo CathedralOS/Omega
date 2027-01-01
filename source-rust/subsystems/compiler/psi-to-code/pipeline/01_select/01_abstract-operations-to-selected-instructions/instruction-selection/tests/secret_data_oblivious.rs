@@ -136,7 +136,10 @@ fn build_and_select_secret_select(target: NativeTarget) -> selected_instructions
         }],
         place_facts: Default::default(),
         inlined_origins: Default::default(),
-        secret_values: std::sync::Arc::from([val(4), val(5), val(6), val(7)]),
+        secret_values: abstract_operations::SecretValues {
+            scalars: std::sync::Arc::from([val(4), val(5), val(6), val(7)]),
+            ..Default::default()
+        },
     };
 
     let abstract_plan = plan(
@@ -242,7 +245,8 @@ fn build_and_select_secret_select(target: NativeTarget) -> selected_instructions
     lowered.target = target;
     lowered.functions[0].graph.call_plan = call_plan;
     lowered.functions[0].graph.scalar_parameters = scalar_parameters.into();
-    lowered.functions[0].secret_values = std::sync::Arc::from([val(4), val(5), val(6), val(7)]);
+    lowered.functions[0].secret_values.scalars =
+        std::sync::Arc::from([val(4), val(5), val(6), val(7)]);
 
     let module = TerminalModule::for_entry(abstract_plan.entry);
     let interrupts = provider_cohorts::AdmittedInstalledInterruptCohort::empty(abstract_plan.psi);

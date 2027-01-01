@@ -105,6 +105,7 @@ pub use control_flow::{
     AbstractBlock, AbstractFunction, AbstractStructuralBinding,
     AbstractStructuralCasePayloadBinding, AbstractStructuralCaseSuccessor, AbstractSuccessor,
 };
+pub use operation_operands::values::SecretValues;
 pub mod values;
 pub use operation_operands::integer_arithmetic::{
     IntegerArithmetic, IntegerArithmeticOperator, IntegerOverflowPolicy, IntegerShiftDirection,

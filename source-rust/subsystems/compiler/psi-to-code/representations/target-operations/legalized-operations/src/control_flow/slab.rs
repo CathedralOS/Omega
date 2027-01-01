@@ -74,8 +74,8 @@ pub struct LegalizedSlab {
     pub cold_foreign_calls: Vec<Arc<LegalizedNormalizedForeignCall>>,
     pub cold_structural: Vec<LegalizedScalarInstructionKind>,
     pub wide_constants: Vec<IntegerValue>,
-    /// Sorted, deduplicated `ValueId`s whose Terminal Psi declaration carries `ScalarSecrecy::Secret`.
-    pub secret_values: Arc<[ValueId]>,
+    /// Secret scalar identities and packed lane types retained for selection.
+    pub secret_values: operation_operands::values::SecretValues,
 }
 
 impl LegalizedSlab {
@@ -86,7 +86,7 @@ impl LegalizedSlab {
 
     #[inline]
     pub fn is_secret_value(&self, value: ValueId) -> bool {
-        self.secret_values.binary_search(&value).is_ok()
+        self.secret_values.scalars.binary_search(&value).is_ok()
     }
 }
 

@@ -3,6 +3,19 @@
 use semantic_vocabulary::{ScalarType, ValueId};
 use terminal_psi::StructuralResultDeclaration;
 
+/// Sorted, unique identities. Structural lanes have no scalar ValueId.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SecretValues {
+    pub scalars: std::sync::Arc<[ValueId]>,
+    pub packed_types: std::sync::Arc<[semantic_vocabulary::StructuralTypeId]>,
+}
+
+impl SecretValues {
+    pub fn is_empty(&self) -> bool {
+        self.scalars.is_empty() && self.packed_types.is_empty()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AbstractParameter {
     pub value: ValueId,

@@ -8073,6 +8073,27 @@ public machine test_p2_effects_wiring_and_posix_kind21_twins()
     );
     assert_coord(!sf_bad.ok && sf_bad.detail_code == (|sf_chk|::SECRET_CONTROL as u32));
 
+    // A packed result must protect every input lane, and an unlisted selector must fail closed.
+    mutable arrays: [|sf_chk|::StorageType; 4] = zero_value::<[|sf_chk|::StorageType; 4]>();
+    arrays[0].shape = |sf_chk|::PRIMITIVE;
+    arrays[0].carrier = 7u32;
+    arrays[1] = arrays[0];
+    arrays[1].secret = true;
+    arrays[2].shape = |sf_chk|::ARRAY;
+    arrays[3].shape = |sf_chk|::ARRAY;
+    arrays[3].element = 1u64;
+    let inputs: [|sf_chk|::StorageArgument; 2] = [
+        |sf_chk|::StorageArgument { root: 2u64, access: |sf_chk|::SHARED, .. },
+        |sf_chk|::StorageArgument { root: 3u64, access: |sf_chk|::SHARED, .. }
+    ];
+    mutable packed_sites: [|sf_chk|::FlowSite; 1] = [|sf_chk|::FlowSite { kind: |sf_chk|::PACKED_INTEGER_BINARY, packed_selector_id: 9u16, storage_end: 2u64, has_storage: true, result_type: 3u64,.. }];
+    assert_coord(|ef_chk|::verify_secret_flow_sites(@packed_sites[..], @cls_ops[..], @inputs[..], @arrays[..], @empty_fields[..], @empty_segs[..], 7u32, 1u32).ok);
+    packed_sites[0].result_type = 2u64;
+    assert_coord(!|ef_chk|::verify_secret_flow_sites(@packed_sites[..], @cls_ops[..], @inputs[..], @arrays[..], @empty_fields[..], @empty_segs[..], 7u32, 1u32).ok);
+    packed_sites[0].result_type = 3u64;
+    packed_sites[0].packed_selector_id = 256u16;
+    assert_coord(!|ef_chk|::verify_secret_flow_sites(@packed_sites[..], @cls_ops[..], @inputs[..], @arrays[..], @empty_fields[..], @empty_segs[..], 7u32, 1u32).ok);
+
     // --- 2. Operational waiting-contract twins ---
     // Mode 0 (positive): suspends! owner calls suspends! callee -> OK
     // Mode 1 (negative): suspends! owner returns without suspending -> MUST_SUSPEND

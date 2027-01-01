@@ -114,6 +114,12 @@ impl SelectedPayloads {
         {
             return;
         }
+        if let Some(word) = std::sync::Arc::get_mut(&mut self.secret_registers)
+            .and_then(|words| words.get_mut(word_index))
+        {
+            *word |= bit_mask;
+            return;
+        }
         let mut words = self.secret_registers.to_vec();
         if words.len() <= word_index {
             words.resize(word_index + 1, 0);

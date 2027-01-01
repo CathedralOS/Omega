@@ -32,10 +32,32 @@ machine is_secret(
     register != 0u64 && index < words.length && (words[index] & (1u64 << (register & 63u64))) != 0u64
 }
 
+machine packed_timing_form(
+    row: @|selected|::SelectedInstructionEntry
+) -> |timing|::TimingForm {
+    let selector: u8 = row.auxiliary_kind;
+    let admitted: bool8 = |timing|::packed_integer_allowed(
+        row.opcode == |forms|::OP_PACKED_INTEGER_UNARY,
+        row.opcode == |forms|::OP_PACKED_INTEGER_BINARY,
+        selector
+    );
+    let valid: bool8 = admitted && row.register_class == |selected|::SEL_REG_CLASS_VEC128 && |forms|::valid_packed_selector(
+        row.opcode,
+        selector,
+        row.immediate_value
+    );
+    transition valid {
+        true -> |timing|::TimingForm::PackedInteger,
+        false -> |timing|::TimingForm::Unknown
+    }
+}
+
 machine timing_form(
     row: @|selected|::SelectedInstructionEntry
 ) -> |timing|::TimingForm {
     let outcome: |timing|::TimingForm = match row.opcode {
+        |forms|::OP_PACKED_INTEGER_UNARY -> packed_timing_form(row),
+        |forms|::OP_PACKED_INTEGER_BINARY -> packed_timing_form(row),
         |forms|::OP_MOV_IMM64 -> |timing|::TimingForm::Move,
         |forms|::OP_COPY_I64 -> |timing|::TimingForm::Move,
         |forms|::OP_ZEXT_U8 -> |timing|::TimingForm::Move,
