@@ -8689,7 +8689,8 @@ machine check_entry_point_obligation_loans(
             true -> phase_ok(),
             false -> {
                 let right_row: |lp_obl|::ObligationRow = obl_rows[obl_start + other_cursor];
-                let step: PhaseCheckResult = match right_row.kind == |lp_obl|::OBL_LOAN && right_row.primary_id > 0u64 {
+                let step: PhaseCheckResult = match right_row.kind == |lp_obl|::OBL_LOAN && right_row.created_at.kind == |lp_obl|::PT_BLOCK_ENTRY
+                        && right_row.primary_id > 0u64 {
                     false -> phase_ok(),
                     true -> {
                         let right_loc: |kis|::LocatedPoint = |kis|::graph_locate_point(graph, right_row.created_at);
@@ -8736,7 +8737,7 @@ machine check_entry_point_obligation_loans(
             true -> phase_ok(),
             false -> {
                 let row: |lp_obl|::ObligationRow = obl_rows[obl_start + cursor];
-                let step: PhaseCheckResult = match row.kind == |lp_obl|::OBL_LOAN && row.primary_id > 0u64 {
+                let step: PhaseCheckResult = match row.kind == |lp_obl|::OBL_LOAN && row.created_at.kind == |lp_obl|::PT_BLOCK_ENTRY && row.primary_id > 0u64 {
                     false -> phase_ok(),
                     true -> {
                         let left_loc: |kis|::LocatedPoint = |kis|::graph_locate_point(graph, row.created_at);
@@ -8782,27 +8783,61 @@ machine check_entry_point_obligation_loans(
                         let open_loc: |kis|::LocatedPoint = |kis|::graph_locate_point(graph, row.created_at);
                         let exact: u32 = u64_to_u32_clamped(row.primary_id);
                         let place_loc: |sb_loc|::Location = |sb_loc|::describe(@wave_tables.places, exact);
-                        let place_ok: bool8 = row.primary_id > 0u64 && (|lp_bind|::place_table_len(@wave_tables.places) == 0u64 || place_loc.exact != 0u32);
-                        let close_op: u64 = row.secondary_id;
-                        let in_span: bool8 = close_op > 0u64 && close_op > inst_base && (close_op - inst_base) <= inst_span && close_op <= insts.length;
-                        let ordered: bool8 = row.created_at.kind == |lp_obl|::PT_BLOCK_ENTRY || (row.created_at.kind == |lp_obl|::PT_AFTER_OPERATION
-                            && close_op > row.created_at.primary_id);
-                        let restores_field: bool8 = match !in_span {
-                            false -> {
-                                let close_inst: |lp_ir|::LoweredInst = insts[close_op - 1u64];
-                                let target_field: u64 = match place_loc.exact != 0u32 && place_loc.depth > 0u64 {
-                                    true -> place_first_field_segment(@wave_tables.places, exact),
-                                    false -> 18446744073709551615u64
-                                };
-                                match {
-                                    close_inst.op == |lp_ir|::OP_STORE_LOCAL -> true,
-                                    close_inst.op == |lp_ir|::OP_FIELD_WRITE -> target_field == 18446744073709551615u64 || close_inst.imm_u64 == target_field,
-                                    _ -> false
+                        let has_places: bool8 = |lp_bind|::place_table_len(@wave_tables.places) > 0u64;
+                        let window_ok: bool8 = match {
+                            // Stage 05 loan-linked restoration window (`wave_obligations/builder.omg`):
+                            // `primary_id = resolved_place` (0 for anonymous/temp borrow),
+                            // `secondary_id = loan_obl` (1-based index of paired `OBL_LOAN` in machine span),
+                            // `aux_id = inst_id` (opening borrow/upgrade instruction).
+                            row.created_at.kind == |lp_obl|::PT_AFTER_OPERATION && row.aux_id != 0u64 -> {
+                                let open_inst_ok: bool8 = row.aux_id > inst_base && (row.aux_id - inst_base) <= inst_span && row.aux_id <= insts.length;
+                                let loan_obl: u64 = row.secondary_id;
+                                let loan_in_machine: bool8 = loan_obl > obl_start && (loan_obl - obl_start) <= obl_len && loan_obl <= obl_rows.length;
+                                match open_inst_ok && loan_in_machine {
+                                    false -> false,
+                                    true -> {
+                                        let loan_row: |lp_obl|::ObligationRow = obl_rows[loan_obl - 1u64];
+                                        let loan_exact: u32 = u64_to_u32_clamped(loan_row.primary_id);
+                                        let place_matches: bool8 = match row.primary_id == 0u64 {
+                                            true -> loan_row.primary_id == 0u64,
+                                            false ->
+                                                (!has_places || place_loc.exact != 0u32) && loan_row.primary_id > 0u64 && (!has_places || place_ids_overlap_with_structure(
+                                                    @wave_tables.places,
+                                                    exact,
+                                                    loan_exact
+                                                ))
+                                        };
+                                        loan_row.kind == |lp_obl|::OBL_LOAN && place_matches
+                                    }
                                 }
                             },
-                            true -> false
+                            // Entry-point closing-op restoration window (`PT_BLOCK_ENTRY`, `aux_id == 0`):
+                            // `secondary_id` is the closing `OP_STORE_LOCAL` or matching `OP_FIELD_WRITE`.
+                            row.created_at.kind == |lp_obl|::PT_BLOCK_ENTRY && row.aux_id == 0u64 -> {
+                                let place_ok: bool8 = row.primary_id > 0u64 && (!has_places || place_loc.exact != 0u32);
+                                let close_op: u64 = row.secondary_id;
+                                let in_span: bool8 = close_op > 0u64 && close_op > inst_base && (close_op - inst_base) <= inst_span && close_op <= insts.length;
+                                let restores_field: bool8 = match !in_span {
+                                    false -> {
+                                        let close_inst: |lp_ir|::LoweredInst = insts[close_op - 1u64];
+                                        let target_field: u64 = match place_loc.exact != 0u32 && place_loc.depth > 0u64 {
+                                            true -> place_first_field_segment(@wave_tables.places, exact),
+                                            false -> 18446744073709551615u64
+                                        };
+                                        match {
+                                            close_inst.op == |lp_ir|::OP_STORE_LOCAL -> true,
+                                            close_inst.op == |lp_ir|::OP_FIELD_WRITE ->
+                                                target_field == 18446744073709551615u64 || close_inst.imm_u64 == target_field,
+                                            _ -> false
+                                        }
+                                    },
+                                    true -> false
+                                };
+                                place_ok && in_span && restores_field
+                            },
+                            _ -> false
                         };
-                        match place_ok && in_span && ordered && restores_field {
+                        match window_ok {
                             true -> phase_ok(),
                             false -> phase_fail(LOAN_PHASE_ERR_WINDOW_OPEN, open_loc.block_slot, open_loc.position, ((cursor +| 1u64) & 4294967295u64) as u32)
                         }

@@ -6297,3 +6297,165 @@ machine test_field_read_data_invariant_interval_restoration_twins()
         pool.count = 20u32;
     }
 }
+
+// Stage 05 loan-linked `OBL_RESTORATION_WINDOW` regression twins (`#30854` hotfix):
+// Stage 05 (`wave_obligations/builder.omg:14037`) emits `OBL_RESTORATION_WINDOW` with
+// `primary_id = resolved_place`, `secondary_id = loan_obl` (1-based `OBL_LOAN` row index),
+// `aux_id = inst_id`, `created_at = PT_AFTER_OPERATION(inst_id)`.
+// - mode 0 (POSITIVE): valid Stage 05 mutable borrow (`OBL_LOAN` + paired `OBL_RESTORATION_WINDOW`
+//   with `secondary_id == loan_obl`) -> ADMITTED.
+// - mode 1 (POSITIVE): anonymous/temp mutable borrow (`primary_id == 0` on both `OBL_LOAN` and
+//   `OBL_RESTORATION_WINDOW`) -> ADMITTED.
+// - mode 2 (NEGATIVE): broken `OBL_RESTORATION_WINDOW` with `secondary_id == 0` -> REFUSED (`CHECK_REFUSAL_DOMAIN_RESTORATION`).
+// - mode 3 (NEGATIVE): broken `OBL_RESTORATION_WINDOW` whose paired `OBL_LOAN` targets disjoint sibling `a.y` -> REFUSED.
+machine test_stage05_loan_linked_restoration_window_twins()
+    satisfies EffectsAndSyncGateTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    run_s5_window_case(0u8, true, |cverdict|::CHECK_REFUSAL_NONE);
+    run_s5_window_case(1u8, true, |cverdict|::CHECK_REFUSAL_NONE);
+    run_s5_window_case(2u8, false, |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+    run_s5_window_case(3u8, false, |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+
+    machine run_s5_window_case(
+        mode: u8,
+        expect_admitted: bool8,
+        expected_refusal: u8
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        match |lp_ir|::lowered_program_create() {
+            |lp_ir|::LoweredProgramCreateOutcome::Failed -> assert_coord(false),
+            |lp_ir|::LoweredProgramCreateOutcome::Ok { program as prog_init } -> run_s5_window_owned(mode, expect_admitted, expected_refusal, move prog_init)
+        };
+    }
+
+    machine run_s5_window_owned(
+        mode: u8,
+        expect_admitted: bool8,
+        expected_refusal: u8,
+        prog_init: |lp_ir|::LoweredProgram
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        mutable program: |lp_ir|::LoweredProgram = move prog_init;
+        run_s5_window_body(mode, expect_admitted, expected_refusal, @mutable program);
+        |lp_ir|::lowered_program_release(move program);
+    }
+
+    machine run_s5_window_body(
+        mode: u8,
+        expect_admitted: bool8,
+        expected_refusal: u8,
+        program: @mutable |lp_ir|::LoweredProgram
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        |lp_ir|::init_lowered_program(program);
+        let l_a: u32 = |lp_ir|::append_local(program, 1u32, |lp_ty|::TYPE_U64, true, true);
+        let b0: u32 = |lp_ir|::append_block(program);
+
+        |lp_ir|::begin_block_insts(program, b0);
+        let op_la: u32 = |lp_ir|::append_inst(program, b0, |lp_ir|::OP_LOAD_LOCAL, |lp_ty|::TYPE_U64, l_a, 0u32, 0u64);
+        let op_bor: u32 = |lp_ir|::append_inst(program, b0, |lp_ir|::OP_BORROW, |lp_ty|::TYPE_U64, op_la, |lp_ty|::REF_ACCESS_MUTABLE, 0u64);
+        |lp_ir|::set_block_terminator(program, b0, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+
+        _ = |lp_ir|::append_machine(
+            program,
+            |lp_ir|::LoweredMachine {
+                sym_id: 414u32,
+                spec_id: 414u32,
+                param_start: 0u32,
+                param_count: 1u32,
+                return_type: |lp_ty|::TYPE_UNIT,
+                entry_block: b0,
+                block_start: 0u32,
+                block_count: 1u32,
+                local_start: 0u32,
+                local_count: 1u32,
+                assembly_verbatim: false
+            }
+        );
+
+        let p_a: u32 = |lp_bind|::place_table_intern_root(@mutable program.wave_tables.places, 1u32);
+        let p_ax: u32 = |lp_bind|::place_table_intern_projection(
+            @mutable program.wave_tables.places,
+            p_a,
+            |lp_bind|::PlaceSegment { kind: |lp_bind|::SEG_FIELD, value: 1u64 }
+        );
+        let p_ay: u32 = |lp_bind|::place_table_intern_projection(
+            @mutable program.wave_tables.places,
+            p_a,
+            |lp_bind|::PlaceSegment { kind: |lp_bind|::SEG_FIELD, value: 2u64 }
+        );
+        assert_coord(p_a != 0u32 && p_ax != 0u32 && p_ay != 0u32);
+
+        let pt_after: |lp_obl|::ProgramPoint = |lp_obl|::ProgramPoint {
+            kind: |lp_obl|::PT_AFTER_OPERATION,
+            primary_id: op_bor as u64,
+            action_ordinal: 0u32
+        };
+        let loan_place: u64 = match mode {
+            1u8 -> 0u64,
+            3u8 -> p_ay as u64,
+            _ -> p_ax as u64
+        };
+        let loan_obl: u32 = |lp_obl|::obligation_table_push(
+            @mutable program.wave_tables.obligations,
+            |lp_obl|::ObligationRow {
+                kind: |lp_obl|::OBL_LOAN,
+                primary_id: loan_place,
+                secondary_id: op_bor as u64,
+                aux_tag: |lp_obl|::LENDER_OWNER,
+                aux_id: 0u64,
+                created_at: pt_after
+            }
+        );
+        assert_coord(loan_obl != 0u32);
+        let win_place: u64 = match mode == 1u8 {
+            true -> 0u64,
+            false -> p_ax as u64
+        };
+        let win_sec: u64 = match mode == 2u8 {
+            true -> 0u64,
+            false -> loan_obl as u64
+        };
+        assert_coord(|lp_obl|::obligation_table_push(
+            @mutable program.wave_tables.obligations,
+            |lp_obl|::ObligationRow {
+                kind: |lp_obl|::OBL_RESTORATION_WINDOW,
+                primary_id: win_place,
+                secondary_id: win_sec,
+                aux_tag: 0u8,
+                aux_id: op_bor as u64,
+                created_at: pt_after
+            }
+        ) != 0u32);
+        assert_coord(push_return_edge(@mutable program.wave_tables, b0) != 0u32);
+        assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+            @mutable program.symbolic_catalog.machine_spans,
+            |prep|::empty_machine_contract_span(1u32)
+        ));
+        assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineWaveSpan>(
+            @mutable program.wave_tables.machine_spans,
+            |sym_tables|::MachineWaveSpan {
+                machine_id: 1u32,
+                place_start: 0u32,
+                place_len: 3u32,
+                edge_start: 0u32,
+                edge_len: 1u32,
+                obligation_start: 0u32,
+                obligation_len: 2u32,
+                ..
+            }
+        ));
+
+        program.wave_start = 0u32;
+        program.wave_end = 1u32;
+        run_single_wave_expect(@$program, expect_admitted, expected_refusal);
+    }
+}
