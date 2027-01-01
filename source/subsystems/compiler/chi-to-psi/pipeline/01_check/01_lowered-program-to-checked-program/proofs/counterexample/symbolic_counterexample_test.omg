@@ -303,7 +303,7 @@ public machine test_symbolic_bit_lowering_fields_and_mask_union_twins()
                 u64_int,
                 @empty_segs[..]
             );
-            let read_leaf: u32 = |sa|::symbolic_arena_intern_scalar_structural_read(@mutable arena, 2u64, u64_sc, @read_steps[..]);
+            let read_leaf: u32 = |sa|::symbolic_arena_intern_scalar_structural_read(@mutable arena, |st|::PLACE_VERSION_CURRENT, 2u64, u64_sc, @read_steps[..]);
             let bool_field: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
                 @mutable arena,
                 |st|::SCALAR_KIND_BOOLEAN_FIELD,

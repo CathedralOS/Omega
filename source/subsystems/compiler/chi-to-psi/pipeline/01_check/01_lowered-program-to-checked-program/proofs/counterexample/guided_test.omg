@@ -210,6 +210,35 @@ public machine test_guided_masked_bits_and_contradictions()
             let impossible: [u32; 2] = [required, excluded];
             let bottom: u32 = |symbolic|::symbolic_arena_intern_falsehood(@mutable arena);
             check_model(@arena, @impossible[..], @empty[..], bottom, false, 0u64, 0u128);
+            let variable: u32 = |symbolic|::symbolic_arena_intern_scalar_value(@mutable arena, 2u32, scalar_type);
+            let shared: u32 = |symbolic|::symbolic_arena_intern_scalar_binary(
+                @mutable arena,
+                |terms|::SCALAR_KIND_INTEGER_BITWISE_AND,
+                first,
+                variable,
+                integer_type
+            );
+            let clear: u32 = |symbolic|::symbolic_arena_intern_scalar_relation(@mutable arena, |symbolic|::PROP_NODE_EQUAL, shared, zero);
+            let masked_bits: u32 = |symbolic|::symbolic_arena_intern_scalar_relation(@mutable arena, |symbolic|::PROP_NODE_EQUAL, shared, bits);
+            let shared_premises: [u32; 1] = [masked_bits];
+            // Each operand may have extra bits. Only the intersection is fixed.
+            mutable assignments: [|guided|::Assignment; 4];
+            mutable clauses: [|guided|::Clause; 16];
+            let witness: |guided|::SearchResult = |guided|::find_guided_scalar_counterexample(
+                @arena,
+                @shared_premises[..],
+                @empty[..],
+                clear,
+                false,
+                @mutable assignments[..],
+                2u64,
+                @mutable clauses[..]
+            );
+            expect(witness.found && witness.trials <= 2u32);
+            expect((assignments[1].raw & assignments[2].raw) == 10u128);
+            let absent: u32 = |symbolic|::symbolic_arena_intern_scalar_relation(@mutable arena, |symbolic|::PROP_NODE_EQUAL, variable, zero);
+            let no_mask: [u32; 1] = [absent];
+            check_model(@arena, @no_mask[..], @empty[..], clear, false, 0u64, 0u128);
             |symbolic|::symbolic_arena_release(move arena);
         }
     };
@@ -732,6 +761,33 @@ public machine test_guided_shifted_fields()
             let premises: [u32; 1] = [required];
             check_model(@arena, @premises[..], @empty[..], wrong, true, 1u64, 16u128);
             check_model(@arena, @premises[..], @empty[..], required, false, 0u64, 0u128);
+            // A literal on the left and a second extraction must refer to
+            // the same original bits as the direct shift.
+            let twice: u32 = |symbolic|::symbolic_arena_intern_scalar_binary(@mutable arena, |terms|::SCALAR_KIND_EXACT_SHIFT_RIGHT, first, two, pair);
+            let again: u32 = |symbolic|::symbolic_arena_intern_scalar_binary(@mutable arena, |terms|::SCALAR_KIND_EXACT_SHIFT_RIGHT, twice, two, pair);
+            let reversed: u32 = |symbolic|::symbolic_arena_intern_scalar_binary(
+                @mutable arena,
+                |terms|::SCALAR_KIND_INTEGER_BITWISE_AND,
+                mask,
+                again,
+                integer_type
+            );
+            let nested: u32 = |symbolic|::symbolic_arena_intern_scalar_binary(
+                @mutable arena,
+                |terms|::SCALAR_KIND_INTEGER_BITWISE_AND,
+                reversed,
+                one,
+                integer_type
+            );
+            let nested_one: u32 = |symbolic|::symbolic_arena_intern_scalar_relation(@mutable arena, |symbolic|::PROP_NODE_EQUAL, one, nested);
+            let nested_premises: [u32; 1] = [nested_one];
+            check_model(@arena, @nested_premises[..], @empty[..], wrong, true, 1u64, 16u128);
+            let conflict: [u32; 2] = [nested_one, wrong];
+            check_model(@arena, @conflict[..], @empty[..], required, false, 0u64, 0u128);
+            let plain: u32 = |symbolic|::symbolic_arena_intern_scalar_relation(@mutable arena, |symbolic|::PROP_NODE_EQUAL, again, two);
+            let plain_premises: [u32; 1] = [plain];
+            check_model(@arena, @plain_premises[..], @empty[..], required, true, 1u64, 32u128);
+            check_model(@arena, @plain_premises[..], @empty[..], wrong, false, 0u64, 0u128);
             |symbolic|::symbolic_arena_release(move arena);
         }
     };

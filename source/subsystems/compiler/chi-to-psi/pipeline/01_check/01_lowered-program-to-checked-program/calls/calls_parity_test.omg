@@ -346,6 +346,30 @@ machine refinement_and_external_twins()
                     expect(|contracts|::check_deferred_callback_crashes(required, supplied, @routes[..]));
                     routes[0].unconditional = false;
                     expect(!|contracts|::check_deferred_callback_crashes(required, supplied, @routes[..]));
+                    routes[0].unconditional = true;
+                    routes[0].cause = |lowered|::CRASH_ABORT;
+                    expect(!|contracts|::check_deferred_callback_crashes(required, supplied, @routes[..]));
+                    routes[1].cause = |lowered|::CRASH_ABORT;
+                    expect(|contracts|::check_deferred_callback_crashes(required, supplied, @routes[..]));
+                    mutable mixed: [|lowered|::LoweredCrashRoute; 4] = [
+                        routes[1],
+                        |lowered|::LoweredCrashRoute {
+                            machine_id: 1,
+                            cause: |lowered|::CRASH_TRAP,
+                            unconditional: true,
+                            ..
+                        },
+                        |lowered|::LoweredCrashRoute { machine_id: 2, cause: |lowered|::CRASH_TRAP, .. },
+                        routes[0]
+                    ];
+                    expect(|contracts|::check_deferred_callback_crashes(required, supplied, @mixed[..]));
+                    expect(!|contracts|::check_deferred_callback_crashes(required, supplied, @mixed[..3]));
+                    mixed[0].cause = 3;
+                    mixed[3].cause = 3;
+                    expect(!|contracts|::check_deferred_callback_crashes(required, supplied, @mixed[..]));
+                    supplied.open_crashes = true;
+                    expect(!|contracts|::check_deferred_callback_crashes(required, supplied, @routes[..]));
+                    supplied.open_crashes = false;
                     supplied.contract.requires_start = 2;
                     expect(!refines(@mutable pool, @catalog, required, supplied));
                     expect(!|contracts|::admit(@mutable pool, @catalog, required, supplied, @services[..], @services[..], 2));

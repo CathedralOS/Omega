@@ -1655,6 +1655,107 @@ public machine test_ieee_float_and_meaning_and_conversion_transport()
     let exact_prop: |model|::PropositionNode = read_prop_node(@workspace.props[..], integer_float_exact_result.result_node_index);
     assert_true(read_term_node(@workspace.terms[..], exact_prop.left_index).value_id == 11u64);
 
+    // A conversion can cite just a premise, or a premise and a computed proof.
+    // Put the root first so both child handles must move during transport.
+    mutable conversion_proofs: [|model|::ProofNodeRecord; 3];
+    conversion_proofs[0].rule_kind = |model|::PROOF_RULE_FLOAT_INTEGER_CONVERSION;
+    conversion_proofs[0].conclusion_prop_index = 2;
+    conversion_proofs[0].first_child_proof = 1;
+    conversion_proofs[0].second_child_proof = 2;
+    conversion_proofs[0].has_optional_child = true;
+    conversion_proofs[1] = make_assumption_proof(0, 0);
+    conversion_proofs[2].rule_kind = |model|::PROOF_RULE_PRIMITIVE;
+    conversion_proofs[2].conclusion_prop_index = 2;
+    mutable proof_workspace: ProofDagWorkspace;
+    mutable proof_policy: |model|::TransportPolicy = swap_policy;
+    proof_policy.assumption_index_offset = 1;
+    proof_policy.evidence_assumption_count = 1;
+    proof_policy.target_assumption_count = 2;
+    let no_substitutions: [|model|::ExplicitAssumptionSubstitution; 0] = [];
+    let no_axioms: [|model|::ExplicitAxiomMapping; 0] = [];
+    let no_literals: [|model|::AffineLiteralAxiomSlot; 0] = [];
+    let no_indices: [u64; 0] = [];
+    let both: |model|::NodeTransportResult = run_transport_proof_dag(
+        proof_policy,
+        @dummy_state,
+        @shift_map[..],
+        @no_substitutions[..],
+        @no_axioms[..],
+        @source_terms[..],
+        @source_maths[..0],
+        @source_props[..],
+        @conversion_proofs[..],
+        @no_indices[..],
+        @no_indices[..],
+        @no_literals[..],
+        0,
+        @mutable proof_workspace,
+        make_zero_counts()
+    );
+    assert_true(both.status == |model|::STATUS_OK && both.counts.proof_node_count == 3);
+    let moved: |model|::ProofNodeRecord = read_proof_node(@proof_workspace.proofs[..], both.result_node_index);
+    assert_true(moved.has_optional_child && moved.first_child_proof != moved.second_child_proof);
+    let premise: |model|::ProofNodeRecord = read_proof_node(@proof_workspace.proofs[..], moved.first_child_proof);
+    assert_true(premise.rule_kind == |model|::PROOF_RULE_ASSUMPTION && premise.cited_index == 1);
+    assert_true(read_proof_node(@proof_workspace.proofs[..], moved.second_child_proof).rule_kind == |model|::PROOF_RULE_PRIMITIVE);
+    let missing: |model|::NodeTransportResult = run_transport_proof_dag(
+        proof_policy,
+        @dummy_state,
+        @shift_map[..],
+        @no_substitutions[..],
+        @no_axioms[..],
+        @source_terms[..],
+        @source_maths[..0],
+        @source_props[..],
+        @conversion_proofs[..2],
+        @no_indices[..],
+        @no_indices[..],
+        @no_literals[..],
+        0,
+        @mutable proof_workspace,
+        make_zero_counts()
+    );
+    assert_true(missing.status == |model|::STATUS_UNMAPPED_NODE);
+    conversion_proofs[0].has_optional_child = false;
+    let single: |model|::NodeTransportResult = run_transport_proof_dag(
+        proof_policy,
+        @dummy_state,
+        @shift_map[..],
+        @no_substitutions[..],
+        @no_axioms[..],
+        @source_terms[..],
+        @source_maths[..0],
+        @source_props[..],
+        @conversion_proofs[..2],
+        @no_indices[..],
+        @no_indices[..],
+        @no_literals[..],
+        0,
+        @mutable proof_workspace,
+        make_zero_counts()
+    );
+    assert_true(single.status == |model|::STATUS_OK && single.counts.proof_node_count == 2);
+    assert_true(!read_proof_node(@proof_workspace.proofs[..], single.result_node_index).has_optional_child);
+    conversion_proofs[1].rule_kind = 255u8;
+    let unknown: |model|::NodeTransportResult = run_transport_proof_dag(
+        proof_policy,
+        @dummy_state,
+        @shift_map[..],
+        @no_substitutions[..],
+        @no_axioms[..],
+        @source_terms[..],
+        @source_maths[..0],
+        @source_props[..],
+        @conversion_proofs[..2],
+        @no_indices[..],
+        @no_indices[..],
+        @no_literals[..],
+        0,
+        @mutable proof_workspace,
+        make_zero_counts()
+    );
+    assert_true(unknown.status == |model|::STATUS_UNMAPPED_NODE);
+
     // Format override to Boolean refuses float comparison and float literal transport.
     mutable bad_policy: |model|::TransportPolicy = swap_policy;
     bad_policy.override_scalar_type = true;

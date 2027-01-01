@@ -1,0 +1,69 @@
+// A contract lends its roots to discharge. Validate each machine's own
+// ranges before any clause can become an assumption or a guarantee.
+use {lowered_program_names}/proofs/symbolic_arena.omg as symbolic;
+use {lowered_program_names}/proofs/symbolic_tables.omg as tables;
+use {system}/virtual_memory/dynamic_buffer.omg;
+
+public machine form_contract(
+    catalog: @|tables|::SymbolicCatalog,
+    owner: u32,
+    span: |tables|::MachineContractSpan
+) -> bool8 {
+    owner != 0u32 && span.machine_id == owner && clauses(
+        @catalog.contract_props,
+        |dynamic_buffer|::as_slice::<|tables|::ContractClauseRow>(@catalog.machine_requires),
+        owner,
+        span.requires_start as u64,
+        span.requires_len as u64,
+        false
+    ) && clauses(
+        @catalog.contract_props,
+        |dynamic_buffer|::as_slice::<|tables|::ContractClauseRow>(@catalog.machine_ensures),
+        owner,
+        span.ensures_start as u64,
+        span.ensures_len as u64,
+        true
+    )
+}
+
+machine clauses(
+    arena: @|symbolic|::SymbolicPropArena,
+    rows: @[|tables|::ContractClauseRow],
+    owner: u32,
+    start: u64,
+    remaining: u64,
+    completion: bool8
+) -> bool8
+    terminates by remaining
+{
+    let formed: bool8 = match {
+        remaining == 0u64 -> start <= rows.length,
+        start >= rows.length || remaining > rows.length - start -> false,
+        _ -> {
+            let row: |tables|::ContractClauseRow = rows[start];
+            let root: |symbolic|::PropNodeLookup = |symbolic|::symbolic_arena_get_prop(arena, row.prop_id);
+            match row.machine_id == owner && root.found && root.node.kind < |symbolic|::PROP_NODE_KIND_COUNT && valid_role(row.flags, completion) {
+                false -> false,
+                true -> clauses(arena, rows, owner, start + 1u64, remaining - 1u64, completion)
+            }
+        }
+    };
+    formed
+}
+
+// Guards share the requires table but are never ordinary premises. A guard
+// names exactly one crash cause, regardless of its guarantee modality.
+machine valid_role(
+    flags: u32,
+    completion: bool8
+) -> bool8 {
+    let role: u32 = flags & (4294967295u32 ^ |tables|::CATALOG_CLAUSE_FLAG_INHERITED);
+    let guard: u32 = role & (4294967295u32 ^ |tables|::CATALOG_CLAUSE_FLAG_CRASH_GUARANTEED);
+    transition {
+        role == |tables|::CATALOG_CLAUSE_FLAG_ORDINARY -> true,
+        completion -> false,
+        role == |tables|::CATALOG_CLAUSE_FLAG_FIELD_DOMAIN_ASSUMPTION -> true,
+        _ ->
+            guard == (|tables|::CATALOG_CLAUSE_FLAG_CRASH_GUARD | |tables|::CATALOG_CLAUSE_FLAG_CRASH_TRAP) || guard == (|tables|::CATALOG_CLAUSE_FLAG_CRASH_GUARD | |tables|::CATALOG_CLAUSE_FLAG_CRASH_ABORT)
+    }
+}

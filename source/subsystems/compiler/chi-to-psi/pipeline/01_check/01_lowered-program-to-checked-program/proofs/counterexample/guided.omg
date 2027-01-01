@@ -1103,6 +1103,87 @@ machine product_hint(
     completed
 }
 
+// Carry an equality back to its source in the source's bit coordinates.
+// Masking can only remove bits. Shifting moves the remaining constraints
+// without constraining discarded low bits or allowing a bit to wrap around.
+machine field_hint(
+    arena: @|symbolic|::SymbolicPropArena,
+    model: @mutable [Assignment],
+    read_base: u64,
+    handle: u32,
+    domain: Domain,
+    bits: u128,
+    mask: u128,
+    equal: bool8,
+    depth: u32
+) -> bool8
+    terminates by depth
+    reaches none
+{
+    let lookup: |symbolic|::ScalarNodeLookup = |symbolic|::symbolic_arena_get_scalar(arena, handle);
+    let node: |symbolic|::ScalarTermNode = lookup.node;
+    let changed: bool8 = match {
+        depth == 0u32 || !lookup.found || mask == 0u128 || domain.boolean || (bits & mask) != bits -> false,
+        node.kind == |terms|::SCALAR_KIND_INTEGER_BITWISE_AND -> {
+            let reversed: bool8 = is_literal(arena, node.a, false);
+            let source: u32 = match reversed {
+                true -> node.b,
+                false -> node.a
+            };
+            let filter: u32 = match reversed {
+                true -> node.a,
+                false -> node.b
+            };
+            let field: Atom = scalar(arena, @model[..], read_base, filter, 12u32);
+            match {
+                !compatible(domain, integer_type(arena, node.aux)) || !compatible(domain, field.domain) -> false,
+                is_literal(arena, filter, false) -> field_hint(arena, model, read_base, source, domain, bits, mask & field.raw, equal, depth - 1u32),
+                field.slot == 0u64 -> false,
+                _ -> {
+                    // A variable mask must also contain every requested one.
+                    let selected: u128 = match {
+                        equal -> bits,
+                        (field.raw & mask) == 0u128 -> mask & (0u128 -% mask),
+                        _ -> 0u128
+                    };
+                    let enabled: u128 = mask & (field.raw | selected);
+                    let supplied: bool8 = set_bits(model, field.slot, selected, selected, equal);
+                    supplied && field_hint(arena, model, read_base, source, domain, bits, enabled, equal, depth - 1u32)
+                }
+            }
+        },
+        node.kind == |terms|::SCALAR_KIND_EXACT_SHIFT_RIGHT || node.kind == |terms|::SCALAR_KIND_WRAPPING_SHIFT_RIGHT -> {
+            let pair: |symbolic|::IntTypePairLookup = |symbolic|::symbolic_arena_get_int_type_pair(arena, node.aux);
+            let count: Atom = scalar(arena, @model[..], read_base, node.b, 12u32);
+            let value_type: |symbolic|::IntTypeLookup = |symbolic|::symbolic_arena_get_int_type(arena, pair.row.value_type_id);
+            let width: u128 = value_type.row.bits as u128;
+            match pair.found && value_type.found && domain.sign_bit == 0u128 && compatible(domain, integer_type(arena, pair.row.value_type_id))
+                    && compatible(count.domain, integer_type(arena, pair.row.count_type_id)) && !negative(count) && count.raw < width && bits <= (domain.mask >>% count.raw) {
+                false -> false,
+                true -> field_hint(arena, model, read_base, node.a, domain, bits <<% count.raw, (mask <<% count.raw) & domain.mask, equal, depth - 1u32)
+            }
+        },
+        node.kind == |terms|::SCALAR_KIND_VALUE || node.kind == |terms|::SCALAR_KIND_STRUCTURAL_READ -> {
+            let base: Atom = scalar(arena, @model[..], read_base, handle, 12u32);
+            match compatible(domain, base.domain) && base.slot > 0u64 && base.slot < model.length {
+                false -> false,
+                true -> {
+                    let available: u128 = mask & (ALL_BITS ^ model[base.slot].fixed_bits);
+                    let bit: u128 = available & (0u128 -% available);
+                    match {
+                        equal -> suggest(model, base.slot, bits, mask),
+                        (base.raw & mask) != bits -> true,
+                        bit == 0u128 -> false,
+                        _ -> set_bits(model, base.slot, bits ^ bit, bit, false)
+                    }
+                }
+            }
+        },
+        _ -> false
+    };
+    changed
+}
+
 machine expression_hint(
     arena: @|symbolic|::SymbolicPropArena,
     model: @mutable [Assignment],
@@ -1118,10 +1199,12 @@ machine expression_hint(
 {
     let lookup: |symbolic|::ScalarNodeLookup = |symbolic|::symbolic_arena_get_scalar(arena, handle);
     let node: |symbolic|::ScalarTermNode = lookup.node;
-    let completed: bool8 = match lookup.found && depth > 0u32 && target.domain.mask != 0u128 && node.kind >= |terms|::SCALAR_KIND_BOOLEAN_NOT
-            && node.kind <= |terms|::SCALAR_KIND_EXACT_MULTIPLY {
-        false -> false,
-        true -> {
+    let completed: bool8 = match {
+        !lookup.found || depth == 0u32 || target.domain.mask == 0u128 || node.kind < |terms|::SCALAR_KIND_BOOLEAN_NOT || node.kind > |terms|::SCALAR_KIND_EXACT_MULTIPLY ->
+            false,
+        (node.kind == |terms|::SCALAR_KIND_EXACT_SHIFT_RIGHT || node.kind == |terms|::SCALAR_KIND_WRAPPING_SHIFT_RIGHT || node.kind == |terms|::SCALAR_KIND_INTEGER_BITWISE_AND) ->
+            field_hint(arena, model, read_base, handle, target.domain, target.raw, target.domain.mask, equal, depth),
+        _ -> {
             let left: Atom = scalar(arena, @model[..], read_base, node.a, 12u32);
             let right: Atom = scalar(arena, @model[..], read_base, node.b, 12u32);
             let wanted: u8 = truth((target.raw != 0u128) == equal);
@@ -1139,32 +1222,6 @@ machine expression_hint(
                         node.kind == |terms|::SCALAR_KIND_INTEGER_LESS_THAN -> relation_hint(model, |symbolic|::PROP_NODE_LESS_THAN, left, right, wanted, upper),
                         node.kind == |terms|::SCALAR_KIND_INTEGER_LESS_OR_EQUAL ->
                             relation_hint(model, |symbolic|::PROP_NODE_LESS_OR_EQUAL, left, right, wanted, upper),
-                        node.kind == |terms|::SCALAR_KIND_INTEGER_BITWISE_AND -> {
-                            let mask: u128 = match right.slot != 0u64 && right.raw == 0u128 {
-                                true ->
-                                    match equal {
-                                        true -> target.raw,
-                                        false -> 1u128
-                                    },
-                                false -> right.raw
-                            };
-                            let bits: u128 = match equal {
-                                true -> target.raw,
-                                false -> target.raw ^ (mask & (0u128 -% mask))
-                            };
-                            let source: |symbolic|::ScalarNodeLookup = |symbolic|::symbolic_arena_get_scalar(arena, node.a);
-                            match source.found && (source.node.kind == |terms|::SCALAR_KIND_EXACT_SHIFT_RIGHT || source.node.kind == |terms|::SCALAR_KIND_WRAPPING_SHIFT_RIGHT) {
-                                true -> {
-                                    let base: Atom = scalar(arena, @model[..], read_base, source.node.a, 12u32);
-                                    let count: Atom = scalar(arena, @model[..], read_base, source.node.b, 12u32);
-                                    _ = set_bits(model, base.slot, bits <<% count.raw, mask <<% count.raw, equal);
-                                },
-                                false -> {
-                                    _ = set_bits(model, left.slot, bits, mask, equal);
-                                    _ = set_bits(model, right.slot, bits, bits, equal);
-                                }
-                            };
-                        },
                         node.kind == |terms|::SCALAR_KIND_EXACT_ADD && equal -> {
                             let changed: bool8 = suggest(model, left.slot, target.raw -% right.raw, ALL_BITS);
                             match changed {
@@ -1201,8 +1258,8 @@ machine expression_hint(
                                 }
                             }
                     };
-                    node.kind == |terms|::SCALAR_KIND_INTEGER_LESS_THAN || node.kind == |terms|::SCALAR_KIND_INTEGER_LESS_OR_EQUAL || node.kind == |terms|::SCALAR_KIND_INTEGER_BITWISE_AND
-                        || (equal && (node.kind == |terms|::SCALAR_KIND_EXACT_ADD || node.kind == |terms|::SCALAR_KIND_EXACT_SUBTRACT || node.kind == |terms|::SCALAR_KIND_EXACT_MULTIPLY))
+                    node.kind == |terms|::SCALAR_KIND_INTEGER_LESS_THAN || node.kind == |terms|::SCALAR_KIND_INTEGER_LESS_OR_EQUAL || (equal && (node.kind == |terms|::SCALAR_KIND_EXACT_ADD
+                        || node.kind == |terms|::SCALAR_KIND_EXACT_SUBTRACT || node.kind == |terms|::SCALAR_KIND_EXACT_MULTIPLY))
                 }
             }
         }
