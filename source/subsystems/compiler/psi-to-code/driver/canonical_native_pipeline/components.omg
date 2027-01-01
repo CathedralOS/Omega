@@ -9,6 +9,7 @@ use {native_image}/relocations.omg;
 use {native_image_elf}/shared_library.omg as elf;
 use {native_image_elf}/static_executable.omg as elf_format;
 use {image_macho}/shared_library.omg as macho;
+use {image_macho}/isa.omg as macho_isa;
 use {image_macho}/export_trie.omg;
 use {image_macho}/dyld_linking/rebases.omg;
 use {omega}/language/core/cryptography/sha256.omg;
@@ -83,14 +84,31 @@ data Image [copy] {
 
 machine emit(
     component: |publication|::Component,
-    library: @mutable Library,
+    library: Library,
     target: |profile|::NativeTarget,
     text: @[u8],
     output: @mutable [u8]
 ) -> Image {
+    let Library {
+        identity,
+        names,
+        exports,
+        machines,
+        definitions,
+        initialized,
+        pointers,
+        references,
+        symbols,
+        slots,
+        nodes,
+        inputs,
+        sites,
+        stream,
+        signature
+    } = move library;
     let count: u64 = component.function_count +| component.definition_count;
     let image: Image = match {
-        count > library.symbols.length || (target.architecture != |profile|::ARCH_X86_64 && target.architecture != |profile|::ARCH_AARCH64) -> Image { .. },
+        count > symbols.length || (target.architecture != |profile|::ARCH_X86_64 && target.architecture != |profile|::ARCH_AARCH64) -> Image { .. },
         target.object_format == |profile|::FMT_ELF -> {
             let machine_id: u16 = match target.architecture == |profile|::ARCH_X86_64 {
                 true -> |elf_format|::EM_X86_64,
@@ -99,17 +117,17 @@ machine emit(
             let size: u64 = |elf|::emit_elf_foreign_shared_library(
                 output,
                 machine_id,
-                library.identity,
+                identity,
                 text,
-                library.initialized,
+                initialized,
                 component.bss_size,
                 component.bss_alignment,
-                library.names,
-                @library.exports[..],
-                @library.symbols[..count],
-                library.pointers,
-                library.references,
-                library.slots
+                names,
+                @exports[..],
+                @symbols[..count],
+                pointers,
+                references,
+                slots
             );
             // Second PT_LOAD.p_offset in the shared writer's program headers.
             Image { size: size, offset: |wire|::u64_at(@output[..], 128).value }
@@ -118,23 +136,23 @@ machine emit(
             mutable state: |sha256|::Sha256;
             let size: u64 = |macho|::emit_macho_foreign_shared_library(
                 output,
-                target.architecture,
+                |macho_isa|::macho_isa_from_format(target.object_format, target.architecture),
                 |profile|::MACHO_PLATFORM_MACOS,
-                library.identity,
+                identity,
                 text,
-                library.initialized,
+                initialized,
                 component.bss_size,
                 component.bss_alignment,
-                library.names,
-                @library.exports[..],
-                @library.symbols[..count],
-                library.pointers,
-                library.references,
-                library.nodes,
-                library.inputs,
-                library.sites,
-                library.stream,
-                library.signature,
+                names,
+                @exports[..],
+                @symbols[..count],
+                pointers,
+                references,
+                nodes,
+                inputs,
+                sites,
+                stream,
+                signature,
                 @mutable state
             );
             // First section_64.offset after mach_header_64 and segment_command_64.

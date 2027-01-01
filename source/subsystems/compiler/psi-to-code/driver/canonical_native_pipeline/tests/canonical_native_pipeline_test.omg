@@ -122,7 +122,7 @@ public data CanonicalNativeTestBufs<'storage>
     ad_blks: [|abstract_ir|::AdmittedBlockInput; TEST_ADMITTED_BLOCK_CAPACITY];
     ad_ops: [|abstract_ir|::AdmittedOpInput; TEST_ADMITTED_OPERATION_CAPACITY];
     wasm_workspace: |driver|::WasmCompileWorkspace;
-    image_output: [u8; 196608];
+    image_output: [u8; 131072];
 }
 
 public data CanonicalNativeTestFn = machine(bufs: @mutable CanonicalNativeTestBufs) reaches |virtual_memory|::OsPageMemory crashes? Trap;
@@ -2872,16 +2872,29 @@ public machine test_canonical_wasm_v128_sroa_and_packed_simd_end_to_end(
     require_ok(!wasm_bad.admitted);
 }
 
+// Shared images need the second ELF load page, but no Psi publication tables.
+data SharedBuffers {
+    input_program: |abstract_ir|::AdmittedNativeInputProgram;
+    pipeline_workspace: |driver|::CanonicalNativeWorkspace;
+    ad_types: [u8; 65536];
+    ad_bindings: [|abstract_ir|::ScalarBinding; TEST_ADMITTED_BINDING_CAPACITY];
+    ad_args: [u32; TEST_ADMITTED_ARGUMENT_CAPACITY];
+    ad_ev_idx: [u32; TEST_ADMITTED_OPERATION_CAPACITY];
+    ad_ev_rows: [|abstract_ir|::IntegerEvidence; TEST_ADMITTED_EVIDENCE_CAPACITY];
+    ad_fns: [|abstract_ir|::AdmittedFunctionInput; TEST_ADMITTED_FUNCTION_CAPACITY];
+    ad_blks: [|abstract_ir|::AdmittedBlockInput; TEST_ADMITTED_BLOCK_CAPACITY];
+    ad_ops: [|abstract_ir|::AdmittedOpInput; TEST_ADMITTED_OPERATION_CAPACITY];
+    image_output: [u8; 196608];
+}
+
 public trait SharedLibraryTests {
-    machine run(
-        bufs: @mutable CanonicalNativeTestBufs
-    )
+    machine run()
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
 machine shared_fixture(
-    bufs: @mutable CanonicalNativeTestBufs,
+    bufs: @mutable SharedBuffers,
     profile: u8,
     arch: u8,
     target: u64,
@@ -2891,14 +2904,14 @@ machine shared_fixture(
     reaches |virtual_memory|::OsPageMemory
 {
     seed_constant_add_input(
-        @mutable bufs.bridge_workspace.input_program,
+        @mutable bufs.input_program,
         @mutable bufs.ad_fns[..],
         @mutable bufs.ad_blks[..],
         @mutable bufs.ad_ops[..],
         @mutable bufs.ad_types[..],
         arch
     );
-    bufs.bridge_workspace.input_program.component = |publication|::Component {
+    bufs.input_program.component = |publication|::Component {
         export_count: 1,
         function_count: 1,
         definition_count: 1,
@@ -2946,12 +2959,12 @@ machine shared_fixture(
     |driver|::compile_product(
         |components|::Request::Shared {
             library: move library,
-            component: bufs.bridge_workspace.input_program.component,
+            component: bufs.input_program.component,
             resolutions: @resolutions[..],
             data_ids: @data_ids[..]
         },
         "",
-        @mutable bufs.bridge_workspace.input_program,
+        @mutable bufs.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
         @bufs.ad_args[..],
@@ -2962,24 +2975,30 @@ machine shared_fixture(
         @bufs.ad_ops[..],
         profile,
         all_opt_selections(),
-        @mutable bufs.bridge_workspace.pipeline_workspace,
+        @mutable bufs.pipeline_workspace,
         @mutable bufs.image_output[..]
     )
 }
 
-public machine shared_data_and_private_callback(
-    bufs: @mutable CanonicalNativeTestBufs
-)
+public machine shared_data_and_private_callback()
     satisfies SharedLibraryTests::run
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let elf: |driver|::CanonicalNativeResult = shared_fixture(bufs, |target_profile_mod|::PROFILE_LINUX_X64, |abstract_ir|::TARGET_ARCH_X86_64, 0, 8, 1048576);
+    mutable bufs: SharedBuffers;
+    let elf: |driver|::CanonicalNativeResult = shared_fixture(
+        @mutable bufs,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        |abstract_ir|::TARGET_ARCH_X86_64,
+        0,
+        8,
+        1048576
+    );
     require_ok(elf.admitted && elf.image_byte_length > 131080 && bufs.image_output[16] == 3 && bufs.image_output[131072] == 173);
     require_ok(|wire|::u64_at(@bufs.image_output[..], 131080).value == elf.text_file_offset);
-    require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.component.pointer_count == 1);
+    require_ok(bufs.pipeline_workspace.bound_program.component.pointer_count == 1);
     let mac: |driver|::CanonicalNativeResult = shared_fixture(
-        bufs,
+        @mutable bufs,
         |target_profile_mod|::PROFILE_MACOS_ARM64,
         |abstract_ir|::TARGET_ARCH_AARCH64,
         0,
@@ -2992,17 +3011,16 @@ public machine shared_data_and_private_callback(
     require_ok(|wire|::u64_at(@bufs.image_output[..], payload +| 8).value == 4294967296u64 +| mac.text_file_offset);
 }
 
-public machine shared_refusals(
-    bufs: @mutable CanonicalNativeTestBufs
-)
+public machine shared_refusals()
     satisfies SharedLibraryTests::run
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
+    mutable bufs: SharedBuffers;
     let linux: u8 = |target_profile_mod|::PROFILE_LINUX_X64;
     let arch: u8 = |abstract_ir|::TARGET_ARCH_X86_64;
-    require_ok(!shared_fixture(bufs, linux, arch, 2, 8, 1048576).admitted);
-    require_ok(!shared_fixture(bufs, linux, arch, 0, 9, 1048576).admitted);
-    require_ok(!shared_fixture(bufs, linux, arch, 0, 8, 1).admitted);
-    require_ok(!shared_fixture(bufs, |target_profile_mod|::PROFILE_WINDOWS_X64, arch, 0, 8, 1048576).admitted);
+    require_ok(!shared_fixture(@mutable bufs, linux, arch, 2, 8, 1048576).admitted);
+    require_ok(!shared_fixture(@mutable bufs, linux, arch, 0, 9, 1048576).admitted);
+    require_ok(!shared_fixture(@mutable bufs, linux, arch, 0, 8, 1).admitted);
+    require_ok(!shared_fixture(@mutable bufs, |target_profile_mod|::PROFILE_WINDOWS_X64, arch, 0, 8, 1048576).admitted);
 }
