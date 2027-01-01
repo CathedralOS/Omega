@@ -386,7 +386,9 @@ machine atomic_update(
                     let sum: u32 = |flags|::word(program, body.id, word, |ir|::OP_ADD, prior, raw);
                     |flags|::produce(program, body.id, word, frame, |plan|::Arithmetic::Add, 0, prior, raw, sum)
                 },
-                _ -> true
+                ordering == 5 && operation == |catalog|::UPDATE_SWAP -> true,
+                ordering >= 1 && ordering <= 4 -> true,
+                _ -> false
             };
             prior != 0 && status && (output == 0 || |values|::store(program, typed, body, frame, output, word, prior))
         }
