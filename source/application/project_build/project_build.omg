@@ -1,3 +1,5 @@
+use {lowered_program_names}/lowered_types.omg as review_types;
+use {pm_review_driver}/fresh.omg as review;
 use {hosted_build_program}/grants.omg as launch_grants;
 use {build_evaluation_host_results}/wire_product.omg;
 use project_build/queries/wire_demands.omg;
@@ -182,6 +184,7 @@ public data TargetValidatorObservation [copy] {
 }
 
 public data Project {
+    reviewing: bool8;
     bound: |bound|::Workspace;
     loaded: bool8;
     floor_only: bool8;
@@ -1335,10 +1338,6 @@ public machine load(
     crashes? Trap
     crashes? Abort
 {
-    |bound|::begin(@mutable project.bound);
-    project.source_check = |plan_core|::SourceCheck::Pending;
-    project.product.path_len = 0;
-    project.product.absent = false;
     let loaded: |input|::Result = blocks? |input|::read(manifest_path);
     let outcome: bool8 = match loaded {
         |input|::Result::Failed { kind } -> {
@@ -1354,59 +1353,7 @@ public machine load(
             let ok: bool8 = match length <= storage.length {
                 true -> {
                     let source: @[u8] = @storage[..length];
-                    let parsed: bool8 = parse_initial_source(
-                        SourceCommand::Build { verbose: verbose },
-                        manifest_path,
-                        source,
-                        inventory,
-                        @mutable workspace.parsed,
-                        @mutable project.roots
-                    );
-                    match parsed && project.roots.free_build_machine_count == 0 && project.roots.free_main_machine_count <= 1 {
-                        true -> {
-                            project.source_check = match prefix.length <= manifest_path.length {
-                                false -> |plan_core|::SourceCheck::InvalidImports,
-                                true ->
-                                    blocks? check_product(
-                                        |hosted_sources|::Origin::Unbound { stage: |hosted_sources|::Stage::Product },
-                                        source,
-                                        @manifest_path[prefix.length..],
-                                        prefix,
-                                        inventory,
-                                        @mutable project.build_inputs,
-                                        slabs,
-                                        workspace
-                                    )
-                            };
-                        },
-                        false -> {}
-                    };
-                    match parsed && project.roots.free_build_machine_count == 1 && project.roots.free_main_machine_count == 0 && prefix.length < manifest_path.length
-                            && !|tokens|::bytes_equal(@manifest_path[prefix.length..], "main.omg") {
-                        true -> {
-                            project.product.absent = blocks? |subject|::absent_main(inventory, prefix, @mutable project.product.path[..]);
-                            match !project.product.absent && checking && workspace.parsed.roots.import_count == 0 {
-                                true -> blocks? |subject|::retain(inventory, prefix, @mutable project.product, subject_bytes),
-                                false -> {}
-                            };
-                        },
-                        false -> {}
-                    };
-                    match parsed && project.roots.free_build_machine_count > 0 {
-                        true ->
-                            prefix.length < manifest_path.length && blocks? retain_build(
-                                SourceCommand::Build { verbose: verbose },
-                                display_path,
-                                source,
-                                @workspace.parsed,
-                                @manifest_path[prefix.length..],
-                                prefix,
-                                inventory,
-                                @mutable project.build_inputs,
-                                slabs
-                            ),
-                        false -> parsed
-                    }
+                    blocks? load_source(source, inventory, prefix, manifest_path, display_path, verbose, checking, project, subject_bytes, workspace, slabs)
                 },
                 false -> {
                     |stderr|::ErrorConsole::write_line("omega: invalid build manifest storage");
@@ -1418,6 +1365,85 @@ public machine load(
         }
     };
     outcome
+}
+
+public machine load_source(
+    source: @[u8],
+    inventory: @|capture|::Inventory,
+    prefix: @[u8],
+    manifest_path: @[u8],
+    display_path: @[u8],
+    verbose: bool8,
+    checking: bool8,
+    project: @mutable Project,
+    subject_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    workspace: @mutable |frontend|::Stage06Workspace,
+    slabs: @mutable |page_slabs|::PageStorage
+) -> bool8
+    reaches |process|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    |bound|::begin(@mutable project.bound);
+    project.source_check = |plan_core|::SourceCheck::Pending;
+    project.product.path_len = 0;
+    project.product.absent = false;
+    let parsed: bool8 = parse_initial_source(
+        SourceCommand::Build { verbose: verbose },
+        manifest_path,
+        source,
+        inventory,
+        @mutable workspace.parsed,
+        @mutable project.roots
+    );
+    match parsed && project.roots.free_build_machine_count == 0 && project.roots.free_main_machine_count <= 1 {
+        true -> {
+            project.source_check = match prefix.length <= manifest_path.length {
+                false -> |plan_core|::SourceCheck::InvalidImports,
+                true ->
+                    blocks? check_product(
+                        |hosted_sources|::Origin::Unbound { stage: |hosted_sources|::Stage::Product },
+                        source,
+                        @manifest_path[prefix.length..],
+                        prefix,
+                        inventory,
+                        @mutable project.build_inputs,
+                        slabs,
+                        workspace
+                    )
+            };
+        },
+        false -> {}
+    };
+    match parsed && project.roots.free_build_machine_count == 1 && project.roots.free_main_machine_count == 0 && prefix.length < manifest_path.length
+            && !|tokens|::bytes_equal(@manifest_path[prefix.length..], "main.omg") {
+        true -> {
+            project.product.absent = blocks? |subject|::absent_main(inventory, prefix, @mutable project.product.path[..]);
+            match !project.product.absent && checking && workspace.parsed.roots.import_count == 0 {
+                true -> blocks? |subject|::retain(inventory, prefix, @mutable project.product, subject_bytes),
+                false -> {}
+            };
+        },
+        false -> {}
+    };
+    let retained: bool8 = match parsed && project.roots.free_build_machine_count > 0 {
+        true ->
+            prefix.length < manifest_path.length && blocks? retain_build(
+                SourceCommand::Build { verbose: verbose },
+                display_path,
+                source,
+                @workspace.parsed,
+                @manifest_path[prefix.length..],
+                prefix,
+                inventory,
+                @mutable project.build_inputs,
+                slabs
+            ),
+        false -> parsed
+    };
+    retained
 }
 
 public machine retain_build(
@@ -6863,6 +6889,7 @@ public machine prepare_application(
         @mutable buffers.product_providers
     );
     blocks? prepare_after_admission(
+        false,
         command,
         root_display,
         root_path,
@@ -6933,6 +6960,7 @@ machine admit_application(
 }
 
 machine prepare_after_admission(
+    reviewing: bool8,
     command: SourceCommand,
     root_display: @[u8],
     root_path: @[u8],
@@ -7037,7 +7065,7 @@ machine prepare_after_admission(
                 _ -> |local|::PlanResult::Refused
             };
             let first_service: u64 = child.query.inputs.packages.ceilings.count;
-            let closure_status: |packages|::Status = match manifest in |local|::PlanResult::NeedsPackages {
+            let closure_status: |packages|::Status = match manifest in |local|::PlanResult::NeedsPackages || (reviewing && manifest in |local|::PlanResult::Planned) {
                 true ->
                     |packages|::finish_application(
                         @mutable child.query.inputs.packages,
@@ -7283,7 +7311,7 @@ machine admit_build_policies(
     transition verdict {
         |build_policy|::LivePolicyOutcome::Admitted { .. } -> retained,
         |build_policy|::LivePolicyOutcome::AuditServiceRefused { .. } ->
-            fail_child(command, path, "Build::audit_service requires a resolved boundary trait declared on the root Application Build"),
+            fail_child(command, path, "Build::audit_service requires a resolved boundary trait declared on the root Build"),
         |build_policy|::LivePolicyOutcome::ServiceExclusionRefused { .. } -> fail_child(command, path, "Product violates an executed Build behavior exclusion"),
         |build_policy|::LivePolicyOutcome::Capacity -> fail_child(command, path, "virtual memory allocation failed")
     }
@@ -10081,7 +10109,7 @@ machine run_build_root_and_admit_in_slice(
     };
     let selected: bool8 = match outcome {
         |plan_core|::BuildInputResult::Activation { result,.. } ->
-            project.child.library_count == 0 && |installed|::closed_local_check(@project.execution.dependencies) && project.execution.dependencies.host.site_count == 0
+            !project.reviewing && project.child.library_count == 0 && |installed|::closed_local_check(@project.execution.dependencies) && project.execution.dependencies.host.site_count == 0
                 && project.execution.dependencies.host.roots.committed == 0 && !(request.mode in |compile|::ProjectBuildModeKind::EmitPsi) && (project.product.absent
                 || project.product.path_len != 0) && select_closed_product(
                 result,
@@ -10542,6 +10570,7 @@ machine build_returned_product(
                         false -> false,
                         true ->
                             blocks? prepare_after_admission(
+                                project.reviewing,
                                 SourceCommand::Build { verbose: request.verbose },
                                 display_path,
                                 logical_path,
@@ -10976,7 +11005,10 @@ machine check_package_with_dependencies(
                     |plan_core|::SourceCheck::InvalidImports -> fail_child(command, display_path, "cannot resolve the selected local Product sources"),
                     _ -> fail_child(command, display_path, "could not check the selected source")
                 };
-                |frontend|::stage06_release_product(@mutable slabs.bound_checked);
+                match project.reviewing {
+                    true -> {},
+                    false -> |frontend|::stage06_release_product(@mutable slabs.bound_checked)
+                };
                 checked_ok
             }
         };
@@ -15746,5 +15778,431 @@ machine verify_and_settle_deferred_consts(
             }
         };
         status
+    }
+}
+
+// Consume the checked Product before releasing the command's target pages.
+// Package checks have no executable entry and must admit their policy here.
+public machine collect_review(
+    project: @Project,
+    storage: @mutable BatchStorage,
+    entry: @[u8],
+    id: u32,
+    profile: u8,
+    batch: @mutable |review|::Batch
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory + |process|::StandardError
+{
+    let result: bool8 = match project.reviewing && storage.pages in BatchPages::Build {
+        false -> false,
+        true -> {
+            let checked: @|frontend|::Stage06Workspace = @storage.pages.full.bound_checked;
+            let buffers: @mutable BuildBuffers = @mutable storage.pages.buffers;
+            let plan: @|planner|::ValidatedBuildPlan = @project.bound.planning.validated;
+            let name: |planner|::ManifestTextSpan = plan.product_name;
+            let text: @[u8] = |planner|::plan_text_slice(@buffers.product_plan);
+            let application: bool8 = plan.product_kind == |planner|::PRODUCT_KIND_APPLICATION;
+            let host: @|tickets|::Activation = @project.execution.dependencies.host.roots;
+            match {
+                plan.status != |planner|::PLAN_OK || plan.selected_target_profile != profile || (!application && plan.product_kind != |planner|::PRODUCT_KIND_PACKAGE) ->
+                    false,
+                !checked.verdict.admitted || checked.verdict.checked_machine_count != checked.lowered.machine_count || checked.lowered.reach.overflowed -> false,
+                host.native_count != 0 || host.unsafe_enables != 0 || host.boundary_acceptances != 0 -> false,
+                !application && !admit_build_policies(SourceCommand::Build { verbose: false }, entry, host, @buffers.root_session.activation, checked, @mutable buffers.product_audit_ids) ->
+                    false,
+                name.offset > text.length || name.length > text.length - name.offset || name.length == 0 -> false,
+                _ -> {
+                    let closure: @|packages|::Closure = @project.child.query.inputs.packages;
+                    let graph: @|packages|::ClosureBuffers = @buffers.child_packages;
+                    let keys: @[|dependency_graph|::PackageKeyDigest] = |packages|::packages_slice(graph);
+                    let count: u64 = closure.count;
+                    let machines: u64 = checked.lowered.machine_count as u64;
+                    let ids: @[u64] = |dynamic_buffer|::as_slice::<u64>(@buffers.product_audit_ids);
+                    match |packages|::readable(closure, graph) && count <= keys.length && count <= graph.names.length && |dependency_graph|::digest_eq(
+                            @plan.root_package_digest,
+                            @closure.root
+                        ) {
+                        false -> false,
+                        true ->
+                            match |dynamic_buffer|::allocate_zeroed::<u64>(count +| machines) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as owned } -> {
+                                    mutable links: |dynamic_buffer|::DynamicBuffer<u64> = move owned;
+                                    let first: u64 = batch.targets.length;
+                                    let ready: bool8 = index_review_calls(
+                                        checked,
+                                        @keys[..count],
+                                        @closure.root,
+                                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable links),
+                                        machines
+                                    ) && review_packages(
+                                        batch,
+                                        checked,
+                                        closure,
+                                        graph,
+                                        @keys[..count],
+                                        ids,
+                                        |dynamic_buffer|::as_slice::<u64>(@links),
+                                        first,
+                                        id,
+                                        profile,
+                                        application,
+                                        0
+                                    ) && review_edges(batch, |packages|::edges_slice(graph), |packages|::aliases_slice(graph), closure.length, 0);
+                                    |dynamic_buffer|::release::<u64>(move links);
+                                    ready
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    };
+    result
+}
+
+// The closed graph is already sorted and validated. Index the bodies once,
+// preserving their checked order in each package's one-based chain.
+machine index_review_calls(
+    checked: @|frontend|::Stage06Workspace,
+    keys: @[|dependency_graph|::PackageKeyDigest],
+    root: @|dependency_graph|::PackageKeyDigest,
+    links: @mutable [u64],
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let saved: bool8 = match remaining != 0 && remaining <= checked.lowered.machines.length {
+        false -> false,
+        true -> {
+            let symbol: u32 = |ir|::machines_at(@checked.lowered, remaining - 1).sym_id;
+            let file: |symbols|::ModuleFile = review_file(@checked.resolved, symbol, checked.resolved.symbol_count);
+            match file.owner {
+                |symbols|::FileOwner::Toolchain { revision } -> |provenance|::package_key_is_valid(|provenance|::PackageKeyIdentity { digest: revision }),
+                |symbols|::FileOwner::Package { key } -> {
+                    let owner: |dependency_graph|::PackageKeyDigest = match file.filename == 0 && file.scope == 0 {
+                        true -> $root,
+                        false -> |dependency_graph|::PackageKeyDigest { bytes: key.digest }
+                    };
+                    let index: u64 = review_owner(keys, @owner, 0, keys.length);
+                    let next: u64 = keys.length +| (remaining - 1);
+                    match symbol != 0 && symbol <= checked.resolved.symbol_count && index < keys.length && index < links.length && next < links.length {
+                        false -> false,
+                        true -> {
+                            links[next] = links[index];
+                            links[index] = remaining;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    };
+    transition {
+        remaining == 0 -> true,
+        saved -> index_review_calls(checked, keys, root, links, remaining - 1),
+        _ -> false
+    }
+}
+
+machine review_file(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    symbol: u32,
+    fuel: u32
+) -> |symbols|::ModuleFile
+    terminates by fuel
+{
+    let parent: u32 = match symbol != 0 && symbol <= resolved.symbol_count {
+        true -> |symbols|::symbol_parent_get(resolved, (symbol as u64) -| 1),
+        false -> 0u32
+    };
+    let file: |symbols|::ModuleFile = |symbols|::declaration_file(resolved, parent);
+    transition {
+        parent == 0 || file.filename != 0 || fuel == 0 -> file,
+        _ -> review_file(resolved, parent, fuel - 1u32)
+    }
+}
+
+machine review_owner(
+    keys: @[|dependency_graph|::PackageKeyDigest],
+    owner: @|dependency_graph|::PackageKeyDigest,
+    start: u64,
+    end: u64
+) -> u64
+    requires start <= end && end <= keys.length
+    terminates by end - start
+{
+    let middle: u64 = start +| ((end - start) / 2);
+    let order: i8 = match middle < keys.length {
+        true -> |dependency_graph|::digest_cmp(@keys[middle], owner),
+        false -> 1i8
+    };
+    transition {
+        middle < start || middle >= end -> keys.length,
+        order == 0i8 -> middle,
+        order < 0i8 -> review_owner(keys, owner, middle + 1, end),
+        _ -> review_owner(keys, owner, start, middle)
+    }
+}
+
+machine review_packages(
+    batch: @mutable |review|::Batch,
+    checked: @|frontend|::Stage06Workspace,
+    closure: @|packages|::Closure,
+    graph: @|packages|::ClosureBuffers,
+    keys: @[|dependency_graph|::PackageKeyDigest],
+    ids: @[u64],
+    links: @[u64],
+    first: u64,
+    id: u32,
+    profile: u8,
+    application: bool8,
+    index: u64
+) -> bool8
+    requires index <= keys.length
+    reaches |virtual_memory|::OsPageMemory
+    terminates by keys.length - index
+{
+    let names: @[|views|::FieldSpan] = |dynamic_buffer|::as_slice::<|views|::FieldSpan>(@graph.names);
+    let bytes: @[u8] = |packages|::paths_slice(graph);
+    let saved: bool8 = match index < keys.length && index < links.length && index < names.length {
+        false -> false,
+        true -> {
+            let name: |views|::FieldSpan = names[index];
+            let location: |packages|::Location = |packages|::location(closure, graph, index + 1);
+            let path: |views|::FieldSpan = location.text;
+            match location.root in |packages|::Root::Path && name.offset <= bytes.length && name.length <= bytes.length - name.offset && path.offset <= bytes.length
+                    && path.length <= bytes.length - path.offset {
+                false -> false,
+                true -> {
+                    mutable target: |review|::Target = |review|::begin_target(
+                        batch,
+                        id,
+                        |targets|::profile_identity(profile),
+                        |targets|::profile_identity(|hosted|::HostTarget::profile()),
+                        keys[index].bytes,
+                        application,
+                        @bytes[name.offset..name.offset + name.length],
+                        @bytes[path.offset..path.offset + path.length]
+                    );
+                    target.first_package = first;
+                    target.packages = keys.length;
+                    target.is_root = |dependency_graph|::digest_eq(@keys[index], @closure.root);
+                    target.edges = closure.length;
+                    target.id != 0 && review_bodies(batch, @checked.lowered, links, keys.length, links[index]) && |review|::finish_callables(
+                        batch,
+                        @mutable target,
+                        ids
+                    ) && review_services(batch, target, @checked.resolved, 0) && |review|::finish_target(batch, target)
+                }
+            }
+        }
+    };
+    transition {
+        index == keys.length -> true,
+        saved -> review_packages(batch, checked, closure, graph, keys, ids, links, first, id, profile, application, index + 1),
+        _ -> false
+    }
+}
+
+machine review_bodies(
+    batch: @mutable |review|::Batch,
+    program: @|ir|::LoweredProgram,
+    links: @[u64],
+    base: u64,
+    first: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match |dynamic_buffer|::allocate::<u64>(0) {
+        |dynamic_buffer|::CreateOutcome::Failed -> false,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as owned } -> {
+            mutable contributions: |dynamic_buffer|::DynamicBuffer<u64> = move owned;
+            let saved: bool8 = review_calls(batch, program, links, base, first, program.machine_count, @mutable contributions);
+            |dynamic_buffer|::release::<u64>(move contributions);
+            saved
+        }
+    };
+    outcome
+}
+
+// A declared ceiling can be wider than the checked body. As in the
+// compiler's package review, each direct call contributes the callee's
+// published ceiling. No second transitive reach analysis is needed.
+machine review_contributions(
+    program: @|ir|::LoweredProgram,
+    edges: @[|ir|::ServiceEdge],
+    index: u64,
+    contributions: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+) -> bool8
+    requires index <= edges.length
+    reaches |virtual_memory|::OsPageMemory
+    terminates by edges.length - index
+{
+    let saved: bool8 = match index < edges.length {
+        false -> false,
+        true -> {
+            let edge: |ir|::ServiceEdge = edges[index];
+            let application: u64 = edge.application as u64;
+            match {
+                application == 0 -> {
+                    let machine_id: u32 = |ir|::find_machine_by_spec(program, edge.spec_id);
+                    machine_id != 0 && machine_id <= program.machine_count && add_services(@program.reach, (machine_id as u64) -| 1, contributions)
+                },
+                application > program.types.boundary_count || application > program.types.boundary_applications.length -> false,
+                _ -> {
+                    let member: u32 = |review_types|::boundary_application_at(@program.types, application - 1).symbol;
+                    let requirement: u64 = |ir|::requirement_id(program, member);
+                    requirement != 0 && requirement <= program.requirement_count && add_services(@program.requirement_reach, requirement -| 1, contributions)
+                }
+            }
+        }
+    };
+    transition {
+        index == edges.length -> true,
+        saved -> review_contributions(program, edges, index + 1, contributions),
+        _ -> false
+    }
+
+    machine add_services(
+        rows: @|ir|::ServiceRows,
+        slot: u64,
+        contributions: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let services: @[u64] = |ir|::service_row_symbols(rows, slot);
+        !rows.overflowed && services.length == |ir|::service_row_count(rows, slot) && |dynamic_buffer|::extend_from_slice_in_place::<u64>(
+            contributions,
+            services
+        )
+    }
+}
+
+machine review_calls(
+    batch: @mutable |review|::Batch,
+    program: @|ir|::LoweredProgram,
+    links: @[u64],
+    base: u64,
+    cursor: u64,
+    fuel: u32,
+    contributions: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    terminates by fuel
+{
+    let slot: u64 = cursor -| 1;
+    let link: u64 = base +| slot;
+    let next: u64 = match link < links.length {
+        true -> links[link],
+        false -> 0
+    };
+    let saved: bool8 = match cursor != 0 && cursor <= program.machine_count as u64 && link < links.length {
+        false -> false,
+        true -> {
+            let services: @[u64] = |ir|::service_row_symbols(@program.reach, slot);
+            let declared: bool8 = |ir|::service_row_authored(@program.reach, slot);
+            |dynamic_buffer|::clear::<u64>(contributions);
+            let complete: bool8 = match {
+                !declared || services.length == 0 -> true,
+                slot >= program.machine_meta.length -> false,
+                _ -> {
+                    let summary: |ir|::BodySummary = |ir|::machine_meta_at(program, slot).body;
+                    let edges: @[|ir|::ServiceEdge] = |dynamic_buffer|::as_slice::<|ir|::ServiceEdge>(@program.service_edges);
+                    summary.native_borrows == 0 && summary.first_edge <= edges.length && summary.edge_count <= edges.length - summary.first_edge
+                        && review_contributions(program, @edges[summary.first_edge..summary.first_edge + summary.edge_count], 0, contributions)
+                }
+            };
+            complete && services.length == |ir|::service_row_count(@program.reach, slot) && |review|::callable(
+                batch,
+                cursor,
+                services,
+                declared,
+                |dynamic_buffer|::as_slice::<u64>(contributions)
+            )
+        }
+    };
+    transition {
+        cursor == 0 || (saved && next == 0) -> true,
+        saved && fuel != 0 && cursor < next && next <= program.machine_count as u64 ->
+            review_calls(batch, program, links, base, next, fuel - 1u32, contributions),
+        _ -> false
+    }
+}
+
+machine review_edges(
+    batch: @mutable |review|::Batch,
+    edges: @[|dependency_graph|::PackageDependencyEdge],
+    aliases: @[u8],
+    count: u64,
+    index: u64
+) -> bool8
+    requires index <= count
+    reaches |virtual_memory|::OsPageMemory
+    terminates by count - index
+{
+    let saved: bool8 = match index < count && index < edges.length {
+        false -> false,
+        true -> {
+            let edge: |dependency_graph|::PackageDependencyEdge = edges[index];
+            edge.purpose == |dependency_graph|::PURPOSE_PRODUCT && edge.alias_offset <= aliases.length && edge.alias_len <= aliases.length - edge.alias_offset
+                && |review|::edge(batch, edge.requester.bytes, edge.target.bytes, @aliases[edge.alias_offset..edge.alias_offset + edge.alias_len])
+        }
+    };
+    transition {
+        index == count -> true,
+        saved -> review_edges(batch, edges, aliases, count, index + 1),
+        _ -> false
+    }
+}
+
+machine review_services(
+    batch: @mutable |review|::Batch,
+    target: |review|::Target,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    index: u64
+) -> bool8
+    requires index <= target.policy_rows
+    reaches |virtual_memory|::OsPageMemory
+    terminates by target.policy_rows - index
+{
+    let symbol: u64 = |review|::service_symbol(batch, target, index);
+    let saved: bool8 = match index < target.policy_rows && symbol != 0 && symbol <= resolved.symbol_count as u64 {
+        false -> false,
+        true -> {
+            let slot: u64 = symbol -| 1;
+            let scope: u32 = |symbols|::symbol_parent_get(resolved, slot);
+            let file: |symbols|::ModuleFile = |symbols|::declaration_file(resolved, scope);
+            let path: @[u8] = |symbols|::name_path(@resolved.names, |symbols|::symbol_name_get(resolved, slot));
+            match scope != 0 && file.scope == scope && file.filename != 0 && |symbols|::symbol_is_boundary_trait_get(resolved, slot) {
+                false -> false,
+                true ->
+                    match file.owner {
+                        |symbols|::FileOwner::Toolchain { revision } ->
+                            |provenance|::package_key_is_valid(|provenance|::PackageKeyIdentity { digest: revision }) && |review|::registration(
+                                batch,
+                                target,
+                                index,
+                                true,
+                                @revision[..],
+                                path
+                            ),
+                        |symbols|::FileOwner::Package { key } ->
+                            |provenance|::package_key_is_valid(key) && |review|::package_registration(
+                                batch,
+                                target,
+                                index,
+                                @key.digest[..],
+                                |symbols|::name_path(@resolved.names, file.filename),
+                                path
+                            )
+                    }
+            }
+        }
+    };
+    transition {
+        index == target.policy_rows -> true,
+        saved && index < target.policy_rows -> review_services(batch, target, resolved, index + 1),
+        _ -> false
     }
 }

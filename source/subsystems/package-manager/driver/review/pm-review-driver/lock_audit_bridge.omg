@@ -1,3 +1,5 @@
+use {pm_dependency_graph_reconcile}/reconcile.omg as paths;
+use fresh.omg;
 use {package_manager_review_inspect}/target_policy.omg;
 // DynamicBuffer-backed canonical `omega.lock` v4 -> `inspect_driver` audit bridge.
 //
@@ -28,6 +30,7 @@ use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use {wire}/hashes/blake3.omg;
 
+public const LOCK_AUDIT_ERR_COMPILATION: u8 = 12u8;
 public const LOCK_AUDIT_OK: u8 = 0u8;
 public const LOCK_AUDIT_ERR_ALLOCATION: u8 = 1u8;
 public const LOCK_AUDIT_ERR_INVALID_LOCK: u8 = 2u8;
@@ -1386,7 +1389,12 @@ machine append_acceptance_rows_loop(
                 ) && push_historical_row(
                     hist_rows_buf,
                     hist_count,
-                    |package_report_render|::AcceptedHistoricalRow { kind_name: kind_span, canonical_text: meaning_span }
+                    |package_report_render|::AcceptedHistoricalRow {
+                        kind: row.kind,
+                        key: row.key,
+                        kind_name: kind_span,
+                        canonical_text: meaning_span
+                    }
                 ) {
                 false -> false,
                 true -> append_acceptance_rows_loop(acceptance_text, decoded_rows, row_count, render_pool, pool_used, hist_rows_buf, hist_count, index + 1u64)
@@ -1749,6 +1757,505 @@ machine build_graph_edges_loop(
     outcome
 }
 
+// Only join acceptance to the exact checked Product occurrence. The decoder
+// retains the last section in its scratch so a multi-occurrence graph cannot
+// consume that section as if it belonged to the root.
+machine span_equal(
+    left: @[u8],
+    first: |rendering|::TextSpan,
+    right: @[u8],
+    second: |rendering|::TextSpan
+) -> bool8 {
+    first.start <= left.length && first.len <= left.length - first.start && second.start <= right.length && second.len <= right.length - second.start
+        && |rendering|::bytes_eq(@left[first.start..first.start + first.len], @right[second.start..second.start + second.len])
+}
+
+machine transfer_span(
+    source: @[u8],
+    span: |rendering|::TextSpan,
+    pool: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    used: @mutable u64,
+    out: @mutable |rendering|::TextSpan
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    span.start <= source.length && span.len <= source.length - span.start && span.len != 0 && pool_append_bytes(
+        pool,
+        used,
+        @source[span.start..span.start + span.len],
+        out
+    )
+}
+
+// The verified closure is in digest order. The lock may put the same
+// packages in a different order, so never join them by position.
+machine package_position(
+    rows: @[|fresh|::Target],
+    digest: @[u8; 32],
+    start: u64,
+    end: u64
+) -> u64
+    requires start <= end && end <= rows.length
+    terminates by end - start
+{
+    let middle: u64 = start +| ((end - start) / 2);
+    let order: i8 = match middle < rows.length {
+        true -> compare_digest(@rows[middle].digest, digest, 0),
+        false -> 1i8
+    };
+    transition {
+        middle < start || middle >= end -> rows.length,
+        order == 0i8 -> middle,
+        order < 0i8 -> package_position(rows, digest, middle + 1, end),
+        _ -> package_position(rows, digest, start, middle)
+    }
+
+    machine compare_digest(
+        left: @[u8; 32],
+        right: @[u8; 32],
+        index: u64
+    ) -> i8
+        requires index <= 32
+        terminates by 32 - index
+    {
+        transition {
+            index == 32 -> 0i8,
+            left[index] < right[index] -> -1i8,
+            left[index] > right[index] -> 1i8,
+            _ -> compare_digest(left, right, index + 1)
+        }
+    }
+}
+
+data Accepted<'a> [copy] {
+    locked: bool8;
+    graph: |package_report_render|::GraphSummary;
+    nodes: @'a [|package_report_render|::GraphPackageNode];
+    edges: @'a [|package_report_render|::GraphEdgeRow];
+    occurrences: @'a [|package_report_render|::AcceptedOccurrenceRow];
+    history: @'a [|package_report_render|::AcceptedHistoricalRow];
+}
+
+machine occurrence<'a>(
+    batch: @|fresh|::Batch,
+    root: |fresh|::Target,
+    accepted: Accepted<'a>,
+    index: u64
+) -> |fresh|::Target {
+    let rows: @[|fresh|::Target] = |dynamic_buffer|::as_slice::<|fresh|::Target>(@batch.targets);
+    let first: u64 = root.first_package;
+    let end: u64 = first +| root.packages;
+    let slot: u64 = match {
+        !accepted.locked -> first +| index,
+        index < accepted.nodes.length && first <= end && end <= rows.length -> package_position(rows, @accepted.nodes[index].key_digest, first, end),
+        _ -> rows.length
+    };
+    transition slot < rows.length && slot >= first && slot < end && rows[slot].id == root.id {
+        true -> rows[slot],
+        false -> |fresh|::Target { .. }
+    }
+}
+
+machine compare_package<'a>(
+    collection: @mutable |fresh|::Collection,
+    row: |fresh|::Target,
+    accepted: Accepted<'a>,
+    pool: @[u8],
+    index: u64
+) -> |target_policy|::Findings
+    reaches |virtual_memory|::OsPageMemory
+{
+    let failure: |target_policy|::Findings = |target_policy|::Findings { failed: true, .. };
+    let result: |target_policy|::Findings = match {
+        row.id == 0 -> failure,
+        !accepted.locked -> |fresh|::compare(collection, row, false, accepted.history, pool),
+        index >= accepted.nodes.length || index >= accepted.occurrences.length -> failure,
+        _ -> {
+            let node: |package_report_render|::GraphPackageNode = accepted.nodes[index];
+            let entry: |package_report_render|::AcceptedOccurrenceRow = accepted.occurrences[index];
+            let matches: bool8 = match $collection in |fresh|::Collection::Ready {
+                false -> false,
+                true -> {
+                    let bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(@collection.batch.bytes);
+                    node.occurrence_offset == index && node.occurrence_count == 1 && entry.purpose == |rendering|::PURPOSE_PRODUCT && entry.has_execution
+                        && span_equal(bytes, row.name, pool, node.name) && span_equal(bytes, row.execution, pool, entry.execution) && span_equal(
+                        bytes,
+                        row.profile,
+                        pool,
+                        entry.target
+                    )
+                }
+            };
+            match matches && entry.row_offset <= accepted.history.length && entry.row_count <= accepted.history.length - entry.row_offset {
+                false -> failure,
+                true -> |fresh|::compare(collection, row, true, @accepted.history[entry.row_offset..entry.row_offset + entry.row_count], pool)
+            }
+        }
+    };
+    result
+}
+
+machine prepare_packages<'a>(
+    collection: @mutable |fresh|::Collection,
+    root: |fresh|::Target,
+    accepted: Accepted<'a>,
+    pool: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    used: @mutable u64,
+    findings: @mutable |target_policy|::Findings,
+    graph: @mutable |package_report_render|::GraphSummary,
+    index: u64
+) -> bool8
+    requires index <= root.packages
+    reaches |virtual_memory|::OsPageMemory
+    terminates by root.packages - index
+{
+    let saved: bool8 = match index < root.packages && $collection in |fresh|::Collection::Ready {
+        false -> false,
+        true -> {
+            let row: |fresh|::Target = occurrence(@collection.batch, root, accepted, index);
+            let compared: |target_policy|::Findings = compare_package(collection, row, accepted, |dynamic_buffer|::as_slice::<u8>(pool), index);
+            let start: u64 = $used;
+            match |target_policy|::complete(compared, root.id) && append_policy(@$collection, row, pool, used, 0) && $collection in |fresh|::Collection::Ready {
+                false -> false,
+                true -> {
+                    let policy: |rendering|::TextSpan = |rendering|::TextSpan { start: start, len: $used -| start };
+                    let bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(@collection.batch.bytes);
+                    mutable review: |package_report_render|::FreshReviewOccurrenceRow = |package_report_render|::FreshReviewOccurrenceRow {
+                        purpose: |rendering|::PURPOSE_PRODUCT,
+                        has_execution: true,
+                        rendered_policy_block: policy,
+                        ..
+                    };
+                    mutable node: |package_report_render|::GraphPackageNode = |package_report_render|::GraphPackageNode {
+                        key_digest: row.digest,
+                        occurrence_offset: index,
+                        occurrence_count: 1,
+                        resolution: empty_resolution(),
+                        lineage: |rendering|::SourceLineageView { kind: |rendering|::LINEAGE_EXTERNAL_LOCAL, .. },
+                        ..
+                    };
+                    match accepted.locked && index < accepted.nodes.length {
+                        true -> {
+                            node = accepted.nodes[index];
+                        },
+                        false -> {}
+                    };
+                    let ok: bool8 = transfer_span(bytes, row.profile, pool, used, @mutable review.target) && transfer_span(
+                        bytes,
+                        row.execution,
+                        pool,
+                        used,
+                        @mutable review.execution
+                    ) && (accepted.locked || (transfer_span(bytes, row.name, pool, used, @mutable node.name) && transfer_span(
+                        bytes,
+                        row.root,
+                        pool,
+                        used,
+                        @mutable node.lineage.a
+                    ))) && |dynamic_buffer|::push_in_place::<|package_report_render|::GraphPackageNode>(@mutable collection.batch.nodes, node)
+                        && |dynamic_buffer|::push_in_place::<|package_report_render|::FreshReviewOccurrenceRow>(@mutable collection.batch.reviews, review);
+                    match row.is_root {
+                        true -> {
+                            graph.root_name = node.name;
+                            graph.root_lineage = node.lineage;
+                        },
+                        false -> {}
+                    };
+                    findings.compared = findings.compared +| compared.compared;
+                    findings.decision = findings.decision || compared.decision;
+                    ok
+                }
+            }
+        }
+    };
+    transition {
+        index == root.packages -> graph.root_name.len != 0,
+        saved -> prepare_packages(collection, root, accepted, pool, used, findings, graph, index + 1),
+        _ -> false
+    }
+}
+
+machine prepare_edges<'a>(
+    batch: @mutable |fresh|::Batch,
+    root: |fresh|::Target,
+    accepted: Accepted<'a>,
+    pool: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    used: @mutable u64,
+    index: u64
+) -> bool8
+    requires index <= root.edges
+    reaches |virtual_memory|::OsPageMemory
+    terminates by root.edges - index
+{
+    let edges: @mutable [|package_report_render|::GraphEdgeRow] = |dynamic_buffer|::as_mut_slice::<|package_report_render|::GraphEdgeRow>(@mutable batch.edges);
+    let rows: @[|fresh|::Target] = |dynamic_buffer|::as_slice::<|fresh|::Target>(@batch.targets);
+    let bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(@batch.bytes);
+    let slot: u64 = root.first_edge +| index;
+    let end: u64 = root.first_package +| root.packages;
+    let saved: bool8 = match index < root.edges && slot < edges.length && root.first_package <= end && end <= rows.length {
+        false -> false,
+        true -> {
+            let edge: |package_report_render|::GraphEdgeRow = edges[slot];
+            let from: u64 = package_position(rows, @edge.requester_digest, root.first_package, end);
+            let to: u64 = package_position(rows, @edge.selected_digest, root.first_package, end);
+            match {
+                from >= rows.length || to >= rows.length -> false,
+                accepted.locked -> {
+                    let position: u64 = matching_edge(edge, bytes, accepted.edges, |dynamic_buffer|::as_slice::<u8>(pool), 0);
+                    match position < accepted.edges.length {
+                        false -> false,
+                        true -> {
+                            edges[slot] = accepted.edges[position];
+                            true
+                        }
+                    }
+                },
+                _ ->
+                    transfer_span(bytes, rows[from].name, pool, used, @mutable edges[slot].requester_name) && transfer_span(
+                        bytes,
+                        rows[to].name,
+                        pool,
+                        used,
+                        @mutable edges[slot].selected_name
+                    ) && transfer_span(bytes, edge.alias, pool, used, @mutable edges[slot].alias)
+            }
+        }
+    };
+    transition {
+        index == root.edges -> true,
+        saved -> prepare_edges(batch, root, accepted, pool, used, index + 1),
+        _ -> false
+    }
+
+    machine matching_edge(
+        edge: |package_report_render|::GraphEdgeRow,
+        bytes: @[u8],
+        rows: @[|package_report_render|::GraphEdgeRow],
+        pool: @[u8],
+        index: u64
+    ) -> u64
+        requires index <= rows.length
+        terminates by rows.length - index
+    {
+        let found: bool8 = index < rows.length && edge.purpose == rows[index].purpose && |rendering|::bytes_eq(
+            @edge.requester_digest[..],
+            @rows[index].requester_digest[..]
+        ) && |rendering|::bytes_eq(@edge.selected_digest[..], @rows[index].selected_digest[..]) && span_equal(bytes, edge.alias, pool, rows[index].alias);
+        transition {
+            index == rows.length -> rows.length,
+            found -> index,
+            _ -> matching_edge(edge, bytes, rows, pool, index + 1)
+        }
+    }
+}
+
+machine review_target<'a>(
+    scratch: @mutable |inspect_driver|::InspectDriverScratch,
+    target: |inspect_packages|::TargetIdentityEntry,
+    accepted: Accepted<'a>,
+    storage: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    prefix: u64,
+    reason: |rendering|::TextSpan,
+    details: bool8
+) -> |inspect_packages|::ReviewTargetResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let result: |inspect_packages|::ReviewTargetResult = match |dynamic_buffer|::allocate_zeroed::<|package_report_render|::InspectionPathStep>(0) {
+        |dynamic_buffer|::CreateOutcome::Failed -> |inspect_packages|::ReviewTargetResult { status: |inspect_packages|::INSPECT_ERR_CAPACITY, .. },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable steps: |dynamic_buffer|::DynamicBuffer<|package_report_render|::InspectionPathStep> = move buffer;
+            mutable collection: |fresh|::Collection = move scratch.evidence;
+            scratch.evidence = |fresh|::Collection::Unavailable;
+            let report: |inspect_packages|::ReviewTargetResult = review_collection(
+                scratch,
+                target,
+                accepted,
+                storage,
+                prefix,
+                reason,
+                details,
+                @mutable collection,
+                @mutable steps
+            );
+            let vacant: |fresh|::Collection = move scratch.evidence;
+            scratch.evidence = move collection;
+            |fresh|::release(move vacant);
+            |dynamic_buffer|::release::<|package_report_render|::InspectionPathStep>(move steps);
+            report
+        }
+    };
+    result
+}
+
+machine review_collection<'a>(
+    scratch: @mutable |inspect_driver|::InspectDriverScratch,
+    target: |inspect_packages|::TargetIdentityEntry,
+    accepted: Accepted<'a>,
+    storage: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    prefix: u64,
+    reason: |rendering|::TextSpan,
+    details: bool8,
+    collection: @mutable |fresh|::Collection,
+    steps: @mutable |dynamic_buffer|::DynamicBuffer<|package_report_render|::InspectionPathStep>
+) -> |inspect_packages|::ReviewTargetResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let root: |fresh|::Target = |fresh|::lookup(@$collection, target.target_id);
+    let role: u8 = match root.application {
+        true -> |package_report_render|::ROOT_ROLE_APPLICATION,
+        false -> |package_report_render|::ROOT_ROLE_PACKAGE
+    };
+    mutable used: u64 = prefix;
+    mutable graph: |package_report_render|::GraphSummary = |package_report_render|::GraphSummary {
+        root_digest: root.digest,
+        root_role: role,
+        package_count: root.packages,
+        edge_count: root.edges,
+        ..
+    };
+    mutable findings: |target_policy|::Findings = |target_policy|::Findings { target_id: root.id, expected: root.packages, .. };
+    let aligned: bool8 = !accepted.locked || (accepted.graph.root_role == role && |rendering|::bytes_eq(@root.digest[..], @accepted.graph.root_digest[..])
+        && root.packages == accepted.nodes.length && root.edges == accepted.edges.length && root.packages == accepted.occurrences.length);
+    let selected: bool8 = match root.id != 0 && aligned && $collection in |fresh|::Collection::Ready {
+        false -> false,
+        true -> {
+            |dynamic_buffer|::clear::<|package_report_render|::GraphPackageNode>(@mutable collection.batch.nodes);
+            |dynamic_buffer|::clear::<|package_report_render|::FreshReviewOccurrenceRow>(@mutable collection.batch.reviews);
+            prepare_edges(@mutable collection.batch, root, accepted, storage, @mutable used, 0)
+        }
+    };
+    let available: bool8 = selected && prepare_packages(collection, root, accepted, storage, @mutable used, @mutable findings, @mutable graph, 0)
+        && |target_policy|::complete(findings, root.id) && $collection in |fresh|::Collection::Ready && explain_paths(@mutable collection.batch, root, steps);
+    let review: |inspect_packages|::TargetSourcesReviewInput = |inspect_packages|::TargetSourcesReviewInput {
+        target: target,
+        sources_available: available,
+        sources_identity_token: BRIDGE_INSPECTION_TOKEN,
+        has_accepted_baseline: accepted.locked,
+        local_graph_matches: aligned,
+        findings: findings,
+        unavailable_reason_span: reason,
+        has_explicit_unavailable_reason: true
+    };
+    let report_input: |package_report_render|::PackageInspectionReportInput = |package_report_render|::PackageInspectionReportInput {
+        target_identity: target.identity_span,
+        has_accepted: accepted.locked,
+        accepted_target_matches: accepted.locked,
+        accepted_graph: accepted.graph,
+        fresh_graph: graph,
+        unavailable_reason: reason,
+        verbose: details,
+        ..
+    };
+    let path_steps: @[|package_report_render|::InspectionPathStep] = |dynamic_buffer|::as_slice::<|package_report_render|::InspectionPathStep>(steps);
+    let empty_stages: [|package_report_render|::PreparationStageRow; 0] = [];
+    let empty_reach: [|package_report_render|::PreparationReachEntry; 0] = [];
+    let empty_settled: [|rendering|::TextSpan; 0] = [];
+    let empty_sealed: [|package_report|::SealedOutputEntry; 0] = [];
+    let pool: @[u8] = |dynamic_buffer|::as_slice::<u8>(storage);
+    let result: |inspect_packages|::ReviewTargetResult = match available && $collection in |fresh|::Collection::Ready {
+        false -> {
+            let none: [|package_report_render|::FreshReviewOccurrenceRow; 0] = [];
+            |inspect_driver|::driver_review_package_inspection_target(
+                scratch,
+                @review,
+                report_input,
+                accepted.nodes,
+                accepted.edges,
+                path_steps,
+                accepted.occurrences,
+                accepted.history,
+                @none[..],
+                @empty_stages[..],
+                @empty_reach[..],
+                @empty_settled[..],
+                @empty_sealed[..],
+                pool
+            )
+        },
+        true -> {
+            let nodes: @[|package_report_render|::GraphPackageNode] = |dynamic_buffer|::as_slice::<|package_report_render|::GraphPackageNode>(@collection.batch.nodes);
+            let edges: @[|package_report_render|::GraphEdgeRow] = |dynamic_buffer|::as_slice::<|package_report_render|::GraphEdgeRow>(@collection.batch.edges);
+            let reviews: @[|package_report_render|::FreshReviewOccurrenceRow] = |dynamic_buffer|::as_slice::<|package_report_render|::FreshReviewOccurrenceRow>(@collection.batch.reviews);
+            match {
+                root.first_edge > edges.length || root.edges > edges.length - root.first_edge || used > pool.length ->
+                    |inspect_packages|::ReviewTargetResult { status: |inspect_packages|::INSPECT_ERR_CAPACITY, .. },
+                accepted.locked ->
+                    |inspect_driver|::driver_review_package_inspection_target(
+                        scratch,
+                        @review,
+                        report_input,
+                        nodes,
+                        accepted.edges,
+                        path_steps,
+                        accepted.occurrences,
+                        accepted.history,
+                        reviews,
+                        @empty_stages[..],
+                        @empty_reach[..],
+                        @empty_settled[..],
+                        @empty_sealed[..],
+                        @pool[..used]
+                    ),
+                _ ->
+                    |inspect_driver|::driver_review_package_inspection_target(
+                        scratch,
+                        @review,
+                        report_input,
+                        nodes,
+                        @edges[root.first_edge..root.first_edge + root.edges],
+                        path_steps,
+                        accepted.occurrences,
+                        accepted.history,
+                        reviews,
+                        @empty_stages[..],
+                        @empty_reach[..],
+                        @empty_settled[..],
+                        @empty_sealed[..],
+                        @pool[..used]
+                    )
+            }
+        }
+    };
+    result
+}
+
+machine append_policy(
+    collection: @|fresh|::Collection,
+    target: |fresh|::Target,
+    pool: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    used: @mutable u64,
+    index: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    requires index <= target.policy_rows
+    terminates by target.policy_rows - index
+{
+    let ok: bool8 = match index < target.policy_rows && $collection in |fresh|::Collection::Ready {
+        false -> false,
+        true -> {
+            let bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(@collection.batch.bytes);
+            let skipped: u64 = match index < target.capabilities {
+                true -> 0,
+                false -> target.slack_count
+            };
+            let slot: u64 = target.first_value +| 3 +| target.calls +| skipped +| index;
+            let text: |rendering|::TextSpan = |fresh|::value_text(@collection.batch, slot);
+            mutable appended: |rendering|::TextSpan;
+            text.len != 0 && text.start <= bytes.length && text.len <= bytes.length - text.start && pool_append_bytes(
+                pool,
+                used,
+                @bytes[text.start..text.start + text.len],
+                @mutable appended
+            )
+        }
+    };
+    transition {
+        index == target.policy_rows -> true,
+        ok && index < target.policy_rows -> append_policy(collection, target, pool, used, index + 1),
+        _ -> false
+    }
+}
+
 machine audit_single_selected_target(
     scratch: @mutable |inspect_driver|::InspectDriverScratch,
     lock_text: @[u8],
@@ -1930,28 +2437,6 @@ machine audit_single_selected_target(
                                                         edge_offset: 0u64,
                                                         edge_count: edge_count
                                                     };
-                                                    let report_input: |package_report_render|::PackageInspectionReportInput = |package_report_render|::PackageInspectionReportInput {
-                                                        target_identity: target_entry.identity_span,
-                                                        has_accepted: true,
-                                                        accepted_target_matches: true,
-                                                        accepted_graph: accepted_graph,
-                                                        has_fresh: false,
-                                                        requires_review: false,
-                                                        fresh_graph: empty_graph_summary(),
-                                                        has_unavailable: true,
-                                                        unavailable_reason: unavailable_span,
-                                                        verbose: include_details
-                                                    };
-                                                    let review_in: |inspect_packages|::TargetSourcesReviewInput = |inspect_packages|::TargetSourcesReviewInput {
-                                                        target: target_entry,
-                                                        sources_available: false,
-                                                        sources_identity_token: BRIDGE_INSPECTION_TOKEN,
-                                                        has_accepted_baseline: true,
-                                                        local_graph_matches: false,
-                                                        findings: |target_policy|::Findings { .. },
-                                                        unavailable_reason_span: unavailable_span,
-                                                        has_explicit_unavailable_reason: true
-                                                    };
                                                     let pkgs_view: @[|package_report_render|::GraphPackageNode] = |dynamic_buffer|::as_slice::<|package_report_render|::GraphPackageNode>(@workspace.render_bufs.graph_packages);
                                                     let edges_view: @[|package_report_render|::GraphEdgeRow] = |dynamic_buffer|::as_slice::<|package_report_render|::GraphEdgeRow>(@workspace.render_bufs.graph_edges);
                                                     let occs_view: @[|package_report_render|::AcceptedOccurrenceRow] = |dynamic_buffer|::as_slice::<|package_report_render|::AcceptedOccurrenceRow>(@workspace.render_bufs.acc_occurrences);
@@ -1967,27 +2452,22 @@ machine audit_single_selected_target(
                                                                 occurrences_count: 0u64
                                                             },
                                                         true -> {
-                                                            let empty_steps: [|package_report_render|::InspectionPathStep; 0] = [];
-                                                            let empty_fresh: [|package_report_render|::FreshReviewOccurrenceRow; 0] = [];
-                                                            let empty_stages: [|package_report_render|::PreparationStageRow; 0] = [];
-                                                            let empty_reach: [|package_report_render|::PreparationReachEntry; 0] = [];
-                                                            let empty_settled: [|rendering|::TextSpan; 0] = [];
-                                                            let empty_sealed: [|package_report|::SealedOutputEntry; 0] = [];
-                                                            let rev_res: |inspect_packages|::ReviewTargetResult = |inspect_driver|::driver_review_package_inspection_target(
+                                                            let accepted: Accepted = Accepted {
+                                                                locked: true,
+                                                                graph: accepted_graph,
+                                                                nodes: @pkgs_view[..pkg_count],
+                                                                edges: @edges_view[..edge_count],
+                                                                occurrences: @occs_view[..acc_occ_count],
+                                                                history: @hist_view[..hist_count]
+                                                            };
+                                                            let rev_res: |inspect_packages|::ReviewTargetResult = review_target(
                                                                 scratch,
-                                                                @review_in,
-                                                                report_input,
-                                                                @pkgs_view[0u64..pkg_count],
-                                                                @edges_view[0u64..edge_count],
-                                                                @empty_steps[..],
-                                                                @occs_view[0u64..acc_occ_count],
-                                                                @hist_view[0u64..hist_count],
-                                                                @empty_fresh[..],
-                                                                @empty_stages[..],
-                                                                @empty_reach[..],
-                                                                @empty_settled[..],
-                                                                @empty_sealed[..],
-                                                                @pool_view[0u64..pool_used]
+                                                                target_entry,
+                                                                accepted,
+                                                                @mutable workspace.render_bufs.render_pool,
+                                                                pool_used,
+                                                                unavailable_span,
+                                                                include_details
                                                             );
                                                             match rev_res.status != |inspect_packages|::INSPECT_OK {
                                                                 true ->
@@ -2328,7 +2808,7 @@ machine audit_omega_lock_v4_in_workspace(
                             let unavail_ok: bool8 = pool_append_bytes(
                                 @mutable workspace.render_bufs.render_pool,
                                 @mutable pool_used,
-                                "fresh source compilation was not requested in lockfile-only inspection",
+                                "fresh evidence is missing or does not match the accepted package graph",
                                 @mutable unavailable_span
                             );
                             let accepted_pop_ok: bool8 = unavail_ok && populate_accepted_entries_from_buf(
@@ -2513,7 +2993,7 @@ public machine audit_missing_lock_report(
                             );
                             match begin.status == |inspect_packages|::INSPECT_OK {
                                 false -> fail_outcome(LOCK_AUDIT_ERR_BEGIN_INSPECTION, begin.status as u64, begin.offending_target_id as u64),
-                                true -> review_unlocked_targets(scratch, @bytes[..used], reason, include_details, begin.target_count, 0u64)
+                                true -> review_unlocked_targets(scratch, @mutable pool, used, reason, include_details, begin.target_count, 0u64)
                             }
                         }
                     };
@@ -2567,7 +3047,8 @@ public machine audit_missing_lock_report(
 
 machine review_unlocked_targets(
     scratch: @mutable |inspect_driver|::InspectDriverScratch,
-    pool: @[u8],
+    storage: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    prefix: u64,
     reason: |rendering|::TextSpan,
     include_details: bool8,
     count: u64,
@@ -2597,55 +3078,19 @@ machine review_unlocked_targets(
         },
         !load_selected_target_entry(scratch, index, @mutable target) -> fail_outcome(LOCK_AUDIT_ERR_BEGIN_INSPECTION, 0u64, 0u64),
         _ -> {
-            let review: |inspect_packages|::TargetSourcesReviewInput = |inspect_packages|::TargetSourcesReviewInput {
-                target: target,
-                sources_available: false,
-                sources_identity_token: BRIDGE_INSPECTION_TOKEN,
-                has_accepted_baseline: false,
-                local_graph_matches: false,
-                findings: |target_policy|::Findings { .. },
-                unavailable_reason_span: reason,
-                has_explicit_unavailable_reason: true
+            let nodes: [|package_report_render|::GraphPackageNode; 0] = [];
+            let edges: [|package_report_render|::GraphEdgeRow; 0] = [];
+            let occurrences: [|package_report_render|::AcceptedOccurrenceRow; 0] = [];
+            let history: [|package_report_render|::AcceptedHistoricalRow; 0] = [];
+            let accepted: Accepted = Accepted {
+                locked: false,
+                graph: empty_graph_summary(),
+                nodes: @nodes[..],
+                edges: @edges[..],
+                occurrences: @occurrences[..],
+                history: @history[..]
             };
-            let report_input: |package_report_render|::PackageInspectionReportInput = |package_report_render|::PackageInspectionReportInput {
-                target_identity: target.identity_span,
-                has_accepted: false,
-                accepted_target_matches: false,
-                accepted_graph: empty_graph_summary(),
-                has_fresh: false,
-                requires_review: false,
-                fresh_graph: empty_graph_summary(),
-                has_unavailable: true,
-                unavailable_reason: reason,
-                verbose: include_details
-            };
-            let empty_nodes: [|package_report_render|::GraphPackageNode; 0] = [];
-            let empty_edges: [|package_report_render|::GraphEdgeRow; 0] = [];
-            let empty_steps: [|package_report_render|::InspectionPathStep; 0] = [];
-            let empty_acc_occ: [|package_report_render|::AcceptedOccurrenceRow; 0] = [];
-            let empty_hist: [|package_report_render|::AcceptedHistoricalRow; 0] = [];
-            let empty_fresh: [|package_report_render|::FreshReviewOccurrenceRow; 0] = [];
-            let empty_stages: [|package_report_render|::PreparationStageRow; 0] = [];
-            let empty_reach: [|package_report_render|::PreparationReachEntry; 0] = [];
-            let empty_settled: [|rendering|::TextSpan; 0] = [];
-            let empty_sealed: [|package_report|::SealedOutputEntry; 0] = [];
-            let rendered: |inspect_packages|::ReviewTargetResult = |inspect_driver|::driver_review_package_inspection_target(
-                scratch,
-                @review,
-                report_input,
-                @empty_nodes[..],
-                @empty_edges[..],
-                @empty_steps[..],
-                @empty_acc_occ[..],
-                @empty_hist[..],
-                @empty_fresh[..],
-                @empty_stages[..],
-                @empty_reach[..],
-                @empty_settled[..],
-                @empty_sealed[..],
-                pool
-            );
-
+            let rendered: |inspect_packages|::ReviewTargetResult = review_target(scratch, target, accepted, storage, prefix, reason, include_details);
             match rendered.status == |inspect_packages|::INSPECT_OK {
                 true -> LockAuditReportOutcome { status: LOCK_AUDIT_OK, .. },
                 false -> fail_outcome(LOCK_AUDIT_ERR_RENDER, rendered.render_status as u64, 0u64)
@@ -2653,7 +3098,271 @@ machine review_unlocked_targets(
         }
     };
     transition index < count && outcome.status == LOCK_AUDIT_OK {
-        true -> review_unlocked_targets(scratch, pool, reason, include_details, count, index + 1u64),
+        true -> review_unlocked_targets(scratch, storage, prefix, reason, include_details, count, index + 1u64),
         false -> outcome
+    }
+}
+
+// An omitted selection on a locked project covers every accepted target.
+public machine lock_targets(
+    lock: @[u8],
+    ids: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let result: bool8 = match create_wire_buffers() {
+        WireBuffersCreateOutcome::Failed -> false,
+        WireBuffersCreateOutcome::Ok { buffers as raw } -> {
+            mutable buffers: LockWireBuffers = move raw;
+            let recovered: |lockfile_wire|::LockWireRecoveryResult = recover_omega_lock_growing(
+                lock,
+                @mutable buffers.lock_targets,
+                @mutable buffers.lock_occurrences,
+                GROW_STEPS
+            );
+            let targets: @[|lockfile_wire|::LockTargetWireRecord] = |dynamic_buffer|::as_slice::<|lockfile_wire|::LockTargetWireRecord>(@buffers.lock_targets);
+            let ok: bool8 = recovered.status == |lockfile_wire|::LOCK_WIRE_OK && recovered.target_count != 0 && recovered.target_count <= targets.length
+                && collect(@targets[..recovered.target_count], ids, 0);
+            release_wire_buffers(move buffers);
+            ok
+        }
+    };
+    result
+
+    machine collect(
+        rows: @[|lockfile_wire|::LockTargetWireRecord],
+        ids: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        index: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        requires index <= rows.length
+        terminates by rows.length - index
+    {
+        let saved: bool8 = index < rows.length && |dynamic_buffer|::push_in_place::<u64>(ids, rows[index].target_id);
+        transition {
+            index == rows.length -> true,
+            saved -> collect(rows, ids, index + 1),
+            _ -> false
+        }
+    }
+}
+
+// The checked closure is sorted by package key and requester. Convert each
+// edge once to the dense positions used by the package manager's BFS. Keep
+// the report order independent of that order (locks use source order).
+machine explain_paths(
+    batch: @mutable |fresh|::Batch,
+    root: |fresh|::Target,
+    steps: @mutable |dynamic_buffer|::DynamicBuffer<|package_report_render|::InspectionPathStep>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let all_rows: @[|fresh|::Target] = |dynamic_buffer|::as_slice::<|fresh|::Target>(@batch.targets);
+    let all_edges: @[|package_report_render|::GraphEdgeRow] = |dynamic_buffer|::as_slice::<|package_report_render|::GraphEdgeRow>(@batch.edges);
+    let nodes: @mutable [|package_report_render|::GraphPackageNode] = |dynamic_buffer|::as_mut_slice::<|package_report_render|::GraphPackageNode>(@mutable batch.nodes);
+    let ready: bool8 = match root.packages == nodes.length && root.first_package <= all_rows.length && root.packages <= all_rows.length - root.first_package
+            && root.first_edge <= all_edges.length && root.edges <= all_edges.length - root.first_edge && root.packages < |paths|::NO_PREDECESSOR_U32 as u64
+            && root.edges < |paths|::NO_PREDECESSOR_U32 as u64 {
+        false -> false,
+        true -> {
+            let rows: @[|fresh|::Target] = @all_rows[root.first_package..root.first_package + root.packages];
+            let edges: @[|package_report_render|::GraphEdgeRow] = @all_edges[root.first_edge..root.first_edge + root.edges];
+            let origin: u64 = package_position(rows, @root.digest, 0, rows.length);
+            match |dynamic_buffer|::allocate_zeroed::<|paths|::AcceptedNode>(rows.length) {
+                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as indexed_owned } -> {
+                    mutable indexed_buffer: |dynamic_buffer|::DynamicBuffer<|paths|::AcceptedNode> = move indexed_owned;
+                    let indexed: @mutable [|paths|::AcceptedNode] = |dynamic_buffer|::as_mut_slice::<|paths|::AcceptedNode>(@mutable indexed_buffer);
+                    let indexed_ok: bool8 = match |dynamic_buffer|::allocate_zeroed::<|paths|::ResolvedEdge>(edges.length) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> false,
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as links_owned } -> {
+                            mutable links_buffer: |dynamic_buffer|::DynamicBuffer<|paths|::ResolvedEdge> = move links_owned;
+                            let links: @mutable [|paths|::ResolvedEdge] = |dynamic_buffer|::as_mut_slice::<|paths|::ResolvedEdge>(@mutable links_buffer);
+                            let links_ok: bool8 = match |dynamic_buffer|::allocate_zeroed::<|paths|::CompactPredecessor>(rows.length) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as preds_owned } -> {
+                                    mutable preds_buffer: |dynamic_buffer|::DynamicBuffer<|paths|::CompactPredecessor> = move preds_owned;
+                                    let preds: @mutable [|paths|::CompactPredecessor] = |dynamic_buffer|::as_mut_slice::<|paths|::CompactPredecessor>(@mutable preds_buffer);
+                                    let preds_ok: bool8 = match |dynamic_buffer|::allocate_zeroed::<u32>(rows.length) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> false,
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as pending_owned } -> {
+                                            mutable pending_buffer: |dynamic_buffer|::DynamicBuffer<u32> = move pending_owned;
+                                            let pending: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable pending_buffer);
+                                            let pending_ok: bool8 = match |dynamic_buffer|::allocate_zeroed::<|paths|::ResolvedEdge>(rows.length) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as path_owned } -> {
+                                                    mutable path_buffer: |dynamic_buffer|::DynamicBuffer<|paths|::ResolvedEdge> = move path_owned;
+                                                    let path: @mutable [|paths|::ResolvedEdge] = |dynamic_buffer|::as_mut_slice::<|paths|::ResolvedEdge>(@mutable path_buffer);
+                                                    let path_ok: bool8 = origin < rows.length && index_nodes(indexed, 0) && index_edges(
+                                                        rows,
+                                                        edges,
+                                                        indexed,
+                                                        links,
+                                                        0
+                                                    ) && |paths|::build_dependency_request_paths_csr(
+                                                        @indexed[..],
+                                                        rows.length,
+                                                        @links[..],
+                                                        origin as u32,
+                                                        false,
+                                                        0u32,
+                                                        preds,
+                                                        pending
+                                                    ) && explain_nodes(rows, edges, nodes, @links[..], @preds[..], pending, path, steps, origin, 0);
+                                                    |dynamic_buffer|::release::<|paths|::ResolvedEdge>(move path_buffer);
+                                                    path_ok
+                                                }
+                                            };
+                                            |dynamic_buffer|::release::<u32>(move pending_buffer);
+                                            pending_ok
+                                        }
+                                    };
+                                    |dynamic_buffer|::release::<|paths|::CompactPredecessor>(move preds_buffer);
+                                    preds_ok
+                                }
+                            };
+                            |dynamic_buffer|::release::<|paths|::ResolvedEdge>(move links_buffer);
+                            links_ok
+                        }
+                    };
+                    |dynamic_buffer|::release::<|paths|::AcceptedNode>(move indexed_buffer);
+                    indexed_ok
+                }
+            }
+        }
+    };
+    ready
+}
+
+machine index_nodes(
+    rows: @mutable [|paths|::AcceptedNode],
+    index: u64
+) -> bool8
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    match index < rows.length && index < 4294967295u64 {
+        true -> {
+            rows[index].key_id = index as u32;
+        },
+        false -> {}
+    };
+    transition {
+        index == rows.length -> true,
+        index >= 4294967295u64 -> false,
+        _ -> index_nodes(rows, index + 1)
+    }
+}
+
+machine index_edges(
+    rows: @[|fresh|::Target],
+    edges: @[|package_report_render|::GraphEdgeRow],
+    indexed: @mutable [|paths|::AcceptedNode],
+    links: @mutable [|paths|::ResolvedEdge],
+    index: u64
+) -> bool8
+    requires index <= edges.length
+    terminates by edges.length - index
+{
+    let saved: bool8 = match index < edges.length && index < links.length {
+        false -> false,
+        true -> {
+            let edge: |package_report_render|::GraphEdgeRow = edges[index];
+            let from: u64 = package_position(rows, @edge.requester_digest, 0, rows.length);
+            let to: u64 = package_position(rows, @edge.selected_digest, 0, rows.length);
+            match from < indexed.length && to < indexed.length && from < 4294967295u64 && to < 4294967295u64 && index < 4294967295u64 {
+                false -> false,
+                true -> {
+                    match indexed[from].edges_len == 0 {
+                        true -> {
+                            indexed[from].edges_start = index;
+                        },
+                        false -> {}
+                    };
+                    links[index] = |paths|::ResolvedEdge {
+                        requester_key: from as u32,
+                        target_key: to as u32,
+                        target_node_index: to,
+                        dependency_index: edge.dependency_index,
+                        alias_id: index as u32,
+                        purpose: |paths|::PURPOSE_PRODUCT
+                    };
+                    let adjacent: bool8 = indexed[from].edges_start +| indexed[from].edges_len == index;
+                    indexed[from].edges_len = indexed[from].edges_len +| 1;
+                    adjacent
+                }
+            }
+        }
+    };
+    transition {
+        index == edges.length -> true,
+        saved -> index_edges(rows, edges, indexed, links, index + 1),
+        _ -> false
+    }
+}
+
+machine explain_nodes(
+    rows: @[|fresh|::Target],
+    edges: @[|package_report_render|::GraphEdgeRow],
+    nodes: @mutable [|package_report_render|::GraphPackageNode],
+    links: @[|paths|::ResolvedEdge],
+    preds: @[|paths|::CompactPredecessor],
+    pending: @mutable [u32],
+    path: @mutable [|paths|::ResolvedEdge],
+    steps: @mutable |dynamic_buffer|::DynamicBuffer<|package_report_render|::InspectionPathStep>,
+    origin: u64,
+    index: u64
+) -> bool8
+    requires index <= nodes.length
+    reaches |virtual_memory|::OsPageMemory
+    terminates by nodes.length - index
+{
+    let saved: bool8 = match index < nodes.length && origin < rows.length {
+        false -> false,
+        true -> {
+            let target: u64 = package_position(rows, @nodes[index].key_digest, 0, rows.length);
+            let result: |paths|::PathExtractResult = |paths|::extract_dependency_path_at_csr(rows.length, links, preds, origin, target, pending, path);
+            nodes[index].has_dependency_path = result.found;
+            nodes[index].path_root_digest = rows[origin].digest;
+            nodes[index].path_step_offset = steps.length;
+            nodes[index].path_step_count = result.step_count;
+            result.found && result.step_count <= path.length && append_steps(edges, @path[..result.step_count], steps, 0)
+        }
+    };
+    transition {
+        index == nodes.length -> true,
+        saved -> explain_nodes(rows, edges, nodes, links, preds, pending, path, steps, origin, index + 1),
+        _ -> false
+    }
+}
+
+machine append_steps(
+    edges: @[|package_report_render|::GraphEdgeRow],
+    path: @[|paths|::ResolvedEdge],
+    steps: @mutable |dynamic_buffer|::DynamicBuffer<|package_report_render|::InspectionPathStep>,
+    index: u64
+) -> bool8
+    requires index <= path.length
+    reaches |virtual_memory|::OsPageMemory
+    terminates by path.length - index
+{
+    let saved: bool8 = match index < path.length {
+        false -> false,
+        true -> {
+            let slot: u64 = path[index].alias_id as u64;
+            slot < edges.length && |dynamic_buffer|::push_in_place::<|package_report_render|::InspectionPathStep>(
+                steps,
+                |package_report_render|::InspectionPathStep {
+                    alias: edges[slot].alias,
+                    target_digest: edges[slot].selected_digest,
+                    dependency_index: edges[slot].dependency_index
+                }
+            )
+        }
+    };
+    transition {
+        index == path.length -> true,
+        saved -> append_steps(edges, path, steps, index + 1),
+        _ -> false
     }
 }

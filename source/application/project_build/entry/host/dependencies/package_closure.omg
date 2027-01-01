@@ -88,6 +88,7 @@ public data Closure {
 }
 
 public data ClosureBuffers [linear] {
+    names: |dynamic_buffer|::DynamicBuffer<|views|::FieldSpan>;
     ceilings: |ceilings|::TableBuffers;
     packages: |dynamic_buffer|::DynamicBuffer<|graph|::PackageKeyDigest>;
     locations: |dynamic_buffer|::DynamicBuffer<Location>;
@@ -174,16 +175,30 @@ machine allocate_closure_buffers_tail(
                                     ClosureBuffersOutcome::Failed
                                 },
                                 |dynamic_buffer|::CreateOutcome::<|member|::Entry>::Ok { buffer as members } ->
-                                    ClosureBuffersOutcome::Ok {
-                                        buffers: ClosureBuffers {
-                                            ceilings: move ceilings_buffer,
-                                            packages: move packages,
-                                            locations: move locations,
-                                            paths: move paths,
-                                            edges: move edges,
-                                            aliases: move aliases,
-                                            members: move members
-                                        }
+                                    match |dynamic_buffer|::allocate_zeroed::<|views|::FieldSpan>(0) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<|member|::Entry>(move members);
+                                            |dynamic_buffer|::release::<u8>(move aliases);
+                                            |dynamic_buffer|::release::<|graph|::PackageDependencyEdge>(move edges);
+                                            |dynamic_buffer|::release::<u8>(move paths);
+                                            |dynamic_buffer|::release::<Location>(move locations);
+                                            |dynamic_buffer|::release::<|graph|::PackageKeyDigest>(move packages);
+                                            |ceilings|::release_table_buffers(move ceilings_buffer);
+                                            ClosureBuffersOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as names } ->
+                                            ClosureBuffersOutcome::Ok {
+                                                buffers: ClosureBuffers {
+                                                    names: move names,
+                                                    ceilings: move ceilings_buffer,
+                                                    packages: move packages,
+                                                    locations: move locations,
+                                                    paths: move paths,
+                                                    edges: move edges,
+                                                    aliases: move aliases,
+                                                    members: move members
+                                                }
+                                            }
                                     }
                             }
                     }
@@ -198,6 +213,7 @@ public machine release_closure_buffers(
     reaches |virtual_memory|::OsPageMemory
 {
     let {
+        names,
         ceilings as ceilings_buf,
         packages,
         locations,
@@ -206,6 +222,7 @@ public machine release_closure_buffers(
         aliases,
         members
     } = move buffers;
+    |dynamic_buffer|::release::<|views|::FieldSpan>(move names);
     |dynamic_buffer|::release::<|member|::Entry>(move members);
     |dynamic_buffer|::release::<u8>(move aliases);
     |dynamic_buffer|::release::<|graph|::PackageDependencyEdge>(move edges);
@@ -331,7 +348,7 @@ public machine retain_requests(
     activation_buffers: @|tickets|::ActivationBuffers,
     application: bool8
 ) {
-    retain_requests_scoped(result, host, host_bufs, activation_buffers, application, false)
+    retain_requests_scoped(result, host, host_bufs, activation_buffers, application, true, false)
 }
 
 public machine retain_child_requests(
@@ -341,7 +358,7 @@ public machine retain_child_requests(
     activation_buffers: @|tickets|::ActivationBuffers,
     bundled: bool8
 ) {
-    retain_requests_scoped(result, host, host_bufs, activation_buffers, false, bundled)
+    retain_requests_scoped(result, host, host_bufs, activation_buffers, false, false, bundled)
 }
 
 public machine retain_requests_scoped(
@@ -350,6 +367,7 @@ public machine retain_requests_scoped(
     host_buffers: @|requests|::HostBuffers,
     activation_buffers: @|tickets|::ActivationBuffers,
     application: bool8,
+    root_activation: bool8,
     bundled_child: bool8
 ) {
     let committed: u64 = host.roots.committed;
@@ -385,7 +403,8 @@ public machine retain_requests_scoped(
     let policy_tickets: u64 = host.roots.boundary_acceptances +| host.roots.representation_selections +| host.roots.service_audits +| host.roots.service_exclusions +| host.roots.mathematics_exports +| host.roots.wire_count;
     let accounted: u64 = providers +| groups +| described +| natives +| host.roots.unsafe_enables +| policy_tickets;
     let consumed_after_commit: u64 = consumed -| committed;
-    let audit_paths_ok: bool8 = host.roots.service_audits == 0 || (returned && host.roots.service_audits == |tickets|::service_audit_paths_slice(activation_buffers).length);
+    let audit_paths_ok: bool8 = host.roots.service_audits == |tickets|::service_audit_paths_slice(activation_buffers).length && (host.roots.service_audits == 0
+        || returned);
     let exclusion_paths_ok: bool8 = host.roots.service_exclusions == 0 || (returned && host.roots.service_exclusions == |tickets|::service_exclusion_paths_slice(activation_buffers).length);
     // Both root applications and child packages may enable declared unsafe
     // atoms (low 4 bits). Stage 06 exports per-machine and program-wide unsafe
@@ -404,8 +423,8 @@ public machine retain_requests_scoped(
         result.requires_admission -> result.admission_reason,
         result.pending_providers != 0 -> ADMISSION_PENDING_PROVIDERS,
         !application && committed != 0 -> ADMISSION_CHILD_COMMITTED,
-        // AUD3-11: Only the root Application Build may declare `Build::audit_service::<Service>`.
-        !application && host.roots.service_audits != 0 -> ADMISSION_CHILD_AUDIT_SERVICE,
+        // AUD3-11: Only the root Build may declare `Build::audit_service::<Service>`.
+        !root_activation && host.roots.service_audits != 0 -> ADMISSION_CHILD_AUDIT_SERVICE,
         providers != 0 && !pending && !child_provider_ok -> ADMISSION_PROVIDER_INVALID,
         natives != 0 && !native_ok -> ADMISSION_NATIVE_INVALID,
         groups != 0 && (!returned || groups > host.roots.groups.length) -> ADMISSION_GROUP_INVALID,
@@ -646,11 +665,13 @@ machine insert(
     let outcome: bool8 = match {
         existing in ExistingPackage::Matched -> true,
         existing in ExistingPackage::Conflict -> false,
-        !ensure_package_capacity(buffers, count +| 1u64) -> false,
+        !ensure_package_capacity(buffers, count +| 1u64) || !|dynamic_buffer|::ensure_len_zeroed_in_place::<|views|::FieldSpan>(@mutable buffers.names, count +| 1) ->
+            false,
         _ -> {
             let mutable_packages: @mutable [|graph|::PackageKeyDigest] = |dynamic_buffer|::as_mut_slice::<|graph|::PackageKeyDigest>(@mutable buffers.packages);
             let mutable_locs: @mutable [Location] = |dynamic_buffer|::as_mut_slice::<Location>(@mutable buffers.locations);
-            match count >= mutable_packages.length || count >= mutable_locs.length {
+            let names: @mutable [|views|::FieldSpan] = |dynamic_buffer|::as_mut_slice::<|views|::FieldSpan>(@mutable buffers.names);
+            match count >= mutable_packages.length || count >= mutable_locs.length || count >= names.length {
                 true -> false,
                 false -> {
                     let limit: u64 = |planner|::insert_sorted_digest(mutable_packages, count, key);
@@ -662,7 +683,8 @@ machine insert(
                             match !|dynamic_buffer|::extend_bytes_in_place(@mutable buffers.paths, path) || index > count {
                                 true -> false,
                                 false -> {
-                                    shift(mutable_locs, index, count);
+                                    shift(mutable_locs, names, index, count);
+                                    names[index] = |views|::FieldSpan { .. };
                                     mutable_locs[index] = Location {
                                         root: root,
                                         text: |views|::FieldSpan { offset: start, length: path.length }
@@ -682,16 +704,18 @@ machine insert(
 
     machine shift(
         spans: @mutable [Location],
+        names: @mutable [|views|::FieldSpan],
         first: u64,
         end: u64
     )
-        requires first <= end && end < spans.length
+        requires first <= end && end < spans.length && end < names.length
         terminates by end - first
     {
         match first < end {
             true -> {
                 spans[end] = spans[end - 1];
-                shift(spans, first, end - 1)
+                names[end] = names[end - 1];
+                shift(spans, names, first, end - 1)
             },
             false -> {}
         };
@@ -964,14 +988,14 @@ machine requester(
                 Snapshot::Unavailable -> Status::Unavailable,
                 Snapshot::Found { key, root, start, limit } ->
                     match start < limit && limit <= issuer_bytes.length {
-                        true -> remember(result, buffers, key, root, @issuer_bytes[start..limit]),
+                        true -> remember(result, buffers, name, key, root, @issuer_bytes[start..limit]),
                         false -> Status::Invalid
                     }
             },
         Issuer::Installed { directory, package_key } ->
             match |provenance|::package_key_is_valid(|provenance|::PackageKeyIdentity { digest: package_key }) && issuer_bytes.length != 0 {
                 false -> Status::Invalid,
-                true -> remember(result, buffers, |graph|::PackageKeyDigest { bytes: package_key }, Root::Bundled { directory: directory }, issuer_bytes)
+                true -> remember(result, buffers, name, |graph|::PackageKeyDigest { bytes: package_key }, Root::Bundled { directory: directory }, issuer_bytes)
             },
         Issuer::Local ->
             match issuer_bytes.length == 0 || |paths|::root_prefix_length(issuer_bytes) == 0 {
@@ -980,6 +1004,7 @@ machine requester(
                     remember(
                         result,
                         buffers,
+                        name,
                         |graph|::PackageKeyDigest {
                             bytes: |identity|::package_key_identity_local_project(name, issuer_bytes)
                         },
@@ -993,6 +1018,7 @@ machine requester(
     machine remember(
         result: @mutable Closure,
         buffers: @mutable ClosureBuffers,
+        name: @[u8],
         key: |graph|::PackageKeyDigest,
         root: Root,
         text: @[u8]
@@ -1002,9 +1028,25 @@ machine requester(
         let outcome: Status = match insert(result, buffers, key, root, text) {
             false -> Status::Capacity,
             true -> {
-                // Children return first, so the last issuer is the root.
-                result.root = key;
-                Status::Pending
+                // Retain the issuer's authored name with its exact package key.
+                // A dependency alias can differ from the package name.
+                let keys: @[|graph|::PackageKeyDigest] = packages_slice(@$buffers);
+                let index: u64 = match result.count <= keys.length {
+                    true -> |graph|::binary_search_package(@keys[..result.count], @key),
+                    false -> result.count
+                };
+                let names: @mutable [|views|::FieldSpan] = |dynamic_buffer|::as_mut_slice::<|views|::FieldSpan>(@mutable buffers.names);
+                match {
+                    index >= result.count || index >= names.length || name.length == 0 -> Status::Invalid,
+                    !|dynamic_buffer|::extend_bytes_in_place(@mutable buffers.paths, name) -> Status::Capacity,
+                    _ -> {
+                        names[index] = |views|::FieldSpan { offset: result.extent, length: name.length };
+                        result.extent = buffers.paths.length;
+                        // Children return first, so the last issuer is the root.
+                        result.root = key;
+                        Status::Pending
+                    }
+                }
             }
         };
         outcome
