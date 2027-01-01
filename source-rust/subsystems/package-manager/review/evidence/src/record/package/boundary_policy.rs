@@ -31,9 +31,9 @@ impl PackagePolicyBoundaryApplications {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PackagePolicyBoundaryApplicationDemand {
-    pub(crate) operator_coordinate: PackageReviewOperatorCoordinate,
-    pub(crate) producer_callable: PackageReviewNominalIdentity, // Must be owned by the baseline package.
-    pub(crate) arguments: Vec<PackageReviewSymbolicBoundaryApplicationArgument>, // Non-empty, declaration-ordered by `requirement_binder_ordinal`.
+    pub operator_coordinate: PackageReviewOperatorCoordinate,
+    pub producer_callable: PackageReviewNominalIdentity, // Must be owned by the baseline package.
+    pub arguments: Vec<PackageReviewSymbolicBoundaryApplicationArgument>, // Non-empty, declaration-ordered by `requirement_binder_ordinal`.
 }
 
 impl PackagePolicyBoundaryApplicationDemand {

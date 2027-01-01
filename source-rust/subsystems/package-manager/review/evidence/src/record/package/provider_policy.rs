@@ -144,12 +144,12 @@ impl self::PackagePolicyServiceMethod {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackagePolicyProviderFamily {
-    pub(crate) family_identity: PackageReviewNominalIdentity,
-    pub(crate) provider_type_declaration: PackageReviewNominalIdentity,
-    pub(crate) target: TargetProfile,
-    pub(crate) authority: PackageReviewProviderSelectionAuthority,
-    pub(crate) coverage: PackageReviewProviderFamilyCoverage,
-    pub(crate) coordinates: Vec<PackagePolicyProviderFamilyCoordinate>,
+    pub family_identity: PackageReviewNominalIdentity,
+    pub provider_type_declaration: PackageReviewNominalIdentity,
+    pub target: TargetProfile,
+    pub authority: PackageReviewProviderSelectionAuthority,
+    pub coverage: PackageReviewProviderFamilyCoverage,
+    pub coordinates: Vec<PackagePolicyProviderFamilyCoordinate>,
 }
 
 impl PackagePolicyProviderFamily {
@@ -164,9 +164,9 @@ impl PackagePolicyProviderFamily {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PackagePolicyProviderFamilyCoordinate {
-    pub(crate) requirement_identity: String,
-    pub(crate) operator_declaration: PackageReviewNominalIdentity,
-    pub(crate) plan_index: u32,
+    pub requirement_identity: String,
+    pub operator_declaration: PackageReviewNominalIdentity,
+    pub plan_index: u32,
 }
 
 impl PackagePolicyProviderFamilyCoordinate {

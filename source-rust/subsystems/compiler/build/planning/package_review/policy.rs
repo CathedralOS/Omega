@@ -400,6 +400,7 @@ pub(super) fn project(
     let mut retained = Vec::new();
     let mut entries: Vec<ConformanceCallableEntry<'_>> = Vec::new();
     let mut generic_public_entries = Vec::new();
+    let mut public_operator_entries = Vec::new();
     let mut deferred_helpers = Vec::new();
     let mut effect_roots = Vec::new();
     let target_product = semantic_vocabulary::source_selections::ProductTarget::from_canonical_name(
@@ -700,6 +701,9 @@ pub(super) fn project(
             Item::Measure(_) => {}
             Item::Machine(machine)
                 if !machine.is_public && machine.boundary && machine.bodyless => {}
+            Item::Machine(machine) if machine.is_public && machine.boundary && machine.bodyless => {
+                public_operator_entries.push((machine, identity));
+            }
             Item::Package(_) | Item::Use(_) | Item::Machine(_) | Item::Trait(_) => {
                 return Err(unavailable(format!("the complete declaration of {path}")));
             }
@@ -791,11 +795,26 @@ pub(super) fn project(
         None,
     )?);
     effect_roots.extend_from_slice(&retained);
-    let reachable = reachable_from_retained(module, effect_roots);
+    let mut reachable = reachable_from_retained(module, effect_roots);
     let mut checked_helpers = Vec::with_capacity(deferred_helpers.len());
     for instance in deferred_helpers {
         check_internal_helper(module, instance, &reviewed_services, &reachable)?;
         checked_helpers.push(instance);
+    }
+    // Arm 16: retain local private callback bodies referenced by admitted
+    // callback applications so checked-provider callbacks are inventoried.
+    let extra_callback_bodies =
+        super::provider_review::boundary_applications::unretained_callback_body_machines(
+            module,
+            &retained,
+            &checked_helpers,
+        );
+    for body_id in extra_callback_bodies {
+        if !reachable.contains(&body_id) {
+            reachable.push(body_id);
+        }
+        check_internal_helper(module, body_id, &reviewed_services, &reachable)?;
+        checked_helpers.push(body_id);
     }
     callables::validate_body_effect_inventory(module, |id| retained.contains(&id))?;
     let inventory = callables::Inventory {
@@ -836,6 +855,11 @@ pub(super) fn project(
     for (machine, identity) in generic_public_entries {
         callables.push(inventory.public_generic_callable(machine, identity)?);
     }
+    let mut public_operators = Vec::with_capacity(public_operator_entries.len());
+    for (machine, identity) in public_operator_entries {
+        public_operators.push(inventory.public_operator_shape(machine, identity)?);
+    }
+    public_operators.sort_by(|left, right| left.coordinate.cmp(&right.coordinate));
     let mut duplicate_paths: Vec<String> = Vec::new();
     for (index, callable) in callables.iter().enumerate() {
         if callables[index + 1..]
@@ -1418,6 +1442,13 @@ pub(super) fn project(
                         && *ordinal == application.static_machine_ordinal
                         && **requirement == *application.requirement
                 })
+                || super::provider_review::boundary_applications::checked_provider_callback_slot_covered(
+                    module,
+                    &selected_plans,
+                    &provided_boundaries,
+                    application,
+                    boundary,
+                )
         });
     // Exclusions constrain executable admission without narrowing the package's
     // callable ceilings. Account for the published choices and join each service
@@ -1449,6 +1480,29 @@ pub(super) fn project(
         .iter()
         .filter(|row| external_provider_applies_to_target(row, target.target_name()))
         .count();
+    let provider_instance_requirements_ok =
+        super::provider_review::boundary_applications::verify_provider_instance_requirements(
+            module,
+            &selected_plans,
+        )
+        .is_ok();
+    let default_provider_paths: Vec<&str> = checked
+        .prepared
+        .default_providers
+        .iter()
+        .map(|selection| selection.provider.path.as_ref())
+        .collect();
+    let projected_boundary_apps =
+        super::provider_review::boundary_applications::project_boundary_applications(
+            module,
+            package,
+            target,
+            &selected_plans,
+            &callables,
+            &public_operators,
+            &default_provider_paths,
+        );
+    let boundary_applications_ok = projected_boundary_apps.is_ok();
     let unsupported = [
         (
             numeric_boundaries.len() != numeric.len(),
@@ -1503,15 +1557,15 @@ pub(super) fn project(
             "external providers",
         ),
         (
-            !module.interfaces.provider_instance_requirements.is_empty(),
+            !provider_instance_requirements_ok,
             "provider instance requirements",
         ),
         (
-            !module.interfaces.boundary_application_candidates.is_empty(),
+            !boundary_applications_ok && !module.interfaces.boundary_application_candidates.is_empty(),
             "boundary application candidates",
         ),
         (
-            !module.interfaces.boundary_application_demands.is_empty(),
+            !boundary_applications_ok && !module.interfaces.boundary_application_demands.is_empty(),
             "boundary application demands",
         ),
         (
@@ -1529,9 +1583,11 @@ pub(super) fn project(
             // The prelude installs unused Build boundary declarations into every
             // program. An invocation, including one removed by optimization,
             // requires its own checked policy evidence.
-            // Effect-free numeric intrinsics and checked boundaries owned by a
-            // reviewed selected provider plan are admitted; all other boundary
-            // and computed calls remain fail-closed.
+            // Effect-free numeric intrinsics, checked boundaries owned by a
+            // reviewed selected provider plan, resolved indirect calls, and
+            // contractual static-callback-parameter deferred reach are admitted;
+            // all other boundary and genuinely unresolved computed calls remain
+            // fail-closed.
             module.execution.unoptimized_behavior.iter().any(|body| {
                 body.operations.iter().any(|operation| {
                     matches!(
@@ -1545,8 +1601,9 @@ pub(super) fn project(
                     block.operations.iter().any(|operation| {
                         if let Some(call) = operation.kind.callable_invocation() {
                             // Both ends need complete policy rows (or checked private helper
-                            // coverage). Unknown selections and unbound public callable inputs
-                            // remain fail-closed.
+                            // coverage). Unknown selections and unbound runtime callable inputs
+                            // remain fail-closed; declared static callback parameters with
+                            // contractual deferred reach are admitted.
                             if !is_reviewed_machine(body.id) {
                                 return true;
                             }
@@ -1569,11 +1626,21 @@ pub(super) fn project(
                                     if is_dead_private && reached.selected_machines.is_empty() {
                                         return false;
                                     }
-                                    return !reached.targets_are_resolved()
-                                        || reached
+                                    if reached.targets_are_resolved() {
+                                        return reached
                                             .selected_machines
                                             .iter()
                                             .any(|&target| !is_reviewed_machine(target));
+                                    }
+                                    return !super::provider_review::boundary_applications::is_contractual_deferred_callback_call(
+                                        module,
+                                        package,
+                                        body,
+                                        operation.static_reach_binding,
+                                        &reached.selected_machines,
+                                        &callables,
+                                        &is_reviewed_machine,
+                                    );
                                 }
                                 Err(_) => return true,
                                 Ok(None) => {}
@@ -1613,6 +1680,7 @@ pub(super) fn project(
             unsupported.join(", ")
         )));
     }
+    let projected_boundary_apps = projected_boundary_apps?;
     public_data.sort_by(|left, right| left.identity.cmp(&right.identity));
     public_domains.sort_by(|left, right| left.identity.cmp(&right.identity));
     super::domains::populate_domain_uses(
@@ -1643,7 +1711,7 @@ pub(super) fn project(
         propositions: Vec::new(),
         mathematical_definitions: public_mathematical_definitions,
         consts,
-        operators: Vec::new(),
+        operators: public_operators,
         data: public_data,
         type_aliases,
     };
@@ -1684,7 +1752,7 @@ pub(super) fn project(
                 package,
             )?,
             exports,
-            families: Vec::new(),
+            families: projected_boundary_apps.families,
         },
         terminal_permissions: PackagePolicyTerminalPermissions {
             package,
@@ -1705,8 +1773,8 @@ pub(super) fn project(
         slack_uses: Vec::new(),
         semantic_dependencies: Vec::new(),
         boundary_applications: PackagePolicyBoundaryApplications {
-            demands: Vec::new(),
-            realizations: Vec::new(),
+            demands: projected_boundary_apps.demands,
+            realizations: projected_boundary_apps.realizations,
         },
         service_audits: Vec::new(),
         restricted_build_requests: input

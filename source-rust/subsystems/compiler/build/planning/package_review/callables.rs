@@ -630,6 +630,31 @@ impl Inventory<'_> {
         } else {
             PackagePolicyTermination::NoGuarantee
         };
+        let deferred_callback_parameters: Vec<u32> = type_parameters
+            .iter()
+            .enumerate()
+            .filter_map(|(ordinal, parameter)| match &parameter.kind {
+                PackagePolicyTypeParameterKind::Machine(
+                    PackagePolicyMachineParameterContract::Nominal { .. },
+                ) => u32::try_from(ordinal).ok(),
+                PackagePolicyTypeParameterKind::Machine(
+                    PackagePolicyMachineParameterContract::Structural(signature),
+                ) if signature.type_parameters.is_empty()
+                    && signature.lifetime_parameter_count == 0 =>
+                {
+                    u32::try_from(ordinal).ok()
+                }
+                PackagePolicyTypeParameterKind::Machine(
+                    PackagePolicyMachineParameterContract::RequirementIdentity
+                    | PackagePolicyMachineParameterContract::Structural(_),
+                )
+                | PackagePolicyTypeParameterKind::Type
+                | PackagePolicyTypeParameterKind::Implementation
+                | PackagePolicyTypeParameterKind::Const(_)
+                | PackagePolicyTypeParameterKind::Value(_)
+                | PackagePolicyTypeParameterKind::Proposition(_) => None,
+            })
+            .collect();
         Ok(PackagePolicyCallable {
             target_context: PackagePolicyTargetContext::TargetIndependent,
             role: PackagePolicyCallableRole::Public,
@@ -653,7 +678,7 @@ impl Inventory<'_> {
             },
             service_reach_dependency: PackagePolicyServiceReachDependency {
                 concrete: reaches.clone(),
-                parameters: Vec::new(),
+                parameters: deferred_callback_parameters,
                 members: Vec::new(),
             },
             checked_service_reach: {
@@ -689,6 +714,144 @@ impl Inventory<'_> {
                 completeness: PackageReviewWriteFrameCompleteness::Opaque,
                 paths: Vec::new(),
             },
+        })
+    }
+
+    pub(super) fn public_operator_shape(
+        &self,
+        machine: &syntax_trees::item::Machine,
+        identity: PackageReviewNominalIdentity,
+    ) -> Result<PackagePolicyOperatorShape, Vec<Diagnostic>> {
+        use syntax_trees::item::TypeParameterKind;
+        let syntax = &self.declarations.syntax.ast;
+        let state = syntax
+            .items
+            .state_handles(machine.states)
+            .first()
+            .map(|&handle| syntax.items.state(handle))
+            .ok_or_else(|| unavailable("the operator entry state"))?;
+        let incomplete = || {
+            unavailable(format!(
+                "the complete operator contract of {}",
+                identity.path
+            ))
+        };
+        if !machine.is_public {
+            return Err(incomplete());
+        }
+        let raw_type_parameters = syntax.items.type_parameters(machine.type_parameters);
+        let type_ctx = super::traits::TraitMemberTypeContext {
+            declarations: self.declarations,
+            files: self.files,
+            owner_parameters: &[],
+            signature_parameters: raw_type_parameters,
+            owner_path: &identity.path,
+        };
+        let mut type_parameters = Vec::with_capacity(raw_type_parameters.len());
+        for parameter in raw_type_parameters {
+            let kind = match parameter.kind {
+                TypeParameterKind::Type => PackagePolicyTypeParameterKind::Type,
+                TypeParameterKind::Const { type_reference } => {
+                    let canonical = super::traits::trait_member_type(
+                        type_ctx,
+                        type_reference,
+                        &mut super::traits::TraitRegions {
+                            names: &[],
+                            count: 0,
+                        },
+                        false,
+                        0,
+                    )?;
+                    PackagePolicyTypeParameterKind::Const(PackageReviewTypeIdentity { canonical })
+                }
+                TypeParameterKind::Value { type_reference } => {
+                    let canonical = declared_type(
+                        self.declarations,
+                        self.files,
+                        type_reference,
+                        Some(&identity.path),
+                    )?;
+                    PackagePolicyTypeParameterKind::Value(PackageReviewTypeIdentity { canonical })
+                }
+                TypeParameterKind::Implementation
+                | TypeParameterKind::Proof { .. }
+                | TypeParameterKind::Machine { .. }
+                | TypeParameterKind::Proposition { .. }
+                | TypeParameterKind::SomeType => return Err(incomplete()),
+            };
+            type_parameters.push(PackagePolicyTypeParameter {
+                kind,
+                bounds: PackageReviewDataProperties {
+                    multiplicity: parameter.bounds.multiplicity,
+                },
+            });
+        }
+        let mut lifetimes = super::traits::TraitRegions {
+            names: &machine.lifetime_parameters,
+            count: machine.lifetime_parameters.len(),
+        };
+        let parameters = syntax
+            .items
+            .state_parameters(state.parameters)
+            .iter()
+            .map(|&handle| {
+                let parameter = syntax.items.state_parameter(handle);
+                let canonical = super::traits::trait_member_type(
+                    type_ctx,
+                    parameter.type_reference,
+                    &mut lifetimes,
+                    false,
+                    0,
+                )?;
+                Ok(PackageReviewSignatureParameter {
+                    name: parameter.name.as_str(syntax).to_owned(),
+                    type_identity: PackageReviewTypeIdentity { canonical },
+                    is_const: parameter.is_const,
+                    is_mutable: parameter.is_mutable,
+                })
+            })
+            .collect::<Result<Vec<_>, Vec<Diagnostic>>>()?;
+        let return_type = state
+            .return_type
+            .is_valid()
+            .then(|| {
+                let canonical = super::traits::trait_member_type(
+                    type_ctx,
+                    state.return_type,
+                    &mut lifetimes,
+                    true,
+                    0,
+                )?;
+                Ok::<_, Vec<Diagnostic>>(PackageReviewTypeIdentity { canonical })
+            })
+            .transpose()?;
+        let parameter_dispatch = if parameters.is_empty() {
+            "unit".to_owned()
+        } else {
+            parameters
+                .iter()
+                .map(|parameter| parameter.type_identity.canonical.as_str())
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        let contracts =
+            super::contracts::generic_clauses(self.declarations, self.files, machine, state)?;
+        let published_crash =
+            super::contracts::crash_routes(self.declarations, self.files, machine, state)?;
+        Ok(PackagePolicyOperatorShape {
+            coordinate: PackageReviewOperatorCoordinate {
+                identity,
+                parameter_dispatch,
+                result_dispatch: String::new(),
+            },
+            is_boundary: machine.boundary,
+            spelling: machine.spelling,
+            lifetime_parameter_count: lifetimes.count,
+            type_parameters,
+            parameters,
+            return_type,
+            contracts,
+            published_crash,
         })
     }
 }

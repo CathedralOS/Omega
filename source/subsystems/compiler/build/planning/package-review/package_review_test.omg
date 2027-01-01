@@ -752,3 +752,166 @@ public machine test_external_provider_plan_and_numeric_retention()
     let unknown_role_bindings: [|policy_and_preparations|::SemanticBindingProjectionEntry; 1] = [|policy_and_preparations|::SemanticBindingProjectionEntry { role_tag: 99u8, service_key_hash: 606u64, has_plan_digest: false, schema_digest_matches_target: true, plan_digest_matches_target: false, owner_and_path_match_target: true, permission_count: 0u64, all_permissions_attached_to_schema: true }];
     expect(|policy_and_preparations|::validate_semantic_bindings_terminal_permissions(@unknown_role_bindings[..]).status == |policy_and_preparations|::TERMINAL_PERM_ERR_UNKNOWN_ROLE);
 }
+
+public machine test_boundary_applications_provider_families_and_callback_reach()
+    satisfies PackageReviewTests::run
+    crashes? Trap
+{
+    let empty_external: [|policy_and_preparations|::ExternalProviderRetentionEntry; 0] = [];
+    let ok_instances: [|policy_and_preparations|::ProviderInstanceRequirementEntry; 1] = [|policy_and_preparations|::ProviderInstanceRequirementEntry { has_matching_admitted_plan_row: true, declaration_application_matches: true, receiving_application_matches: true, receiving_regions_match: true }];
+    let ok_candidates: [|policy_and_preparations|::BoundaryApplicationCandidateEntry; 3] = [
+        |policy_and_preparations|::BoundaryApplicationCandidateEntry {
+            applies_to_target: true,
+            realization_kind: |policy_and_preparations|::BOUNDARY_REALIZATION_NONGENERIC_CHECKED_BODY,
+            has_exact_application: false,
+            selected_plan_in_bounds: true,
+            requirement_matches_coordinate: true,
+            provider_family_complete: true
+        },
+        |policy_and_preparations|::BoundaryApplicationCandidateEntry {
+            applies_to_target: true,
+            realization_kind: |policy_and_preparations|::BOUNDARY_REALIZATION_SPECIALIZED_CHECKED_BODY,
+            has_exact_application: true,
+            selected_plan_in_bounds: true,
+            requirement_matches_coordinate: true,
+            provider_family_complete: true
+        },
+        |policy_and_preparations|::BoundaryApplicationCandidateEntry {
+            applies_to_target: true,
+            realization_kind: |policy_and_preparations|::BOUNDARY_REALIZATION_EXACT_COMPILER_INTRINSIC,
+            has_exact_application: false,
+            selected_plan_in_bounds: true,
+            requirement_matches_coordinate: true,
+            provider_family_complete: true
+        }
+    ];
+    let ok_demands: [|policy_and_preparations|::BoundaryApplicationDemandEntry; 2] = [
+        |policy_and_preparations|::BoundaryApplicationDemandEntry {
+            has_unique_operation_owner: true,
+            is_symbolic: true,
+            producer_is_public_checked_body: true,
+            all_binders_in_scope: true,
+            owner_operator_declared_in_public_api: true,
+            closed_demand_satisfied: false
+        },
+        |policy_and_preparations|::BoundaryApplicationDemandEntry {
+            has_unique_operation_owner: true,
+            is_symbolic: false,
+            producer_is_public_checked_body: false,
+            all_binders_in_scope: false,
+            owner_operator_declared_in_public_api: false,
+            closed_demand_satisfied: true
+        }
+    ];
+    let ok_callbacks: [|policy_and_preparations|::CallbackApplicationRetentionEntry; 2] = [
+        |policy_and_preparations|::CallbackApplicationRetentionEntry {
+            entry_admitted: true,
+            registrar_reviewed: true,
+            body_reviewed: true,
+            covered_by_native_slot: true,
+            covered_by_checked_provider_slot: false
+        },
+        |policy_and_preparations|::CallbackApplicationRetentionEntry {
+            entry_admitted: true,
+            registrar_reviewed: true,
+            body_reviewed: true,
+            covered_by_native_slot: false,
+            covered_by_checked_provider_slot: true
+        }
+    ];
+
+    // Positive twin: matched provider instances, projected realizations/families,
+    // symbolic & closed demands, and native + checked-provider callbacks admit cleanly.
+    expect(|policy_and_preparations|::validate_module_authority_inventory_v82(
+        @ok_instances[..],
+        @ok_candidates[..],
+        @ok_demands[..],
+        false,
+        @empty_external[..],
+        false,
+        false,
+        @ok_callbacks[..],
+        false
+    ) == |policy_and_preparations|::MODULE_INVENTORY_OK);
+
+    // Negative twin 1 (Arm 12): missing matching admitted applied provider row -> refused.
+    let bad_instances: [|policy_and_preparations|::ProviderInstanceRequirementEntry; 1] = [|policy_and_preparations|::ProviderInstanceRequirementEntry { has_matching_admitted_plan_row: false, declaration_application_matches: true, receiving_application_matches: true, receiving_regions_match: true }];
+    expect(|policy_and_preparations|::validate_module_authority_inventory_v82(
+        @bad_instances[..],
+        @ok_candidates[..],
+        @ok_demands[..],
+        false,
+        @empty_external[..],
+        false,
+        false,
+        @ok_callbacks[..],
+        false
+    ) == |policy_and_preparations|::MODULE_INVENTORY_REFUSED_BOUNDARY_AUTHORITY);
+
+    // Negative twin 2 (Arm 14): symbolic demand missing public_api.operators entry -> refused.
+    let bad_demands: [|policy_and_preparations|::BoundaryApplicationDemandEntry; 1] = [|policy_and_preparations|::BoundaryApplicationDemandEntry { has_unique_operation_owner: true, is_symbolic: true, producer_is_public_checked_body: true, all_binders_in_scope: true, owner_operator_declared_in_public_api: false, closed_demand_satisfied: false }];
+    expect(|policy_and_preparations|::validate_module_authority_inventory_v82(
+        @ok_instances[..],
+        @ok_candidates[..],
+        @bad_demands[..],
+        false,
+        @empty_external[..],
+        false,
+        false,
+        @ok_callbacks[..],
+        false
+    ) == |policy_and_preparations|::MODULE_INVENTORY_REFUSED_BOUNDARY_AUTHORITY);
+
+    // Negative twin 3 (Arm 16): callback with unreviewed body or missing slot -> refused.
+    let bad_callbacks: [|policy_and_preparations|::CallbackApplicationRetentionEntry; 1] = [|policy_and_preparations|::CallbackApplicationRetentionEntry { entry_admitted: true, registrar_reviewed: true, body_reviewed: false, covered_by_native_slot: false, covered_by_checked_provider_slot: true }];
+    expect(|policy_and_preparations|::validate_module_authority_inventory_v82(
+        @ok_instances[..],
+        @ok_candidates[..],
+        @ok_demands[..],
+        false,
+        @empty_external[..],
+        false,
+        false,
+        @bad_callbacks[..],
+        false
+    ) == |policy_and_preparations|::MODULE_INVENTORY_REFUSED_BOUNDARY_AUTHORITY);
+
+    // Arm 15 & wire compatibility demands remain strictly fail-closed.
+    expect(|policy_and_preparations|::validate_module_authority_inventory_v82(
+        @ok_instances[..],
+        @ok_candidates[..],
+        @ok_demands[..],
+        true,
+        @empty_external[..],
+        false,
+        false,
+        @ok_callbacks[..],
+        false
+    ) == |policy_and_preparations|::MODULE_INVENTORY_REFUSED_BOUNDARY_AUTHORITY);
+    expect(!|policy_and_preparations|::validate_build_config_inventory(false, true, false, false));
+
+    // Arm 17 positive & negative twins: resolved indirect calls and contractual
+    // static-callback-parameter deferred reach admit; genuinely unresolved
+    // ComputedCall fails closed.
+    let resolved_indirect: |policy_and_preparations|::IndirectCallReachEntry = |policy_and_preparations|::IndirectCallReachEntry {
+        caller_reviewed: true,
+        targets_resolved: true,
+        all_selected_targets_reviewed: true,
+        bounded_by_declared_static_callback_parameter: false
+    };
+    let contractual_deferred: |policy_and_preparations|::IndirectCallReachEntry = |policy_and_preparations|::IndirectCallReachEntry {
+        caller_reviewed: true,
+        targets_resolved: false,
+        all_selected_targets_reviewed: true,
+        bounded_by_declared_static_callback_parameter: true
+    };
+    let unresolved_computed: |policy_and_preparations|::IndirectCallReachEntry = |policy_and_preparations|::IndirectCallReachEntry {
+        caller_reviewed: true,
+        targets_resolved: false,
+        all_selected_targets_reviewed: true,
+        bounded_by_declared_static_callback_parameter: false
+    };
+    expect(|policy_and_preparations|::is_admitted_indirect_call(resolved_indirect));
+    expect(|policy_and_preparations|::is_admitted_indirect_call(contractual_deferred));
+    expect(!|policy_and_preparations|::is_admitted_indirect_call(unresolved_computed));
+}
