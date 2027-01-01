@@ -1,3 +1,4 @@
+use virtual_memory/pages.omg;
 use {omega}/language/core/collections/slice.omg as slice_operations;
 use virtual_memory/dynamic_buffer.omg;
 use virtual_memory/virtual_memory.omg;
@@ -693,6 +694,47 @@ machine test_allocate_zeroed()
     |dynamic_buffer|::release::<u64>(move sized_buffer);
 }
 
+machine test_page_extents()
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    let exact: |pages|::CheckedProduct = |pages|::checked_byte_count(6148914691236517205u64, 3u64);
+    require(exact.ok && exact.total == 18446744073709551615u64);
+    let overflow: |pages|::CheckedProduct = |pages|::checked_byte_count(6148914691236517206u64, 3u64);
+    require(!overflow.ok);
+    match |pages|::allocate_zeroed::<u64>(2305843009213693953u64) {
+        |pages|::ZeroedAllocation::Failed -> {},
+        |pages|::ZeroedAllocation::Ready { storage } -> {
+            |pages|::release_plain::<u64>(move storage);
+            crash Trap;
+        }
+    };
+}
+
+machine test_fill_and_dirty_tail()
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable buffer: |dynamic_buffer|::DynamicBuffer<u64> = match |dynamic_buffer|::allocate::<u64>(8u64) {
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as created } -> move created,
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            crash Trap;
+        }
+    };
+    require(|dynamic_buffer|::push_in_place::<u64>(@mutable buffer, 42u64));
+    require(|dynamic_buffer|::resize_fill_in_place::<u64>(@mutable buffer, 8u64, 99u64));
+    let filled: @[u64] = |dynamic_buffer|::as_slice::<u64>(@buffer);
+    require(filled.length == 8u64);
+    require(filled[0] == 42u64 && filled[1] == 99u64 && filled[2] == 99u64 && filled[3] == 99u64);
+    require(filled[4] == 99u64 && filled[5] == 99u64 && filled[6] == 99u64 && filled[7] == 99u64);
+    |dynamic_buffer|::truncate::<u64>(@mutable buffer, 3u64);
+    require(|dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable buffer, 9u64));
+    let grown: @[u64] = |dynamic_buffer|::as_slice::<u64>(@buffer);
+    require(grown.length == 9u64);
+    require(grown[0] == 42u64 && grown[2] == 99u64 && grown[3] == 0u64 && grown[7] == 0u64 && grown[8] == 0u64);
+    |dynamic_buffer|::release::<u64>(move buffer);
+}
+
 public machine run_dynamic_buffer_tests()
     satisfies DynamicBufferTests::run
     crashes? Trap
@@ -704,4 +746,6 @@ public machine run_dynamic_buffer_tests()
     test_in_place_helpers();
     test_empty_growth();
     test_allocate_zeroed();
+    test_page_extents();
+    test_fill_and_dirty_tail();
 }
