@@ -93,7 +93,7 @@ machine transform(
     };
     let failure: u8 = match {
         !valid -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
-        (scope.guaranteed_x86 & features) != features -> |verdict|::CHECK_REFUSAL_PRECONDITION,
+        (scope.available_features & features) != features -> |verdict|::CHECK_REFUSAL_PRECONDITION,
         first.carrier == 0 || (!unary && second.carrier == 0) -> |verdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL,
         writes_flags && slot >= state.length -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
         writes_flags && counts && |registers|::ASM_ZERO_FLAG_SLOT < state.length -> {
@@ -163,6 +163,53 @@ machine address(
         }
     };
     failure
+}
+
+machine atomic_update(
+    program: @|ir|::LoweredProgram,
+    scope: |places|::Scope,
+    state: @mutable [|scalar|::Value],
+    operation: u16,
+    ordering: u8,
+    input: u32,
+    output: u32,
+    place: u32
+) -> u8 {
+    let word: u32 = |places|::atomic_word(program, scope, place);
+    let source: |plan|::Row = |plan|::read(@program.types.assembly, input);
+    let destination: |plan|::Row = |plan|::read(@program.types.assembly, output);
+    let incoming: |scalar|::Value = |places|::read(program, scope, state, input);
+    let x86: bool8 = scope.target == |registers|::ASM_TARGET_X86_64;
+    let arm: bool8 = scope.target == |registers|::ASM_TARGET_AARCH64;
+    let valid: bool8 = match {
+        x86 -> ordering == 5 && input == output && (operation == |catalog|::UPDATE_ADD || operation == |catalog|::UPDATE_SWAP),
+        arm && output == 0 -> (ordering == 1 || ordering == 3) && operation >= |catalog|::UPDATE_ADD && operation <= |catalog|::UPDATE_SET,
+        arm -> ordering >= 1 && ordering <= 4 && operation >= |catalog|::UPDATE_SWAP && operation <= |catalog|::UPDATE_SET,
+        _ -> false
+    };
+    let result: u8 = match {
+        !valid || (word != |types|::TYPE_U32 && word != |types|::TYPE_U64) || !(source in |plan|::Row::Register) || !|places|::view_valid(source.view, scope.target) || |places|::view_carrier(source.view) != word ->
+            |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
+        output != 0 && (output < scope.first || output >= scope.limit || !(destination in |plan|::Row::Register) || !|places|::view_valid(destination.view, scope.target) || |places|::view_carrier(destination.view) != word) ->
+            |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
+        arm && (scope.available_features & |cpu|::aarch64_feature_bit(|cpu|::AARCH64_FEATURE_LSE)) == 0 -> |verdict|::CHECK_REFUSAL_PRECONDITION,
+        incoming.carrier != word -> |verdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL,
+        output == 0 -> |verdict|::CHECK_REFUSAL_NONE,
+        x86 && operation == |catalog|::UPDATE_ADD && |registers|::ASM_ZERO_FLAG_SLOT >= state.length -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
+        _ -> {
+            let prior: |scalar|::Value = |places|::unknown(word);
+            match x86 && operation == |catalog|::UPDATE_ADD && |registers|::ASM_ZERO_FLAG_SLOT < state.length {
+                true -> {
+                    forget_zero_source(state, state.length);
+                    let sum: |scalar|::Value = |scalar|::calculate(|plan|::Arithmetic::Add, prior, incoming, false);
+                    state[|registers|::ASM_ZERO_FLAG_SLOT] = |scalar|::flags(|plan|::Arithmetic::Add, prior, incoming, sum, false);
+                },
+                false -> {}
+            };
+            |places|::write(program, scope, state, output, prior, false)
+        }
+    };
+    result
 }
 
 machine transfer_pair(
@@ -334,7 +381,7 @@ machine arithmetic(
         chain != 0 && (!(kind in |plan|::Arithmetic::Add) || !(rhs in |plan|::Row::Register) || (arm && chain != 1)) -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
         !writes_flags && (!arm || !writes || chain != 0) -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
         chain != 0 && ((previous.defined_status as u64) & chain) != chain -> |verdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL,
-        split && (scope.guaranteed_x86 & |cpu|::x86_feature_bit(|cpu|::X86_FEATURE_ADX)) == 0 -> |verdict|::CHECK_REFUSAL_PRECONDITION,
+        split && (scope.available_features & |cpu|::x86_feature_bit(|cpu|::X86_FEATURE_ADX)) == 0 -> |verdict|::CHECK_REFUSAL_PRECONDITION,
         output.carrier == 0 -> |verdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL,
         !writes_flags -> {
             output.zero_source = false;
@@ -405,7 +452,7 @@ machine product(
     let refusal: u8 = match {
         !valid || !(|plan|::read(@program.types.assembly, left) in |plan|::Row::Register) || !(|plan|::read(@program.types.assembly, right) in |plan|::Row::Register) ->
             |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
-        split && (scope.guaranteed_x86 & |cpu|::x86_feature_bit(|cpu|::X86_FEATURE_BMI2)) == 0 -> |verdict|::CHECK_REFUSAL_PRECONDITION,
+        split && (scope.available_features & |cpu|::x86_feature_bit(|cpu|::X86_FEATURE_BMI2)) == 0 -> |verdict|::CHECK_REFUSAL_PRECONDITION,
         top.carrier == 0 -> |verdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL,
         status && state.length <= |registers|::ASM_ZERO_FLAG_SLOT -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
         _ -> {
@@ -611,6 +658,8 @@ public machine block(
                 |plan|::Row::Product { operation, high, low, left, right } -> product(program, before, state, operation, high, low, left, right),
                 |plan|::Row::Address { destination, base, index, scale, displacement, subtract } ->
                     address(program, before, state, destination, base, index, scale, displacement, subtract),
+                |plan|::Row::AtomicUpdate { operation, ordering, input, output, place } ->
+                    atomic_update(program, before, state, operation, ordering, input, output, place),
                 |plan|::Row::PairTransfer { store, first, second, place } -> transfer_pair(program, before, state, store, first, second, place),
                 |plan|::Row::NarrowTransfer { access, carrier, register, place } -> narrow_transfer(program, before, state, access, carrier, register, place),
                 |plan|::Row::Transform { operation, writes_flags, destination, input, other } ->

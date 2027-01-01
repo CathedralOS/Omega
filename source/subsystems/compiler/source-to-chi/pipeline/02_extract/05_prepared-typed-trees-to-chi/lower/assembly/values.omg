@@ -57,6 +57,52 @@ machine field_type(
     result
 }
 
+// Atomic receivers require their stored cell type. A scalar read of the
+// same field would lose the identity of the cell and its ordering.
+public machine atomic_receiver(
+    program: @mutable |ir|::LoweredProgram,
+    typed: @|typing|::TypedSyntaxSideTable,
+    block: Block,
+    place: u32,
+    word: u32
+) -> u32
+    reaches |memory|::OsPageMemory
+{
+    let result: u32 = match |plan|::read(@program.types.assembly, place) {
+        |plan|::Row::Field { local, position } -> {
+            let id: u32 = local_id(block, local);
+            let reference: u32 = local_type(program, id);
+            let root: u32 = |typing|::type_data_a(@typed.pool, reference);
+            let owner: u32 = |typing|::type_data_a(@typed.pool, root);
+            let cell: u32 = field_type(program, owner, position);
+            let symbol: u64 = match |ir|::record_for(program, owner) {
+                |ir|::SourceRecord::Fields { first, count } -> {
+                    let index: u64 = (first as u64) + (position as u64);
+                    match position > 0 && position <= count && index > 0 && index <= program.fields.length && index <= program.field_count {
+                        true -> |ir|::fields_at(program, index - 1).symbol as u64,
+                        false -> 0u64
+                    }
+                },
+                _ -> 0u64
+            };
+            match position > 0 && |typing|::type_kind(@typed.pool, reference) == |typing|::TY_KIND_REFERENCE && |typing|::type_data_b(@typed.pool, reference) == |types|::REF_ACCESS_MUTABLE
+                    && |typing|::type_kind(@typed.pool, root) == |typing|::TY_KIND_DATA && |typing|::type_kind(@typed.pool, cell) == |typing|::TY_KIND_ATOMIC
+                    && |typing|::type_data_a(@typed.pool, cell) == word && symbol > 0 && symbol <= typed.atomic_domains.length && |typing|::atomic_domains_get(
+                    typed,
+                    symbol - 1
+                ) == 0 {
+                true -> {
+                    let base: u32 = load(program, block, id);
+                    |ir|::append_inst(program, block.id, |ir|::OP_FIELD_READ, cell, base, position - 1, 0)
+                },
+                false -> 0u32
+            }
+        },
+        _ -> 0u32
+    };
+    result
+}
+
 public machine carrier(
     program: @|ir|::LoweredProgram,
     typed: @|typing|::TypedSyntaxSideTable,

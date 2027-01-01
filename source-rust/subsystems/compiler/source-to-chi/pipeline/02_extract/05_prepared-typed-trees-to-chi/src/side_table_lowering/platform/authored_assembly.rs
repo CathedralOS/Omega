@@ -29,6 +29,8 @@ use crate::{SourceOrigin, Unserved, reject};
 
 #[path = "register_bank.rs"]
 mod register_bank;
+#[path = "word_atomic.rs"]
+mod word_atomic;
 #[path = "word_flags.rs"]
 mod word_flags;
 #[path = "word_memory.rs"]
@@ -209,6 +211,7 @@ pub(super) fn lower_authored_assembly(
                 matches!(
                     contract.shape,
                     AsmInstructionShape::Arithmetic(_)
+                        | AsmInstructionShape::Atomic(_)
                         | AsmInstructionShape::Transform(..)
                         | AsmInstructionShape::NarrowTransfer { .. }
                         | AsmInstructionShape::MemoryTransfer(
@@ -781,6 +784,15 @@ fn lower_block_instructions(
                     instr_source,
                 )?);
             }
+            AsmInstructionShape::Atomic(form) => word_atomic::lower(
+                lowerer,
+                register_slots,
+                form,
+                operand_handles.as_ref(),
+                instr_source,
+                &flags,
+                out,
+            )?,
             AsmInstructionShape::NarrowTransfer { access, bits } => word_memory::lower(
                 lowerer,
                 register_slots,

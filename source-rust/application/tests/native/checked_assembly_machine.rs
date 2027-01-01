@@ -1163,6 +1163,99 @@ machine main() crashes? Trap {
 }
 
 #[test]
+fn checked_atomic_updates_share_prior_values_and_enforce_the_cell_type() {
+    let source = r#"
+data State { counter: AtomicU32; }
+asm machine update(state: @mutable State, value: u32) -> u32 {
+    mov eax, value;
+    xchg state.counter, eax;
+    lock.xadd state.counter, eax;
+    mov edx, 17;
+    cmovc eax, edx;
+    ret;
+}
+machine main() crashes? Trap {
+    mutable state: State;
+    state.counter.store(10u32, GlobalOrder);
+    let prior: u32 = update(@mutable state, 4u32);
+    let after: u32 = state.counter.load(GlobalOrder);
+    let wrapped: u32 = update(@mutable state, 4294967295u32);
+    let final_value: u32 = state.counter.load(GlobalOrder);
+    transition prior == 4u32 && after == 14u32 && wrapped == 17u32 && final_value == 13u32 { true -> ok(), false -> bad() }
+    machine ok() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+"#;
+    check_assembly_program(stage_source(source).path(), "linux_x86_64", "main.omg");
+    for invalid in [
+        source.replace("lock.xadd", "xadd"),
+        source.replace("xchg state.counter, eax", "xchg state.counter, rax"),
+        source.replace("lock.xadd state.counter", "lock.xadd value"),
+        source.replace("mov eax, value;", ""),
+    ] {
+        let (output, report) = observations::run(
+            &stage_source(&invalid),
+            &["--check", "--target", "linux_x86_64"],
+            &["main.omg"],
+        );
+        assert!(
+            !output.status.success() && !report.contains("internal compiler error"),
+            "{report}"
+        );
+    }
+}
+
+#[test]
+fn arm_atomic_updates_require_lse_and_preserve_old_values() {
+    let source = r#"
+data State { counter: AtomicU64; }
+asm machine update(state: @mutable State, value: u64) -> u64 {
+    mov x0, value;
+    swpal x0, x1, state.counter;
+    ldadda x1, x0, state.counter;
+    stclrl x0, state.counter;
+    ret;
+}
+machine main() crashes? Trap {
+    mutable state: State;
+    state.counter.store(10u64, GlobalOrder);
+    let prior: u64 = update(@mutable state, 4u64);
+    let after: u64 = state.counter.load(GlobalOrder);
+    transition prior == 4u64 && after == 10u64 { true -> ok(), false -> bad() }
+    machine ok() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+"#;
+    let build = r#"
+use main.omg as app;
+use {omega}/language/core/hardware/aarch64.omg as chip;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "updates" };
+    builder.cpu_features.linux_arm64[0] = CpuFeatureSetting::<|chip|::Feature>::Set {
+        feature: |chip|::Feature::Lse, policy: CpuFeaturePolicy::Guaranteed
+    };
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+}
+"#;
+    let stage = |plan: &str| {
+        project::stage(
+            "checked-atomic",
+            &[("main.omg", source), ("build.omg", plan)],
+        )
+    };
+    check_assembly_program(stage(build).path(), "linux_arm64", "build.omg");
+    let (output, report) = observations::run(
+        &stage(&build.replace("Guaranteed", "Disabled")),
+        &["--check", "--target", "linux_arm64"],
+        &["build.omg"],
+    );
+    assert!(
+        !output.status.success() && report.contains("disabled CPU feature"),
+        "{report}"
+    );
+}
+
+#[test]
 fn x86_products_use_the_original_pair_and_invalidate_unrelated_status() {
     let source = r#"
 asm machine top(left: u64, right: u64) -> u64 {

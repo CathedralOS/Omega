@@ -820,6 +820,7 @@ machine entry_features(
     program: @|ir|::LoweredProgram,
     arena: @|sa|::SymbolicPropArena,
     span: |sym_tables|::MachineWaveSpan,
+    architecture: u8,
     entry: u64
 ) -> u32
     reaches none
@@ -828,13 +829,14 @@ machine entry_features(
     let first: u64 = span.knowledge_start as u64;
     let count: u64 = span.knowledge_len as u64;
     transition first <= rows.length && count <= rows.length - first {
-        true -> collect(rows, arena, entry, first, count, 0u32),
+        true -> collect(rows, arena, architecture, entry, first, count, 0u32),
         false -> 0u32
     }
 
     machine collect(
         rows: @[|lp_val|::KnowledgeRow],
         arena: @|sa|::SymbolicPropArena,
+        architecture: u8,
         entry: u64,
         first: u64,
         remaining: u64,
@@ -852,13 +854,13 @@ machine entry_features(
                     true -> {
                         let evidence: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, row.proposition);
                         match evidence.found && evidence.node.kind == |sa|::PROP_NODE_CPU_SUPPORTS {
-                            true -> |cpu|::feature_evidence(|cpu|::CPU_ARCH_X86_64, evidence.node.a),
+                            true -> |cpu|::feature_evidence(architecture, evidence.node.a),
                             false -> 0u32
                         }
                     },
                     false -> 0u32
                 };
-                collect(rows, arena, entry, first, remaining - 1, bits | feature)
+                collect(rows, arena, architecture, entry, first, remaining - 1, bits | feature)
             }
         };
         result
@@ -872,7 +874,7 @@ public machine check_and_publish_assembly_machine(
     machine_slot: u64,
     machine_id: u32,
     routine: |ir|::LoweredMachine,
-    guaranteed_x86: u32,
+    policies: |cpu|::TargetCpuFeaturePolicies,
     scratch: @mutable AssemblyCheckScratch,
     verdict: @mutable |checks|::CheckedProgramVerdict
 ) -> AssemblyMachineCheckOutcome
@@ -895,6 +897,15 @@ public machine check_and_publish_assembly_machine(
             },
         false -> {
             let position: u64 = routine.entry_block as u64;
+            let architecture: u8 = match |ir|::assembly_target_at(program, machine_slot) {
+                |ir|::ASM_WIRE_TARGET_AARCH64 -> |cpu|::CPU_ARCH_AARCH64,
+                |ir|::ASM_WIRE_TARGET_X86_64 -> |cpu|::CPU_ARCH_X86_64,
+                _ -> 0u8
+            };
+            let features: u32 = match policies.architecture == architecture {
+                true -> (policies.guaranteed_bits | entry_features(program, work_arena, wave_span, architecture, position)) & ~policies.disabled_bits,
+                false -> 0u32
+            };
             let failure: u8 = match |plan|::read(@program.types.assembly, graph) {
                 |plan|::Row::Graph { inputs, blocks as count,.. } if machine_id != 0u32 && position == (routine.block_start as u64) +| 1u64 && position > 0u64 && position <= program.blocks.length && (routine.block_count as u64) == (count as u64) +| 1u64 && inputs == routine.param_count -> {
                     let entry: |ir|::LoweredBlock = |ir|::blocks_at(program, position - 1u64);
@@ -907,14 +918,7 @@ public machine check_and_publish_assembly_machine(
                             let state: @mutable [|scalar|::Value] = |buffer|::as_mut_slice::<|scalar|::Value>(@mutable scratch.assembly_exit);
                             match bind(program, work_arena, wave_span, machine_slot, routine, entry.inst_start, state, inputs) {
                                 true ->
-                                    |assembly|::verify(
-                                        program,
-                                        machine_id,
-                                        guaranteed_x86 | entry_features(program, work_arena, wave_span, position),
-                                        graph,
-                                        state,
-                                        |buffer|::as_mut_slice::<u32>(@mutable scratch.known_taken)
-                                    ),
+                                    |assembly|::verify(program, machine_id, features, graph, state, |buffer|::as_mut_slice::<u32>(@mutable scratch.known_taken)),
                                 false -> |checks|::CHECK_REFUSAL_INVALID_SSA_USE
                             }
                         }

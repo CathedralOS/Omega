@@ -15,7 +15,7 @@ public data Scope [copy] {
     limit: u32;
     target: u8;
     service: u32;
-    guaranteed_x86: u32;
+    available_features: u32;
 }
 
 public machine local_slot(
@@ -159,6 +159,41 @@ machine field_bounds(
         }
     };
     result
+}
+
+public machine atomic_word(
+    program: @|ir|::LoweredProgram,
+    scope: Scope,
+    place: u32
+) -> u32 {
+    let word: u32 = match |plan|::read(@program.types.assembly, place) {
+        |plan|::Row::Field { local, position } if place >= scope.first && place < scope.limit -> {
+            let reference: u32 = parameter_type(program, scope.machine, local);
+            let root: u32 = |types|::type_data_a(@program.types.pool, reference);
+            let owner: u32 = |types|::type_data_a(@program.types.pool, root);
+            match |ir|::record_for(program, owner) {
+                |ir|::SourceRecord::Fields { first, count } -> {
+                    let index: u64 = (first as u64) + (position as u64);
+                    match allowed_reference(program, reference, true) && allowed_reference(program, reference, false) && |types|::type_kind(
+                            @program.types.pool,
+                            root
+                        ) == |types|::TY_KIND_DATA && position > 0 && position <= count && index > 0 && index <= program.field_count && index <= program.fields.length {
+                        true -> {
+                            let member: |ir|::SourceField = |ir|::fields_at(program, index - 1);
+                            match !member.erased && |types|::type_kind(@program.types.pool, member.type_id) == |types|::TY_KIND_ATOMIC {
+                                true -> |types|::type_data_a(@program.types.pool, member.type_id),
+                                false -> 0u32
+                            }
+                        },
+                        false -> 0u32
+                    }
+                },
+                _ -> 0u32
+            }
+        },
+        _ -> 0u32
+    };
+    word
 }
 
 machine field(

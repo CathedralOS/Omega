@@ -159,6 +159,77 @@ pub enum ProductForm {
     InPlaceSigned,
 }
 
+// Positional roles determine the destination independently of the memory
+// operation. ST aliases discard the old value, never the atomic read itself.
+use crate::atomic::MemoryOrdering;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AtomicUpdate {
+    Exchange,
+    Add,
+    Clear,
+    Toggle,
+    Set,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AtomicResult {
+    ReplaceInput,
+    Separate,
+    Discard,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AtomicForm {
+    pub update: AtomicUpdate,
+    pub result: AtomicResult,
+    pub ordering: MemoryOrdering,
+}
+
+impl AtomicForm {
+    fn decode(mnemonic: &str) -> Option<Self> {
+        use AtomicResult::*;
+        use AtomicUpdate::*;
+        use MemoryOrdering::*;
+        if matches!(mnemonic, "xchg" | "lock.xadd") {
+            return Some(Self {
+                update: if mnemonic == "xchg" { Exchange } else { Add },
+                result: ReplaceInput,
+                ordering: GlobalOrder,
+            });
+        }
+        let (stem, result) = if let Some(stem) = mnemonic.strip_prefix("ld") {
+            (stem, Separate)
+        } else if let Some(stem) = mnemonic.strip_prefix("st") {
+            (stem, Discard)
+        } else if mnemonic.starts_with("swp") {
+            (mnemonic, Separate)
+        } else {
+            return None;
+        };
+        let (update, suffix) = match stem.as_bytes().get(..3)? {
+            b"swp" if stem == mnemonic => (Exchange, &stem[3..]),
+            b"add" => (Add, &stem[3..]),
+            b"clr" => (Clear, &stem[3..]),
+            b"eor" => (Toggle, &stem[3..]),
+            b"set" => (Set, &stem[3..]),
+            _ => return None,
+        };
+        let ordering = match suffix {
+            "" => NoOrdering,
+            "l" => Publish,
+            "a" if result == Separate => Receive,
+            "al" if result == Separate => ReceivePublish,
+            _ => return None,
+        };
+        Some(Self {
+            update,
+            result,
+            ordering,
+        })
+    }
+}
+
 /// Logical status bits use their x86 image positions for snapshot packing.
 /// Arm uses only C, Z, N and V. C denotes no borrow after subtraction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -346,6 +417,7 @@ pub enum AsmInstructionShape {
     JumpState,
     Arithmetic(ArithmeticForm),
     Product(ProductForm),
+    Atomic(AtomicForm),
     ConditionalJump { test: FlagTest, when_set: bool },
     ConditionalMove { test: FlagTest, when_set: bool },
     ConditionalSelect { test: FlagTest, when_set: bool },
@@ -1178,6 +1250,13 @@ pub struct AsmInstructionContract {
 impl AsmInstructionContract {
     pub fn word_feature(self) -> Option<crate::cpu_features::CpuFeature> {
         use crate::cpu_features::{CpuFeature, X86TargetFeature};
+        if matches!(self.shape, AsmInstructionShape::Atomic(_))
+            && self.target == AsmTargetApplicability::Aarch64
+        {
+            return Some(CpuFeature::Aarch64(
+                crate::cpu_features::Aarch64TargetFeature::Lse,
+            ));
+        }
         if let AsmInstructionShape::Arithmetic(form) = self.shape {
             return match form.operation {
                 WordOperation::AddWithCarry(CarryChain::Carry | CarryChain::Overflow) => {
@@ -1633,6 +1712,20 @@ pub fn resolve_asm_form(
         form.clobbers = &["rflags"];
         Contract(form)
     };
+    if let Some(form) = AtomicForm::decode(mnemonic) {
+        let shape = AsmInstructionShape::Atomic(form);
+        let target = if form.result == AtomicResult::ReplaceInput {
+            if form.update == AtomicUpdate::Add {
+                return Some(status_result(shape));
+            }
+            X86_64
+        } else {
+            Aarch64
+        };
+        return Some(Contract(AsmInstructionContract::without_side_effects(
+            shape, target,
+        )));
+    }
     let status_transform =
         |operation, inputs| status_result(AsmInstructionShape::Transform(operation, inputs));
     let entry = match mnemonic {
@@ -2132,38 +2225,34 @@ pub fn resolve_asm_form(
         | "stlxrb" | "stlxrh" | "ldxp" | "stxp" | "ldaxp" | "stlxp" | "ldar" | "ldarb"
         | "ldarh" | "stlr" | "stlrb" | "stlrh" | "ld64b" | "st64b" | "st64bv" | "st64bv0"
         | "ld1" | "st1" | "ld2" | "st2" | "ld3" | "st3" | "ld4" | "st4" | "ld1r" | "ld2r"
-        | "ld3r" | "ld4r" | "swp" | "swpb" | "swph" | "swpa" | "swpal" | "swpl" | "swpab"
-        | "swpah" | "swpalb" | "swpalh" | "swplb" | "swplh" | "cas" | "casb" | "cash" | "casa"
-        | "casal" | "casl" | "casab" | "casah" | "caslb" | "caslh" | "casalb" | "casalh"
-        | "casp" | "caspa" | "caspal" | "caspl" | "ldadd" | "ldaddb" | "ldaddh" | "ldadda"
-        | "ldaddab" | "ldaddah" | "ldaddl" | "ldaddlb" | "ldaddlh" | "ldaddal" | "ldaddalb"
-        | "ldaddalh" | "ldclr" | "ldclrb" | "ldclrh" | "ldclra" | "ldclrab" | "ldclrah"
-        | "ldclrl" | "ldclrlb" | "ldclrlh" | "ldclral" | "ldclralb" | "ldclralh" | "ldeor"
-        | "ldeorb" | "ldeorh" | "ldeora" | "ldeorab" | "ldeorah" | "ldeorl" | "ldeorlb"
-        | "ldeorlh" | "ldeoral" | "ldeoralb" | "ldeoralh" | "ldset" | "ldsetb" | "ldseth"
-        | "ldseta" | "ldsetab" | "ldsetah" | "ldsetl" | "ldsetlb" | "ldsetlh" | "ldsetal"
-        | "ldsetalb" | "ldsetalh" | "ldsmax" | "ldsmaxb" | "ldsmaxh" | "ldsmaxa" | "ldsmaxab"
-        | "ldsmaxah" | "ldsmaxl" | "ldsmaxlb" | "ldsmaxlh" | "ldsmaxal" | "ldsmaxalb"
-        | "ldsmaxalh" | "ldsmin" | "ldsminb" | "ldsminh" | "ldsmina" | "ldsminab" | "ldsminah"
-        | "ldsminl" | "ldsminlb" | "ldsminlh" | "ldsminal" | "ldsminalb" | "ldsminalh"
-        | "ldumax" | "ldumaxb" | "ldumaxh" | "ldumaxa" | "ldumaxab" | "ldumaxah" | "ldumaxl"
-        | "ldumaxlb" | "ldumaxlh" | "ldumaxal" | "ldumaxalb" | "ldumaxalh" | "ldumin"
-        | "lduminb" | "lduminh" | "ldumina" | "lduminab" | "lduminah" | "lduminl" | "lduminlb"
-        | "lduminlh" | "lduminal" | "lduminalb" | "lduminalh" | "stadd" | "staddb" | "staddh"
-        | "staddl" | "staddlb" | "staddlh" | "stclr" | "stclrb" | "stclrh" | "stclrl"
-        | "stclrlb" | "stclrlh" | "steor" | "steorb" | "steorh" | "steorl" | "steorlb"
-        | "steorlh" | "stset" | "stsetb" | "stseth" | "stsetl" | "stsetlb" | "stsetlh"
-        | "stsmax" | "stsmaxb" | "stsmaxh" | "stsmaxl" | "stsmaxlb" | "stsmaxlh" | "stsmin"
-        | "stsminb" | "stsminh" | "stsminl" | "stsminlb" | "stsminlh" | "stumax" | "stumaxb"
-        | "stumaxh" | "stumaxl" | "stumaxlb" | "stumaxlh" | "stumin" | "stuminb" | "stuminh"
-        | "stuminl" | "stuminlb" | "stuminlh" | "xchg" | "xadd" | "cmpxchg" | "cmpxchg8b"
-        | "cmpxchg16b" | "xlat" | "xlatb" | "lds" | "les" | "lss" | "lfs" | "lgs" | "sidt"
-        | "movnti" | "movntq" | "movntdq" | "movntdqa" | "bound" | "fxsave" | "fxrstor"
-        | "xsave" | "xsavec" | "xsaves" | "xsaveopt" | "xrstor" | "xrstors" | "movs" | "movsb"
-        | "movsw" | "movsq" | "lods" | "lodsb" | "lodsw" | "lodsq" | "lodsd" | "stos" | "stosb"
-        | "stosw" | "stosq" | "stosd" | "scas" | "scasb" | "scasw" | "scasq" | "scasd" | "cmps"
-        | "cmpsb" | "cmpsw" | "cmpsq" | "ins" | "outs" | "insb" | "insw" | "insd" | "outsb"
-        | "outsw" | "outsd" => Refused(UnmodeledMemoryAccess),
+        | "ld3r" | "ld4r" | "swpb" | "swph" | "swpab" | "swpah" | "swpalb" | "swpalh" | "swplb"
+        | "swplh" | "cas" | "casb" | "cash" | "casa" | "casal" | "casl" | "casab" | "casah"
+        | "caslb" | "caslh" | "casalb" | "casalh" | "casp" | "caspa" | "caspal" | "caspl"
+        | "ldaddb" | "ldaddh" | "ldaddab" | "ldaddah" | "ldaddlb" | "ldaddlh" | "ldaddalb"
+        | "ldaddalh" | "ldclrb" | "ldclrh" | "ldclrab" | "ldclrah" | "ldclrlb" | "ldclrlh"
+        | "ldclralb" | "ldclralh" | "ldeorb" | "ldeorh" | "ldeorab" | "ldeorah" | "ldeorlb"
+        | "ldeorlh" | "ldeoralb" | "ldeoralh" | "ldsetb" | "ldseth" | "ldsetab" | "ldsetah"
+        | "ldsetlb" | "ldsetlh" | "ldsetalb" | "ldsetalh" | "ldsmax" | "ldsmaxb" | "ldsmaxh"
+        | "ldsmaxa" | "ldsmaxab" | "ldsmaxah" | "ldsmaxl" | "ldsmaxlb" | "ldsmaxlh"
+        | "ldsmaxal" | "ldsmaxalb" | "ldsmaxalh" | "ldsmin" | "ldsminb" | "ldsminh" | "ldsmina"
+        | "ldsminab" | "ldsminah" | "ldsminl" | "ldsminlb" | "ldsminlh" | "ldsminal"
+        | "ldsminalb" | "ldsminalh" | "ldumax" | "ldumaxb" | "ldumaxh" | "ldumaxa" | "ldumaxab"
+        | "ldumaxah" | "ldumaxl" | "ldumaxlb" | "ldumaxlh" | "ldumaxal" | "ldumaxalb"
+        | "ldumaxalh" | "ldumin" | "lduminb" | "lduminh" | "ldumina" | "lduminab" | "lduminah"
+        | "lduminl" | "lduminlb" | "lduminlh" | "lduminal" | "lduminalb" | "lduminalh"
+        | "staddb" | "staddh" | "staddlb" | "staddlh" | "stclrb" | "stclrh" | "stclrlb"
+        | "stclrlh" | "steorb" | "steorh" | "steorlb" | "steorlh" | "stsetb" | "stseth"
+        | "stsetlb" | "stsetlh" | "stsmax" | "stsmaxb" | "stsmaxh" | "stsmaxl" | "stsmaxlb"
+        | "stsmaxlh" | "stsmin" | "stsminb" | "stsminh" | "stsminl" | "stsminlb" | "stsminlh"
+        | "stumax" | "stumaxb" | "stumaxh" | "stumaxl" | "stumaxlb" | "stumaxlh" | "stumin"
+        | "stuminb" | "stuminh" | "stuminl" | "stuminlb" | "stuminlh" | "xadd" | "cmpxchg"
+        | "cmpxchg8b" | "cmpxchg16b" | "xlat" | "xlatb" | "lds" | "les" | "lss" | "lfs" | "lgs"
+        | "sidt" | "movnti" | "movntq" | "movntdq" | "movntdqa" | "bound" | "fxsave"
+        | "fxrstor" | "xsave" | "xsavec" | "xsaves" | "xsaveopt" | "xrstor" | "xrstors"
+        | "movs" | "movsb" | "movsw" | "movsq" | "lods" | "lodsb" | "lodsw" | "lodsq" | "lodsd"
+        | "stos" | "stosb" | "stosw" | "stosq" | "stosd" | "scas" | "scasb" | "scasw" | "scasq"
+        | "scasd" | "cmps" | "cmpsb" | "cmpsw" | "cmpsq" | "ins" | "outs" | "insb" | "insw"
+        | "insd" | "outsb" | "outsw" | "outsd" => Refused(UnmodeledMemoryAccess),
         _ => return None,
     };
     Some(entry)

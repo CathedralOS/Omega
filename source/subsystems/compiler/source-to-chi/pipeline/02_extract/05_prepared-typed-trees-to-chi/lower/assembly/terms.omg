@@ -244,10 +244,14 @@ machine leaf(
                 false -> |plan|::Row::Invalid,
                 true -> {
                     let type_id: u32 = |ir|::locals_at(program, slot_id - 1).type_id;
-                    let owner: u32 = |typing|::type_data_a(@typed.pool, type_id);
+                    let root: u32 = match |typing|::type_kind(@typed.pool, type_id) == |typing|::TY_KIND_REFERENCE {
+                        true -> |typing|::type_data_a(@typed.pool, type_id),
+                        false -> type_id
+                    };
+                    let owner: u32 = |typing|::type_data_a(@typed.pool, root);
                     let name: u32 = |symbols|::lookup_name_id(@resolved.names, spelling(tables, scope.generation, member.member));
                     let position: u32 = |storage|::find_owner_field_ordinal(program, resolved, owner, name);
-                    match position > 0 && |typing|::type_kind(@typed.pool, type_id) == |typing|::TY_KIND_DATA {
+                    match position > 0 && |typing|::type_kind(@typed.pool, root) == |typing|::TY_KIND_DATA {
                         true -> |plan|::Row::Field { local: local, position: position },
                         false -> |plan|::Row::Invalid
                     }
