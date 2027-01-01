@@ -197,89 +197,7 @@ public machine inspect_published_program(
 public machine compile_program(
     imports: @ExternalImports,
     target: u8,
-    optimizations: OptimizationSelections,
-    program: @mutable |scalar_inspection|::ScalarProgram,
-    rl_places: @[|retained|::Place],
-    rl_fields: @[|retained|::Field],
-    rl_key_segments: @[u64],
-    rl_domains: @[|retained|::DomainRow],
-    rl_clauses: @[|conditions|::Comparison],
-    machines: @[|scalar_inspection|::MachineSummary],
-    parameters: @mutable [|scalar_body|::ScalarValue],
-    operations: @mutable [|scalar_body|::ScalarOperation],
-    arguments: @mutable [u64],
-    block_rows: @mutable [|scalar_body|::ScalarBlock],
-    block_parameters: @mutable [|scalar_body|::ScalarValue],
-    block_literals: @[u8],
-    record_rows: @[|inputs|::Input],
-    proof_rows: @[[u64; 4]],
-    rt_rows: @mutable [|scalar_body|::RuntimeIndex],
-    rr_rows: @[|inputs|::RecordResult],
-    workspace: @mutable Workspace,
-    wasm_workspace: @mutable WasmWorkspace,
-    image: @mutable [u8]
-) -> Emission
-    reaches |virtual_memory|::OsPageMemory
-{
-    emission(
-        match |targets|::profile_is_wasm(target) {
-            true ->
-                |driver|::compile_verified_psi_wasm_with_imports(
-                    target,
-                    imports,
-                    program,
-                    rl_places,
-                    rl_fields,
-                    rl_key_segments,
-                    rl_domains,
-                    rl_clauses,
-                    machines,
-                    parameters,
-                    operations,
-                    arguments,
-                    block_rows,
-                    block_parameters,
-                    block_literals,
-                    record_rows,
-                    proof_rows,
-                    rt_rows,
-                    rr_rows,
-                    workspace,
-                    wasm_workspace,
-                    image
-                ),
-            false ->
-                |driver|::compile_verified_psi_program_into_mapped_slice(
-                    target,
-                    optimizations,
-                    imports,
-                    program,
-                    rl_places,
-                    rl_fields,
-                    rl_key_segments,
-                    rl_domains,
-                    rl_clauses,
-                    machines,
-                    parameters,
-                    operations,
-                    arguments,
-                    block_rows,
-                    block_parameters,
-                    block_literals,
-                    record_rows,
-                    proof_rows,
-                    rt_rows,
-                    rr_rows,
-                    workspace,
-                    image
-                )
-        }
-    )
-}
-
-public machine compile_program_with_stage_validators(
-    imports: @ExternalImports,
-    target: u8,
+    identifier: @[u8],
     optimizations: OptimizationSelections,
     program: @mutable |scalar_inspection|::ScalarProgram,
     rl_places: @[|retained|::Place],
@@ -333,9 +251,10 @@ public machine compile_program_with_stage_validators(
                     wasm_workspace,
                     image
                 ),
-            retain_stage_inputs && validator_mask != VALIDATOR_MASK_NONE ->
+            _ ->
                 |driver|::compile_verified_psi_program_into_mapped_slice_with_stage_validators(
                     target,
+                    identifier,
                     optimizations,
                     imports,
                     program,
@@ -357,33 +276,8 @@ public machine compile_program_with_stage_validators(
                     rr_rows,
                     workspace,
                     image,
-                    true,
+                    retain_stage_inputs,
                     validator_mask
-                ),
-            _ ->
-                |driver|::compile_verified_psi_program_into_mapped_slice(
-                    target,
-                    optimizations,
-                    imports,
-                    program,
-                    rl_places,
-                    rl_fields,
-                    rl_key_segments,
-                    rl_domains,
-                    rl_clauses,
-                    machines,
-                    parameters,
-                    operations,
-                    arguments,
-                    block_rows,
-                    block_parameters,
-                    block_literals,
-                    record_rows,
-                    proof_rows,
-                    rt_rows,
-                    rr_rows,
-                    workspace,
-                    image
                 )
         }
     )

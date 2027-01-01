@@ -1139,7 +1139,7 @@ machine compile_saved_psi_with_imports_capture_pcc_and_validators(
                                                         false -> {
                                                             |psiart_storage|::release_rows(move rows);
                                                             |driver|::run_canonical_native_pipeline_with_imports_and_stage_validators(
-                                                                |components|::Product::Executable,
+                                                                |components|::Product::Executable { identifier: "" },
                                                                 |dynamic_buffer|::as_slice::<u8>(admitted_literals),
                                                                 @workspace.input_program,
                                                                 |admission|::storage_entries(@completed_imports),
@@ -1183,7 +1183,7 @@ machine compile_saved_psi_with_imports_capture_pcc_and_validators(
                                                                     },
                                                                 |pcc_psi|::PsiExtractOutcome::Ok { index as checked_psi } -> {
                                                                     let pcc_res: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline_with_checked_psi_and_stage_validators(
-                                                                        |components|::Product::Executable,
+                                                                        |components|::Product::Executable { identifier: "" },
                                                                         |dynamic_buffer|::as_slice::<u8>(admitted_literals),
                                                                         @workspace.input_program,
                                                                         |admission|::storage_entries(@completed_imports),
@@ -1525,7 +1525,7 @@ public machine compile_program_into_mapped_slice_with_imports_and_optimizations(
     reaches |virtual_memory|::OsPageMemory
 {
     compile_program_into_mapped_slice_with_stage_validators(
-        |components|::Request::Executable,
+        |components|::Request::Executable { identifier: "" },
         selected_profile,
         optimizations,
         imports,

@@ -1,3 +1,4 @@
+use {image_macho}/code_signature.omg;
 use {admit_published_application}/published_application.omg as published;
 use components.omg;
 use {backend_target}/image/shared_library.omg as shared;
@@ -3023,4 +3024,65 @@ public machine shared_refusals()
     require_ok(!shared_fixture(@mutable bufs, linux, arch, 0, 9, 1048576).admitted);
     require_ok(!shared_fixture(@mutable bufs, linux, arch, 0, 8, 1).admitted);
     require_ok(!shared_fixture(@mutable bufs, |target_profile_mod|::PROFILE_WINDOWS_X64, arch, 0, 8, 1048576).admitted);
+}
+
+public trait AppleSigningTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+public machine executable_signing_identifiers()
+    satisfies AppleSigningTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable bufs: SharedBuffers;
+    check_identifier(@mutable bufs, |target_profile_mod|::PROFILE_MACOS_X64, |abstract_ir|::TARGET_ARCH_X86_64, "", "omega-program");
+    let authored: @[u8] = "com.omega.window-app";
+    check_identifier(@mutable bufs, |target_profile_mod|::PROFILE_MACOS_ARM64, |abstract_ir|::TARGET_ARCH_AARCH64, authored, authored);
+}
+
+machine check_identifier(
+    bufs: @mutable SharedBuffers,
+    profile: u8,
+    arch: u8,
+    identifier: @[u8],
+    expected: @[u8]
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    seed_constant_add_input(
+        @mutable bufs.input_program,
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        @mutable bufs.ad_types[..],
+        arch
+    );
+    let result_image: |driver|::CanonicalNativeResult = |driver|::compile_product(
+        |components|::Request::Executable { identifier: identifier },
+        "",
+        @mutable bufs.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        profile,
+        all_opt_selections(),
+        @mutable bufs.pipeline_workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(result_image.admitted && result_image.image_byte_length <= bufs.image_output.length);
+    let image: @[u8] = @bufs.image_output[..result_image.image_byte_length];
+    let signed: |code_signature|::IdentifierSpanResult = |code_signature|::parse_code_signature_identifier(image);
+    require_ok(signed.found && signed.start <= image.length && signed.len <= image.length - signed.start && |target_profile_mod|::bytes_eq(
+        @image[signed.start..signed.start + signed.len],
+        expected
+    ));
 }

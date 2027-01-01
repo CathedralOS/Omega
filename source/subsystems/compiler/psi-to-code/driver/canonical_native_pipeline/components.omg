@@ -38,7 +38,7 @@ public data Library<'storage> {
 }
 
 public data Product<'storage> {
-    case Executable;
+    case Executable(identifier: @'storage [u8]);
     case Shared(library: Library<'storage>);
 }
 
@@ -169,7 +169,7 @@ machine emit(
 // A request is consumed exactly once. After admission only frozen symbol
 // handles, section bytes and the program's component ranges survive.
 public data Request<'storage> {
-    case Executable;
+    case Executable(identifier: @'storage [u8]);
     case Shared(
         component: |publication|::Component,
         resolutions: @'storage [|published|::ExportResolution],
@@ -190,7 +190,7 @@ machine prepare<'storage>(
 ) -> Preparation<'storage> {
     input.component = |publication|::Component { .. };
     let outcome: Preparation<'storage> = match request {
-        Request::Executable -> Preparation::Ready { product: Product::Executable },
+        Request::Executable { identifier } -> Preparation::Ready { product: Product::Executable { identifier: identifier } },
         Request::Shared { component, resolutions, data_ids, library as supplied } -> {
             mutable library: Library<'storage> = move supplied;
             let supported: bool8 = (input.target_arch == |abstract_ir|::TARGET_ARCH_X86_64 && (selected_profile == |profile|::PROFILE_LINUX_X64

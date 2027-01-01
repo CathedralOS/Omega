@@ -250,7 +250,7 @@ public machine emit_default_application(
         !admits_slot(checked, slot) -> Outcome::UnsupportedEntry,
         _ -> {
             let staged: |frontend|::ApplicationPublication = |frontend|::stage_checked_application("main", slot.owner, checked, @mutable workspace.publication);
-            finish_staged_application(staged, slot, portable, checked, installed_policy, workspace, artifact_buf, image)
+            finish_staged_application("", staged, slot, portable, checked, installed_policy, workspace, artifact_buf, image)
         }
     };
     outcome
@@ -322,10 +322,11 @@ public machine emit_bound_application(
     crashes? Trap
 {
     let staged: |frontend|::ApplicationPublication = stage_bound_application(checked, slot, name, expected, @mutable workspace.publication);
-    finish_staged_application(staged, slot, portable, checked, installed_policy, workspace, artifact_buf, image)
+    finish_staged_application("", staged, slot, portable, checked, installed_policy, workspace, artifact_buf, image)
 }
 
 public machine finish_staged_application(
+    identifier: @[u8],
     staged: |frontend|::ApplicationPublication,
     slot: |targets|::EntrySlotInfo,
     portable: bool8,
@@ -403,6 +404,7 @@ public machine finish_staged_application(
                                         staged.entry_machine_id,
                                         sealed.fingerprint,
                                         slot.owner,
+                                        identifier,
                                         workspace.optimizations,
                                         @imports,
                                         workspace,
@@ -943,8 +945,8 @@ public machine emit_saved_with_slots(
             let emitted: Outcome = match {
                 catalog.length == 0 || catalog.length > artifact.length -> Outcome::PublicationFailed,
                 ids.length == 0 || catalog.machine_count != 0 ->
-                    emit_artifact(@artifact[..catalog.length], @origin, target, optimizations, @empty_imports, workspace, image),
-                _ -> emit_with_slots(artifact, @origin, target, optimizations, @empty_imports, ids, workspace, image)
+                    emit_artifact(@artifact[..catalog.length], @origin, target, "", optimizations, @empty_imports, workspace, image),
+                _ -> emit_with_slots(artifact, @origin, target, "", optimizations, @empty_imports, ids, workspace, image)
             };
             |native|::release_imports(move empty_imports);
             emitted
@@ -969,6 +971,7 @@ machine emit_artifact(
     artifact: @[u8],
     origin: @|facade|::Admission,
     target: u8,
+    identifier: @[u8],
     optimizations: |native|::OptimizationSelections,
     imports: @|native|::ExternalImports,
     workspace: @mutable Workspace,
@@ -980,7 +983,17 @@ machine emit_artifact(
     let selected_outcome: Outcome = match identity_slot_capacity <= 256u64 {
         true -> {
             mutable stack_identity_slots: [|prefix|::IdentitySlot; 256];
-            emit_with_slots(artifact, origin, target, optimizations, imports, @mutable stack_identity_slots[..identity_slot_capacity], workspace, image)
+            emit_with_slots(
+                artifact,
+                origin,
+                target,
+                identifier,
+                optimizations,
+                imports,
+                @mutable stack_identity_slots[..identity_slot_capacity],
+                workspace,
+                image
+            )
         },
         false ->
             match |dynamic_buffer|::allocate_zeroed::<|prefix|::IdentitySlot>(identity_slot_capacity) {
@@ -991,6 +1004,7 @@ machine emit_artifact(
                         artifact,
                         origin,
                         target,
+                        identifier,
                         optimizations,
                         imports,
                         |dynamic_buffer|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable identity_slot_buffer),
@@ -1434,6 +1448,7 @@ machine decode_and_emit_with_storage(
     origin: @|facade|::Admission,
     imports: @|native|::ExternalImports,
     target: u8,
+    identifier: @[u8],
     optimizations: |native|::OptimizationSelections,
     retain_stage_inputs: bool8,
     validator_mask: u8,
@@ -1463,9 +1478,10 @@ machine decode_and_emit_with_storage(
         Admission::Refused { outcome } -> outcome,
         Admission::RetryCapacity { outcome } -> outcome,
         Admission::Ready { entry, fingerprint } -> {
-            let emitted: |native|::Emission = |native|::compile_program_with_stage_validators(
+            let emitted: |native|::Emission = |native|::compile_program(
                 imports,
                 target,
+                identifier,
                 optimizations,
                 @mutable storage.verification.inspection.summary,
                 |dynamic_buffer|::as_slice::<|retained|::Place>(@ibufs.retained.rl_places),
@@ -1502,6 +1518,7 @@ machine decode_and_emit_with_grow(
     origin: @|facade|::Admission,
     imports: @|native|::ExternalImports,
     target: u8,
+    identifier: @[u8],
     optimizations: |native|::OptimizationSelections,
     identity_slots: @mutable [|prefix|::IdentitySlot],
     vbufs: @mutable VerifiedBlockBuffers,
@@ -1521,6 +1538,7 @@ machine decode_and_emit_with_grow(
         origin,
         imports,
         target,
+        identifier,
         optimizations,
         retain_stage_inputs,
         validator_mask,
@@ -1538,6 +1556,7 @@ machine emit_with_slots_with_ibufs(
     artifact: @[u8],
     origin: @|facade|::Admission,
     target: u8,
+    identifier: @[u8],
     optimizations: |native|::OptimizationSelections,
     imports: @|native|::ExternalImports,
     identity_slots: @mutable [|prefix|::IdentitySlot],
@@ -1559,6 +1578,7 @@ machine emit_with_slots_with_ibufs(
                 origin,
                 imports,
                 target,
+                identifier,
                 optimizations,
                 identity_slots,
                 vbufs,
@@ -1579,6 +1599,7 @@ machine emit_with_slots_with_vbufs(
     artifact: @[u8],
     origin: @|facade|::Admission,
     target: u8,
+    identifier: @[u8],
     optimizations: |native|::OptimizationSelections,
     imports: @|native|::ExternalImports,
     identity_slots: @mutable [|prefix|::IdentitySlot],
@@ -1596,6 +1617,7 @@ machine emit_with_slots_with_vbufs(
                 artifact,
                 origin,
                 target,
+                identifier,
                 optimizations,
                 imports,
                 identity_slots,
@@ -1615,6 +1637,7 @@ machine emit_with_slots(
     artifact: @[u8],
     origin: @|facade|::Admission,
     target: u8,
+    identifier: @[u8],
     optimizations: |native|::OptimizationSelections,
     imports: @|native|::ExternalImports,
     identity_slots: @mutable [|prefix|::IdentitySlot],
@@ -1631,6 +1654,7 @@ machine emit_with_slots(
                 artifact,
                 origin,
                 target,
+                identifier,
                 optimizations,
                 imports,
                 identity_slots,
@@ -1674,6 +1698,7 @@ public machine emit_published_image(
                         entry,
                         fingerprint,
                         target,
+                        "",
                         |selections|::opt_selections_default_enabled(),
                         @imports,
                         workspace,
@@ -1693,6 +1718,7 @@ machine emit_published_prefix(
     entry: u64,
     fingerprint: [u8; 32],
     target: u8,
+    identifier: @[u8],
     optimizations: |native|::OptimizationSelections,
     imports: @|native|::ExternalImports,
     workspace: @mutable Workspace,
@@ -1708,7 +1734,7 @@ machine emit_published_prefix(
         |closed|::default_load_limits()
     );
     transition artifact_length > 0 && artifact_length <= artifact_buffer.length {
-        true -> emit_artifact(@artifact_buffer[..artifact_length], @origin, target, optimizations, imports, workspace, image),
+        true -> emit_artifact(@artifact_buffer[..artifact_length], @origin, target, identifier, optimizations, imports, workspace, image),
         false -> Outcome::PublicationFailed
     }
 }
