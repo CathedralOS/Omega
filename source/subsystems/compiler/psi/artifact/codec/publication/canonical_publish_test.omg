@@ -1,0 +1,120 @@
+// Positive and fail-closed negative wire-roundtrip twins for `PublishedMachineSpec`
+// `MachineContract` header fields (`contracts.rs:41-96`, Matrix 7.11).
+
+use publication/canonical_publish.omg as publish;
+
+public trait CanonicalPublishSpecTests {
+    machine run()
+        reaches none
+        crashes? Trap;
+}
+
+machine require_spec(
+    cond: bool8
+)
+    ensures cond
+    reaches none
+    crashes? Trap
+{
+    transition cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_published_machine_spec_contract_header_roundtrip_twins()
+    satisfies CanonicalPublishSpecTests::run
+    reaches none
+    crashes? Trap
+{
+    // Positive 1: ZII default `PublishedMachineSpec` is valid and round-trips losslessly.
+    let zero_spec: |publish|::PublishedMachineSpec = |publish|::PublishedMachineSpec { .. };
+    require_spec(|publish|::published_machine_spec_contract_header_valid(zero_spec));
+    let zero_bytes: [u8; 128] = |publish|::encode_published_contract_header_meta(zero_spec);
+    mutable decoded_zero: |publish|::PublishedMachineSpec = |publish|::PublishedMachineSpec { .. };
+    require_spec(|publish|::decode_published_contract_header_meta(@zero_bytes[..], @mutable decoded_zero));
+    require_spec(!decoded_zero.has_published_writes && !decoded_zero.has_selected_application && !decoded_zero.declared_must_suspend);
+
+    // Positive 2: Fully populated `PublishedMachineSpec` covering all 15 `MachineContract` fields round-trips bit-for-bit.
+    let full_spec: |publish|::PublishedMachineSpec = |publish|::PublishedMachineSpec {
+        first_result_lifetime: 1u32,
+        result_lifetime_count: 2u32,
+        has_declared_suspension: true,
+        declared_suspension: true,
+        has_declared_blocking: true,
+        declared_blocking: true,
+        declared_must_suspend: true,
+        declared_must_block: true,
+        has_published_writes: true,
+        first_published_write: 3u32,
+        published_write_count: 4u32,
+        first_content_entry_claim: 5u32,
+        content_entry_claim_count: 6u32,
+        first_erased_scalar_formal: 7u32,
+        erased_scalar_formal_count: 8u32,
+        first_erased_proof_formal: 9u32,
+        erased_proof_formal_count: 10u32,
+        first_membership_require: 11u32,
+        membership_require_count: 12u32,
+        first_membership_ensure: 13u32,
+        membership_ensure_count: 14u32,
+        first_termination_premise: 15u32,
+        termination_premise_count: 16u32,
+        first_outcome_specific_ensure: 17u32,
+        outcome_specific_ensure_count: 18u32,
+        has_selected_application: true,
+        selected_application_id: 1001u64,
+        has_closed_reach_application: true,
+        closed_reach_application_id: 2002u64,
+        ..
+    };
+    require_spec(|publish|::published_machine_spec_contract_header_valid(full_spec));
+    let full_bytes: [u8; 128] = |publish|::encode_published_contract_header_meta(full_spec);
+    mutable decoded_full: |publish|::PublishedMachineSpec = |publish|::PublishedMachineSpec { .. };
+    require_spec(|publish|::decode_published_contract_header_meta(@full_bytes[..], @mutable decoded_full));
+    require_spec(decoded_full.first_result_lifetime == 1u32 && decoded_full.result_lifetime_count == 2u32);
+    require_spec(decoded_full.has_declared_suspension && decoded_full.declared_suspension && decoded_full.declared_must_suspend);
+    require_spec(decoded_full.has_declared_blocking && decoded_full.declared_blocking && decoded_full.declared_must_block);
+    require_spec(decoded_full.has_published_writes && decoded_full.first_published_write == 3u32 && decoded_full.published_write_count == 4u32);
+    require_spec(decoded_full.first_content_entry_claim == 5u32 && decoded_full.content_entry_claim_count == 6u32);
+    require_spec(decoded_full.first_erased_scalar_formal == 7u32 && decoded_full.erased_scalar_formal_count == 8u32);
+    require_spec(decoded_full.first_erased_proof_formal == 9u32 && decoded_full.erased_proof_formal_count == 10u32);
+    require_spec(decoded_full.first_membership_require == 11u32 && decoded_full.membership_require_count == 12u32);
+    require_spec(decoded_full.first_membership_ensure == 13u32 && decoded_full.membership_ensure_count == 14u32);
+    require_spec(decoded_full.first_termination_premise == 15u32 && decoded_full.termination_premise_count == 16u32);
+    require_spec(decoded_full.first_outcome_specific_ensure == 17u32 && decoded_full.outcome_specific_ensure_count == 18u32);
+    require_spec(decoded_full.has_selected_application && decoded_full.selected_application_id == 1001u64);
+    require_spec(decoded_full.has_closed_reach_application && decoded_full.closed_reach_application_id == 2002u64);
+
+    // Negative 1: Contradictory `declared_must_suspend: true` with `declared_suspension: Some(false)` fails closed.
+    let bad_susp: |publish|::PublishedMachineSpec = |publish|::PublishedMachineSpec {
+        has_declared_suspension: true,
+        declared_suspension: false,
+        declared_must_suspend: true,
+        ..
+    };
+    require_spec(!|publish|::published_machine_spec_contract_header_valid(bad_susp));
+    let bad_susp_bytes: [u8; 128] = |publish|::encode_published_contract_header_meta(bad_susp);
+    mutable sink: |publish|::PublishedMachineSpec = |publish|::PublishedMachineSpec { .. };
+    require_spec(!|publish|::decode_published_contract_header_meta(@bad_susp_bytes[..], @mutable sink));
+
+    // Negative 2: `has_published_writes: false` with non-zero `published_write_count` fails closed.
+    let bad_writes: |publish|::PublishedMachineSpec = |publish|::PublishedMachineSpec { has_published_writes: false, published_write_count: 2u32, .. };
+    require_spec(!|publish|::published_machine_spec_contract_header_valid(bad_writes));
+
+    // Negative 3: `has_selected_application: true` with zero `selected_application_id` fails closed.
+    let bad_sel: |publish|::PublishedMachineSpec = |publish|::PublishedMachineSpec {
+        has_selected_application: true,
+        selected_application_id: 0u64,
+        ..
+    };
+    require_spec(!|publish|::published_machine_spec_contract_header_valid(bad_sel));
+
+    // Negative 4: Corrupted magic / truncated buffer fails closed on decode.
+    mutable bad_magic: [u8; 128] = full_bytes;
+    bad_magic[0u64] = 0u8;
+    require_spec(!|publish|::decode_published_contract_header_meta(@bad_magic[..], @mutable sink));
+    require_spec(!|publish|::decode_published_contract_header_meta(@full_bytes[..64], @mutable sink));
+}
