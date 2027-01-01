@@ -1,0 +1,115 @@
+use write_frames.omg as wf;
+
+public boundary trait WriteFramesTests {
+    machine run()
+        reaches none
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> fail()
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_write_frames_tiled_propagation_and_cycles()
+    satisfies WriteFramesTests::run
+    crashes? Trap
+{
+    // Machine 1 calls Machine 2; Machine 2 calls Machine 3 (direct write to arg bit 0) and cycles back to Machine 1.
+    mutable machines: [|wf|::WriteFrameMachineInput; 3];
+    machines[0] = |wf|::WriteFrameMachineInput {
+        machine_id: 1u32,
+        entry_borrow_mask: 0b11u64,
+        mutable_borrow_mask: 0b11u64,
+        direct_write_mask: 0u64,
+        callee_edge_start: 0u64,
+        callee_edge_count: 1u64
+    };
+    machines[1] = |wf|::WriteFrameMachineInput {
+        machine_id: 2u32,
+        entry_borrow_mask: 0b11u64,
+        mutable_borrow_mask: 0b11u64,
+        direct_write_mask: 0b10u64,
+        callee_edge_start: 1u64,
+        callee_edge_count: 2u64
+    };
+    machines[2] = |wf|::WriteFrameMachineInput {
+        machine_id: 3u32,
+        entry_borrow_mask: 0b01u64,
+        mutable_borrow_mask: 0b01u64,
+        direct_write_mask: 0b01u64,
+        callee_edge_start: 3u64,
+        callee_edge_count: 0u64
+    };
+
+    mutable edges: [|wf|::WriteFrameCallEdge; 3];
+    edges[0] = |wf|::WriteFrameCallEdge { callee_slot: 1u32, forwarded_arg_mask: 0b11u64 };
+    edges[1] = |wf|::WriteFrameCallEdge { callee_slot: 2u32, forwarded_arg_mask: 0b01u64 };
+    edges[2] = |wf|::WriteFrameCallEdge { callee_slot: 0u32, forwarded_arg_mask: 0b11u64 };
+
+    // Positive: tile_size = 2 exercises multi-wave tiling and cyclic convergence.
+    let res: |wf|::WriteFrameTable = |wf|::compute_write_frames_tiled(@machines[..], 3u64, @edges[..], 3u64, 2u64);
+    require_true(res.status == |wf|::WF_OK);
+    require_true(res.wave_count == 2u64);
+    require_true(res.frame_masks[2] == 0b01u64);
+    require_true(res.frame_masks[1] == 0b11u64);
+    require_true(res.frame_masks[0] == 0b11u64);
+    require_true(|wf|::write_frame_conflicts_with_read(@res, 0u64, 0b01u64));
+    require_true(!|wf|::write_frame_conflicts_with_read(@res, 2u64, 0b10u64));
+}
+
+public machine test_write_frames_fail_closed_refusals()
+    satisfies WriteFramesTests::run
+    crashes? Trap
+{
+    mutable machines: [|wf|::WriteFrameMachineInput; 2];
+    machines[0] = |wf|::WriteFrameMachineInput {
+        machine_id: 1u32,
+        entry_borrow_mask: 0b01u64,
+        mutable_borrow_mask: 0u64,
+        direct_write_mask: 0u64,
+        callee_edge_start: 0u64,
+        callee_edge_count: 1u64
+    };
+    machines[1] = |wf|::WriteFrameMachineInput {
+        machine_id: 2u32,
+        entry_borrow_mask: 0b01u64,
+        mutable_borrow_mask: 0b01u64,
+        direct_write_mask: 0b01u64,
+        callee_edge_start: 1u64,
+        callee_edge_count: 0u64
+    };
+
+    mutable edges: [|wf|::WriteFrameCallEdge; 1];
+    edges[0] = |wf|::WriteFrameCallEdge { callee_slot: 1u32, forwarded_arg_mask: 0b01u64 };
+
+    // Negative twin 1: transitive write into caller's shared (non-mutable) borrow fails closed!
+    let shared_err: |wf|::WriteFrameTable = |wf|::compute_write_frames_tiled(@machines[..], 2u64, @edges[..], 1u64, 0u64);
+    require_true(shared_err.status == |wf|::WF_ERR_SHARED_BORROW_WRITE);
+    // Querying a failed table fails closed (reports conflict = true).
+    require_true(|wf|::write_frame_conflicts_with_read(@shared_err, 0u64, 0u64));
+
+    // Negative twin 2: out-of-bounds callee slot fails closed.
+    machines[0].mutable_borrow_mask = 0b01u64;
+    edges[0].callee_slot = 9u32;
+    let oob_err: |wf|::WriteFrameTable = |wf|::compute_write_frames_tiled(@machines[..], 2u64, @edges[..], 1u64, 0u64);
+    require_true(oob_err.status == |wf|::WF_ERR_CALLEE_OUT_OF_BOUNDS);
+
+    // Negative twin 3: non-dense machine id fails closed.
+    edges[0].callee_slot = 1u32;
+    machines[1].machine_id = 5u32;
+    let non_dense: |wf|::WriteFrameTable = |wf|::compute_write_frames_tiled(@machines[..], 2u64, @edges[..], 1u64, 0u64);
+    require_true(non_dense.status == |wf|::WF_ERR_NON_DENSE_MACHINE);
+}

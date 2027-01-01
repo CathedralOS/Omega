@@ -1,0 +1,472 @@
+// Target layout admission and dense-slot + binary-search geometry lookup.
+// Mirrors `source-rust/subsystems/compiler/psi/execution-inputs/target-layouts/`.
+
+public const TARGET_LAYOUT_OK: u8 = 0u8;
+public const TARGET_LAYOUT_ERR_IDENTITY_MISMATCH: u8 = 1u8;
+public const TARGET_LAYOUT_ERR_INVALID_TARGET_INPUT: u8 = 2u8;
+public const TARGET_LAYOUT_ERR_MISSING_MEMBER: u8 = 3u8;
+public const TARGET_LAYOUT_ERR_STALE_APPLICATION: u8 = 4u8;
+public const TARGET_LAYOUT_ERR_INVALID_LIFECYCLE: u8 = 5u8;
+public const TARGET_LAYOUT_ERR_UNSORTED_RECORDS: u8 = 6u8;
+public const TARGET_LAYOUT_ERR_CAPACITY: u8 = 7u8;
+
+public const MAX_LAYOUT_CLOSURES: u64 = 64u64;
+public const MAX_LAYOUT_RECORDS: u64 = 64u64;
+public const MAX_LAYOUT_LIFECYCLES: u64 = 32u64;
+
+public data TargetLayoutClosure [copy] {
+    application_id: u32;
+    record_id: u32;
+    policy_index: u32;
+}
+
+public data StructuralRecordLayout [copy] {
+    record_id: u32;
+    byte_size: u64;
+    alignment: u64;
+    is_target_resolved: bool8;
+}
+
+public data AccessLifecyclePlacement [copy] {
+    boundary_id: u32;
+    base_modulus: u64;
+    base_offset: u64;
+    byte_extent: u64;
+}
+
+public data LayoutTargetFacts [copy] {
+    profile_tag: u32;
+    pointer_width_bytes: u8;
+    pointer_alignment: u8;
+    is_little_endian: bool8;
+}
+
+public data AdmittedTargetLayouts [copy] {
+    terminal_psi_digest: u64;
+    target: LayoutTargetFacts;
+    closure_count: u64;
+    closures: [TargetLayoutClosure; 64];
+    record_count: u64;
+    records: [StructuralRecordLayout; 64];
+    lifecycle_count: u64;
+    lifecycles: [AccessLifecyclePlacement; 32];
+}
+
+public data TargetLayoutAdmitResult [copy] {
+    status: u8;
+    layouts: AdmittedTargetLayouts;
+}
+
+public data RecordLookupResult [copy] {
+    found: bool8;
+    record: StructuralRecordLayout;
+}
+
+public data LifecycleLookupResult [copy] {
+    found: bool8;
+    placement: AccessLifecyclePlacement;
+}
+
+machine is_power_of_two(
+    value: u64
+) -> bool8 {
+    value > 0u64 && (value & (value - 1u64)) == 0u64
+}
+
+public machine validate_target_facts(
+    facts: @LayoutTargetFacts
+) -> bool8 {
+    let valid_width: bool8 = facts.pointer_width_bytes == 4u8 || facts.pointer_width_bytes == 8u8;
+    let valid_align: bool8 = facts.pointer_alignment == 4u8 || facts.pointer_alignment == 8u8;
+    facts.profile_tag != 0u32 && valid_width && valid_align && facts.pointer_alignment <= facts.pointer_width_bytes
+}
+
+machine check_records_strictly_sorted(
+    records: @[StructuralRecordLayout],
+    record_count: u64,
+    index: u64
+) -> u8
+    requires index <= record_count
+    requires record_count <= records.length
+    terminates by record_count - index
+{
+    let outcome: u8 = match index == record_count {
+        true -> TARGET_LAYOUT_OK,
+        false -> {
+            let align_ok: bool8 = is_power_of_two(records[index].alignment);
+            match {
+                records[index].record_id == 0u32 || !align_ok -> TARGET_LAYOUT_ERR_INVALID_TARGET_INPUT,
+                index > 0u64 && records[index].record_id <= records[index - 1u64].record_id -> TARGET_LAYOUT_ERR_UNSORTED_RECORDS,
+                _ -> check_records_strictly_sorted(records, record_count, index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine has_duplicate_application_inner(
+    closures: @[TargetLayoutClosure],
+    closure_count: u64,
+    target_id: u32,
+    inner_index: u64
+) -> bool8
+    requires inner_index <= closure_count
+    requires closure_count <= closures.length
+    terminates by closure_count - inner_index
+{
+    transition {
+        inner_index == closure_count -> false,
+        closures[inner_index].application_id == target_id -> true,
+        _ -> has_duplicate_application_inner(closures, closure_count, target_id, inner_index + 1u64)
+    }
+}
+
+machine has_duplicate_application(
+    closures: @[TargetLayoutClosure],
+    closure_count: u64,
+    outer_index: u64
+) -> bool8
+    requires outer_index <= closure_count
+    requires closure_count <= closures.length
+    terminates by closure_count - outer_index
+{
+    let outcome: bool8 = match outer_index == closure_count {
+        true -> false,
+        false ->
+            match has_duplicate_application_inner(closures, closure_count, closures[outer_index].application_id, outer_index + 1u64) {
+                true -> true,
+                false -> has_duplicate_application(closures, closure_count, outer_index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine has_duplicate_lifecycle_inner(
+    lifecycles: @[AccessLifecyclePlacement],
+    lifecycle_count: u64,
+    target_id: u32,
+    inner_index: u64
+) -> bool8
+    requires inner_index <= lifecycle_count
+    requires lifecycle_count <= lifecycles.length
+    terminates by lifecycle_count - inner_index
+{
+    transition {
+        inner_index == lifecycle_count -> false,
+        lifecycles[inner_index].boundary_id == target_id -> true,
+        _ -> has_duplicate_lifecycle_inner(lifecycles, lifecycle_count, target_id, inner_index + 1u64)
+    }
+}
+
+machine has_duplicate_lifecycle_boundary(
+    lifecycles: @[AccessLifecyclePlacement],
+    lifecycle_count: u64,
+    outer_index: u64
+) -> bool8
+    requires outer_index <= lifecycle_count
+    requires lifecycle_count <= lifecycles.length
+    terminates by lifecycle_count - outer_index
+{
+    let outcome: bool8 = match outer_index == lifecycle_count {
+        true -> false,
+        false ->
+            match has_duplicate_lifecycle_inner(lifecycles, lifecycle_count, lifecycles[outer_index].boundary_id, outer_index + 1u64) {
+                true -> true,
+                false -> has_duplicate_lifecycle_boundary(lifecycles, lifecycle_count, outer_index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine check_closures(
+    closures: @[TargetLayoutClosure],
+    closure_count: u64,
+    records: @[StructuralRecordLayout],
+    record_count: u64,
+    index: u64
+) -> u8
+    requires index <= closure_count
+    requires closure_count <= closures.length
+    requires record_count <= records.length
+    terminates by closure_count - index
+{
+    let outcome: u8 = match index == closure_count {
+        true -> TARGET_LAYOUT_OK,
+        false -> {
+            let found_rec: bool8 = lookup_record_slice(records, record_count, closures[index].record_id).found;
+            match {
+                closures[index].application_id == 0u32 -> TARGET_LAYOUT_ERR_STALE_APPLICATION,
+                closures[index].record_id == 0u32 || closures[index].policy_index == 0u32 -> TARGET_LAYOUT_ERR_MISSING_MEMBER,
+                !found_rec -> TARGET_LAYOUT_ERR_MISSING_MEMBER,
+                _ -> check_closures(closures, closure_count, records, record_count, index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine check_lifecycles(
+    lifecycles: @[AccessLifecyclePlacement],
+    lifecycle_count: u64,
+    index: u64
+) -> u8
+    requires index <= lifecycle_count
+    requires lifecycle_count <= lifecycles.length
+    terminates by lifecycle_count - index
+{
+    let outcome: u8 = match index == lifecycle_count {
+        true -> TARGET_LAYOUT_OK,
+        false -> {
+            let mod_ok: bool8 = is_power_of_two(lifecycles[index].base_modulus);
+            match {
+                lifecycles[index].boundary_id == 0u32 || !mod_ok || lifecycles[index].byte_extent == 0u64 -> TARGET_LAYOUT_ERR_INVALID_LIFECYCLE,
+                _ -> check_lifecycles(lifecycles, lifecycle_count, index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+// 1-based dense-slot probe followed by endpoint checks and binary search
+// over interior records, mirroring `TargetLayoutGeometry::resolved_record`.
+public machine lookup_record_slice(
+    records: @[StructuralRecordLayout],
+    record_count: u64,
+    record_id: u32
+) -> RecordLookupResult
+    requires record_count <= records.length
+{
+    let empty: StructuralRecordLayout;
+    let outcome: RecordLookupResult = match record_count == 0u64 || record_id == 0u32 {
+        true -> RecordLookupResult { found: false, record: empty },
+        false -> {
+            let dense_slot: u64 = (record_id - 1u32) as u64;
+            match dense_slot < record_count && records[dense_slot].record_id == record_id {
+                true -> RecordLookupResult { found: true, record: records[dense_slot] },
+                false -> {
+                    let first: StructuralRecordLayout = records[0u64];
+                    match record_id <= first.record_id {
+                        true ->
+                            match first.record_id == record_id {
+                                true -> RecordLookupResult { found: true, record: first },
+                                false -> RecordLookupResult { found: false, record: empty }
+                            },
+                        false -> {
+                            let last_index: u64 = record_count - 1u64;
+                            let last: StructuralRecordLayout = records[last_index];
+                            match record_id >= last.record_id {
+                                true ->
+                                    match last.record_id == record_id {
+                                        true -> RecordLookupResult { found: true, record: last },
+                                        false -> RecordLookupResult { found: false, record: empty }
+                                    },
+                                false ->
+                                    match last_index <= 1u64 {
+                                        true -> RecordLookupResult { found: false, record: empty },
+                                        false -> binary_search_record(records, 1u64, last_index, record_id)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine binary_search_record(
+        records: @[StructuralRecordLayout],
+        low: u64,
+        high: u64,
+        target_id: u32
+    ) -> RecordLookupResult
+        requires low <= high
+        requires high <= records.length
+        terminates by high - low
+    {
+        let empty: StructuralRecordLayout;
+        let outcome: RecordLookupResult = match low == high {
+            true -> RecordLookupResult { found: false, record: empty },
+            false -> {
+                let mid: u64 = low + ((high - low) / 2u64);
+                let row: StructuralRecordLayout = records[mid];
+                match {
+                    row.record_id == target_id -> RecordLookupResult { found: true, record: row },
+                    row.record_id < target_id -> binary_search_record(records, mid + 1u64, high, target_id),
+                    _ -> binary_search_record(records, low, mid, target_id)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine resolve_admitted_record(
+    layouts: @AdmittedTargetLayouts,
+    artifact_digest: u64,
+    record_id: u32
+) -> RecordLookupResult {
+    let empty: StructuralRecordLayout;
+    let outcome: RecordLookupResult = match artifact_digest == 0u64 || artifact_digest != layouts.terminal_psi_digest || layouts.record_count > MAX_LAYOUT_RECORDS {
+        true -> RecordLookupResult { found: false, record: empty },
+        false -> lookup_record_slice(@layouts.records[..], layouts.record_count, record_id)
+    };
+    outcome
+}
+
+public machine lookup_admitted_lifecycle(
+    layouts: @AdmittedTargetLayouts,
+    artifact_digest: u64,
+    boundary_id: u32
+) -> LifecycleLookupResult {
+    let empty: AccessLifecyclePlacement;
+    let outcome: LifecycleLookupResult = match artifact_digest == 0u64 || artifact_digest != layouts.terminal_psi_digest || layouts.lifecycle_count > MAX_LAYOUT_LIFECYCLES {
+        true -> LifecycleLookupResult { found: false, placement: empty },
+        false -> scan_lifecycles(@layouts.lifecycles[..], layouts.lifecycle_count, boundary_id, 0u64)
+    };
+    outcome
+
+    machine scan_lifecycles(
+        lifecycles: @[AccessLifecyclePlacement],
+        lifecycle_count: u64,
+        boundary_id: u32,
+        index: u64
+    ) -> LifecycleLookupResult
+        requires index <= lifecycle_count
+        requires lifecycle_count <= lifecycles.length
+        terminates by lifecycle_count - index
+    {
+        let empty: AccessLifecyclePlacement;
+        transition {
+            index == lifecycle_count -> LifecycleLookupResult { found: false, placement: empty },
+            lifecycles[index].boundary_id == boundary_id -> LifecycleLookupResult { found: true, placement: lifecycles[index] },
+            _ -> scan_lifecycles(lifecycles, lifecycle_count, boundary_id, index + 1u64)
+        }
+    }
+}
+
+machine copy_closures(
+    dest: @mutable [TargetLayoutClosure; 64],
+    src: @[TargetLayoutClosure],
+    count: u64,
+    index: u64
+)
+    requires index <= count
+    requires count <= src.length
+    requires count <= 64u64
+    terminates by count - index
+{
+    match index == count {
+        true -> {},
+        false -> {
+            dest[index] = src[index];
+            copy_closures(dest, src, count, index + 1u64)
+        }
+    };
+}
+
+machine copy_records(
+    dest: @mutable [StructuralRecordLayout; 64],
+    src: @[StructuralRecordLayout],
+    count: u64,
+    index: u64
+)
+    requires index <= count
+    requires count <= src.length
+    requires count <= 64u64
+    terminates by count - index
+{
+    match index == count {
+        true -> {},
+        false -> {
+            dest[index] = src[index];
+            copy_records(dest, src, count, index + 1u64)
+        }
+    };
+}
+
+machine copy_lifecycles(
+    dest: @mutable [AccessLifecyclePlacement; 32],
+    src: @[AccessLifecyclePlacement],
+    count: u64,
+    index: u64
+)
+    requires index <= count
+    requires count <= src.length
+    requires count <= 32u64
+    terminates by count - index
+{
+    match index == count {
+        true -> {},
+        false -> {
+            dest[index] = src[index];
+            copy_lifecycles(dest, src, count, index + 1u64)
+        }
+    };
+}
+
+public machine admit_target_layouts(
+    artifact_digest: u64,
+    expected_digest: u64,
+    target: LayoutTargetFacts,
+    closures: @[TargetLayoutClosure],
+    closure_count: u64,
+    records: @[StructuralRecordLayout],
+    record_count: u64,
+    lifecycles: @[AccessLifecyclePlacement],
+    lifecycle_count: u64
+) -> TargetLayoutAdmitResult
+    requires closure_count <= closures.length
+    requires record_count <= records.length
+    requires lifecycle_count <= lifecycles.length
+{
+    let empty: AdmittedTargetLayouts;
+    let outcome: TargetLayoutAdmitResult = match {
+        artifact_digest == 0u64 || artifact_digest != expected_digest -> TargetLayoutAdmitResult { status: TARGET_LAYOUT_ERR_IDENTITY_MISMATCH, layouts: empty },
+        !validate_target_facts(@target) -> TargetLayoutAdmitResult {
+                status: TARGET_LAYOUT_ERR_INVALID_TARGET_INPUT,
+                layouts: empty
+            },
+        closure_count > MAX_LAYOUT_CLOSURES || record_count > MAX_LAYOUT_RECORDS || lifecycle_count > MAX_LAYOUT_LIFECYCLES ->
+            TargetLayoutAdmitResult { status: TARGET_LAYOUT_ERR_CAPACITY, layouts: empty },
+        _ -> {
+            let rec_status: u8 = check_records_strictly_sorted(records, record_count, 0u64);
+            match rec_status != TARGET_LAYOUT_OK {
+                true -> TargetLayoutAdmitResult { status: rec_status, layouts: empty },
+                false ->
+                    match has_duplicate_application(closures, closure_count, 0u64) {
+                        true -> TargetLayoutAdmitResult { status: TARGET_LAYOUT_ERR_STALE_APPLICATION, layouts: empty },
+                        false -> {
+                            let closure_status: u8 = check_closures(closures, closure_count, records, record_count, 0u64);
+                            match closure_status != TARGET_LAYOUT_OK {
+                                true -> TargetLayoutAdmitResult { status: closure_status, layouts: empty },
+                                false ->
+                                    match has_duplicate_lifecycle_boundary(lifecycles, lifecycle_count, 0u64) {
+                                        true -> TargetLayoutAdmitResult { status: TARGET_LAYOUT_ERR_INVALID_LIFECYCLE, layouts: empty },
+                                        false -> {
+                                            let lc_status: u8 = check_lifecycles(lifecycles, lifecycle_count, 0u64);
+                                            match lc_status != TARGET_LAYOUT_OK {
+                                                true -> TargetLayoutAdmitResult { status: lc_status, layouts: empty },
+                                                false -> {
+                                                    mutable admitted: AdmittedTargetLayouts;
+                                                    admitted.terminal_psi_digest = artifact_digest;
+                                                    admitted.target = target;
+                                                    admitted.closure_count = closure_count;
+                                                    copy_closures(@mutable admitted.closures, closures, closure_count, 0u64);
+                                                    admitted.record_count = record_count;
+                                                    copy_records(@mutable admitted.records, records, record_count, 0u64);
+                                                    admitted.lifecycle_count = lifecycle_count;
+                                                    copy_lifecycles(@mutable admitted.lifecycles, lifecycles, lifecycle_count, 0u64);
+                                                    TargetLayoutAdmitResult { status: TARGET_LAYOUT_OK, layouts: admitted }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}

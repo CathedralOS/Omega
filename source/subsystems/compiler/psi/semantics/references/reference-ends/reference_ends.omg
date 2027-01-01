@@ -1,0 +1,676 @@
+// Reference-end candidate analysis, retained-loan-source classification,
+// predecessor CSR + block-graph cycle detection, and dead-tail cutoff.
+// Mirrors `source-rust/subsystems/compiler/psi/semantics/src/references/reference_ends/`.
+
+public const MAX_REF_END_BLOCKS: u64 = 32u64;
+public const MAX_REF_END_OPS: u64 = 64u64;
+public const MAX_REF_END_CANDIDATES: u64 = 64u64;
+
+public const RE_OK: u8 = 0u8;
+public const RE_ERR_UNKNOWN_OP_TAG: u8 = 1u8;
+public const RE_ERR_INVALID_BLOCK_TARGET: u8 = 2u8;
+public const RE_ERR_INVALID_OP_SPAN: u8 = 3u8;
+public const RE_ERR_CAPACITY: u8 = 4u8;
+
+// Exhaustive retained-loan-source op tags (mirrors `is_retained_loan_source_op_tag`).
+public const OP_ESTABLISH_REFERENCE: u8 = 1u8;
+public const OP_ESTABLISH_ACCESS_REFERENCE: u8 = 2u8;
+public const OP_ESTABLISH_ELEMENT_VIEW: u8 = 3u8;
+public const OP_ESTABLISH_MUTABLE_ELEMENT_VIEW: u8 = 4u8;
+public const OP_UPGRADE_MUTABILITY: u8 = 5u8;
+public const OP_RECLASSIFY_STORAGE: u8 = 6u8;
+public const OP_BYTE_SEQUENCE_SUBSLICE: u8 = 7u8;
+public const OP_ELEMENT_VIEW_SUBSLICE: u8 = 8u8;
+public const OP_ELEMENT_VIEW_FIXED_ARRAY: u8 = 9u8;
+// Non-retained-loan-source known tags:
+public const OP_RELEASE_REFERENCE: u8 = 10u8;
+public const OP_PRIMITIVE_READ: u8 = 11u8;
+public const OP_CALL: u8 = 12u8;
+public const OP_PURE_SCALAR: u8 = 13u8;
+
+public const TAG_CLASS_UNKNOWN: u8 = 0u8;
+public const TAG_CLASS_RETAINED_SOURCE: u8 = 1u8;
+public const TAG_CLASS_NON_RETAINED: u8 = 2u8;
+
+public const BLOCK_NO_SUCC: u32 = 0xFFFFFFFFu32;
+
+public data RefEndOpRow [copy] {
+    op_tag: u8;
+    source_ref_mask: u64;
+    used_ref_mask: u64;
+    produced_ref_mask: u64;
+}
+
+public data RefEndBlock [copy] {
+    op_start: u64;
+    op_count: u64;
+    succ_a: u32;
+    succ_b: u32;
+    is_return_block: bool8;
+    is_dead_tail: bool8;
+}
+
+public data ReferenceEndCandidate [copy] {
+    block_index: u32;
+    op_index: u32;
+    ending_ref_mask: u64;
+    dependency_mask: u64;
+}
+
+public data ReferenceEndAnalysis [copy] {
+    status: u8;
+    has_cycle: bool8;
+    dead_tail_block_mask: u64;
+    candidate_count: u64;
+    candidates: [ReferenceEndCandidate; 64];
+}
+
+// Exhaustive classification with zero fail-open wildcards: unknown tags return
+// TAG_CLASS_UNKNOWN so callers refuse them fail-closed.
+public machine classify_op_tag(
+    tag: u8
+) -> u8 {
+    let outcome: u8 = match {
+        tag == OP_ESTABLISH_REFERENCE -> TAG_CLASS_RETAINED_SOURCE,
+        tag == OP_ESTABLISH_ACCESS_REFERENCE -> TAG_CLASS_RETAINED_SOURCE,
+        tag == OP_ESTABLISH_ELEMENT_VIEW -> TAG_CLASS_RETAINED_SOURCE,
+        tag == OP_ESTABLISH_MUTABLE_ELEMENT_VIEW -> TAG_CLASS_RETAINED_SOURCE,
+        tag == OP_UPGRADE_MUTABILITY -> TAG_CLASS_RETAINED_SOURCE,
+        tag == OP_RECLASSIFY_STORAGE -> TAG_CLASS_RETAINED_SOURCE,
+        tag == OP_BYTE_SEQUENCE_SUBSLICE -> TAG_CLASS_RETAINED_SOURCE,
+        tag == OP_ELEMENT_VIEW_SUBSLICE -> TAG_CLASS_RETAINED_SOURCE,
+        tag == OP_ELEMENT_VIEW_FIXED_ARRAY -> TAG_CLASS_RETAINED_SOURCE,
+        tag == OP_RELEASE_REFERENCE -> TAG_CLASS_NON_RETAINED,
+        tag == OP_PRIMITIVE_READ -> TAG_CLASS_NON_RETAINED,
+        tag == OP_CALL -> TAG_CLASS_NON_RETAINED,
+        tag == OP_PURE_SCALAR -> TAG_CLASS_NON_RETAINED,
+        _ -> TAG_CLASS_UNKNOWN
+    };
+    outcome
+}
+
+public machine is_retained_loan_source_op_tag(
+    tag: u8
+) -> bool8 {
+    classify_op_tag(tag) == TAG_CLASS_RETAINED_SOURCE
+}
+
+machine block_bit(
+    index: u64
+) -> u64 {
+    let outcome: u64 = match index < MAX_REF_END_BLOCKS {
+        true -> 1u64 << index,
+        false -> 0u64
+    };
+    outcome
+}
+
+machine validate_blocks(
+    blocks: @[RefEndBlock],
+    block_count: u64,
+    op_count: u64,
+    index: u64
+) -> u8
+    requires index <= block_count
+    requires block_count <=
+    blocks.length
+    terminates by block_count - index
+{
+    transition {
+        index == block_count -> RE_OK,
+        blocks[index].op_start > op_count || blocks[index].op_count > op_count - blocks[index].op_start -> RE_ERR_INVALID_OP_SPAN,
+        blocks[index].succ_a != BLOCK_NO_SUCC && (blocks[index].succ_a as u64) >= block_count -> RE_ERR_INVALID_BLOCK_TARGET,
+        blocks[index].succ_b != BLOCK_NO_SUCC && (blocks[index].succ_b as u64) >= block_count -> RE_ERR_INVALID_BLOCK_TARGET,
+        _ -> validate_blocks(blocks, block_count, op_count, index + 1u64)
+    }
+}
+
+machine validate_ops(
+    ops: @[RefEndOpRow],
+    op_count: u64,
+    index: u64
+) -> u8
+    requires index <= op_count
+    requires op_count <= ops.length
+    terminates by op_count - index
+{
+    let outcome: u8 = match index == op_count {
+        true -> RE_OK,
+        false ->
+            match classify_op_tag(ops[index].op_tag) == TAG_CLASS_UNKNOWN {
+                true -> RE_ERR_UNKNOWN_OP_TAG,
+                false -> validate_ops(ops, op_count, index + 1u64)
+            }
+    };
+    outcome
+}
+
+// Compute reachable blocks from block 0 via bounded bitset BFS relaxation.
+machine compute_reachable_mask(
+    blocks: @[RefEndBlock],
+    block_count: u64
+) -> u64
+    requires block_count <=
+    blocks.length
+    requires block_count <= MAX_REF_END_BLOCKS
+{
+    let outcome: u64 = match block_count == 0u64 {
+        true -> 0u64,
+        false -> relax(blocks, block_count, 1u64, 0u64)
+    };
+    outcome
+
+    machine relax(
+        blocks: @[RefEndBlock],
+        block_count: u64,
+        mask: u64,
+        step: u64
+    ) -> u64
+        requires block_count <=
+        blocks.length
+        requires block_count <= MAX_REF_END_BLOCKS
+        requires step <= block_count
+        terminates by block_count - step
+    {
+        let outcome: u64 = match step == block_count {
+            true -> mask,
+            false -> {
+                let next_mask: u64 = expand_once(blocks, block_count, mask, 0u64);
+                match next_mask == mask {
+                    true -> mask,
+                    false -> relax(blocks, block_count, next_mask, step + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine expand_once(
+        blocks: @[RefEndBlock],
+        block_count: u64,
+        mask: u64,
+        index: u64
+    ) -> u64
+        requires index <= block_count
+        requires block_count <=
+        blocks.length
+        requires block_count <= MAX_REF_END_BLOCKS
+        terminates by block_count - index
+    {
+        let outcome: u64 = match index == block_count {
+            true -> mask,
+            false -> {
+                let bit: u64 = block_bit(index);
+                let updated: u64 = match (mask & bit) != 0u64 {
+                    false -> mask,
+                    true -> {
+                        let m1: u64 = match blocks[index].succ_a != BLOCK_NO_SUCC && (blocks[index].succ_a as u64) < block_count {
+                            true -> mask | (block_bit(blocks[index].succ_a as u64)),
+                            false -> mask
+                        };
+                        match blocks[index].succ_b != BLOCK_NO_SUCC && (blocks[index].succ_b as u64) < block_count {
+                            true -> m1 | (block_bit(blocks[index].succ_b as u64)),
+                            false -> m1
+                        }
+                    }
+                };
+                expand_once(blocks, block_count, updated, index + 1u64)
+            }
+        };
+        outcome
+    }
+}
+
+// Compute dead-tail cutoff mask: blocks that are explicitly dead_tail or cannot
+// reach any return block (and are not return blocks themselves).
+public machine compute_dead_tail_cutoff(
+    blocks: @[RefEndBlock],
+    block_count: u64
+) -> u64
+    requires block_count <=
+    blocks.length
+    requires block_count <= MAX_REF_END_BLOCKS
+{
+    let live_returns: u64 = seed_returns(blocks, block_count, 0u64, 0u64);
+    let can_return: u64 = back_relax(blocks, block_count, live_returns, 0u64);
+    let all_mask: u64 = match block_count == 0u64 {
+        true -> 0u64,
+        false -> (1u64 << block_count) - 1u64
+    };
+    all_mask & (~can_return)
+
+    machine seed_returns(
+        blocks: @[RefEndBlock],
+        block_count: u64,
+        index: u64,
+        mask: u64
+    ) -> u64
+        requires index <= block_count
+        requires block_count <=
+        blocks.length
+        requires block_count <= MAX_REF_END_BLOCKS
+        terminates by block_count - index
+    {
+        let outcome: u64 = match {
+            index == block_count -> mask,
+            blocks[index].is_return_block && !blocks[index].is_dead_tail -> {
+                let bit: u64 = block_bit(index);
+                seed_returns(blocks, block_count, index + 1u64, mask | bit)
+            },
+            _ -> seed_returns(blocks, block_count, index + 1u64, mask)
+        };
+        outcome
+    }
+
+    machine back_relax(
+        blocks: @[RefEndBlock],
+        block_count: u64,
+        can_ret: u64,
+        step: u64
+    ) -> u64
+        requires block_count <=
+        blocks.length
+        requires block_count <= MAX_REF_END_BLOCKS
+        requires step <= block_count
+        terminates by block_count - step
+    {
+        let outcome: u64 = match step == block_count {
+            true -> can_ret,
+            false -> {
+                let next_ret: u64 = back_step(blocks, block_count, can_ret, 0u64);
+                match next_ret == can_ret {
+                    true -> can_ret,
+                    false -> back_relax(blocks, block_count, next_ret, step + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine back_step(
+        blocks: @[RefEndBlock],
+        block_count: u64,
+        can_ret: u64,
+        index: u64
+    ) -> u64
+        requires index <= block_count
+        requires block_count <=
+        blocks.length
+        requires block_count <= MAX_REF_END_BLOCKS
+        terminates by block_count - index
+    {
+        let outcome: u64 = match {
+            index == block_count -> can_ret,
+            blocks[index].is_dead_tail -> back_step(blocks, block_count, can_ret, index + 1u64),
+            _ -> {
+                let a_live: bool8 = blocks[index].succ_a != BLOCK_NO_SUCC && (blocks[index].succ_a as u64) < block_count && (can_ret & (block_bit(blocks[index].succ_a as u64))) != 0u64;
+                let b_live: bool8 = blocks[index].succ_b != BLOCK_NO_SUCC && (blocks[index].succ_b as u64) < block_count && (can_ret & (block_bit(blocks[index].succ_b as u64))) != 0u64;
+                let next_ret: u64 = match a_live || b_live {
+                    true -> can_ret | (block_bit(index)),
+                    false -> can_ret
+                };
+                back_step(blocks, block_count, next_ret, index + 1u64)
+            }
+        };
+        outcome
+    }
+}
+
+// Detect cycles in the block graph by iterative topological peeling of
+// zero-indegree (or zero-outdegree) nodes: if any node remains after
+// `block_count` peeling steps, a cycle exists.
+public machine detect_block_graph_cycle(
+    blocks: @[RefEndBlock],
+    block_count: u64
+) -> bool8
+    requires block_count <=
+    blocks.length
+    requires block_count <= MAX_REF_END_BLOCKS
+{
+    let all_mask: u64 = match block_count == 0u64 {
+        true -> 0u64,
+        false -> (1u64 << block_count) - 1u64
+    };
+    let remaining: u64 = peel(blocks, block_count, all_mask, 0u64);
+    remaining != 0u64
+
+    machine peel(
+        blocks: @[RefEndBlock],
+        block_count: u64,
+        remaining: u64,
+        step: u64
+    ) -> u64
+        requires block_count <=
+        blocks.length
+        requires block_count <= MAX_REF_END_BLOCKS
+        requires step <= block_count
+        terminates by block_count - step
+    {
+        let outcome: u64 = match step == block_count || remaining == 0u64 {
+            true -> remaining,
+            false -> {
+                let next_rem: u64 = remove_sinks(blocks, block_count, remaining, 0u64);
+                match next_rem == remaining {
+                    true -> remaining,
+                    false -> peel(blocks, block_count, next_rem, step + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine remove_sinks(
+        blocks: @[RefEndBlock],
+        block_count: u64,
+        remaining: u64,
+        index: u64
+    ) -> u64
+        requires index <= block_count
+        requires block_count <=
+        blocks.length
+        requires block_count <= MAX_REF_END_BLOCKS
+        terminates by block_count - index
+    {
+        let outcome: u64 = match {
+            index == block_count -> remaining,
+            (remaining & (block_bit(index))) == 0u64 -> remove_sinks(blocks, block_count, remaining, index + 1u64),
+            _ -> {
+                let a_in: bool8 = blocks[index].succ_a != BLOCK_NO_SUCC && (blocks[index].succ_a as u64) < block_count && (remaining & (block_bit(blocks[index].succ_a as u64))) != 0u64;
+                let b_in: bool8 = blocks[index].succ_b != BLOCK_NO_SUCC && (blocks[index].succ_b as u64) < block_count && (remaining & (block_bit(blocks[index].succ_b as u64))) != 0u64;
+                let next_rem: u64 = match !a_in && !b_in {
+                    true -> remaining & (~(block_bit(index))),
+                    false -> remaining
+                };
+                remove_sinks(blocks, block_count, next_rem, index + 1u64)
+            }
+        };
+        outcome
+    }
+}
+
+machine block_use_mask(
+    ops: @[RefEndOpRow],
+    start: u64,
+    end_idx: u64,
+    acc: u64
+) -> u64
+    requires start <= end_idx
+    requires end_idx <= ops.length
+    terminates by end_idx - start
+{
+    let outcome: u64 = match start == end_idx {
+        true -> acc,
+        false -> {
+            let row: RefEndOpRow = ops[start];
+            let extra: u64 = match is_retained_loan_source_op_tag(row.op_tag) {
+                true -> row.source_ref_mask,
+                false -> 0u64
+            };
+            block_use_mask(ops, start + 1u64, end_idx, acc | row.used_ref_mask | extra)
+        }
+    };
+    outcome
+}
+
+machine compute_live_in_out(
+    blocks: @[RefEndBlock],
+    block_count: u64,
+    block_uses: @[u64; 32],
+    dead_tail_mask: u64,
+    live_in: @mutable [u64; 32],
+    live_out: @mutable [u64; 32],
+    step: u64
+)
+    requires block_count <=
+    blocks.length
+    requires block_count <= MAX_REF_END_BLOCKS
+    requires step <= block_count
+    terminates by block_count - step
+{
+    match step == block_count {
+        true -> {},
+        false -> {
+            let changed: bool8 = update_all(blocks, block_count, block_uses, dead_tail_mask, live_in, live_out, 0u64, false);
+            match !changed {
+                true -> {},
+                false -> compute_live_in_out(blocks, block_count, block_uses, dead_tail_mask, live_in, live_out, step + 1u64)
+            }
+        }
+    };
+
+    machine update_all(
+        blocks: @[RefEndBlock],
+        block_count: u64,
+        block_uses: @[u64; 32],
+        dead_tail_mask: u64,
+        live_in: @mutable [u64; 32],
+        live_out: @mutable [u64; 32],
+        index: u64,
+        changed: bool8
+    ) -> bool8
+        requires index <= block_count
+        requires block_count <=
+        blocks.length
+        requires block_count <= MAX_REF_END_BLOCKS
+        terminates by block_count - index
+    {
+        let outcome: bool8 = match {
+            index == block_count -> changed,
+            (dead_tail_mask & (block_bit(index))) != 0u64 ->
+                update_all(blocks, block_count, block_uses, dead_tail_mask, live_in, live_out, index + 1u64, changed),
+            _ -> {
+                let a_in: u64 = match blocks[index].succ_a != BLOCK_NO_SUCC && (blocks[index].succ_a as u64) < block_count {
+                    true -> live_in[blocks[index].succ_a as u64],
+                    false -> 0u64
+                };
+                let b_in: u64 = match blocks[index].succ_b != BLOCK_NO_SUCC && (blocks[index].succ_b as u64) < block_count {
+                    true -> live_in[blocks[index].succ_b as u64],
+                    false -> 0u64
+                };
+                let next_out: u64 = a_in | b_in;
+                let next_in: u64 = next_out | block_uses[index];
+                let did_change: bool8 = changed || next_out != live_out[index] || next_in != live_in[index];
+                live_out[index] = next_out;
+                live_in[index] = next_in;
+                update_all(blocks, block_count, block_uses, dead_tail_mask, live_in, live_out, index + 1u64, did_change)
+            }
+        };
+        outcome
+    }
+}
+
+machine emit_block_candidates(
+    ops: @[RefEndOpRow],
+    block_index: u32,
+    op_start: u64,
+    op_count: u64,
+    live_after: u64,
+    candidates: @mutable [ReferenceEndCandidate; 64],
+    candidate_count: u64
+) -> u64
+    requires op_start <= ops.length
+    requires op_count <= ops.length - op_start
+    requires op_start <= MAX_REF_END_OPS
+    requires op_count <= MAX_REF_END_OPS - op_start
+    requires candidate_count <= MAX_REF_END_CANDIDATES
+    ensures result <= MAX_REF_END_CANDIDATES
+{
+    walk_backward(ops, block_index, op_start, op_count, live_after, candidates, candidate_count)
+
+    machine walk_backward(
+        ops: @[RefEndOpRow],
+        block_index: u32,
+        op_start: u64,
+        remaining: u64,
+        live: u64,
+        candidates: @mutable [ReferenceEndCandidate; 64],
+        count: u64
+    ) -> u64
+        requires op_start <= ops.length
+        requires remaining <= ops.length - op_start
+        requires op_start <= MAX_REF_END_OPS
+        requires remaining <= MAX_REF_END_OPS - op_start
+        requires count <= MAX_REF_END_CANDIDATES
+        ensures result <= MAX_REF_END_CANDIDATES
+        terminates by remaining
+    {
+        let outcome: u64 = match remaining == 0u64 {
+            true -> count,
+            false -> {
+                let op_idx: u64 = op_start + remaining - 1u64;
+                let row: RefEndOpRow = ops[op_idx];
+                let retained_dep: u64 = match is_retained_loan_source_op_tag(row.op_tag) {
+                    true -> row.source_ref_mask,
+                    false -> 0u64
+                };
+                let all_uses: u64 = row.used_ref_mask | retained_dep;
+                let ending_here: u64 = all_uses & (~live);
+                let next_live: u64 = live | all_uses;
+                let next_count: u64 = match ending_here != 0u64 && count < MAX_REF_END_CANDIDATES {
+                    true -> {
+                        candidates[count] = ReferenceEndCandidate {
+                            block_index: block_index,
+                            op_index: op_idx as u32,
+                            ending_ref_mask: ending_here,
+                            dependency_mask: retained_dep
+                        };
+                        count + 1u64
+                    },
+                    false -> count
+                };
+                walk_backward(ops, block_index, op_start, remaining - 1u64, next_live, candidates, next_count)
+            }
+        };
+        outcome
+    }
+}
+
+public machine compute_machine_reference_ends(
+    blocks: @[RefEndBlock],
+    block_count: u64,
+    ops: @[RefEndOpRow],
+    op_count: u64
+) -> ReferenceEndAnalysis
+    requires block_count <=
+    blocks.length
+    requires op_count <= ops.length
+{
+    let outcome: ReferenceEndAnalysis = match {
+        block_count > MAX_REF_END_BLOCKS || op_count > MAX_REF_END_OPS -> {
+            mutable err: ReferenceEndAnalysis;
+            err.status = RE_ERR_CAPACITY;
+            err
+        },
+        _ -> {
+            let blk_status: u8 = validate_blocks(blocks, block_count, op_count, 0u64);
+            match blk_status != RE_OK {
+                true -> {
+                    mutable err: ReferenceEndAnalysis;
+                    err.status = blk_status;
+                    err
+                },
+                false -> {
+                    let op_status: u8 = validate_ops(ops, op_count, 0u64);
+                    match op_status != RE_OK {
+                        true -> {
+                            mutable err: ReferenceEndAnalysis;
+                            err.status = op_status;
+                            err
+                        },
+                        false -> {
+                            let reachable: u64 = compute_reachable_mask(blocks, block_count);
+                            let dead_tail: u64 = compute_dead_tail_cutoff(blocks, block_count) | (
+                                ~reachable & (
+                                    match block_count == 0u64 {
+                                        true -> 0u64,
+                                        false -> (1u64 << block_count) - 1u64
+                                    }
+                                )
+                            );
+                            let has_cycle: bool8 = detect_block_graph_cycle(blocks, block_count);
+                            mutable block_uses: [u64; 32];
+                            fill_block_uses(blocks, block_count, ops, @mutable block_uses, 0u64);
+                            mutable live_in: [u64; 32];
+                            mutable live_out: [u64; 32];
+                            compute_live_in_out(blocks, block_count, @block_uses, dead_tail, @mutable live_in, @mutable live_out, 0u64);
+                            mutable candidates: [ReferenceEndCandidate; 64];
+                            let cand_count: u64 = collect_all_candidates(blocks, block_count, ops, dead_tail, @live_out, @mutable candidates, 0u64, 0u64);
+                            ReferenceEndAnalysis {
+                                status: RE_OK,
+                                has_cycle: has_cycle,
+                                dead_tail_block_mask: dead_tail,
+                                candidate_count: cand_count,
+                                candidates: candidates
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine fill_block_uses(
+        blocks: @[RefEndBlock],
+        block_count: u64,
+        ops: @[RefEndOpRow],
+        block_uses: @mutable [u64; 32],
+        index: u64
+    )
+        requires index <= block_count
+        requires block_count <=
+        blocks.length
+        requires block_count <= MAX_REF_END_BLOCKS
+        terminates by block_count - index
+    {
+        match index == block_count {
+            true -> {},
+            false -> {
+                let start: u64 = blocks[index].op_start;
+                let count: u64 = blocks[index].op_count;
+                let end_idx: u64 = match start <= ops.length && count <= ops.length - start {
+                    true -> start + count,
+                    false -> start
+                };
+                block_uses[index] = match end_idx <= ops.length {
+                    true -> block_use_mask(ops, start, end_idx, 0u64),
+                    false -> 0u64
+                };
+                fill_block_uses(blocks, block_count, ops, block_uses, index + 1u64)
+            }
+        };
+    }
+
+    machine collect_all_candidates(
+        blocks: @[RefEndBlock],
+        block_count: u64,
+        ops: @[RefEndOpRow],
+        dead_tail: u64,
+        live_out: @[u64; 32],
+        candidates: @mutable [ReferenceEndCandidate; 64],
+        index: u64,
+        count: u64
+    ) -> u64
+        requires index <= block_count
+        requires block_count <=
+        blocks.length
+        requires block_count <= MAX_REF_END_BLOCKS
+        requires count <= MAX_REF_END_CANDIDATES
+        terminates by block_count - index
+    {
+        let outcome: u64 = match {
+            index == block_count -> count,
+            (dead_tail & (block_bit(index))) != 0u64 -> collect_all_candidates(blocks, block_count, ops, dead_tail, live_out, candidates, index + 1u64, count),
+            _ -> {
+                let start: u64 = blocks[index].op_start;
+                let op_cnt: u64 = blocks[index].op_count;
+                let next_count: u64 = match start <= ops.length && op_cnt <= ops.length - start && start <= MAX_REF_END_OPS && op_cnt <= MAX_REF_END_OPS - start {
+                    true -> emit_block_candidates(ops, index as u32, start, op_cnt, live_out[index], candidates, count),
+                    false -> count
+                };
+                collect_all_candidates(blocks, block_count, ops, dead_tail, live_out, candidates, index + 1u64, next_count)
+            }
+        };
+        outcome
+    }
+}

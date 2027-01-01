@@ -1,0 +1,336 @@
+// Tiled write-frame dataflow inference, validation, and fixed-point call-graph
+// propagation for borrowed storage.
+// Mirrors `source-rust/subsystems/compiler/psi/semantics/src/storage/regions/borrowed_storage/write_frames.rs`.
+
+public const WRITE_FRAME_WAVE_MACHINES: u64 = 1024u64;
+public const MAX_WRITE_FRAME_MACHINES: u64 = 64u64;
+public const MAX_WRITE_FRAME_EDGES: u64 = 128u64;
+public const MAX_WRITE_FRAME_ITERS: u64 = 64u64;
+
+public const WF_OK: u8 = 0u8;
+public const WF_ERR_NON_DENSE_MACHINE: u8 = 1u8;
+public const WF_ERR_CALLEE_OUT_OF_BOUNDS: u8 = 2u8;
+public const WF_ERR_INVALID_EDGE_SPAN: u8 = 3u8;
+public const WF_ERR_NON_CONVERGENT: u8 = 4u8;
+public const WF_ERR_SHARED_BORROW_WRITE: u8 = 5u8;
+public const WF_ERR_CAPACITY: u8 = 6u8;
+
+public data WriteFrameCallEdge [copy] {
+    callee_slot: u32;
+    forwarded_arg_mask: u64;
+}
+
+public data WriteFrameMachineInput [copy] {
+    machine_id: u32;
+    entry_borrow_mask: u64;
+    mutable_borrow_mask: u64;
+    direct_write_mask: u64;
+    callee_edge_start: u64;
+    callee_edge_count: u64;
+}
+
+public data WriteFrameTable [copy] {
+    status: u8;
+    machine_count: u64;
+    wave_count: u64;
+    iterations: u64;
+    frame_masks: [u64; 64];
+}
+
+machine validate_inputs(
+    machines: @[WriteFrameMachineInput],
+    machine_count: u64,
+    edge_count: u64,
+    index: u64
+) -> u8
+    requires index <= machine_count
+    requires machine_count <= machines.length
+    terminates by machine_count - index
+{
+    transition {
+        index == machine_count -> WF_OK,
+        (machines[index].machine_id as u64) != index + 1u64 -> WF_ERR_NON_DENSE_MACHINE,
+        machines[index].callee_edge_start > edge_count || machines[index].callee_edge_count > edge_count - machines[index].callee_edge_start ->
+            WF_ERR_INVALID_EDGE_SPAN,
+        (machines[index].direct_write_mask & (~machines[index].mutable_borrow_mask)) != 0u64 -> WF_ERR_SHARED_BORROW_WRITE,
+        _ -> validate_inputs(machines, machine_count, edge_count, index + 1u64)
+    }
+}
+
+machine validate_edges(
+    edges: @[WriteFrameCallEdge],
+    edge_count: u64,
+    machine_count: u64,
+    index: u64
+) -> u8
+    requires index <= edge_count
+    requires edge_count <= edges.length
+    terminates by edge_count - index
+{
+    transition {
+        index == edge_count -> WF_OK,
+        (edges[index].callee_slot as u64) >= machine_count -> WF_ERR_CALLEE_OUT_OF_BOUNDS,
+        _ -> validate_edges(edges, edge_count, machine_count, index + 1u64)
+    }
+}
+
+machine seed_direct_writes(
+    machines: @[WriteFrameMachineInput],
+    machine_count: u64,
+    frame_masks: @mutable [u64; 64],
+    index: u64
+)
+    requires index <= machine_count
+    requires machine_count <= machines.length
+    requires machine_count <= MAX_WRITE_FRAME_MACHINES
+    terminates by machine_count - index
+{
+    match index == machine_count {
+        true -> {},
+        false -> {
+            frame_masks[index] = machines[index].direct_write_mask & machines[index].entry_borrow_mask;
+            seed_direct_writes(machines, machine_count, frame_masks, index + 1u64)
+        }
+    };
+}
+
+machine accumulate_callee_writes(
+    edges: @[WriteFrameCallEdge],
+    edge_end: u64,
+    frame_masks: @[u64; 64],
+    machine_count: u64,
+    index: u64,
+    accumulated: u64
+) -> u64
+    requires index <= edge_end
+    requires edge_end <= edges.length
+    requires machine_count <= MAX_WRITE_FRAME_MACHINES
+    terminates by edge_end - index
+{
+    let outcome: u64 = match index == edge_end {
+        true -> accumulated,
+        false -> {
+            let slot: u64 = edges[index].callee_slot as u64;
+            let added: u64 = match slot < machine_count {
+                true -> frame_masks[slot] & edges[index].forwarded_arg_mask,
+                false -> 0u64
+            };
+            accumulate_callee_writes(edges, edge_end, frame_masks, machine_count, index + 1u64, accumulated | added)
+        }
+    };
+    outcome
+}
+
+data WaveStepResult [copy] {
+    changed: bool8;
+    status: u8;
+}
+
+machine propagate_wave(
+    machines: @[WriteFrameMachineInput],
+    edges: @[WriteFrameCallEdge],
+    machine_count: u64,
+    frame_masks: @mutable [u64; 64],
+    index: u64,
+    end_index: u64,
+    changed: bool8
+) -> WaveStepResult
+    requires index <= end_index
+    requires end_index <= machine_count
+    requires machine_count <= machines.length
+    requires machine_count <= MAX_WRITE_FRAME_MACHINES
+    terminates by end_index - index
+{
+    let outcome: WaveStepResult = match index == end_index {
+        true -> WaveStepResult { changed: changed, status: WF_OK },
+        false -> {
+            let row: WriteFrameMachineInput = machines[index];
+            let edge_start: u64 = row.callee_edge_start;
+            let edge_end: u64 = match edge_start <= edges.length && row.callee_edge_count <= edges.length - edge_start {
+                true -> edge_start + row.callee_edge_count,
+                false -> edge_start
+            };
+            let prev: u64 = frame_masks[index];
+            let propagated: u64 = match edge_end <= edges.length {
+                true -> accumulate_callee_writes(edges, edge_end, frame_masks, machine_count, edge_start, prev),
+                false -> prev
+            };
+            let masked: u64 = propagated & row.entry_borrow_mask;
+            match (masked & (~row.mutable_borrow_mask)) != 0u64 {
+                true -> WaveStepResult { changed: false, status: WF_ERR_SHARED_BORROW_WRITE },
+                false -> {
+                    frame_masks[index] = masked;
+                    let next_changed: bool8 = changed || (masked != prev);
+                    propagate_wave(machines, edges, machine_count, frame_masks, index + 1u64, end_index, next_changed)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine run_fixed_point(
+    machines: @[WriteFrameMachineInput],
+    edges: @[WriteFrameCallEdge],
+    machine_count: u64,
+    tile_size: u64,
+    frame_masks: @mutable [u64; 64],
+    iter: u64
+) -> WriteFrameTable
+    requires machine_count <= machines.length
+    requires machine_count <= MAX_WRITE_FRAME_MACHINES
+    requires tile_size > 0u64
+    requires iter <= MAX_WRITE_FRAME_ITERS
+    terminates by MAX_WRITE_FRAME_ITERS - iter
+{
+    let outcome: WriteFrameTable = match iter == MAX_WRITE_FRAME_ITERS {
+        true -> {
+            mutable failed: WriteFrameTable;
+            failed.status = WF_ERR_NON_CONVERGENT;
+            failed.machine_count = machine_count;
+            failed.iterations = iter;
+            failed
+        },
+        false -> {
+            let sweep: WaveStepResult = sweep_tiles(machines, edges, machine_count, tile_size, frame_masks, 0u64, false);
+            match {
+                sweep.status != WF_OK -> {
+                    mutable err_table: WriteFrameTable;
+                    err_table.status = sweep.status;
+                    err_table.machine_count = machine_count;
+                    err_table.iterations = iter + 1u64;
+                    err_table
+                },
+                !sweep.changed -> {
+                    mutable ok_table: WriteFrameTable;
+                    ok_table.status = WF_OK;
+                    ok_table.machine_count = machine_count;
+                    ok_table.wave_count = match machine_count == 0u64 {
+                        true -> 0u64,
+                        false -> ((machine_count - 1u64) / tile_size) + 1u64
+                    };
+                    ok_table.iterations = iter + 1u64;
+                    copy_frame_masks(@mutable ok_table.frame_masks, @frame_masks[..], machine_count, 0u64);
+                    ok_table
+                },
+                _ -> run_fixed_point(machines, edges, machine_count, tile_size, frame_masks, iter + 1u64)
+            }
+        }
+    };
+    outcome
+
+    machine sweep_tiles(
+        machines: @[WriteFrameMachineInput],
+        edges: @[WriteFrameCallEdge],
+        machine_count: u64,
+        tile_size: u64,
+        frame_masks: @mutable [u64; 64],
+        tile_start: u64,
+        changed: bool8
+    ) -> WaveStepResult
+        requires tile_start <= machine_count
+        requires machine_count <= machines.length
+        requires machine_count <= MAX_WRITE_FRAME_MACHINES
+        requires tile_size > 0u64
+        terminates by machine_count - tile_start
+    {
+        let outcome: WaveStepResult = match tile_start == machine_count {
+            true -> WaveStepResult { changed: changed, status: WF_OK },
+            false -> {
+                let remaining: u64 = machine_count - tile_start;
+                let step: u64 = match remaining < tile_size {
+                    true -> remaining,
+                    false -> tile_size
+                };
+                let tile_end: u64 = tile_start + step;
+                let step_res: WaveStepResult = propagate_wave(machines, edges, machine_count, frame_masks, tile_start, tile_end, changed);
+                match step_res.status != WF_OK {
+                    true -> step_res,
+                    false -> sweep_tiles(machines, edges, machine_count, tile_size, frame_masks, tile_end, step_res.changed)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine compute_write_frames_tiled(
+    machines: @[WriteFrameMachineInput],
+    machine_count: u64,
+    edges: @[WriteFrameCallEdge],
+    edge_count: u64,
+    tile_size: u64
+) -> WriteFrameTable
+    requires machine_count <= machines.length
+    requires edge_count <= edges.length
+{
+    let effective_tile: u64 = match tile_size == 0u64 {
+        true -> WRITE_FRAME_WAVE_MACHINES,
+        false -> tile_size
+    };
+    let outcome: WriteFrameTable = match {
+        machine_count > MAX_WRITE_FRAME_MACHINES || edge_count > MAX_WRITE_FRAME_EDGES -> {
+            mutable cap_err: WriteFrameTable;
+            cap_err.status = WF_ERR_CAPACITY;
+            cap_err
+        },
+        _ -> {
+            let input_status: u8 = validate_inputs(machines, machine_count, edge_count, 0u64);
+            match input_status != WF_OK {
+                true -> {
+                    mutable err: WriteFrameTable;
+                    err.status = input_status;
+                    err
+                },
+                false -> {
+                    let edge_status: u8 = validate_edges(edges, edge_count, machine_count, 0u64);
+                    match edge_status != WF_OK {
+                        true -> {
+                            mutable err: WriteFrameTable;
+                            err.status = edge_status;
+                            err
+                        },
+                        false -> {
+                            mutable frame_masks: [u64; 64];
+                            seed_direct_writes(machines, machine_count, @mutable frame_masks, 0u64);
+                            run_fixed_point(machines, edges, machine_count, effective_tile, @mutable frame_masks, 0u64)
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine copy_frame_masks(
+    dest: @mutable [u64; 64],
+    src: @[u64],
+    count: u64,
+    index: u64
+)
+    requires index <= count
+    requires count <= src.length
+    requires count <= 64u64
+    terminates by count - index
+{
+    match index == count {
+        true -> {},
+        false -> {
+            dest[index] = src[index];
+            copy_frame_masks(dest, src, count, index + 1u64)
+        }
+    };
+}
+
+public machine write_frame_conflicts_with_read(
+    table: @WriteFrameTable,
+    machine_slot: u64,
+    read_mask: u64
+) -> bool8 {
+    let outcome: bool8 = match table.status != WF_OK || machine_slot >= table.machine_count || machine_slot >= MAX_WRITE_FRAME_MACHINES {
+        true -> true,
+        false -> (table.frame_masks[machine_slot] & read_mask) != 0u64
+    };
+    outcome
+}
