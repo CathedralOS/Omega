@@ -335,6 +335,20 @@ public machine test_carry_inputs_and_product_halves()
     require_true((partial.defined_status & 2048u16) == 0 && (partial.defined_status & 65u16) == 65u16);
 }
 
+// The payload can overlap across instruction families. Dispatch must
+// distinguish a byte reversal from an acquiring exchange on the same ISA.
+public machine test_transform_and_atomic_dispatch()
+    satisfies AssemblyTests::run
+    crashes? Trap
+{
+    let reverse: |catalog|::AsmCatalogEntry = |catalog|::asm_catalog_entry("rev");
+    let exchange: |catalog|::AsmCatalogEntry = |catalog|::asm_catalog_entry("swpa");
+    require_true(reverse.entry_kind == |catalog|::ASM_CATALOG_CONTRACT && exchange.entry_kind == |catalog|::ASM_CATALOG_CONTRACT);
+    require_true(reverse.contract.shape == |catalog|::ASM_SHAPE_TRANSFORM);
+    require_true(exchange.contract.shape == |catalog|::ASM_SHAPE_ATOMIC);
+    require_true(reverse.contract.shape != exchange.contract.shape);
+}
+
 public machine test_atomic_ordering_and_result_disposition()
     satisfies AssemblyTests::run
     crashes? Trap
