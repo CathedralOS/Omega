@@ -52,6 +52,8 @@ mod dispatch;
 mod processor_state;
 #[path = "operations/projected.rs"]
 mod projected;
+#[path = "operations/secret_operations.rs"]
+mod secret_operations;
 #[path = "runtime/startup.rs"]
 mod startup;
 
@@ -988,6 +990,9 @@ impl<'artifact> TerminalExecution<'artifact> {
                 when_true,
                 when_false,
             } => {
+                if self.values.is_dense_secret(*cond_slot) {
+                    return Err(malformed());
+                }
                 if let Some(cond) = self
                     .values
                     .get_dense(*cond_slot)
@@ -1242,6 +1247,7 @@ impl<'artifact> TerminalExecution<'artifact> {
         handler: &mut impl TerminalEffectHandler,
         components: &mut ComponentBindings<'_, 'artifact>,
     ) -> Result<OperationFlow, TerminalInterpretError> {
+        self.validate_operation_secrecy(operation)?;
         let flow = dispatch_operations!(self, operation, operation.kind;
                             literal {
                             OperationKind::ReadScalarApplication { application } => {
@@ -1547,13 +1553,17 @@ impl<'artifact> TerminalExecution<'artifact> {
                             OperationKind::AtomicFence { .. } => {
                                 OperationFlow::Advance
                             }
-                            OperationKind::ScalarSelect { .. }
-                            | OperationKind::ScalarClassify { .. }
-                            | OperationKind::ScalarDeclassify { .. }
-                            | OperationKind::ReclassifyStorage { .. } => {
-                                return Err(TerminalInterpretError::UnsupportedSemanticVariant(
-                                    "classified scalar operations require interpreter secret support (#30773)",
-                                ));
+                            OperationKind::ScalarSelect { .. } => {
+                                self.execute_scalar_select(operation)?
+                            }
+                            OperationKind::ScalarClassify { .. } => {
+                                self.execute_scalar_classify(operation)?
+                            }
+                            OperationKind::ScalarDeclassify { .. } => {
+                                self.execute_scalar_declassify(operation)?
+                            }
+                            OperationKind::ReclassifyStorage { .. } => {
+                                self.execute_reclassify_storage(operation)?
                             }
                             OperationKind::AtomicAccess {
                                 place,

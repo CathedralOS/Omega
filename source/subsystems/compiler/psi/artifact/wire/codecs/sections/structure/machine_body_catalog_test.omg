@@ -85,6 +85,7 @@ machine write_u32_value_declaration(
     |support|::put_id(writer, buffer, value_id);
     write_u32_scalar_type(writer, buffer);
     |support|::put_u64(writer, buffer, qualifications);
+    |support|::put_u8(writer, buffer, 0u8);
 }
 
 machine write_structural_argument(
@@ -194,9 +195,9 @@ public machine test_rust_scalar_machine_stops_at_contract_boundary()
     satisfies MachineBodyCatalogTests::run
     crashes? Trap
 {
-    // Exact Rust wire bytes for `tick` machine fields 1..13 (197 bytes) flanked
+    // Exact Rust wire bytes for `tick` machine fields 1..13 (199 bytes) flanked
     // by a 2-byte prefix and a 4-byte sentinel standing in for field 14 (`contract`).
-    mutable buffer: [u8; 203];
+    mutable buffer: [u8; 205];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     |support|::put_u8(@mutable writer, @mutable buffer[..], 254u8);
     |support|::put_u8(@mutable writer, @mutable buffer[..], 237u8);
@@ -208,23 +209,23 @@ public machine test_rust_scalar_machine_stops_at_contract_boundary()
         @mutable buffer[..],
         "\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0"
     );
-    // IntegerConstant operation (50 bytes).
+    // IntegerConstant operation (51 bytes).
     |support|::put_raw_bytes(
         @mutable writer,
         @mutable buffer[..],
-        "\x01\0\0\0\0\0\0\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x01\x02\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+        "\x01\0\0\0\0\0\0\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\0\x01\x02\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     );
-    // WrappingIntegerAdd operation (49 bytes).
+    // WrappingIntegerAdd operation (50 bytes).
     |support|::put_raw_bytes(
         @mutable writer,
         @mutable buffer[..],
-        "\x02\0\0\0\0\0\0\0\0\0\x01\x04\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x03\x01\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0"
+        "\x02\0\0\0\0\0\0\0\0\0\x01\x04\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\0\x03\x01\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0"
     );
     // Return terminator and absent AssemblyExit (22 bytes).
     |support|::put_raw_bytes(@mutable writer, @mutable buffer[..], "\x02\x01\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\0\0\0\0\0");
     let expected_contract_start: u64 = writer.offset;
-    |support|::require_in_bounds(machine_start, 203u64);
-    |support|::require_true(expected_contract_start == machine_start + 197u64);
+    |support|::require_in_bounds(machine_start, 205u64);
+    |support|::require_true(expected_contract_start == machine_start + 199u64);
 
     // Trailing sentinel standing in for MachineContract field 14.
     |support|::put_u32(@mutable writer, @mutable buffer[..], 305419896u32);
@@ -611,6 +612,7 @@ machine build_rich_structural_machine(
     |support|::put_id(@mutable writer, buffer, 5u64);
     |support|::put_bool8_scalar_type(@mutable writer, buffer);
     |support|::put_u64(@mutable writer, buffer, 0u64);
+    |support|::put_u8(@mutable writer, buffer, 0u8);
     |support|::put_u8(@mutable writer, buffer, 159u8); // CpuSupports
     |support|::put_u8(@mutable writer, buffer, 0u8); // X86_64
     |support|::put_u8(@mutable writer, buffer, 8u8); // Avx2
@@ -2003,6 +2005,7 @@ public machine test_structural_leaf_copy_and_store_field_bind_projection_obligat
     |support|::put_u8(@mutable writer, @mutable buffer[..], 2u8); // INT_WIRE_UNSIGNED
     |support|::put_u16(@mutable writer, @mutable buffer[..], 64u16);
     |support|::put_u64(@mutable writer, @mutable buffer[..], 0u64); // qualifications
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 0u8); // secrecy
     |support|::put_u8(@mutable writer, @mutable buffer[..], 84u8);
     |support|::put_id(@mutable writer, @mutable buffer[..], 1u64);
     |support|::put_len(@mutable writer, @mutable buffer[..], 1u64);

@@ -241,6 +241,9 @@ fn tag_tables() -> Vec<TagTable> {
         table("scalar-type-tags", &["ScalarType"], |reader| {
             refusal(scalar_wire::decode_scalar_type(reader))
         }),
+        table("scalar-secrecy-tags", &["ScalarSecrecy"], |reader| {
+            refusal(psi_declaration_encoding::declarations::results::decode_scalar_secrecy(reader))
+        }),
         table("integer-type-tags", &["IntegerSign"], |reader| {
             refusal(scalar_wire::decode_integer_type(reader))
         })

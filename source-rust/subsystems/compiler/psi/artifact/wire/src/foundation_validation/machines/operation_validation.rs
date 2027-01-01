@@ -789,11 +789,31 @@ pub(in crate::foundation_validation) fn validate_operation_foundation(
                 return malformed("scalar call declares a Unit result");
             }
         }
-        OperationKind::ScalarSelect { .. }
-        | OperationKind::ScalarClassify { .. }
-        | OperationKind::ScalarDeclassify { .. }
-        | OperationKind::ReclassifyStorage { .. } => {
-            return malformed("classified secret operation wire admission is not yet supported");
+        OperationKind::ScalarSelect { .. } => {
+            if !matches!(operation.result, OperationResult::Scalar(_)) {
+                return malformed("scalar select requires a scalar result");
+            }
+        }
+        OperationKind::ScalarClassify { .. } => {
+            let Some(result) = operation.result.scalar() else {
+                return malformed("scalar classify requires a scalar result");
+            };
+            if !result.secrecy.is_secret() {
+                return malformed("scalar classify result must be secret");
+            }
+        }
+        OperationKind::ScalarDeclassify { .. } => {
+            let Some(result) = operation.result.scalar() else {
+                return malformed("scalar declassify requires a scalar result");
+            };
+            if !result.secrecy.is_public() {
+                return malformed("scalar declassify result must be public");
+            }
+        }
+        OperationKind::ReclassifyStorage { .. } => {
+            if !matches!(operation.result, OperationResult::Structural(_)) {
+                return malformed("storage reclassification requires a structural result");
+            }
         }
         OperationKind::AtomicAccess {
             place,

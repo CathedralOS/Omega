@@ -41,7 +41,7 @@ pub(crate) fn bind_arguments_with_slab(
                 value: parameter.id,
             });
         }
-        values.insert(parameter.id, argument.clone())?;
+        values.insert_with_secrecy(parameter.id, argument.clone(), parameter.secrecy)?;
     }
     Ok(values)
 }
@@ -74,7 +74,7 @@ pub(crate) fn bind_sparse_arguments(
                 value: parameter.id,
             });
         }
-        values.push(parameter.id, argument.clone())?;
+        values.push_with_secrecy(parameter.id, argument.clone(), parameter.secrecy)?;
     }
     Ok(values)
 }

@@ -50,13 +50,14 @@ public machine value_decl(
     let scalar_type_read: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, bytes);
     cursor_position.offset = reader.offset;
     let qualifications: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
+    let secrecy: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, cursor_position);
     mutable scalar_type: |scalar|::ScalarType = match allow_callable && scalar_type_read.value.tag == |places|::SCALAR_CALLABLE {
         true -> |scalar|::callable_type(scalar_type_read.value.contract_id),
         false -> |scalar|::admitted_type(scalar_type_read.value)
     };
     scalar_type.qualifications = qualifications.value;
     let outcome: |scalar|::ScalarValue = match id.ok && id.value != 0 && scalar_type_read.status == |err|::CODEC_OK && scalar_type.tag != 0 && qualifications.ok
-            && |policies|::admits(rows, qualifications.value, scalar_type_read.value) {
+            && secrecy.ok && secrecy.value <= 1u8 && |policies|::admits(rows, qualifications.value, scalar_type_read.value) {
         true -> |scalar|::ScalarValue { id: id.value, scalar_type: scalar_type },
         false -> |scalar|::ScalarValue { .. }
     };

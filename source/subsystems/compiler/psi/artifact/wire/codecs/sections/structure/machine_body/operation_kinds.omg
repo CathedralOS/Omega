@@ -110,8 +110,28 @@ public machine decode_operation_payload(
         operation_tag == 93u8 -> decode_atomic_access(reader, bytes, keys, sites, psi_operation, goals),
         operation_tag == 68u8 -> |mb_leaf|::read_record_fields_with_goals(reader, bytes, keys, sites, psi_operation, goals),
         operation_tag == 69u8 -> decode_establish_reference(reader, bytes, keys, sites, psi_operation, goals),
-        operation_tag == 112u8 || operation_tag == 115u8 || operation_tag == 123u8 || operation_tag == 124u8 || operation_tag == 140u8 || operation_tag == 141u8 || operation_tag == 146u8 || operation_tag == 147u8 ->
+        operation_tag == 112u8 || operation_tag == 115u8 || operation_tag == 123u8 || operation_tag == 124u8 || operation_tag == 140u8 || operation_tag == 141u8 || operation_tag == 146u8 || operation_tag == 147u8 || operation_tag == 164u8 ->
             |mb_leaf|::read_structural_argument_with_goals(reader, bytes, keys, sites, psi_operation, goals),
+        operation_tag == 161u8 -> {
+            let condition: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+            let when_true: |wire|::ReadU64Result = match condition.status == |codec|::CODEC_OK {
+                true -> |wire|::read_id(reader, bytes),
+                false -> |wire|::ReadU64Result { status: condition.status, .. }
+            };
+            let when_false: |wire|::ReadU64Result = match when_true.status == |codec|::CODEC_OK {
+                true -> |wire|::read_id(reader, bytes),
+                false -> |wire|::ReadU64Result { status: when_true.status, .. }
+            };
+            when_false.status
+        },
+        operation_tag == 162u8 -> |wire|::read_id(reader, bytes).status,
+        operation_tag == 163u8 -> {
+            let value: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+            match value.status == |codec|::CODEC_OK {
+                true -> |wire|::read_optional_id(reader, bytes).status,
+                false -> value.status
+            }
+        },
         operation_tag == 79u8 || operation_tag == 98u8 -> decode_establish_element_view(reader, bytes, keys, sites, psi_operation, goals),
         operation_tag == 83u8 -> decode_establish_structural_case(reader, bytes, keys, sites, psi_operation, goals),
         operation_tag == 107u8 -> |mb_leaf|::read_structural_arguments_with_goals(reader, bytes, keys, sites, psi_operation, goals),

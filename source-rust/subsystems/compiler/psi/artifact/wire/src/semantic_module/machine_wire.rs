@@ -583,14 +583,13 @@ pub(crate) fn encode_declaration(
     writer: &mut Writer,
     declaration: ValueDeclaration,
 ) -> Result<(), CodecError> {
-    if declaration.secrecy.is_secret() {
-        return Err(CodecError::MalformedStructuralFoundation(
-            "classified secret scalar wire serialization is not yet supported",
-        ));
-    }
     writer.id(declaration.id);
     encode_scalar_type(writer, declaration.scalar_type)?;
     writer.u64(declaration.qualifications.get());
+    psi_declaration_encoding::declarations::results::encode_scalar_secrecy(
+        writer,
+        declaration.secrecy,
+    );
     Ok(())
 }
 
@@ -599,7 +598,7 @@ pub(crate) fn decode_declaration(reader: &mut Reader<'_>) -> Result<ValueDeclara
         id: reader.id("ValueId")?,
         scalar_type: decode_scalar_type(reader)?,
         qualifications: semantic_vocabulary::ScalarQualificationSetId::new(reader.u64()?),
-        secrecy: semantic_vocabulary::ScalarSecrecy::Public,
+        secrecy: psi_declaration_encoding::declarations::results::decode_scalar_secrecy(reader)?,
     })
 }
 

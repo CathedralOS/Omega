@@ -111,9 +111,14 @@ machine decode_theorem_hypothesis(
                     true -> |wire|::read_u64(reader, bytes).status,
                     false -> scalar_status
                 };
-                match qual_status != |codec|::CODEC_OK {
-                    true -> qual_status,
-                    false -> read_value_declarations(reader, bytes, remaining_items - 1u64)
+                let secrecy: |wire|::ReadU8Result = match qual_status == |codec|::CODEC_OK {
+                    true -> |wire|::read_u8(reader, bytes),
+                    false -> |wire|::ReadU8Result { status: qual_status, value: 0u8 }
+                };
+                match {
+                    secrecy.status != |codec|::CODEC_OK -> secrecy.status,
+                    secrecy.value > 1u8 -> |codec|::CODEC_ERR_INVALID_TAG,
+                    _ -> read_value_declarations(reader, bytes, remaining_items - 1u64)
                 }
             }
         };

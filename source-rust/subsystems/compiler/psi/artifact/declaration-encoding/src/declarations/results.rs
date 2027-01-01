@@ -178,23 +178,51 @@ wire_record! {
         }
 }
 
+pub fn encode_scalar_secrecy(writer: &mut Writer, secrecy: semantic_vocabulary::ScalarSecrecy) {
+    writer.u8(match secrecy {
+        semantic_vocabulary::ScalarSecrecy::Public => 0,
+        semantic_vocabulary::ScalarSecrecy::Secret => 1,
+    });
+}
+
+pub fn decode_scalar_secrecy(
+    reader: &mut Reader<'_>,
+) -> Result<semantic_vocabulary::ScalarSecrecy, CodecError> {
+    match reader.u8()? {
+        0 => Ok(semantic_vocabulary::ScalarSecrecy::Public),
+        1 => Ok(semantic_vocabulary::ScalarSecrecy::Secret),
+        tag => Err(CodecError::InvalidTag("ScalarSecrecy", tag)),
+    }
+}
+
+pub struct ScalarSecrecyField;
+impl Field<semantic_vocabulary::ScalarSecrecy> for ScalarSecrecyField {
+    fn write(
+        writer: &mut Writer,
+        value: &semantic_vocabulary::ScalarSecrecy,
+    ) -> Result<(), CodecError> {
+        encode_scalar_secrecy(writer, *value);
+        Ok(())
+    }
+
+    fn read(reader: &mut Reader<'_>) -> Result<semantic_vocabulary::ScalarSecrecy, CodecError> {
+        decode_scalar_secrecy(reader)
+    }
+}
+
 pub struct QualifiedScalar;
 impl Field<QualifiedScalarType> for QualifiedScalar {
     fn write(writer: &mut Writer, value: &QualifiedScalarType) -> Result<(), CodecError> {
-        if value.secrecy.is_secret() {
-            return Err(CodecError::MalformedStructuralFoundation(
-                "classified secret scalar wire serialization is not yet supported",
-            ));
-        }
         Scalar::write(writer, &value.scalar_type)?;
-        QualificationSet::write(writer, &value.qualifications)
+        QualificationSet::write(writer, &value.qualifications)?;
+        ScalarSecrecyField::write(writer, &value.secrecy)
     }
 
     fn read(reader: &mut Reader<'_>) -> Result<QualifiedScalarType, CodecError> {
         Ok(QualifiedScalarType {
             scalar_type: Scalar::read(reader)?,
             qualifications: QualificationSet::read(reader)?,
-            secrecy: semantic_vocabulary::ScalarSecrecy::Public,
+            secrecy: ScalarSecrecyField::read(reader)?,
         })
     }
 }

@@ -52,7 +52,7 @@ machine write_minimal_boundary_machine_row(
     |support|::put_u8(writer, buffer, |catalog|::BOUNDARY_COMPLETION_NORMAL_RETURN);
     |support|::put_bool(writer, buffer, true); // unconditional_termination
     |support|::put_optional_id(writer, buffer, false, 0u64); // attachment: None
-    |support|::put_zero_u32s(writer, buffer, 4u64);
+    |support|::put_zero_u32s(writer, buffer, 5u64);
     |support|::put_u8(writer, buffer, |tags|::CALL_RESULT_UNIT); // result: Unit
     |support|::put_bool(writer, buffer, false); // result_lifetimes: None
     |support|::put_zero_u32s(writer, buffer, 11u64);
@@ -989,6 +989,8 @@ machine check_boundary_machines(
     // scalar_parameters: [Boolean]
     |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
     |support|::put_bool8_scalar_type(@mutable writer, @mutable buffer[..]);
+    // scalar_secret_parameters: []
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 0u32);
     // crash_routes: [Trap => [Truth], Abort => [Predicate(Truth)]]
     |support|::put_u32(@mutable writer, @mutable buffer[..], 2u32);
     |support|::put_u8(@mutable writer, @mutable buffer[..], |tags|::CRASH_CAUSE_TRAP);
@@ -1797,7 +1799,7 @@ public machine test_boundary_operational_dependencies_wire_decode()
     |support|::put_u8(@mutable writer, @mutable buffer[..], |catalog|::BOUNDARY_COMPLETION_NORMAL_RETURN);
     |support|::put_bool(@mutable writer, @mutable buffer[..], true);
     |support|::put_optional_id(@mutable writer, @mutable buffer[..], false, 0u64);
-    |support|::put_zero_u32s(@mutable writer, @mutable buffer[..], 4u64);
+    |support|::put_zero_u32s(@mutable writer, @mutable buffer[..], 5u64);
     |support|::put_u8(@mutable writer, @mutable buffer[..], |tags|::CALL_RESULT_UNIT);
     |support|::put_bool(@mutable writer, @mutable buffer[..], false); // result_lifetimes
     |support|::put_zero_u32s(@mutable writer, @mutable buffer[..], 11u64);

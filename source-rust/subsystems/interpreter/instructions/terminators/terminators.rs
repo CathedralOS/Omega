@@ -152,6 +152,17 @@ impl TerminalExecution<'_> {
         terminator: &Terminator,
         meter: &mut (impl ExecutionMeter + ?Sized),
     ) -> Result<TerminatorFlow, TerminalInterpretError> {
+        let target_fields = self
+            .program
+            .verified_block_fields(self.current_machine, successor.target)?;
+        if target_fields.parameters.len() != successor.arguments.len() {
+            return Err(malformed());
+        }
+        for (argument, parameter) in successor.arguments.iter().zip(target_fields.parameters) {
+            if self.values.secrecy(*argument) != parameter.secrecy {
+                return Err(malformed());
+            }
+        }
         self.with_scalar_arguments(successor.arguments, |execution, scalars| {
             execution.settle_successor_with_scalars(successor, scalars?, terminator, meter)
         })
@@ -227,6 +238,9 @@ impl TerminalExecution<'_> {
         else {
             unreachable!("dispatched settle_conditional")
         };
+        if self.values.is_secret(*condition) {
+            return Err(malformed());
+        }
         let condition = self
             .values
             .get(condition)
@@ -331,7 +345,7 @@ impl TerminalExecution<'_> {
     ) -> Result<TerminatorFlow, TerminalInterpretError> {
         self.reject_no_normal_return()?;
         let machine = self.program.verified_machine(self.current_machine)?;
-        let (result, cleanup_actions) = match (terminator, &machine.result) {
+        let (result, secrecy, cleanup_actions) = match (terminator, &machine.result) {
             (
                 Terminator::Return {
                     value,
@@ -340,16 +354,27 @@ impl TerminalExecution<'_> {
                 },
                 TerminalMachineResult::Scalar(expected),
             ) => {
+                if self.values.secrecy(*value) != expected.secrecy {
+                    return Err(malformed());
+                }
                 let scalar =
                     validate_scalar_return_value(self.scalar_value(*value)?, expected.scalar_type)?;
-                (TerminalExecutionResult::Scalar(scalar), cleanup_actions)
+                (
+                    TerminalExecutionResult::Scalar(scalar),
+                    expected.secrecy,
+                    cleanup_actions,
+                )
             }
             (
                 Terminator::ReturnUnit {
                     cleanup_actions, ..
                 },
                 TerminalMachineResult::Unit,
-            ) => (TerminalExecutionResult::Unit, cleanup_actions),
+            ) => (
+                TerminalExecutionResult::Unit,
+                semantic_vocabulary::ScalarSecrecy::Public,
+                cleanup_actions,
+            ),
             _ => return Err(malformed()),
         };
         let (cleanup_actions, _) = block_bindings::BlockBindings::default()
@@ -364,7 +389,7 @@ impl TerminalExecution<'_> {
         }
         self.continue_cleanup_actions(
             cleanup_actions.into_iter(),
-            CleanupContinuation::Return(CompletedReturn::plain(result)),
+            CleanupContinuation::Return(CompletedReturn::scalar(result, secrecy)),
         )
     }
 

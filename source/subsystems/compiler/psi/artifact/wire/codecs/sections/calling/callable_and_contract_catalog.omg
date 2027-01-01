@@ -1239,6 +1239,7 @@ public data ScalarDeclaration [copy] {
     status: u8;
     identity: u64;
     scalar_type: |places|::ScalarTypeWire;
+    is_secret: bool8;
 }
 
 public machine decode_value_declaration(
@@ -1254,15 +1255,21 @@ public machine decode_value_declaration(
                 true -> |wire|::read_u64(reader, bytes),
                 false -> |wire|::ReadU64Result { status: scalar.status, .. }
             };
-            match qualifications.status == |codec|::CODEC_OK {
-                true ->
+            let secrecy: |wire|::ReadU8Result = match qualifications.status == |codec|::CODEC_OK {
+                true -> |wire|::read_u8(reader, bytes),
+                false -> |wire|::ReadU8Result { status: qualifications.status, value: 0u8 }
+            };
+            match {
+                secrecy.status != |codec|::CODEC_OK -> ScalarDeclaration { status: secrecy.status, .. },
+                secrecy.value > 1u8 -> ScalarDeclaration { status: |codec|::CODEC_ERR_INVALID_TAG, .. },
+                _ ->
                     ScalarDeclaration {
-                        status: qualifications.status,
+                        status: |codec|::CODEC_OK,
                         identity: identity.value,
                         scalar_type: scalar.value,
-                        qualifications: qualifications.value
-                    },
-                false -> ScalarDeclaration { status: qualifications.status, .. }
+                        qualifications: qualifications.value,
+                        is_secret: secrecy.value == 1u8
+                    }
             }
         }
     };
@@ -1768,9 +1775,14 @@ machine decode_call_result_tag(
                 true -> |wire|::ReadU8Result { status: scalar_type.status, value: 0u8 },
                 false -> {
                     let qualification_set: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
-                    |wire|::ReadU8Result {
-                        status: qualification_set.status,
-                        value: |tags|::CALL_RESULT_SCALAR
+                    let secrecy: |wire|::ReadU8Result = match qualification_set.status == |codec|::CODEC_OK {
+                        true -> |wire|::read_u8(reader, bytes),
+                        false -> |wire|::ReadU8Result { status: qualification_set.status, value: 0u8 }
+                    };
+                    match {
+                        secrecy.status != |codec|::CODEC_OK -> |wire|::ReadU8Result { status: secrecy.status, value: 0u8 },
+                        secrecy.value > 1u8 -> |wire|::ReadU8Result { status: |codec|::CODEC_ERR_INVALID_TAG, value: 0u8 },
+                        _ -> |wire|::ReadU8Result { status: |codec|::CODEC_OK, value: |tags|::CALL_RESULT_SCALAR }
                     }
                 }
             }

@@ -951,6 +951,52 @@ impl CompiledProgram {
             ),
             TerminalMachineResult::Unit | TerminalMachineResult::Scalar(_) => false,
         };
+        let module_has_secret_storage = module
+            .types
+            .scalar_qualifications
+            .primitives
+            .iter()
+            .any(|row| row.value_type.secrecy.is_secret())
+            || module
+                .types
+                .scalar_qualifications
+                .fields
+                .iter()
+                .any(|row| row.value_type.secrecy.is_secret());
+        let machine_has_secrets = module_has_secret_storage
+            || machine
+                .contract
+                .parameters
+                .iter()
+                .any(|parameter| parameter.secrecy.is_secret())
+            || matches!(
+                &machine.result,
+                TerminalMachineResult::Scalar(value) if value.secrecy.is_secret()
+            )
+            || (0..block_count).any(|block_index| {
+                let fields = body
+                    .block_fields(block_index)
+                    .expect("block index within body");
+                fields
+                    .parameters
+                    .iter()
+                    .any(|parameter| parameter.secrecy.is_secret())
+                    || (0..body.block_operation_count(block_index)).any(|operation_index| {
+                        let op = body
+                            .operation_at(block_index, operation_index)
+                            .expect("operation index within block");
+                        op.result
+                            .scalar()
+                            .is_some_and(|value| value.secrecy.is_secret())
+                            || matches!(
+                                op.kind,
+                                OperationKind::ScalarSelect { .. }
+                                    | OperationKind::ScalarClassify { .. }
+                                    | OperationKind::ScalarDeclassify { .. }
+                                    | OperationKind::ReclassifyStorage { .. }
+                            )
+                    })
+            });
         let mut compiled_blocks = Vec::with_capacity(block_count);
         for block_index in 0..block_count {
             let block_fields = body
@@ -963,20 +1009,24 @@ impl CompiledProgram {
                 let op = body
                     .operation_at(block_index, operation_index)
                     .expect("operation index within block");
-                let compiled_op = compile_op(
-                    op.as_ref(),
-                    machine,
-                    body,
-                    program,
-                    module,
-                    &types,
-                    package_sites,
-                    self,
-                    has_block_structural_params,
-                    &loan_completion_ops,
-                    &lookup_machine,
-                    &mut pools,
-                );
+                let compiled_op = if machine_has_secrets {
+                    CompiledOp::Cold
+                } else {
+                    compile_op(
+                        op.as_ref(),
+                        machine,
+                        body,
+                        program,
+                        module,
+                        &types,
+                        package_sites,
+                        self,
+                        has_block_structural_params,
+                        &loan_completion_ops,
+                        &lookup_machine,
+                        &mut pools,
+                    )
+                };
                 let op_units = terminal_work::WorkSchedule::CURRENT.operation_units(&op.kind);
                 straight_line_op_units = if compiled_op.is_hot_straight_line() && op_units >= 1 {
                     straight_line_op_units.and_then(|total| total.checked_add(op_units))
@@ -997,7 +1047,7 @@ impl CompiledProgram {
                 }
             };
 
-            let terminator = if block_fields.assembly_exit.is_some() {
+            let terminator = if machine_has_secrets || block_fields.assembly_exit.is_some() {
                 CompiledTerminator::Cold
             } else {
                 let block_terminator = body

@@ -16,14 +16,13 @@ use terminal_psi::{
 pub struct Declaration;
 impl Field<ValueDeclaration> for Declaration {
     fn write(writer: &mut Writer, value: &ValueDeclaration) -> Result<(), CodecError> {
-        if value.secrecy.is_secret() {
-            return Err(CodecError::MalformedStructuralFoundation(
-                "classified secret scalar wire serialization is not yet supported",
-            ));
-        }
         Id::write(writer, &value.id)?;
         Scalar::write(writer, &value.scalar_type)?;
-        QualificationSet::write(writer, &value.qualifications)
+        QualificationSet::write(writer, &value.qualifications)?;
+        psi_declaration_encoding::declarations::results::ScalarSecrecyField::write(
+            writer,
+            &value.secrecy,
+        )
     }
 
     fn read(reader: &mut Reader<'_>) -> Result<ValueDeclaration, CodecError> {
@@ -31,7 +30,9 @@ impl Field<ValueDeclaration> for Declaration {
             id: Id::read(reader)?,
             scalar_type: Scalar::read(reader)?,
             qualifications: QualificationSet::read(reader)?,
-            secrecy: semantic_vocabulary::ScalarSecrecy::Public,
+            secrecy: psi_declaration_encoding::declarations::results::ScalarSecrecyField::read(
+                reader,
+            )?,
         })
     }
 }

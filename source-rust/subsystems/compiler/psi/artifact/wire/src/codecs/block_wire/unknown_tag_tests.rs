@@ -35,14 +35,71 @@ fn module_with_one_operation() -> (TerminalModule, Vec<u8>, usize) {
 }
 
 #[test]
-fn compact_operations_cannot_publish_secret_results_as_public() {
+fn compact_operations_round_trip_secret_scalar_results_and_secret_ops() {
+    use super::{Reader, decode_operation_kind, encode_operation_kind};
+    use semantic_vocabulary::{PlaceId, ScalarSecrecy, ServiceId};
+    use terminal_psi::{StructuralAccess, StructuralArgument};
+
     let (mut module, _, _) = module_with_one_operation();
     let OperationResult::Scalar(value) = &mut module.machines[0].blocks[0].operations[0].result
     else {
         panic!("expected scalar")
     };
-    value.secrecy = semantic_vocabulary::ScalarSecrecy::Secret;
-    assert!(encode_module(&module).is_err());
+    value.secrecy = ScalarSecrecy::Secret;
+    let bytes = encode_module(&module).unwrap();
+    let rows = unpack(&bytes, OPERATIONS);
+    assert_eq!(rows[1] & 32, 32);
+    assert_eq!(decode_module(&bytes).unwrap(), module);
+
+    for (expected_tag, kind) in [
+        (
+            161u8,
+            OperationKind::ScalarSelect {
+                condition: ValueId::new(1).unwrap(),
+                when_true: ValueId::new(2).unwrap(),
+                when_false: ValueId::new(3).unwrap(),
+            },
+        ),
+        (
+            162u8,
+            OperationKind::ScalarClassify {
+                value: ValueId::new(1).unwrap(),
+            },
+        ),
+        (
+            163u8,
+            OperationKind::ScalarDeclassify {
+                value: ValueId::new(1).unwrap(),
+                service: Some(ServiceId::new(7).unwrap()),
+            },
+        ),
+        (
+            163u8,
+            OperationKind::ScalarDeclassify {
+                value: ValueId::new(1).unwrap(),
+                service: None,
+            },
+        ),
+        (
+            164u8,
+            OperationKind::ReclassifyStorage {
+                source: StructuralArgument {
+                    place: PlaceId::new(2).unwrap(),
+                    access: StructuralAccess::SharedBorrow,
+                    path: Vec::new().into(),
+                },
+            },
+        ),
+    ] {
+        let mut writer = Writer::default();
+        encode_operation_kind(&mut writer, kind.clone()).unwrap();
+        let encoded = writer.finish();
+        assert_eq!(encoded[0], expected_tag);
+        assert_eq!(
+            decode_operation_kind(&mut Reader::new(&encoded)).unwrap(),
+            kind
+        );
+    }
 }
 
 #[test]
@@ -183,7 +240,9 @@ fn cpu_feature_query_rejects_unknown_isa_and_feature_tags() {
 #[test]
 fn invalid_result_and_reserved_flag_bits_reject_before_payload() {
     let (_, bytes, _) = module_with_one_operation();
-    for flags in (0..=u8::MAX).filter(|flags| *flags >= 32 || flags & 3 == 3) {
+    for flags in (0..=u8::MAX)
+        .filter(|flags| *flags >= 64 || flags & 3 == 3 || (flags & 32 != 0 && flags & 3 != 1))
+    {
         let changed = replace_table(&bytes, OPERATIONS, |rows| rows[1] = flags);
         assert_eq!(
             decode_module(&changed),

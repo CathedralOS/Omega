@@ -9,6 +9,7 @@ public data OperationHeader [copy] {
     type_start: u64;
     type_end: u64;
     result_tag: u8;
+    secret_result: bool8;
     has_binding: bool8;
     binding: u32;
     contract: u64;
@@ -40,7 +41,7 @@ public machine write(
     output: @mutable [u8]
 ) -> u64 {
     let after_id: u64 = |ids|::put(output, 0, codes, |ids|::OPERATION, row.identity);
-    let outcome: u64 = match row.identity == 0 || row.result_tag >= 3u8 || after_id == 0 || after_id >= output.length {
+    let outcome: u64 = match row.identity == 0 || row.result_tag >= 3u8 || (row.secret_result && row.result_tag != 1u8) || after_id == 0 || after_id >= output.length {
         true -> 0u64,
         false -> {
             let binding: u8 = match row.has_binding {
@@ -55,7 +56,11 @@ public machine write(
                 true -> 16u8,
                 false -> 0u8
             };
-            output[after_id] = row.result_tag | binding | contract | crossing;
+            let secret_bit: u8 = match row.secret_result {
+                true -> 32u8,
+                false -> 0u8
+            };
+            output[after_id] = row.result_tag | binding | contract | crossing | secret_bit;
             let bound: u64 = match row.has_binding {
                 true -> |varint|::put(output, after_id + 1, row.binding as u64),
                 false -> after_id + 1
@@ -94,6 +99,7 @@ public machine read(
             let bound: bool8 = (flags & 4u8) != 0u8;
             let required: bool8 = (flags & 8u8) != 0u8;
             let suspended: bool8 = (flags & 16u8) != 0u8;
+            let secret_result: bool8 = (flags & 32u8) != 0u8;
             let binding: |varint|::Number = match bound {
                 true -> |varint|::get(input, index + 1),
                 false -> |varint|::Number { ok: true, value: 0, next: index + 1 }
@@ -101,7 +107,7 @@ public machine read(
             let contract: |varint|::Number = field(input, binding.next, directory, |ids|::CONTRACT, required);
             let crossing: |varint|::Number = field(input, contract.next, directory, |ids|::CROSSING, suspended);
             match {
-                flags >= 32u8 || tag == 3u8 || !binding.ok || binding.value > 4294967295u64 -> Decoded { .. },
+                flags >= 64u8 || tag == 3u8 || (secret_result && tag != 1u8) || !binding.ok || binding.value > 4294967295u64 -> Decoded { .. },
                 !contract.ok || (required && contract.value == 0) -> Decoded { .. },
                 !crossing.ok || (suspended && crossing.value == 0) -> Decoded { .. },
                 _ ->
@@ -111,6 +117,7 @@ public machine read(
                         row: OperationHeader {
                             identity: identity.value,
                             result_tag: tag,
+                            secret_result: secret_result,
                             has_binding: bound,
                             binding: binding.value as u32,
                             contract: contract.value,

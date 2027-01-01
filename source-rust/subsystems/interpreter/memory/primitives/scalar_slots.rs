@@ -5,7 +5,7 @@ use crate::boundary::values::TerminalScalarValue;
 use crate::storage::runtime_rows::LocalAccount;
 use build_model::accounting::{EvaluationInvocationAccount, EvaluationStorageLease};
 use build_model::contracts::EvaluationAccountingError;
-use semantic_vocabulary::ValueId;
+use semantic_vocabulary::{ScalarSecrecy, ValueId};
 
 const DENSE_LIMIT: u64 = 65_536;
 // The stack grows with concurrent frames. Recycling keeps dense and sparse
@@ -32,6 +32,8 @@ fn reserve_row(
 pub(crate) struct ScalarSlots {
     slots: Vec<Option<TerminalScalarValue>>, // 0-based by `ValueId - 1` up to `DENSE_LIMIT`; replaces per-instruction `BTreeMap` probes with O(1) indexing.
     overflow: Vec<(ValueId, TerminalScalarValue)>, // Sorted by `ValueId` for synthetic IDs above `DENSE_LIMIT`.
+    secret_slots: Vec<bool>, // Lazily allocated orthogonal secrecy flags for dense slots (empty for public-only frames).
+    secret_overflow: Vec<ValueId>, // Secret overflow `ValueId`s (empty for public-only frames).
     live_count: usize, // Total occupied entries across `slots` and `overflow`; keeps `lease` truncation O(1).
     lease: Option<EvaluationStorageLease>,
     account: Option<LocalAccount>,
@@ -42,6 +44,8 @@ impl ScalarSlots {
         Self {
             slots: Vec::new(),
             overflow: Vec::new(),
+            secret_slots: Vec::new(),
+            secret_overflow: Vec::new(),
             live_count: 0,
             lease: None,
             account: LocalAccount::from_option(account),
@@ -53,6 +57,8 @@ impl ScalarSlots {
         Self {
             slots: Vec::new(),
             overflow: Vec::new(),
+            secret_slots: Vec::new(),
+            secret_overflow: Vec::new(),
             live_count: 0,
             lease: None,
             account: account.cloned(),
@@ -77,6 +83,8 @@ impl ScalarSlots {
         debug_assert!(self.account.is_none());
         self.slots.clear();
         self.overflow.clear();
+        self.secret_slots.clear();
+        self.secret_overflow.clear();
         self.live_count = 0;
     }
 
@@ -84,6 +92,8 @@ impl ScalarSlots {
         if self.slots.capacity() != 0 || self.overflow.capacity() != 0 {
             self.slots.clear();
             self.overflow.clear();
+            self.secret_slots.clear();
+            self.secret_overflow.clear();
             self.live_count = 0;
             self.lease = None;
             self.account = None;
@@ -95,8 +105,65 @@ impl ScalarSlots {
     // recycle_into drops it, just as for all other registers in that frame.
     pub(crate) fn take_return(&mut self, slot: usize) -> Option<TerminalScalarValue> {
         let value = self.slots.get_mut(slot)?.take()?;
+        if let Some(flag) = self.secret_slots.get_mut(slot) {
+            *flag = false;
+        }
         self.live_count -= 1;
         Some(value)
+    }
+
+    #[inline]
+    pub(crate) fn is_dense_secret(&self, slot_index: usize) -> bool {
+        self.secret_slots.get(slot_index).copied().unwrap_or(false)
+    }
+
+    #[inline]
+    pub(crate) fn is_secret(&self, key: ValueId) -> bool {
+        if let Some(slot_index) = Self::dense_index(key) {
+            self.is_dense_secret(slot_index)
+        } else {
+            self.secret_overflow.binary_search(&key).is_ok()
+        }
+    }
+
+    #[inline]
+    pub(crate) fn secrecy(&self, key: ValueId) -> ScalarSecrecy {
+        if self.is_secret(key) {
+            ScalarSecrecy::Secret
+        } else {
+            ScalarSecrecy::Public
+        }
+    }
+
+    pub(crate) fn set_secrecy(&mut self, key: ValueId, secrecy: ScalarSecrecy) {
+        if let Some(slot_index) = Self::dense_index(key) {
+            if secrecy.is_secret() {
+                if slot_index >= self.secret_slots.len() {
+                    self.secret_slots.resize(slot_index + 1, false);
+                }
+                self.secret_slots[slot_index] = true;
+            } else if let Some(flag) = self.secret_slots.get_mut(slot_index) {
+                *flag = false;
+            }
+        } else if secrecy.is_secret() {
+            if let Err(pos) = self.secret_overflow.binary_search(&key) {
+                self.secret_overflow.insert(pos, key);
+            }
+        } else if let Ok(pos) = self.secret_overflow.binary_search(&key) {
+            self.secret_overflow.remove(pos);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn insert_with_secrecy(
+        &mut self,
+        key: ValueId,
+        value: TerminalScalarValue,
+        secrecy: ScalarSecrecy,
+    ) -> Result<Option<TerminalScalarValue>, TerminalInterpretError> {
+        let prev = self.insert(key, value)?;
+        self.set_secrecy(key, secrecy);
+        Ok(prev)
     }
 
     #[inline]
@@ -467,8 +534,14 @@ impl ScalarSlots {
 
     pub(crate) fn remove(&mut self, key: &ValueId) -> Option<TerminalScalarValue> {
         let removed = if let Some(slot_index) = Self::dense_index(*key) {
+            if let Some(flag) = self.secret_slots.get_mut(slot_index) {
+                *flag = false;
+            }
             self.slots.get_mut(slot_index).and_then(Option::take)
         } else {
+            if let Ok(pos) = self.secret_overflow.binary_search(key) {
+                self.secret_overflow.remove(pos);
+            }
             self.overflow_position(*key)
                 .map(|overflow_index| self.overflow.remove(overflow_index).1)
         };
@@ -503,7 +576,7 @@ impl ScalarSlots {
             (None, _) => self.lease = incoming.lease.take(),
             _ => {}
         }
-        for (key, value) in incoming.pairs.drain(..) {
+        for (key, value, secrecy) in incoming.pairs.drain(..) {
             if let Some(slot_index) = Self::dense_index(key) {
                 if slot_index >= self.slots.len() {
                     self.slots.resize(slot_index + 1, None);
@@ -527,6 +600,7 @@ impl ScalarSlots {
                     }
                 }
             }
+            self.set_secrecy(key, secrecy);
         }
         self.retire_removed_rows();
         Ok(())
@@ -554,7 +628,7 @@ impl ScalarSlots {
 /// pre-reservation before transactional commit.
 #[derive(Debug, Default)]
 pub(crate) struct SparseScalarBindings {
-    pairs: Vec<(ValueId, TerminalScalarValue)>,
+    pairs: Vec<(ValueId, TerminalScalarValue, ScalarSecrecy)>,
     lease: Option<EvaluationStorageLease>,
     account: Option<LocalAccount>,
 }
@@ -573,23 +647,25 @@ impl SparseScalarBindings {
         }
     }
 
-    pub(crate) fn push(
+    pub(crate) fn push_with_secrecy(
         &mut self,
         key: ValueId,
         value: TerminalScalarValue,
+        secrecy: ScalarSecrecy,
     ) -> Result<(), TerminalInterpretError> {
-        if let Some((_, existing)) = self
+        if let Some((_, existing, existing_secrecy)) = self
             .pairs
             .iter_mut()
-            .find(|(existing_key, _)| *existing_key == key)
+            .find(|(existing_key, _, _)| *existing_key == key)
         {
             *existing = value;
+            *existing_secrecy = secrecy;
             return Ok(());
         }
         if self.account.is_some() {
             reserve_row(&mut self.lease, self.account.as_ref())?;
         }
-        self.pairs.push((key, value));
+        self.pairs.push((key, value, secrecy));
         Ok(())
     }
 }

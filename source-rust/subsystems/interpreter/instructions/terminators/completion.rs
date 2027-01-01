@@ -280,7 +280,8 @@ impl TerminalExecution<'_> {
                 let TerminalExecutionResult::Scalar(value) = &completed.value else {
                     return Err(malformed());
                 };
-                self.values.insert(destination, value.clone())?;
+                self.values
+                    .insert_with_secrecy(destination, value.clone(), completed.secrecy)?;
                 self.observe_completed_entry_result(destination)
             }
             ReturnDestination::Structural {
