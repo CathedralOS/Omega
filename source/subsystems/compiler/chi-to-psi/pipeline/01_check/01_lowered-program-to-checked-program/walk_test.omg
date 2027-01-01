@@ -116,13 +116,85 @@ public machine test_short_circuit_guard_across_whole_store()
     let taken: u64 = walk(4, 9, @mutable counter);
     require_ok(taken == 4 && counter == 1);
     // The Omega checker must independently prove the call in floor-only mode.
-    check_walk(false, false, true);
-    check_walk(true, true, false);
+    check_walk(WalkCase::DisjointStore, true);
+    check_walk(WalkCase::OverwriteInput, false);
+}
+
+machine emit(
+    writer: @mutable u64,
+    value: u32
+) {
+    $writer = value as u64;
+}
+
+machine write_list(
+    writer: @mutable u64,
+    values: @[u32],
+    entry_index: u64,
+    end_index: u64
+)
+    requires end_index <= values.length && entry_index <= end_index
+    terminates by end_index - entry_index
+{
+    match entry_index < end_index && $writer == 0u64 {
+        false -> {},
+        true -> {
+            emit(writer, values[entry_index]);
+            write_list(writer, values, entry_index + 1u64, end_index)
+        }
+    };
+}
+
+machine write_lengths(
+    writer: @mutable u64,
+    lengths: @[u32],
+    entry_index: u64,
+    string_count: u64,
+    remaining: u64
+)
+    requires string_count <= lengths.length && entry_index <= string_count
+    terminates by string_count - entry_index
+{
+    match entry_index < string_count && $writer == 0u64 {
+        false -> {},
+        true -> {
+            let length: u32 = lengths[entry_index];
+            match (length as u64) <= remaining {
+                true -> emit(writer, 0),
+                false -> emit(writer, 1)
+            };
+            write_lengths(writer, lengths, entry_index + 1u64, string_count, remaining)
+        }
+    };
+}
+
+public machine test_writer_preserves_index_bound_across_emit()
+    satisfies GuardStoreTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable writer: u64 = 0;
+    let values: [u32; 3] = [0, 7, 9];
+    write_list(@mutable writer, @values[..], 0, values.length);
+    require_ok(writer == 7);
+    writer = 0;
+    write_lengths(@mutable writer, @values[..], 0, values.length, 8);
+    require_ok(writer == 1);
+    // The lowered twins isolate the shared next-index clause. Only the
+    // upper bound passed to need_le changes, from end to the old index.
+    check_walk(WalkCase::Advance, true);
+    check_walk(WalkCase::PastBound, false);
+}
+
+data WalkCase [copy] {
+    case DisjointStore;
+    case OverwriteInput;
+    case Advance;
+    case PastBound;
 }
 
 machine check_walk(
-    reference: bool8,
-    overwrite: bool8,
+    scenario: WalkCase,
     accepted: bool8
 )
     reaches |vm|::OsPageMemory
@@ -130,8 +202,9 @@ machine check_walk(
 {
     mutable program: |lpir|::LoweredProgram = make_program();
     mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
-    build_walk(@mutable program, reference, overwrite);
-    let built: |wave|::WaveBuildOutcome = |wave|::build_wave_tables(@mutable program, 0u64, 2u64);
+    build_walk(@mutable program, scenario);
+    let machine_count: u64 = program.machines.length;
+    let built: |wave|::WaveBuildOutcome = |wave|::build_wave_tables(@mutable program, 0u64, machine_count);
     require_ok(built.ok);
     require_ok(program.wave_tables.obligations.rows.length > 0u64);
     match |checker|::machine_check_scratch_create() {
@@ -153,15 +226,16 @@ machine check_walk(
 
 machine build_walk(
     program: @mutable |lpir|::LoweredProgram,
-    reference: bool8,
-    overwrite: bool8
+    scenario: WalkCase
 )
     reaches |vm|::OsPageMemory
     crashes? Trap
 {
     |lpir|::init_lowered_program(program);
     |fixture_types|::seed(@mutable program.types);
-    init_symbols(program, 8u64);
+    init_symbols(program, 10u64);
+    let reference: bool8 = scenario in WalkCase::OverwriteInput;
+    let writer: bool8 = scenario in WalkCase::Advance || scenario in WalkCase::PastBound;
     // need_le(lower, upper) requires lower <= upper.
     let lower: u32 = |lpir|::append_local(program, 1, |lowered_types|::TYPE_U64, true, false);
     _ = |lpir|::append_local(program, 2, |lowered_types|::TYPE_U64, true, false);
@@ -221,12 +295,30 @@ machine build_walk(
         false -> input
     };
     let last: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, end, 0, 0);
-    let ordered: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_LE, |lowered_types|::TYPE_BOOL, first, last, 0);
+    let comparison: u8 = match writer {
+        true -> |lpir|::OP_LT,
+        false -> |lpir|::OP_LE
+    };
+    let ordered: u32 = |lpir|::append_inst(program, entry, comparison, |lowered_types|::TYPE_BOOL, first, last, 0);
     |lpir|::set_block_terminator(program, entry, |lpir|::TERM_BRANCH, ordered, 0, right, stop);
     |lpir|::begin_block_insts(program, right);
-    let next_end: u32 = |lpir|::append_inst(program, right, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, end, 0, 0);
-    let limit: u32 = |lpir|::append_inst(program, right, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0, 0, 100);
-    let bounded: u32 = |lpir|::append_inst(program, right, |lpir|::OP_LE, |lowered_types|::TYPE_BOOL, next_end, limit, 0);
+    let right_operand: u32 = match writer {
+        true -> {
+            let cursor: u32 = |lpir|::append_inst(program, right, |lpir|::OP_PARAM, mutable_word, counter, 0, 0);
+            |lpir|::append_inst(program, right, |lpir|::OP_DEREF, |lowered_types|::TYPE_U64, cursor, 0, 0)
+        },
+        false -> |lpir|::append_inst(program, right, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, end, 0, 0)
+    };
+    let threshold: u64 = match writer {
+        true -> 0,
+        false -> 100
+    };
+    let predicate: u8 = match writer {
+        true -> |lpir|::OP_EQ,
+        false -> |lpir|::OP_LE
+    };
+    let limit: u32 = |lpir|::append_inst(program, right, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0, 0, threshold);
+    let bounded: u32 = |lpir|::append_inst(program, right, predicate, |lowered_types|::TYPE_BOOL, right_operand, limit, 0);
     |lpir|::set_block_terminator(program, right, |lpir|::TERM_BRANCH, bounded, 0, success, stop);
     |lpir|::begin_block_insts(program, success);
     let holds: u32 = |lpir|::append_inst(program, success, |lpir|::OP_CONST_BOOL, |lowered_types|::TYPE_BOOL, 0, 0, 1);
@@ -240,18 +332,32 @@ machine build_walk(
     let loaded: u32 = |lpir|::append_inst(program, join, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_BOOL, guard, 0, 0);
     |lpir|::set_block_terminator(program, join, |lpir|::TERM_BRANCH, loaded, 0, selected, done);
     |lpir|::begin_block_insts(program, selected);
-    // Reread the argument after the store. Only the negative case writes
-    // through the reference that supplied the first comparison operand.
-    let destination: u32 = match overwrite {
+    // Compute the successor while both guard operands are fresh. This isolates
+    // the call precondition from the separate overflow obligation.
+    let destination: u32 = match reference {
         true -> start,
         false -> counter
     };
-    let replacement: u64 = match overwrite {
+    let replacement: u64 = match reference {
         true -> 999,
         false -> 1
     };
     let one: u32 = |lpir|::append_inst(program, selected, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0, 0, replacement);
-    _ = |lpir|::append_inst(program, selected, |lpir|::OP_STORE_LOCAL, |lowered_types|::TYPE_U64, destination, one, 0);
+    let successor: u32 = match writer {
+        true -> |lpir|::append_inst(program, selected, |lpir|::OP_ADD, |lowered_types|::TYPE_U64, first, one, 0),
+        false -> 0
+    };
+    match writer {
+        false -> {
+            _ = |lpir|::append_inst(program, selected, |lpir|::OP_STORE_LOCAL, |lowered_types|::TYPE_U64, destination, one, 0);
+        },
+        true -> {
+            let receiver: u32 = |lpir|::append_inst(program, selected, |lpir|::OP_LOAD_LOCAL, mutable_word, counter, 0, 0);
+            let emit_args: u32 = program.arg_count;
+            require_ok(|lpir|::append_arg(program, receiver));
+            _ = |lpir|::append_inst(program, selected, |lpir|::OP_CALL, |lowered_types|::TYPE_UNIT, 9, emit_args, 1);
+        }
+    };
     let reloaded: u32 = |lpir|::append_inst(program, selected, |lpir|::OP_LOAD_LOCAL, start_type, start, 0, 0);
     let current_start: u32 = match reference {
         true -> |lpir|::append_inst(program, selected, |lpir|::OP_DEREF, |lowered_types|::TYPE_U64, reloaded, 0, 0),
@@ -259,11 +365,35 @@ machine build_walk(
     };
     let current_end: u32 = |lpir|::append_inst(program, selected, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_U64, end, 0, 0);
     let arguments: u32 = program.arg_count;
-    require_ok(|lpir|::append_arg(program, current_start));
-    require_ok(|lpir|::append_arg(program, current_end));
+    let next_index: u32 = match writer {
+        true -> successor,
+        false -> current_start
+    };
+    let bound: u32 = match scenario in WalkCase::PastBound {
+        true -> current_start,
+        false -> current_end
+    };
+    require_ok(|lpir|::append_arg(program, next_index));
+    require_ok(|lpir|::append_arg(program, bound));
     let call_result: u32 = |lpir|::append_inst(program, selected, |lpir|::OP_CALL, |lowered_types|::TYPE_U64, 7, arguments, 2);
     |lpir|::set_block_terminator(program, selected, |lpir|::TERM_RETURN, call_result, 0, 0, 0);
     |lpir|::begin_block_insts(program, done);
     |lpir|::set_block_terminator(program, done, |lpir|::TERM_RETURN, first, 0, 0, 0);
     _ = |lpir|::append_machine(program, |fixture|::row(8, |lowered_types|::TYPE_U64, |fixture|::frame(2, 3, 4), |fixture|::block_range(1, entry, 7)));
+    match writer {
+        false -> {},
+        true -> {
+            let receiver: u32 = |lpir|::append_local(program, 10, mutable_word, true, false);
+            let emit_block: u32 = |lpir|::append_block(program);
+            |lpir|::begin_block_insts(program, emit_block);
+            _ = |lpir|::append_inst(program, emit_block, |lpir|::OP_PARAM, mutable_word, receiver, 0, 0);
+            let value: u32 = |lpir|::append_inst(program, emit_block, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0, 0, 999);
+            _ = |lpir|::append_inst(program, emit_block, |lpir|::OP_STORE_LOCAL, |lowered_types|::TYPE_U64, receiver, value, 0);
+            |lpir|::set_block_terminator(program, emit_block, |lpir|::TERM_RETURN, 0, 0, 0, 0);
+            _ = |lpir|::append_machine(
+                program,
+                |fixture|::row(9, |lowered_types|::TYPE_UNIT, |fixture|::parameters(6, 1), |fixture|::block_range(8, emit_block, 1))
+            );
+        }
+    };
 }
