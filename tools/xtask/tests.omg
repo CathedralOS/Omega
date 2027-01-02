@@ -1054,3 +1054,31 @@ public machine test_alpha_histogram_packet_and_decode()
     require_true(|byte_buffer|::bytes_equal(|alpha_histogram|::phase_name(12u32), "consts"));
     require_true(|byte_buffer|::bytes_equal(|alpha_histogram|::rc_name(2u32), "Incomplete"));
 }
+
+public machine test_doctor_claims_probe_args_and_semver_twins()
+    satisfies Suite::run
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory
+{
+    let probe_args: [@[u8]; 10] = |doctor|::build_claims_probe_arguments("https://example.invalid/repo.git");
+    require_true(|byte_buffer|::bytes_equal(probe_args[0], "-c"));
+    require_true(|byte_buffer|::bytes_equal(probe_args[1], "credential.interactive=never"));
+    require_true(|byte_buffer|::bytes_equal(probe_args[2], "-c"));
+    require_true(|byte_buffer|::bytes_equal(probe_args[3], "http.lowSpeedLimit=100"));
+    require_true(|byte_buffer|::bytes_equal(probe_args[4], "-c"));
+    require_true(|byte_buffer|::bytes_equal(probe_args[5], "http.lowSpeedTime=20"));
+    require_true(|byte_buffer|::bytes_equal(probe_args[6], "ls-remote"));
+    require_true(|byte_buffer|::bytes_equal(probe_args[7], "--refs"));
+    require_true(|byte_buffer|::bytes_equal(probe_args[8], "https://example.invalid/repo.git"));
+    require_true(|byte_buffer|::bytes_equal(probe_args[9], "refs/heads/work/claims"));
+
+    let ok_ver: |doctor|::SemverTriplet = |doctor|::parse_semver_triplet("cargo-nextest 0.9.148");
+    let min_ver: |doctor|::SemverTriplet = |doctor|::SemverTriplet { valid: true, major: 0u32, minor: 9u32, patch: 140u32 };
+    let old_ver: |doctor|::SemverTriplet = |doctor|::parse_semver_triplet("cargo-nextest 0.9.139");
+    let bad_ver: |doctor|::SemverTriplet = |doctor|::parse_semver_triplet("no-version-here");
+    require_true(ok_ver.valid && !|doctor|::semver_less_than(ok_ver, min_ver));
+    require_true(old_ver.valid && |doctor|::semver_less_than(old_ver, min_ver));
+    require_true(!bad_ver.valid);
+}

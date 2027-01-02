@@ -1,3 +1,4 @@
+use git_host_policy.omg;
 use policy.omg;
 
 public trait CliCommandPoliciesTests {
@@ -15,6 +16,37 @@ machine assert_true(
         false -> {
             crash Trap;
         }
+    }
+}
+
+machine bytes_equal(
+    left: @[u8],
+    right: @[u8]
+) -> bool8 {
+    let outcome: bool8 = match left.length != right.length {
+        true -> false,
+        false -> compare_at(left, right, 0u64)
+    };
+    outcome
+
+    machine compare_at(
+        a: @[u8],
+        b: @[u8],
+        cursor: u64
+    ) -> bool8
+        requires a.length == b.length
+        requires cursor <= a.length
+        terminates by a.length - cursor
+    {
+        let same: bool8 = match cursor >= a.length {
+            true -> true,
+            false ->
+                match a[cursor] == b[cursor] {
+                    false -> false,
+                    true -> compare_at(a, b, cursor + 1u64)
+                }
+        };
+        same
     }
 }
 
@@ -98,4 +130,80 @@ public machine test_refusal_precedence_and_source_audit_policies()
     assert_true(|policy|::classify_git_source_audit_outcome(true, 0u32, 129u64, 128u64) == |policy|::GIT_AUDIT_NO_REFS);
     assert_true(|policy|::classify_git_source_audit_outcome(true, 128u32, 42u64, 128u64) == |policy|::GIT_AUDIT_COMMAND_FAILED);
     assert_true(|policy|::classify_git_source_audit_outcome(false, 0u32, 42u64, 128u64) == |policy|::GIT_AUDIT_ABNORMAL_EXIT);
+}
+
+public machine test_git_host_3os_discovery_env_and_temp_twins()
+    satisfies CliCommandPoliciesTests::run
+    crashes? Trap
+{
+    // OS-specific basename, PATH separator, global config null device, and hooksPath.
+    assert_true(bytes_equal(|git_host_policy|::git_executable_basename(true), "git.exe"));
+    assert_true(bytes_equal(|git_host_policy|::git_executable_basename(false), "git"));
+    assert_true(|git_host_policy|::git_path_separator_byte(true) == 59u8);
+    assert_true(|git_host_policy|::git_path_separator_byte(false) == 58u8);
+    assert_true(bytes_equal(|git_host_policy|::git_config_global_env(true), "GIT_CONFIG_GLOBAL=NUL"));
+    assert_true(bytes_equal(|git_host_policy|::git_config_global_env(false), "GIT_CONFIG_GLOBAL=/dev/null"));
+    assert_true(bytes_equal(|git_host_policy|::git_hooks_path_config(true), "core.hooksPath=NUL"));
+    assert_true(bytes_equal(|git_host_policy|::git_hooks_path_config(false), "core.hooksPath=/dev/null"));
+
+    // Standard fallback candidate catalogs (Windows vs POSIX) and fail-closed out-of-range.
+    assert_true(|git_host_policy|::git_default_candidate_count(true) == 5u64);
+    assert_true(bytes_equal(|git_host_policy|::git_default_candidate_path(true, 0u64), "C:\\Program Files\\Git\\cmd\\git.exe"));
+    assert_true(bytes_equal(|git_host_policy|::git_default_candidate_path(true, 5u64), ""));
+    assert_true(|git_host_policy|::git_default_candidate_count(false) == 3u64);
+    assert_true(bytes_equal(|git_host_policy|::git_default_candidate_path(false, 0u64), "/usr/bin/git"));
+    assert_true(bytes_equal(|git_host_policy|::git_default_candidate_path(false, 2u64), "/opt/homebrew/bin/git"));
+    assert_true(bytes_equal(|git_host_policy|::git_default_candidate_path(false, 3u64), ""));
+
+    // Positive twins: PATH entry -> candidate executable & parent directory extraction.
+    mutable scratch: [u8; 128];
+    let win_cand: u64 = |git_host_policy|::git_candidate_from_path_entry("C:\\Program Files\\Git\\cmd\\", true, @mutable scratch[..]);
+    assert_true(bytes_equal(@scratch[0u64..win_cand], "C:\\Program Files\\Git\\cmd\\git.exe"));
+    let win_parent: u64 = |git_host_policy|::git_parent_directory_length(@scratch[0u64..win_cand], true);
+    assert_true(bytes_equal(@scratch[0u64..win_parent], "C:\\Program Files\\Git\\cmd"));
+
+    let win_root_cand: u64 = |git_host_policy|::git_candidate_from_path_entry("C:\\", true, @mutable scratch[..]);
+    assert_true(bytes_equal(@scratch[0u64..win_root_cand], "C:\\git.exe"));
+    assert_true(|git_host_policy|::git_parent_directory_length(@scratch[0u64..win_root_cand], true) == 3u64);
+
+    let posix_cand: u64 = |git_host_policy|::git_candidate_from_path_entry("/opt/homebrew/bin/", false, @mutable scratch[..]);
+    assert_true(bytes_equal(@scratch[0u64..posix_cand], "/opt/homebrew/bin/git"));
+    let posix_parent: u64 = |git_host_policy|::git_parent_directory_length(@scratch[0u64..posix_cand], false);
+    assert_true(bytes_equal(@scratch[0u64..posix_parent], "/opt/homebrew/bin"));
+
+    // Negative fail-closed twins: relative, dot-segment, empty, and NUL-bearing PATH entries.
+    assert_true(|git_host_policy|::git_candidate_from_path_entry("relative\\bin", true, @mutable scratch[..]) == 0u64);
+    assert_true(|git_host_policy|::git_candidate_from_path_entry("C:\\Tools\\..\\Git\\cmd", true, @mutable scratch[..]) == 0u64);
+    assert_true(|git_host_policy|::git_candidate_from_path_entry("/usr/./bin", false, @mutable scratch[..]) == 0u64);
+    assert_true(|git_host_policy|::git_candidate_from_path_entry("", false, @mutable scratch[..]) == 0u64);
+    mutable nul_dir: [u8; 6] = [47u8, 117u8, 115u8, 0u8, 98u8, 105u8];
+    assert_true(|git_host_policy|::git_candidate_from_path_entry(@nul_dir[..], false, @mutable scratch[..]) == 0u64);
+
+    // PATH= formatting positive & negative twins.
+    let win_env_len: u64 = |git_host_policy|::format_git_path_env_entry("C:\\Program Files\\Git\\cmd", true, @mutable scratch[..]);
+    assert_true(bytes_equal(@scratch[0u64..win_env_len], "PATH=C:\\Program Files\\Git\\cmd"));
+    assert_true(|git_host_policy|::format_git_path_env_entry("relative", true, @mutable scratch[..]) == 0u64);
+    mutable tight: [u8; 6];
+    assert_true(|git_host_policy|::format_git_path_env_entry("/usr/bin", false, @mutable tight[..]) == 0u64);
+
+    // Temp root resolution positive & fail-closed negative twins (Windows never falls back to /tmp).
+    let win_temp_primary: u64 = |git_host_policy|::resolve_temp_root_candidate("C:\\Users\\dev\\AppData\\Local\\Temp\\", "D:\\Tmp", true, @mutable scratch[..]);
+    assert_true(bytes_equal(@scratch[0u64..win_temp_primary], "C:\\Users\\dev\\AppData\\Local\\Temp"));
+    let win_temp_secondary: u64 = |git_host_policy|::resolve_temp_root_candidate("relative\\temp", "D:\\Tmp\\", true, @mutable scratch[..]);
+    assert_true(bytes_equal(@scratch[0u64..win_temp_secondary], "D:\\Tmp"));
+    assert_true(|git_host_policy|::resolve_temp_root_candidate("", "", true, @mutable scratch[..]) == 0u64);
+    assert_true(|git_host_policy|::resolve_temp_root_candidate("/tmp", "C:\\bad\\..\\tmp", true, @mutable scratch[..]) == 0u64);
+
+    let mac_temp: u64 = |git_host_policy|::resolve_temp_root_candidate("/var/folders/ab/cd/T/", "", false, @mutable scratch[..]);
+    assert_true(bytes_equal(@scratch[0u64..mac_temp], "/var/folders/ab/cd/T"));
+    let linux_default_temp: u64 = |git_host_policy|::resolve_temp_root_candidate("", "", false, @mutable scratch[..]);
+    assert_true(bytes_equal(@scratch[0u64..linux_default_temp], "/tmp"));
+
+    // Quarantine child path joining positive & negative twins.
+    let win_join: u64 = |git_host_policy|::join_git_host_path("C:\\Temp", "gitaudit-1", true, @mutable scratch[..]);
+    assert_true(bytes_equal(@scratch[0u64..win_join], "C:\\Temp\\gitaudit-1"));
+    let posix_join: u64 = |git_host_policy|::join_git_host_path("/tmp", "gitaudit-1", false, @mutable scratch[..]);
+    assert_true(bytes_equal(@scratch[0u64..posix_join], "/tmp/gitaudit-1"));
+    assert_true(|git_host_policy|::join_git_host_path("C:\\Temp", "", true, @mutable scratch[..]) == 0u64);
+    assert_true(|git_host_policy|::join_git_host_path("", "gitaudit-1", false, @mutable scratch[..]) == 0u64);
 }

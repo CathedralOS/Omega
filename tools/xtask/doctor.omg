@@ -58,6 +58,25 @@ data PathBufferOutcome {
     case Ok(path: |byte_buffer|::ByteBuffer);
 }
 
+public machine build_claims_probe_arguments<'url>(
+    remote_url: @'url [u8]
+) -> [@'url [u8]; 10]
+    reaches none
+{
+    [
+        "-c",
+        "credential.interactive=never",
+        "-c",
+        "http.lowSpeedLimit=100",
+        "-c",
+        "http.lowSpeedTime=20",
+        "ls-remote",
+        "--refs",
+        remote_url,
+        claims_ref()
+    ]
+}
+
 machine claims_ref(
 ) -> @[u8]
     reaches none
@@ -592,12 +611,19 @@ machine run_doctor_command(
     crashes? Abort
     reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
-    let environment: [@[u8]; 3] = [
-        "GIT_TERMINAL_PROMPT=0",
-        "GIT_HTTP_LOW_SPEED_LIMIT=100",
-        "GIT_HTTP_LOW_SPEED_TIME=20"
-    ];
-    let raw_output: |process|::CommandResult = blocks? |process|::run_captured_command(program, arguments, working_directory, @environment[..], 30000u64);
+    // Inherit the complete host environment (`PATH`, `HOME`, `SDKROOT`,
+    // `DEVELOPER_DIR`, `CARGO_HOME`, `RUSTUP_HOME`, `SystemRoot`, `TEMP`, ...)
+    // across Linux, macOS, and Windows. Passing a non-empty environment slice
+    // replaces POSIX `envp` verbatim and breaks `rustc` linking (`cc`) and
+    // `mbx nextest` discovery.
+    let inherited_environment: [@[u8]; 0] = [];
+    let raw_output: |process|::CommandResult = blocks? |process|::run_captured_command(
+        program,
+        arguments,
+        working_directory,
+        @inherited_environment[..],
+        30000u64
+    );
     let ran: bool8 = raw_output.spawned;
     let raw_code: u32 = raw_output.exit_code;
     let signed_code: i32 = match raw_code <= 2147483647u32 {
@@ -1311,7 +1337,7 @@ machine check_claims(
                                         ),
                                     true -> {
                                         let remote_url: @[u8] = trim_doctor_whitespace(@stdout_bytes[scan.first_start..scan.first_end]);
-                                        let probe_arguments: [@[u8]; 4] = ["ls-remote", "--refs", remote_url, claims_ref()];
+                                        let probe_arguments: [@[u8]; 10] = build_claims_probe_arguments(remote_url);
                                         let probe_capture: DoctorCommandOutcome = blocks? run_doctor_command("git", @probe_arguments[..], repo_root);
                                         let checked: DoctorCheck = evaluate_claims_probe(
                                             probe_capture.ran,

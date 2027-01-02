@@ -4,7 +4,8 @@
 // Executes hardened `git` subprocesses (`ls-remote`, `init --bare`, bounded
 // `fetch`, `rev-parse`, `cat-file --batch-check`, `cat-file --batch`, and
 // `ls-tree -r -t -l -z`) inside an isolated per-invocation quarantine directory
-// under `/tmp/`, routing every policy, custody, cryptographic SHA-1DC/SHA-256,
+// under the host temp root (`TEMP`/`TMP` on Windows, `TMPDIR` or `/tmp` on
+// POSIX), routing every policy, custody, cryptographic SHA-1DC/SHA-256,
 // Merkle tree, batch framing, BLAKE3 `TreeIdentity`, and canonical report step
 // through `{omega_package_manager}/package_manager.omg` and
 // `{omega_package_manager}/driver/acquisition/git_driver.omg`.
@@ -13,11 +14,14 @@
 // sized from actual remote responses with zero hardcoded entry/byte caps and
 // zero `Unsafe`.
 
+use project_build/inputs/host_target.omg as hosted;
 use project_build/native/native_capture.omg;
+use {backend_target}/target_profile.omg as targets;
 use {bounded_process}/host/container_and_windows_job.omg as bp_container;
 use {bounded_process}/host/spawn.omg as bp_spawn;
 use {bounded_process}/policy.omg as bp_policy;
 use {bounded_process_capture_and_syscalls}/capture_and_syscalls.omg as bp_capture;
+use {cli_command_policies}/git_host_policy.omg;
 use {cli_command_policies}/policy.omg as command_policies;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
@@ -28,6 +32,7 @@ use {omega_package_manager}/driver/acquisition/git_driver.omg as git_drv;
 use {omega_package_manager}/package_manager.omg as pm;
 use {platform_custody}/directories/temporary_directory.omg as temp_dir;
 use {platform_custody}/files/record_file.omg;
+use {system}/arguments/arguments.omg as argv;
 use {system}/console/console.omg;
 use {system}/console/stderr.omg;
 use {system}/console_process/console_process.omg;
@@ -115,7 +120,7 @@ data GitHostWorkspaceOutcome {
 
 data ResolvedGitExec [copy] {
     found: bool8;
-    candidate_index: u64;
+    path_len: u64;
     check: |git_drv|::GitExecutableCheck;
 }
 
@@ -901,81 +906,233 @@ machine metadata_to_node_kind(
     kind
 }
 
-machine git_exec_candidate_path(
-    index: u64
-) -> @[u8]
+machine empty_git_exec_check(
+    is_windows: bool8
+) -> |git_drv|::GitExecutableCheck
     reaches none
 {
-    transition index {
-        0u64 -> "/usr/bin/git",
-        1u64 -> "/usr/local/bin/git",
-        2u64 -> "/opt/homebrew/bin/git",
-        _ -> ""
+    |git_drv|::GitExecutableCheck {
+        is_absolute: false,
+        raw_canonical: false,
+        raw_in_excluded: false,
+        canonical_in_excluded: false,
+        root_canonical_equals_raw: false,
+        target_canonical: false,
+        is_regular_file: false,
+        is_windows: is_windows,
+        unix_mode: 0u64
     }
 }
 
-machine probe_git_executable(
-    index: u64
+machine read_env_into_slice(
+    name: @[u8],
+    output: @mutable [u8]
+) -> u64
+    ensures result <= output.length
+    reaches |process|::ProcessArguments
+{
+    let outcome: u64 = match |argv|::ProcessEnvironmentReader::read_variable(name, output) {
+        |argv|::EnvironmentRead::Ok { length } ->
+            match length <= output.length {
+                true -> length,
+                false -> 0u64
+            },
+        |argv|::EnvironmentRead::Missing -> 0u64,
+        |argv|::EnvironmentRead::InsufficientStorage { .. } -> 0u64,
+        |argv|::EnvironmentRead::InvalidEncoding -> 0u64,
+        |argv|::EnvironmentRead::Unsupported -> 0u64
+    };
+    outcome
+}
+
+machine check_git_candidate_file(
+    candidate: @[u8],
+    is_windows: bool8,
+    output: @mutable [u8]
 ) -> ResolvedGitExec
-    requires index <= 3u64
     blocks?
     reaches |filesystem_authority|::FilesystemMetadataQuery
-    terminates by 3u64 - index
 {
-    let out: ResolvedGitExec = match index == 3u64 {
-        true ->
-            ResolvedGitExec {
-                found: false,
-                candidate_index: 3u64,
-                check: |git_drv|::GitExecutableCheck {
-                    is_absolute: false,
-                    raw_canonical: false,
-                    raw_in_excluded: false,
-                    canonical_in_excluded: false,
-                    root_canonical_equals_raw: false,
-                    target_canonical: false,
-                    is_regular_file: false,
-                    is_windows: false,
-                    unix_mode: 0u64
-                }
-            },
-        false -> {
-            let candidate: @[u8] = git_exec_candidate_path(index);
-            let meta_res: |filesystem|::MetadataResult = blocks? stat_path_no_follow(candidate);
-            match meta_res {
+    let invalid: ResolvedGitExec = ResolvedGitExec {
+        found: false,
+        path_len: 0u64,
+        check: empty_git_exec_check(is_windows)
+    };
+    let out: ResolvedGitExec = match candidate.length == 0u64 || candidate.length > output.length {
+        true -> invalid,
+        false ->
+            match blocks? stat_path_no_follow(candidate) {
+                |filesystem|::MetadataResult::Error { .. } -> invalid,
                 |filesystem|::MetadataResult::Ok { meta } ->
-                    match |filesystem|::metadata_is_file(@meta) {
+                    match |filesystem|::metadata_is_file(@meta) && !|filesystem|::metadata_is_symlink(@meta) {
+                        false -> invalid,
                         true -> {
-                            let posix_mode: u64 = match |filesystem|::metadata_posix(@meta) {
-                                |filesystem|::PosixMetadataResult::Ok { details } -> details.mode as u64,
-                                |filesystem|::PosixMetadataResult::Error { .. } -> 493u64
+                            let posix_mode: u64 = match is_windows {
+                                true -> 0u64,
+                                false ->
+                                    match |filesystem|::metadata_posix(@meta) {
+                                        |filesystem|::PosixMetadataResult::Ok { details } -> details.mode as u64,
+                                        |filesystem|::PosixMetadataResult::Error { .. } -> 493u64
+                                    }
                             };
-                            ResolvedGitExec {
-                                found: true,
-                                candidate_index: index,
-                                check: |git_drv|::GitExecutableCheck {
-                                    is_absolute: true,
-                                    raw_canonical: true,
-                                    raw_in_excluded: false,
-                                    canonical_in_excluded: false,
-                                    root_canonical_equals_raw: true,
-                                    target_canonical: true,
-                                    is_regular_file: true,
-                                    is_windows: false,
-                                    unix_mode: posix_mode
+                            let launchable: bool8 = is_windows || ((posix_mode & 73u64) != 0u64);
+                            match !launchable {
+                                true -> invalid,
+                                false -> {
+                                    _ = |slice_ops|::copy_bytes_range(candidate, output, 0u64, 0u64, candidate.length);
+                                    ResolvedGitExec {
+                                        found: true,
+                                        path_len: candidate.length,
+                                        check: |git_drv|::GitExecutableCheck {
+                                            is_absolute: true,
+                                            raw_canonical: true,
+                                            raw_in_excluded: false,
+                                            canonical_in_excluded: false,
+                                            root_canonical_equals_raw: true,
+                                            target_canonical: true,
+                                            is_regular_file: true,
+                                            is_windows: is_windows,
+                                            unix_mode: posix_mode
+                                        }
+                                    }
                                 }
                             }
-                        },
-                        false -> blocks? probe_git_executable(index + 1u64)
-                    },
-                |filesystem|::MetadataResult::Error { .. } -> blocks? probe_git_executable(index + 1u64)
+                        }
+                    }
+            }
+    };
+    out
+}
+
+machine probe_git_from_path_env(
+    path_env: @[u8],
+    cursor: u64,
+    is_windows: bool8,
+    output: @mutable [u8]
+) -> ResolvedGitExec
+    requires cursor <= path_env.length
+    blocks?
+    reaches |filesystem_authority|::FilesystemMetadataQuery
+    terminates by path_env.length - cursor
+{
+    let separator: u8 = |git_host_policy|::git_path_separator_byte(is_windows);
+    let out: ResolvedGitExec = match cursor >= path_env.length {
+        true -> ResolvedGitExec {
+                found: false,
+                path_len: 0u64,
+                check: empty_git_exec_check(is_windows)
+            },
+        false -> {
+            let entry_end: u64 = |slice_ops|::find_byte(path_env, separator, cursor);
+            let next_cursor: u64 = match entry_end < path_env.length {
+                true -> entry_end + 1u64,
+                false -> path_env.length
+            };
+            mutable candidate_buf: [u8; 4096];
+            let cand_len: u64 = |git_host_policy|::git_candidate_from_path_entry(@path_env[cursor..entry_end], is_windows, @mutable candidate_buf[..]);
+            let probed: ResolvedGitExec = match cand_len > 0u64 {
+                true -> blocks? check_git_candidate_file(@candidate_buf[0u64..cand_len], is_windows, output),
+                false -> ResolvedGitExec {
+                        found: false,
+                        path_len: 0u64,
+                        check: empty_git_exec_check(is_windows)
+                    }
+            };
+            match probed.found {
+                true -> probed,
+                false -> blocks? probe_git_from_path_env(path_env, next_cursor, is_windows, output)
             }
         }
     };
     out
 }
 
+machine probe_default_git_executable(
+    index: u64,
+    count: u64,
+    is_windows: bool8,
+    output: @mutable [u8]
+) -> ResolvedGitExec
+    requires index <= count
+    blocks?
+    reaches |filesystem_authority|::FilesystemMetadataQuery
+    terminates by count - index
+{
+    let out: ResolvedGitExec = match index >= count {
+        true -> ResolvedGitExec {
+                found: false,
+                path_len: 0u64,
+                check: empty_git_exec_check(is_windows)
+            },
+        false -> {
+            let candidate: @[u8] = |git_host_policy|::git_default_candidate_path(is_windows, index);
+            let probed: ResolvedGitExec = blocks? check_git_candidate_file(candidate, is_windows, output);
+            match probed.found {
+                true -> probed,
+                false -> blocks? probe_default_git_executable(index + 1u64, count, is_windows, output)
+            }
+        }
+    };
+    out
+}
+
+machine resolve_git_executable(
+    is_windows: bool8,
+    output: @mutable [u8]
+) -> ResolvedGitExec
+    blocks?
+    reaches |process|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+{
+    let from_env: ResolvedGitExec = match |dynamic_buffer|::allocate_zeroed::<u8>(32768u64) {
+        |dynamic_buffer|::CreateOutcome::<u8>::Failed -> ResolvedGitExec {
+                found: false,
+                path_len: 0u64,
+                check: empty_git_exec_check(is_windows)
+            },
+        |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as owned_env } -> {
+            mutable env_buf: |dynamic_buffer|::DynamicBuffer<u8> = move owned_env;
+            let env_len: u64 = read_env_into_slice("PATH", |dynamic_buffer|::as_mut_slice::<u8>(@mutable env_buf));
+            let env_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@env_buf);
+            let bounded_len: u64 = match env_len <= env_slice.length {
+                true -> env_len,
+                false -> env_slice.length
+            };
+            let found_in_path: ResolvedGitExec = blocks? probe_git_from_path_env(@env_slice[0u64..bounded_len], 0u64, is_windows, output);
+            |dynamic_buffer|::release::<u8>(move env_buf);
+            found_in_path
+        }
+    };
+    let outcome: ResolvedGitExec = match from_env.found {
+        true -> from_env,
+        false -> blocks? probe_default_git_executable(0u64, |git_host_policy|::git_default_candidate_count(is_windows), is_windows, output)
+    };
+    outcome
+}
+
+machine resolve_host_temp_root(
+    is_windows: bool8,
+    output: @mutable [u8]
+) -> u64
+    ensures result <= output.length
+    reaches |process|::ProcessArguments
+{
+    mutable primary_buf: [u8; 4096];
+    mutable secondary_buf: [u8; 4096];
+    let primary_name: @[u8] = match is_windows {
+        true -> "TEMP",
+        false -> "TMPDIR"
+    };
+    let primary_len: u64 = read_env_into_slice(primary_name, @mutable primary_buf[..]);
+    let secondary_len: u64 = match is_windows {
+        true -> read_env_into_slice("TMP", @mutable secondary_buf[..]),
+        false -> 0u64
+    };
+    |git_host_policy|::resolve_temp_root_candidate(@primary_buf[0u64..primary_len], @secondary_buf[0u64..secondary_len], is_windows, output)
+}
+
 machine create_quarantine_dir(
+    temp_root: @[u8],
+    is_windows: bool8,
     work_path: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     ticks_seed: u64,
     attempt: u64
@@ -993,10 +1150,11 @@ machine create_quarantine_dir(
             match fmt.status != |temp_dir|::TEMP_DIR_OK || fmt.len == 0u64 || fmt.len > 64u64 {
                 true -> QuarantineCreateOutcome { ok: false, path_len: 0u64 },
                 false -> {
+                    mutable joined_buf: [u8; 4096];
+                    let joined_len: u64 = |git_host_policy|::join_git_host_path(temp_root, @name_buf[0u64..fmt.len], is_windows, @mutable joined_buf[..]);
                     |dynamic_buffer|::clear::<u8>(work_path);
-                    let p1: bool8 = |dynamic_buffer|::extend_bytes_in_place(work_path, "/tmp/");
-                    let p2: bool8 = |dynamic_buffer|::extend_bytes_in_place(work_path, @name_buf[0u64..fmt.len]);
-                    match !(p1 && p2) {
+                    let copied: bool8 = joined_len > 0u64 && |dynamic_buffer|::extend_bytes_in_place(work_path, @joined_buf[0u64..joined_len]);
+                    match !copied {
                         true -> QuarantineCreateOutcome { ok: false, path_len: 0u64 },
                         false -> {
                             let created: |filesystem|::UnitResult = blocks? create_dir_checked(|dynamic_buffer|::as_slice::<u8>(work_path));
@@ -1004,7 +1162,8 @@ machine create_quarantine_dir(
                                 |filesystem|::UnitResult::Ok -> QuarantineCreateOutcome { ok: true, path_len: |dynamic_buffer|::len::<u8>(work_path) },
                                 |filesystem|::UnitResult::Error { kind } ->
                                     match kind {
-                                        |filesystem|::ErrorKind::AlreadyExists -> blocks? create_quarantine_dir(work_path, ticks_seed, attempt + 1u64),
+                                        |filesystem|::ErrorKind::AlreadyExists ->
+                                            blocks? create_quarantine_dir(temp_root, is_windows, work_path, ticks_seed, attempt + 1u64),
                                         _ -> QuarantineCreateOutcome { ok: false, path_len: 0u64 }
                                     }
                             }
@@ -1051,7 +1210,8 @@ machine push_dir_work_item(
 machine walk_repo_dir_recursive(
     path_buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     nodes: @mutable |dynamic_buffer|::DynamicBuffer<|git_drv|::GitHostRepoNode>,
-    depth: u64
+    depth: u64,
+    is_windows: bool8
 ) -> bool8
     blocks?
     terminates?
@@ -1071,7 +1231,7 @@ machine walk_repo_dir_recursive(
                     let seeded: bool8 = push_dir_work_item(@mutable q_bytes, @mutable q_spans, |dynamic_buffer|::as_slice::<u8>(path_buf), depth);
                     let ok: bool8 = match seeded {
                         false -> false,
-                        true -> blocks? bfs_walk(0u64, @mutable q_bytes, @mutable q_spans, path_buf, nodes)
+                        true -> blocks? bfs_walk(0u64, @mutable q_bytes, @mutable q_spans, path_buf, nodes, is_windows)
                     };
                     |dynamic_buffer|::release::<DirWorkSpan>(move q_spans);
                     |dynamic_buffer|::release::<u8>(move q_bytes);
@@ -1087,7 +1247,8 @@ machine walk_repo_dir_recursive(
         q_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
         q_spans: @mutable |dynamic_buffer|::DynamicBuffer<DirWorkSpan>,
         out_nodes: @mutable |dynamic_buffer|::DynamicBuffer<|git_drv|::GitHostRepoNode>,
-        cur_depth: u64
+        cur_depth: u64,
+        windows: bool8
     ) -> bool8
         blocks?
         terminates?
@@ -1102,10 +1263,11 @@ machine walk_repo_dir_recursive(
                     false -> {
                         let name: @[u8] = @entry.name[0u64..entry.name_len];
                         match is_dot_or_dotdot(name) {
-                            true -> blocks? scan_open_dir(handle, cur_path, q_bytes, q_spans, out_nodes, cur_depth),
+                            true -> blocks? scan_open_dir(handle, cur_path, q_bytes, q_spans, out_nodes, cur_depth, windows),
                             false -> {
                                 let saved: u64 = |dynamic_buffer|::len::<u8>(cur_path);
-                                let p1: bool8 = |dynamic_buffer|::extend_bytes_in_place(cur_path, "/");
+                                let sep_byte: u8 = |git_host_policy|::git_host_separator_byte(windows);
+                                let p1: bool8 = |dynamic_buffer|::push_in_place::<u8>(cur_path, sep_byte);
                                 let p2: bool8 = |dynamic_buffer|::extend_bytes_in_place(cur_path, name);
                                 match !(p1 && p2) {
                                     true -> {
@@ -1150,7 +1312,7 @@ machine walk_repo_dir_recursive(
                                         };
                                         |dynamic_buffer|::truncate::<u8>(cur_path, saved);
                                         match queued {
-                                            true -> blocks? scan_open_dir(handle, cur_path, q_bytes, q_spans, out_nodes, cur_depth),
+                                            true -> blocks? scan_open_dir(handle, cur_path, q_bytes, q_spans, out_nodes, cur_depth, windows),
                                             false -> false
                                         }
                                     }
@@ -1168,7 +1330,8 @@ machine walk_repo_dir_recursive(
         q_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
         q_spans: @mutable |dynamic_buffer|::DynamicBuffer<DirWorkSpan>,
         cur_path: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
-        out_nodes: @mutable |dynamic_buffer|::DynamicBuffer<|git_drv|::GitHostRepoNode>
+        out_nodes: @mutable |dynamic_buffer|::DynamicBuffer<|git_drv|::GitHostRepoNode>,
+        windows: bool8
     ) -> bool8
         blocks?
         terminates?
@@ -1180,7 +1343,7 @@ machine walk_repo_dir_recursive(
             false -> {
                 let span: DirWorkSpan = spans_slice[q_idx];
                 match span.depth > REPO_CUSTODY_DEPTH_LIMIT {
-                    true -> blocks? bfs_walk(q_idx +| 1u64, q_bytes, q_spans, cur_path, out_nodes),
+                    true -> blocks? bfs_walk(q_idx +| 1u64, q_bytes, q_spans, cur_path, out_nodes, windows),
                     false -> {
                         let bytes_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(q_bytes);
                         match span.offset > bytes_slice.length || span.len > bytes_slice.length - span.offset {
@@ -1201,11 +1364,12 @@ machine walk_repo_dir_recursive(
                                                     q_bytes,
                                                     q_spans,
                                                     out_nodes,
-                                                    span.depth
+                                                    span.depth,
+                                                    windows
                                                 );
                                                 _ = blocks? |filesystem|::Filesystem::close_dir(move dir_handle);
                                                 match ok_dir {
-                                                    true -> blocks? bfs_walk(q_idx +| 1u64, q_bytes, q_spans, cur_path, out_nodes),
+                                                    true -> blocks? bfs_walk(q_idx +| 1u64, q_bytes, q_spans, cur_path, out_nodes, windows),
                                                     false -> false
                                                 }
                                             }
@@ -1223,7 +1387,8 @@ machine walk_repo_dir_recursive(
 
 machine remove_dir_recursive(
     path_buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
-    depth: u64
+    depth: u64,
+    is_windows: bool8
 )
     blocks?
     terminates?
@@ -1242,7 +1407,7 @@ machine remove_dir_recursive(
                     let seeded: bool8 = push_dir_work_item(@mutable q_bytes, @mutable q_spans, |dynamic_buffer|::as_slice::<u8>(path_buf), depth);
                     match seeded {
                         true -> {
-                            blocks? bfs_unlink(0u64, @mutable q_bytes, @mutable q_spans, path_buf);
+                            blocks? bfs_unlink(0u64, @mutable q_bytes, @mutable q_spans, path_buf, is_windows);
                             let total_dirs: u64 = |dynamic_buffer|::len::<DirWorkSpan>(@q_spans);
                             blocks? rmdir_reverse(total_dirs, |dynamic_buffer|::as_slice::<u8>(@q_bytes), |dynamic_buffer|::as_slice::<DirWorkSpan>(@q_spans));
                         },
@@ -1259,7 +1424,8 @@ machine remove_dir_recursive(
         cur_path: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
         q_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
         q_spans: @mutable |dynamic_buffer|::DynamicBuffer<DirWorkSpan>,
-        cur_depth: u64
+        cur_depth: u64,
+        windows: bool8
     )
         blocks?
         terminates?
@@ -1276,7 +1442,8 @@ machine remove_dir_recursive(
                             true -> {},
                             false -> {
                                 let saved: u64 = |dynamic_buffer|::len::<u8>(cur_path);
-                                let p1: bool8 = |dynamic_buffer|::extend_bytes_in_place(cur_path, "/");
+                                let sep_byte: u8 = |git_host_policy|::git_host_separator_byte(windows);
+                                let p1: bool8 = |dynamic_buffer|::push_in_place::<u8>(cur_path, sep_byte);
                                 let p2: bool8 = |dynamic_buffer|::extend_bytes_in_place(cur_path, name);
                                 match p1 && p2 {
                                     true -> {
@@ -1300,7 +1467,7 @@ machine remove_dir_recursive(
                     },
                     false -> {}
                 };
-                blocks? unlink_open_dir(handle, cur_path, q_bytes, q_spans, cur_depth)
+                blocks? unlink_open_dir(handle, cur_path, q_bytes, q_spans, cur_depth, windows)
             }
         };
     }
@@ -1309,7 +1476,8 @@ machine remove_dir_recursive(
         q_idx: u64,
         q_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
         q_spans: @mutable |dynamic_buffer|::DynamicBuffer<DirWorkSpan>,
-        cur_path: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+        cur_path: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        windows: bool8
     )
         blocks?
         terminates?
@@ -1332,7 +1500,7 @@ machine remove_dir_recursive(
                                             |filesystem|::OpenDirResult::Error { .. } -> {},
                                             |filesystem|::OpenDirResult::Ok { directory } -> {
                                                 mutable dir_handle: |filesystem|::ReadDir = move directory;
-                                                blocks? unlink_open_dir(@mutable dir_handle, cur_path, q_bytes, q_spans, span.depth);
+                                                blocks? unlink_open_dir(@mutable dir_handle, cur_path, q_bytes, q_spans, span.depth, windows);
                                                 _ = blocks? |filesystem|::Filesystem::close_dir(move dir_handle);
                                             }
                                         },
@@ -1344,7 +1512,7 @@ machine remove_dir_recursive(
                     },
                     false -> {}
                 };
-                blocks? bfs_unlink(q_idx +| 1u64, q_bytes, q_spans, cur_path)
+                blocks? bfs_unlink(q_idx +| 1u64, q_bytes, q_spans, cur_path, windows)
             }
         };
     }
@@ -1379,6 +1547,7 @@ machine probe_indirection_pair(
     root: @[u8],
     parent_rel: @[u8],
     leaf_rel: @[u8],
+    is_windows: bool8,
     probe_buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>
 ) -> IndirectionProbe
     blocks?
@@ -1387,31 +1556,72 @@ machine probe_indirection_pair(
     let parent_kind: u64 = match parent_rel.length == 0u64 {
         true -> |git_drv|::GIT_NODE_ABSENT,
         false -> {
-            |dynamic_buffer|::clear::<u8>(probe_buf);
-            let a1: bool8 = |dynamic_buffer|::extend_bytes_in_place(probe_buf, root);
-            let a2: bool8 = |dynamic_buffer|::extend_bytes_in_place(probe_buf, "/");
-            let a3: bool8 = |dynamic_buffer|::extend_bytes_in_place(probe_buf, parent_rel);
-            match a1 && a2 && a3 {
+            let built: bool8 = append_relative_host_path(root, parent_rel, is_windows, probe_buf);
+            match built {
                 true -> metadata_to_node_kind(blocks? stat_path_no_follow(|dynamic_buffer|::as_slice::<u8>(probe_buf))),
                 false -> |git_drv|::GIT_NODE_SPECIAL
             }
         }
     };
-    |dynamic_buffer|::clear::<u8>(probe_buf);
-    let b1: bool8 = |dynamic_buffer|::extend_bytes_in_place(probe_buf, root);
-    let b2: bool8 = |dynamic_buffer|::extend_bytes_in_place(probe_buf, "/");
-    let b3: bool8 = |dynamic_buffer|::extend_bytes_in_place(probe_buf, leaf_rel);
-    let leaf_kind: u64 = match b1 && b2 && b3 {
+    let leaf_built: bool8 = append_relative_host_path(root, leaf_rel, is_windows, probe_buf);
+    let leaf_kind: u64 = match leaf_built {
         true -> metadata_to_node_kind(blocks? stat_path_no_follow(|dynamic_buffer|::as_slice::<u8>(probe_buf))),
         false -> |git_drv|::GIT_NODE_SPECIAL
     };
     IndirectionProbe { parent_kind: parent_kind, leaf_kind: leaf_kind }
+
+    machine append_relative_host_path(
+        base: @[u8],
+        relative: @[u8],
+        windows: bool8,
+        destination: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        |dynamic_buffer|::clear::<u8>(destination);
+        let sep_byte: u8 = |git_host_policy|::git_host_separator_byte(windows);
+        let ok_base: bool8 = |dynamic_buffer|::extend_bytes_in_place(destination, base);
+        let ok_sep: bool8 = ok_base && |dynamic_buffer|::push_in_place::<u8>(destination, sep_byte);
+        transition !ok_sep {
+            true -> false,
+            false -> append_normalized_relative(relative, 0u64, windows, destination)
+        }
+    }
+
+    machine append_normalized_relative(
+        relative: @[u8],
+        cursor: u64,
+        windows: bool8,
+        destination: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+    ) -> bool8
+        requires cursor <= relative.length
+        terminates by relative.length - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let done: bool8 = match cursor >= relative.length {
+            true -> true,
+            false -> {
+                let raw_byte: u8 = relative[cursor];
+                let out_byte: u8 = match windows && raw_byte == 47u8 {
+                    true -> 92u8,
+                    false -> raw_byte
+                };
+                match |dynamic_buffer|::push_in_place::<u8>(destination, out_byte) {
+                    false -> false,
+                    true -> append_normalized_relative(relative, cursor + 1u64, windows, destination)
+                }
+            }
+        };
+        done
+    }
 }
 
 machine run_git_checked(
     git_exe: @[u8],
     args: @[@[u8]],
     working_dir: @[u8],
+    is_windows: bool8,
+    path_env_entry: @[u8],
     allow_test_file: bool8,
     stdin_bytes: @[u8],
     start_clock: |bp_spawn|::HostClockSnapshot,
@@ -1425,21 +1635,22 @@ machine run_git_checked(
     terminates?
     reaches |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
+    let global_cfg_env: @[u8] = |git_host_policy|::git_config_global_env(is_windows);
     let env_prod: [@[u8]; 6] = [
         "GIT_TERMINAL_PROMPT=0",
         "GIT_CONFIG_NOSYSTEM=1",
-        "GIT_CONFIG_GLOBAL=/dev/null",
+        global_cfg_env,
         "GIT_NO_REPLACE_OBJECTS=1",
         "GIT_ALLOW_PROTOCOL=https:ssh",
-        "PATH=/usr/bin:/bin"
+        path_env_entry
     ];
     let env_test: [@[u8]; 6] = [
         "GIT_TERMINAL_PROMPT=0",
         "GIT_CONFIG_NOSYSTEM=1",
-        "GIT_CONFIG_GLOBAL=/dev/null",
+        global_cfg_env,
         "GIT_NO_REPLACE_OBJECTS=1",
         "GIT_ALLOW_PROTOCOL=https:ssh:file",
-        "PATH=/usr/bin:/bin"
+        path_env_entry
     ];
     let git_env: @[@[u8]] = match allow_test_file {
         true -> @env_test[..],
@@ -1772,6 +1983,9 @@ machine size_tree_and_audit_buffers(
 machine run_quarantined_audit(
     ws: @mutable GitHostWorkspace,
     git_exe: @[u8],
+    temp_root: @[u8],
+    is_windows: bool8,
+    path_env_entry: @[u8],
     locator: @[u8],
     has_rev: bool8,
     rev: @[u8],
@@ -1789,6 +2003,7 @@ machine run_quarantined_audit(
         true -> "protocol.file.allow=always",
         false -> "protocol.file.allow=never"
     };
+    let hooks_cfg: @[u8] = |git_host_policy|::git_hooks_path_config(is_windows);
     let obj_format_flag: @[u8] = match disc.algorithm == |git_drv|::GIT_ALGO_SHA256 {
         true -> "--object-format=sha256",
         false -> "--object-format=sha1"
@@ -1805,7 +2020,7 @@ machine run_quarantined_audit(
         "-c",
         "http.followRedirects=false",
         "-c",
-        "core.hooksPath=",
+        hooks_cfg,
         "-c",
         "core.symlinks=false",
         "-c",
@@ -1826,7 +2041,9 @@ machine run_quarantined_audit(
     let init_res: GitCmdOutcome = blocks? run_git_checked(
         git_exe,
         @init_args[..],
-        "/tmp",
+        temp_root,
+        is_windows,
+        path_env_entry,
         allow_test_file,
         "",
         ws.start_clock,
@@ -1865,7 +2082,7 @@ machine run_quarantined_audit(
                 "-c",
                 "http.followRedirects=false",
                 "-c",
-                "core.hooksPath=",
+                hooks_cfg,
                 "-c",
                 "core.symlinks=false",
                 "-c",
@@ -1890,6 +2107,8 @@ machine run_quarantined_audit(
                 git_exe,
                 @fetch_args[..],
                 quarantine_dir,
+                is_windows,
+                path_env_entry,
                 allow_test_file,
                 "",
                 ws.start_clock,
@@ -1908,6 +2127,9 @@ machine run_quarantined_audit(
                     blocks? verify_and_inspect_quarantine(
                         ws,
                         git_exe,
+                        is_windows,
+                        path_env_entry,
+                        hooks_cfg,
                         locator,
                         has_rev,
                         rev,
@@ -1927,6 +2149,9 @@ machine run_quarantined_audit(
 machine verify_and_inspect_quarantine(
     ws: @mutable GitHostWorkspace,
     git_exe: @[u8],
+    is_windows: bool8,
+    path_env_entry: @[u8],
+    hooks_cfg: @[u8],
     locator: @[u8],
     has_rev: bool8,
     rev: @[u8],
@@ -1946,19 +2171,26 @@ machine verify_and_inspect_quarantine(
     |dynamic_buffer|::clear::<u8>(@mutable ws.io.probe_path);
     let copied_root: bool8 = |dynamic_buffer|::extend_bytes_in_place(@mutable ws.io.probe_path, quarantine_dir);
     let walked_ok: bool8 = match copied_root {
-        true -> blocks? walk_repo_dir_recursive(@mutable ws.io.probe_path, @mutable ws.audit.repo_nodes, 0u64),
+        true -> blocks? walk_repo_dir_recursive(@mutable ws.io.probe_path, @mutable ws.audit.repo_nodes, 0u64, is_windows),
         false -> false
     };
-    let alt_probe: IndirectionProbe = blocks? probe_indirection_pair(quarantine_dir, "objects/info", "objects/info/alternates", @mutable ws.io.probe_path);
+    let alt_probe: IndirectionProbe = blocks? probe_indirection_pair(
+        quarantine_dir,
+        "objects/info",
+        "objects/info/alternates",
+        is_windows,
+        @mutable ws.io.probe_path
+    );
     let http_alt_probe: IndirectionProbe = blocks? probe_indirection_pair(
         quarantine_dir,
         "objects/info",
         "objects/info/http-alternates",
+        is_windows,
         @mutable ws.io.probe_path
     );
-    let common_probe: IndirectionProbe = blocks? probe_indirection_pair(quarantine_dir, "", "commondir", @mutable ws.io.probe_path);
-    let grafts_probe: IndirectionProbe = blocks? probe_indirection_pair(quarantine_dir, "info", "info/grafts", @mutable ws.io.probe_path);
-    let replace_probe: IndirectionProbe = blocks? probe_indirection_pair(quarantine_dir, "refs", "refs/replace", @mutable ws.io.probe_path);
+    let common_probe: IndirectionProbe = blocks? probe_indirection_pair(quarantine_dir, "", "commondir", is_windows, @mutable ws.io.probe_path);
+    let grafts_probe: IndirectionProbe = blocks? probe_indirection_pair(quarantine_dir, "info", "info/grafts", is_windows, @mutable ws.io.probe_path);
+    let replace_probe: IndirectionProbe = blocks? probe_indirection_pair(quarantine_dir, "refs", "refs/replace", is_windows, @mutable ws.io.probe_path);
     let has_replace_refs: bool8 = replace_probe.leaf_kind != |git_drv|::GIT_NODE_ABSENT;
 
     let custody: |git_drv|::GitRepoCustodyResult = |pm|::pm_git_host_verify_repo_custody(
@@ -2003,7 +2235,7 @@ machine verify_and_inspect_quarantine(
                 "-c",
                 "http.followRedirects=false",
                 "-c",
-                "core.hooksPath=",
+                hooks_cfg,
                 "-c",
                 "core.symlinks=false",
                 "-c",
@@ -2023,6 +2255,8 @@ machine verify_and_inspect_quarantine(
                 git_exe,
                 @rev_parse_args[..],
                 quarantine_dir,
+                is_windows,
+                path_env_entry,
                 allow_test_file,
                 "",
                 ws.start_clock,
@@ -2073,7 +2307,7 @@ machine verify_and_inspect_quarantine(
                                         "-c",
                                         "http.followRedirects=false",
                                         "-c",
-                                        "core.hooksPath=",
+                                        hooks_cfg,
                                         "-c",
                                         "core.symlinks=false",
                                         "-c",
@@ -2091,6 +2325,8 @@ machine verify_and_inspect_quarantine(
                                         git_exe,
                                         @batch_check_args[..],
                                         quarantine_dir,
+                                        is_windows,
+                                        path_env_entry,
                                         allow_test_file,
                                         |dynamic_buffer|::as_slice::<u8>(@ws.io.stdin_buf),
                                         ws.start_clock,
@@ -2125,6 +2361,9 @@ machine verify_and_inspect_quarantine(
                                             blocks? authenticate_commit_tree_and_blobs(
                                                 ws,
                                                 git_exe,
+                                                is_windows,
+                                                path_env_entry,
+                                                hooks_cfg,
                                                 locator,
                                                 has_rev,
                                                 rev,
@@ -2173,6 +2412,9 @@ machine verify_and_inspect_quarantine(
 machine authenticate_commit_tree_and_blobs(
     ws: @mutable GitHostWorkspace,
     git_exe: @[u8],
+    is_windows: bool8,
+    path_env_entry: @[u8],
+    hooks_cfg: @[u8],
     locator: @[u8],
     has_rev: bool8,
     rev: @[u8],
@@ -2203,7 +2445,7 @@ machine authenticate_commit_tree_and_blobs(
         "-c",
         "http.followRedirects=false",
         "-c",
-        "core.hooksPath=",
+        hooks_cfg,
         "-c",
         "core.symlinks=false",
         "-c",
@@ -2227,6 +2469,8 @@ machine authenticate_commit_tree_and_blobs(
                 git_exe,
                 @batch_args[..],
                 quarantine_dir,
+                is_windows,
+                path_env_entry,
                 allow_test_file,
                 |dynamic_buffer|::as_slice::<u8>(@ws.io.stdin_buf),
                 ws.start_clock,
@@ -2297,7 +2541,7 @@ machine authenticate_commit_tree_and_blobs(
                                 "-c",
                                 "http.followRedirects=false",
                                 "-c",
-                                "core.hooksPath=",
+                                hooks_cfg,
                                 "-c",
                                 "core.symlinks=false",
                                 "-c",
@@ -2319,6 +2563,8 @@ machine authenticate_commit_tree_and_blobs(
                                 git_exe,
                                 @ls_tree_args[..],
                                 quarantine_dir,
+                                is_windows,
+                                path_env_entry,
                                 allow_test_file,
                                 "",
                                 ws.start_clock,
@@ -2388,6 +2634,8 @@ machine authenticate_commit_tree_and_blobs(
                                                             blocks? hydrate_and_finalize_blobs(
                                                                 ws,
                                                                 git_exe,
+                                                                is_windows,
+                                                                path_env_entry,
                                                                 @batch_args[..],
                                                                 quarantine_dir,
                                                                 allow_test_file,
@@ -2421,6 +2669,8 @@ machine authenticate_commit_tree_and_blobs(
 machine hydrate_and_finalize_blobs(
     ws: @mutable GitHostWorkspace,
     git_exe: @[u8],
+    is_windows: bool8,
+    path_env_entry: @[u8],
     batch_args: @[@[u8]],
     quarantine_dir: @[u8],
     allow_test_file: bool8,
@@ -2478,6 +2728,8 @@ machine hydrate_and_finalize_blobs(
                                 git_exe,
                                 batch_args,
                                 quarantine_dir,
+                                is_windows,
+                                path_env_entry,
                                 allow_test_file,
                                 @req_slice[0u64..prep.request_len],
                                 ws.start_clock,
@@ -2561,35 +2813,50 @@ machine run_git_audit_in_workspace(
 ) -> i32
     blocks?
     terminates?
-    reaches |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
-    let resolved_exec: ResolvedGitExec = blocks? probe_git_executable(0u64);
-    let git_exe: @[u8] = match resolved_exec.found {
-        true -> git_exec_candidate_path(resolved_exec.candidate_index),
-        false -> ""
+    let host_profile: u8 = |hosted|::HostTarget::profile();
+    let is_windows: bool8 = host_profile == |targets|::PROFILE_WINDOWS_X64 || host_profile == |targets|::PROFILE_WINDOWS_ARM64;
+    mutable git_exe_buf: [u8; 4096];
+    let resolved_exec: ResolvedGitExec = blocks? resolve_git_executable(is_windows, @mutable git_exe_buf[..]);
+    let git_exe_len: u64 = match resolved_exec.found && resolved_exec.path_len <= git_exe_buf.length {
+        true -> resolved_exec.path_len,
+        false -> 0u64
     };
+    let git_exe: @[u8] = @git_exe_buf[0u64..git_exe_len];
+    let parent_len: u64 = |git_host_policy|::git_parent_directory_length(git_exe, is_windows);
+    let frozen_path: @[u8] = @git_exe[0u64..parent_len];
+    mutable path_env_buf: [u8; 4104];
+    let path_env_len: u64 = |git_host_policy|::format_git_path_env_entry(frozen_path, is_windows, @mutable path_env_buf[..]);
+    mutable temp_root_buf: [u8; 4096];
+    let temp_root_len: u64 = resolve_host_temp_root(is_windows, @mutable temp_root_buf[..]);
     let admission: |git_drv|::GitRequestAdmission = |pm|::pm_git_admit_request(
         locator,
         has_rev,
         rev,
         allow_test_file,
         git_exe,
-        "git",
+        |git_host_policy|::git_executable_basename(is_windows),
         resolved_exec.check,
-        "/usr/bin:/bin",
-        58u8,
+        frozen_path,
+        |git_host_policy|::git_path_separator_byte(is_windows),
         |git_drv|::GIT_DEFAULT_SOURCE_BYTE_LIMIT
     );
-    let outcome: i32 = match !resolved_exec.found || !admission.ok {
+    let outcome: i32 = match !resolved_exec.found || !admission.ok || path_env_len == 0u64 || temp_root_len == 0u64 {
         true -> {
-            let reason: @[u8] = match !resolved_exec.found {
-                true -> "canonical git executable not found in trusted system path",
-                false -> |pm|::pm_git_error_message(admission.status)
+            let reason: @[u8] = match {
+                !resolved_exec.found -> "canonical git executable not found in trusted system path",
+                !admission.ok -> |pm|::pm_git_error_message(admission.status),
+                path_env_len == 0u64 -> "frozen PATH for canonical git executable exceeded buffer",
+                _ -> "host temporary directory is unavailable for git quarantine"
             };
             emit_stderr_error_with_git_detail(reason, "");
             |command_policies|::package_source_audit_exit_status(true, true, true, false)
         },
         false -> {
+            let path_env_entry: @[u8] = @path_env_buf[0u64..path_env_len];
+            let temp_root: @[u8] = @temp_root_buf[0u64..temp_root_len];
+            let hooks_cfg: @[u8] = |git_host_policy|::git_hooks_path_config(is_windows);
             ws.start_clock = capture_host_clock();
             mutable budget: |git_drv|::GitHostBudget = |pm|::pm_git_host_init_budget(GIT_TOTAL_TIMEOUT_MS, GIT_COMMAND_BUDGET_LIMIT);
             let file_proto_cfg: @[u8] = match allow_test_file {
@@ -2608,7 +2875,7 @@ machine run_git_audit_in_workspace(
                 "-c",
                 "http.followRedirects=false",
                 "-c",
-                "core.hooksPath=",
+                hooks_cfg,
                 "-c",
                 "core.symlinks=false",
                 "-c",
@@ -2627,7 +2894,9 @@ machine run_git_audit_in_workspace(
             let ls_res: GitCmdOutcome = blocks? run_git_checked(
                 git_exe,
                 @ls_remote_args[..],
-                "/tmp",
+                temp_root,
+                is_windows,
+                path_env_entry,
                 allow_test_file,
                 "",
                 ws.start_clock,
@@ -2661,17 +2930,23 @@ machine run_git_audit_in_workspace(
                         },
                         false -> {
                             let ticks_seed: u64 = |time_host|::TimeHost::monotonic_ticks();
-                            let created: QuarantineCreateOutcome = blocks? create_quarantine_dir(@mutable ws.io.work_path, ticks_seed, 0u64);
+                            let created: QuarantineCreateOutcome = blocks? create_quarantine_dir(
+                                temp_root,
+                                is_windows,
+                                @mutable ws.io.work_path,
+                                ticks_seed,
+                                0u64
+                            );
                             match !created.ok || created.path_len == 0u64 {
                                 true -> {
                                     emit_stderr_error_with_git_detail("failed to create quarantine directory", "");
                                     |command_policies|::package_source_audit_exit_status(true, true, false, false)
                                 },
                                 false -> {
-                                    // Copy quarantine path into a small fixed buffer so `ws.io.work_path` stays intact for cleanup.
-                                    mutable qpath_copy: [u8; 128];
+                                    // Copy quarantine path so `ws.io.work_path` stays intact for recursive cleanup.
+                                    mutable qpath_copy: [u8; 4096];
                                     let q_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@ws.io.work_path);
-                                    let q_len: u64 = match created.path_len <= q_slice.length && created.path_len <= 128u64 {
+                                    let q_len: u64 = match created.path_len <= q_slice.length && created.path_len <= qpath_copy.length {
                                         true -> created.path_len,
                                         false -> 0u64
                                     };
@@ -2685,6 +2960,9 @@ machine run_git_audit_in_workspace(
                                             blocks? run_quarantined_audit(
                                                 ws,
                                                 git_exe,
+                                                temp_root,
+                                                is_windows,
+                                                path_env_entry,
                                                 locator,
                                                 has_rev,
                                                 rev,
@@ -2696,7 +2974,7 @@ machine run_git_audit_in_workspace(
                                             )
                                         }
                                     };
-                                    blocks? remove_dir_recursive(@mutable ws.io.work_path, 0u64);
+                                    blocks? remove_dir_recursive(@mutable ws.io.work_path, 0u64, is_windows);
                                     exit_code
                                 }
                             }
@@ -2717,7 +2995,7 @@ public machine run_hardened_git_source_audit_with_policy(
 ) -> i32
     blocks?
     terminates?
-    reaches |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
     let exit_code: i32 = match allocate_workspace() {
         GitHostWorkspaceOutcome::Failed -> {
@@ -2741,7 +3019,7 @@ public machine run_hardened_git_source_audit(
 ) -> i32
     blocks?
     terminates?
-    reaches |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
     blocks? run_hardened_git_source_audit_with_policy(locator, has_rev, rev, false)
 }
