@@ -7520,3 +7520,1195 @@ public machine test_scratch_high_water_trim_and_hoisted_scope_reuse_twins()
         }
     }
 }
+
+// Positive and fail-closed negative twins for:
+// 1. Constrained parameter domain predicate instantiation in `lower_machine_symbolic_contracts`
+//    (`region: Region<base, length> in Backed` -> `no_wrap(base, length)` in `machine_requires`).
+// 2. Closed content-conservation lowering (`|proof|::Identity::<|measure|::IntervalSet<Space>>(...)`
+//    and `|measure|::Quantity<Unit>`, including `remainder(...)`, `old(@region)`, `@result`,
+//    and fail-closed `old(@result)`, unauthenticated projector, and both-sides `remainder`).
+public machine test_param_domain_assumption_and_content_identity_twins()
+    satisfies SymbolicContractsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable tables: |trees|::SyntaxTreeTables = match |trees|::syntax_tree_tables_create() {
+        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as created } -> move created,
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+            crash Trap;
+        }
+    };
+    mutable resolved: |resolved_side|::ResolvedSyntaxSideTable = match |resolved_side|::resolved_syntax_side_table_create() {
+        |resolved_side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as created } -> move created,
+        |resolved_side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            |trees|::syntax_tree_tables_release(move tables);
+            crash Trap;
+        }
+    };
+    mutable typed: |typed_side|::TypedSyntaxSideTable = match |typed_side|::typed_syntax_side_table_create() {
+        |typed_side|::TypedSyntaxSideTableCreateOutcome::Ok { typed as created } -> move created,
+        |typed_side|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+            |resolved_side|::resolved_syntax_side_table_release(move resolved);
+            |trees|::syntax_tree_tables_release(move tables);
+            crash Trap;
+        }
+    };
+    mutable prepared: |prepared_side|::PreparedSyntaxSideTable = match |prepared_side|::prepared_syntax_side_table_create() {
+        |prepared_side|::PreparedCreateOutcome::Ok { prepared as created } -> move created,
+        |prepared_side|::PreparedCreateOutcome::Failed -> {
+            |typed_side|::typed_syntax_side_table_release(move typed);
+            |resolved_side|::resolved_syntax_side_table_release(move resolved);
+            |trees|::syntax_tree_tables_release(move tables);
+            crash Trap;
+        }
+    };
+    mutable program: |lowered_program|::LoweredProgram = match |lowered_program|::lowered_program_create() {
+        |lowered_program|::LoweredProgramCreateOutcome::Ok { program as created } -> move created,
+        |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
+            |prepared_side|::prepared_syntax_side_table_release(move prepared);
+            |typed_side|::typed_syntax_side_table_release(move typed);
+            |resolved_side|::resolved_syntax_side_table_release(move resolved);
+            |trees|::syntax_tree_tables_release(move tables);
+            crash Trap;
+        }
+    };
+    mutable params: |machine_decl|::ParameterPage = match |machine_decl|::parameter_page_create() {
+        |machine_decl|::ParameterPageCreateOutcome::Ok { value as created } -> move created,
+        |machine_decl|::ParameterPageCreateOutcome::Failed -> {
+            |lowered_program|::lowered_program_release(move program);
+            |prepared_side|::prepared_syntax_side_table_release(move prepared);
+            |typed_side|::typed_syntax_side_table_release(move typed);
+            |resolved_side|::resolved_syntax_side_table_release(move resolved);
+            |trees|::syntax_tree_tables_release(move tables);
+            crash Trap;
+        }
+    };
+    mutable clauses: |machine_decl|::ClausePage = match |machine_decl|::clause_page_create() {
+        |machine_decl|::ClausePageCreateOutcome::Ok { value as created } -> move created,
+        |machine_decl|::ClausePageCreateOutcome::Failed -> {
+            |machine_decl|::parameter_page_release(move params);
+            |lowered_program|::lowered_program_release(move program);
+            |prepared_side|::prepared_syntax_side_table_release(move prepared);
+            |typed_side|::typed_syntax_side_table_release(move typed);
+            |resolved_side|::resolved_syntax_side_table_release(move resolved);
+            |trees|::syntax_tree_tables_release(move tables);
+            crash Trap;
+        }
+    };
+    mutable scope: |sc|::ClauseScope = match |sc|::clause_scope_create() {
+        |sc|::ClauseScopeCreateOutcome::Ok { scope as created } -> move created,
+        |sc|::ClauseScopeCreateOutcome::Failed -> {
+            |machine_decl|::clause_page_release(move clauses);
+            |machine_decl|::parameter_page_release(move params);
+            |lowered_program|::lowered_program_release(move program);
+            |prepared_side|::prepared_syntax_side_table_release(move prepared);
+            |typed_side|::typed_syntax_side_table_release(move typed);
+            |resolved_side|::resolved_syntax_side_table_release(move resolved);
+            |trees|::syntax_tree_tables_release(move tables);
+            crash Trap;
+        }
+    };
+    mutable scratch: |sc|::SymbolicContractScratch = match |sc|::symbolic_contract_scratch_create() {
+        |sc|::SymbolicContractScratchCreateOutcome::Ok { scratch as created } -> move created,
+        |sc|::SymbolicContractScratchCreateOutcome::Failed -> {
+            |sc|::clause_scope_release(move scope);
+            |machine_decl|::clause_page_release(move clauses);
+            |machine_decl|::parameter_page_release(move params);
+            |lowered_program|::lowered_program_release(move program);
+            |prepared_side|::prepared_syntax_side_table_release(move prepared);
+            |typed_side|::typed_syntax_side_table_release(move typed);
+            |resolved_side|::resolved_syntax_side_table_release(move resolved);
+            |trees|::syntax_tree_tables_release(move tables);
+            crash Trap;
+        }
+    };
+
+    |resolved_side|::init_side_table(@mutable resolved);
+    |typed_side|::init_typed_side_table(@mutable typed);
+    |prepared_side|::init_prepared_side_table(@mutable prepared);
+    tables.text.count = 1u64;
+    tables.text.sources[0u64].generation = 1u32;
+
+    // Spelling offsets:
+    //  0..5  : "start"
+    //  6..9  : "end"
+    // 10..19 : "magnitude"
+    // 20..25 : "embed"
+    // 26..29 : "old"
+    // 30..39 : "remainder"
+    // 40..48 : "separate"
+    // 49..55 : "result"
+    let src_text: @[u8] = "start end magnitude embed old remainder separate result";
+    assert_true(|str_pool|::copy_source_bytes(@mutable tables.spellings, src_text));
+    tables.spellings.length = src_text.length;
+    tables.spellings.epoch = |str_pool|::DIRECT_FULL_SOURCE_EPOCH;
+    |str_pool|::finish_direct(@mutable tables.spellings, 0u64, 0u32);
+
+    let mod_sym: u32 = register_test_symbol(
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        0u32,
+        "region_mod",
+        |resolved_side|::KIND_MODULE,
+        0u32,
+        |typed_side|::TYPE_UNIT
+    );
+    resolved.active_module = mod_sym;
+
+    let region_data_sym: u32 = register_test_symbol(
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        mod_sym,
+        "Region",
+        |resolved_side|::KIND_DATA,
+        0u32,
+        |typed_side|::TYPE_UNIT
+    );
+    let space_sym: u32 = register_test_symbol(
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        mod_sym,
+        "ActiveVirtual",
+        |resolved_side|::KIND_DATA,
+        1u32,
+        |typed_side|::TYPE_UNIT
+    );
+    let space_ty: u32 = |typed_side|::intern_type(@mutable typed.pool, |typed_side|::TY_KIND_DATA, space_sym, 0u32, 0u32);
+    let backed_dom_sym: u32 = register_test_symbol(
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        mod_sym,
+        "Backed",
+        |resolved_side|::KIND_DOMAIN,
+        0u32,
+        |typed_side|::TYPE_UNIT
+    );
+    let empty_dom_sym: u32 = register_test_symbol(
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        mod_sym,
+        "Vacant",
+        |resolved_side|::KIND_DOMAIN,
+        1u32,
+        |typed_side|::TYPE_UNIT
+    );
+
+    // Part 1: Constrained parameter domain predicate instantiation (`Region<base, length> in Backed`).
+    let split_fn_sym: u32 = register_test_symbol(
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        mod_sym,
+        "split_like",
+        |resolved_side|::KIND_MACHINE,
+        0u32,
+        |typed_side|::TYPE_UNIT
+    );
+    let base_gp_sym: u32 = register_test_symbol(
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        split_fn_sym,
+        "base",
+        |resolved_side|::KIND_GENERIC_PARAM,
+        0u32,
+        |typed_side|::TYPE_ADDRESS
+    );
+    let len_gp_sym: u32 = register_test_symbol(
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        split_fn_sym,
+        "length",
+        |resolved_side|::KIND_GENERIC_PARAM,
+        1u32,
+        |typed_side|::TYPE_U64
+    );
+    |resolved_side|::type_parameters_set(
+        @mutable resolved,
+        (split_fn_sym -| 1u32) as u64,
+        |reloc|::PageHandleSpan { start: make_expr_handle(1u32), count: 2u32 }
+    );
+    |prepared_side|::runtime_value_binder_set(@mutable prepared, (base_gp_sym -| 1u32) as u64, 1u8);
+    |prepared_side|::runtime_value_binder_set(@mutable prepared, (len_gp_sym -| 1u32) as u64, 1u8);
+
+    let base_gp_ty: u32 = |typed_side|::intern_type(@mutable typed.pool, |typed_side|::TY_KIND_GENERIC_PARAM, base_gp_sym, 0u32, 0u32);
+    let len_gp_ty: u32 = |typed_side|::intern_type(@mutable typed.pool, |typed_side|::TY_KIND_GENERIC_PARAM, len_gp_sym, 0u32, 0u32);
+    assert_true(typed.pool.args.length <= 4294967295u64);
+    let reg_args_start: u32 = typed.pool.args.length as u32;
+    assert_true(|dynamic_buffer|::push_in_place::<u32>(@mutable typed.pool.args, base_gp_ty));
+    assert_true(|dynamic_buffer|::push_in_place::<u32>(@mutable typed.pool.args, len_gp_ty));
+    let region_inst_ty: u32 = |typed_side|::intern_type(@mutable typed.pool, |typed_side|::TY_KIND_GENERIC_INSTANCE, region_data_sym, reg_args_start, 2u32);
+    let split_param_sym: u32 = register_test_symbol(
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        split_fn_sym,
+        "region",
+        |resolved_side|::KIND_PARAMETER,
+        0u32,
+        region_inst_ty
+    );
+
+    // Register `Backed` domain predicate: `embed(ARG+0) + embed(ARG+1) <= 2^64`.
+    let addr_sc_ty: u32 = |sc|::intern_typed_scalar_type(@mutable program.symbolic_catalog.contract_props, @typed.pool, |typed_side|::TYPE_ADDRESS);
+    let u64_sc_ty: u32 = |sc|::intern_typed_scalar_type(@mutable program.symbolic_catalog.contract_props, @typed.pool, |typed_side|::TYPE_U64);
+    let dom_arg0: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable program.symbolic_catalog.contract_props, |sc|::PLACE_ID_DOMAIN_ARG_BASE, addr_sc_ty);
+    let dom_arg1: u32 = |sa|::symbolic_arena_intern_scalar_value(
+        @mutable program.symbolic_catalog.contract_props,
+        |sc|::PLACE_ID_DOMAIN_ARG_BASE + 1u32,
+        u64_sc_ty
+    );
+    let m_dom0: u32 = |sa|::symbolic_arena_intern_math_embed(@mutable program.symbolic_catalog.contract_props, dom_arg0);
+    let m_dom1: u32 = |sa|::symbolic_arena_intern_math_embed(@mutable program.symbolic_catalog.contract_props, dom_arg1);
+    let m_dom_sum: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable program.symbolic_catalog.contract_props, |st|::MATH_KIND_ADD, m_dom0, m_dom1);
+    let bound_limbs: [u64; 2] = [0u64, 1u64];
+    let m_addr_bound: u32 = |sa|::symbolic_arena_intern_math_literal_wide(@mutable program.symbolic_catalog.contract_props, false, @bound_limbs[..]);
+    let backed_pred_prop: u32 = |sa|::symbolic_arena_intern_math_relation(
+        @mutable program.symbolic_catalog.contract_props,
+        |sa|::PROP_NODE_MATH_LESS_OR_EQUAL,
+        m_dom_sum,
+        m_addr_bound
+    );
+    assert_true(|dynamic_buffer|::push_in_place::<|sym_tables|::DomainPredicateRow>(
+        @mutable program.symbolic_catalog.domain_predicates,
+        |sym_tables|::DomainPredicateRow {
+            domain_id: backed_dom_sym,
+            carrier_type_id: region_inst_ty,
+            binder_place_id: 9999u32,
+            prop_id: backed_pred_prop,
+            flags: 0u32
+        }
+    ));
+
+    // Build TypeReferenceTable nodes:
+    //   slot 0 -> Named(base), slot 1 -> Named(length)
+    //   slot 2 -> Generic(Region, args=[0, 1])
+    //   slot 3 -> Constrained(base_type=slot 2, constraints=[Backed, Vacant])
+    let h_arg_base: |reloc|::PageHandle = |syntax_types|::insert(@mutable tables.type_references, 1u32, |syntax_types|::TypeReferenceNode::Named { .. });
+    let h_arg_len: |reloc|::PageHandle = |syntax_types|::insert(@mutable tables.type_references, 1u32, |syntax_types|::TypeReferenceNode::Named { .. });
+    assert_true(|syntax_types|::ensure_argument_slot(@mutable tables.type_references, 1u64));
+    |syntax_types|::tref_arguments_set(@mutable tables.type_references, 0u64, h_arg_base);
+    |syntax_types|::tref_arguments_set(@mutable tables.type_references, 1u64, h_arg_len);
+    tables.type_references.argument_count = 2u64;
+    let h_generic_reg: |reloc|::PageHandle = |syntax_types|::insert(
+        @mutable tables.type_references,
+        1u32,
+        |syntax_types|::TypeReferenceNode::Generic {
+            arguments: |reloc|::PageHandleSpan { start: make_expr_handle(1u32), count: 2u32 },
+            ..
+        }
+    );
+    assert_true(tables.type_references.constraints.length >= 2u64);
+    |syntax_types|::tref_constraints_set(@mutable tables.type_references, 0u64, |syntax_types|::DomainConstraint { .. });
+    |syntax_types|::tref_constraints_set(@mutable tables.type_references, 1u64, |syntax_types|::DomainConstraint { .. });
+    tables.type_references.constraint_count = 2u64;
+    let h_constrained_reg: |reloc|::PageHandle = |syntax_types|::insert(
+        @mutable tables.type_references,
+        1u32,
+        |syntax_types|::TypeReferenceNode::Constrained {
+            base_type: h_generic_reg,
+            constraints: |reloc|::PageHandleSpan { start: make_expr_handle(1u32), count: 2u32 }
+        }
+    );
+    assert_true(|resolved_side|::ensure_type_sym_len(@mutable resolved, 4u64));
+    |resolved_side|::type_syms_set(@mutable resolved, 0u64, base_gp_sym);
+    |resolved_side|::type_syms_set(@mutable resolved, 1u64, len_gp_sym);
+    |resolved_side|::bind_constraint(@mutable resolved, 2u64, 0u64, backed_dom_sym);
+    |resolved_side|::bind_constraint(@mutable resolved, 2u64, 1u64, empty_dom_sym);
+
+    assert_true(params.items.length >= 1u64);
+    |machine_decl|::param_items_set(@mutable params, 0u64, |machine_decl|::StateParameterNode { type_reference: h_constrained_reg,.. });
+    params.used = 1u32;
+
+    let split_decl: |machine_decl|::Machine = |machine_decl|::Machine {
+        parameters: |reloc|::PageHandleSpan { start: make_expr_handle(1u32), count: 1u32 },
+        clauses: |reloc|::PageHandleSpan { .. },
+        ..
+    };
+
+    // Positive twin 1: ordinary machine (`satisfied_requirement_symbol == 0`) injects exactly 1
+    // instantiated `no_wrap(base, length)` requires row (Vacant without predicate emits 0 rows).
+    let dom_ok: |sym_cat|::CatalogLowerOutcome = |sym_cat|::lower_machine_symbolic_contracts(
+        src_text,
+        @tables,
+        @params,
+        @clauses,
+        @resolved,
+        @typed,
+        @prepared,
+        split_decl,
+        split_fn_sym,
+        10u32,
+        0u32,
+        @mutable program.symbolic_catalog
+    );
+    assert_true(dom_ok.ok && program.symbolic_catalog.machine_requires.length == 1u64);
+    let injected_row: |sym_tables|::ContractClauseRow = |dynamic_buffer|::as_slice::<|sym_tables|::ContractClauseRow>(@program.symbolic_catalog.machine_requires)[0u64];
+    assert_true(injected_row.machine_id == 10u32 && injected_row.flags == |sym_cat|::CLAUSE_FLAG_ORDINARY);
+    let exp_base_sc: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable program.symbolic_catalog.contract_props, base_gp_sym, addr_sc_ty);
+    let exp_len_sc: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable program.symbolic_catalog.contract_props, len_gp_sym, u64_sc_ty);
+    let exp_sum: u32 = |sa|::symbolic_arena_intern_math_binary(
+        @mutable program.symbolic_catalog.contract_props,
+        |st|::MATH_KIND_ADD,
+        |sa|::symbolic_arena_intern_math_embed(@mutable program.symbolic_catalog.contract_props, exp_base_sc),
+        |sa|::symbolic_arena_intern_math_embed(@mutable program.symbolic_catalog.contract_props, exp_len_sc)
+    );
+    let exp_no_wrap: u32 = |sa|::symbolic_arena_intern_math_relation(
+        @mutable program.symbolic_catalog.contract_props,
+        |sa|::PROP_NODE_MATH_LESS_OR_EQUAL,
+        exp_sum,
+        m_addr_bound
+    );
+    assert_true(injected_row.prop_id == exp_no_wrap);
+
+    // Negative twin 1: boundary-satisfying machine (`satisfied_requirement_symbol != 0`) must NOT
+    // inject extra requires rows beyond boundary inheritance.
+    let fake_req_sym: u32 = register_test_symbol(
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        mod_sym,
+        "req_slot",
+        |resolved_side|::KIND_MACHINE,
+        99u32,
+        |typed_side|::TYPE_UNIT
+    );
+    let bnd_skip: |sym_cat|::CatalogLowerOutcome = |sym_cat|::lower_machine_symbolic_contracts(
+        src_text,
+        @tables,
+        @params,
+        @clauses,
+        @resolved,
+        @typed,
+        @prepared,
+        split_decl,
+        split_fn_sym,
+        11u32,
+        fake_req_sym,
+        @mutable program.symbolic_catalog
+    );
+    assert_true(bnd_skip.ok && program.symbolic_catalog.machine_requires.length == 1u64);
+
+    // Part 2: Closed content-conservation lowering for `IntervalSet<Space>` and `Quantity<Unit>`.
+    let measure_trait_sym: u32 = register_test_symbol(
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        mod_sym,
+        "Measure",
+        |resolved_side|::KIND_TRAIT,
+        0u32,
+        |typed_side|::TYPE_UNIT
+    );
+    let measure_proj_req_sym: u32 = register_test_symbol(
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        measure_trait_sym,
+        "project",
+        |resolved_side|::KIND_MACHINE,
+        0u32,
+        |typed_side|::TYPE_UNIT
+    );
+    let ivset_data_sym: u32 = register_test_symbol(
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        mod_sym,
+        "IntervalSet",
+        |resolved_side|::KIND_DATA,
+        2u32,
+        |typed_side|::TYPE_UNIT
+    );
+    let qty_data_sym: u32 = register_test_symbol(
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        mod_sym,
+        "Quantity",
+        |resolved_side|::KIND_DATA,
+        3u32,
+        |typed_side|::TYPE_UNIT
+    );
+    let nat_data_sym: u32 = register_test_symbol(
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        mod_sym,
+        "Nat",
+        |resolved_side|::KIND_DATA,
+        4u32,
+        |typed_side|::TYPE_UNIT
+    );
+    let embed_fn_sym: u32 = register_test_symbol(
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        mod_sym,
+        "embed",
+        |resolved_side|::KIND_MACHINE,
+        1u32,
+        |typed_side|::TYPE_UNIT
+    );
+    let old_fn_sym: u32 = register_test_symbol(
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        mod_sym,
+        "old",
+        |resolved_side|::KIND_MACHINE,
+        2u32,
+        |typed_side|::TYPE_UNIT
+    );
+    let rem_fn_sym: u32 = register_test_symbol(
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        mod_sym,
+        "remainder",
+        |resolved_side|::KIND_MACHINE,
+        3u32,
+        |typed_side|::TYPE_UNIT
+    );
+
+    assert_true(typed.pool.args.length <= 4294967295u64);
+    let space_arg_start: u32 = typed.pool.args.length as u32;
+    assert_true(|dynamic_buffer|::push_in_place::<u32>(@mutable typed.pool.args, space_ty));
+    let ivset_ty: u32 = |typed_side|::intern_type(@mutable typed.pool, |typed_side|::TY_KIND_GENERIC_INSTANCE, ivset_data_sym, space_arg_start, 1u32);
+    let qty_ty: u32 = |typed_side|::intern_type(@mutable typed.pool, |typed_side|::TY_KIND_GENERIC_INSTANCE, qty_data_sym, space_arg_start, 1u32);
+    let iv_proj_fn_ty: u32 = |typed_side|::intern_type(@mutable typed.pool, |typed_side|::TY_KIND_MACHINE, 0u32, 0u32, ivset_ty);
+    let qty_proj_fn_ty: u32 = |typed_side|::intern_type(@mutable typed.pool, |typed_side|::TY_KIND_MACHINE, 0u32, 0u32, qty_ty);
+
+    // Authenticated IntervalSet projector `Backed::measure` with body `IntervalSet { start: embed(p_base) as Nat, end: (embed(p_base) + embed(p_len)) as Nat }`
+    // at byte range [100..200], and authenticated Quantity projector `Count::measure` at [300..400],
+    // plus unauthenticated projector `Fake::measure` at [500..600].
+    let iv_proj_sym: u32 = register_test_symbol(
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        mod_sym,
+        "Backed::measure",
+        |resolved_side|::KIND_MACHINE,
+        4u32,
+        iv_proj_fn_ty
+    );
+    let iv_gp_base: u32 = register_test_symbol(
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        iv_proj_sym,
+        "base",
+        |resolved_side|::KIND_GENERIC_PARAM,
+        10u32,
+        |typed_side|::TYPE_ADDRESS
+    );
+    let iv_gp_len: u32 = register_test_symbol(
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        iv_proj_sym,
+        "length",
+        |resolved_side|::KIND_GENERIC_PARAM,
+        11u32,
+        |typed_side|::TYPE_U64
+    );
+    |resolved_side|::type_parameters_set(
+        @mutable resolved,
+        (iv_proj_sym -| 1u32) as u64,
+        |reloc|::PageHandleSpan { start: make_expr_handle(11u32), count: 2u32 }
+    );
+    |resolved_side|::machine_satisfies_requirement_set(@mutable resolved, (iv_proj_sym -| 1u32) as u64, measure_proj_req_sym);
+    |resolved_side|::machine_name_spans_set(
+        @mutable resolved,
+        (iv_proj_sym -| 1u32) as u64,
+        |reloc|::SyntaxSourceSpan {
+            source_id: 0u32,
+            span: |reloc|::SyntaxSpan { start: 100u32, end: 115u32 }
+        }
+    );
+
+    let qty_proj_sym: u32 = register_test_symbol(
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        mod_sym,
+        "Count::measure",
+        |resolved_side|::KIND_MACHINE,
+        5u32,
+        qty_proj_fn_ty
+    );
+    let qty_gp_base: u32 = register_test_symbol(
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        qty_proj_sym,
+        "base",
+        |resolved_side|::KIND_GENERIC_PARAM,
+        20u32,
+        |typed_side|::TYPE_ADDRESS
+    );
+    let qty_gp_len: u32 = register_test_symbol(
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        qty_proj_sym,
+        "length",
+        |resolved_side|::KIND_GENERIC_PARAM,
+        21u32,
+        |typed_side|::TYPE_U64
+    );
+    |resolved_side|::type_parameters_set(
+        @mutable resolved,
+        (qty_proj_sym -| 1u32) as u64,
+        |reloc|::PageHandleSpan { start: make_expr_handle(21u32), count: 2u32 }
+    );
+    |resolved_side|::machine_satisfies_requirement_set(@mutable resolved, (qty_proj_sym -| 1u32) as u64, measure_proj_req_sym);
+    |resolved_side|::machine_name_spans_set(
+        @mutable resolved,
+        (qty_proj_sym -| 1u32) as u64,
+        |reloc|::SyntaxSourceSpan {
+            source_id: 0u32,
+            span: |reloc|::SyntaxSpan { start: 300u32, end: 314u32 }
+        }
+    );
+
+    let unauth_proj_sym: u32 = register_test_symbol(
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        mod_sym,
+        "Fake::measure",
+        |resolved_side|::KIND_MACHINE,
+        6u32,
+        iv_proj_fn_ty
+    );
+    |resolved_side|::machine_name_spans_set(
+        @mutable resolved,
+        (unauth_proj_sym -| 1u32) as u64,
+        |reloc|::SyntaxSourceSpan {
+            source_id: 0u32,
+            span: |reloc|::SyntaxSpan { start: 500u32, end: 513u32 }
+        }
+    );
+
+    // Fixed core symbols: `Core::Type` and `Core::Identity`.
+    let id_ord: |builtin|::OrdinalResult = |builtin|::core_decl_ordinal(|builtin|::CORE_IDENTITY);
+    assert_true(id_ord.found && id_ord.ordinal <= 1024u64);
+    let id_ord_u32: u32 = (id_ord.ordinal & 4294967295u64) as u32;
+    let first_core: u32 = resolved.symbol_count +| 1u32;
+    resolved.first_fixed_core = first_core;
+    let universe_sym: u32 = first_core +| (|builtin|::CORE_TYPE as u32);
+    let identity_sym: u32 = first_core +| id_ord_u32;
+    let max_core: u32 = match universe_sym >= identity_sym {
+        true -> universe_sym,
+        false -> identity_sym
+    };
+    assert_true(|resolved_side|::ensure_symbol_len(@mutable resolved, max_core as u64));
+    assert_true(|typed_side|::ensure_symbol_len(@mutable typed, max_core as u64));
+    assert_true(|prepared_side|::ensure_sym_len(@mutable prepared, max_core as u64));
+    resolved.symbol_count = max_core;
+    |resolved_side|::symbol_kind_set(@mutable resolved, (universe_sym -| 1u32) as u64, |resolved_side|::KIND_MATHEMATICAL_DEFINITION);
+    |resolved_side|::symbol_kind_set(@mutable resolved, (identity_sym -| 1u32) as u64, |resolved_side|::KIND_MATHEMATICAL_DEFINITION);
+    let math_sort_ty: u32 = |typed_side|::intern_type(@mutable typed.pool, |typed_side|::TY_KIND_MATHEMATICAL_SORT, universe_sym, 0u32, 0u32);
+
+    // Build `Nat` type ref at slot 4 (arena_index = 5) for `as Nat` casts inside projector bodies.
+    let h_nat_tref: |reloc|::PageHandle = |syntax_types|::insert(@mutable tables.type_references, 1u32, |syntax_types|::TypeReferenceNode::Named { .. });
+    assert_true(|resolved_side|::ensure_type_sym_len(@mutable resolved, h_nat_tref.arena_index as u64));
+    |resolved_side|::type_syms_set(@mutable resolved, (h_nat_tref.arena_index -| 1u32) as u64, nat_data_sym);
+
+    // Build `Backed::measure` struct literal body (`start: embed(iv_gp_base) as Nat`, `end: (embed(iv_gp_base) + embed(iv_gp_len)) as Nat`) at span 120..190.
+    let h_iv_base_name: |reloc|::PageHandle = push_name_expr(
+        @mutable tables,
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        iv_gp_base,
+        |typed_side|::TYPE_ADDRESS
+    );
+    let h_iv_len_name: |reloc|::PageHandle = push_name_expr(
+        @mutable tables,
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        iv_gp_len,
+        |typed_side|::TYPE_U64
+    );
+    let h_emb_base: |reloc|::PageHandle = push_call_1_expr(
+        @mutable tables,
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        embed_fn_sym,
+        h_iv_base_name,
+        |typed_side|::TYPE_U64
+    );
+    let h_emb_len: |reloc|::PageHandle = push_call_1_expr(
+        @mutable tables,
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        embed_fn_sym,
+        h_iv_len_name,
+        |typed_side|::TYPE_U64
+    );
+    let h_emb_sum: |reloc|::PageHandle = push_binary_expr(
+        @mutable tables,
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        h_emb_base,
+        |exprs|::BinaryOperator::Add,
+        h_emb_len,
+        0u8,
+        |typed_side|::TYPE_U64
+    );
+    let cast_start_slot: u32 = |exprs|::store_cast(@mutable tables.expressions, |exprs|::TableCastExpression { value: h_emb_base, target_type: h_nat_tref,.. });
+    let h_start_nat: |reloc|::PageHandle = push_expr_node(
+        @mutable tables,
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        |exprs|::ExpressionNode::Cast { slot: cast_start_slot },
+        0u32,
+        |typed_side|::TYPE_U64,
+        |prepared_side|::const_none()
+    );
+    let cast_end_slot: u32 = |exprs|::store_cast(@mutable tables.expressions, |exprs|::TableCastExpression { value: h_emb_sum, target_type: h_nat_tref,.. });
+    let h_end_nat: |reloc|::PageHandle = push_expr_node(
+        @mutable tables,
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        |exprs|::ExpressionNode::Cast { slot: cast_end_slot },
+        0u32,
+        |typed_side|::TYPE_U64,
+        |prepared_side|::const_none()
+    );
+    assert_true(tables.expressions.fields.length >= 3u64);
+    |exprs|::expr_fields_set(@mutable tables.expressions, 0u64, |exprs|::TableStructLiteralField { name: make_src_ident(0u32, 5u32), value: h_start_nat,.. });
+    |exprs|::expr_fields_set(@mutable tables.expressions, 1u64, |exprs|::TableStructLiteralField { name: make_src_ident(6u32, 9u32), value: h_end_nat,.. });
+    let iv_lit_slot: u32 = |exprs|::store_struct_literal(
+        @mutable tables.expressions,
+        |exprs|::TableStructLiteral {
+            fields: |reloc|::PageHandleSpan { start: make_expr_handle(1u32), count: 2u32 },
+            ..
+        }
+    );
+    let h_iv_lit: |reloc|::PageHandle = push_expr_node(
+        @mutable tables,
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        |exprs|::ExpressionNode::StructLiteral { slot: iv_lit_slot },
+        ivset_data_sym,
+        ivset_ty,
+        |prepared_side|::const_none()
+    );
+    |exprs|::expr_spans_set(
+        @mutable tables.expressions,
+        (h_iv_lit.arena_index -| 1u32) as u64,
+        |reloc|::SyntaxSourceSpan {
+            source_id: 0u32,
+            span: |reloc|::SyntaxSpan { start: 120u32, end: 190u32 }
+        }
+    );
+
+    // Build `Count::measure` struct literal body (`magnitude: embed(qty_gp_len) as Nat`) at span 320..380.
+    let h_qty_len_name: |reloc|::PageHandle = push_name_expr(
+        @mutable tables,
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        qty_gp_len,
+        |typed_side|::TYPE_U64
+    );
+    let h_qty_emb: |reloc|::PageHandle = push_call_1_expr(
+        @mutable tables,
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        embed_fn_sym,
+        h_qty_len_name,
+        |typed_side|::TYPE_U64
+    );
+    let cast_mag_slot: u32 = |exprs|::store_cast(@mutable tables.expressions, |exprs|::TableCastExpression { value: h_qty_emb, target_type: h_nat_tref,.. });
+    let h_mag_nat: |reloc|::PageHandle = push_expr_node(
+        @mutable tables,
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        |exprs|::ExpressionNode::Cast { slot: cast_mag_slot },
+        0u32,
+        |typed_side|::TYPE_U64,
+        |prepared_side|::const_none()
+    );
+    |exprs|::expr_fields_set(@mutable tables.expressions, 2u64, |exprs|::TableStructLiteralField { name: make_src_ident(10u32, 19u32), value: h_mag_nat,.. });
+    tables.expressions.field_count = 3u32;
+    let qty_lit_slot: u32 = |exprs|::store_struct_literal(
+        @mutable tables.expressions,
+        |exprs|::TableStructLiteral {
+            fields: |reloc|::PageHandleSpan { start: make_expr_handle(3u32), count: 1u32 },
+            ..
+        }
+    );
+    let h_qty_lit: |reloc|::PageHandle = push_expr_node(
+        @mutable tables,
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        |exprs|::ExpressionNode::StructLiteral { slot: qty_lit_slot },
+        qty_data_sym,
+        qty_ty,
+        |prepared_side|::const_none()
+    );
+    |exprs|::expr_spans_set(
+        @mutable tables.expressions,
+        (h_qty_lit.arena_index -| 1u32) as u64,
+        |reloc|::SyntaxSourceSpan {
+            source_id: 0u32,
+            span: |reloc|::SyntaxSpan { start: 320u32, end: 380u32 }
+        }
+    );
+
+    // Bind `ensures` clause scope with `base`, `length`, `region`, `part`, and `result`.
+    let result_sym: u32 = register_test_symbol(
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        split_fn_sym,
+        "result",
+        |resolved_side|::KIND_PARAMETER,
+        10u32,
+        region_inst_ty
+    );
+    let part_sym: u32 = register_test_symbol(
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        split_fn_sym,
+        "part",
+        |resolved_side|::KIND_PARAMETER,
+        11u32,
+        region_inst_ty
+    );
+    |sc|::clause_scope_reset(@mutable scope, |sc|::CLAUSE_OWNER_MACHINE_ENSURES, split_fn_sym, 1u32);
+    scope.result_type_id = region_inst_ty;
+    assert_true(|sc|::clause_scope_bind(
+        @mutable scope,
+        |sc|::ClauseBindingRow {
+            symbol_id: base_gp_sym,
+            place_id: base_gp_sym,
+            type_id: |typed_side|::TYPE_ADDRESS,
+            param_position: 0u32,
+            ..
+        }
+    ));
+    assert_true(|sc|::clause_scope_bind(
+        @mutable scope,
+        |sc|::ClauseBindingRow {
+            symbol_id: len_gp_sym,
+            place_id: len_gp_sym,
+            type_id: |typed_side|::TYPE_U64,
+            param_position: 1u32,
+            ..
+        }
+    ));
+    assert_true(|sc|::clause_scope_bind(
+        @mutable scope,
+        |sc|::ClauseBindingRow {
+            symbol_id: split_param_sym,
+            place_id: split_param_sym,
+            type_id: region_inst_ty,
+            param_position: 2u32,
+            ..
+        }
+    ));
+    assert_true(|sc|::clause_scope_bind(
+        @mutable scope,
+        |sc|::ClauseBindingRow {
+            symbol_id: part_sym,
+            place_id: part_sym,
+            type_id: region_inst_ty,
+            param_position: 3u32,
+            ..
+        }
+    ));
+    assert_true(|sc|::clause_scope_bind(
+        @mutable scope,
+        |sc|::ClauseBindingRow {
+            symbol_id: result_sym,
+            place_id: result_sym,
+            type_id: region_inst_ty,
+            param_position: 4u32,
+            is_result: true,
+            ..
+        }
+    ));
+
+    // Helper handles: `old(@region)`, `@result`, `@part`, `old(@result)`.
+    let h_reg_name: |reloc|::PageHandle = push_name_expr(@mutable tables, @mutable resolved, @mutable typed, @mutable prepared, split_param_sym, region_inst_ty);
+    let h_res_name: |reloc|::PageHandle = push_name_expr(@mutable tables, @mutable resolved, @mutable typed, @mutable prepared, result_sym, region_inst_ty);
+    let h_part_name: |reloc|::PageHandle = push_name_expr(@mutable tables, @mutable resolved, @mutable typed, @mutable prepared, part_sym, region_inst_ty);
+    let h_ref_reg: |reloc|::PageHandle = push_expr_node(
+        @mutable tables,
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        |exprs|::ExpressionNode::Borrow {
+            expression: |exprs|::TableBorrowExpression { target: h_reg_name, access: |semantics|::REF_SHARED }
+        },
+        0u32,
+        region_inst_ty,
+        |prepared_side|::const_none()
+    );
+    let h_ref_res: |reloc|::PageHandle = push_expr_node(
+        @mutable tables,
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        |exprs|::ExpressionNode::Borrow {
+            expression: |exprs|::TableBorrowExpression { target: h_res_name, access: |semantics|::REF_SHARED }
+        },
+        0u32,
+        region_inst_ty,
+        |prepared_side|::const_none()
+    );
+    let h_ref_part: |reloc|::PageHandle = push_expr_node(
+        @mutable tables,
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        |exprs|::ExpressionNode::Borrow {
+            expression: |exprs|::TableBorrowExpression { target: h_part_name, access: |semantics|::REF_SHARED }
+        },
+        0u32,
+        region_inst_ty,
+        |prepared_side|::const_none()
+    );
+    let h_old_reg: |reloc|::PageHandle = push_call_1_expr(
+        @mutable tables,
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        old_fn_sym,
+        h_ref_reg,
+        region_inst_ty
+    );
+    let h_old_res: |reloc|::PageHandle = push_call_1_expr(
+        @mutable tables,
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        old_fn_sym,
+        h_ref_res,
+        region_inst_ty
+    );
+
+    // Static type args for `Identity::<IntervalSet<Space>>` and `Identity::<Quantity<Space>>`.
+    let sa_iv: |reloc|::PageHandle = |exprs|::insert_static_argument(@mutable tables.expressions, 1u32, |exprs|::StaticMachineArgument::Name { .. });
+    let sa_qty: |reloc|::PageHandle = |exprs|::insert_static_argument(@mutable tables.expressions, 1u32, |exprs|::StaticMachineArgument::Name { .. });
+    assert_true(sa_iv.arena_index > 0u32 && sa_qty.arena_index > 0u32);
+    assert_true(|typed_side|::ensure_static_len(@mutable typed, tables.expressions.static_count as u64));
+    |typed_side|::static_types_set(@mutable typed, (sa_iv.arena_index -| 1u32) as u64, ivset_ty);
+    |typed_side|::static_types_set(@mutable typed, (sa_qty.arena_index -| 1u32) as u64, qty_ty);
+
+    let span_iv: |reloc|::PageHandleSpan = |reloc|::PageHandleSpan { start: sa_iv, count: 1u32 };
+    let span_qty: |reloc|::PageHandleSpan = |reloc|::PageHandleSpan { start: sa_qty, count: 1u32 };
+    let h_id_iv_head: |reloc|::PageHandle = push_src_name_expr(
+        @mutable tables,
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        make_src_ident(0u32, 5u32),
+        |exprs|::StaticSymbolApplication { arguments: span_iv, .. },
+        identity_sym,
+        math_sort_ty
+    );
+    let h_id_qty_head: |reloc|::PageHandle = push_src_name_expr(
+        @mutable tables,
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        make_src_ident(0u32, 5u32),
+        |exprs|::StaticSymbolApplication { arguments: span_qty, .. },
+        identity_sym,
+        math_sort_ty
+    );
+
+    // Positive twin 2a (`IntervalSet` 1:1): `Identity::<IntervalSet<Space>>(Backed::measure(old(@region)), Backed::measure(@result))`
+    let h_iv_lhs: |reloc|::PageHandle = push_call_1_expr(
+        @mutable tables,
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        iv_proj_sym,
+        h_old_reg,
+        ivset_ty
+    );
+    let h_iv_rhs: |reloc|::PageHandle = push_call_1_expr(
+        @mutable tables,
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        iv_proj_sym,
+        h_ref_res,
+        ivset_ty
+    );
+    let c_id_iv: u32 = |exprs|::store_call(
+        @mutable tables.expressions,
+        |exprs|::TableCallExpression {
+            callee: h_id_iv_head,
+            target_is_static: true,
+            operational_acknowledgement: |semantics|::ack_default(),
+            arguments: push_pair_handle_span(@mutable tables, h_iv_lhs, h_iv_rhs),
+            ..
+        }
+    );
+    let h_id_iv: |reloc|::PageHandle = push_expr_node(
+        @mutable tables,
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        |exprs|::ExpressionNode::Call { slot: c_id_iv },
+        identity_sym,
+        math_sort_ty,
+        |prepared_side|::const_none()
+    );
+    |typed_side|::call_targets_set(@mutable typed, (h_id_iv.arena_index -| 1u32) as u64, identity_sym);
+    let r_iv_ok: |props|::PropLowerResult = |props|::lower_proposition(
+        src_text,
+        @tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @mutable scope,
+        @mutable scratch,
+        @mutable program.symbolic_catalog.contract_props,
+        h_id_iv
+    );
+    assert_true(r_iv_ok.ok && r_iv_ok.prop_id != |sa|::SYMBOLIC_NONE);
+    let p_iv_ok: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@program.symbolic_catalog.contract_props, r_iv_ok.prop_id);
+    assert_true(p_iv_ok.found && p_iv_ok.node.kind == |sa|::PROP_NODE_CONJUNCTION);
+
+    // Positive twin 2b (`Quantity` + `remainder`): `Identity::<Quantity<Space>>(remainder(Count::measure(old(@region)), Count::measure(@part)), Count::measure(@result))`
+    let h_qty_old: |reloc|::PageHandle = push_call_1_expr(
+        @mutable tables,
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        qty_proj_sym,
+        h_old_reg,
+        qty_ty
+    );
+    let h_qty_part: |reloc|::PageHandle = push_call_1_expr(
+        @mutable tables,
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        qty_proj_sym,
+        h_ref_part,
+        qty_ty
+    );
+    let h_qty_res: |reloc|::PageHandle = push_call_1_expr(
+        @mutable tables,
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        qty_proj_sym,
+        h_ref_res,
+        qty_ty
+    );
+    let c_rem_lhs: u32 = |exprs|::store_call(
+        @mutable tables.expressions,
+        |exprs|::TableCallExpression {
+            operational_acknowledgement: |semantics|::ack_default(),
+            arguments: push_pair_handle_span(@mutable tables, h_qty_old, h_qty_part),
+            ..
+        }
+    );
+    let h_rem_lhs: |reloc|::PageHandle = push_expr_node(
+        @mutable tables,
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        |exprs|::ExpressionNode::Call { slot: c_rem_lhs },
+        rem_fn_sym,
+        qty_ty,
+        |prepared_side|::const_none()
+    );
+    |typed_side|::call_targets_set(@mutable typed, (h_rem_lhs.arena_index -| 1u32) as u64, rem_fn_sym);
+    let c_id_qty: u32 = |exprs|::store_call(
+        @mutable tables.expressions,
+        |exprs|::TableCallExpression {
+            callee: h_id_qty_head,
+            target_is_static: true,
+            operational_acknowledgement: |semantics|::ack_default(),
+            arguments: push_pair_handle_span(@mutable tables, h_rem_lhs, h_qty_res),
+            ..
+        }
+    );
+    let h_id_qty: |reloc|::PageHandle = push_expr_node(
+        @mutable tables,
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        |exprs|::ExpressionNode::Call { slot: c_id_qty },
+        identity_sym,
+        math_sort_ty,
+        |prepared_side|::const_none()
+    );
+    |typed_side|::call_targets_set(@mutable typed, (h_id_qty.arena_index -| 1u32) as u64, identity_sym);
+    let r_qty_ok: |props|::PropLowerResult = |props|::lower_proposition(
+        src_text,
+        @tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @mutable scope,
+        @mutable scratch,
+        @mutable program.symbolic_catalog.contract_props,
+        h_id_qty
+    );
+    assert_true(r_qty_ok.ok && r_qty_ok.prop_id != |sa|::SYMBOLIC_NONE);
+    let p_qty_ok: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@program.symbolic_catalog.contract_props, r_qty_ok.prop_id);
+    assert_true(p_qty_ok.found && p_qty_ok.node.kind == |sa|::PROP_NODE_MATH_EQUAL);
+
+    // Negative twin 2a (`old(@result)`): must fail closed with `SYM_LOWER_ERR_INVALID_OLD`.
+    let h_iv_bad_old: |reloc|::PageHandle = push_call_1_expr(
+        @mutable tables,
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        iv_proj_sym,
+        h_old_res,
+        ivset_ty
+    );
+    let c_id_bad_old: u32 = |exprs|::store_call(
+        @mutable tables.expressions,
+        |exprs|::TableCallExpression {
+            callee: h_id_iv_head,
+            target_is_static: true,
+            operational_acknowledgement: |semantics|::ack_default(),
+            arguments: push_pair_handle_span(@mutable tables, h_iv_bad_old, h_iv_rhs),
+            ..
+        }
+    );
+    let h_id_bad_old: |reloc|::PageHandle = push_expr_node(
+        @mutable tables,
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        |exprs|::ExpressionNode::Call { slot: c_id_bad_old },
+        identity_sym,
+        math_sort_ty,
+        |prepared_side|::const_none()
+    );
+    |typed_side|::call_targets_set(@mutable typed, (h_id_bad_old.arena_index -| 1u32) as u64, identity_sym);
+    let r_bad_old: |props|::PropLowerResult = |props|::lower_proposition(
+        src_text,
+        @tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @mutable scope,
+        @mutable scratch,
+        @mutable program.symbolic_catalog.contract_props,
+        h_id_bad_old
+    );
+    assert_true(!r_bad_old.ok && r_bad_old.error_kind == |sc|::SYM_LOWER_ERR_INVALID_OLD);
+
+    // Negative twin 2b (unauthenticated projector): must fail closed with `SYM_LOWER_ERR_UNSUPPORTED_EXPR`.
+    let h_iv_unauth: |reloc|::PageHandle = push_call_1_expr(
+        @mutable tables,
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        unauth_proj_sym,
+        h_old_reg,
+        ivset_ty
+    );
+    let c_id_unauth: u32 = |exprs|::store_call(
+        @mutable tables.expressions,
+        |exprs|::TableCallExpression {
+            callee: h_id_iv_head,
+            target_is_static: true,
+            operational_acknowledgement: |semantics|::ack_default(),
+            arguments: push_pair_handle_span(@mutable tables, h_iv_unauth, h_iv_rhs),
+            ..
+        }
+    );
+    let h_id_unauth: |reloc|::PageHandle = push_expr_node(
+        @mutable tables,
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        |exprs|::ExpressionNode::Call { slot: c_id_unauth },
+        identity_sym,
+        math_sort_ty,
+        |prepared_side|::const_none()
+    );
+    |typed_side|::call_targets_set(@mutable typed, (h_id_unauth.arena_index -| 1u32) as u64, identity_sym);
+    let r_unauth: |props|::PropLowerResult = |props|::lower_proposition(
+        src_text,
+        @tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @mutable scope,
+        @mutable scratch,
+        @mutable program.symbolic_catalog.contract_props,
+        h_id_unauth
+    );
+    assert_true(!r_unauth.ok && r_unauth.error_kind == |sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR);
+
+    // Negative twin 2c (both-sides `remainder`): must fail closed with `SYM_LOWER_ERR_UNSUPPORTED_EXPR`.
+    let c_id_both_rem: u32 = |exprs|::store_call(
+        @mutable tables.expressions,
+        |exprs|::TableCallExpression {
+            callee: h_id_qty_head,
+            target_is_static: true,
+            operational_acknowledgement: |semantics|::ack_default(),
+            arguments: push_pair_handle_span(@mutable tables, h_rem_lhs, h_rem_lhs),
+            ..
+        }
+    );
+    let h_id_both_rem: |reloc|::PageHandle = push_expr_node(
+        @mutable tables,
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        |exprs|::ExpressionNode::Call { slot: c_id_both_rem },
+        identity_sym,
+        math_sort_ty,
+        |prepared_side|::const_none()
+    );
+    |typed_side|::call_targets_set(@mutable typed, (h_id_both_rem.arena_index -| 1u32) as u64, identity_sym);
+    let r_both_rem: |props|::PropLowerResult = |props|::lower_proposition(
+        src_text,
+        @tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @mutable scope,
+        @mutable scratch,
+        @mutable program.symbolic_catalog.contract_props,
+        h_id_both_rem
+    );
+    assert_true(!r_both_rem.ok && r_both_rem.error_kind == |sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR);
+
+    |sc|::symbolic_contract_scratch_release(move scratch);
+    |sc|::clause_scope_release(move scope);
+    |machine_decl|::clause_page_release(move clauses);
+    |machine_decl|::parameter_page_release(move params);
+    |lowered_program|::lowered_program_release(move program);
+    |prepared_side|::prepared_syntax_side_table_release(move prepared);
+    |typed_side|::typed_syntax_side_table_release(move typed);
+    |resolved_side|::resolved_syntax_side_table_release(move resolved);
+    |trees|::syntax_tree_tables_release(move tables);
+}
