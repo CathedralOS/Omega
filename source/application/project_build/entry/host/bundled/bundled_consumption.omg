@@ -121,8 +121,32 @@ machine append(
     let count: u64 = work.count;
     let owned: bool8 = kind == |source_provenance|::UNIT_KIND_TOOLCHAIN_OWNED;
     let skip: u64 = match owned {
-        true -> 14,
-        false -> 0
+        false -> 0,
+        true ->
+            match {
+                path.length > 14 && equal(@path[..14], "language/core/") -> 14,
+                path.length > 9 && equal(@path[..9], "compiler/") -> 9,
+                path.length > 6 && equal(@path[..6], "build/") -> 6,
+                _ -> 0
+            }
+    };
+    let ns_offset: u64 = match owned {
+        false -> 0,
+        true ->
+            match skip {
+                14 -> 9,
+                _ -> 0
+            }
+    };
+    let ns_len: u64 = match owned {
+        false -> 0,
+        true ->
+            match skip {
+                14 -> 4,
+                9 -> 8,
+                6 -> 5,
+                _ -> 0
+            }
     };
     let outcome: bool8 = match {
         base > work.names.length || start > work.segments.length || count > work.rows.length -> false,
@@ -134,8 +158,8 @@ machine append(
             let rows: @mutable [|source_provenance|::ConsumedSourceUnitRow] = |dynamic_buffer|::as_mut_slice::<|source_provenance|::ConsumedSourceUnitRow>(@mutable work.rows);
             match {
                 base > names.length || path.length > names.length - base || count >= rows.length -> false,
+                owned && skip == 0 -> false,
                 path.length <= skip -> false,
-                owned && !equal(@path[..skip], "language/core/") -> false,
                 _ -> {
                     let copied: |views|::SliceCopyResult = |views|::view_copy_slice(
                         path,
@@ -164,8 +188,8 @@ machine append(
                                         has_package: kind == |source_provenance|::UNIT_KIND_PACKAGE_AUTHORED,
                                         package_digest: key,
                                         has_namespace: owned,
-                                        ns_start: base +| 9,
-                                        ns_len: 4,
+                                        ns_start: base +| ns_offset,
+                                        ns_len: ns_len,
                                         seg_start: start,
                                         seg_len: parts.count,
                                         byte_count: body.length,
