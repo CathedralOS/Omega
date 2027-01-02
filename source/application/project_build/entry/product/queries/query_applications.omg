@@ -8,6 +8,7 @@ use {compiler_foundation}/semantic-records/source/source_records.omg as records;
 use {psi_application_identity}/encoding.omg;
 use {source_admission}/custody.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/storage/relocation.omg as syntax;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/types/types.omg;
@@ -36,6 +37,24 @@ public machine parameter(
     parameter_reason(file, source, reference, generation, qualified, tables, product, typed, expected, output, writer).span
 }
 
+const ENCODE_WORK_CAP: u64 = 64u64;
+const ENCODE_FUEL_CAP: u64 = 256u64;
+const GENERIC_ARG_CAP: u32 = 32u32;
+
+const FRAME_ENCODE_TYPE: u8 = 1u8;
+const FRAME_CLOSE_PAREN: u8 = 2u8;
+const FRAME_CLOSE_REF: u8 = 3u8;
+const FRAME_CLOSE_CONSTRAINED: u8 = 4u8;
+const FRAME_GENERIC_ARG: u8 = 5u8;
+
+data EncodeFrame [copy] {
+    kind: u8;
+    reference: |syntax|::PageHandle;
+    expected: u32;
+    constraints: |syntax|::PageHandleSpan;
+    lifetime: |ids|::Identifier;
+}
+
 public machine parameter_reason(
     file: @|custody|::SourceFile,
     source: @[u8],
@@ -51,67 +70,84 @@ public machine parameter_reason(
 ) -> ParamResult
     reaches |virtual_memory|::OsPageMemory
 {
+    mutable regions: |nominal_type|::RegionTable = |nominal_type|::region_table_empty();
+    let empty_lifetimes: |syntax|::PageHandleSpan = |syntax|::PageHandleSpan { .. };
+    parameter_reason_with_regions(
+        file,
+        source,
+        reference,
+        generation,
+        qualified,
+        tables,
+        product,
+        typed,
+        expected,
+        false,
+        empty_lifetimes,
+        @mutable regions,
+        output,
+        writer
+    )
+}
+
+public machine parameter_reason_with_regions(
+    file: @|custody|::SourceFile,
+    source: @[u8],
+    reference: |syntax|::PageHandle,
+    generation: u32,
+    qualified: bool8,
+    tables: @|trees|::SyntaxTreeTables,
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|typing|::TypedSyntaxSideTable,
+    expected: u32,
+    enforce_declared: bool8,
+    declared_lifetimes: |syntax|::PageHandleSpan,
+    regions: @mutable |nominal_type|::RegionTable,
+    output: @mutable [u8],
+    writer: @mutable |encoding|::Writer
+) -> ParamResult
+    reaches |virtual_memory|::OsPageMemory
+{
     let empty: |records|::ByteSpan = |records|::ByteSpan { .. };
-    let index: u64 = (reference.arena_index as u64) -| 1;
-    let outcome: ParamResult = match {
-        reference.arena_index == 0 || generation == 0 || reference.generation != generation || index >= tables.type_references.count || index >= tables.type_references.nodes.length ->
-            ParamResult { span: empty, err: 1u8 },
-        index >= typed.type_ref_types.length || |typing|::type_ref_types_get(typed, index) != expected -> ParamResult { span: empty, err: 2u8 },
-        _ -> {
-            match |types|::tref_nodes_get(@tables.type_references, index) {
-                |types|::TypeReferenceNode::Constrained { base_type, constraints } -> {
-                    let start: u64 = writer.length;
-                    |encoding|::append(output, writer, "constrained(");
-                    let base: Base = simple(file, base_type, generation, qualified, tables, product, typed, expected, output, writer);
-                    let carrier: u32 = base.carrier;
-                    match {
-                        base.spelling.len == 0 -> ParamResult { span: empty, err: 3u8 },
-                        carrier == 0 -> ParamResult { span: empty, err: 4u8 },
-                        !|domains|::append(file, source, product, @tables.type_references, generation, carrier, qualified, constraints, output, writer) ->
-                            ParamResult { span: empty, err: 5u8 },
-                        _ -> {
-                            |encoding|::append(output, writer, ")");
-                            match writer.ok {
-                                true -> ParamResult {
-                                        span: |records|::ByteSpan { start: start, len: writer.length -| start },
-                                        err: 0u8
-                                    },
-                                false -> ParamResult { span: empty, err: 6u8 }
-                            }
-                        }
-                    }
-                },
-                |types|::TypeReferenceNode::Generic { lifetime_arguments, arguments,.. } -> {
-                    let applied: |nominal_type|::ParamResult = |nominal_type|::lifetime_application(
-                        file,
-                        source,
-                        reference,
-                        generation,
-                        lifetime_arguments,
-                        arguments,
-                        tables,
-                        product,
-                        typed,
-                        expected,
-                        output,
-                        writer
-                    );
-                    match applied.span.len == 0 {
-                        true -> ParamResult { span: empty, err: 30u8 +| applied.err },
-                        false -> ParamResult { span: applied.span, err: 0u8 }
-                    }
-                },
-                _ -> {
-                    let right: Base = simple(file, reference, generation, qualified, tables, product, typed, expected, output, writer);
-                    match right.spelling.len == 0 {
-                        true -> ParamResult { span: empty, err: 10u8 +| right.err },
-                        false -> ParamResult { span: right.spelling, err: 0u8 }
-                    }
-                }
-            }
-        }
+    let start: u64 = writer.length;
+    mutable work: [EncodeFrame; ENCODE_WORK_CAP];
+    work[0] = EncodeFrame {
+        kind: FRAME_ENCODE_TYPE,
+        reference: reference,
+        expected: expected,
+        constraints: |syntax|::PageHandleSpan { .. },
+        lifetime: |ids|::ident_missing()
     };
-    outcome
+    mutable carrier: u32 = 0u32;
+    let err: u8 = run_encode_stack(
+        file,
+        source,
+        generation,
+        qualified,
+        tables,
+        product,
+        typed,
+        enforce_declared,
+        declared_lifetimes,
+        regions,
+        @mutable work[..],
+        1u64,
+        @mutable carrier,
+        ENCODE_FUEL_CAP,
+        output,
+        writer
+    );
+    let code: u8 = match err == 0u8 {
+        true -> 6u8,
+        false -> err
+    };
+    transition err != 0u8 || !writer.ok {
+        true -> ParamResult { span: empty, err: code },
+        false -> ParamResult {
+                span: |records|::ByteSpan { start: start, len: writer.length -| start },
+                err: 0u8
+            }
+    }
 }
 
 // An installed alias expands into a data application and one constant
@@ -274,12 +310,87 @@ public machine simple_with_carrier(
     expected: u32,
     output: @mutable [u8],
     writer: @mutable |encoding|::Writer
-) -> CarrierEncoding {
-    let base: Base = simple(file, reference, generation, qualified, tables, product, typed, expected, output, writer);
-    CarrierEncoding {
-        carrier: base.carrier,
-        spelling: base.spelling,
-        err: base.err
+) -> CarrierEncoding
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable regions: |nominal_type|::RegionTable = |nominal_type|::region_table_empty();
+    let empty_lifetimes: |syntax|::PageHandleSpan = |syntax|::PageHandleSpan { .. };
+    simple_with_carrier_and_regions(
+        file,
+        "",
+        reference,
+        generation,
+        qualified,
+        tables,
+        product,
+        typed,
+        expected,
+        false,
+        empty_lifetimes,
+        @mutable regions,
+        output,
+        writer
+    )
+}
+
+public machine simple_with_carrier_and_regions(
+    file: @|custody|::SourceFile,
+    source: @[u8],
+    reference: |syntax|::PageHandle,
+    generation: u32,
+    qualified: bool8,
+    tables: @|trees|::SyntaxTreeTables,
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|typing|::TypedSyntaxSideTable,
+    expected: u32,
+    enforce_declared: bool8,
+    declared_lifetimes: |syntax|::PageHandleSpan,
+    regions: @mutable |nominal_type|::RegionTable,
+    output: @mutable [u8],
+    writer: @mutable |encoding|::Writer
+) -> CarrierEncoding
+    reaches |virtual_memory|::OsPageMemory
+{
+    let empty: |records|::ByteSpan = |records|::ByteSpan { .. };
+    let start: u64 = writer.length;
+    mutable work: [EncodeFrame; ENCODE_WORK_CAP];
+    work[0] = EncodeFrame {
+        kind: FRAME_ENCODE_TYPE,
+        reference: reference,
+        expected: expected,
+        constraints: |syntax|::PageHandleSpan { .. },
+        lifetime: |ids|::ident_missing()
+    };
+    mutable carrier: u32 = 0u32;
+    let err: u8 = run_encode_stack(
+        file,
+        source,
+        generation,
+        qualified,
+        tables,
+        product,
+        typed,
+        enforce_declared,
+        declared_lifetimes,
+        regions,
+        @mutable work[..],
+        1u64,
+        @mutable carrier,
+        ENCODE_FUEL_CAP,
+        output,
+        writer
+    );
+    let code: u8 = match err == 0u8 {
+        true -> 10u8,
+        false -> err
+    };
+    transition err != 0u8 || !writer.ok {
+        true -> CarrierEncoding { carrier: 0u32, spelling: empty, err: code },
+        false -> CarrierEncoding {
+                carrier: carrier,
+                spelling: |records|::ByteSpan { start: start, len: writer.length -| start },
+                err: 0u8
+            }
     }
 }
 
@@ -289,7 +400,99 @@ data Base [copy] {
     err: u8;
 }
 
-machine simple(
+machine append_lifetime_arguments(
+    file: @|custody|::SourceFile,
+    source: @[u8],
+    generation: u32,
+    tables: @|trees|::SyntaxTreeTables,
+    enforce_declared: bool8,
+    declared_lifetimes: |syntax|::PageHandleSpan,
+    regions: @mutable |nominal_type|::RegionTable,
+    index: u64,
+    end: u64,
+    output: @mutable [u8],
+    writer: @mutable |encoding|::Writer
+) -> bool8
+    requires index <= end && end <= tables.type_references.lifetimes.length
+    terminates by end - index
+{
+    let outcome: bool8 = match {
+        !writer.ok -> false,
+        index >= end -> true,
+        _ -> {
+            let lifetime_ident: |ids|::Identifier = |types|::tref_lifetimes_get(@tables.type_references, index);
+            let ord: |nominal_type|::RegionOrdinal = |nominal_type|::resolve_region_ordinal(
+                file,
+                source,
+                generation,
+                tables,
+                enforce_declared,
+                declared_lifetimes,
+                lifetime_ident,
+                regions
+            );
+            match ord.valid {
+                false -> false,
+                true -> {
+                    |encoding|::append(output, writer, ",");
+                    match |nominal_type|::append_schema_region(output, writer, ord.ordinal) {
+                        false -> false,
+                        true ->
+                            append_lifetime_arguments(
+                                file,
+                                source,
+                                generation,
+                                tables,
+                                enforce_declared,
+                                declared_lifetimes,
+                                regions,
+                                index + 1u64,
+                                end,
+                                output,
+                                writer
+                            )
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine push_generic_arg_frames(
+    tables: @|trees|::SyntaxTreeTables,
+    typed: @|typing|::TypedSyntaxSideTable,
+    arg_start: u64,
+    pool_start: u64,
+    remaining: u32,
+    work: @mutable [EncodeFrame],
+    top: u64
+) -> u64
+    requires top <= work.length
+    terminates by remaining
+{
+    let offset: u64 = (remaining -| 1u32) as u64;
+    let arg_slot: u64 = arg_start +| offset;
+    let pool_slot: u64 = pool_start +| offset;
+    let outcome: u64 = match {
+        remaining == 0u32 -> top,
+        top >= work.length || arg_slot >= tables.type_references.argument_count || arg_slot >= tables.type_references.arguments.length || pool_slot >= (typed.pool.args_count as u64) || pool_slot >= typed.pool.args.length ->
+            ENCODE_WORK_CAP + 1u64,
+        _ -> {
+            work[top] = EncodeFrame {
+                kind: FRAME_GENERIC_ARG,
+                reference: |types|::tref_arguments_get(@tables.type_references, arg_slot),
+                expected: |typing|::pool_args_get(@typed.pool, pool_slot),
+                constraints: |syntax|::PageHandleSpan { .. },
+                lifetime: |ids|::ident_missing()
+            };
+            push_generic_arg_frames(tables, typed, arg_start, pool_start, remaining - 1u32, work, top + 1u64)
+        }
+    };
+    outcome
+}
+
+machine encode_leaf_or_alias(
     file: @|custody|::SourceFile,
     reference: |syntax|::PageHandle,
     generation: u32,
@@ -301,7 +504,7 @@ machine simple(
     output: @mutable [u8],
     writer: @mutable |encoding|::Writer
 ) -> Base {
-    let index: u64 = (reference.arena_index as u64) -| 1;
+    let index: u64 = (reference.arena_index as u64) -| 1u64;
     let kind: u8 = |typing|::type_kind(@typed.pool, expected);
     let absent: Base = Base { .. };
     let outcome: Base = match {
@@ -320,40 +523,40 @@ machine simple(
             );
             let carrier: u32 = match kind == |typing|::TY_KIND_DATA {
                 true -> |typing|::type_data_a(@typed.pool, expected),
-                false -> 0
+                false -> 0u32
             };
-            let entry: u8 = match value.span.len == 0 {
+            let entry: u8 = match value.span.len == 0u64 {
                 true -> 20u8 +| value.err,
                 false -> 0u8
             };
             Base { carrier: carrier, spelling: value.span, err: entry }
         },
         !file.has_package_identity || !|provenance|::package_key_is_valid(file.package_identity) || file.origin != |custody|::SOURCE_ORIGIN_USER || file.dependency_scope != |provenance|::DEP_SCOPE_PRODUCT ->
-            Base { carrier: 0, spelling: absent.spelling, err: 2u8 },
-        reference.arena_index == 0 || reference.generation != generation || index >= tables.type_references.count || index >= tables.type_references.nodes.length ->
-            Base { carrier: 0, spelling: absent.spelling, err: 3u8 },
+            Base { carrier: 0u32, spelling: absent.spelling, err: 2u8 },
+        reference.arena_index == 0u32 || reference.generation != generation || index >= tables.type_references.count || index >= tables.type_references.nodes.length ->
+            Base { carrier: 0u32, spelling: absent.spelling, err: 3u8 },
         !(|types|::tref_nodes_get(@tables.type_references, index) in |types|::TypeReferenceNode::Named) || index >= product.type_syms.length || index >= typed.type_ref_types.length || |typing|::type_ref_types_get(typed, index) != expected ->
-            Base { carrier: 0, spelling: absent.spelling, err: 4u8 },
+            Base { carrier: 0u32, spelling: absent.spelling, err: 4u8 },
         _ -> {
             let alias: u32 = |symbols|::type_syms_get(product, index);
-            let slot: u64 = (alias as u64) -| 1;
+            let slot: u64 = (alias as u64) -| 1u64;
             match {
                 alias <= |symbols|::ROOT_SYMBOL || alias > product.symbol_count || slot >= |symbols|::SYMBOL_HANDLE_LIMIT || slot >= typed.sym_types.length || slot >= typed.provider_alias_targets.length || slot >= typed.direct_provider_targets.length ->
-                    Base { carrier: 0, spelling: absent.spelling, err: 5u8 },
-                |typing|::direct_provider_targets_get(typed, slot) != 0 || |symbols|::symbol_kind_get(product, slot) != |symbols|::KIND_TYPE_ALIAS || |symbols|::symbol_decl_index_get(product, slot) == |symbols|::NO_ROOT_DECLARATION || |typing|::sym_types_get(typed, slot) != expected ->
-                    Base { carrier: 0, spelling: absent.spelling, err: 6u8 },
-                |symbols|::type_parameters_get(product, slot).count != 0 || |symbols|::generic_binders_get(product, slot).lifetimes != 0 || |nominal_type|::filename(file, product, |symbols|::symbol_parent_get(product, slot)) == 0 ->
-                    Base { carrier: 0, spelling: absent.spelling, err: 7u8 },
+                    Base { carrier: 0u32, spelling: absent.spelling, err: 5u8 },
+                |typing|::direct_provider_targets_get(typed, slot) != 0u32 || |symbols|::symbol_kind_get(product, slot) != |symbols|::KIND_TYPE_ALIAS || |symbols|::symbol_decl_index_get(product, slot) == |symbols|::NO_ROOT_DECLARATION || |typing|::sym_types_get(typed, slot) != expected ->
+                    Base { carrier: 0u32, spelling: absent.spelling, err: 6u8 },
+                |symbols|::type_parameters_get(product, slot).count != 0u32 || |symbols|::generic_binders_get(product, slot).lifetimes != 0u32 || |nominal_type|::filename(file, product, |symbols|::symbol_parent_get(product, slot)) == 0u32 ->
+                    Base { carrier: 0u32, spelling: absent.spelling, err: 7u8 },
                 _ -> {
                     let template: u32 = |typing|::provider_alias_targets_get(typed, slot);
-                    let at: u64 = (template as u64) -| 1;
+                    let at: u64 = (template as u64) -| 1u64;
                     let subject: u32 = checked_subject(product, typed, expected, template);
                     let start: u64 = writer.length;
                     match {
-                        subject == 0 -> Base { carrier: 0, spelling: absent.spelling, err: 8u8 },
-                        at >= product.provider_aliases.length -> Base { carrier: 0, spelling: absent.spelling, err: 9u8 },
+                        subject == 0u32 -> Base { carrier: 0u32, spelling: absent.spelling, err: 8u8 },
+                        at >= product.provider_aliases.length -> Base { carrier: 0u32, spelling: absent.spelling, err: 9u8 },
                         !expansion(file, product, |symbols|::provider_aliases_get(product, at), subject, qualified, output, writer) ->
-                            Base { carrier: 0, spelling: absent.spelling, err: 10u8 },
+                            Base { carrier: 0u32, spelling: absent.spelling, err: 10u8 },
                         _ -> Base {
                                 carrier: subject,
                                 spelling: |records|::ByteSpan { start: start, len: writer.length -| start },
@@ -365,4 +568,407 @@ machine simple(
         }
     };
     outcome
+}
+
+data GenericPushOutcome [copy] {
+    err: u8;
+    carrier: u32;
+    next_top: u64;
+}
+
+machine begin_generic_data(
+    file: @|custody|::SourceFile,
+    source: @[u8],
+    index: u64,
+    lifetime_arguments: |syntax|::PageHandleSpan,
+    arguments: |syntax|::PageHandleSpan,
+    generation: u32,
+    tables: @|trees|::SyntaxTreeTables,
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|typing|::TypedSyntaxSideTable,
+    expected: u32,
+    enforce_declared: bool8,
+    declared_lifetimes: |syntax|::PageHandleSpan,
+    regions: @mutable |nominal_type|::RegionTable,
+    work: @mutable [EncodeFrame],
+    top: u64,
+    output: @mutable [u8],
+    writer: @mutable |encoding|::Writer
+) -> GenericPushOutcome
+    requires top <= work.length
+{
+    let fail_invalid: GenericPushOutcome = GenericPushOutcome { err: 38u8, carrier: 0u32, next_top: top };
+    let symbol: u32 = match index < product.type_syms.length {
+        true -> |symbols|::type_syms_get(product, index),
+        false -> 0u32
+    };
+    let slot: u64 = (symbol as u64) -| 1u64;
+    let lt_start: u64 = (lifetime_arguments.start.arena_index as u64) -| 1u64;
+    let lt_end: u64 = lt_start + (lifetime_arguments.count as u64);
+    let arg_start: u64 = (arguments.start.arena_index as u64) -| 1u64;
+    let arg_end: u64 = arg_start + (arguments.count as u64);
+    let pool_start: u64 = |typing|::type_data_b(@typed.pool, expected) as u64;
+    let pool_count: u32 = |typing|::type_data_c(@typed.pool, expected);
+    let pool_end: u64 = pool_start + (pool_count as u64);
+    let outcome: GenericPushOutcome = match {
+        !file.has_package_identity || !|provenance|::package_key_is_valid(file.package_identity) || file.origin != |custody|::SOURCE_ORIGIN_USER || file.dependency_scope != |provenance|::DEP_SCOPE_PRODUCT ->
+            GenericPushOutcome { err: 31u8, carrier: 0u32, next_top: top },
+        |typing|::type_kind(@typed.pool, expected) != |typing|::TY_KIND_GENERIC_INSTANCE || index >= product.type_syms.length -> fail_invalid,
+        symbol <= |symbols|::ROOT_SYMBOL || symbol > product.symbol_count || slot >= |symbols|::SYMBOL_HANDLE_LIMIT || slot >= typed.sym_types.length || slot >= typed.data_parameters.length ->
+            GenericPushOutcome { err: 35u8, carrier: 0u32, next_top: top },
+        |symbols|::symbol_kind_get(product, slot) != |symbols|::KIND_DATA || |symbols|::symbol_decl_index_get(product, slot) == |symbols|::NO_ROOT_DECLARATION || |typing|::type_data_a(@typed.pool, expected) != symbol ->
+            GenericPushOutcome { err: 36u8, carrier: 0u32, next_top: top },
+        _ -> {
+            let expected_lifetimes: u32 = |symbols|::data_lifetime_count_get(product, slot);
+            let expected_type_params: u32 = |symbols|::type_parameters_get(product, slot).count;
+            let typed_params: |typing|::DataParameters = |typing|::data_parameters_get(typed, slot);
+            let lt_bounds_ok: bool8 = lifetime_arguments.count == 0u32 || (lifetime_arguments.start.arena_index != 0u32 && lifetime_arguments.start.generation == generation
+                && lt_end <= tables.type_references.lifetime_count && lt_end <= tables.type_references.lifetimes.length);
+            let lifetime_arity_ok: bool8 = typed_params.lifetimes == expected_lifetimes && (lifetime_arguments.count == expected_lifetimes || (lifetime_arguments.count == 0u32
+                && arguments.count > 0u32));
+            let args_shape_ok: bool8 = match arguments.count == 0u32 {
+                true -> lifetime_arguments.count > 0u32 && expected_type_params == 0u32 && typed_params.arguments == 0u32 && pool_count == 0u32,
+                false ->
+                    arguments.count <= GENERIC_ARG_CAP && expected_type_params == arguments.count && typed_params.arguments == arguments.count
+                        && pool_count == arguments.count && |symbols|::generic_binders_get(product, slot).plain_types && arguments.start.arena_index != 0u32
+                        && arguments.start.generation == generation && arg_end <= tables.type_references.argument_count && arg_end <= tables.type_references.arguments.length
+                        && pool_end <= (typed.pool.args_count as u64) && pool_end <= typed.pool.args.length
+            };
+            let file_id: u32 = |nominal_type|::filename(file, product, |symbols|::symbol_parent_get(product, slot));
+            let needed_frames: u64 = 1u64 + (arguments.count as u64);
+            match {
+                !lt_bounds_ok || !lifetime_arity_ok || !args_shape_ok || file_id == 0u32 || needed_frames > work.length - top ->
+                    GenericPushOutcome { err: 37u8, carrier: 0u32, next_top: top },
+                _ -> {
+                    let header_ok: bool8 = |nominal_type|::write_head(
+                        file,
+                        |symbols|::name_path(@product.names, file_id),
+                        |symbols|::name_path(@product.names, |symbols|::symbol_name_get(product, slot)),
+                        "generic(",
+                        output,
+                        writer
+                    );
+                    let lifetimes_ok: bool8 = match header_ok {
+                        false -> false,
+                        true ->
+                            match lifetime_arguments.count == 0u32 {
+                                true -> true,
+                                false ->
+                                    append_lifetime_arguments(
+                                        file,
+                                        source,
+                                        generation,
+                                        tables,
+                                        enforce_declared,
+                                        declared_lifetimes,
+                                        regions,
+                                        lt_start,
+                                        lt_end,
+                                        output,
+                                        writer
+                                    )
+                            }
+                    };
+                    match lifetimes_ok && writer.ok {
+                        false -> GenericPushOutcome { err: 39u8, carrier: 0u32, next_top: top },
+                        true -> {
+                            work[top] = EncodeFrame {
+                                kind: FRAME_CLOSE_PAREN,
+                                reference: |syntax|::PageHandle { .. },
+                                expected: 0u32,
+                                constraints: |syntax|::PageHandleSpan { .. },
+                                lifetime: |ids|::ident_missing()
+                            };
+                            let after_args: u64 = push_generic_arg_frames(tables, typed, arg_start, pool_start, arguments.count, work, top + 1u64);
+                            match after_args > work.length {
+                                true -> GenericPushOutcome { err: 39u8, carrier: 0u32, next_top: top },
+                                false -> GenericPushOutcome { err: 0u8, carrier: symbol, next_top: after_args }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+data StepOutcome [copy] {
+    err: u8;
+    next_top: u64;
+}
+
+machine step_encode_frame(
+    file: @|custody|::SourceFile,
+    source: @[u8],
+    generation: u32,
+    qualified: bool8,
+    tables: @|trees|::SyntaxTreeTables,
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|typing|::TypedSyntaxSideTable,
+    enforce_declared: bool8,
+    declared_lifetimes: |syntax|::PageHandleSpan,
+    regions: @mutable |nominal_type|::RegionTable,
+    work: @mutable [EncodeFrame],
+    top: u64,
+    carrier: @mutable u32,
+    output: @mutable [u8],
+    writer: @mutable |encoding|::Writer
+) -> StepOutcome
+    requires top > 0u64 && top <= work.length
+    reaches |virtual_memory|::OsPageMemory
+{
+    let next_top: u64 = top - 1u64;
+    let frame: EncodeFrame = work[next_top];
+    let outcome: StepOutcome = match {
+        frame.kind == FRAME_CLOSE_PAREN -> {
+            |encoding|::append(output, writer, ")");
+            StepOutcome { err: 0u8, next_top: next_top }
+        },
+        frame.kind == FRAME_CLOSE_REF -> {
+            let close_ok: bool8 = match frame.lifetime.kind == |ids|::IDENT_KIND_MISSING {
+                true -> {
+                    match qualified {
+                        true -> |encoding|::append(output, writer, ",elided-region)"),
+                        false -> |encoding|::append(output, writer, ")")
+                    };
+                    writer.ok
+                },
+                false -> {
+                    let ord: |nominal_type|::RegionOrdinal = |nominal_type|::resolve_region_ordinal(
+                        file,
+                        source,
+                        generation,
+                        tables,
+                        enforce_declared,
+                        declared_lifetimes,
+                        frame.lifetime,
+                        regions
+                    );
+                    match ord.valid {
+                        false -> false,
+                        true -> {
+                            |encoding|::append(output, writer, ",");
+                            let appended: bool8 = |nominal_type|::append_schema_region(output, writer, ord.ordinal);
+                            |encoding|::append(output, writer, ")");
+                            appended && writer.ok
+                        }
+                    }
+                }
+            };
+            match close_ok {
+                false -> StepOutcome { err: 6u8, next_top: next_top },
+                true -> StepOutcome { err: 0u8, next_top: next_top }
+            }
+        },
+        frame.kind == FRAME_CLOSE_CONSTRAINED -> {
+            let domain_err: u8 = match {
+                $carrier == 0u32 -> 4u8,
+                !|domains|::append(file, source, product, @tables.type_references, generation, $carrier, qualified, frame.constraints, output, writer) -> 5u8,
+                _ -> {
+                    |encoding|::append(output, writer, ")");
+                    match writer.ok {
+                        true -> 0u8,
+                        false -> 6u8
+                    }
+                }
+            };
+            StepOutcome { err: domain_err, next_top: next_top }
+        },
+        frame.kind == FRAME_GENERIC_ARG -> {
+            |encoding|::append(output, writer, ",");
+            work[next_top] = EncodeFrame {
+                kind: FRAME_ENCODE_TYPE,
+                reference: frame.reference,
+                expected: frame.expected,
+                constraints: |syntax|::PageHandleSpan { .. },
+                lifetime: |ids|::ident_missing()
+            };
+            StepOutcome { err: 0u8, next_top: next_top + 1u64 }
+        },
+        frame.kind == FRAME_ENCODE_TYPE -> {
+            let reference: |syntax|::PageHandle = frame.reference;
+            let expected: u32 = frame.expected;
+            let index: u64 = (reference.arena_index as u64) -| 1u64;
+            match {
+                reference.arena_index == 0u32 || generation == 0u32 || reference.generation != generation || index >= tables.type_references.count || index >= tables.type_references.nodes.length ->
+                    StepOutcome { err: 1u8, next_top: next_top },
+                index >= typed.type_ref_types.length || |typing|::type_ref_types_get(typed, index) != expected -> StepOutcome { err: 2u8, next_top: next_top },
+                _ ->
+                    match |types|::tref_nodes_get(@tables.type_references, index) {
+                        |types|::TypeReferenceNode::Constrained { base_type, constraints } -> {
+                            match 2u64 > work.length - next_top {
+                                true -> StepOutcome { err: 3u8, next_top: next_top },
+                                false -> {
+                                    |encoding|::append(output, writer, "constrained(");
+                                    work[next_top] = EncodeFrame {
+                                        kind: FRAME_CLOSE_CONSTRAINED,
+                                        reference: |syntax|::PageHandle { .. },
+                                        expected: 0u32,
+                                        constraints: constraints,
+                                        lifetime: |ids|::ident_missing()
+                                    };
+                                    work[next_top + 1u64] = EncodeFrame {
+                                        kind: FRAME_ENCODE_TYPE,
+                                        reference: base_type,
+                                        expected: expected,
+                                        constraints: |syntax|::PageHandleSpan { .. },
+                                        lifetime: |ids|::ident_missing()
+                                    };
+                                    StepOutcome { err: 0u8, next_top: next_top + 2u64 }
+                                }
+                            }
+                        },
+                        |types|::TypeReferenceNode::Reference { referee, access, lifetime } -> {
+                            let mode: u32 = access as u32;
+                            let valid_mode: bool8 = mode == |typing|::REF_ACCESS_SHARED || mode == |typing|::REF_ACCESS_MUTABLE || mode == |typing|::REF_ACCESS_WRITE_ONLY;
+                            let expected_ok: bool8 = |typing|::type_kind(@typed.pool, expected) == |typing|::TY_KIND_REFERENCE && |typing|::type_data_b(
+                                @typed.pool,
+                                expected
+                            ) == mode && |typing|::type_data_c(@typed.pool, expected) == 0u32;
+                            match !valid_mode || !expected_ok || 2u64 > work.length - next_top {
+                                true -> StepOutcome { err: 1u8, next_top: next_top },
+                                false -> {
+                                    match {
+                                        mode == |typing|::REF_ACCESS_MUTABLE -> |encoding|::append(output, writer, "ref-mut("),
+                                        mode == |typing|::REF_ACCESS_WRITE_ONLY -> |encoding|::append(output, writer, "ref-write("),
+                                        _ -> |encoding|::append(output, writer, "ref(")
+                                    };
+                                    work[next_top] = EncodeFrame {
+                                        kind: FRAME_CLOSE_REF,
+                                        reference: |syntax|::PageHandle { .. },
+                                        expected: 0u32,
+                                        constraints: |syntax|::PageHandleSpan { .. },
+                                        lifetime: lifetime
+                                    };
+                                    work[next_top + 1u64] = EncodeFrame {
+                                        kind: FRAME_ENCODE_TYPE,
+                                        reference: referee,
+                                        expected: |typing|::type_data_a(@typed.pool, expected),
+                                        constraints: |syntax|::PageHandleSpan { .. },
+                                        lifetime: |ids|::ident_missing()
+                                    };
+                                    StepOutcome { err: 0u8, next_top: next_top + 2u64 }
+                                }
+                            }
+                        },
+                        |types|::TypeReferenceNode::Generic { lifetime_arguments, arguments,.. } -> {
+                            let pushed: GenericPushOutcome = begin_generic_data(
+                                file,
+                                source,
+                                index,
+                                lifetime_arguments,
+                                arguments,
+                                generation,
+                                tables,
+                                product,
+                                typed,
+                                expected,
+                                enforce_declared,
+                                declared_lifetimes,
+                                regions,
+                                work,
+                                next_top,
+                                output,
+                                writer
+                            );
+                            let push_err: u8 = match pushed.err == 0u8 {
+                                true -> 39u8,
+                                false -> pushed.err
+                            };
+                            match pushed.err != 0u8 || pushed.next_top > work.length {
+                                true -> StepOutcome { err: push_err, next_top: next_top },
+                                false -> {
+                                    $carrier = pushed.carrier;
+                                    StepOutcome { err: 0u8, next_top: pushed.next_top }
+                                }
+                            }
+                        },
+                        _ -> {
+                            let leaf: Base = encode_leaf_or_alias(file, reference, generation, qualified, tables, product, typed, expected, output, writer);
+                            match leaf.spelling.len == 0u64 {
+                                true -> StepOutcome { err: 10u8 +| leaf.err, next_top: next_top },
+                                false -> {
+                                    $carrier = leaf.carrier;
+                                    StepOutcome { err: 0u8, next_top: next_top }
+                                }
+                            }
+                        }
+                    }
+            }
+        },
+        _ -> StepOutcome { err: 1u8, next_top: next_top }
+    };
+    outcome
+}
+
+machine run_encode_stack(
+    file: @|custody|::SourceFile,
+    source: @[u8],
+    generation: u32,
+    qualified: bool8,
+    tables: @|trees|::SyntaxTreeTables,
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|typing|::TypedSyntaxSideTable,
+    enforce_declared: bool8,
+    declared_lifetimes: |syntax|::PageHandleSpan,
+    regions: @mutable |nominal_type|::RegionTable,
+    work: @mutable [EncodeFrame],
+    top: u64,
+    carrier: @mutable u32,
+    fuel: u64,
+    output: @mutable [u8],
+    writer: @mutable |encoding|::Writer
+) -> u8
+    requires top <= work.length
+    reaches |virtual_memory|::OsPageMemory
+    terminates by fuel
+{
+    let step: StepOutcome = match {
+        !writer.ok -> StepOutcome { err: 6u8, next_top: top },
+        top == 0u64 -> StepOutcome { err: 0u8, next_top: 0u64 },
+        fuel == 0u64 -> StepOutcome { err: 20u8, next_top: top },
+        _ ->
+            step_encode_frame(
+                file,
+                source,
+                generation,
+                qualified,
+                tables,
+                product,
+                typed,
+                enforce_declared,
+                declared_lifetimes,
+                regions,
+                work,
+                top,
+                carrier,
+                output,
+                writer
+            )
+    };
+    transition {
+        step.err != 0u8 -> step.err,
+        top == 0u64 -> 0u8,
+        step.next_top > work.length -> 20u8,
+        _ ->
+            run_encode_stack(
+                file,
+                source,
+                generation,
+                qualified,
+                tables,
+                product,
+                typed,
+                enforce_declared,
+                declared_lifetimes,
+                regions,
+                work,
+                step.next_top,
+                carrier,
+                fuel - 1u64,
+                output,
+                writer
+            )
+    }
 }

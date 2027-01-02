@@ -2093,3 +2093,788 @@ public machine test_file_qualified_owner_domain_and_active_module_local_domain(
     |typing|::typed_syntax_side_table_release(move typed);
     |trees|::syntax_tree_tables_release(move tables);
 }
+
+public machine test_lifetime_parameterized_requirement_and_generic_data_formals(
+    product: @mutable |symbols|::ResolvedSyntaxSideTable
+)
+    satisfies QuerySignatureTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let pool: @[u8] = "/p/page.omgOps call haystack output entry SharedBytesArg MutableBytesArg InstalledEntry u8 u64 bogus";
+    check(pool.length == 100u64);
+    mutable file: |custody|::SourceFile;
+    file.origin = |custody|::SOURCE_ORIGIN_USER;
+    file.dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
+    file.source_id.index = 4;
+    file.has_package_identity = true;
+    file.package_identity.digest[0] = 1;
+    file.source = |custody|::TextSpan { start: 11, len: 89 };
+    file.path = |custody|::TextSpan { start: 0, len: 11 };
+    file.package_root = |custody|::TextSpan { start: 0, len: 2 };
+
+    mutable tables: |trees|::SyntaxTreeTables = create_tables();
+    |trees|::clear(@mutable tables);
+    _ = |retained|::owner_retain(@mutable tables.text, 7, 0, 89);
+
+    // Requirement lifetime binders: ['haystack, 'output] in tables.generics.lifetimes[0..2].
+    tables.generics.lifetime_count = 2u32;
+    |declarations|::gen_lifetimes_set(@mutable tables.generics, 0u64, name(9, 17));
+    |declarations|::gen_lifetimes_set(@mutable tables.generics, 1u64, name(18, 24));
+    let req_lifetimes: |syntax|::PageHandleSpan = |syntax|::PageHandleSpan {
+        start: |syntax|::PageHandle { arena_index: 1, generation: 7 },
+        count: 2
+    };
+
+    // Type reference names: [0]=SharedBytesArg, [1]=MutableBytesArg, [2]=InstalledEntry, [3]=u8, [4]=u64.
+    tables.type_references.used = 5;
+    |types|::tref_names_set(@mutable tables.type_references, 0, name(31, 45));
+    |types|::tref_names_set(@mutable tables.type_references, 1, name(46, 61));
+    |types|::tref_names_set(@mutable tables.type_references, 2, name(62, 76));
+    |types|::tref_names_set(@mutable tables.type_references, 3, name(77, 79));
+    |types|::tref_names_set(@mutable tables.type_references, 4, name(80, 83));
+
+    // Type reference lifetime arguments: [0]='haystack, [1]='output, [2]='bogus.
+    tables.type_references.lifetime_count = 3;
+    |types|::tref_lifetimes_set(@mutable tables.type_references, 0, name(9, 17));
+    |types|::tref_lifetimes_set(@mutable tables.type_references, 1, name(18, 24));
+    |types|::tref_lifetimes_set(@mutable tables.type_references, 2, name(84, 89));
+
+    let span1: |syntax|::PageHandleSpan = |syntax|::PageHandleSpan {
+        start: |syntax|::PageHandle { arena_index: 1, generation: 7 },
+        count: 1
+    };
+    let span2: |syntax|::PageHandleSpan = |syntax|::PageHandleSpan {
+        start: |syntax|::PageHandle { arena_index: 2, generation: 7 },
+        count: 1
+    };
+    let span3: |syntax|::PageHandleSpan = |syntax|::PageHandleSpan {
+        start: |syntax|::PageHandle { arena_index: 3, generation: 7 },
+        count: 1
+    };
+    let span4: |syntax|::PageHandleSpan = |syntax|::PageHandleSpan {
+        start: |syntax|::PageHandle { arena_index: 4, generation: 7 },
+        count: 1
+    };
+    let span5: |syntax|::PageHandleSpan = |syntax|::PageHandleSpan {
+        start: |syntax|::PageHandle { arena_index: 5, generation: 7 },
+        count: 1
+    };
+
+    let shared_arg_ref: |syntax|::PageHandle = |types|::insert(
+        @mutable tables.type_references,
+        7,
+        |types|::TypeReferenceNode::Generic {
+            base_name: |types|::StaticName { path: span1, .. },
+            lifetime_arguments: span1,
+            arguments: |syntax|::PageHandleSpan { .. }
+        }
+    );
+    let ref_shared_arg: |syntax|::PageHandle = |types|::insert(
+        @mutable tables.type_references,
+        7,
+        |types|::TypeReferenceNode::Reference {
+            referee: shared_arg_ref,
+            access: |typing|::REF_ACCESS_SHARED as u8,
+            lifetime: |ids|::ident_missing()
+        }
+    );
+    let mut_arg_ref: |syntax|::PageHandle = |types|::insert(
+        @mutable tables.type_references,
+        7,
+        |types|::TypeReferenceNode::Generic {
+            base_name: |types|::StaticName { path: span2, .. },
+            lifetime_arguments: span2,
+            arguments: |syntax|::PageHandleSpan { .. }
+        }
+    );
+    let ref_mut_arg: |syntax|::PageHandle = |types|::insert(
+        @mutable tables.type_references,
+        7,
+        |types|::TypeReferenceNode::Reference {
+            referee: mut_arg_ref,
+            access: |typing|::REF_ACCESS_MUTABLE as u8,
+            lifetime: |ids|::ident_missing()
+        }
+    );
+    let entry_data_ref: |syntax|::PageHandle = |types|::insert(
+        @mutable tables.type_references,
+        7,
+        |types|::TypeReferenceNode::Named { name: |types|::StaticName { path: span3,.. } }
+    );
+    let ref_entry: |syntax|::PageHandle = |types|::insert(
+        @mutable tables.type_references,
+        7,
+        |types|::TypeReferenceNode::Reference {
+            referee: entry_data_ref,
+            access: |typing|::REF_ACCESS_SHARED as u8,
+            lifetime: |ids|::ident_missing()
+        }
+    );
+    let u64_ref: |syntax|::PageHandle = |types|::insert(
+        @mutable tables.type_references,
+        7,
+        |types|::TypeReferenceNode::Named { name: |types|::StaticName { path: span5,.. } }
+    );
+    let shared_output_lt_ref: |syntax|::PageHandle = |types|::insert(
+        @mutable tables.type_references,
+        7,
+        |types|::TypeReferenceNode::Generic {
+            base_name: |types|::StaticName { path: span1, .. },
+            lifetime_arguments: span2,
+            arguments: |syntax|::PageHandleSpan { .. }
+        }
+    );
+    let named_outer_lt_ref: |syntax|::PageHandle = |types|::insert(
+        @mutable tables.type_references,
+        7,
+        |types|::TypeReferenceNode::Reference {
+            referee: shared_output_lt_ref,
+            access: |typing|::REF_ACCESS_SHARED as u8,
+            lifetime: name(9, 17)
+        }
+    );
+    let bogus_arg_ref: |syntax|::PageHandle = |types|::insert(
+        @mutable tables.type_references,
+        7,
+        |types|::TypeReferenceNode::Generic {
+            base_name: |types|::StaticName { path: span1, .. },
+            lifetime_arguments: span3,
+            arguments: |syntax|::PageHandleSpan { .. }
+        }
+    );
+    let ref_bogus_arg: |syntax|::PageHandle = |types|::insert(
+        @mutable tables.type_references,
+        7,
+        |types|::TypeReferenceNode::Reference {
+            referee: bogus_arg_ref,
+            access: |typing|::REF_ACCESS_SHARED as u8,
+            lifetime: |ids|::ident_missing()
+        }
+    );
+    let u8_ref: |syntax|::PageHandle = |types|::insert(
+        @mutable tables.type_references,
+        7,
+        |types|::TypeReferenceNode::Named { name: |types|::StaticName { path: span4,.. } }
+    );
+    let slice_u8_ref: |syntax|::PageHandle = |types|::insert(@mutable tables.type_references, 7, |types|::TypeReferenceNode::Slice { element_type: u8_ref });
+    let ref_slice_u8: |syntax|::PageHandle = |types|::insert(
+        @mutable tables.type_references,
+        7,
+        |types|::TypeReferenceNode::Reference {
+            referee: slice_u8_ref,
+            access: |typing|::REF_ACCESS_SHARED as u8,
+            lifetime: |ids|::ident_missing()
+        }
+    );
+    let ref_write_u64: |syntax|::PageHandle = |types|::insert(
+        @mutable tables.type_references,
+        7,
+        |types|::TypeReferenceNode::Reference {
+            referee: u64_ref,
+            access: |typing|::REF_ACCESS_WRITE_ONLY as u8,
+            lifetime: |ids|::ident_missing()
+        }
+    );
+    let unit_ref: |syntax|::PageHandle = |types|::insert(@mutable tables.type_references, 7, |types|::TypeReferenceNode::Unit);
+    check(unit_ref.arena_index == 16);
+
+    let owner: u32 = insert(product, "Ops", |symbols|::ROOT_SYMBOL, |symbols|::KIND_TRAIT, 0, 0);
+    let requirement: u32 = insert(product, "call", owner, |symbols|::KIND_STATE, 0, 4);
+    let param_haystack: u32 = insert(product, "haystack", requirement, |symbols|::KIND_PARAMETER, 0, 9);
+    let param_output: u32 = insert(product, "output", requirement, |symbols|::KIND_PARAMETER, 1, 18);
+    let param_entry: u32 = insert(product, "entry", requirement, |symbols|::KIND_PARAMETER, 2, 25);
+    let shared_sym: u32 = insert(product, "SharedBytesArg", |symbols|::ROOT_SYMBOL, |symbols|::KIND_DATA, 1, 31);
+    let mut_sym: u32 = insert(product, "MutableBytesArg", |symbols|::ROOT_SYMBOL, |symbols|::KIND_DATA, 2, 46);
+    let entry_sym: u32 = insert(product, "InstalledEntry", |symbols|::ROOT_SYMBOL, |symbols|::KIND_DATA, 3, 62);
+    let u8_id: u32 = |symbols|::find_child_by_name_and_kind(
+        product,
+        |symbols|::ROOT_SYMBOL,
+        |symbols|::lookup_name_id(@product.names, "u8"),
+        |symbols|::KIND_BUILTIN_TYPE
+    );
+    let u64_id: u32 = |symbols|::find_child_by_name_and_kind(
+        product,
+        |symbols|::ROOT_SYMBOL,
+        |symbols|::lookup_name_id(@product.names, "u64"),
+        |symbols|::KIND_BUILTIN_TYPE
+    );
+    check(owner > 0 && requirement > 0 && param_haystack > 0 && param_output > 0 && param_entry > 0 && shared_sym > 0 && mut_sym > 0 && entry_sym > 0
+        && u8_id > 0 && u64_id > 0);
+    product.has_file_selection = true;
+    product.active_module = |symbols|::ROOT_SYMBOL;
+    |symbols|::module_filename_set(product, 0, |symbols|::intern_name(@mutable product.names, "page.omg"));
+    |symbols|::symbol_is_boundary_trait_set(product, (owner - 1) as u64, true);
+    let req_index: u64 = (requirement - 1) as u64;
+    mutable members: [|ids|::Identifier; 1];
+    members[0] = name(4, 8);
+    |symbols|::machine_name_spans_set(product, req_index, members[0].source_span);
+    mutable req_overload: |symbols|::MachineOverload = |symbols|::machine_overloads_get(product, req_index);
+    req_overload.parameters = 1;
+    req_overload.parameter_count = 3;
+    |symbols|::machine_overloads_set(product, req_index, req_overload);
+    |symbols|::generic_binders_set(product, req_index, |symbols|::GenericBinders { lifetimes: 2u32,.. });
+    |symbols|::data_lifetime_count_set(product, (shared_sym - 1) as u64, 1u32);
+    |symbols|::data_lifetime_count_set(product, (mut_sym - 1) as u64, 1u32);
+
+    mutable typed: |typing|::TypedSyntaxSideTable = create_typed();
+    |typing|::init_typed_side_table(@mutable typed);
+    check(|symbols|::ensure_type_sym_len(product, 16u64));
+    check(|typing|::ensure_type_ref_len(@mutable typed, 16u64));
+    |typing|::data_parameters_set(@mutable typed, (shared_sym - 1) as u64, |typing|::DataParameters { arguments: 0u32, lifetimes: 1u32 });
+    |typing|::data_parameters_set(@mutable typed, (mut_sym - 1) as u64, |typing|::DataParameters { arguments: 0u32, lifetimes: 1u32 });
+
+    let shared_inst_ty: u32 = |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_GENERIC_INSTANCE, shared_sym, 0, 0);
+    let ref_shared_ty: u32 = |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_REFERENCE, shared_inst_ty, |typing|::REF_ACCESS_SHARED, 0);
+    let mut_inst_ty: u32 = |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_GENERIC_INSTANCE, mut_sym, 0, 0);
+    let ref_mut_ty: u32 = |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_REFERENCE, mut_inst_ty, |typing|::REF_ACCESS_MUTABLE, 0);
+    let entry_ty: u32 = |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_DATA, entry_sym, 0, 0);
+    let ref_entry_ty: u32 = |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_REFERENCE, entry_ty, |typing|::REF_ACCESS_SHARED, 0);
+    let slice_u8_ty: u32 = |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_SLICE, |typing|::TYPE_U8, 0, 0);
+    let ref_slice_u8_ty: u32 = |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_REFERENCE, slice_u8_ty, |typing|::REF_ACCESS_SHARED, 0);
+    let ref_write_u64_ty: u32 = |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_REFERENCE, |typing|::TYPE_U64, |typing|::REF_ACCESS_WRITE_ONLY, 0);
+
+    |symbols|::type_syms_set(product, 0, shared_sym);
+    |symbols|::type_syms_set(product, 2, mut_sym);
+    |symbols|::type_syms_set(product, 4, entry_sym);
+    |symbols|::type_syms_set(product, 6, u64_id);
+    |symbols|::type_syms_set(product, 7, shared_sym);
+    |symbols|::type_syms_set(product, 9, shared_sym);
+    |symbols|::type_syms_set(product, 11, u8_id);
+
+    |typing|::sym_types_set(@mutable typed, (u8_id - 1) as u64, |typing|::TYPE_U8);
+    |typing|::sym_types_set(@mutable typed, (u64_id - 1) as u64, |typing|::TYPE_U64);
+    |typing|::sym_types_set(@mutable typed, (entry_sym - 1) as u64, entry_ty);
+    |typing|::sym_types_set(@mutable typed, (param_haystack - 1) as u64, ref_shared_ty);
+    |typing|::sym_types_set(@mutable typed, (param_output - 1) as u64, ref_mut_ty);
+    |typing|::sym_types_set(@mutable typed, (param_entry - 1) as u64, ref_entry_ty);
+
+    |typing|::type_ref_types_set(@mutable typed, 0, shared_inst_ty);
+    |typing|::type_ref_types_set(@mutable typed, 1, ref_shared_ty);
+    |typing|::type_ref_types_set(@mutable typed, 2, mut_inst_ty);
+    |typing|::type_ref_types_set(@mutable typed, 3, ref_mut_ty);
+    |typing|::type_ref_types_set(@mutable typed, 4, entry_ty);
+    |typing|::type_ref_types_set(@mutable typed, 5, ref_entry_ty);
+    |typing|::type_ref_types_set(@mutable typed, 6, |typing|::TYPE_U64);
+    |typing|::type_ref_types_set(@mutable typed, 7, shared_inst_ty);
+    |typing|::type_ref_types_set(@mutable typed, 8, ref_shared_ty);
+    |typing|::type_ref_types_set(@mutable typed, 9, shared_inst_ty);
+    |typing|::type_ref_types_set(@mutable typed, 10, ref_shared_ty);
+    |typing|::type_ref_types_set(@mutable typed, 11, |typing|::TYPE_U8);
+    |typing|::type_ref_types_set(@mutable typed, 12, slice_u8_ty);
+    |typing|::type_ref_types_set(@mutable typed, 13, ref_slice_u8_ty);
+    |typing|::type_ref_types_set(@mutable typed, 14, ref_write_u64_ty);
+    |typing|::type_ref_types_set(@mutable typed, 15, |typing|::TYPE_UNIT);
+
+    check(|typing|::ensure_type_args(@mutable typed.pool, 3u64));
+    typed.pool.args_count = 3;
+    |typing|::pool_args_set(@mutable typed.pool, 0, ref_shared_ty);
+    |typing|::pool_args_set(@mutable typed.pool, 1, ref_mut_ty);
+    |typing|::pool_args_set(@mutable typed.pool, 2, ref_entry_ty);
+    |typing|::sym_types_set(@mutable typed, req_index, |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_MACHINE, 0, 3, |typing|::TYPE_U64));
+
+    mutable definition: |machines|::TraitDefinition = |machines|::TraitDefinition {
+        is_boundary: true,
+        is_public: true,
+        name: name(0, 3),
+        machines: span1,
+        ..
+    };
+    mutable param_span: |syntax|::PageHandleSpan = span1;
+    param_span.count = 3;
+    mutable page: |machines|::MachinePage = create_machine_page();
+    page.used = 1;
+    mutable req_machine: |machines|::Machine = |machines|::Machine {
+        bodyless: true,
+        generics: |declarations|::GenericParameters { lifetime_parameters: req_lifetimes, .. },
+        path: span1,
+        parameters: param_span,
+        return_type: u64_ref,
+        ..
+    };
+    |machines|::mach_items_set(@mutable page, 0, req_machine);
+
+    mutable parameters: |machines|::ParameterPage = create_parameter_page();
+    parameters.used = 3;
+    |machines|::param_items_set(@mutable parameters, 0, |machines|::StateParameterNode { name: name(9, 17), type_reference: ref_shared_arg,.. });
+    |machines|::param_items_set(@mutable parameters, 1, |machines|::StateParameterNode { name: name(18, 24), is_mutable: true, type_reference: ref_mut_arg,.. });
+    |machines|::param_items_set(@mutable parameters, 2, |machines|::StateParameterNode { name: name(25, 30), type_reference: ref_entry,.. });
+
+    mutable rows: [|answers|::Declaration; 3];
+    mutable arena: [u8; 4096];
+
+    // Positive 1: querying `entry` on lifetime-parameterized requirement with SharedBytesArg<'haystack> & @mutable MutableBytesArg<'output>.
+    check(|signatures|::prepare_reason(
+        @file,
+        pool,
+        product,
+        @typed,
+        @tables,
+        definition,
+        @page,
+        @parameters,
+        @members[..],
+        param_entry,
+        @mutable rows[..],
+        @mutable arena[..]
+    ) == 0u8);
+    check(equal(
+        @arena[..],
+        rows[1].application,
+        "named-callable(path(nominal\\(package-owner\\(32:0100000000000000000000000000000000000000000000000000000000000000\\)\\,path\\(page.omg::Ops::call\\)\\)),parameters(parameter\\(mutable\\(no\\)\\,const\\(no\\)\\,ref\\(generic\\(name\\(nominal\\\\\\(package-owner\\\\\\(32:0100000000000000000000000000000000000000000000000000000000000000\\\\\\)\\\\\\,path\\\\\\(page.omg::SharedBytesArg\\\\\\)\\\\\\)\\)\\,region\\(owner\\(schema\\)\\,ordinal\\(0\\)\\)\\)\\)\\)\\,parameter\\(mutable\\(yes\\)\\,const\\(no\\)\\,ref-mut\\(generic\\(name\\(nominal\\\\\\(package-owner\\\\\\(32:0100000000000000000000000000000000000000000000000000000000000000\\\\\\)\\\\\\,path\\\\\\(page.omg::MutableBytesArg\\\\\\)\\\\\\)\\)\\,region\\(owner\\(schema\\)\\,ordinal\\(0\\)\\)\\)\\)\\)\\,parameter\\(mutable\\(no\\)\\,const\\(no\\)\\,ref\\(named\\(name\\(nominal\\\\\\(package-owner\\\\\\(32:0100000000000000000000000000000000000000000000000000000000000000\\\\\\)\\\\\\,path\\\\\\(page.omg::InstalledEntry\\\\\\)\\\\\\)\\)\\)\\)\\)),result-dispatch())"
+    ));
+
+    // Positive 2: querying `haystack` itself produces qualified_type with schema region ordinal 0 and elided outer ref region.
+    check(|signatures|::prepare_reason(
+        @file,
+        pool,
+        product,
+        @typed,
+        @tables,
+        definition,
+        @page,
+        @parameters,
+        @members[..],
+        param_haystack,
+        @mutable rows[..],
+        @mutable arena[..]
+    ) == 0u8);
+    check(equal(
+        @arena[..],
+        rows[2].qualified_type,
+        "ref(generic(name(nominal\\(package-owner\\(32:0100000000000000000000000000000000000000000000000000000000000000\\)\\,path\\(page.omg::SharedBytesArg\\)\\)),region(owner(schema),ordinal(0))),elided-region)"
+    ));
+
+    // Positive 3: `@'haystack SharedBytesArg<'output>` matches Rust's bottom-up ordinal order (inner 'output -> 0, outer 'haystack -> 1).
+    |machines|::param_items_set(@mutable parameters, 0, |machines|::StateParameterNode { name: name(9, 17), type_reference: named_outer_lt_ref,.. });
+    check(|signatures|::prepare_reason(
+        @file,
+        pool,
+        product,
+        @typed,
+        @tables,
+        definition,
+        @page,
+        @parameters,
+        @members[..],
+        param_haystack,
+        @mutable rows[..],
+        @mutable arena[..]
+    ) == 0u8);
+    check(equal(
+        @arena[..],
+        rows[2].qualified_type,
+        "ref(generic(name(nominal\\(package-owner\\(32:0100000000000000000000000000000000000000000000000000000000000000\\)\\,path\\(page.omg::SharedBytesArg\\)\\)),region(owner(schema),ordinal(0))),region(owner(schema),ordinal(1)))"
+    ));
+
+    // Positive 3b: borrowed return with declared named lifetime `-> @'haystack SharedBytesArg<'output>` succeeds.
+    req_machine.return_type = named_outer_lt_ref;
+    |machines|::mach_items_set(@mutable page, 0, req_machine);
+    |typing|::sym_types_set(@mutable typed, req_index, |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_MACHINE, 0, 3, ref_shared_ty));
+    check(|signatures|::prepare_reason(
+        @file,
+        pool,
+        product,
+        @typed,
+        @tables,
+        definition,
+        @page,
+        @parameters,
+        @members[..],
+        param_entry,
+        @mutable rows[..],
+        @mutable arena[..]
+    ) == 0u8);
+    // Negative twin 3b: borrowed return with undeclared lifetime `-> @SharedBytesArg<'bogus>` fails closed with reason 21.
+    req_machine.return_type = ref_bogus_arg;
+    |machines|::mach_items_set(@mutable page, 0, req_machine);
+    check(|signatures|::prepare_reason(
+        @file,
+        pool,
+        product,
+        @typed,
+        @tables,
+        definition,
+        @page,
+        @parameters,
+        @members[..],
+        param_entry,
+        @mutable rows[..],
+        @mutable arena[..]
+    ) == 21u8);
+    req_machine.return_type = u64_ref;
+    |machines|::mach_items_set(@mutable page, 0, req_machine);
+    |typing|::sym_types_set(@mutable typed, req_index, |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_MACHINE, 0, 3, |typing|::TYPE_U64));
+
+    // Positive 4: slice `@[u8]`, write-only `@write u64`, and unit `()` parameters.
+    |machines|::param_items_set(@mutable parameters, 0, |machines|::StateParameterNode { name: name(9, 17), type_reference: ref_slice_u8,.. });
+    |machines|::param_items_set(
+        @mutable parameters,
+        1,
+        |machines|::StateParameterNode {
+            name: name(18, 24),
+            is_mutable: true,
+            type_reference: ref_write_u64,
+            ..
+        }
+    );
+    |machines|::param_items_set(@mutable parameters, 2, |machines|::StateParameterNode { name: name(25, 30), type_reference: unit_ref,.. });
+    |typing|::sym_types_set(@mutable typed, (param_haystack - 1) as u64, ref_slice_u8_ty);
+    |typing|::sym_types_set(@mutable typed, (param_output - 1) as u64, ref_write_u64_ty);
+    |typing|::sym_types_set(@mutable typed, (param_entry - 1) as u64, |typing|::TYPE_UNIT);
+    |typing|::pool_args_set(@mutable typed.pool, 0, ref_slice_u8_ty);
+    |typing|::pool_args_set(@mutable typed.pool, 1, ref_write_u64_ty);
+    |typing|::pool_args_set(@mutable typed.pool, 2, |typing|::TYPE_UNIT);
+    check(|signatures|::prepare_reason(
+        @file,
+        pool,
+        product,
+        @typed,
+        @tables,
+        definition,
+        @page,
+        @parameters,
+        @members[..],
+        param_haystack,
+        @mutable rows[..],
+        @mutable arena[..]
+    ) == 0u8);
+    check(equal(@arena[..], rows[2].qualified_type, "ref(slice(named(name(compiler-type\\(atom\\(u8\\)\\)))),elided-region)"));
+    check(|signatures|::prepare_reason(
+        @file,
+        pool,
+        product,
+        @typed,
+        @tables,
+        definition,
+        @page,
+        @parameters,
+        @members[..],
+        param_output,
+        @mutable rows[..],
+        @mutable arena[..]
+    ) == 0u8);
+    check(equal(@arena[..], rows[2].qualified_type, "ref-write(named(name(compiler-type\\(atom\\(u64\\)\\))),elided-region)"));
+    check(|signatures|::prepare_reason(
+        @file,
+        pool,
+        product,
+        @typed,
+        @tables,
+        definition,
+        @page,
+        @parameters,
+        @members[..],
+        param_entry,
+        @mutable rows[..],
+        @mutable arena[..]
+    ) == 0u8);
+    check(equal(@arena[..], rows[2].qualified_type, "unit"));
+
+    // Negative twin 1: non-mutable write-only reference parameter fails closed.
+    |machines|::param_items_set(
+        @mutable parameters,
+        1,
+        |machines|::StateParameterNode {
+            name: name(18, 24),
+            is_mutable: false,
+            type_reference: ref_write_u64,
+            ..
+        }
+    );
+    check(|signatures|::prepare_reason(
+        @file,
+        pool,
+        product,
+        @typed,
+        @tables,
+        definition,
+        @page,
+        @parameters,
+        @members[..],
+        param_output,
+        @mutable rows[..],
+        @mutable arena[..]
+    ) != 0u8);
+
+    // Restore generic-data parameters for lifetime negative twins.
+    |machines|::param_items_set(@mutable parameters, 0, |machines|::StateParameterNode { name: name(9, 17), type_reference: ref_shared_arg,.. });
+    |machines|::param_items_set(@mutable parameters, 1, |machines|::StateParameterNode { name: name(18, 24), is_mutable: true, type_reference: ref_mut_arg,.. });
+    |machines|::param_items_set(@mutable parameters, 2, |machines|::StateParameterNode { name: name(25, 30), type_reference: ref_entry,.. });
+    |typing|::sym_types_set(@mutable typed, (param_haystack - 1) as u64, ref_shared_ty);
+    |typing|::sym_types_set(@mutable typed, (param_output - 1) as u64, ref_mut_ty);
+    |typing|::sym_types_set(@mutable typed, (param_entry - 1) as u64, ref_entry_ty);
+    |typing|::pool_args_set(@mutable typed.pool, 0, ref_shared_ty);
+    |typing|::pool_args_set(@mutable typed.pool, 1, ref_mut_ty);
+    |typing|::pool_args_set(@mutable typed.pool, 2, ref_entry_ty);
+
+    // Negative twin 2: undeclared lifetime `'bogus` in SharedBytesArg<'bogus> fails closed.
+    |machines|::param_items_set(@mutable parameters, 0, |machines|::StateParameterNode { name: name(9, 17), type_reference: ref_bogus_arg,.. });
+    check(|signatures|::prepare_reason(
+        @file,
+        pool,
+        product,
+        @typed,
+        @tables,
+        definition,
+        @page,
+        @parameters,
+        @members[..],
+        param_entry,
+        @mutable rows[..],
+        @mutable arena[..]
+    ) != 0u8);
+    |machines|::param_items_set(@mutable parameters, 0, |machines|::StateParameterNode { name: name(9, 17), type_reference: ref_shared_arg,.. });
+
+    // Negative twin 3: syntax/resolved lifetime count mismatch fails closed with reason 15.
+    |symbols|::generic_binders_set(product, req_index, |symbols|::GenericBinders { lifetimes: 1u32,.. });
+    check(|signatures|::prepare_reason(
+        @file,
+        pool,
+        product,
+        @typed,
+        @tables,
+        definition,
+        @page,
+        @parameters,
+        @members[..],
+        param_entry,
+        @mutable rows[..],
+        @mutable arena[..]
+    ) == 15u8);
+    |symbols|::generic_binders_set(product, req_index, |symbols|::GenericBinders { lifetimes: 2u32,.. });
+
+    // Negative twin 4: requirement type parameter still fails closed with reason 8.
+    |symbols|::type_parameters_set(product, req_index, span1);
+    check(|signatures|::prepare_reason(
+        @file,
+        pool,
+        product,
+        @typed,
+        @tables,
+        definition,
+        @page,
+        @parameters,
+        @members[..],
+        param_entry,
+        @mutable rows[..],
+        @mutable arena[..]
+    ) == 8u8);
+    |symbols|::type_parameters_set(product, req_index, |syntax|::PageHandleSpan { .. });
+
+    // Negative twin 5: lifetime-parameterized boundary trait owner still fails closed with reason 5.
+    definition.generics.lifetime_parameters = span1;
+    check(|signatures|::prepare_reason(
+        @file,
+        pool,
+        product,
+        @typed,
+        @tables,
+        definition,
+        @page,
+        @parameters,
+        @members[..],
+        param_entry,
+        @mutable rows[..],
+        @mutable arena[..]
+    ) == 5u8);
+    definition.generics.lifetime_parameters = |syntax|::PageHandleSpan { .. };
+
+    // Negative twin 6: data lifetime arity mismatch on SharedBytesArg fails closed.
+    |symbols|::data_lifetime_count_set(product, (shared_sym - 1) as u64, 2u32);
+    check(|signatures|::prepare_reason(
+        @file,
+        pool,
+        product,
+        @typed,
+        @tables,
+        definition,
+        @page,
+        @parameters,
+        @members[..],
+        param_entry,
+        @mutable rows[..],
+        @mutable arena[..]
+    ) != 0u8);
+
+    |typing|::typed_syntax_side_table_release(move typed);
+    |machines|::parameter_page_release(move parameters);
+    |machines|::machine_page_release(move page);
+    |trees|::syntax_tree_tables_release(move tables);
+}
+
+public machine test_closed_generic_data_and_root_module_import_in_queries(
+    product: @mutable |symbols|::ResolvedSyntaxSideTable
+)
+    satisfies QuerySignatureTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let source: @[u8] = "Box u64";
+    mutable file: |custody|::SourceFile;
+    file.origin = |custody|::SOURCE_ORIGIN_USER;
+    file.dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
+    file.source_id.index = 4;
+    file.has_package_identity = true;
+    file.package_identity.digest[0] = 1;
+    file.source.len = source.length;
+
+    mutable tables: |trees|::SyntaxTreeTables = create_tables();
+    |trees|::clear(@mutable tables);
+    tables.type_references.used = 2;
+    |types|::tref_names_set(@mutable tables.type_references, 0, name(0, 3));
+    |types|::tref_names_set(@mutable tables.type_references, 1, name(4, 7));
+
+    let span1: |syntax|::PageHandleSpan = |syntax|::PageHandleSpan {
+        start: |syntax|::PageHandle { arena_index: 1, generation: 7 },
+        count: 1
+    };
+    let span2: |syntax|::PageHandleSpan = |syntax|::PageHandleSpan {
+        start: |syntax|::PageHandle { arena_index: 2, generation: 7 },
+        count: 1
+    };
+    let u64_ref: |syntax|::PageHandle = |types|::insert(
+        @mutable tables.type_references,
+        7,
+        |types|::TypeReferenceNode::Named { name: |types|::StaticName { path: span2,.. } }
+    );
+    tables.type_references.argument_count = 1;
+    |types|::tref_arguments_set(@mutable tables.type_references, 0, u64_ref);
+    let box_u64_ref: |syntax|::PageHandle = |types|::insert(
+        @mutable tables.type_references,
+        7,
+        |types|::TypeReferenceNode::Generic {
+            base_name: |types|::StaticName { path: span1, .. },
+            lifetime_arguments: |syntax|::PageHandleSpan { .. },
+            arguments: span1
+        }
+    );
+
+    // Non-root active_module importing ROOT_SYMBOL where Box<T> is declared.
+    let active_scope: u32 = |symbols|::insert_symbol_raw(product, |symbols|::KIND_MODULE, |symbols|::SYMBOL_NONE, 0, false, 0, 0, 0);
+    let box_sym: u32 = insert(product, "Box", |symbols|::ROOT_SYMBOL, |symbols|::KIND_DATA, 0, 0);
+    let u64_id: u32 = |symbols|::find_child_by_name_and_kind(
+        product,
+        |symbols|::ROOT_SYMBOL,
+        |symbols|::lookup_name_id(@product.names, "u64"),
+        |symbols|::KIND_BUILTIN_TYPE
+    );
+    check(active_scope > |symbols|::ROOT_SYMBOL && box_sym > 0 && u64_id > 0);
+    product.has_file_selection = true;
+    product.active_module = active_scope;
+    |symbols|::module_filename_set(product, 0, |symbols|::intern_name(@mutable product.names, "root.omg"));
+    |symbols|::module_filename_set(product, (active_scope - 1) as u64, |symbols|::intern_name(@mutable product.names, "sub/use.omg"));
+    check(|symbols|::ensure_file_alias_len(product, 1u64));
+    product.file_alias_count = 1;
+    |symbols|::file_aliases_set(
+        product,
+        0,
+        |symbols|::FileAlias {
+            importer: 4,
+            name: |symbols|::intern_name(@mutable product.names, "root"),
+            scope: |symbols|::ROOT_SYMBOL,
+            same_instance: true,
+            ..
+        }
+    );
+    |symbols|::type_parameters_set(product, (box_sym - 1) as u64, span1);
+    |symbols|::generic_binders_set(product, (box_sym - 1) as u64, |symbols|::GenericBinders { plain_types: true,.. });
+
+    mutable typed: |typing|::TypedSyntaxSideTable = create_typed();
+    |typing|::init_typed_side_table(@mutable typed);
+    check(|symbols|::ensure_type_sym_len(product, 2u64));
+    check(|typing|::ensure_type_ref_len(@mutable typed, 2u64));
+    check(|typing|::ensure_type_args(@mutable typed.pool, 1u64));
+    typed.pool.args_count = 1;
+    |typing|::pool_args_set(@mutable typed.pool, 0, |typing|::TYPE_U64);
+    let box_u64_ty: u32 = |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_GENERIC_INSTANCE, box_sym, 0, 1);
+    |symbols|::type_syms_set(product, 0, u64_id);
+    |symbols|::type_syms_set(product, 1, box_sym);
+    |typing|::sym_types_set(@mutable typed, (u64_id - 1) as u64, |typing|::TYPE_U64);
+    |typing|::data_parameters_set(@mutable typed, (box_sym - 1) as u64, |typing|::DataParameters { arguments: 1u32, lifetimes: 0u32 });
+    |typing|::type_ref_types_set(@mutable typed, 0, |typing|::TYPE_U64);
+    |typing|::type_ref_types_set(@mutable typed, 1, box_u64_ty);
+
+    mutable output: [u8; 1024];
+    mutable writer: |encoding|::Writer = |encoding|::start();
+    let qualified: |applications|::ParamResult = |applications|::parameter_reason(
+        @file,
+        source,
+        box_u64_ref,
+        7,
+        true,
+        @tables,
+        product,
+        @typed,
+        box_u64_ty,
+        @mutable output[..],
+        @mutable writer
+    );
+    check(qualified.err == 0u8);
+    check(equal(
+        @output[..],
+        qualified.span,
+        "generic(name(nominal\\(package-owner\\(32:0100000000000000000000000000000000000000000000000000000000000000\\)\\,path\\(root.omg::Box\\)\\)),named(name(compiler-type\\(atom\\(u64\\)\\))))"
+    ));
+
+    writer = |encoding|::start();
+    let ordinary: |applications|::ParamResult = |applications|::parameter_reason(
+        @file,
+        source,
+        box_u64_ref,
+        7,
+        false,
+        @tables,
+        product,
+        @typed,
+        box_u64_ty,
+        @mutable output[..],
+        @mutable writer
+    );
+    check(ordinary.err == 0u8);
+    check(equal(
+        @output[..],
+        ordinary.span,
+        "generic(name(nominal\\(package-owner\\(32:0100000000000000000000000000000000000000000000000000000000000000\\)\\,path\\(root.omg::Box\\)\\)),named(name(u64)))"
+    ));
+
+    // Negative twin 1: non-plain generic data parameters (e.g. const/some) fail closed.
+    |symbols|::generic_binders_set(product, (box_sym - 1) as u64, |symbols|::GenericBinders { plain_types: false,.. });
+    writer = |encoding|::start();
+    let non_plain: |applications|::ParamResult = |applications|::parameter_reason(
+        @file,
+        source,
+        box_u64_ref,
+        7,
+        true,
+        @tables,
+        product,
+        @typed,
+        box_u64_ty,
+        @mutable output[..],
+        @mutable writer
+    );
+    check(non_plain.span.len == 0u64 && non_plain.err != 0u8);
+    |symbols|::generic_binders_set(product, (box_sym - 1) as u64, |symbols|::GenericBinders { plain_types: true,.. });
+
+    // Negative twin 2: ROOT_SYMBOL without a file_aliases import fails closed when active_module != ROOT_SYMBOL.
+    product.file_alias_count = 0;
+    writer = |encoding|::start();
+    let unimported_root: |applications|::ParamResult = |applications|::parameter_reason(
+        @file,
+        source,
+        box_u64_ref,
+        7,
+        true,
+        @tables,
+        product,
+        @typed,
+        box_u64_ty,
+        @mutable output[..],
+        @mutable writer
+    );
+    check(unimported_root.span.len == 0u64 && unimported_root.err != 0u8);
+
+    |typing|::typed_syntax_side_table_release(move typed);
+    |trees|::syntax_tree_tables_release(move tables);
+}

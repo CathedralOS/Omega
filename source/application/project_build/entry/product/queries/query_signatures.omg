@@ -8,6 +8,7 @@ use product/queries/query_answers.omg as answers;
 use product/queries/query_domains.omg as domains;
 use product/queries/query_identities.omg as identities;
 use product/queries/query_applications.omg as applications;
+use product/queries/query_nominal.omg as nominal_type;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {compiler_foundation}/semantic-records/source/source_records.omg as records;
 use {psi_application_identity}/encoding.omg;
@@ -185,6 +186,7 @@ machine parameter_type(
     product: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|typing|::TypedSyntaxSideTable,
     expected: u32,
+    declared_lifetimes: |syntax|::PageHandleSpan,
     output: @mutable [u8],
     writer: @mutable |encoding|::Writer
 ) -> ParamOut
@@ -193,6 +195,7 @@ machine parameter_type(
     let reference: |syntax|::PageHandle = parameter.type_reference;
     let slot: u64 = (reference.arena_index as u64) -| 1;
     let empty: |records|::ByteSpan = |records|::ByteSpan { .. };
+    mutable regions: |nominal_type|::RegionTable = |nominal_type|::region_table_empty();
     let outcome: ParamOut = match {
         reference.arena_index == 0 || reference.generation != generation || slot >= tables.type_references.count || slot >= tables.type_references.nodes.length ->
             ParamOut { span: empty, err: 1u8 },
@@ -201,19 +204,21 @@ machine parameter_type(
             match |types|::tref_nodes_get(@tables.type_references, slot) {
                 |types|::TypeReferenceNode::Reference { referee, access, lifetime } -> {
                     let mode: u32 = access as u32;
+                    let valid_mode: bool8 = mode == |typing|::REF_ACCESS_SHARED || mode == |typing|::REF_ACCESS_MUTABLE || mode == |typing|::REF_ACCESS_WRITE_ONLY;
                     match {
-                        lifetime.kind != |ids|::IDENT_KIND_MISSING || (mode != |typing|::REF_ACCESS_SHARED && mode != |typing|::REF_ACCESS_MUTABLE) ->
-                            ParamOut { span: empty, err: 3u8 },
-                        mode == |typing|::REF_ACCESS_MUTABLE && !parameter.is_mutable -> ParamOut { span: empty, err: 4u8 },
+                        !valid_mode || (lifetime.kind != |ids|::IDENT_KIND_MISSING && declared_lifetimes.count == 0u32) -> ParamOut { span: empty, err: 3u8 },
+                        (mode == |typing|::REF_ACCESS_MUTABLE || mode == |typing|::REF_ACCESS_WRITE_ONLY) && !parameter.is_mutable ->
+                            ParamOut { span: empty, err: 4u8 },
                         |typing|::type_kind(@typed.pool, expected) != |typing|::TY_KIND_REFERENCE || |typing|::type_data_b(@typed.pool, expected) != mode || |typing|::type_data_c(@typed.pool, expected) != 0 ->
                             ParamOut { span: empty, err: 5u8 },
                         _ -> {
                             let start: u64 = writer.length;
-                            match mode == |typing|::REF_ACCESS_MUTABLE {
-                                true -> |encoding|::append(output, writer, "ref-mut("),
-                                false -> |encoding|::append(output, writer, "ref(")
+                            match {
+                                mode == |typing|::REF_ACCESS_MUTABLE -> |encoding|::append(output, writer, "ref-mut("),
+                                mode == |typing|::REF_ACCESS_WRITE_ONLY -> |encoding|::append(output, writer, "ref-write("),
+                                _ -> |encoding|::append(output, writer, "ref(")
                             };
-                            let inner: |applications|::ParamResult = |applications|::parameter_reason(
+                            let inner: |applications|::ParamResult = |applications|::parameter_reason_with_regions(
                                 file,
                                 source,
                                 referee,
@@ -223,15 +228,49 @@ machine parameter_type(
                                 product,
                                 typed,
                                 |typing|::type_data_a(@typed.pool, expected),
+                                true,
+                                declared_lifetimes,
+                                @mutable regions,
                                 output,
                                 writer
                             );
-                            match qualified {
-                                true -> |encoding|::append(output, writer, ",elided-region)"),
-                                false -> |encoding|::append(output, writer, ")")
+                            let region_ok: bool8 = match inner.span.len == 0u64 {
+                                true -> true,
+                                false ->
+                                    match lifetime.kind == |ids|::IDENT_KIND_MISSING {
+                                        true -> {
+                                            match qualified {
+                                                true -> |encoding|::append(output, writer, ",elided-region)"),
+                                                false -> |encoding|::append(output, writer, ")")
+                                            };
+                                            true
+                                        },
+                                        false -> {
+                                            let ord: |nominal_type|::RegionOrdinal = |nominal_type|::resolve_region_ordinal(
+                                                file,
+                                                source,
+                                                generation,
+                                                tables,
+                                                true,
+                                                declared_lifetimes,
+                                                lifetime,
+                                                @mutable regions
+                                            );
+                                            match ord.valid {
+                                                false -> false,
+                                                true -> {
+                                                    |encoding|::append(output, writer, ",");
+                                                    _ = |nominal_type|::append_schema_region(output, writer, ord.ordinal);
+                                                    |encoding|::append(output, writer, ")");
+                                                    true
+                                                }
+                                            }
+                                        }
+                                    }
                             };
                             match {
                                 inner.span.len == 0 -> ParamOut { span: empty, err: 20u8 +| inner.err },
+                                !region_ok -> ParamOut { span: empty, err: 3u8 },
                                 !writer.ok -> ParamOut { span: empty, err: 7u8 },
                                 _ -> ParamOut {
                                         span: |records|::ByteSpan { start: start, len: writer.length -| start },
@@ -242,7 +281,7 @@ machine parameter_type(
                     }
                 },
                 _ -> {
-                    let plain: |records|::ByteSpan = |applications|::parameter(
+                    let plain: |applications|::ParamResult = |applications|::parameter_reason_with_regions(
                         file,
                         source,
                         reference,
@@ -252,12 +291,15 @@ machine parameter_type(
                         product,
                         typed,
                         expected,
+                        true,
+                        declared_lifetimes,
+                        @mutable regions,
                         output,
                         writer
                     );
-                    match plain.len == 0 {
+                    match plain.span.len == 0 {
                         true -> ParamOut { span: empty, err: 8u8 },
-                        false -> ParamOut { span: plain, err: 0u8 }
+                        false -> ParamOut { span: plain.span, err: 0u8 }
                     }
                 }
             }
@@ -274,6 +316,7 @@ machine signature_parameters(
     parameters: @|machines|::ParameterPage,
     requirement: u32,
     span: |syntax|::PageHandleSpan,
+    declared_lifetimes: |syntax|::PageHandleSpan,
     first: u32,
     remaining: u32,
     output: @mutable [u8],
@@ -314,11 +357,39 @@ machine signature_parameters(
                         true -> |encoding|::append(output, writer, "const(yes),"),
                         false -> |encoding|::append(output, writer, "const(no),")
                     };
-                    let name: ParamOut = parameter_type(file, source, parameter, span.start.generation, false, tables, product, typed, expected, output, writer);
+                    let name: ParamOut = parameter_type(
+                        file,
+                        source,
+                        parameter,
+                        span.start.generation,
+                        false,
+                        tables,
+                        product,
+                        typed,
+                        expected,
+                        declared_lifetimes,
+                        output,
+                        writer
+                    );
                     |encoding|::append(output, writer, ")");
                     match name.span.len != 0 {
                         false -> 10u8 +| name.err,
-                        true -> signature_parameters(file, source, product, typed, tables, parameters, requirement, span, first, remaining - 1, output, writer)
+                        true ->
+                            signature_parameters(
+                                file,
+                                source,
+                                product,
+                                typed,
+                                tables,
+                                parameters,
+                                requirement,
+                                span,
+                                declared_lifetimes,
+                                first,
+                                remaining - 1,
+                                output,
+                                writer
+                            )
                     }
                 }
             }
@@ -346,6 +417,7 @@ const RETURN_SCRATCH_MIN_BYTES: u64 = 16384u64;
 data ReturnLayer [copy] {
     kind: u8;
     constraints: |syntax|::PageHandleSpan;
+    lifetime: |ids|::Identifier;
 }
 
 machine encode_return_type(
@@ -357,13 +429,30 @@ machine encode_return_type(
     product: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|typing|::TypedSyntaxSideTable,
     expected: u32,
+    declared_lifetimes: |syntax|::PageHandleSpan,
     output: @mutable [u8],
     writer: @mutable |encoding|::Writer
 ) -> ReturnTypeOut
     reaches |virtual_memory|::OsPageMemory
 {
     mutable layers: [ReturnLayer; RETURN_ENCODING_DEPTH_CAP];
-    unwrap_return_layers(file, source, reference, generation, tables, product, typed, expected, @mutable layers[..], 0u64, output, writer)
+    mutable regions: |nominal_type|::RegionTable = |nominal_type|::region_table_empty();
+    unwrap_return_layers(
+        file,
+        source,
+        reference,
+        generation,
+        tables,
+        product,
+        typed,
+        expected,
+        declared_lifetimes,
+        @mutable regions,
+        @mutable layers[..],
+        0u64,
+        output,
+        writer
+    )
 
     machine close_return_layers(
         file: @|custody|::SourceFile,
@@ -371,6 +460,8 @@ machine encode_return_type(
         generation: u32,
         tables: @|trees|::SyntaxTreeTables,
         product: @|symbols|::ResolvedSyntaxSideTable,
+        declared_lifetimes: |syntax|::PageHandleSpan,
+        regions: @mutable |nominal_type|::RegionTable,
         layers: @[ReturnLayer],
         remaining: u64,
         carrier: u32,
@@ -385,7 +476,7 @@ machine encode_return_type(
         transition {
             !writer.ok -> failed,
             remaining == 0u64 -> ReturnTypeOut { ok: true, carrier: carrier },
-            _ -> close_one_layer(file, source, generation, tables, product, layers, remaining, carrier, output, writer)
+            _ -> close_one_layer(file, source, generation, tables, product, declared_lifetimes, regions, layers, remaining, carrier, output, writer)
         }
     }
 
@@ -395,6 +486,8 @@ machine encode_return_type(
         generation: u32,
         tables: @|trees|::SyntaxTreeTables,
         product: @|symbols|::ResolvedSyntaxSideTable,
+        declared_lifetimes: |syntax|::PageHandleSpan,
+        regions: @mutable |nominal_type|::RegionTable,
         layers: @[ReturnLayer],
         remaining: u64,
         carrier: u32,
@@ -408,10 +501,34 @@ machine encode_return_type(
         let failed: ReturnTypeOut = ReturnTypeOut { ok: false, carrier: 0u32 };
         let layer: ReturnLayer = layers[remaining - 1u64];
         let step_ok: bool8 = match {
-            layer.kind == RETURN_LAYER_REF -> {
-                |encoding|::append(output, writer, ",elided-region)");
-                writer.ok
-            },
+            layer.kind == RETURN_LAYER_REF ->
+                match layer.lifetime.kind == |ids|::IDENT_KIND_MISSING {
+                    true -> {
+                        |encoding|::append(output, writer, ",elided-region)");
+                        writer.ok
+                    },
+                    false -> {
+                        let ord: |nominal_type|::RegionOrdinal = |nominal_type|::resolve_region_ordinal(
+                            file,
+                            source,
+                            generation,
+                            tables,
+                            true,
+                            declared_lifetimes,
+                            layer.lifetime,
+                            regions
+                        );
+                        match ord.valid {
+                            false -> false,
+                            true -> {
+                                |encoding|::append(output, writer, ",");
+                                let appended: bool8 = |nominal_type|::append_schema_region(output, writer, ord.ordinal);
+                                |encoding|::append(output, writer, ")");
+                                appended && writer.ok
+                            }
+                        }
+                    }
+                },
             layer.kind == RETURN_LAYER_CONSTRAINED ->
                 match carrier == 0u32 {
                     true -> false,
@@ -436,7 +553,8 @@ machine encode_return_type(
         };
         transition step_ok {
             false -> failed,
-            true -> close_return_layers(file, source, generation, tables, product, layers, remaining - 1u64, carrier, output, writer)
+            true ->
+                close_return_layers(file, source, generation, tables, product, declared_lifetimes, regions, layers, remaining - 1u64, carrier, output, writer)
         }
     }
 
@@ -449,6 +567,8 @@ machine encode_return_type(
         product: @|symbols|::ResolvedSyntaxSideTable,
         typed: @|typing|::TypedSyntaxSideTable,
         expected: u32,
+        declared_lifetimes: |syntax|::PageHandleSpan,
+        regions: @mutable |nominal_type|::RegionTable,
         layers: @mutable [ReturnLayer],
         depth: u64,
         output: @mutable [u8],
@@ -467,9 +587,27 @@ machine encode_return_type(
             false -> false
         };
         transition {
-            reference.arena_index == 0u32 -> finish_implicit_unit(file, source, generation, tables, product, expected, @layers[..], depth, output, writer),
+            reference.arena_index == 0u32 ->
+                finish_implicit_unit(file, source, generation, tables, product, expected, declared_lifetimes, regions, @layers[..], depth, output, writer),
             !in_bounds || !matches_expected || slot >= tables.type_references.nodes.length -> failed,
-            _ -> dispatch_return_node(file, source, reference, slot, generation, tables, product, typed, expected, layers, depth, output, writer)
+            _ ->
+                dispatch_return_node(
+                    file,
+                    source,
+                    reference,
+                    slot,
+                    generation,
+                    tables,
+                    product,
+                    typed,
+                    expected,
+                    declared_lifetimes,
+                    regions,
+                    layers,
+                    depth,
+                    output,
+                    writer
+                )
         }
     }
 
@@ -480,6 +618,8 @@ machine encode_return_type(
         tables: @|trees|::SyntaxTreeTables,
         product: @|symbols|::ResolvedSyntaxSideTable,
         expected: u32,
+        declared_lifetimes: |syntax|::PageHandleSpan,
+        regions: @mutable |nominal_type|::RegionTable,
         layers: @[ReturnLayer],
         depth: u64,
         output: @mutable [u8],
@@ -493,7 +633,7 @@ machine encode_return_type(
             false -> failed,
             true -> {
                 |encoding|::append(output, writer, "unit");
-                close_return_layers(file, source, generation, tables, product, layers, depth, 0u32, output, writer)
+                close_return_layers(file, source, generation, tables, product, declared_lifetimes, regions, layers, depth, 0u32, output, writer)
             }
         };
         outcome
@@ -509,6 +649,8 @@ machine encode_return_type(
         product: @|symbols|::ResolvedSyntaxSideTable,
         typed: @|typing|::TypedSyntaxSideTable,
         expected: u32,
+        declared_lifetimes: |syntax|::PageHandleSpan,
+        regions: @mutable |nominal_type|::RegionTable,
         layers: @mutable [ReturnLayer],
         depth: u64,
         output: @mutable [u8],
@@ -520,12 +662,62 @@ machine encode_return_type(
     {
         let node: |types|::TypeReferenceNode = |types|::tref_nodes_get(@tables.type_references, slot);
         transition node {
-            |types|::TypeReferenceNode::Unit -> finish_implicit_unit(file, source, generation, tables, product, expected, @layers[..], depth, output, writer),
+            |types|::TypeReferenceNode::Unit ->
+                finish_implicit_unit(file, source, generation, tables, product, expected, declared_lifetimes, regions, @layers[..], depth, output, writer),
             |types|::TypeReferenceNode::Reference { referee, access, lifetime } ->
-                step_ref_layer(file, source, referee, access, lifetime, generation, tables, product, typed, expected, layers, depth, output, writer),
+                step_ref_layer(
+                    file,
+                    source,
+                    referee,
+                    access,
+                    lifetime,
+                    generation,
+                    tables,
+                    product,
+                    typed,
+                    expected,
+                    declared_lifetimes,
+                    regions,
+                    layers,
+                    depth,
+                    output,
+                    writer
+                ),
             |types|::TypeReferenceNode::Constrained { base_type, constraints } ->
-                step_constrained_layer(file, source, base_type, constraints, generation, tables, product, typed, expected, layers, depth, output, writer),
-            _ -> finish_leaf(file, source, reference, generation, tables, product, typed, expected, @layers[..], depth, output, writer)
+                step_constrained_layer(
+                    file,
+                    source,
+                    base_type,
+                    constraints,
+                    generation,
+                    tables,
+                    product,
+                    typed,
+                    expected,
+                    declared_lifetimes,
+                    regions,
+                    layers,
+                    depth,
+                    output,
+                    writer
+                ),
+            _ ->
+                finish_leaf(
+                    file,
+                    source,
+                    reference,
+                    generation,
+                    tables,
+                    product,
+                    typed,
+                    expected,
+                    declared_lifetimes,
+                    regions,
+                    @layers[..],
+                    depth,
+                    output,
+                    writer
+                )
         }
     }
 
@@ -540,6 +732,8 @@ machine encode_return_type(
         product: @|symbols|::ResolvedSyntaxSideTable,
         typed: @|typing|::TypedSyntaxSideTable,
         expected: u32,
+        declared_lifetimes: |syntax|::PageHandleSpan,
+        regions: @mutable |nominal_type|::RegionTable,
         layers: @mutable [ReturnLayer],
         depth: u64,
         output: @mutable [u8],
@@ -554,9 +748,28 @@ machine encode_return_type(
         let valid_mode: bool8 = mode == |typing|::REF_ACCESS_SHARED || mode == |typing|::REF_ACCESS_MUTABLE || mode == |typing|::REF_ACCESS_WRITE_ONLY;
         let expected_ok: bool8 = |typing|::type_kind(@typed.pool, expected) == |typing|::TY_KIND_REFERENCE && |typing|::type_data_b(@typed.pool, expected) == mode
             && |typing|::type_data_c(@typed.pool, expected) == 0u32;
+        let undeclared_lifetime: bool8 = lifetime.kind != |ids|::IDENT_KIND_MISSING && declared_lifetimes.count == 0u32;
         transition {
-            depth >= RETURN_ENCODING_DEPTH_CAP || lifetime.kind != |ids|::IDENT_KIND_MISSING || !valid_mode || !expected_ok -> failed,
-            _ -> push_ref_and_continue(file, source, referee, mode, generation, tables, product, typed, expected, layers, depth, output, writer)
+            depth >= RETURN_ENCODING_DEPTH_CAP || undeclared_lifetime || !valid_mode || !expected_ok -> failed,
+            _ ->
+                push_ref_and_continue(
+                    file,
+                    source,
+                    referee,
+                    mode,
+                    lifetime,
+                    generation,
+                    tables,
+                    product,
+                    typed,
+                    expected,
+                    declared_lifetimes,
+                    regions,
+                    layers,
+                    depth,
+                    output,
+                    writer
+                )
         }
     }
 
@@ -565,11 +778,14 @@ machine encode_return_type(
         source: @[u8],
         referee: |syntax|::PageHandle,
         mode: u32,
+        lifetime: |ids|::Identifier,
         generation: u32,
         tables: @|trees|::SyntaxTreeTables,
         product: @|symbols|::ResolvedSyntaxSideTable,
         typed: @|typing|::TypedSyntaxSideTable,
         expected: u32,
+        declared_lifetimes: |syntax|::PageHandleSpan,
+        regions: @mutable |nominal_type|::RegionTable,
         layers: @mutable [ReturnLayer],
         depth: u64,
         output: @mutable [u8],
@@ -586,10 +802,26 @@ machine encode_return_type(
         };
         layers[depth] = ReturnLayer {
             kind: RETURN_LAYER_REF,
-            constraints: |syntax|::PageHandleSpan { .. }
+            constraints: |syntax|::PageHandleSpan { .. },
+            lifetime: lifetime
         };
         let referee_expected: u32 = |typing|::type_data_a(@typed.pool, expected);
-        unwrap_return_layers(file, source, referee, generation, tables, product, typed, referee_expected, layers, depth + 1u64, output, writer)
+        unwrap_return_layers(
+            file,
+            source,
+            referee,
+            generation,
+            tables,
+            product,
+            typed,
+            referee_expected,
+            declared_lifetimes,
+            regions,
+            layers,
+            depth + 1u64,
+            output,
+            writer
+        )
     }
 
     machine step_constrained_layer(
@@ -602,6 +834,8 @@ machine encode_return_type(
         product: @|symbols|::ResolvedSyntaxSideTable,
         typed: @|typing|::TypedSyntaxSideTable,
         expected: u32,
+        declared_lifetimes: |syntax|::PageHandleSpan,
+        regions: @mutable |nominal_type|::RegionTable,
         layers: @mutable [ReturnLayer],
         depth: u64,
         output: @mutable [u8],
@@ -615,7 +849,23 @@ machine encode_return_type(
         transition depth >= RETURN_ENCODING_DEPTH_CAP {
             true -> failed,
             false ->
-                push_constrained_and_continue(file, source, base_type, constraints, generation, tables, product, typed, expected, layers, depth, output, writer)
+                push_constrained_and_continue(
+                    file,
+                    source,
+                    base_type,
+                    constraints,
+                    generation,
+                    tables,
+                    product,
+                    typed,
+                    expected,
+                    declared_lifetimes,
+                    regions,
+                    layers,
+                    depth,
+                    output,
+                    writer
+                )
         }
     }
 
@@ -629,6 +879,8 @@ machine encode_return_type(
         product: @|symbols|::ResolvedSyntaxSideTable,
         typed: @|typing|::TypedSyntaxSideTable,
         expected: u32,
+        declared_lifetimes: |syntax|::PageHandleSpan,
+        regions: @mutable |nominal_type|::RegionTable,
         layers: @mutable [ReturnLayer],
         depth: u64,
         output: @mutable [u8],
@@ -639,8 +891,27 @@ machine encode_return_type(
         terminates by RETURN_ENCODING_DEPTH_CAP - depth
     {
         |encoding|::append(output, writer, "constrained(");
-        layers[depth] = ReturnLayer { kind: RETURN_LAYER_CONSTRAINED, constraints: constraints };
-        unwrap_return_layers(file, source, base_type, generation, tables, product, typed, expected, layers, depth + 1u64, output, writer)
+        layers[depth] = ReturnLayer {
+            kind: RETURN_LAYER_CONSTRAINED,
+            constraints: constraints,
+            lifetime: |ids|::ident_missing()
+        };
+        unwrap_return_layers(
+            file,
+            source,
+            base_type,
+            generation,
+            tables,
+            product,
+            typed,
+            expected,
+            declared_lifetimes,
+            regions,
+            layers,
+            depth + 1u64,
+            output,
+            writer
+        )
     }
 
     machine finish_leaf(
@@ -652,6 +923,8 @@ machine encode_return_type(
         product: @|symbols|::ResolvedSyntaxSideTable,
         typed: @|typing|::TypedSyntaxSideTable,
         expected: u32,
+        declared_lifetimes: |syntax|::PageHandleSpan,
+        regions: @mutable |nominal_type|::RegionTable,
         layers: @[ReturnLayer],
         depth: u64,
         output: @mutable [u8],
@@ -661,8 +934,9 @@ machine encode_return_type(
         reaches |virtual_memory|::OsPageMemory
     {
         let failed: ReturnTypeOut = ReturnTypeOut { ok: false, carrier: 0u32 };
-        let encoded: |applications|::CarrierEncoding = |applications|::simple_with_carrier(
+        let encoded: |applications|::CarrierEncoding = |applications|::simple_with_carrier_and_regions(
             file,
+            source,
             reference,
             generation,
             true,
@@ -670,12 +944,15 @@ machine encode_return_type(
             product,
             typed,
             expected,
+            true,
+            declared_lifetimes,
+            regions,
             output,
             writer
         );
         let outcome: ReturnTypeOut = match encoded.spelling.len != 0u64 && writer.ok {
             false -> failed,
-            true -> close_return_layers(file, source, generation, tables, product, layers, depth, encoded.carrier, output, writer)
+            true -> close_return_layers(file, source, generation, tables, product, declared_lifetimes, regions, layers, depth, encoded.carrier, output, writer)
         };
         outcome
     }
@@ -772,6 +1049,7 @@ public machine prepare_reason(
                             let span: |syntax|::PageHandleSpan = signature.parameters;
                             let start: u64 = (span.start.arena_index as u64) -| 1;
                             let parameter: |machines|::StateParameterNode = |machines|::param_items_get(parameters, at);
+                            let req_lifetimes: |syntax|::PageHandleSpan = signature.generics.lifetime_parameters;
                             match {
                                 // Lifetime binders are not part of the callable key. Their
                                 // count must still agree with the resolved requirement.
@@ -808,6 +1086,7 @@ public machine prepare_reason(
                                         at - start,
                                         parameters,
                                         span,
+                                        req_lifetimes,
                                         |typing|::type_data_a(@typed.pool, header),
                                         signature.return_type,
                                         |typing|::type_data_c(@typed.pool, header),
@@ -844,6 +1123,7 @@ machine encode_signature(
     position: u64,
     parameters: @|machines|::ParameterPage,
     span: |syntax|::PageHandleSpan,
+    declared_lifetimes: |syntax|::PageHandleSpan,
     first_argument: u32,
     return_reference: |syntax|::PageHandle,
     return_type: u32,
@@ -884,6 +1164,7 @@ machine encode_signature(
                         product,
                         typed,
                         return_type,
+                        declared_lifetimes,
                         encoded_return_slice,
                         @mutable return_writer
                     );
@@ -921,6 +1202,7 @@ machine encode_signature(
                                         position,
                                         parameters,
                                         span,
+                                        declared_lifetimes,
                                         first_argument,
                                         @dispatch_slice[..dispatch_writer.length],
                                         rows,
@@ -958,6 +1240,7 @@ machine encode_signature_parameters_and_finish(
     position: u64,
     parameters: @|machines|::ParameterPage,
     span: |syntax|::PageHandleSpan,
+    declared_lifetimes: |syntax|::PageHandleSpan,
     first_argument: u32,
     dispatch: @[u8],
     rows: @mutable [|answers|::Declaration],
@@ -985,6 +1268,7 @@ machine encode_signature_parameters_and_finish(
                 parameters,
                 requirement,
                 span,
+                declared_lifetimes,
                 first_argument,
                 span.count,
                 @mutable text[..],
@@ -1013,6 +1297,7 @@ machine encode_signature_parameters_and_finish(
                         selected,
                         slot,
                         position,
+                        declared_lifetimes,
                         @text[..names.length],
                         dispatch,
                         rows,
@@ -1044,6 +1329,7 @@ machine finish_prepared_signature(
     selected: u32,
     slot: u64,
     position: u64,
+    declared_lifetimes: |syntax|::PageHandleSpan,
     parameter_names: @[u8],
     dispatch: @[u8],
     rows: @mutable [|answers|::Declaration],
@@ -1074,6 +1360,7 @@ machine finish_prepared_signature(
         product,
         typed,
         |typing|::sym_types_get(typed, slot),
+        declared_lifetimes,
         output,
         @mutable writer
     ).span;
