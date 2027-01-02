@@ -5,6 +5,7 @@
 use {wire}/codec_bytes.omg;
 use float/ieee_float.omg;
 use encoding/selected_form_encoding.omg;
+use encoding/scalar_and_float_forms.omg as scalar_forms;
 
 // Scalar-call template constants.
 public const SCALAR_CALL_TEMPLATE_BYTE_COUNT: u64 = 5u64;
@@ -343,34 +344,6 @@ machine p5(
             output_bytes[position + 3u64] = b3;
             output_bytes[position + 4u64] = b4;
             |selected_form_encoding|::AppendResult { ok: true, next_len: position + 5u64 }
-        },
-        false -> |selected_form_encoding|::AppendResult { ok: false, next_len: position }
-    };
-    outcome
-}
-
-machine p6(
-    output_bytes: @mutable [u8],
-    position: u64,
-    b0: u8,
-    b1: u8,
-    b2: u8,
-    b3: u8,
-    b4: u8,
-    b5: u8
-) -> |selected_form_encoding|::AppendResult
-    requires position <= output_bytes.length
-    ensures result.next_len <= output_bytes.length
-{
-    let outcome: |selected_form_encoding|::AppendResult = match output_bytes.length >= 6u64 && position <= output_bytes.length - 6u64 {
-        true -> {
-            output_bytes[position] = b0;
-            output_bytes[position + 1u64] = b1;
-            output_bytes[position + 2u64] = b2;
-            output_bytes[position + 3u64] = b3;
-            output_bytes[position + 4u64] = b4;
-            output_bytes[position + 5u64] = b5;
-            |selected_form_encoding|::AppendResult { ok: true, next_len: position + 6u64 }
         },
         false -> |selected_form_encoding|::AppendResult { ok: false, next_len: position }
     };
@@ -1307,7 +1280,7 @@ machine float_op_len(
         key == OP_FMA -> 5u64,
         key == OP_MOV_IMM64 -> 10u64,
         key == OP_FLOAT_TO_INT -> {
-            match !operation.flag0 {
+            match !operation.flag0 && operation.a < 8u8 {
                 true -> 4u64,
                 false -> 5u64
             }
@@ -1340,6 +1313,33 @@ machine float_op_len(
         _ -> 4u64
     };
     outcome
+}
+
+machine scalar_prefix(
+    double: bool8
+) -> u8 {
+    transition double {
+        true -> 242u8,
+        false -> 243u8
+    }
+}
+
+machine emit_sse_op(
+    output_bytes: @mutable [u8],
+    position: u64,
+    prefix: u8,
+    wide: bool8,
+    opcode: u8,
+    register: u8,
+    source: u8
+) -> |selected_form_encoding|::AppendResult
+    requires position <= output_bytes.length
+    ensures result.next_len <= output_bytes.length
+{
+    transition register < 16u8 && source < 16u8 {
+        true -> |scalar_forms|::emit_sse_0f_rr(output_bytes, position, prefix, wide, opcode, register, source),
+        false -> |selected_form_encoding|::AppendResult { ok: false, next_len: position }
+    }
 }
 
 machine emit_float_op(
@@ -1380,42 +1380,20 @@ machine emit_float_op(
                 true -> 110u8,
                 false -> 126u8
             };
-            let wide: bool8 = operation.flag1;
-            let xmm: u8 = operation.a;
-            let gpr: u8 = operation.b;
-            match !wide && gpr < 8u8 {
-                true -> p4(output_bytes, position, 197u8, 249u8, opc, mr(xmm, gpr)),
-                false -> {
-                    let b_inv: u8 = match gpr < 8u8 {
-                        true -> 32u8,
-                        false -> 0u8
-                    };
-                    let wbit: u8 = match wide {
-                        true -> 128u8,
-                        false -> 0u8
-                    };
-                    p5(output_bytes, position, 196u8, 193u8 | b_inv, wbit | 121u8, opc, mr(xmm, gpr))
-                }
-            }
+            emit_sse_op(output_bytes, position, 102u8, operation.flag1, opc, operation.a, operation.b)
         },
-        key == OP_SCALAR -> {
-            let pp: u8 = match operation.flag0 {
-                true -> 3u8,
-                false -> 2u8
-            };
-            p4(output_bytes, position, 197u8, 128u8 | inv_vvvv(operation.b) | pp, operation.a, mr(operation.b, operation.c))
-        },
-        key == OP_CVT_DQ2PD -> p4(output_bytes, position, 197u8, 250u8, 230u8, mr(operation.a, operation.b)),
-        key == OP_ALL_ONES -> p4(output_bytes, position, 197u8, 128u8 | inv_vvvv(operation.a) | 1u8, 118u8, mr(operation.a, operation.a)),
+        key == OP_SCALAR -> emit_sse_op(output_bytes, position, scalar_prefix(operation.flag0), false, operation.a, operation.b, operation.c),
+        key == OP_CVT_DQ2PD -> emit_sse_op(output_bytes, position, 243u8, false, 230u8, operation.a, operation.b),
+        key == OP_ALL_ONES -> emit_sse_op(output_bytes, position, 102u8, false, 118u8, operation.a, operation.a),
         key == OP_SHL_XMM -> {
             let opc: u8 = match operation.flag0 {
                 true -> 115u8,
                 false -> 114u8
             };
-            let vvvv: u8 = inv_vvvv(operation.a);
-            match operation.a < 8u8 {
-                true -> p5(output_bytes, position, 197u8, 128u8 | vvvv | 1u8, opc, mr(6u8, operation.a), operation.b),
-                false -> p6(output_bytes, position, 196u8, 193u8, vvvv | 1u8, opc, mr(6u8, operation.a), operation.b)
+            let header: |selected_form_encoding|::AppendResult = emit_sse_op(output_bytes, position, 102u8, false, opc, 6u8, operation.a);
+            match !header.ok {
+                true -> header,
+                false -> p1(output_bytes, header.next_len, operation.b)
             }
         },
         key == OP_SHR_XMM -> {
@@ -1427,43 +1405,14 @@ machine emit_float_op(
                 true -> 4u8,
                 false -> 2u8
             };
-            let vvvv: u8 = inv_vvvv(operation.a);
-            match operation.a < 8u8 {
-                true -> p5(output_bytes, position, 197u8, 128u8 | vvvv | 1u8, opc, mr(ext, operation.a), operation.b),
-                false -> p6(output_bytes, position, 196u8, 193u8, vvvv | 1u8, opc, mr(ext, operation.a), operation.b)
+            let header: |selected_form_encoding|::AppendResult = emit_sse_op(output_bytes, position, 102u8, false, opc, ext, operation.a);
+            match !header.ok {
+                true -> header,
+                false -> p1(output_bytes, header.next_len, operation.b)
             }
         },
-        key == OP_XOR_XMM -> {
-            let pp: u8 = match operation.flag0 {
-                true -> 1u8,
-                false -> 0u8
-            };
-            p4(output_bytes, position, 197u8, 128u8 | inv_vvvv(operation.a) | pp, 87u8, mr(operation.a, operation.b))
-        },
-        key == OP_INT_TO_FLOAT -> {
-            let pp: u8 = match operation.flag0 {
-                true -> 3u8,
-                false -> 2u8
-            };
-            let wide: bool8 = operation.flag1;
-            let xmm: u8 = operation.a;
-            let gpr: u8 = operation.b;
-            let vvvv: u8 = inv_vvvv(xmm);
-            match !wide && gpr < 8u8 {
-                true -> p4(output_bytes, position, 197u8, 128u8 | vvvv | pp, 42u8, mr(xmm, gpr)),
-                false -> {
-                    let b_inv: u8 = match gpr < 8u8 {
-                        true -> 32u8,
-                        false -> 0u8
-                    };
-                    let wbit: u8 = match wide {
-                        true -> 128u8,
-                        false -> 0u8
-                    };
-                    p5(output_bytes, position, 196u8, 193u8 | b_inv, wbit | vvvv | pp, 42u8, mr(xmm, gpr))
-                }
-            }
-        },
+        key == OP_XOR_XMM -> emit_sse_op(output_bytes, position, 102u8, false, 87u8, operation.a, operation.b),
+        key == OP_INT_TO_FLOAT -> emit_sse_op(output_bytes, position, scalar_prefix(operation.flag0), operation.flag1, 42u8, operation.a, operation.b),
         key == OP_MOV32 -> {
             let rex: u8 = 64u8 | (((operation.b >> 3u8) & 1u8) << 2u8) | ((operation.a >> 3u8) & 1u8);
             match rex != 64u8 {
@@ -1471,15 +1420,23 @@ machine emit_float_op(
                 false -> p2(output_bytes, position, 137u8, mr(operation.b, operation.a))
             }
         },
-        key == OP_MOVA -> p4(output_bytes, position, 197u8, 249u8, 40u8, mr(operation.a, operation.b)),
+        key == OP_MOVA -> emit_sse_op(output_bytes, position, 102u8, false, 40u8, operation.a, operation.b),
         key == OP_CMP_SCALAR -> {
-            let pp: u8 = match operation.flag0 {
-                true -> 3u8,
-                false -> 2u8
-            };
-            p5(output_bytes, position, 197u8, 128u8 | inv_vvvv(operation.b) | pp, 194u8, mr(operation.b, operation.c), operation.a)
+            let header: |selected_form_encoding|::AppendResult = emit_sse_op(
+                output_bytes,
+                position,
+                scalar_prefix(operation.flag0),
+                false,
+                194u8,
+                operation.b,
+                operation.c
+            );
+            match !header.ok {
+                true -> header,
+                false -> p1(output_bytes, header.next_len, operation.a)
+            }
         },
-        key == OP_AND_XMM -> p4(output_bytes, position, 197u8, 128u8 | inv_vvvv(operation.a) | 1u8, 84u8, mr(operation.a, operation.b)),
+        key == OP_AND_XMM -> emit_sse_op(output_bytes, position, 102u8, false, 84u8, operation.a, operation.b),
         key == OP_MOV_IMM64 -> {
             let low_word: |selected_form_encoding|::AppendResult = p2(output_bytes, position, 72u8 | ((operation.a >> 3u8) & 1u8), 184u8 | (operation.a & 7u8));
             match !low_word.ok {
@@ -1487,19 +1444,10 @@ machine emit_float_op(
                 false -> p_u64(output_bytes, low_word.next_len, operation.imm64)
             }
         },
-        key == OP_FLOAT_TO_INT -> {
-            let r_inv: u8 = match operation.a < 8u8 {
-                true -> 128u8,
-                false -> 0u8
-            };
-            match !operation.flag0 {
-                true -> p4(output_bytes, position, 197u8, r_inv | 123u8, 44u8, mr(operation.a, operation.b)),
-                false -> p5(output_bytes, position, 196u8, r_inv | 97u8, 251u8, 44u8, mr(operation.a, operation.b))
-            }
-        },
+        key == OP_FLOAT_TO_INT -> emit_sse_op(output_bytes, position, 242u8, operation.flag0, 44u8, operation.a, operation.b),
         key == OP_SEXT32 ->
             p3(output_bytes, position, 72u8 | (((operation.a >> 3u8) & 1u8) << 2u8) | ((operation.b >> 3u8) & 1u8), 99u8, mr(operation.a, operation.b)),
-        key == OP_OR_XMM -> p4(output_bytes, position, 197u8, 128u8 | inv_vvvv(operation.a) | 1u8, 235u8, mr(operation.a, operation.b)),
+        key == OP_OR_XMM -> emit_sse_op(output_bytes, position, 102u8, false, 235u8, operation.a, operation.b),
         key == OP_SHIFT_GPR64 -> {
             let ext: u8 = match operation.flag0 {
                 true -> 4u8,

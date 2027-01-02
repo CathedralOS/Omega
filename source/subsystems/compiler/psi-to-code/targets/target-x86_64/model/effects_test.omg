@@ -2,6 +2,7 @@ use {backend_target}/target_profile.omg as profile;
 use {compiler_foundation}/language-core/machine/native_arch.omg as arch;
 use model/physical_model.omg as physical;
 use model/form_effects.omg as effects;
+use model/float_sizes.omg;
 public trait EffectTests {
     machine run()
         crashes? Trap;
@@ -50,4 +51,38 @@ public machine test_table_call_scratch_and_address()
     let sib: |effects|::TableAddressResult = |effects|::x86_64_table_address(true, 0u32, false, false, false, true, |arch|::reg_x86_gpr(12u8));
     let scratch: |effects|::TableAddressResult = |effects|::x86_64_table_address(true, 0u32, false, false, true, true, |arch|::reg_x86_gpr(1u8));
     check(valid.some && valid.register == 9u8 && !range_error.some && !sib.some && !scratch.some);
+}
+
+public machine test_sse2_truncate_size_bounds()
+    satisfies EffectTests::run
+    crashes? Trap
+{
+    let f32_i32: |float_sizes|::MachineSizeBounds = |float_sizes|::ieee_float_arithmetic_size(
+        |float_sizes|::FLOAT_OP_TRUNCATE_TO_INTEGER,
+        |float_sizes|::FLOAT_FMT_BINARY32,
+        |float_sizes|::INT_CARRIER_I32,
+        |float_sizes|::TRUNC_DOMAIN_SATURATING
+    );
+    let f64_i32: |float_sizes|::MachineSizeBounds = |float_sizes|::ieee_float_arithmetic_size(
+        |float_sizes|::FLOAT_OP_TRUNCATE_TO_INTEGER,
+        |float_sizes|::FLOAT_FMT_BINARY64,
+        |float_sizes|::INT_CARRIER_I32,
+        |float_sizes|::TRUNC_DOMAIN_SATURATING
+    );
+    let f32_i8_trap: |float_sizes|::MachineSizeBounds = |float_sizes|::ieee_float_arithmetic_size(
+        |float_sizes|::FLOAT_OP_TRUNCATE_TO_INTEGER,
+        |float_sizes|::FLOAT_FMT_BINARY32,
+        |float_sizes|::INT_CARRIER_I8,
+        |float_sizes|::TRUNC_DOMAIN_TRAPPING
+    );
+    let f64_u16: |float_sizes|::MachineSizeBounds = |float_sizes|::ieee_float_arithmetic_size(
+        |float_sizes|::FLOAT_OP_TRUNCATE_TO_INTEGER,
+        |float_sizes|::FLOAT_FMT_BINARY64,
+        |float_sizes|::INT_CARRIER_U16,
+        |float_sizes|::TRUNC_DOMAIN_EXACT
+    );
+    check(f32_i32.minimum_bytes == 60u16 && f32_i32.maximum_bytes == 65u16);
+    check(f64_i32.minimum_bytes == 57u16 && f64_i32.maximum_bytes == 61u16);
+    check(f32_i8_trap.minimum_bytes == 138u16 && f32_i8_trap.maximum_bytes == 141u16);
+    check(f64_u16.minimum_bytes == 49u16 && f64_u16.maximum_bytes == 51u16);
 }

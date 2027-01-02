@@ -1,0 +1,279 @@
+// Regression tests for baseline SSE2 scalar floating-point and GPR-carried IEEE-754 encodings.
+
+use encoding/selected_form_encoding.omg as selected;
+use encoding/scalar_and_float_forms.omg as scalar_forms;
+use float/ieee_float_arithmetic_and_calls.omg as ieee_float;
+use {backend_target_x86_64}/model/float_sizes.omg;
+
+public trait ScalarFloatEncodingTests {
+    machine run()
+        crashes? Trap;
+}
+
+public data ScalarFloatTest = machine() crashes? Trap;
+
+public machine run_scalar_float_test<const Test: ScalarFloatTest>()
+    crashes? Trap
+{
+    Test();
+}
+
+machine check(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine bytes_equal_loop(
+    actual: @[u8],
+    expected: @[u8],
+    index: u64
+) -> bool8
+    requires actual.length == expected.length && index <= actual.length
+    terminates by actual.length - index
+{
+    let done: bool8 = index == actual.length;
+    let mismatch: bool8 = match done {
+        true -> false,
+        false -> actual[index] != expected[index]
+    };
+    transition {
+        index == actual.length -> true,
+        mismatch -> false,
+        _ -> bytes_equal_loop(actual, expected, index + 1u64)
+    }
+}
+
+machine check_bytes(
+    actual: @[u8],
+    expected: @[u8]
+)
+    crashes? Trap
+{
+    check(actual.length == expected.length);
+    check(bytes_equal_loop(actual, expected, 0u64));
+}
+
+machine contains_window_loop(
+    haystack: @[u8],
+    needle: @[u8],
+    offset: u64
+) -> bool8
+    requires needle.length > 0u64 && offset <= haystack.length
+    terminates by haystack.length - offset
+{
+    let matched: bool8 = match needle.length > haystack.length - offset {
+        true -> false,
+        false -> bytes_equal_loop(@haystack[offset..offset + needle.length], needle, 0u64)
+    };
+    transition {
+        needle.length > haystack.length - offset -> false,
+        matched -> true,
+        _ -> contains_window_loop(haystack, needle, offset + 1u64)
+    }
+}
+
+machine contains_byte_loop(
+    haystack: @[u8],
+    target_byte: u8,
+    index: u64
+) -> bool8
+    requires index <= haystack.length
+    terminates by haystack.length - index
+{
+    let found: bool8 = match index == haystack.length {
+        true -> false,
+        false -> haystack[index] == target_byte
+    };
+    transition {
+        index == haystack.length -> false,
+        found -> true,
+        _ -> contains_byte_loop(haystack, target_byte, index + 1u64)
+    }
+}
+
+public machine test_sse2_scalar_float_reg_encodings()
+    satisfies ScalarFloatEncodingTests::run
+    crashes? Trap
+{
+    mutable buffer: [u8; 32];
+
+    // CopyFloat64: identity elides, low/high use baseline MOVAPS (0F 28).
+    let copy_same: |selected|::AppendResult = |scalar_forms|::encode_copy_float64(3u8, 3u8, @mutable buffer[..]);
+    check(copy_same.ok && copy_same.next_len == 0u64);
+
+    let copy_low: |selected|::AppendResult = |scalar_forms|::encode_copy_float64(1u8, 0u8, @mutable buffer[..]);
+    check(copy_low.ok);
+    let expected_copy_low: [u8; 3] = [0x0fu8, 0x28u8, 0xc1u8];
+    check_bytes(@buffer[0u64..copy_low.next_len], @expected_copy_low[..]);
+
+    let copy_high: |selected|::AppendResult = |scalar_forms|::encode_copy_float64(1u8, 9u8, @mutable buffer[..]);
+    check(copy_high.ok);
+    let expected_copy_high: [u8; 4] = [0x44u8, 0x0fu8, 0x28u8, 0xc9u8];
+    check_bytes(@buffer[0u64..copy_high.next_len], @expected_copy_high[..]);
+
+    // ScalarFloatBinary: two-address SSE2 requires destination == lhs and fails closed otherwise.
+    let sub_f64: |selected|::AppendResult = |scalar_forms|::encode_scalar_float_binary(false, |scalar_forms|::FOP_SUB, 0u8, 1u8, 0u8, @mutable buffer[..]);
+    check(sub_f64.ok);
+    let expected_sub_f64: [u8; 4] = [0xf2u8, 0x0fu8, 0x5cu8, 0xc1u8];
+    check_bytes(@buffer[0u64..sub_f64.next_len], @expected_sub_f64[..]);
+
+    let add_f32_high: |selected|::AppendResult = |scalar_forms|::encode_scalar_float_binary(true, |scalar_forms|::FOP_ADD, 8u8, 9u8, 8u8, @mutable buffer[..]);
+    check(add_f32_high.ok);
+    let expected_add_f32_high: [u8; 5] = [0xf3u8, 0x45u8, 0x0fu8, 0x58u8, 0xc1u8];
+    check_bytes(@buffer[0u64..add_f32_high.next_len], @expected_add_f32_high[..]);
+
+    let untied_binary: |selected|::AppendResult = |scalar_forms|::encode_scalar_float_binary(false, |scalar_forms|::FOP_SUB, 1u8, 2u8, 0u8, @mutable buffer[..]);
+    check(!untied_binary.ok);
+
+    // ScalarFloatUnary: sqrtsd xmm8, xmm0 and cvtss2sd xmm0, xmm1.
+    let sqrt_f64: |selected|::AppendResult = |scalar_forms|::encode_scalar_float_unary(false, false, 0u8, 8u8, @mutable buffer[..]);
+    check(sqrt_f64.ok);
+    let expected_sqrt_f64: [u8; 5] = [0xf2u8, 0x44u8, 0x0fu8, 0x51u8, 0xc0u8];
+    check_bytes(@buffer[0u64..sqrt_f64.next_len], @expected_sqrt_f64[..]);
+
+    let cvt_f32_to_f64: |selected|::AppendResult = |scalar_forms|::encode_scalar_float_unary(false, true, 1u8, 0u8, @mutable buffer[..]);
+    check(cvt_f32_to_f64.ok);
+    let expected_cvt: [u8; 4] = [0xf3u8, 0x0fu8, 0x5au8, 0xc1u8];
+    check_bytes(@buffer[0u64..cvt_f32_to_f64.next_len], @expected_cvt[..]);
+
+    // MaterializeFloatZero: pxor xmm0, xmm0 / pxor xmm8, xmm8.
+    let zero_low: |selected|::AppendResult = |scalar_forms|::encode_materialize_float_zero(0u8, @mutable buffer[..]);
+    check(zero_low.ok);
+    let expected_zero_low: [u8; 4] = [0x66u8, 0x0fu8, 0xefu8, 0xc0u8];
+    check_bytes(@buffer[0u64..zero_low.next_len], @expected_zero_low[..]);
+
+    let zero_high: |selected|::AppendResult = |scalar_forms|::encode_materialize_float_zero(8u8, @mutable buffer[..]);
+    check(zero_high.ok);
+    let expected_zero_high: [u8; 5] = [0x66u8, 0x45u8, 0x0fu8, 0xefu8, 0xc0u8];
+    check_bytes(@buffer[0u64..zero_high.next_len], @expected_zero_high[..]);
+
+    // ScalarFloatCompareFlags: ucomisd xmm0, xmm1 and ucomiss xmm0, xmm1.
+    let cmp_flags_f64: |selected|::AppendResult = |scalar_forms|::encode_scalar_float_compare_flags(false, 0u8, 1u8, @mutable buffer[..]);
+    check(cmp_flags_f64.ok);
+    let expected_flags_f64: [u8; 4] = [0x66u8, 0x0fu8, 0x2eu8, 0xc1u8];
+    check_bytes(@buffer[0u64..cmp_flags_f64.next_len], @expected_flags_f64[..]);
+
+    let cmp_flags_f32: |selected|::AppendResult = |scalar_forms|::encode_scalar_float_compare_flags(true, 0u8, 1u8, @mutable buffer[..]);
+    check(cmp_flags_f32.ok);
+    let expected_flags_f32: [u8; 3] = [0x0fu8, 0x2eu8, 0xc1u8];
+    check_bytes(@buffer[0u64..cmp_flags_f32.next_len], @expected_flags_f32[..]);
+
+    // ScalarFloatCompare: xor eax, eax; ucomisd xmm0, xmm1; jp +3; sete al.
+    let cmp_eq_f64: |selected|::AppendResult = |scalar_forms|::encode_scalar_float_compare(false, |scalar_forms|::FREL_EQ, 0u8, 1u8, 0u8, @mutable buffer[..]);
+    check(cmp_eq_f64.ok);
+    let expected_cmp_eq: [u8; 11] = [
+        0x31u8, 0xc0u8, 0x66u8, 0x0fu8, 0x2eu8, 0xc1u8, 0x7au8, 0x03u8, 0x0fu8, 0x94u8, 0xc0u8
+    ];
+    check_bytes(@buffer[0u64..cmp_eq_f64.next_len], @expected_cmp_eq[..]);
+}
+
+public machine test_ieee_float_arithmetic_sse2_and_bounds()
+    satisfies ScalarFloatEncodingTests::run
+    crashes? Trap
+{
+    mutable buffer: [u8; 256];
+
+    // Binary f64 add emits legacy SSE2 movq/addsd/movq with no VEX prefixes.
+    let add_result: |selected|::AppendResult = |ieee_float|::encode_ieee_float_arithmetic(
+        false,
+        |ieee_float|::IFA_ADD,
+        0u8,
+        0u8,
+        1u8,
+        0u8,
+        2u8,
+        @mutable buffer[..]
+    );
+    check(add_result.ok && add_result.next_len > 0u64);
+    check(!contains_byte_loop(@buffer[0u64..add_result.next_len], 0xc4u8, 0u64));
+    check(!contains_byte_loop(@buffer[0u64..add_result.next_len], 0xc5u8, 0u64));
+
+    // Negate uses SSE2 shift (66 0F 72/73) and xorpd (66 0F 57), never VEX.
+    let neg_f32: |selected|::AppendResult = |ieee_float|::encode_ieee_float_arithmetic(
+        true,
+        |ieee_float|::IFA_NEG,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        1u8,
+        @mutable buffer[..]
+    );
+    check(neg_f32.ok);
+    let sse_pslld: [u8; 3] = [0x66u8, 0x0fu8, 0x72u8];
+    let sse_xorpd: [u8; 3] = [0x66u8, 0x0fu8, 0x57u8];
+    check(contains_window_loop(@buffer[0u64..neg_f32.next_len], @sse_pslld[..], 0u64));
+    check(contains_window_loop(@buffer[0u64..neg_f32.next_len], @sse_xorpd[..], 0u64));
+    check(!contains_byte_loop(@buffer[0u64..neg_f32.next_len], 0xc4u8, 0u64));
+    check(!contains_byte_loop(@buffer[0u64..neg_f32.next_len], 0xc5u8, 0u64));
+
+    // Sub-32-bit int-to-float uses legacy SSE2 cvtdq2pd (F3 0F E6 E4).
+    let from_u8: |selected|::AppendResult = |ieee_float|::encode_ieee_float_arithmetic(
+        false,
+        |ieee_float|::IFA_FROM_INT,
+        |ieee_float|::IC_U8,
+        0u8,
+        0u8,
+        0u8,
+        1u8,
+        @mutable buffer[..]
+    );
+    check(from_u8.ok);
+    let sse_cvtdq2pd: [u8; 4] = [0xf3u8, 0x0fu8, 0xe6u8, 0xe4u8];
+    check(contains_window_loop(@buffer[0u64..from_u8.next_len], @sse_cvtdq2pd[..], 0u64));
+    check(!contains_byte_loop(@buffer[0u64..from_u8.next_len], 0xc4u8, 0u64));
+    check(!contains_byte_loop(@buffer[0u64..from_u8.next_len], 0xc5u8, 0u64));
+
+    // Truncate f32 -> i32 saturating into high GPR r8 (8u8) hits the +1 SSE2 REX bound (65 bytes max).
+    let trunc_sat_f32_i32: |selected|::AppendResult = |ieee_float|::encode_ieee_float_arithmetic(
+        true,
+        |ieee_float|::IFA_TRUNC_SAT,
+        |ieee_float|::IC_I32,
+        8u8,
+        0u8,
+        0u8,
+        8u8,
+        @mutable buffer[..]
+    );
+    check(trunc_sat_f32_i32.ok);
+    let bounds_f32_i32: |float_sizes|::MachineSizeBounds = |float_sizes|::ieee_float_arithmetic_size(
+        |float_sizes|::FLOAT_OP_TRUNCATE_TO_INTEGER,
+        |float_sizes|::FLOAT_FMT_BINARY32,
+        |float_sizes|::INT_CARRIER_I32,
+        |float_sizes|::TRUNC_DOMAIN_SATURATING
+    );
+    check(trunc_sat_f32_i32.next_len >= bounds_f32_i32.minimum_bytes as u64);
+    check(trunc_sat_f32_i32.next_len <= bounds_f32_i32.maximum_bytes as u64);
+    let sse_cvttsd2si_r8: [u8; 5] = [0xf2u8, 0x44u8, 0x0fu8, 0x2cu8, 0xc4u8];
+    check(contains_window_loop(@buffer[0u64..trunc_sat_f32_i32.next_len], @sse_cvttsd2si_r8[..], 0u64));
+
+    // Truncate f64 -> i8 trapping into high GPR r9 (9u8) stays within the updated [135, 137] bound.
+    let trunc_trap_f64_i8: |selected|::AppendResult = |ieee_float|::encode_ieee_float_arithmetic(
+        false,
+        |ieee_float|::IFA_TRUNC_TRAP,
+        |ieee_float|::IC_I8,
+        9u8,
+        0u8,
+        0u8,
+        9u8,
+        @mutable buffer[..]
+    );
+    check(trunc_trap_f64_i8.ok);
+    let bounds_f64_i8: |float_sizes|::MachineSizeBounds = |float_sizes|::ieee_float_arithmetic_size(
+        |float_sizes|::FLOAT_OP_TRUNCATE_TO_INTEGER,
+        |float_sizes|::FLOAT_FMT_BINARY64,
+        |float_sizes|::INT_CARRIER_I8,
+        |float_sizes|::TRUNC_DOMAIN_TRAPPING
+    );
+    check(trunc_trap_f64_i8.next_len >= bounds_f64_i8.minimum_bytes as u64);
+    check(trunc_trap_f64_i8.next_len <= bounds_f64_i8.maximum_bytes as u64);
+}
