@@ -58,7 +58,7 @@ machine fill_slice(
     bytes: @mutable [u8],
     position: u64
 ) -> u64
-    terminates by (position, bytes.length) -> Nat::BoundedDistance in 0..=bytes.length
+    terminates by (position, bytes.length) -> Nat::BoundedDistance
     requires position < bytes.length {
     bytes[position] = 3;
     transition position + 1 < bytes.length {

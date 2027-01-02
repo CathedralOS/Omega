@@ -75,29 +75,26 @@ pub(crate) fn parse_expression_handle_without_struct_literals<'tokens, 'source>(
     parse_expression_handle_in(syntax_trees, input, ExpressionContext::NoStructLiteral)
 }
 
-pub(crate) fn parse_expression_handle_without_struct_literals_or_membership<'tokens, 'source>(
+pub(crate) fn parse_proof_fact_expression_handle<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, ExpressionHandle> {
     parse_expression_handle_in(
         syntax_trees,
         input,
-        ExpressionContext::NoStructLiteralOrMembership,
+        ExpressionContext::TypeExpressionNoStructLiteral,
     )
-}
-
-pub(crate) fn parse_proof_fact_expression_handle<'tokens, 'source>(
-    syntax_trees: &mut SyntaxTrees,
-    input: Input<'tokens, 'source>,
-) -> ParseResult<'tokens, 'source, ExpressionHandle> {
-    crate::expressions::proof_facts::parse(syntax_trees, input, ExpressionContext::ProofFact)
 }
 
 pub(crate) fn parse_logical_proof_fact_expression_handle<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, ExpressionHandle> {
-    crate::expressions::proof_facts::parse(syntax_trees, input, ExpressionContext::LogicalProofFact)
+    parse_expression_handle_in(
+        syntax_trees,
+        input,
+        ExpressionContext::LogicalTypeExpressionNoStructLiteral,
+    )
 }
 
 pub(crate) fn parse_const_integer_expression_handle<'tokens, 'source>(

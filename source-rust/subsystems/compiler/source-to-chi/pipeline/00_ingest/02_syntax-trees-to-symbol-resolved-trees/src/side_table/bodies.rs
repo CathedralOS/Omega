@@ -2179,17 +2179,6 @@ fn resolve_machine_body_inner(
     {
         resolve_expression(ast, sink, symbols, contract_scope, source_id, arg, false);
     }
-    if machine.ranking_range.is_valid() {
-        resolve_expression(
-            ast,
-            sink,
-            symbols,
-            contract_scope,
-            source_id,
-            machine.ranking_range,
-            false,
-        );
-    }
 
     // Resolve nested machines.
     for nested_handle in machine.nested_machines.handles() {

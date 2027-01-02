@@ -288,7 +288,6 @@ mod expressions {
     pub(crate) mod parse;
     pub(crate) mod postfix;
     pub(crate) mod primary;
-    pub(crate) mod proof_facts;
     pub(crate) mod static_arguments;
     #[cfg(test)]
     mod static_targets_tests;

@@ -171,7 +171,6 @@ public data Machine [copy] {
     ranking_subjects: |spans|::PageHandleSpan;
     ranking_view: |spans|::PageHandleSpan;
     ranking_view_arguments: |spans|::PageHandleSpan;
-    ranking_range: |spans|::PageHandle;
     suspend_modality: u8;
     block_modality: u8;
     declares_no_crash_route: bool8;

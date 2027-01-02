@@ -1,8 +1,8 @@
-// Lowers loop and recursion termination measures, rank range and fixed-bound
-// checks, and cyclic SCC rank obligations; the checker independently validates
-// types, descriptor bindings, comparisons, and cycle coverage.
+// Lowers loop and recursion termination measures, fixed-bound checks, and
+// cyclic SCC rank obligations; the checker independently validates types,
+// descriptor bindings, comparisons, and cycle coverage.
 
-use crate::body::{Expression, ExpressionKind, RankRange, Signature, Strict, ValueType};
+use crate::body::{Expression, ExpressionKind, Signature, Strict, ValueType};
 use crate::lower::places::Bound;
 use crate::lower::{Lowering, Value};
 use crate::{SourceOrigin, Unpositioned, Unserved, refuse};
@@ -64,72 +64,6 @@ impl Lowering<'_> {
         let missing = self.internal("ranked block has no construction row");
         *self.block_ranks.get_mut(block).ok_or(missing)? = Some(rank_slice);
         self.active_rank = Some(rank_slice);
-        if let Some(range) = &ranking.range {
-            let Some(&[measure]) = self.active_rank.map(|slice| self.rank_slice(slice)) else {
-                return Err(self.internal("a scalar rank range needs exactly one measure"));
-            };
-            self.establish_rank_range(measure, range, &inputs)?;
-        }
-        Ok(())
-    }
-
-    /// Each source invocation checks its private interval on the normalized
-    /// rank. The ordinary invariant edge proves the two inequalities before
-    /// its destination can assume them, including on first entry to a loop.
-    fn establish_rank_range(
-        &mut self,
-        rank: TerminalIntegerRankValue,
-        range: &RankRange,
-        inputs: &[Input],
-    ) -> Checked<()> {
-        use semantic_vocabulary::{Proposition, ScalarTerm};
-
-        let lower = self.rank_expression(&range.lower, inputs)?;
-        let upper = self.rank_expression(&range.upper, inputs)?;
-        let source = range.lower.source;
-        let established = self.block(source);
-        self.sources.predicate_establishments.push((
-            established,
-            terminal_check_tables::program::EstablishedCondition::RankRange,
-        ));
-        let scalar_type = ScalarType::Integer(rank.integer_type);
-        let mut bind = |position| -> Checked<ScalarTerm> {
-            let id = self.value(
-                scalar_type,
-                ValueOrigin::BlockParameter {
-                    block: established,
-                    position,
-                },
-            );
-            self.parameter(established, id, scalar_type)?;
-            Ok(ScalarTerm::Value { id, scalar_type })
-        };
-        let floor = bind(0)?;
-        let measure = bind(1)?;
-        let ceiling = bind(2)?;
-        let below_ceiling = if range.upper_inclusive {
-            Proposition::LessOrEqual(measure.clone(), ceiling)
-        } else {
-            Proposition::LessThan(measure.clone(), ceiling)
-        };
-        self.outputs
-            .invariants
-            .push(terminal_psi::ScalarBlockInvariant {
-                machine: self.id,
-                header: established,
-                predicate: crate::canonical::conjunction(
-                    vec![Proposition::LessOrEqual(floor, measure), below_ceiling],
-                    self.id,
-                )?,
-                arrivals: Vec::new(),
-            });
-        self.jump_with_structural(
-            established,
-            vec![lower, rank.value, upper],
-            Vec::new(),
-            source,
-        )?;
-        self.enter(established);
         Ok(())
     }
 

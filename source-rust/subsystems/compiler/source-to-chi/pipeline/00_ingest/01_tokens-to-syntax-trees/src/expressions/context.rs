@@ -6,14 +6,12 @@
 pub(crate) enum ExpressionContext {
     Default, // Ordinary expression: struct literals and `in` membership allowed; no type expressions.
     NoStructLiteral, // Condition/header expression before `{`: suppresses `Name { ... }` ambiguity.
-    TypeExpressionNoStructLiteral, // Boolean condition that also permits type expressions, still suppressing struct literals.
-    NoStructLiteralOrMembership, // Range bound or similar site where both `{` and `in` belong to the enclosing construct.
-    ProofFact, // Top-level contract fact: type expressions allowed; `{` and `in` handled by the fact parser.
-    GroupedProofFact, // Parenthesized proof fact: re-enables struct literals and `in` membership inside `(...)`.
-    LogicalProofFact, // Top-level domain/trait logical fact: like `ProofFact`, plus logical subjects.
-    LogicalTypeExpressionNoStructLiteral, // Logical condition before `{`: logical subjects and type expressions, no struct literals.
+    TypeExpressionNoStructLiteral, // Proof fact / condition that permits type expressions and `in` membership, suppressing struct literals.
+    NoStructLiteralOrMembership, // Ranking subject site where `{` and trailing `in` belong to the enclosing clause.
+    GroupedProofFact, // Parenthesized proof fact: re-enables struct literals inside `(...)`.
+    LogicalTypeExpressionNoStructLiteral, // Logical fact/condition before `{`: logical subjects, type expressions, and `in` membership, no struct literals.
     LogicalValue, // Value subexpression inside a logical fact: struct literals, `in`, and logical subjects; no type expressions.
-    GroupedLogicalProofFact, // Parenthesized logical fact: re-enables struct literals and `in` membership with logical subjects.
+    GroupedLogicalProofFact, // Parenthesized logical fact: re-enables struct literals with logical subjects.
 }
 
 impl ExpressionContext {
@@ -28,18 +26,13 @@ impl ExpressionContext {
     }
 
     pub(crate) const fn allows_membership(self) -> bool {
-        !matches!(
-            self,
-            Self::NoStructLiteralOrMembership | Self::ProofFact | Self::LogicalProofFact
-        )
+        !matches!(self, Self::NoStructLiteralOrMembership)
     }
 
     pub(crate) const fn allows_type_expression(self) -> bool {
         matches!(
             self,
-            Self::ProofFact
-                | Self::GroupedProofFact
-                | Self::LogicalProofFact
+            Self::GroupedProofFact
                 | Self::GroupedLogicalProofFact
                 | Self::TypeExpressionNoStructLiteral
                 | Self::LogicalTypeExpressionNoStructLiteral
@@ -50,12 +43,10 @@ impl ExpressionContext {
         match self {
             Self::Default => Self::GroupedProofFact,
             Self::NoStructLiteral => Self::TypeExpressionNoStructLiteral,
-            Self::NoStructLiteralOrMembership => Self::ProofFact,
+            Self::NoStructLiteralOrMembership => Self::NoStructLiteralOrMembership,
             Self::LogicalValue => Self::GroupedLogicalProofFact,
             Self::TypeExpressionNoStructLiteral
-            | Self::ProofFact
             | Self::GroupedProofFact
-            | Self::LogicalProofFact
             | Self::LogicalTypeExpressionNoStructLiteral
             | Self::GroupedLogicalProofFact => self,
         }
@@ -64,8 +55,7 @@ impl ExpressionContext {
     pub(crate) const fn allows_logical_subject(self) -> bool {
         matches!(
             self,
-            Self::LogicalProofFact
-                | Self::GroupedLogicalProofFact
+            Self::GroupedLogicalProofFact
                 | Self::LogicalTypeExpressionNoStructLiteral
                 | Self::LogicalValue
         )

@@ -152,7 +152,7 @@ public machine test_membership_binds_inside_comparisons_calls_and_match_arms()
     check(|source_syntax|::parse_text("machine f() { match x in A { true -> x in B, _ -> false }; }", @mutable file) in |source_syntax|::ParseResult::Complete);
     expect_parse_complete(@mutable file, "machine f() { x in A & B && y in C }");
     expect_parse_complete(@mutable file, "machine f() { x in A || y in B && z in C }");
-    expect_parse_complete(@mutable file, "machine f() terminates by n in 0..10 { n }");
+    expect_parse_error(@mutable file, "machine f() terminates by n in 0..10 { n }");
     check(|source_syntax|::parse_text("machine f() terminates by (x in D,n) { n }", @mutable file) in |source_syntax|::ParseResult::Complete);
     expect_parse_complete(@mutable file, "machine f() requires (x in D) { n }");
     |source_syntax|::parsed_text_release(move file);

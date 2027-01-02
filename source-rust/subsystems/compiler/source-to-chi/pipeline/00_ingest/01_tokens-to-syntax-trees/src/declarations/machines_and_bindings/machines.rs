@@ -168,7 +168,6 @@ pub(crate) fn parse_machine<'tokens, 'source>(
             ranking_subjects: clauses.ranking_subjects,
             ranking_view: clauses.ranking_view,
             ranking_view_arguments: clauses.ranking_view_arguments,
-            ranking_range: clauses.ranking_range,
             service_reach_keyword_source_spans: clauses.service_reach_keyword_source_spans,
             service_reach_is_installation_bound: clauses.service_reach_is_installation_bound,
             service_reaches: clauses.service_reaches,

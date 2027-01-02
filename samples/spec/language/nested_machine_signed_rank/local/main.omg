@@ -10,7 +10,8 @@ machine rank(
     value: u64
 ) -> i8
     requires value <= 7
-    ensures (result as i64) == 5i64 - (value as i64) {
+    ensures (result as i64) == 5i64 - (value as i64)
+    ensures result >= -2i8 && result <= 5i8 {
     (5i64 - (value as i64)) as i8
 }
 
@@ -22,7 +23,7 @@ machine count(
     slot: u64
 )
     crashes? Trap
-    terminates by remaining.values[slot] -> Remaining::Complement in -128..=127
+    terminates by remaining.values[slot] -> Remaining::Complement
     requires slot < 2 && remaining.values[slot] >= 4 && remaining.values[slot] <= 7 {
     transition remaining.values[slot] < 7 {
         true -> forward(remaining, slot, counter),
@@ -35,7 +36,7 @@ machine count(
         counter: @mutable u64
     )
         crashes? Trap
-        terminates by pending.values[selected] -> Remaining::Complement in -128..=127
+        terminates by pending.values[selected] -> Remaining::Complement
         requires selected < 2 && pending.values[selected] >= 4 && pending.values[selected] < 7 {
         $counter = (($counter as u64 + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping;
         pending.values[selected] = pending.values[selected] + 1;

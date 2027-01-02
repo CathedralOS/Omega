@@ -13,7 +13,7 @@ ensures result == 1 && $value == 2
 { $value = 2; 1 }
 machine retain_counted<'storage, Count: u64>(selected: Counted<'storage, Count>, remaining: u64) -> Counted<'storage, Count>
 requires remaining <= 2
-terminates by remaining -> |nat|::Nat::Descending in 0..=2
+terminates by remaining -> |nat|::Nat::Descending
 {
     mutable updated_remaining: u64 = remaining;
     transition updated_remaining > 0 {
@@ -23,7 +23,7 @@ terminates by remaining -> |nat|::Nat::Descending in 0..=2
 
     machine retain_counted_advance(selected: Counted<'storage, Count>, remaining: u64, initial_updated_remaining: u64) -> Counted<'storage, Count>
 requires remaining <= 2
-terminates by remaining -> |nat|::Nat::Descending in 0..=2
+terminates by remaining -> |nat|::Nat::Descending
         requires updated_remaining > 0 {
         mutable updated_remaining: u64 = initial_updated_remaining;
      retain_counted::<Count>(selected, reset(@mutable updated_remaining)) }

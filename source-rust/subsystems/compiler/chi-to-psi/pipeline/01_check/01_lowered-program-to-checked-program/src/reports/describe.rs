@@ -467,12 +467,6 @@ fn established_predicate_arrival(
                 owner(names, site)
             ));
         }
-        EstablishedCondition::RankRange => {
-            return Some(format!(
-                "cannot prove the normalized `terminates by` measure lies in its declared rank range in {}",
-                owner(names, site)
-            ));
-        }
         EstablishedCondition::RankDecrease => {
             return Some(format!(
                 "cannot prove the `terminates by` measure decreases at this call in {}",

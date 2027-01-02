@@ -2485,7 +2485,6 @@ fn plan_ignores_types(
         || !machine.invokes.is_empty()
         || !machine.ranking_subjects.is_empty()
         || !machine.ranking_view.is_empty()
-        || machine.ranking_range.is_valid()
     {
         return false;
     }

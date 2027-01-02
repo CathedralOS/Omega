@@ -1116,9 +1116,13 @@ pub(super) fn has_valid_token_after_generic_close(
             | PunctuationKind::Colon
             | PunctuationKind::ColonColon
             | PunctuationKind::Equal
+            | PunctuationKind::EqualEqual
+            | PunctuationKind::ExclamationEqual
             | PunctuationKind::Arrow
             | PunctuationKind::Plus
-            | PunctuationKind::Ampersand,
+            | PunctuationKind::Ampersand
+            | PunctuationKind::AndAnd
+            | PunctuationKind::PipePipe,
         ) => true,
         TokenKind::Keyword(KeywordKind::As) => true,
         TokenKind::Identifier => {

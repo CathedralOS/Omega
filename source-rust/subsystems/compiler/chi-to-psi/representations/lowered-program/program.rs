@@ -96,8 +96,6 @@ pub enum EstablishedCondition {
     /// (`wiki/spec/language/concurrency.md`, "Atomic operations"). Holds
     /// the domain's stated requirement.
     AtomicResident(Box<str>),
-    /// The normalized measure must lie inside its declared interval.
-    RankRange,
     /// A recursive IncreasingTo transfer must preserve the declared bound.
     FixedRankBound,
     /// A ranked non-tail recursive call must strictly decrease its measure.
@@ -446,7 +444,6 @@ impl MachineSources {
                     *text = Box::from(text.as_ref());
                 }
                 EstablishedCondition::DispatchCoverage
-                | EstablishedCondition::RankRange
                 | EstablishedCondition::FixedRankBound
                 | EstablishedCondition::RankDecrease => {}
             }

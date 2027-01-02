@@ -667,8 +667,7 @@ public machine type_machine_body_reusing(
             let expected_return: u32 = |typed_syntax_side_table|::type_data_c(@typed.pool, function_type);
             scratch.stack.len = 0u64;
             scratch.locals.in_const_declaration = false;
-            match declaration.ranking_subjects.count != 0u32 || declaration.ranking_view_arguments.count != 0u32 || declaration.ranking_range.arena_index != 0u32
-                    || declaration.clauses.count != 0u32 {
+            match declaration.ranking_subjects.count != 0u32 || declaration.ranking_view_arguments.count != 0u32 || declaration.clauses.count != 0u32 {
                 true -> |work|::init_local_type_context(@mutable scratch.locals),
                 false -> {}
             };
@@ -797,8 +796,7 @@ public machine type_machine_body_reusing(
         typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
     ) {
         stack.len = 0u64;
-        let bounds: |relocation|::PageHandle = declaration.ranking_range;
-        match declaration.ranking_subjects.count != 0 || declaration.ranking_view_arguments.count != 0 || bounds.arena_index != 0 {
+        match declaration.ranking_subjects.count != 0 || declaration.ranking_view_arguments.count != 0 {
             false -> {},
             true -> {
                 let subject: u32 = type_ranking_list(
@@ -814,23 +812,6 @@ public machine type_machine_body_reusing(
                     typed
                 );
                 _ = type_ranking_list(source, tables, resolved, parameters, declaration.ranking_view_arguments, 0, false, stack, local_ctx, typed);
-                match {
-                    bounds.arena_index == 0 || !|typed_syntax_side_table|::is_ok(typed) -> {},
-                    bounds.generation != tables.text.sources[0].generation || bounds.generation == 0 ->
-                        |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
-                    _ ->
-                        type_declaration_expression(
-                            source,
-                            tables,
-                            resolved,
-                            parameters,
-                            bounds,
-                            |resolved_syntax_side_table|::SYMBOL_NONE,
-                            stack,
-                            local_ctx,
-                            typed
-                        )
-                };
                 let owner: u64 = machine_sym as u64;
                 match {
                     !|typed_syntax_side_table|::is_ok(typed) -> {},
@@ -849,8 +830,7 @@ public machine type_machine_body_reusing(
                             |typed_syntax_side_table|::RankingExpressionCustody {
                                 subjects: declaration.ranking_subjects,
                                 view: view,
-                                view_arguments: declaration.ranking_view_arguments,
-                                rank_range: bounds
+                                view_arguments: declaration.ranking_view_arguments
                             }
                         );
                         |typed_syntax_side_table|::mark_symbol_dirty(typed, |typed_syntax_side_table|::COLD_RANKING_EXPRESSION_CUSTODY, owner - 1);

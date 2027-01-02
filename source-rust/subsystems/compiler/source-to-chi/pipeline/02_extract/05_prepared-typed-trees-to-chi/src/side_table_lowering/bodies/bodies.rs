@@ -91,7 +91,7 @@ use super::declarations::substitute_generic_param_type;
 use crate::body::{
     ArmGuard, AssemblyGraphBlock, AssemblyGraphExit, AtomicAccess, AtomicOperation, Body,
     CallTarget, CaseSelector, CollectionContract, Expression, ExpressionKind, MatchOperand, Policy,
-    RankRange, Ranking, Selector, Signature, Statement, StorageShape, Strict, Target, ValueType,
+    Ranking, Selector, Signature, Statement, StorageShape, Strict, Target, ValueType,
 };
 use crate::{SourceOrigin, Unserved};
 
@@ -2087,7 +2087,6 @@ fn lower_single_machine(
             .expressions
             .expression_handles(machine_declaration.ranking_view_arguments),
     );
-    let ranking_range_handle = machine_declaration.ranking_range;
     scratch
         .statement_handles
         .extend_from_slice(context.syntax.items.statements(state.statements));
@@ -2179,7 +2178,6 @@ parameter_handles.iter().any(|&handle| super::indexed::family(&context, context.
             parameter_handles,
             signature,
             ranking_view_name.as_deref(),
-            ranking_range_handle,
             &scratch.ranking_subject_handles,
             &scratch.ranking_view_arg_handles,
             &scratch.statement_handles,
@@ -2202,7 +2200,6 @@ fn lower_machine_body_with_lowerer<'a, 'ctx>(
     parameter_handles: &[syntax_trees::item::StateParameterHandle],
     signature: &Signature,
     ranking_view_name: Option<&str>,
-    ranking_range_handle: ExpressionHandle,
     ranking_subject_handles: &[ExpressionHandle],
     ranking_view_arg_handles: &[ExpressionHandle],
     statement_handles: &[StatementHandle],
@@ -2287,37 +2284,9 @@ fn lower_machine_body_with_lowerer<'a, 'ctx>(
                 }
             }
         };
-        let range = if ranking_range_handle.is_valid()
-            && let ExpressionNode::Range(range_node) = *lowerer
-                .context
-                .syntax
-                .expressions
-                .expression(ranking_range_handle)
-        {
-            let mut lower = lowerer.lower_expression(range_node.start)?;
-            let mut upper = lowerer.lower_expression(range_node.end)?;
-            if measures.len() == 1
-                && let Some(measure_ty) = measures[0].result
-            {
-                if lower.result != Some(measure_ty) {
-                    lowerer.coerce_literal_expression(range_node.start, &mut lower, measure_ty);
-                }
-                if upper.result != Some(measure_ty) {
-                    lowerer.coerce_literal_expression(range_node.end, &mut upper, measure_ty);
-                }
-            }
-            Some(std::sync::Arc::new(RankRange {
-                lower,
-                upper,
-                upper_inclusive: range_node.end_inclusive,
-            }))
-        } else {
-            None
-        };
         Some(Ranking {
             measures: std::sync::Arc::from(measures),
             fixed_bounds: std::sync::Arc::from(fixed_bounds),
-            range,
         })
     } else {
         None

@@ -766,7 +766,8 @@ public machine test_type_probe_leaves_range_and_case_facts()
 {
     mutable file: |source_syntax|::ParsedText = create_parsed_text();
     check(|source_syntax|::parse_text("data D requires (self in D::A) || (self in D::B) { case A; case B; }", @mutable file) in |source_syntax|::ParseResult::Complete);
-    expect_parse_complete(@mutable file, "machine f(x: u64) terminates by x in 0..=10 {}");
+    expect_parse_error(@mutable file, "machine f(x: u64) terminates by x in 0..=10 {}");
     expect_parse_complete(@mutable file, "machine f<T>() requires T == A in Index<u8> {}");
+    expect_parse_complete(@mutable file, "machine f<T>(x: u64) requires T == u64 in D<8> && x in D::<8> {}");
     |source_syntax|::parsed_text_release(move file);
 }

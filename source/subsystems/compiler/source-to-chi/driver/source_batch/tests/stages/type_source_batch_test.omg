@@ -3339,9 +3339,9 @@ public machine test_multi_file_typed_page_preserves_domain_indices_and_sizing_tw
     |types|::typed_syntax_side_table_release(move typed);
 
     // 2. End-to-end multi-file indexed domain typing where file 0 has indexed domain args and file 1 has none.
-    let file0: @[u8] = "domain <const Bound: u32> u32::AtMost<Bound> requires self <= Bound; machine check_bound(x: u32) -> u32 requires x in AtMost<100> { x }";
+    let file0: @[u8] = "domain <const Bound: u32> u32::AtMost<Bound> requires self <= Bound; machine check_bound(x: u32) -> u32 requires x in AtMost::<100> { x }";
     let file1: @[u8] = "machine helper(y: u32) -> u32 { y }";
-    let combined: @[u8] = "domain <const Bound: u32> u32::AtMost<Bound> requires self <= Bound; machine check_bound(x: u32) -> u32 requires x in AtMost<100> { x }machine helper(y: u32) -> u32 { y }";
+    let combined: @[u8] = "domain <const Bound: u32> u32::AtMost<Bound> requires self <= Bound; machine check_bound(x: u32) -> u32 requires x in AtMost::<100> { x }machine helper(y: u32) -> u32 { y }";
     let files: [|custody|::SourceFile; 2] = [
         |test_helpers|::source_file_span(0u64, 0u64, file0.length),
         |test_helpers|::source_file_span(1u64, file0.length, file1.length)

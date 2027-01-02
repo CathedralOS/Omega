@@ -221,10 +221,6 @@ public machine fact_result(
             FactResult::Refused {
                 error: machine_clause(|clauses|::Issue::ExpectedFactSeparator, |input|::expected_one_of_here(stream, site, 0u8).source_span)
             },
-        |facts|::Result::MissingSeparator { site } ->
-            FactResult::Refused {
-                error: machine_clause(|clauses|::Issue::MissingFactSeparator, |input|::expected_one_of_here(stream, site, 0u8).source_span)
-            },
         |facts|::Result::MissingTerminator ->
             FactResult::Refused {
                 error: machine_clause(|clauses|::Issue::MissingFactTerminator, |input|::expected_one_of_here(stream, start, 0u8).source_span)
@@ -1532,7 +1528,6 @@ machine clause_message(
         |clauses|::Issue::Contract { detail } -> contract_message(source, detail, out),
         |clauses|::Issue::NamedRequires ->
             |source_text|::append_bytes(out, 0, "named requires evidence is retired; supply a theorem parameter or constrained data"),
-        |clauses|::Issue::MissingFactSeparator -> |source_text|::append_bytes(out, 0, "`in` range proof facts require a range separator"),
         |clauses|::Issue::MissingFactTerminator -> |source_text|::append_bytes(out, 0, "expected proof fact terminator"),
         |clauses|::Issue::WildcardGuarantee -> |source_text|::append_bytes(out, 0, "a refinement postcondition names one exact base requirement"),
         |clauses|::Issue::RefinementBound ->
@@ -1666,7 +1661,7 @@ machine clause_message(
             |source_text|::append_bytes(
                 out,
                 0,
-                "a standalone `decreases` clause is retired (decision 23): attach the ranking witness to the guarantee as `terminates by <subjects> [-> View] [in <range>]`"
+                "a standalone `decreases` clause is retired (decision 23): attach the ranking witness to the guarantee as `terminates by <subjects> [-> View]`"
             ),
         |clauses|::Issue::RetiredIncreases ->
             |source_text|::append_bytes(
@@ -1678,12 +1673,10 @@ machine clause_message(
             |source_text|::append_bytes(
                 out,
                 0,
-                "the `terminates { decreases ...; }` block form is retired (decision 23): attach the ranking witness to the guarantee as `terminates by <subjects> [-> View] [in <range>]`"
+                "the `terminates { decreases ...; }` block form is retired (decision 23): attach the ranking witness to the guarantee as `terminates by <subjects> [-> View]`"
             ),
-        |clauses|::Issue::MissingRangeSeparator { found } -> {
-            let prefix: u64 = |source_text|::append_bytes(out, 0, "expected one of `..`, `..=`, found ");
-            clause_found(found, out, prefix)
-        },
+        |clauses|::Issue::RetiredRankingInterval ->
+            |source_text|::append_bytes(out, 0, "ranking intervals (`in lo..hi`) are retired: express bounds with `requires`/`ensures` or a private helper"),
         |clauses|::Issue::ConflictingRank -> |source_text|::append_bytes(out, 0, "`terminates by` cannot be combined with `terminates?`"),
         |clauses|::Issue::MissingBody { found } -> {
             let wanted: @[u8] = match found == |input|::PUNCT_RIGHT_BRACE {

@@ -32,8 +32,8 @@ boundary trait Identity<Value> {
         value: Payload in Tagged<Value>
     ) -> Payload in Tagged<Value>
         reaches none
-        requires value in Tagged<Value>
-        ensures result in Tagged<Value>;
+        requires value in Tagged::<Value>
+        ensures result in Tagged::<Value>;
 }
 Provider satisfies Identity<Word> {
     machine identity(
@@ -57,8 +57,8 @@ Provider satisfies Identity<Word> {
     machine stated(
         value: Payload in Tagged<Word>
     ) -> Payload in Tagged<Word>
-        requires value in Tagged<Word>
-        ensures result in Tagged<Word> {
+        requires value in Tagged::<Word>
+        ensures result in Tagged::<Word> {
         value
     }
 }

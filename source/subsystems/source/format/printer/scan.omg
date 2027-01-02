@@ -655,7 +655,7 @@ public machine compute_generic_brackets(
             let next_token: |stream|::CodeToken = tokens[token_index];
             let kind: u8 = next_token.kind;
             transition {
-                kind == |stream|::FK_LPAREN || kind == |stream|::FK_LBRACE || kind == |stream|::FK_LBRACKET || kind == |stream|::FK_RPAREN || kind == |stream|::FK_RBRACKET || kind == |stream|::FK_RBRACE || kind == |stream|::FK_GT || kind == |stream|::FK_COMMA || kind == |stream|::FK_SEMI || kind == |stream|::FK_COLON || kind == |stream|::FK_COLON2 || kind == |stream|::FK_EQ || kind == |stream|::FK_ARROW || kind == |stream|::FK_PLUS || kind == |stream|::FK_AMP || kind == |stream|::FK_KW_AS ->
+                kind == |stream|::FK_LPAREN || kind == |stream|::FK_LBRACE || kind == |stream|::FK_LBRACKET || kind == |stream|::FK_RPAREN || kind == |stream|::FK_RBRACKET || kind == |stream|::FK_RBRACE || kind == |stream|::FK_GT || kind == |stream|::FK_COMMA || kind == |stream|::FK_SEMI || kind == |stream|::FK_COLON || kind == |stream|::FK_COLON2 || kind == |stream|::FK_EQ || kind == |stream|::FK_EQ2 || kind == |stream|::FK_NEQ || kind == |stream|::FK_ARROW || kind == |stream|::FK_PLUS || kind == |stream|::FK_AMP || kind == |stream|::FK_AMP2 || kind == |stream|::FK_PIPE2 || kind == |stream|::FK_KW_AS ->
                     true,
                 kind == |stream|::FK_IDENT -> is_valid_ident_after_gt(source, next_token.start as u64, next_token.len as u64),
                 _ -> false

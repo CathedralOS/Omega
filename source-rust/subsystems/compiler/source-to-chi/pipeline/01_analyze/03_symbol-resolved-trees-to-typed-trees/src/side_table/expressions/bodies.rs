@@ -973,9 +973,6 @@ impl<'input> SideTableTyper<'input> {
                     );
                 }
             }
-            if machine.ranking_range.is_valid() {
-                let _ = self.type_expression(machine.ranking_range, None);
-            }
             self.state_binding_type_refs
                 .truncate(saved_binding_type_refs);
             self.local_bindings.truncate(saved_locals);

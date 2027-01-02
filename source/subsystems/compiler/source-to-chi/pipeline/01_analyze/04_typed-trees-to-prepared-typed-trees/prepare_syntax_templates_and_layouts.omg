@@ -570,13 +570,11 @@ machine validate_generic_machine_template(
     };
     let custody_check: |copy_val|::RankingCustodyCheck = |copy_val|::RankingCustodyCheck {
         has_witness: declaration.ranking_subjects.count != 0,
-        has_custody: custody.subjects.count != 0 || custody.view_arguments.count != 0 || custody.rank_range.arena_index != 0,
+        has_custody: custody.subjects.count != 0 || custody.view_arguments.count != 0,
         witness_subject_count: declaration.ranking_subjects.count as u64,
         custody_subject_count: custody.subjects.count as u64,
         witness_view_argument_count: declaration.ranking_view_arguments.count as u64,
-        custody_view_argument_count: custody.view_arguments.count as u64,
-        witness_has_rank_range: declaration.ranking_range.arena_index != 0u32,
-        custody_has_rank_range: custody.rank_range.arena_index != 0u32
+        custody_view_argument_count: custody.view_arguments.count as u64
     };
     match |copy_val|::ranking_witness_custody_matches(custody_check) {
         false ->
@@ -1068,7 +1066,7 @@ machine closed_ranking_header(
         && (declaration.parameters.count as u64) == row.subject_count && declaration.statements.count == 0 && declaration.nested_machines.count == 0
         && declaration.clauses.count == 0 && declaration.invokes.count == 0 && declaration.service_reaches.count == 0 && declaration.suspend_modality == |semantics|::MODALITY_NEVER
         && declaration.block_modality == |semantics|::MODALITY_NEVER && declaration.terminates_guarantee && declaration.ranking_subjects.count == 0
-        && declaration.ranking_view.count == 0 && declaration.ranking_view_arguments.count == 0 && declaration.ranking_range.arena_index == 0
+        && declaration.ranking_view.count == 0 && declaration.ranking_view_arguments.count == 0
 }
 
 // side_table_preparation.rs registers one body when every index is

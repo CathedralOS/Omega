@@ -30,7 +30,7 @@ pub use expressions::{
     PackedIntegerOperation, ProofSupply, ResidentEstablishment, Selector, ValueIndexExpectation,
 };
 pub use signatures::{
-    Axis, Borrowed, BorrowedReferent, OperationalCeilings, RankRange, Ranking, RuntimeMembership,
+    Axis, Borrowed, BorrowedReferent, OperationalCeilings, Ranking, RuntimeMembership,
     RuntimeMembershipSubject, Signature, Signatures, Termination, formal_positions,
 };
 pub use statements::{ArmGuard, AssemblyGraphBlock, AssemblyGraphExit, Body, Statement, Target};

@@ -17,7 +17,7 @@ machine check_sorted(
     remaining: u64
 ) -> bool8
     requires remaining <= 15
-    terminates by remaining in 0..=15 {
+    terminates by remaining {
     transition remaining >= 1 {
         true -> inspect(values, remaining),
         false -> (true)
@@ -50,7 +50,7 @@ machine search(
     requires width <= 16
     requires sorted(values) == true
     ensures lo <= result && result <= hi
-    terminates by width -> |nat|::Nat::Descending in 0..=16 {
+    terminates by width -> |nat|::Nat::Descending {
     transition lo < hi {
         true -> lo,
         false -> lo

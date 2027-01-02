@@ -1746,7 +1746,7 @@ fn proof_fact_membership_carries_indexed_domain_application_by_argument() {
         r#"
         domain Extent::Access
         requires
-            self in Granted & Resident<SlotPlacement, Slot>
+            self in Granted & Resident::<SlotPlacement, Slot>
         "#,
     );
     let [
@@ -1789,12 +1789,17 @@ fn proof_fact_membership_carries_indexed_domain_application_by_argument() {
         )
         .collect::<Vec<_>>();
     assert_eq!(arguments, ["SlotPlacement", "Slot"]);
+
+    // Bare `<...>` domain arguments in membership tests are rejected.
+    crate::tests::parse_error(
+        "domain Extent::Access requires self in Granted & Resident<SlotPlacement, Slot>",
+    );
 }
 
 #[test]
 fn proof_fact_alternatives_keep_their_domain_indices() {
     let (parsed, facts) = parse_domain_facts(
-        "domain Extent::Access requires self in Granted::<First> | Resident<Second, Third>",
+        "domain Extent::Access requires self in Granted::<First> | Resident::<Second, Third>",
     );
     let [ProofFact::Expression(expression)] = facts.as_slice() else {
         panic!("expected an alternative");
@@ -1818,21 +1823,15 @@ fn proof_fact_alternatives_keep_their_domain_indices() {
 }
 
 #[test]
-fn file_qualified_names_can_start_domain_and_range_proof_facts() {
+fn file_qualified_names_can_start_domain_proof_facts_and_reject_numeric_ranges() {
     let (parsed, facts) = parse_domain_facts(
         "use policy.omg; use limits.omg;
          domain Sample::Admitted requires
              self in |policy|::Sample::Ready,
-             self.count in |limits|::minimum + 1 ..= 10,
-             self.count in |limits|::minimum & 7 .. 8;",
+             self.count >= |limits|::minimum + 1 && self.count <= 10;",
     );
-    let [
-        ProofFact::Membership(membership),
-        ProofFact::Expression(_),
-        ProofFact::Expression(_),
-    ] = facts.as_slice()
-    else {
-        panic!("expected domain membership followed by inclusive and exclusive ranges");
+    let [ProofFact::Membership(membership), ProofFact::Expression(_)] = facts.as_slice() else {
+        panic!("expected domain membership followed by comparison conjunction");
     };
     let path = parsed
         .items
@@ -1841,29 +1840,108 @@ fn file_qualified_names_can_start_domain_and_range_proof_facts() {
         .map(|member| member.as_str(&parsed))
         .collect::<Vec<_>>();
     assert_eq!(path, ["|policy|::Sample", "Ready"]);
+
+    // Numeric range membership is retired in contracts, domains, and parenthesized expressions.
+    for retired in [
+        "domain Sample::Admitted requires self.count in 0..10;",
+        "domain Sample::Admitted requires self.count in 0..=10;",
+        "machine f(a: u64, b: u64) requires a in 0..10 && b < 5 {}",
+        "machine f(enabled: bool8, a: u64) requires enabled && a in 0..10 {}",
+        "machine f(a: u64) requires (a in 0..10) {}",
+        "machine f(a: u64) requires (a in lo..=hi) {}",
+    ] {
+        crate::tests::parse_error(retired);
+    }
 }
 
 #[test]
-fn a_qualified_domain_in_a_proof_fact_keeps_its_index_argument() {
-    for separator in ["", "::"] {
-        let source = format!(
-            "domain Extent::Access requires self in Carry::AnyCpu{separator}<SlotPlacement>"
+fn a_qualified_domain_in_a_proof_fact_requires_turbofish_arguments() {
+    let (parsed, facts) =
+        parse_domain_facts("domain Extent::Access requires self in Carry::AnyCpu::<SlotPlacement>");
+    let [ProofFact::Membership(membership)] = facts.as_slice() else {
+        panic!("expected one domain membership, got {facts:?}");
+    };
+    let arguments = parsed
+        .type_references
+        .type_reference_handles(membership.domain_arguments);
+    let [argument] = arguments else {
+        panic!("expected one index argument, got {arguments:?}");
+    };
+    let TypeReferenceNode::Named(name) = parsed.type_references.type_reference(*argument) else {
+        panic!("expected a named index argument");
+    };
+    assert_eq!(name.as_str(&parsed), "SlotPlacement");
+
+    // Bare `<...>` domain arguments in membership tests are rejected in every context.
+    for bare in [
+        "domain Extent::Access requires self in Carry::AnyCpu<SlotPlacement>;",
+        "machine f(enabled: bool8, value: u64) requires enabled && value in D<T> {}",
+        "machine f(value: u64) requires value in D<8> {}",
+        "machine f(a: bool8, b: bool8) requires (a && b) in D<T> {}",
+        "machine f(value: u64) -> bool8 { value in D<T> }",
+    ] {
+        crate::tests::parse_error(bare);
+    }
+}
+
+#[test]
+fn unified_membership_precedence_and_qualified_type_equalities_agree_across_contexts() {
+    use syntax_trees::expression::BinaryOperator;
+
+    // `enabled && value in D::<T>` groups as `enabled && (value in D::<T>)`.
+    let parsed = crate::tests::parse_source(
+        "machine f(enabled: bool8, value: u64) requires enabled && value in D::<T> ensures value in D::<8> && enabled {}",
+    );
+    let machine = crate::tests::root_machine(&parsed, "f");
+    let contracts = parsed.items.capability_contracts(machine.contracts);
+    assert_eq!(contracts.len(), 2);
+    for (contract, membership_on_right) in [(&contracts[0], true), (&contracts[1], false)] {
+        let [ProofFact::Expression(root)] = parsed.items.proof_facts(contract.facts) else {
+            panic!("expected logical conjunction expression");
+        };
+        let ExpressionNode::Binary(binary) = parsed.expressions.expression(*root) else {
+            panic!("expected `&&` root");
+        };
+        assert_eq!(binary.operator, BinaryOperator::And);
+        let membership_handle = if membership_on_right {
+            binary.right
+        } else {
+            binary.left
+        };
+        assert!(
+            matches!(
+                parsed.expressions.expression(membership_handle),
+                ExpressionNode::Membership(_)
+            ),
+            "expected membership tighter than `&&`"
         );
-        let (parsed, facts) = parse_domain_facts(&source);
-        let [ProofFact::Membership(membership)] = facts.as_slice() else {
-            panic!("expected one domain membership, got {facts:?}");
-        };
-        let arguments = parsed
-            .type_references
-            .type_reference_handles(membership.domain_arguments);
-        let [argument] = arguments else {
-            panic!("expected one index argument, got {arguments:?}");
-        };
-        let TypeReferenceNode::Named(name) = parsed.type_references.type_reference(*argument)
-        else {
-            panic!("expected a named index argument");
-        };
-        assert_eq!(name.as_str(&parsed), "SlotPlacement");
+    }
+
+    // Explicit grouping `(a && b) in D::<T>` keeps the conjunction as the subject.
+    let grouped =
+        crate::tests::parse_source("machine f(a: bool8, b: bool8) requires (a && b) in D::<T> {}");
+    let grouped_machine = crate::tests::root_machine(&grouped, "f");
+    let grouped_contract = &grouped
+        .items
+        .capability_contracts(grouped_machine.contracts)[0];
+    let [ProofFact::Membership(membership)] = grouped.items.proof_facts(grouped_contract.facts)
+    else {
+        panic!("expected top-level membership with grouped subject");
+    };
+    assert!(matches!(
+        grouped.expressions.expression(membership.value),
+        ExpressionNode::Binary(binary) if binary.operator == BinaryOperator::And
+    ));
+
+    // Comparison beside membership (`value in D < 5`) and qualified type beside membership (`T == U in D<8> && x in D::<8>`).
+    for valid in [
+        "machine f(value: u64) requires value in D < 5 {}",
+        "machine f(value: u64) requires value in D == true {}",
+        "machine f<T>(x: u64) requires T == u64 in D<8> && x in D::<8> {}",
+        "machine f<T>(x: u64) requires x in D::<8> && u64 in D<8> == T {}",
+        "machine f(items: @[u8]) -> @[u8] { let a: @[u8] = @items[1..3]; let b: @[u8] = @items[1..=3]; let c: @[u8] = @items[1..]; let d: @[u8] = @items[..3]; @items[..] }",
+    ] {
+        crate::tests::parse_source(valid);
     }
 }
 
@@ -2299,7 +2377,9 @@ fn adjacent_domains_without_a_separator_keep_their_own_predicates() {
 #[test]
 fn long_domain_conjunction_preserves_one_subject_and_the_authored_span() {
     let authored = "self in A & B & C & D & E & F::<T>";
-    let source = format!("domain Value::Allowed requires {authored}, self.count in lo & 7 ..= hi");
+    let source = format!(
+        "domain Value::Allowed requires {authored}, self.count >= (lo & 7) && self.count <= hi"
+    );
     let parsed = crate::tests::parse_source(&source);
     let facts = crate::tests::root_domains(&parsed)[0].facts;
     let rows = parsed.items.proof_facts(facts);
@@ -2329,7 +2409,7 @@ fn long_domain_conjunction_preserves_one_subject_and_the_authored_span() {
 fn late_domain_alternative_keeps_source_order_and_indices() {
     use syntax_trees::expression::BinaryOperator;
     let (parsed, facts) = parse_domain_facts(
-        "domain Value::Allowed requires self in A & B & C & D & E<T> | F::<U> & G",
+        "domain Value::Allowed requires self in A & B & C & D & E::<T> | F::<U> & G",
     );
     let [ProofFact::Expression(root)] = facts.as_slice() else {
         panic!("an alternative keeps the whole chain as a single fact");

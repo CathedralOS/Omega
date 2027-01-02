@@ -179,7 +179,6 @@ public data SmallFrame [copy] {
 // live in `Stack` staging fields so `Step` stays compact.
 public data Step [copy] {
     case DomainIndices(arguments: |spans|::PageHandleSpan, rest: |input|::ParserCursor);
-    case Conjunct(test: |values|::TableMembershipExpression, rest: |input|::ParserCursor);
     case Block(opening: |input|::ParserCursor, depth: u64);
     case ExpressionPending;
     case Evaluate(request: Embedded, cursor: |input|::ParserCursor);
@@ -2670,61 +2669,6 @@ public machine statement_operand(
     outcome
 }
 
-public data ProofMember [copy] {
-    case Conjunct(test: |values|::TableMembershipExpression, rest: |input|::ParserCursor);
-    case Expression(result: |expr_state|::ExpressionResult);
-}
-
-// The clause cursor owns the fact checkpoint. A conjunction transfers
-// the parsed test to the fact page without allocating an expression row.
-public machine parse_proof_membership(
-    source: @[u8],
-    stream: @|tokens|::CompactTokenStream,
-    separator: |input|::ParserCursor,
-    subject: |spans|::PageHandle,
-    alternatives: bool8,
-    tables: @mutable |trees|::SyntaxTreeTables
-) -> ProofMember
-    reaches |virtual_memory|::OsPageMemory
-{
-    let outcome: ProofMember = match stack_create() {
-        StackCreateOutcome::Failed -> ProofMember::Expression { result: |expr_state|::ExpressionResult::Incomplete },
-        StackCreateOutcome::Ok { stack as created } -> {
-            mutable stack: Stack = move created;
-            let parsed: ProofMember = parse_proof_membership_with_stack(source, stream, separator, subject, alternatives, tables, @mutable stack);
-            stack_release(move stack);
-            parsed
-        }
-    };
-    outcome
-}
-
-public machine parse_proof_membership_with_stack(
-    source: @[u8],
-    stream: @|tokens|::CompactTokenStream,
-    separator: |input|::ParserCursor,
-    subject: |spans|::PageHandle,
-    alternatives: bool8,
-    tables: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable Stack
-) -> ProofMember {
-    initialize(stack);
-    stack.expressions.goal = |expr_state|::Goal::ProofFact { logical: false };
-    let form: |membership|::Form = match alternatives {
-        true -> |membership|::Form::Alternatives,
-        false -> |membership|::Form::Conjunct
-    };
-    let action: |membership|::Action = |membership|::begin(stream, separator, subject, 0, 0, form);
-    stack.expressions.pending_membership = action;
-    let first: Step = set_expr(stack, |expr_state|::Step::Membership);
-    let outcome: ProofMember = match run(source, stream, subject.generation, tables, stack, first, 8 * |tokens|::COMPACT_MAX_TOKENS + 2) {
-        Step::Conjunct { test, rest } -> ProofMember::Conjunct { test: test, rest: rest },
-        Step::Stop { result } -> ProofMember::Expression { result: expression_result(result) },
-        _ -> ProofMember::Expression { result: |expr_state|::ExpressionResult::Incomplete }
-    };
-    outcome
-}
-
 machine parse(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
@@ -3217,31 +3161,22 @@ machine advance_type(
                         },
                         |membership|::Action::Publish { test, rest } -> {
                             stack.expressions.base = test.base;
-                            match test.form in |membership|::Form::Conjunct {
-                                true -> Step::Conjunct { test: test.node, rest: rest },
-                                false -> {
-                                    stack.expressions.pending_membership = |membership|::publish(stream, @mutable tables.expressions, test, rest);
-                                    set_expr(stack, |expr_state|::Step::Membership)
-                                }
-                            }
+                            stack.expressions.pending_membership = |membership|::publish(stream, @mutable tables.expressions, test, rest);
+                            set_expr(stack, |expr_state|::Step::Membership)
                         },
-                        |membership|::Action::Complete { value, rest, depth as level } -> {
-                            match (stack.expressions.goal in |expr_state|::Goal::ProofFact) && level == 0 {
-                                true -> Step::Stop { result: TypeResult::Parsed { handle: value, rest: rest } },
-                                false ->
-                                    set_expr(
-                                        stack,
-                                        |expressions|::advance(
-                                            source,
-                                            stream,
-                                            generation,
-                                            @mutable tables.expressions,
-                                            @mutable tables.type_references,
-                                            @mutable stack.expressions,
-                                            next
-                                        )
-                                    )
-                            }
+                        |membership|::Action::Complete { .. } -> {
+                            set_expr(
+                                stack,
+                                |expressions|::advance(
+                                    source,
+                                    stream,
+                                    generation,
+                                    @mutable tables.expressions,
+                                    @mutable tables.type_references,
+                                    @mutable stack.expressions,
+                                    next
+                                )
+                            )
                         },
                         _ -> {
                             set_expr(
@@ -3546,7 +3481,6 @@ machine advance_type(
             }
         },
         Step::DomainIndices { .. } -> step,
-        Step::Conjunct { .. } -> step,
         Step::Block { .. } -> step,
         Step::Stop { .. } -> step
     };
@@ -3566,7 +3500,6 @@ machine run(
 {
     let outcome: Step = match step {
         Step::DomainIndices { .. } -> step,
-        Step::Conjunct { .. } -> step,
         Step::Block { .. } -> step,
         Step::Stop { result } -> {
             // A malformed cast target can be nested inside a speculative

@@ -1064,7 +1064,7 @@ public machine test_ranking_inputs_use_entry_parameters()
     satisfies ResolveSourceBatchTests::run
     crashes? Trap
 {
-    let bytes: @[u8] = "machine walk(i: u64, limit: u64) terminates by (i, limit) -> Order(limit, i) in i..=limit {}";
+    let bytes: @[u8] = "machine walk(i: u64, limit: u64) terminates by (i, limit) -> Order(limit, i) {}";
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -1091,8 +1091,6 @@ public machine test_ranking_inputs_use_entry_parameters()
                     check(|side|::expr_syms_get(@symbols, 1) == limit);
                     check(|side|::expr_syms_get(@symbols, 2) == limit);
                     check(|side|::expr_syms_get(@symbols, 3) == index);
-                    check(|side|::expr_syms_get(@symbols, 4) == index);
-                    check(|side|::expr_syms_get(@symbols, 5) == limit);
                     mutable page_handle: |relocation|::PageHandle = |exprs|::expr_expression_handles_get(@file.roots.tables.expressions, 2);
                     page_handle.generation = 2u32;
                     |exprs|::expr_expression_handles_set(@mutable file.roots.tables.expressions, 2, page_handle);
@@ -1158,8 +1156,6 @@ public machine test_ranking_inputs_refuse_the_first_unbound_name()
 {
     unbound("machine f() terminates by (later, other) { let later: u64 = 1u64; }", 27, 32);
     unbound("machine f(n: u64) terminates by n -> Order(later) {}", 43, 48);
-    unbound("machine f(n: u64) terminates by n in later..n {}", 37, 42);
-    unbound("machine f(n: u64) terminates by n in n..=later {}", 41, 46);
     unbound("machine f() { machine g() terminates by later {} }", 40, 45);
 
     machine unbound(

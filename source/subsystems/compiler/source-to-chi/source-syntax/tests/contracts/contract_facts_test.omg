@@ -266,8 +266,8 @@ public machine test_conjuncts_share_their_subject_and_authored_extent()
         @file.roots.clauses,
         1
     ).span.end == 31);
-    check(file.roots.tables.expressions.count == 3);
-    expect_parse_complete(@mutable file, "machine f() requires x in A<T> & B::<T> { x }");
+    check(file.roots.tables.expressions.count == 6);
+    expect_parse_complete(@mutable file, "machine f() requires x in A::<T> & B::<T> { x }");
     match |types|::tref_nodes_get(@file.roots.tables.type_references, 0) {
         |types|::TypeReferenceNode::Named { name } -> {
             check(name.path.start.generation == 1);
@@ -294,7 +294,7 @@ public machine test_conjuncts_share_their_subject_and_authored_extent()
             crash Trap;
         }
     };
-    check(|source_syntax|::parse_text("machine f() requires x in A & B & C & D & E & F::<T>, y in lo & 7 ..= hi { x }", @mutable file) in |source_syntax|::ParseResult::Complete);
+    check(|source_syntax|::parse_text("machine f() requires x in A & B & C & D & E & F::<T>, y >= 0 && y <= hi { x }", @mutable file) in |source_syntax|::ParseResult::Complete);
     check(file.roots.clauses.fact_count == 7);
     |source_syntax|::parsed_text_release(move file);
 }
@@ -325,10 +325,10 @@ public machine test_alternatives_preserve_domain_order_and_logical_facts()
         }
     };
     expect_parse_complete(@mutable file, "machine f() requires x in A & B | C { x }");
-    check(|source_syntax|::parse_text("machine f() requires x in A<T> & B::<T> | C<u32, 3> { x }", @mutable file) in |source_syntax|::ParseResult::Complete);
+    check(|source_syntax|::parse_text("machine f() requires x in A::<T> & B::<T> | C::<u32, 3> { x }", @mutable file) in |source_syntax|::ParseResult::Complete);
     expect_parse_complete(@mutable file, "machine f() requires x in A | |m|::T::D { x }");
     expect_parse_complete(@mutable file, "machine f() requires x in lo || ready { x }");
-    expect_parse_complete(@mutable file, "machine f() requires x in A & B & C & D & E<T> | F::<U> & G { x }");
+    expect_parse_complete(@mutable file, "machine f() requires x in A & B & C & D & E::<T> | F::<U> & G { x }");
     check(file.roots.clauses.fact_count == 1 && |machine_declarations|::clause_facts_get(@file.roots.clauses, 0) in |machine_declarations|::ProofFact::Expression);
     |source_syntax|::parsed_text_release(move file);
 }
@@ -338,43 +338,41 @@ public machine test_range_fact_compares_a_single_call_against_both_bounds()
     crashes? Trap
 {
     mutable file: |source_syntax|::ParsedText = create_parsed_text();
-    expect_parse_complete(@mutable file, "machine f() requires g() in lo..=hi { x }");
-    check(file.roots.clauses.fact_count == 1);
-    check(|values|::expr_nodes_get(@file.roots.tables.expressions, 1) in |values|::ExpressionNode::Call);
-    match |values|::expr_nodes_get(@file.roots.tables.expressions, 4) {
-        |values|::ExpressionNode::Binary { expression } -> {
-            check(expression.operator in |values|::BinaryOperator::GreaterOrEqual);
-            check(expression.left.arena_index == 2 && expression.right.arena_index == 3);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |values|::expr_nodes_get(@file.roots.tables.expressions, 5) {
-        |values|::ExpressionNode::Binary { expression } -> {
-            check(expression.operator in |values|::BinaryOperator::LessOrEqual);
-            check(expression.left.arena_index == 2 && expression.right.arena_index == 4);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
+    // Retired numeric range membership forms are rejected in proof facts, even when parenthesized.
+    expect_parse_error(@mutable file, "machine f() requires g() in lo..=hi { x }");
+    expect_parse_error(@mutable file, "machine f() requires x in 0..10 { x }");
+    expect_parse_error(@mutable file, "machine f() requires a in 0..10 && b < 5 { x }");
+    expect_parse_error(@mutable file, "machine f() requires enabled && a in 0..10 { x }");
+    expect_parse_error(@mutable file, "machine f() requires (a in 0..10) { x }");
+    expect_parse_error(@mutable file, "machine f() requires x in (y+1)..=10 { x }");
+    expect_parse_error(@mutable file, "machine f() requires enabled && value in D<T> { x }");
+    expect_parse_error(@mutable file, "machine f() requires value in D<8> { x }");
+    expect_parse_error(@mutable file, "machine f() requires (a && b) in D<T> { x }");
+
+    // Unified membership precedence and qualified types beside membership expressions succeed.
+    expect_parse_complete(@mutable file, "machine f() requires enabled && value in D::<T> { x }");
     match |machine_declarations|::clause_facts_get(@file.roots.clauses, 0) {
         |machine_declarations|::ProofFact::Expression { value } -> {
-            check(value.arena_index == 7);
+            match |values|::expr_nodes_get(@file.roots.tables.expressions, (value.arena_index - 1u32) as u64) {
+                |values|::ExpressionNode::Binary { expression } -> {
+                    check(expression.operator in |values|::BinaryOperator::And);
+                    check(|values|::expr_nodes_get(@file.roots.tables.expressions, (expression.left.arena_index - 1u32) as u64) in |values|::ExpressionNode::Name);
+                    check(|values|::expr_nodes_get(@file.roots.tables.expressions, (expression.right.arena_index - 1u32) as u64) in |values|::ExpressionNode::Membership);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
         },
         _ -> {
             crash Trap;
         }
     };
-    expect_parse_complete(@mutable file, "machine f() requires x in 0..10 { x }");
-    expect_parse_complete(@mutable file, "machine f() requires x in lo + 1..limit { x }");
-    expect_parse_complete(@mutable file, "machine f() requires x in lo & 7 .. 12 { x }");
-    expect_parse_complete(@mutable file, "machine f() requires x in |lib|::low + 1 .. 10 { x }");
+    expect_parse_complete(@mutable file, "machine f() requires (a && b) in D::<T> { x }");
     expect_parse_complete(@mutable file, "machine f() requires x in |lib|::T::Ready { x }");
     expect_parse_complete(@mutable file, "machine f() requires x in |lib|::A & |lib|::B { x }");
-    expect_parse_complete(@mutable file, "machine f() requires x in (y+1)..=10 { x }");
-    expect_parse_complete(@mutable file, "machine f() requires x in 0..=limit ensures ready { x }");
+    expect_parse_complete(@mutable file, "machine f<T>(x: u64) requires T == u64 in D<8> && x in D::<8> { x }");
+    expect_parse_complete(@mutable file, "machine f() requires x >= 0 && x <= limit ensures ready { x }");
     check(file.roots.clauses.fact_count == 2);
     |source_syntax|::parsed_text_release(move file);
 }
@@ -456,7 +454,7 @@ public machine test_default_domain_logical_subject_is_local_and_failures_rewind(
     crashes? Trap
 {
     mutable file: |source_syntax|::ParsedText = create_parsed_text();
-    check(|source_syntax|::parse_text("public data D<T> [copy] requires valid(self.x) && (self.y > 0), self.x in A<T>, { x: T; }", @mutable file) in |source_syntax|::ParseResult::Complete);
+    check(|source_syntax|::parse_text("public data D<T> [copy] requires valid(self.x) && (self.y > 0), self.x in A::<T>, { x: T; }", @mutable file) in |source_syntax|::ParseResult::Complete);
     check(file.roots.clauses.used == 0 && file.roots.clauses.fact_count == 2);
     expect_parse_error(@mutable file, "data D requires self.x {} machine f() { self }");
     check(file.roots.count == 0 && file.roots.clauses.fact_count == 0 && file.roots.tables.expressions.count == 0);
@@ -464,7 +462,8 @@ public machine test_default_domain_logical_subject_is_local_and_failures_rewind(
     expect_parse_error(@mutable file, "data D requires self.x requires {}");
     check(file.roots.clauses.fact_count == 0 && file.roots.tables.expressions.path_count == 0);
     expect_parse_error(@mutable file, "data D requires");
-    check(|source_syntax|::parse_text("data D requires self.x in 0..=5 { x: u64; }", @mutable file) in |source_syntax|::ParseResult::Complete);
+    expect_parse_error(@mutable file, "data D requires self.x in 0..=5 { x: u64; }");
+    check(|source_syntax|::parse_text("data D requires self.x >= 0 && self.x <= 5 { x: u64; }", @mutable file) in |source_syntax|::ParseResult::Complete);
     check(file.roots.clauses.fact_count == 1 && |machine_declarations|::clause_facts_get(@file.roots.clauses, 0) in |machine_declarations|::ProofFact::Expression);
     |source_syntax|::parsed_text_release(move file);
 }
