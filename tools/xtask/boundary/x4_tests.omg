@@ -57,6 +57,21 @@ public machine test_retired_generic_bound_paths()
     |x4_tests_helpers|::require_true(guarded);
 }
 
+public machine test_page_pool_dependency()
+    satisfies Suite::run
+    crashes? Trap
+{
+    let pool: @[u8] = "source/foundation/page-run-pool";
+    let chi: @[u8] = "source/subsystems/compiler/chi";
+    let interpreter: @[u8] = "source/subsystems/interpreter";
+    |x4_tests_helpers|::require_true(|byte_buffer|::bytes_equal(|package_dirs|::owner_directory_for_name("page_run_pool"), pool));
+    |x4_tests_helpers|::require_true(|byte_buffer|::bytes_equal(|package_dirs|::catalog_name(pool), "page_run_pool"));
+    |x4_tests_helpers|::require_true(|source_packages_contracts|::permits(chi, pool, "build.omg", false, ""));
+    |x4_tests_helpers|::require_true(|source_packages_contracts|::permits(interpreter, pool, "memory/storage.omg", true, "page_run_pool.omg"));
+    |x4_tests_helpers|::require_true(!|source_packages_contracts|::permits(chi, pool, "body_checks.omg", true, "page_run_pool_test.omg"));
+    |x4_tests_helpers|::require_true(!|source_packages_contracts|::permits("source/subsystems/compiler/library", pool, "build.omg", false, ""));
+}
+
 machine test_static_tables(
 ) -> bool8
     reaches none

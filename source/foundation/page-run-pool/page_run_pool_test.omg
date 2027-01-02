@@ -1,9 +1,15 @@
-use virtual_memory/dynamic_buffer.omg;
-use virtual_memory/page_run_pool.omg;
-use virtual_memory/pages.omg;
-use virtual_memory/virtual_memory.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use page_run_pool.omg;
+use {system}/virtual_memory/pages.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use {omega}/language/core/memory/backing.omg;
 use {omega}/language/core/memory/region.omg;
+
+public trait Checks {
+    machine run()
+        crashes? Trap
+        reaches |virtual_memory|::OsPageMemory;
+}
 
 const MAX_U64: u64 = 18446744073709551615u64;
 
@@ -126,7 +132,8 @@ machine acquire_raw_or_trap(
 
 // Positive: exact raw-run reuse returns the exact same virtual address with
 // zero extra OS mappings and exact hit/miss/recycled accounting.
-machine test_raw_exact_reuse()
+public machine test_raw_exact_reuse()
+    satisfies Checks::run
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
@@ -175,7 +182,8 @@ machine test_raw_exact_reuse()
 
 // Positive: cross-type PageBuffer<T> reuse returns the exact same backing page
 // and provably zero-initializes every element of the new type.
-machine test_cross_type_zeroed_reuse()
+public machine test_cross_type_zeroed_reuse()
+    satisfies Checks::run
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
@@ -230,7 +238,8 @@ machine test_cross_type_zeroed_reuse()
 
 // Positive: DynamicBuffer<T> round-trips cleanly through the pool, reusing the
 // backing pages and safely discarding zero-length empty buffers.
-machine test_dynamic_buffer_pooling()
+public machine test_dynamic_buffer_pooling()
+    satisfies Checks::run
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
@@ -291,7 +300,8 @@ machine test_dynamic_buffer_pooling()
 
 // Positive: size-class isolation, non-power-of-two rounding to exact classes,
 // LIFO ordering within a bucket, and drain() reuse.
-machine test_size_classes_lifo_and_drain()
+public machine test_size_classes_lifo_and_drain()
+    satisfies Checks::run
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
@@ -388,7 +398,8 @@ machine test_size_classes_lifo_and_drain()
 
 // Negative / boundary: max_pooled_bytes cap, zero-cap pool, oversized runs,
 // non-power-of-two runs, and bucket-full eviction all unmap without leaking.
-machine test_bounds_eviction_and_negative_inputs()
+public machine test_bounds_eviction_and_negative_inputs()
+    satisfies Checks::run
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
@@ -551,15 +562,4 @@ machine test_bounds_eviction_and_negative_inputs()
     require(|page_run_pool|::stats(@bucket_pool).pooled_runs == 8u64);
 
     |page_run_pool|::release(move bucket_pool);
-}
-
-public machine run_page_run_pool_tests()
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-{
-    test_raw_exact_reuse();
-    test_cross_type_zeroed_reuse();
-    test_dynamic_buffer_pooling();
-    test_size_classes_lifo_and_drain();
-    test_bounds_eviction_and_negative_inputs();
 }

@@ -1,6 +1,5 @@
 use {system}/virtual_memory/virtual_memory.omg;
 use {system}/virtual_memory/dynamic_buffer_test.omg;
-use {system}/virtual_memory/page_run_pool_test.omg;
 public trait Checks {
     machine run()
         crashes? Trap
@@ -13,12 +12,4 @@ public machine check_buffers()
     reaches |virtual_memory|::OsPageMemory
 {
     |dynamic_buffer_test|::run_dynamic_buffer_tests();
-}
-
-public machine check_page_run_pool()
-    satisfies Checks::run
-    crashes? Trap
-    reaches |virtual_memory|::OsPageMemory
-{
-    |page_run_pool_test|::run_page_run_pool_tests();
 }

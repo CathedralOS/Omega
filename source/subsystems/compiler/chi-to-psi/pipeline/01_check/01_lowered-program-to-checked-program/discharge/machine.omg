@@ -67,7 +67,7 @@ use {stage06_storage_reads}/observations.omg as sr_obs;
 use {stage06_verdict}/symbolic_scratch.omg as sym_scratch;
 use {stage06_verdict_checks}/verdict_bridge.omg as bridge;
 use {system}/virtual_memory/dynamic_buffer.omg;
-use {system}/virtual_memory/page_run_pool.omg;
+use {page_run_pool}/page_run_pool.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use assembly_checks.omg as asm_checks;
 use assembly_obligations.omg as asm_obl;

@@ -6,7 +6,7 @@
 
 use {system}/virtual_memory/virtual_memory.omg;
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/page_run_pool.omg as page_pool;
+use {page_run_pool}/page_run_pool.omg as page_pool;
 use {psi_artifact_codec}/inspection/retained_layouts.omg as retained;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
 use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
