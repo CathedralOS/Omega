@@ -151,8 +151,8 @@ machine case_destination_type(
     };
     outcome
 
-    // Selection validated the entire chain before this pass writes any types.
-    // Commit a block before following its tail so no caller frame is retained.
+    // Selection validated the entire chain/tree before this pass writes any types.
+    // Commit each block/match before following its tail or arms.
     machine land_fresh_truth(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
@@ -160,26 +160,98 @@ machine case_destination_type(
         expected: u32,
         remaining: u64,
         typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
-    ) -> u32
-        terminates by remaining
-    {
-        let index: u64 = handle.arena_index as u64;
-        let outcome: u32 = match {
-            index == 0 || index > typed.expr_types.length || remaining == 0 -> |typed_syntax_side_table|::TYPE_NONE,
-            _ ->
-                match |queries|::truth_source(tables, resolved, handle, typed) {
-                    |queries|::TruthSource::Fixed -> |typed_syntax_side_table|::TYPE_NONE,
-                    |queries|::TruthSource::Intrinsic -> {
-                        |typed_syntax_side_table|::expr_types_set(typed, index - 1, expected);
-                        expected
-                    },
-                    |queries|::TruthSource::Block { tail } -> {
-                        |typed_syntax_side_table|::expr_types_set(typed, index - 1, expected);
-                        land_fresh_truth(tables, resolved, tail, expected, remaining - 1, typed)
+    ) -> u32 {
+        mutable work: [|relocation|::PageHandle; 64];
+        work[0] = handle;
+        step(tables, resolved, @mutable work, 1u64, expected, remaining, typed)
+
+        machine push_arms(
+            tables: @|trees|::SyntaxTreeTables,
+            base: u64,
+            offset: u64,
+            count: u64,
+            expected_generation: u32,
+            work: @mutable [|relocation|::PageHandle; 64],
+            top: u64,
+            typed: @|typed_syntax_side_table|::TypedSyntaxSideTable
+        ) -> u64
+            requires offset <= count && base <= tables.expressions.arms.length && count <= tables.expressions.arms.length - base && top <= 64u64
+            terminates by count - offset
+        {
+            let outcome: u64 = match offset == count {
+                true -> top,
+                false -> {
+                    let arm_value: |relocation|::PageHandle = |exprs|::expr_arms_get(@tables.expressions, base + offset).value;
+                    let arm_type: u32 = |queries|::get_expr_type(typed, arm_value);
+                    match {
+                        arm_value.arena_index == 0u32 || arm_value.generation != expected_generation -> 65u64,
+                        |typed_syntax_side_table|::is_never_type(typed, arm_type) ->
+                            push_arms(tables, base, offset + 1u64, count, expected_generation, work, top, typed),
+                        arm_type == |typed_syntax_side_table|::TYPE_BOOL && top < 64u64 -> {
+                            work[top] = arm_value;
+                            push_arms(tables, base, offset + 1u64, count, expected_generation, work, top + 1u64, typed)
+                        },
+                        _ -> 65u64
                     }
                 }
-        };
-        outcome
+            };
+            outcome
+        }
+
+        machine step(
+            tables: @|trees|::SyntaxTreeTables,
+            resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+            work: @mutable [|relocation|::PageHandle; 64],
+            top: u64,
+            expected: u32,
+            remaining: u64,
+            typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+        ) -> u32
+            requires top <= 64u64
+            terminates by remaining
+        {
+            let outcome: u32 = match {
+                top == 0u64 -> expected,
+                remaining == 0u64 -> |typed_syntax_side_table|::TYPE_NONE,
+                _ -> {
+                    let next_top: u64 = top - 1u64;
+                    let current: |relocation|::PageHandle = work[next_top];
+                    let index: u64 = current.arena_index as u64;
+                    match index == 0u64 || index > typed.expr_types.length {
+                        true -> |typed_syntax_side_table|::TYPE_NONE,
+                        false ->
+                            match |queries|::truth_source(tables, resolved, current, typed) {
+                                |queries|::TruthSource::Fixed -> |typed_syntax_side_table|::TYPE_NONE,
+                                |queries|::TruthSource::Intrinsic -> {
+                                    |typed_syntax_side_table|::expr_types_set(typed, index - 1u64, expected);
+                                    step(tables, resolved, work, next_top, expected, remaining - 1u64, typed)
+                                },
+                                |queries|::TruthSource::Block { tail } -> {
+                                    |typed_syntax_side_table|::expr_types_set(typed, index - 1u64, expected);
+                                    work[next_top] = tail;
+                                    step(tables, resolved, work, next_top + 1u64, expected, remaining - 1u64, typed)
+                                },
+                                |queries|::TruthSource::Match { arms } -> {
+                                    let base: u64 = (arms.start.arena_index as u64) -| 1u64;
+                                    let count: u64 = arms.count as u64;
+                                    match arms.start.arena_index > 0u32 && base <= tables.expressions.arms.length && count <= tables.expressions.arms.length - base {
+                                        false -> |typed_syntax_side_table|::TYPE_NONE,
+                                        true -> {
+                                            |typed_syntax_side_table|::expr_types_set(typed, index - 1u64, expected);
+                                            let pushed_top: u64 = push_arms(tables, base, 0u64, count, current.generation, work, next_top, @($typed));
+                                            match pushed_top <= 64u64 {
+                                                true -> step(tables, resolved, work, pushed_top, expected, remaining - 1u64, typed),
+                                                false -> |typed_syntax_side_table|::TYPE_NONE
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            };
+            outcome
+        }
     }
 
     machine empty_case(

@@ -2129,11 +2129,46 @@ machine lower_static_type(
                                         }
                                     }
                                 },
-                                false ->
-                                    match application.arguments.count == 0 {
-                                        true -> static_argument_type(resolved, symbol, typed),
-                                        false -> instance_type(tables, resolved, symbol, application.arguments, STATIC_FINISH, stack, typed)
+                                false -> {
+                                    let arg_kind: u8 = lookup_symbol_kind(resolved, symbol);
+                                    match {
+                                        arg_kind == |resolved_syntax_side_table|::KIND_DATA && application.arguments.count != 0u32 && elided_lifetime_application(resolved, symbol) -> {
+                                            |typed_syntax_side_table|::record_refusal(
+                                                typed,
+                                                |typed_syntax_side_table|::TYPE_REFUSAL_TYPE_MISMATCH,
+                                                0u64,
+                                                0u64,
+                                                0u32,
+                                                application.arguments.count
+                                            );
+                                            |typed_syntax_side_table|::TYPE_NONE
+                                        },
+                                        arg_kind == |resolved_syntax_side_table|::KIND_DATA && application.arguments.count == 0u32 && application.lifetime_arguments.count > 0u32 ->
+                                            lifetime_instance(
+                                                tables,
+                                                resolved,
+                                                symbol,
+                                                application.lifetime_arguments.count,
+                                                application.arguments,
+                                                stack,
+                                                typed
+                                            ),
+                                        arg_kind == |resolved_syntax_side_table|::KIND_DATA && application.arguments.count == 0u32 && elided_lifetime_application(resolved, symbol) ->
+                                            instance_type(tables, resolved, symbol, |relocation|::PageHandleSpan { .. }, STATIC_FINISH, stack, typed),
+                                        arg_kind == |resolved_syntax_side_table|::KIND_TYPE_ALIAS && application.arguments.count == 0u32 && application.lifetime_arguments.count > 0u32 && get_sym_type(typed, symbol) != |typed_syntax_side_table|::TYPE_NONE ->
+                                            lifetime_instance(
+                                                tables,
+                                                resolved,
+                                                symbol,
+                                                application.lifetime_arguments.count,
+                                                application.arguments,
+                                                stack,
+                                                typed
+                                            ),
+                                        application.arguments.count == 0u32 -> static_argument_type(resolved, symbol, typed),
+                                        _ -> instance_type(tables, resolved, symbol, application.arguments, STATIC_FINISH, stack, typed)
                                     }
+                                }
                             },
                         |exprs|::StaticMachineArgument::TypeReference { type_reference } -> get_type_ref_type(typed, type_reference),
                         |exprs|::StaticMachineArgument::ConstLiteral { value,.. } ->
@@ -2196,6 +2231,91 @@ machine is_data_variant_carrier(
     };
     let member_is_variant_or_unresolved: bool8 = member_symbol == |resolved_syntax_side_table|::SYMBOL_NONE || lookup_symbol_kind(resolved, member_symbol) == |resolved_syntax_side_table|::KIND_VARIANT;
     target_is_data && member_is_variant_or_unresolved && static_member_is_plain_name(@tables.expressions, member, expected_generation)
+}
+
+public machine lower_static_lifetime_argument(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    symbol: u32,
+    lifetime_count: u32,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+) -> u32 {
+    let kind: u8 = lookup_symbol_kind(resolved, symbol);
+    let index: u64 = symbol as u64;
+    let outcome: u32 = match {
+        kind == |resolved_syntax_side_table|::KIND_DATA && lifetime_count > 0u32 ->
+            match index > 0u64 && index <= resolved.data_lifetime_count.length && index <= resolved.type_parameters.length {
+                false -> {
+                    |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, symbol, 0u32);
+                    |typed_syntax_side_table|::TYPE_NONE
+                },
+                true -> {
+                    let expected_lifetimes: u32 = |resolved_syntax_side_table|::data_lifetime_count_get(resolved, index - 1u64);
+                    let expected_types: u32 = |resolved_syntax_side_table|::type_parameters_get(resolved, index - 1u64).count;
+                    match {
+                        expected_lifetimes != lifetime_count -> {
+                            |typed_syntax_side_table|::record_refusal(
+                                typed,
+                                |typed_syntax_side_table|::TYPE_REFUSAL_ARITY_MISMATCH,
+                                0u64,
+                                0u64,
+                                expected_lifetimes,
+                                lifetime_count
+                            );
+                            |typed_syntax_side_table|::TYPE_NONE
+                        },
+                        expected_types != 0u32 -> {
+                            |typed_syntax_side_table|::record_refusal(
+                                typed,
+                                |typed_syntax_side_table|::TYPE_REFUSAL_ARITY_MISMATCH,
+                                0u64,
+                                0u64,
+                                expected_types,
+                                0u32
+                            );
+                            |typed_syntax_side_table|::TYPE_NONE
+                        },
+                        _ -> finish_instance(symbol, typed.pool.args_count, 0u32, typed)
+                    }
+                }
+            },
+        kind == |resolved_syntax_side_table|::KIND_DATA && elided_lifetime_application(resolved, symbol) ->
+            finish_instance(symbol, typed.pool.args_count, 0u32, typed),
+        kind == |resolved_syntax_side_table|::KIND_TYPE_ALIAS && lifetime_count > 0u32 && get_sym_type(typed, symbol) != |typed_syntax_side_table|::TYPE_NONE ->
+            match index > 0u64 && index <= resolved.data_lifetime_count.length && index <= resolved.type_parameters.length {
+                false -> |typed_syntax_side_table|::TYPE_NONE,
+                true -> {
+                    let expected_lifetimes: u32 = |resolved_syntax_side_table|::data_lifetime_count_get(resolved, index - 1u64);
+                    let expected_types: u32 = |resolved_syntax_side_table|::type_parameters_get(resolved, index - 1u64).count;
+                    match {
+                        expected_lifetimes != lifetime_count -> {
+                            |typed_syntax_side_table|::record_refusal(
+                                typed,
+                                |typed_syntax_side_table|::TYPE_REFUSAL_ARITY_MISMATCH,
+                                0u64,
+                                0u64,
+                                expected_lifetimes,
+                                lifetime_count
+                            );
+                            |typed_syntax_side_table|::TYPE_NONE
+                        },
+                        expected_types != 0u32 -> {
+                            |typed_syntax_side_table|::record_refusal(
+                                typed,
+                                |typed_syntax_side_table|::TYPE_REFUSAL_ARITY_MISMATCH,
+                                0u64,
+                                0u64,
+                                expected_types,
+                                0u32
+                            );
+                            |typed_syntax_side_table|::TYPE_NONE
+                        },
+                        _ -> get_sym_type(typed, symbol)
+                    }
+                }
+            },
+        _ -> |typed_syntax_side_table|::TYPE_NONE
+    };
+    outcome
 }
 
 machine static_argument_type(
