@@ -947,7 +947,7 @@ impl PreparedSelectedOptimization {
         slab: &mut selected_instructions::SelSlab,
     ) -> Result<OptimizedFunctionOutput, SelectedInstructionOptimizationError> {
         slab.clear_retain_capacity();
-        if function.payloads.has_secret_registers() {
+        if function.payloads.has_secret_registers() || function.has_explicit_aarch64_timing_ops() {
             let instruction_count: u64 = function
                 .blocks
                 .iter()

@@ -142,6 +142,7 @@ machine exec_register_operands(
                             match is_unit_result(site) {
                                 true -> {
                                     interpreter.aarch64_dit_state = 16777216u64;
+                                    interpreter.aarch64_dit_owned_depth = interpreter.aarch64_dit_owned_depth +| 1u32;
                                     |engine|::cont_op()
                                 },
                                 false -> malformed
@@ -170,9 +171,10 @@ machine exec_register_operands(
                 true ->
                     match catalog_tag == |call_ops|::TAG_AARCH64_RESTORE_DIT {
                         true ->
-                            match is_unit_result(site) {
+                            match is_unit_result(site) && interpreter.aarch64_dit_owned_depth > 0u32 {
                                 true -> {
                                     let saved: |storage|::ScalarLookupResult = |storage|::frame_get_scalar(interpreter, first_argument.value);
+                                    interpreter.aarch64_dit_owned_depth = interpreter.aarch64_dit_owned_depth - 1u32;
                                     interpreter.aarch64_dit_state = saved.val.lo & 16777216u64;
                                     |engine|::cont_op()
                                 },
