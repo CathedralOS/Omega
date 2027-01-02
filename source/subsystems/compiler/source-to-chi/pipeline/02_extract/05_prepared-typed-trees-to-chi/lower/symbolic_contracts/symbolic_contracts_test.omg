@@ -8988,13 +8988,29 @@ public machine test_generic_policy_param_type_substituted_in_specialized_contrac
         |typed_side|::TYPE_BOOL
     );
 
-    // Positive twin: `spec_id != 0` resolves `T in Wrapping` and `T` to concrete `i32`.
+    // Positive twin: `spec_id != 0` resolves `T in Wrapping` and `T` to concrete `i32`,
+    // while preserving nominal generic-instance types (`Region<T>`, `@Region<T>`) so
+    // value-generic measure clauses (`Backed::measure`, `Vacant::measure`) stay intact.
+    let region_sym: u32 = register_test_symbol(
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        mod_sym,
+        "Region",
+        |resolved_side|::KIND_DATA,
+        1u32,
+        |typed_side|::TYPE_UNIT
+    );
+    let region_inst_ty: u32 = |typed_side|::intern_type(@mutable typed.pool, |typed_side|::TY_KIND_GENERIC_INSTANCE, region_sym, 0u32, 0u32);
+    let region_ref_ty: u32 = |typed_side|::intern_type(@mutable typed.pool, |typed_side|::TY_KIND_REFERENCE, region_inst_ty, 0u32, 0u32);
     |sc|::clause_scope_reset(@mutable scope, |sc|::CLAUSE_OWNER_MACHINE_ENSURES, add_sym, 1u32);
     scope.spec_id = spec_id;
     let param_span: |reloc|::PageHandleSpan = |reloc|::PageHandleSpan { start: make_expr_handle(1u32), count: 2u32 };
     assert_true(|sc|::clause_scope_bind_parameters(@mutable scope, @params, @resolved, @typed, @prepared, add_sym, param_span));
     scope.result_type_id = |sc|::resolve_scoped_type(@resolved, @typed, @prepared, @scope, t_wrap_ty);
     assert_true(scope.result_type_id == |typed_side|::TYPE_I32);
+    assert_true(|sc|::resolve_scoped_type(@resolved, @typed, @prepared, @scope, region_inst_ty) == region_inst_ty);
+    assert_true(|sc|::resolve_scoped_type(@resolved, @typed, @prepared, @scope, region_ref_ty) == region_ref_ty);
 
     let r_spec: |props|::PropLowerResult = |props|::lower_proposition(
         src_text,

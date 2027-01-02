@@ -16,6 +16,8 @@ use linear.omg as lin;
 use ranges.omg as rng;
 
 public const STRUCTURAL_READ_ATOM_TAG: u64 = 4294967296u64;
+const INTEGER_FIELD_ATOM_TAG: u64 = 8589934592u64;
+const VIEW_EXTENT_ATOM_TAG: u64 = 12884901888u64;
 
 public data LinearLowerFrame [copy] {
     is_math: bool8;
@@ -408,7 +410,7 @@ machine lower_linear_step(
                                                             lower_linear_step(arena, fuel - 1u64, stack, top_idx, node_count, out_nodes, node_count + 1u64)
                                                         }
                                                     },
-                                                slk.node.kind == |st|::SCALAR_KIND_STRUCTURAL_READ && f.allow_structural_read -> {
+                                                slk.node.kind == |st|::SCALAR_KIND_STRUCTURAL_READ -> {
                                                     let cold: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, slk.node.a);
                                                     let ck: u8 = match cold.found && cold.row.kind == |st|::SCALAR_KIND_STRUCTURAL_READ {
                                                         true -> map_scalar_carrier_to_linear(arena, cold.row.secondary_id),
@@ -429,6 +431,39 @@ machine lower_linear_step(
                                                                 target_bit_width: bw,
                                                                 literal_value: 0i64,
                                                                 atom_symbol: STRUCTURAL_READ_ATOM_TAG | (f.term_id as u64),
+                                                                left_child: 0u64,
+                                                                right_child: 0u64,
+                                                                is_scalar: true
+                                                            };
+                                                            lower_linear_step(arena, fuel - 1u64, stack, top_idx, node_count, out_nodes, node_count + 1u64)
+                                                        }
+                                                    }
+                                                },
+                                                slk.node.kind == |st|::SCALAR_KIND_INTEGER_FIELD || slk.node.kind == |st|::SCALAR_KIND_VIEW_EXTENT -> {
+                                                    let cold: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, slk.node.a);
+                                                    let ck: u8 = match cold.found && cold.row.kind == slk.node.kind {
+                                                        true -> map_int_carrier_to_linear(arena, cold.row.secondary_id),
+                                                        false -> |lin|::CARRIER_NON_LINEAR
+                                                    };
+                                                    let bw: u64 = match cold.found && cold.row.kind == slk.node.kind {
+                                                        true -> int_type_bits_u64(arena, cold.row.secondary_id),
+                                                        false -> 0u64
+                                                    };
+                                                    let tag: u64 = match slk.node.kind == |st|::SCALAR_KIND_VIEW_EXTENT {
+                                                        true -> VIEW_EXTENT_ATOM_TAG,
+                                                        false -> INTEGER_FIELD_ATOM_TAG
+                                                    };
+                                                    match ck == |lin|::CARRIER_NON_LINEAR || node_count >= out_nodes.length {
+                                                        true -> fail,
+                                                        false -> {
+                                                            out_nodes[node_count] = |lin|::LinearExprNode {
+                                                                kind: |lin|::LINEAR_EXPR_ATOM,
+                                                                carrier_kind: ck,
+                                                                target_carrier_kind: ck,
+                                                                source_bit_width: bw,
+                                                                target_bit_width: bw,
+                                                                literal_value: 0i64,
+                                                                atom_symbol: tag | (f.term_id as u64),
                                                                 left_child: 0u64,
                                                                 right_child: 0u64,
                                                                 is_scalar: true
@@ -2725,6 +2760,34 @@ machine scalar_term_int_type_row(
                         false -> none
                     }
                 },
+                sl.node.kind == |st|::SCALAR_KIND_INTEGER_FIELD || sl.node.kind == |st|::SCALAR_KIND_VIEW_EXTENT -> {
+                    let cold: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, sl.node.a);
+                    match cold.found && cold.row.kind == sl.node.kind {
+                        true -> |sa|::symbolic_arena_get_int_type(arena, cold.row.secondary_id),
+                        false -> none
+                    }
+                },
+                sl.node.kind == |st|::SCALAR_KIND_STRUCTURAL_READ -> {
+                    let cold: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, sl.node.a);
+                    match cold.found && cold.row.kind == |st|::SCALAR_KIND_STRUCTURAL_READ {
+                        false -> none,
+                        true -> {
+                            let st_l: |sa|::ScalarTypeLookup = |sa|::symbolic_arena_get_scalar_type(arena, cold.row.secondary_id);
+                            match st_l.found && st_l.row.kind == |lp_val|::SCALAR_TYPE_INTEGER {
+                                true ->
+                                    |sa|::IntTypeLookup {
+                                        found: true,
+                                        row: |sa|::IntTypeRow {
+                                            carrier: st_l.row.int_carrier,
+                                            sign: st_l.row.int_sign,
+                                            bits: st_l.row.int_bits
+                                        }
+                                    },
+                                false -> none
+                            }
+                        }
+                    }
+                },
                 _ -> none
             }
     };
@@ -3245,7 +3308,28 @@ machine try_symbolic_saturating_cancellation(
     }
 }
 
-// 3. `ranges.omg::collect_offset_rooms_slice` + `prove_remaining_capacity_image`.
+data RemainingCapUnpack [copy] {
+    ok: bool8;
+    add_left: u32;
+    add_right: u32;
+    rhs_is_lit: bool8;
+    rhs_scalar: u32;
+    rhs_lit_i128: i128;
+}
+
+data GapSlotInfo [copy] {
+    found: bool8;
+    lhs_term_id: u32;
+    is_strict: bool8;
+}
+
+data ScalarAliasSet [copy] {
+    count: u64;
+    ids: [u32; 8];
+}
+
+// 3. `ranges.omg::collect_offset_rooms_slice` + `prove_remaining_capacity_image`
+//    + `ranges.omg::quotient_order_admitted` + interior-sum `+ 1` step.
 machine try_symbolic_remaining_capacity(
     arena: @|sa|::SymbolicPropArena,
     goal_node: |sa|::PropositionNode,
@@ -3254,75 +3338,781 @@ machine try_symbolic_remaining_capacity(
 ) -> bool8
     reaches none
 {
-    let is_le: bool8 = goal_node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL || goal_node.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL;
-    let outcome: bool8 = match !is_le {
+    let is_strict_goal: bool8 = goal_node.kind == |sa|::PROP_NODE_LESS_THAN || goal_node.kind == |sa|::PROP_NODE_MATH_LESS_THAN;
+    let is_ord_goal: bool8 = is_strict_goal || goal_node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL || goal_node.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL;
+    let outcome: bool8 = match !is_ord_goal {
         true -> false,
-        false -> {
-            let lhs_scalar: u32 = match goal_node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL {
-                true -> goal_node.a,
+        false ->
+            match try_common_minuend_sub_order(arena, goal_node, is_strict_goal, assumptions, axioms) {
+                true -> true,
                 false -> {
-                    let ml: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, goal_node.a);
-                    match ml.found && ml.node.kind == |st|::MATH_KIND_EMBED {
-                        true -> ml.node.a,
-                        false -> |sa|::SYMBOLIC_NONE
-                    }
-                }
-            };
-            let rhs_scalar: u32 = match goal_node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL {
-                true -> goal_node.b,
-                false -> {
-                    let ml: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, goal_node.b);
-                    match ml.found && ml.node.kind == |st|::MATH_KIND_EMBED {
-                        true -> ml.node.a,
-                        false -> |sa|::SYMBOLIC_NONE
-                    }
-                }
-            };
-            let add_l: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, lhs_scalar);
-            match !add_l.found || add_l.node.kind != |st|::SCALAR_KIND_EXACT_ADD || rhs_scalar == |sa|::SYMBOLIC_NONE {
-                true -> false,
-                false -> {
-                    let la_l: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, add_l.node.a);
-                    let lb_l: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, add_l.node.b);
-                    let l_is_val: bool8 = la_l.found && la_l.node.kind == |st|::SCALAR_KIND_VALUE;
-                    let r_is_val: bool8 = lb_l.found && lb_l.node.kind == |st|::SCALAR_KIND_VALUE;
-                    match !l_is_val && !r_is_val {
+                    let unpacked: RemainingCapUnpack = unpack_goal(arena, goal_node, assumptions, axioms);
+                    match !unpacked.ok {
                         true -> false,
                         false -> {
                             mutable gap_inputs: [|rng|::GapFactInput; 64];
-                            let g1: u64 = fill_gaps(arena, assumptions, 0u64, 0u64, @mutable gap_inputs[..], 0u64);
-                            let g2: u64 = fill_gaps(arena, axioms, 0u64, assumptions.length, @mutable gap_inputs[..], g1);
-                            mutable rooms: [|rng|::OffsetRoomRow; 32];
-                            let collected: |rng|::OffsetRoomCollectResult = |rng|::collect_offset_rooms_slice(
-                                l_is_val,
-                                la_l.node.a,
-                                add_l.node.a,
-                                r_is_val,
-                                lb_l.node.a,
-                                add_l.node.b,
-                                @gap_inputs[..],
-                                g2,
-                                @mutable rooms[..]
+                            mutable gap_strict: [bool8; 64];
+                            let g1: u64 = fill_gaps(arena, assumptions, 0u64, 0u64, assumptions, axioms, @mutable gap_inputs[..], @mutable gap_strict[..], 0u64);
+                            let g2: u64 = fill_gaps(
+                                arena,
+                                axioms,
+                                0u64,
+                                assumptions.length,
+                                assumptions,
+                                axioms,
+                                @mutable gap_inputs[..],
+                                @mutable gap_strict[..],
+                                g1
                             );
-                            check_rooms(arena, @rooms[..], collected.count, @gap_inputs[..], g2, rhs_scalar, assumptions, axioms, 0u64)
+                            let direct_ok: bool8 = try_add_pair(
+                                arena,
+                                unpacked.add_left,
+                                unpacked.add_right,
+                                is_strict_goal,
+                                unpacked.rhs_is_lit,
+                                unpacked.rhs_scalar,
+                                unpacked.rhs_lit_i128,
+                                @gap_inputs[..],
+                                @gap_strict[..],
+                                g2,
+                                assumptions,
+                                axioms
+                            );
+                            match direct_ok || is_strict_goal {
+                                true -> direct_ok,
+                                false ->
+                                    // Interior sum `+ 1`: `(origin + offset) + 1 <= end <= rhs` when `offset < gap`.
+                                    try_interior_plus_one(
+                                        arena,
+                                        unpacked.add_left,
+                                        unpacked.add_right,
+                                        unpacked.rhs_is_lit,
+                                        unpacked.rhs_scalar,
+                                        unpacked.rhs_lit_i128,
+                                        @gap_inputs[..],
+                                        @gap_strict[..],
+                                        g2,
+                                        assumptions,
+                                        axioms
+                                    ) || try_interior_plus_one(
+                                        arena,
+                                        unpacked.add_right,
+                                        unpacked.add_left,
+                                        unpacked.rhs_is_lit,
+                                        unpacked.rhs_scalar,
+                                        unpacked.rhs_lit_i128,
+                                        @gap_inputs[..],
+                                        @gap_strict[..],
+                                        g2,
+                                        assumptions,
+                                        axioms
+                                    )
+                            }
                         }
                     }
                 }
             }
-        }
     };
     outcome
+
+    machine prove_operand_le_exact_add_1step(
+        arena: @|sa|::SymbolicPropArena,
+        lower_set: ScalarAliasSet,
+        cand_id: u32,
+        need_strict: bool8,
+        assumptions: @[u32],
+        axioms: @[u32]
+    ) -> bool8
+        requires lower_set.count <= 8u64
+        reaches none
+    {
+        let cand_set: ScalarAliasSet = collect_alias_set(arena, cand_id, assumptions, axioms);
+        let outcome: bool8 = match !need_strict && alias_sets_overlap(lower_set, cand_set, 0u64) {
+            true -> true,
+            false -> {
+                let expr_id: u32 = resolve_defined_scalar_expr(arena, cand_id, assumptions, axioms);
+                let sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, expr_id);
+                match !sl.found || sl.node.kind != |st|::SCALAR_KIND_EXACT_ADD {
+                    true -> false,
+                    false -> {
+                        let a_set: ScalarAliasSet = collect_alias_set(arena, sl.node.a, assumptions, axioms);
+                        let b_set: ScalarAliasSet = collect_alias_set(arena, sl.node.b, assumptions, axioms);
+                        let a_iv: SimpleScalarBounds = simple_scalar_interval(arena, sl.node.a, assumptions, axioms);
+                        let b_iv: SimpleScalarBounds = simple_scalar_interval(arena, sl.node.b, assumptions, axioms);
+                        let min_off: i128 = match need_strict {
+                            true -> 1i128,
+                            false -> 0i128
+                        };
+                        (alias_sets_overlap(lower_set, a_set, 0u64) && b_iv.valid && b_iv.low >= min_off) || (alias_sets_overlap(lower_set, b_set, 0u64)
+                            && a_iv.valid && a_iv.low >= min_off)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine prove_lower_lt_exact_add_2step(
+        arena: @|sa|::SymbolicPropArena,
+        lower_id: u32,
+        upper_id: u32,
+        need_strict: bool8,
+        assumptions: @[u32],
+        axioms: @[u32]
+    ) -> bool8
+        reaches none
+    {
+        let direct: bool8 = prove_scalar_order_direct_1hop(arena, lower_id, upper_id, need_strict, assumptions, axioms);
+        let outcome: bool8 = match direct {
+            true -> true,
+            false -> {
+                let lower_set: ScalarAliasSet = collect_alias_set(arena, lower_id, assumptions, axioms);
+                match prove_operand_le_exact_add_1step(arena, lower_set, upper_id, need_strict, assumptions, axioms) {
+                    true -> true,
+                    false -> {
+                        let expr_id: u32 = resolve_defined_scalar_expr(arena, upper_id, assumptions, axioms);
+                        let sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, expr_id);
+                        match !sl.found || sl.node.kind != |st|::SCALAR_KIND_EXACT_ADD {
+                            true -> false,
+                            false -> {
+                                let a_iv: SimpleScalarBounds = simple_scalar_interval(arena, sl.node.a, assumptions, axioms);
+                                let b_iv: SimpleScalarBounds = simple_scalar_interval(arena, sl.node.b, assumptions, axioms);
+                                let min_off: i128 = match need_strict {
+                                    true -> 1i128,
+                                    false -> 0i128
+                                };
+                                (b_iv.valid && b_iv.low >= min_off && prove_operand_le_exact_add_1step(arena, lower_set, sl.node.a, false, assumptions, axioms))
+                                    || (a_iv.valid && a_iv.low >= min_off && prove_operand_le_exact_add_1step(
+                                    arena,
+                                    lower_set,
+                                    sl.node.b,
+                                    false,
+                                    assumptions,
+                                    axioms
+                                ))
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    // Proves common-minuend subtraction order `c - a2 < c - b2` <=> `b2 < a2` (and `<=`),
+    // such as binary-search ranking `high - (midpoint + 1) < high - low` where `midpoint = low + half`.
+    machine try_common_minuend_sub_order(
+        arena: @|sa|::SymbolicPropArena,
+        goal_node: |sa|::PropositionNode,
+        is_strict: bool8,
+        assumptions: @[u32],
+        axioms: @[u32]
+    ) -> bool8
+        reaches none
+    {
+        let is_scalar_goal: bool8 = goal_node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL || goal_node.kind == |sa|::PROP_NODE_LESS_THAN;
+        let outcome: bool8 = match is_scalar_goal {
+            true -> try_scalar_sub_pair(arena, goal_node.a, goal_node.b, is_strict, assumptions, axioms),
+            false -> {
+                let ml_a: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, goal_node.a);
+                let ml_b: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, goal_node.b);
+                match {
+                    ml_a.found && ml_b.found && ml_a.node.kind == |st|::MATH_KIND_SUBTRACT && ml_b.node.kind == |st|::MATH_KIND_SUBTRACT -> {
+                        let a1_sc: u32 = unpack_math_embed(arena, ml_a.node.a);
+                        let a2_sc: u32 = unpack_math_embed(arena, ml_a.node.b);
+                        let b1_sc: u32 = unpack_math_embed(arena, ml_b.node.a);
+                        let b2_sc: u32 = unpack_math_embed(arena, ml_b.node.b);
+                        match a1_sc != |sa|::SYMBOLIC_NONE && a2_sc != |sa|::SYMBOLIC_NONE && b1_sc != |sa|::SYMBOLIC_NONE && b2_sc != |sa|::SYMBOLIC_NONE {
+                            false -> false,
+                            true -> {
+                                let a1_set: ScalarAliasSet = collect_alias_set(arena, a1_sc, assumptions, axioms);
+                                let b1_set: ScalarAliasSet = collect_alias_set(arena, b1_sc, assumptions, axioms);
+                                alias_sets_overlap(a1_set, b1_set, 0u64) && prove_lower_lt_exact_add_2step(arena, b2_sc, a2_sc, is_strict, assumptions, axioms)
+                            }
+                        }
+                    },
+                    ml_a.found && ml_b.found && ml_a.node.kind == |st|::MATH_KIND_EMBED && ml_b.node.kind == |st|::MATH_KIND_EMBED ->
+                        try_scalar_sub_pair(arena, ml_a.node.a, ml_b.node.a, is_strict, assumptions, axioms),
+                    _ -> false
+                }
+            }
+        };
+        outcome
+
+        machine try_scalar_sub_pair(
+            arena: @|sa|::SymbolicPropArena,
+            lhs_sc: u32,
+            rhs_sc: u32,
+            is_strict: bool8,
+            assumptions: @[u32],
+            axioms: @[u32]
+        ) -> bool8
+            reaches none
+        {
+            let ra: u32 = resolve_defined_scalar_expr(arena, lhs_sc, assumptions, axioms);
+            let rb: u32 = resolve_defined_scalar_expr(arena, rhs_sc, assumptions, axioms);
+            let sa_l: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, ra);
+            let sb_l: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, rb);
+            let sub_ok: bool8 = match sa_l.found && sb_l.found && sa_l.node.kind == |st|::SCALAR_KIND_EXACT_SUBTRACT && sb_l.node.kind == |st|::SCALAR_KIND_EXACT_SUBTRACT {
+                false -> false,
+                true -> {
+                    let a1_set: ScalarAliasSet = collect_alias_set(arena, sa_l.node.a, assumptions, axioms);
+                    let b1_set: ScalarAliasSet = collect_alias_set(arena, sb_l.node.a, assumptions, axioms);
+                    alias_sets_overlap(a1_set, b1_set, 0u64) && prove_lower_lt_exact_add_2step(arena, sb_l.node.b, sa_l.node.b, is_strict, assumptions, axioms)
+                }
+            };
+            sub_ok
+        }
+    }
+
+    machine find_non_value_def_in_slice(
+        arena: @|sa|::SymbolicPropArena,
+        target_id: u32,
+        prop_ids: @[u32],
+        cursor: u64
+    ) -> u32
+        requires cursor <= prop_ids.length
+        terminates by prop_ids.length - cursor
+        reaches none
+    {
+        let outcome: u32 = match cursor >= prop_ids.length {
+            true -> |sa|::SYMBOLIC_NONE,
+            false -> {
+                let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, prop_ids[cursor]);
+                let cand: u32 = match pl.found && pl.node.kind == |sa|::PROP_NODE_EQUAL {
+                    false -> |sa|::SYMBOLIC_NONE,
+                    true ->
+                        match {
+                            pl.node.a == target_id -> pl.node.b,
+                            pl.node.b == target_id -> pl.node.a,
+                            _ -> |sa|::SYMBOLIC_NONE
+                        }
+                };
+                let cl: |sa|::ScalarNodeLookup = match cand != |sa|::SYMBOLIC_NONE {
+                    true -> |sa|::symbolic_arena_get_scalar(arena, cand),
+                    false -> |sa|::ScalarNodeLookup { found: false, node: |sa|::ScalarTermNode { .. } }
+                };
+                match cl.found && cl.node.kind != |st|::SCALAR_KIND_VALUE {
+                    true -> cand,
+                    false -> find_non_value_def_in_slice(arena, target_id, prop_ids, cursor + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine resolve_defined_scalar_in_set(
+        arena: @|sa|::SymbolicPropArena,
+        set: ScalarAliasSet,
+        assumptions: @[u32],
+        axioms: @[u32],
+        cursor: u64
+    ) -> u32
+        requires cursor <= set.count && set.count <= 8u64
+        terminates by set.count - cursor
+        reaches none
+    {
+        let outcome: u32 = match cursor >= set.count {
+            true -> |sa|::SYMBOLIC_NONE,
+            false -> {
+                let d1: u32 = find_non_value_def_in_slice(arena, set.ids[cursor], assumptions, 0u64);
+                let d: u32 = match d1 != |sa|::SYMBOLIC_NONE {
+                    true -> d1,
+                    false -> find_non_value_def_in_slice(arena, set.ids[cursor], axioms, 0u64)
+                };
+                match d != |sa|::SYMBOLIC_NONE {
+                    true -> d,
+                    false -> resolve_defined_scalar_in_set(arena, set, assumptions, axioms, cursor + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine resolve_defined_scalar_expr(
+        arena: @|sa|::SymbolicPropArena,
+        term_id: u32,
+        assumptions: @[u32],
+        axioms: @[u32]
+    ) -> u32
+        reaches none
+    {
+        let sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term_id);
+        let outcome: u32 = match !sl.found || sl.node.kind != |st|::SCALAR_KIND_VALUE {
+            true -> term_id,
+            false -> {
+                let set: ScalarAliasSet = collect_alias_set(arena, term_id, assumptions, axioms);
+                let found_def: u32 = resolve_defined_scalar_in_set(arena, set, assumptions, axioms, 0u64);
+                match found_def != |sa|::SYMBOLIC_NONE {
+                    true -> found_def,
+                    false -> term_id
+                }
+            }
+        };
+        outcome
+    }
+
+    machine unpack_math_embed(
+        arena: @|sa|::SymbolicPropArena,
+        math_id: u32
+    ) -> u32
+        reaches none
+    {
+        let ml: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, math_id);
+        transition ml.found && ml.node.kind == |st|::MATH_KIND_EMBED {
+            true -> ml.node.a,
+            false -> |sa|::SYMBOLIC_NONE
+        }
+    }
+
+    machine unpack_scalar_add_against_rhs(
+        arena: @|sa|::SymbolicPropArena,
+        lhs_scalar: u32,
+        rhs_is_lit: bool8,
+        rhs_scalar: u32,
+        rhs_lit_i128: i128,
+        assumptions: @[u32],
+        axioms: @[u32]
+    ) -> RemainingCapUnpack
+        reaches none
+    {
+        let fail: RemainingCapUnpack = RemainingCapUnpack {
+            ok: false,
+            add_left: |sa|::SYMBOLIC_NONE,
+            add_right: |sa|::SYMBOLIC_NONE,
+            rhs_is_lit: false,
+            rhs_scalar: |sa|::SYMBOLIC_NONE,
+            rhs_lit_i128: 0i128
+        };
+        let resolved_a: u32 = resolve_defined_scalar_expr(arena, lhs_scalar, assumptions, axioms);
+        let add_l: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, resolved_a);
+        let outcome: RemainingCapUnpack = match add_l.found && add_l.node.kind == |st|::SCALAR_KIND_EXACT_ADD {
+            true ->
+                RemainingCapUnpack {
+                    ok: true,
+                    add_left: add_l.node.a,
+                    add_right: add_l.node.b,
+                    rhs_is_lit: rhs_is_lit,
+                    rhs_scalar: rhs_scalar,
+                    rhs_lit_i128: rhs_lit_i128
+                },
+            false ->
+                // Exact subtraction common-subtrahend cancellation (`a - c < b - c` <=> `a < b`).
+                match !rhs_is_lit && add_l.found && add_l.node.kind == |st|::SCALAR_KIND_EXACT_SUBTRACT {
+                    false -> fail,
+                    true -> {
+                        let resolved_b: u32 = resolve_defined_scalar_expr(arena, rhs_scalar, assumptions, axioms);
+                        let sub_b: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, resolved_b);
+                        match sub_b.found && sub_b.node.kind == |st|::SCALAR_KIND_EXACT_SUBTRACT {
+                            false -> fail,
+                            true -> {
+                                let a2_set: ScalarAliasSet = collect_alias_set(arena, add_l.node.b, assumptions, axioms);
+                                let b2_set: ScalarAliasSet = collect_alias_set(arena, sub_b.node.b, assumptions, axioms);
+                                match alias_sets_overlap(a2_set, b2_set, 0u64) {
+                                    false -> fail,
+                                    true -> {
+                                        let inner_a: u32 = resolve_defined_scalar_expr(arena, add_l.node.a, assumptions, axioms);
+                                        let inner_add: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, inner_a);
+                                        match inner_add.found && inner_add.node.kind == |st|::SCALAR_KIND_EXACT_ADD {
+                                            true ->
+                                                RemainingCapUnpack {
+                                                    ok: true,
+                                                    add_left: inner_add.node.a,
+                                                    add_right: inner_add.node.b,
+                                                    rhs_is_lit: false,
+                                                    rhs_scalar: sub_b.node.a,
+                                                    rhs_lit_i128: 0i128
+                                                },
+                                            false -> fail
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+
+    machine unpack_goal(
+        arena: @|sa|::SymbolicPropArena,
+        goal_node: |sa|::PropositionNode,
+        assumptions: @[u32],
+        axioms: @[u32]
+    ) -> RemainingCapUnpack
+        reaches none
+    {
+        let fail: RemainingCapUnpack = RemainingCapUnpack {
+            ok: false,
+            add_left: |sa|::SYMBOLIC_NONE,
+            add_right: |sa|::SYMBOLIC_NONE,
+            rhs_is_lit: false,
+            rhs_scalar: |sa|::SYMBOLIC_NONE,
+            rhs_lit_i128: 0i128
+        };
+        let is_scalar_goal: bool8 = goal_node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL || goal_node.kind == |sa|::PROP_NODE_LESS_THAN;
+        let outcome: RemainingCapUnpack = match is_scalar_goal {
+            true ->
+                match goal_node.b != |sa|::SYMBOLIC_NONE {
+                    true -> unpack_scalar_add_against_rhs(arena, goal_node.a, false, goal_node.b, 0i128, assumptions, axioms),
+                    false -> fail
+                },
+            false -> {
+                let ml_a: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, goal_node.a);
+                let ml_b: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, goal_node.b);
+                // Mathematical subtraction common-subtrahend cancellation (`embed(a) - embed(c) < embed(b) - embed(c)` <=> `a < b`).
+                let math_sub_cancel: RemainingCapUnpack = match ml_a.found && ml_b.found && ml_a.node.kind == |st|::MATH_KIND_SUBTRACT && ml_b.node.kind == |st|::MATH_KIND_SUBTRACT {
+                    false -> fail,
+                    true -> {
+                        let a1_sc: u32 = unpack_math_embed(arena, ml_a.node.a);
+                        let a2_sc: u32 = unpack_math_embed(arena, ml_a.node.b);
+                        let b1_sc: u32 = unpack_math_embed(arena, ml_b.node.a);
+                        let b2_sc: u32 = unpack_math_embed(arena, ml_b.node.b);
+                        match a1_sc != |sa|::SYMBOLIC_NONE && a2_sc != |sa|::SYMBOLIC_NONE && b1_sc != |sa|::SYMBOLIC_NONE && b2_sc != |sa|::SYMBOLIC_NONE {
+                            false -> fail,
+                            true -> {
+                                let a2_set: ScalarAliasSet = collect_alias_set(arena, a2_sc, assumptions, axioms);
+                                let b2_set: ScalarAliasSet = collect_alias_set(arena, b2_sc, assumptions, axioms);
+                                match alias_sets_overlap(a2_set, b2_set, 0u64) {
+                                    true -> unpack_scalar_add_against_rhs(arena, a1_sc, false, b1_sc, 0i128, assumptions, axioms),
+                                    false -> fail
+                                }
+                            }
+                        }
+                    }
+                };
+                match math_sub_cancel.ok {
+                    true -> math_sub_cancel,
+                    false -> {
+                        let rhs_ok: bool8 = ml_b.found && (ml_b.node.kind == |st|::MATH_KIND_EMBED || (ml_b.node.kind == |st|::MATH_KIND_LITERAL
+                            && ml_b.node.flags == |sa|::MATH_LIT_INLINE));
+                        let rhs_is_lit: bool8 = ml_b.found && ml_b.node.kind == |st|::MATH_KIND_LITERAL;
+                        let rhs_scalar: u32 = match ml_b.found && ml_b.node.kind == |st|::MATH_KIND_EMBED {
+                            true -> ml_b.node.a,
+                            false -> |sa|::SYMBOLIC_NONE
+                        };
+                        let rhs_mag: u64 = match rhs_is_lit {
+                            true -> (ml_b.node.a as u64) | ((ml_b.node.b as u64) *| 4294967296u64),
+                            false -> 0u64
+                        };
+                        let rhs_lit_i128: i128 = match rhs_is_lit && ml_b.node.sign_flag != 0u8 {
+                            true -> 0i128 - (rhs_mag as i128),
+                            false -> rhs_mag as i128
+                        };
+                        match !ml_a.found || !rhs_ok {
+                            true -> fail,
+                            false ->
+                                match {
+                                    ml_a.node.kind == |st|::MATH_KIND_EMBED ->
+                                        unpack_scalar_add_against_rhs(arena, ml_a.node.a, rhs_is_lit, rhs_scalar, rhs_lit_i128, assumptions, axioms),
+                                    ml_a.node.kind == |st|::MATH_KIND_ADD -> {
+                                        let l_sc: u32 = unpack_math_embed(arena, ml_a.node.a);
+                                        let r_sc: u32 = unpack_math_embed(arena, ml_a.node.b);
+                                        match l_sc != |sa|::SYMBOLIC_NONE && r_sc != |sa|::SYMBOLIC_NONE {
+                                            true ->
+                                                RemainingCapUnpack {
+                                                    ok: true,
+                                                    add_left: l_sc,
+                                                    add_right: r_sc,
+                                                    rhs_is_lit: rhs_is_lit,
+                                                    rhs_scalar: rhs_scalar,
+                                                    rhs_lit_i128: rhs_lit_i128
+                                                },
+                                            false -> fail
+                                        }
+                                    },
+                                    _ -> fail
+                                }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine alias_set_contains(
+        set: ScalarAliasSet,
+        term_id: u32,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= set.count && set.count <= 8u64
+        terminates by set.count - cursor
+        reaches none
+    {
+        let outcome: bool8 = match cursor >= set.count {
+            true -> false,
+            false ->
+                match set.ids[cursor] == term_id {
+                    true -> true,
+                    false -> alias_set_contains(set, term_id, cursor + 1u64)
+                }
+        };
+        outcome
+    }
+
+    machine alias_set_add(
+        set: ScalarAliasSet,
+        term_id: u32
+    ) -> ScalarAliasSet
+        requires set.count <= 8u64
+        ensures result.count <= 8u64
+        reaches none
+    {
+        let outcome: ScalarAliasSet = match term_id == |sa|::SYMBOLIC_NONE || set.count >= 8u64 || alias_set_contains(set, term_id, 0u64) {
+            true -> set,
+            false -> {
+                mutable next_ids: [u32; 8] = set.ids;
+                next_ids[set.count] = term_id;
+                ScalarAliasSet { count: set.count + 1u64, ids: next_ids }
+            }
+        };
+        outcome
+    }
+
+    machine expand_alias_set_slice(
+        arena: @|sa|::SymbolicPropArena,
+        prop_ids: @[u32],
+        cursor: u64,
+        set: ScalarAliasSet
+    ) -> ScalarAliasSet
+        requires cursor <= prop_ids.length && set.count <= 8u64
+        ensures result.count <= 8u64
+        terminates by prop_ids.length - cursor
+        reaches none
+    {
+        let outcome: ScalarAliasSet = match cursor >= prop_ids.length || set.count >= 8u64 {
+            true -> set,
+            false -> {
+                let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, prop_ids[cursor]);
+                let next_set: ScalarAliasSet = match pl.found && pl.node.kind == |sa|::PROP_NODE_EQUAL {
+                    false -> set,
+                    true -> {
+                        let has_a: bool8 = alias_set_contains(set, pl.node.a, 0u64);
+                        let has_b: bool8 = alias_set_contains(set, pl.node.b, 0u64);
+                        match {
+                            has_a && !has_b -> {
+                                let bl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, pl.node.b);
+                                match bl.found && bl.node.kind == |st|::SCALAR_KIND_VALUE {
+                                    true -> alias_set_add(set, pl.node.b),
+                                    false -> set
+                                }
+                            },
+                            has_b && !has_a -> {
+                                let al: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, pl.node.a);
+                                match al.found && al.node.kind == |st|::SCALAR_KIND_VALUE {
+                                    true -> alias_set_add(set, pl.node.a),
+                                    false -> set
+                                }
+                            },
+                            _ -> set
+                        }
+                    }
+                };
+                expand_alias_set_slice(arena, prop_ids, cursor + 1u64, next_set)
+            }
+        };
+        outcome
+    }
+
+    machine collect_alias_set(
+        arena: @|sa|::SymbolicPropArena,
+        seed_id: u32,
+        assumptions: @[u32],
+        axioms: @[u32]
+    ) -> ScalarAliasSet
+        ensures result.count <= 8u64
+        reaches none
+    {
+        let empty: ScalarAliasSet = ScalarAliasSet {
+            count: 0u64,
+            ids: [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32]
+        };
+        let s0: ScalarAliasSet = alias_set_add(empty, seed_id);
+        let s1: ScalarAliasSet = expand_alias_set_slice(arena, assumptions, 0u64, s0);
+        let s2: ScalarAliasSet = expand_alias_set_slice(arena, axioms, 0u64, s1);
+        let s3: ScalarAliasSet = expand_alias_set_slice(arena, assumptions, 0u64, s2);
+        expand_alias_set_slice(arena, axioms, 0u64, s3)
+    }
+
+    machine min_id_in_alias_set(
+        set: ScalarAliasSet,
+        cursor: u64,
+        best_id: u32
+    ) -> u32
+        requires cursor <= set.count && set.count <= 8u64
+        terminates by set.count - cursor
+        reaches none
+    {
+        let outcome: u32 = match cursor >= set.count {
+            true -> best_id,
+            false -> {
+                let id: u32 = set.ids[cursor];
+                let next_best: u32 = match id != |sa|::SYMBOLIC_NONE && (best_id == |sa|::SYMBOLIC_NONE || id < best_id) {
+                    true -> id,
+                    false -> best_id
+                };
+                min_id_in_alias_set(set, cursor + 1u64, next_best)
+            }
+        };
+        outcome
+    }
+
+    machine canonical_scalar_value(
+        arena: @|sa|::SymbolicPropArena,
+        term_id: u32,
+        assumptions: @[u32],
+        axioms: @[u32]
+    ) -> u32
+        reaches none
+    {
+        let outcome: u32 = match term_id == |sa|::SYMBOLIC_NONE {
+            true -> |sa|::SYMBOLIC_NONE,
+            false -> {
+                let set: ScalarAliasSet = collect_alias_set(arena, term_id, assumptions, axioms);
+                min_id_in_alias_set(set, 0u64, term_id)
+            }
+        };
+        outcome
+    }
+
+    machine alias_sets_overlap(
+        left_set: ScalarAliasSet,
+        right_set: ScalarAliasSet,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= left_set.count && left_set.count <= 8u64 && right_set.count <= 8u64
+        terminates by left_set.count - cursor
+        reaches none
+    {
+        let outcome: bool8 = match cursor >= left_set.count {
+            true -> false,
+            false ->
+                match alias_set_contains(right_set, left_set.ids[cursor], 0u64) {
+                    true -> true,
+                    false -> alias_sets_overlap(left_set, right_set, cursor + 1u64)
+                }
+        };
+        outcome
+    }
+
+    machine try_interior_plus_one(
+        arena: @|sa|::SymbolicPropArena,
+        sum_candidate: u32,
+        one_candidate: u32,
+        rhs_is_lit: bool8,
+        rhs_scalar: u32,
+        rhs_lit_i128: i128,
+        gaps: @[|rng|::GapFactInput],
+        gap_strict: @[bool8],
+        gap_count: u64,
+        assumptions: @[u32],
+        axioms: @[u32]
+    ) -> bool8
+        requires gap_count <= gaps.length && gap_count <= gap_strict.length
+        reaches none
+    {
+        let one_b: SimpleScalarBounds = simple_scalar_interval(arena, one_candidate, assumptions, axioms);
+        let outcome: bool8 = match !one_b.valid || one_b.low != 1i128 || one_b.high != 1i128 {
+            true -> false,
+            false -> {
+                let expr_id: u32 = resolve_defined_scalar_expr(arena, sum_candidate, assumptions, axioms);
+                let add_l: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, expr_id);
+                match !add_l.found || add_l.node.kind != |st|::SCALAR_KIND_EXACT_ADD {
+                    true -> false,
+                    false ->
+                        try_add_pair(
+                            arena,
+                            add_l.node.a,
+                            add_l.node.b,
+                            true,
+                            rhs_is_lit,
+                            rhs_scalar,
+                            rhs_lit_i128,
+                            gaps,
+                            gap_strict,
+                            gap_count,
+                            assumptions,
+                            axioms
+                        )
+                }
+            }
+        };
+        outcome
+    }
+
+    machine try_add_pair(
+        arena: @|sa|::SymbolicPropArena,
+        add_left: u32,
+        add_right: u32,
+        need_strict_offset: bool8,
+        rhs_is_lit: bool8,
+        rhs_scalar: u32,
+        rhs_lit_i128: i128,
+        gaps: @[|rng|::GapFactInput],
+        gap_strict: @[bool8],
+        gap_count: u64,
+        assumptions: @[u32],
+        axioms: @[u32]
+    ) -> bool8
+        requires gap_count <= gaps.length && gap_count <= gap_strict.length
+        reaches none
+    {
+        let canon_left: u32 = canonical_scalar_value(arena, add_left, assumptions, axioms);
+        let canon_right: u32 = canonical_scalar_value(arena, add_right, assumptions, axioms);
+        let la_l: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, canon_left);
+        let lb_l: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, canon_right);
+        let l_is_val: bool8 = la_l.found && la_l.node.kind == |st|::SCALAR_KIND_VALUE;
+        let r_is_val: bool8 = lb_l.found && lb_l.node.kind == |st|::SCALAR_KIND_VALUE;
+        let outcome: bool8 = match !l_is_val && !r_is_val {
+            true -> false,
+            false -> {
+                mutable rooms: [|rng|::OffsetRoomRow; 32];
+                let collected: |rng|::OffsetRoomCollectResult = |rng|::collect_offset_rooms_slice(
+                    l_is_val,
+                    la_l.node.a,
+                    add_left,
+                    r_is_val,
+                    lb_l.node.a,
+                    add_right,
+                    gaps,
+                    gap_count,
+                    @mutable rooms[..]
+                );
+                check_rooms(
+                    arena,
+                    @rooms[..],
+                    collected.count,
+                    gaps,
+                    gap_strict,
+                    gap_count,
+                    need_strict_offset,
+                    rhs_is_lit,
+                    rhs_scalar,
+                    rhs_lit_i128,
+                    assumptions,
+                    axioms,
+                    0u64
+                )
+            }
+        };
+        outcome
+    }
 
     machine fill_gaps(
         arena: @|sa|::SymbolicPropArena,
         prop_ids: @[u32],
         cursor: u64,
         base_idx: u64,
+        assumptions: @[u32],
+        axioms: @[u32],
         out_gaps: @mutable [|rng|::GapFactInput],
+        out_strict: @mutable [bool8],
         count: u64
     ) -> u64
         requires cursor <= prop_ids.length
-        requires count <= out_gaps.length
+        requires count <= out_gaps.length && out_gaps.length == out_strict.length
         ensures result <= out_gaps.length
         terminates by prop_ids.length - cursor
         reaches none
@@ -3337,8 +4127,12 @@ machine try_symbolic_remaining_capacity(
                     false -> |sa|::ScalarNodeLookup { found: false, node: |sa|::ScalarTermNode { .. } }
                 };
                 let is_sub: bool8 = rhs_l.found && rhs_l.node.kind == |st|::SCALAR_KIND_EXACT_SUBTRACT;
+                let canon_base_term: u32 = match is_sub {
+                    true -> canonical_scalar_value(arena, rhs_l.node.b, assumptions, axioms),
+                    false -> |sa|::SYMBOLIC_NONE
+                };
                 let base_l: |sa|::ScalarNodeLookup = match is_sub {
-                    true -> |sa|::symbolic_arena_get_scalar(arena, rhs_l.node.b),
+                    true -> |sa|::symbolic_arena_get_scalar(arena, canon_base_term),
                     false -> |sa|::ScalarNodeLookup { found: false, node: |sa|::ScalarTermNode { .. } }
                 };
                 match is_sub && base_l.found && base_l.node.kind == |st|::SCALAR_KIND_VALUE {
@@ -3351,33 +4145,280 @@ machine try_symbolic_remaining_capacity(
                             gap_end_term_id: rhs_l.node.a,
                             gap_base_value_id: base_l.node.a
                         };
-                        fill_gaps(arena, prop_ids, cursor + 1u64, base_idx, out_gaps, count + 1u64)
+                        out_strict[count] = pl.node.kind == |sa|::PROP_NODE_LESS_THAN;
+                        fill_gaps(arena, prop_ids, cursor + 1u64, base_idx, assumptions, axioms, out_gaps, out_strict, count + 1u64)
                     },
-                    false -> fill_gaps(arena, prop_ids, cursor + 1u64, base_idx, out_gaps, count)
+                    false -> fill_gaps(arena, prop_ids, cursor + 1u64, base_idx, assumptions, axioms, out_gaps, out_strict, count)
                 }
             }
         };
         outcome
     }
 
-    machine find_gap_lhs(
+    machine find_gap_info(
         gaps: @[|rng|::GapFactInput],
+        gap_strict: @[bool8],
         gap_count: u64,
         target_fact_idx: u64,
         cursor: u64
-    ) -> u32
+    ) -> GapSlotInfo
         requires cursor <= gap_count
-        requires gap_count <= gaps.length
+        requires gap_count <= gaps.length && gap_count <= gap_strict.length
         terminates by gap_count - cursor
         reaches none
     {
-        let outcome: u32 = match cursor >= gap_count {
-            true -> |sa|::SYMBOLIC_NONE,
+        let outcome: GapSlotInfo = match cursor >= gap_count {
+            true -> GapSlotInfo {
+                    found: false,
+                    lhs_term_id: |sa|::SYMBOLIC_NONE,
+                    is_strict: false
+                },
             false ->
                 match gaps[cursor].fact_index == target_fact_idx {
-                    true -> gaps[cursor].lhs_term_id,
-                    false -> find_gap_lhs(gaps, gap_count, target_fact_idx, cursor + 1u64)
+                    true -> GapSlotInfo {
+                            found: true,
+                            lhs_term_id: gaps[cursor].lhs_term_id,
+                            is_strict: gap_strict[cursor]
+                        },
+                    false -> find_gap_info(gaps, gap_strict, gap_count, target_fact_idx, cursor + 1u64)
                 }
+        };
+        outcome
+    }
+
+    machine props_contain_order(
+        arena: @|sa|::SymbolicPropArena,
+        lhs_set: ScalarAliasSet,
+        rhs_set: ScalarAliasSet,
+        strict: bool8,
+        prop_ids: @[u32],
+        cursor: u64
+    ) -> bool8
+        requires cursor <= prop_ids.length && lhs_set.count <= 8u64 && rhs_set.count <= 8u64
+        terminates by prop_ids.length - cursor
+        reaches none
+    {
+        let outcome: bool8 = match !strict && alias_sets_overlap(lhs_set, rhs_set, 0u64) {
+            true -> true,
+            false ->
+                match cursor >= prop_ids.length {
+                    true -> false,
+                    false -> {
+                        let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, prop_ids[cursor]);
+                        let hit: bool8 = match !pl.found {
+                            true -> false,
+                            false -> {
+                                let p: |sa|::PropositionNode = pl.node;
+                                let is_ord_kind: bool8 = p.kind == |sa|::PROP_NODE_LESS_OR_EQUAL || p.kind == |sa|::PROP_NODE_LESS_THAN || p.kind == |sa|::PROP_NODE_EQUAL;
+                                match !is_ord_kind {
+                                    true -> false,
+                                    false -> {
+                                        let a_in_l: bool8 = alias_set_contains(lhs_set, p.a, 0u64);
+                                        let b_in_r: bool8 = alias_set_contains(rhs_set, p.b, 0u64);
+                                        match strict {
+                                            true -> p.kind == |sa|::PROP_NODE_LESS_THAN && a_in_l && b_in_r,
+                                            false ->
+                                                (a_in_l && b_in_r) || (p.kind == |sa|::PROP_NODE_EQUAL && alias_set_contains(lhs_set, p.b, 0u64)
+                                                    && alias_set_contains(rhs_set, p.a, 0u64))
+                                        }
+                                    }
+                                }
+                            }
+                        };
+                        match hit {
+                            true -> true,
+                            false -> props_contain_order(arena, lhs_set, rhs_set, strict, prop_ids, cursor + 1u64)
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+
+    machine prove_scalar_order_direct_1hop(
+        arena: @|sa|::SymbolicPropArena,
+        lhs_id: u32,
+        rhs_id: u32,
+        strict: bool8,
+        assumptions: @[u32],
+        axioms: @[u32]
+    ) -> bool8
+        reaches none
+    {
+        let lhs_set: ScalarAliasSet = collect_alias_set(arena, lhs_id, assumptions, axioms);
+        let rhs_set: ScalarAliasSet = collect_alias_set(arena, rhs_id, assumptions, axioms);
+        let hit: bool8 = props_contain_order(arena, lhs_set, rhs_set, strict, assumptions, 0u64) || props_contain_order(
+            arena,
+            lhs_set,
+            rhs_set,
+            strict,
+            axioms,
+            0u64
+        );
+        let outcome: bool8 = match hit {
+            true -> true,
+            false -> {
+                let lb: SimpleScalarBounds = simple_scalar_interval(arena, lhs_id, assumptions, axioms);
+                let rb: SimpleScalarBounds = simple_scalar_interval(arena, rhs_id, assumptions, axioms);
+                lb.valid && rb.valid && match strict {
+                    true -> lb.high < rb.low,
+                    false -> lb.high <= rb.low
+                }
+            }
+        };
+        outcome
+    }
+
+    machine prove_order_via_2hop_slice(
+        arena: @|sa|::SymbolicPropArena,
+        lhs_set: ScalarAliasSet,
+        rhs_set: ScalarAliasSet,
+        rhs_id: u32,
+        need_strict: bool8,
+        scan_props: @[u32],
+        assumptions: @[u32],
+        axioms: @[u32],
+        cursor: u64
+    ) -> bool8
+        requires cursor <= scan_props.length && lhs_set.count <= 8u64 && rhs_set.count <= 8u64
+        terminates by scan_props.length - cursor
+        reaches none
+    {
+        let outcome: bool8 = match cursor >= scan_props.length {
+            true -> false,
+            false -> {
+                let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, scan_props[cursor]);
+                let step_hit: bool8 = match !pl.found {
+                    true -> false,
+                    false -> {
+                        let p: |sa|::PropositionNode = pl.node;
+                        let is_ord_kind: bool8 = p.kind == |sa|::PROP_NODE_LESS_OR_EQUAL || p.kind == |sa|::PROP_NODE_LESS_THAN;
+                        match {
+                            is_ord_kind && alias_set_contains(lhs_set, p.a, 0u64) && !alias_set_contains(lhs_set, p.b, 0u64) -> {
+                                let rem_strict: bool8 = need_strict && p.kind != |sa|::PROP_NODE_LESS_THAN;
+                                let mid_set: ScalarAliasSet = collect_alias_set(arena, p.b, assumptions, axioms);
+                                props_contain_order(arena, mid_set, rhs_set, rem_strict, assumptions, 0u64) || props_contain_order(
+                                    arena,
+                                    mid_set,
+                                    rhs_set,
+                                    rem_strict,
+                                    axioms,
+                                    0u64
+                                )
+                            },
+                            _ -> false
+                        }
+                    }
+                };
+                match step_hit {
+                    true -> true,
+                    false -> prove_order_via_2hop_slice(arena, lhs_set, rhs_set, rhs_id, need_strict, scan_props, assumptions, axioms, cursor + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine prove_quotient_or_shift_order(
+        arena: @|sa|::SymbolicPropArena,
+        lhs_id: u32,
+        rhs_id: u32,
+        need_strict: bool8,
+        assumptions: @[u32],
+        axioms: @[u32]
+    ) -> bool8
+        reaches none
+    {
+        let expr_id: u32 = resolve_defined_scalar_expr(arena, lhs_id, assumptions, axioms);
+        let sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, expr_id);
+        let outcome: bool8 = match !sl.found {
+            true -> false,
+            false ->
+                match {
+                    sl.node.kind == |st|::SCALAR_KIND_EXACT_DIVIDE || sl.node.kind == |st|::SCALAR_KIND_WRAPPING_DIVIDE || sl.node.kind == |st|::SCALAR_KIND_SATURATING_DIVIDE -> {
+                        let num_iv: SimpleScalarBounds = simple_scalar_interval(arena, sl.node.a, assumptions, axioms);
+                        let den_iv: SimpleScalarBounds = simple_scalar_interval(arena, sl.node.b, assumptions, axioms);
+                        let non_strict_ok: bool8 = num_iv.valid && den_iv.valid && num_iv.low >= 0i128 && den_iv.low >= 1i128;
+                        let num_pos_from_sub: bool8 = match non_strict_ok && num_iv.low < 1i128 && den_iv.low >= 2i128 {
+                            false -> false,
+                            true -> {
+                                let num_expr: u32 = resolve_defined_scalar_expr(arena, sl.node.a, assumptions, axioms);
+                                let num_sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, num_expr);
+                                num_sl.found && num_sl.node.kind == |st|::SCALAR_KIND_EXACT_SUBTRACT && prove_scalar_order_direct_1hop(
+                                    arena,
+                                    num_sl.node.b,
+                                    num_sl.node.a,
+                                    true,
+                                    assumptions,
+                                    axioms
+                                )
+                            }
+                        };
+                        let strict_ok: bool8 = non_strict_ok && (num_iv.low >= 1i128 || num_pos_from_sub) && den_iv.low >= 2i128;
+                        match {
+                            strict_ok && prove_scalar_order_direct_1hop(arena, sl.node.a, rhs_id, false, assumptions, axioms) -> true,
+                            non_strict_ok && prove_scalar_order_direct_1hop(arena, sl.node.a, rhs_id, need_strict, assumptions, axioms) -> true,
+                            _ -> false
+                        }
+                    },
+                    sl.node.kind == |st|::SCALAR_KIND_EXACT_SHIFT_RIGHT || sl.node.kind == |st|::SCALAR_KIND_WRAPPING_SHIFT_RIGHT -> {
+                        let num_iv: SimpleScalarBounds = simple_scalar_interval(arena, sl.node.a, assumptions, axioms);
+                        num_iv.valid && !num_iv.is_signed && num_iv.low >= 0i128 && prove_scalar_order_direct_1hop(
+                            arena,
+                            sl.node.a,
+                            rhs_id,
+                            need_strict,
+                            assumptions,
+                            axioms
+                        )
+                    },
+                    _ -> false
+                }
+        };
+        outcome
+    }
+
+    machine prove_scalar_order_for_capacity(
+        arena: @|sa|::SymbolicPropArena,
+        lhs_id: u32,
+        rhs_id: u32,
+        need_strict: bool8,
+        assumptions: @[u32],
+        axioms: @[u32]
+    ) -> bool8
+        reaches none
+    {
+        let lhs_set: ScalarAliasSet = collect_alias_set(arena, lhs_id, assumptions, axioms);
+        let rhs_set: ScalarAliasSet = collect_alias_set(arena, rhs_id, assumptions, axioms);
+        let direct_ok: bool8 = props_contain_order(arena, lhs_set, rhs_set, need_strict, assumptions, 0u64) || props_contain_order(
+            arena,
+            lhs_set,
+            rhs_set,
+            need_strict,
+            axioms,
+            0u64
+        );
+        let outcome: bool8 = match direct_ok {
+            true -> true,
+            false -> {
+                let lb: SimpleScalarBounds = simple_scalar_interval(arena, lhs_id, assumptions, axioms);
+                let rb: SimpleScalarBounds = simple_scalar_interval(arena, rhs_id, assumptions, axioms);
+                let iv_ok: bool8 = lb.valid && rb.valid && match need_strict {
+                    true -> lb.high < rb.low,
+                    false -> lb.high <= rb.low
+                };
+                iv_ok || prove_quotient_or_shift_order(arena, lhs_id, rhs_id, need_strict, assumptions, axioms) || prove_order_via_2hop_slice(
+                    arena,
+                    lhs_set,
+                    rhs_set,
+                    rhs_id,
+                    need_strict,
+                    assumptions,
+                    assumptions,
+                    axioms,
+                    0u64
+                ) || prove_order_via_2hop_slice(arena, lhs_set, rhs_set, rhs_id, need_strict, axioms, assumptions, axioms, 0u64)
+            }
         };
         outcome
     }
@@ -3387,15 +4428,19 @@ machine try_symbolic_remaining_capacity(
         rooms: @[|rng|::OffsetRoomRow],
         room_count: u64,
         gaps: @[|rng|::GapFactInput],
+        gap_strict: @[bool8],
         gap_count: u64,
+        need_strict_offset: bool8,
+        rhs_is_lit: bool8,
         rhs_scalar: u32,
+        rhs_lit_i128: i128,
         assumptions: @[u32],
         axioms: @[u32],
         cursor: u64
     ) -> bool8
         requires cursor <= room_count
         requires room_count <= rooms.length
-        requires gap_count <= gaps.length
+        requires gap_count <= gaps.length && gap_count <= gap_strict.length
         terminates by room_count - cursor
         reaches none
     {
@@ -3403,12 +4448,19 @@ machine try_symbolic_remaining_capacity(
             true -> false,
             false -> {
                 let rm: |rng|::OffsetRoomRow = rooms[cursor];
-                let gap_lhs: u32 = find_gap_lhs(gaps, gap_count, rm.gap_fact_index, 0u64);
-                let off_ok: bool8 = gap_lhs != |sa|::SYMBOLIC_NONE && prove_scalar_le_direct(arena, rm.offset_term_id, gap_lhs, assumptions, axioms);
-                let end_direct: bool8 = off_ok && prove_scalar_le_direct(arena, rm.end_term_id, rhs_scalar, assumptions, axioms);
+                let ginfo: GapSlotInfo = find_gap_info(gaps, gap_strict, gap_count, rm.gap_fact_index, 0u64);
+                let req_strict: bool8 = need_strict_offset && !ginfo.is_strict;
+                let off_ok: bool8 = ginfo.found && ginfo.lhs_term_id != |sa|::SYMBOLIC_NONE && prove_scalar_order_for_capacity(
+                    arena,
+                    rm.offset_term_id,
+                    ginfo.lhs_term_id,
+                    req_strict,
+                    assumptions,
+                    axioms
+                );
+                let end_direct: bool8 = off_ok && !rhs_is_lit && prove_scalar_order_for_capacity(arena, rm.end_term_id, rhs_scalar, false, assumptions, axioms);
                 let end_lit: SimpleScalarBounds = scalar_inline_i128(arena, rm.end_term_id);
                 let end_iv: SimpleScalarBounds = simple_scalar_interval(arena, rm.end_term_id, assumptions, axioms);
-                let rhs_iv: SimpleScalarBounds = simple_scalar_interval(arena, rhs_scalar, assumptions, axioms);
                 let rem_res: |rng|::RemainingCapacityResult = |rng|::prove_remaining_capacity_image(
                     cursor,
                     off_ok,
@@ -3417,10 +4469,36 @@ machine try_symbolic_remaining_capacity(
                     end_iv.valid,
                     end_iv.high
                 );
-                let hit: bool8 = end_direct || (rem_res.proved && rhs_iv.valid && rem_res.upper_bound <= rhs_iv.low);
+                let bound_ok: bool8 = match !rem_res.proved {
+                    true -> false,
+                    false ->
+                        match rhs_is_lit {
+                            true -> rem_res.upper_bound <= rhs_lit_i128,
+                            false -> {
+                                let rhs_iv: SimpleScalarBounds = simple_scalar_interval(arena, rhs_scalar, assumptions, axioms);
+                                rhs_iv.valid && rem_res.upper_bound <= rhs_iv.low
+                            }
+                        }
+                };
+                let hit: bool8 = end_direct || bound_ok;
                 match hit {
                     true -> true,
-                    false -> check_rooms(arena, rooms, room_count, gaps, gap_count, rhs_scalar, assumptions, axioms, cursor + 1u64)
+                    false ->
+                        check_rooms(
+                            arena,
+                            rooms,
+                            room_count,
+                            gaps,
+                            gap_strict,
+                            gap_count,
+                            need_strict_offset,
+                            rhs_is_lit,
+                            rhs_scalar,
+                            rhs_lit_i128,
+                            assumptions,
+                            axioms,
+                            cursor + 1u64
+                        )
                 }
             }
         };
