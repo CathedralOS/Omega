@@ -454,18 +454,8 @@ pub(crate) fn lower_operation<'a>(
             {
                 return Err(LoweringError::ValueTypeMismatch(*result));
             }
-            let result_home = TargetUnitScalarHomeRequirement {
-                defining_operation: *psi_operation,
-                source_value: *result,
-                scalar_type: *target_type,
-                shape: crate::target_lowering::scalar_abi::fixed_native_scalar_shape(*target_type)
-                    .ok_or(LoweringError::ValueTypeMismatch(*result))?,
-            };
-            insert_scalar_home(
-                &mut site.live.integers,
-                &mut site.live.scalar_homes,
-                result_home,
-            )?;
+            let result_home =
+                establish_fixed_scalar_home(site, *psi_operation, *result, *target_type)?;
             site.provenance.operations.push(*psi_operation);
             site.operations
                 .push(TargetUnitOperation::ScalarRepresentationView {
@@ -490,19 +480,11 @@ pub(crate) fn lower_operation<'a>(
             {
                 return Err(LoweringError::ValueTypeMismatch(result.value));
             }
-            let result_home = TargetUnitScalarHomeRequirement {
-                defining_operation: *psi_operation,
-                source_value: result.value,
-                scalar_type: result.scalar_type,
-                shape: crate::target_lowering::scalar_abi::fixed_native_scalar_shape(
-                    result.scalar_type,
-                )
-                .ok_or(LoweringError::ValueTypeMismatch(result.value))?,
-            };
-            insert_scalar_home(
-                &mut site.live.integers,
-                &mut site.live.scalar_homes,
-                result_home,
+            let result_home = establish_fixed_scalar_home(
+                site,
+                *psi_operation,
+                result.value,
+                result.scalar_type,
             )?;
             site.provenance.operations.push(*psi_operation);
             site.operations.push(TargetUnitOperation::ScalarSelect {
@@ -522,19 +504,11 @@ pub(crate) fn lower_operation<'a>(
             if value.scalar_type() != result.scalar_type {
                 return Err(LoweringError::ValueTypeMismatch(result.value));
             }
-            let result_home = TargetUnitScalarHomeRequirement {
-                defining_operation: *psi_operation,
-                source_value: result.value,
-                scalar_type: result.scalar_type,
-                shape: crate::target_lowering::scalar_abi::fixed_native_scalar_shape(
-                    result.scalar_type,
-                )
-                .ok_or(LoweringError::ValueTypeMismatch(result.value))?,
-            };
-            insert_scalar_home(
-                &mut site.live.integers,
-                &mut site.live.scalar_homes,
-                result_home,
+            let result_home = establish_fixed_scalar_home(
+                site,
+                *psi_operation,
+                result.value,
+                result.scalar_type,
             )?;
             site.provenance.operations.push(*psi_operation);
             site.operations.push(TargetUnitOperation::ScalarClassify {
@@ -552,19 +526,11 @@ pub(crate) fn lower_operation<'a>(
             if value.scalar_type() != result.scalar_type {
                 return Err(LoweringError::ValueTypeMismatch(result.value));
             }
-            let result_home = TargetUnitScalarHomeRequirement {
-                defining_operation: *psi_operation,
-                source_value: result.value,
-                scalar_type: result.scalar_type,
-                shape: crate::target_lowering::scalar_abi::fixed_native_scalar_shape(
-                    result.scalar_type,
-                )
-                .ok_or(LoweringError::ValueTypeMismatch(result.value))?,
-            };
-            insert_scalar_home(
-                &mut site.live.integers,
-                &mut site.live.scalar_homes,
-                result_home,
+            let result_home = establish_fixed_scalar_home(
+                site,
+                *psi_operation,
+                result.value,
+                result.scalar_type,
             )?;
             site.provenance.operations.push(*psi_operation);
             site.operations.push(TargetUnitOperation::ScalarDeclassify {
@@ -573,295 +539,227 @@ pub(crate) fn lower_operation<'a>(
             });
             Ok(())
         }
-        AbstractOperation::PackedIntegerUnary { psi_operation, result, operation, source } => {
-            let (function, types, live, operations, provenance) = site.parts();
-            let invalid = || LoweringError::UnsupportedStructuralArray(result.structural_type);
-            terminal_semantics::packed_integer_unary_array_type(
-                types.declarations(),
-                result.structural_type,
-                *operation,
-                terminal_semantics::PackedArrayRole::Result,
-            ).ok_or_else(invalid)?;
-            let root = live.structural_observation_type(function, source.place).ok_or_else(invalid)?;
-            let selected_id = (!source
-                .path
-                .iter()
-                .any(|segment| matches!(segment, terminal_psi::StructuralPathSegment::RuntimeIndex { .. })))
-                .then(|| {
-                    terminal_semantics::runtime_structural_copy_type(
-                        types.declarations(),
-                        root,
-                        &source.path,
-                        None,
-                    )
-                })
-                .flatten()
-                .ok_or_else(invalid)?;
-            if source.access != terminal_psi::StructuralAccess::SharedBorrow
-                || source.place == result.place
-                || terminal_semantics::packed_integer_unary_array_type(
-                    types.declarations(),
-                    selected_id,
-                    *operation,
-                    terminal_semantics::PackedArrayRole::Input,
-                ).is_none()
-            {
-                return Err(invalid());
-            }
-            let result_home = super::aggregate_results::established_home(live, *psi_operation, result, types, function.machine)?;
-            operations.push(TargetUnitOperation::PackedIntegerUnary {
-                psi_operation: *psi_operation, result_home, operation: *operation,
-                source: source.clone(),
-            });
-            provenance.operations.push(*psi_operation);
-            Ok(())
-        }
-        AbstractOperation::PackedIntegerBinary { psi_operation, result, operation, left, right } => {
-            let (function, types, live, operations, provenance) = site.parts();
-            let invalid = || LoweringError::UnsupportedStructuralArray(result.structural_type);
-            terminal_semantics::packed_integer_array_type(
-                types.declarations(),
-                result.structural_type,
-                *operation,
-                terminal_semantics::PackedArrayRole::Result,
-            ).ok_or_else(invalid)?;
-            for (index, source) in [left, right].into_iter().enumerate() {
-                let root = live.structural_observation_type(function, source.place).ok_or_else(invalid)?;
-                let selected_id = (!source
-                    .path
-                    .iter()
-                    .any(|segment| matches!(segment, terminal_psi::StructuralPathSegment::RuntimeIndex { .. })))
-                    .then(|| {
-                        terminal_semantics::runtime_structural_copy_type(
-                            types.declarations(),
-                            root,
-                            &source.path,
-                            None,
-                        )
-                    })
-                    .flatten()
-                    .ok_or_else(invalid)?;
-                let role = if index == 1 {
-                    terminal_semantics::PackedArrayRole::RightInput
-                } else {
-                    terminal_semantics::PackedArrayRole::Input
-                };
-                if source.access != terminal_psi::StructuralAccess::SharedBorrow
-                    || source.place == result.place
-                    || terminal_semantics::packed_integer_array_type(
-                        types.declarations(),
-                        selected_id,
-                        *operation,
-                        role,
-                    )
-                    .is_none()
-                {
-                    return Err(invalid());
-                }
-            }
-            let result_home = super::aggregate_results::established_home(live, *psi_operation, result, types, function.machine)?;
-            operations.push(TargetUnitOperation::PackedIntegerBinary {
-                psi_operation: *psi_operation, result_home, operation: *operation,
-                left: left.clone(), right: right.clone(),
-            });
-            provenance.operations.push(*psi_operation);
-            Ok(())
-        }
-        AbstractOperation::PackedFloatUnary { psi_operation, result, operation, source } => {
-            use terminal_semantics::PackedFloatRole;
-            let (function, types, live, operations, provenance) = site.parts();
-            let invalid = || LoweringError::UnsupportedStructuralArray(result.structural_type);
-            terminal_semantics::packed_float_unary_operand_type(
-                types.declarations(),
-                result.structural_type,
-                *operation,
-                PackedFloatRole::Result,
-            ).ok_or_else(invalid)?;
-            let root = live.structural_observation_type(function, source.place).ok_or_else(invalid)?;
-            let selected_id = (!source
-                .path
-                .iter()
-                .any(|segment| matches!(segment, terminal_psi::StructuralPathSegment::RuntimeIndex { .. })))
-                .then(|| {
-                    terminal_semantics::runtime_structural_copy_type(
-                        types.declarations(),
-                        root,
-                        &source.path,
-                        None,
-                    )
-                })
-                .flatten()
-                .ok_or_else(invalid)?;
-            if source.access != terminal_psi::StructuralAccess::SharedBorrow
-                || source.place == result.place
-                || terminal_semantics::packed_float_unary_operand_type(
-                    types.declarations(),
-                    selected_id,
-                    *operation,
-                    PackedFloatRole::FirstInput,
-                )
-                .is_none()
-            {
-                return Err(invalid());
-            }
-            let result_home = super::aggregate_results::established_home(live, *psi_operation, result, types, function.machine)?;
-            operations.push(TargetUnitOperation::PackedFloatUnary {
-                psi_operation: *psi_operation, result_home, operation: *operation,
-                source: source.clone(),
-            });
-            provenance.operations.push(*psi_operation);
-            Ok(())
-        }
-        AbstractOperation::PackedFloatBinary { psi_operation, result, operation, left, right } => {
-            use terminal_semantics::PackedFloatRole;
-            let (function, types, live, operations, provenance) = site.parts();
-            let invalid = || LoweringError::UnsupportedStructuralArray(result.structural_type);
-            terminal_semantics::packed_float_binary_operand_type(
-                types.declarations(),
-                result.structural_type,
-                *operation,
-                PackedFloatRole::Result,
-            ).ok_or_else(invalid)?;
-            for (source, role) in [
-                (left, PackedFloatRole::FirstInput),
-                (right, PackedFloatRole::SecondInput),
-            ] {
-                let root = live.structural_observation_type(function, source.place).ok_or_else(invalid)?;
-                let selected_id = (!source
-                    .path
-                    .iter()
-                    .any(|segment| matches!(segment, terminal_psi::StructuralPathSegment::RuntimeIndex { .. })))
-                    .then(|| {
-                        terminal_semantics::runtime_structural_copy_type(
-                            types.declarations(),
-                            root,
-                            &source.path,
-                            None,
-                        )
-                    })
-                    .flatten()
-                    .ok_or_else(invalid)?;
-                if source.access != terminal_psi::StructuralAccess::SharedBorrow
-                    || source.place == result.place
-                    || terminal_semantics::packed_float_binary_operand_type(
-                        types.declarations(),
-                        selected_id,
-                        *operation,
-                        role,
-                    )
-                    .is_none()
-                {
-                    return Err(invalid());
-                }
-            }
-            let result_home = super::aggregate_results::established_home(live, *psi_operation, result, types, function.machine)?;
-            operations.push(TargetUnitOperation::PackedFloatBinary {
-                psi_operation: *psi_operation, result_home, operation: *operation,
-                left: left.clone(), right: right.clone(),
-            });
-            provenance.operations.push(*psi_operation);
-            Ok(())
-        }
-        AbstractOperation::PackedIntegerTernary { psi_operation, result, operation, a: first_operand, b: second_operand, c: third_operand } => {
+        AbstractOperation::PackedIntegerUnary {
+            psi_operation,
+            result,
+            operation,
+            source,
+        } => {
             use terminal_semantics::PackedArrayRole;
-            let (function, types, live, operations, provenance) = site.parts();
-            let invalid = || LoweringError::UnsupportedStructuralArray(result.structural_type);
-            terminal_semantics::packed_integer_ternary_array_type(
-                types.declarations(),
-                result.structural_type,
-                *operation,
+            let result_home = validate_and_establish_packed_result(
+                site,
+                *psi_operation,
+                result,
                 PackedArrayRole::Result,
-            ).ok_or_else(invalid)?;
-            for (source, role) in [
-                (first_operand, PackedArrayRole::Input),
-                (second_operand, PackedArrayRole::RightInput),
-                (third_operand, PackedArrayRole::ThirdInput),
-            ] {
-                let root = live.structural_observation_type(function, source.place).ok_or_else(invalid)?;
-                let selected_id = (!source
-                    .path
-                    .iter()
-                    .any(|segment| matches!(segment, terminal_psi::StructuralPathSegment::RuntimeIndex { .. })))
-                    .then(|| {
-                        terminal_semantics::runtime_structural_copy_type(
-                            types.declarations(),
-                            root,
-                            &source.path,
-                            None,
-                        )
-                    })
-                    .flatten()
-                    .ok_or_else(invalid)?;
-                if source.access != terminal_psi::StructuralAccess::SharedBorrow
-                    || source.place == result.place
-                    || terminal_semantics::packed_integer_ternary_array_type(
-                        types.declarations(),
-                        selected_id,
+                &[(source, PackedArrayRole::Input)],
+                |type_id, role| {
+                    terminal_semantics::packed_integer_unary_array_type(
+                        structural_types.declarations(),
+                        type_id,
                         *operation,
                         role,
                     )
-                    .is_none()
-                {
-                    return Err(invalid());
-                }
-            }
-            let result_home = super::aggregate_results::established_home(live, *psi_operation, result, types, function.machine)?;
-            operations.push(TargetUnitOperation::PackedIntegerTernary {
-                psi_operation: *psi_operation, result_home, operation: *operation,
-                a: first_operand.clone(), b: second_operand.clone(), c: third_operand.clone(),
-            });
-            provenance.operations.push(*psi_operation);
+                    .is_some()
+                },
+            )?;
+            site.operations
+                .push(TargetUnitOperation::PackedIntegerUnary {
+                    psi_operation: *psi_operation,
+                    result_home,
+                    operation: *operation,
+                    source: source.clone(),
+                });
+            site.provenance.operations.push(*psi_operation);
             Ok(())
         }
-        AbstractOperation::PackedFloatTernary { psi_operation, result, operation, a: first_operand, b: second_operand, c: third_operand } => {
-            use terminal_semantics::PackedFloatRole;
-            let (function, types, live, operations, provenance) = site.parts();
-            let invalid = || LoweringError::UnsupportedStructuralArray(result.structural_type);
-            terminal_semantics::packed_float_ternary_operand_type(
-                types.declarations(),
-                result.structural_type,
-                *operation,
-                PackedFloatRole::Result,
-            ).ok_or_else(invalid)?;
-            for (source, role) in [
-                (first_operand, PackedFloatRole::FirstInput),
-                (second_operand, PackedFloatRole::SecondInput),
-                (third_operand, PackedFloatRole::ThirdInput),
-            ] {
-                let root = live.structural_observation_type(function, source.place).ok_or_else(invalid)?;
-                let selected_id = (!source
-                    .path
-                    .iter()
-                    .any(|segment| matches!(segment, terminal_psi::StructuralPathSegment::RuntimeIndex { .. })))
-                    .then(|| {
-                        terminal_semantics::runtime_structural_copy_type(
-                            types.declarations(),
-                            root,
-                            &source.path,
-                            None,
-                        )
-                    })
-                    .flatten()
-                    .ok_or_else(invalid)?;
-                if source.access != terminal_psi::StructuralAccess::SharedBorrow
-                    || source.place == result.place
-                    || terminal_semantics::packed_float_ternary_operand_type(
-                        types.declarations(),
-                        selected_id,
+        AbstractOperation::PackedIntegerBinary {
+            psi_operation,
+            result,
+            operation,
+            left,
+            right,
+        } => {
+            use terminal_semantics::PackedArrayRole;
+            let result_home = validate_and_establish_packed_result(
+                site,
+                *psi_operation,
+                result,
+                PackedArrayRole::Result,
+                &[
+                    (left, PackedArrayRole::Input),
+                    (right, PackedArrayRole::RightInput),
+                ],
+                |type_id, role| {
+                    terminal_semantics::packed_integer_array_type(
+                        structural_types.declarations(),
+                        type_id,
                         *operation,
                         role,
                     )
-                    .is_none()
-                {
-                    return Err(invalid());
-                }
-            }
-            let result_home = super::aggregate_results::established_home(live, *psi_operation, result, types, function.machine)?;
-            operations.push(TargetUnitOperation::PackedFloatTernary {
-                psi_operation: *psi_operation, result_home, operation: *operation,
-                a: first_operand.clone(), b: second_operand.clone(), c: third_operand.clone(),
+                    .is_some()
+                },
+            )?;
+            site.operations
+                .push(TargetUnitOperation::PackedIntegerBinary {
+                    psi_operation: *psi_operation,
+                    result_home,
+                    operation: *operation,
+                    left: left.clone(),
+                    right: right.clone(),
+                });
+            site.provenance.operations.push(*psi_operation);
+            Ok(())
+        }
+        AbstractOperation::PackedFloatUnary {
+            psi_operation,
+            result,
+            operation,
+            source,
+        } => {
+            use terminal_semantics::PackedFloatRole;
+            let result_home = validate_and_establish_packed_result(
+                site,
+                *psi_operation,
+                result,
+                PackedFloatRole::Result,
+                &[(source, PackedFloatRole::FirstInput)],
+                |type_id, role| {
+                    terminal_semantics::packed_float_unary_operand_type(
+                        structural_types.declarations(),
+                        type_id,
+                        *operation,
+                        role,
+                    )
+                    .is_some()
+                },
+            )?;
+            site.operations.push(TargetUnitOperation::PackedFloatUnary {
+                psi_operation: *psi_operation,
+                result_home,
+                operation: *operation,
+                source: source.clone(),
             });
-            provenance.operations.push(*psi_operation);
+            site.provenance.operations.push(*psi_operation);
+            Ok(())
+        }
+        AbstractOperation::PackedFloatBinary {
+            psi_operation,
+            result,
+            operation,
+            left,
+            right,
+        } => {
+            use terminal_semantics::PackedFloatRole;
+            let result_home = validate_and_establish_packed_result(
+                site,
+                *psi_operation,
+                result,
+                PackedFloatRole::Result,
+                &[
+                    (left, PackedFloatRole::FirstInput),
+                    (right, PackedFloatRole::SecondInput),
+                ],
+                |type_id, role| {
+                    terminal_semantics::packed_float_binary_operand_type(
+                        structural_types.declarations(),
+                        type_id,
+                        *operation,
+                        role,
+                    )
+                    .is_some()
+                },
+            )?;
+            site.operations
+                .push(TargetUnitOperation::PackedFloatBinary {
+                    psi_operation: *psi_operation,
+                    result_home,
+                    operation: *operation,
+                    left: left.clone(),
+                    right: right.clone(),
+                });
+            site.provenance.operations.push(*psi_operation);
+            Ok(())
+        }
+        AbstractOperation::PackedIntegerTernary {
+            psi_operation,
+            result,
+            operation,
+            a: first_operand,
+            b: second_operand,
+            c: third_operand,
+        } => {
+            use terminal_semantics::PackedArrayRole;
+            let result_home = validate_and_establish_packed_result(
+                site,
+                *psi_operation,
+                result,
+                PackedArrayRole::Result,
+                &[
+                    (first_operand, PackedArrayRole::Input),
+                    (second_operand, PackedArrayRole::RightInput),
+                    (third_operand, PackedArrayRole::ThirdInput),
+                ],
+                |type_id, role| {
+                    terminal_semantics::packed_integer_ternary_array_type(
+                        structural_types.declarations(),
+                        type_id,
+                        *operation,
+                        role,
+                    )
+                    .is_some()
+                },
+            )?;
+            site.operations
+                .push(TargetUnitOperation::PackedIntegerTernary {
+                    psi_operation: *psi_operation,
+                    result_home,
+                    operation: *operation,
+                    a: first_operand.clone(),
+                    b: second_operand.clone(),
+                    c: third_operand.clone(),
+                });
+            site.provenance.operations.push(*psi_operation);
+            Ok(())
+        }
+        AbstractOperation::PackedFloatTernary {
+            psi_operation,
+            result,
+            operation,
+            a: first_operand,
+            b: second_operand,
+            c: third_operand,
+        } => {
+            use terminal_semantics::PackedFloatRole;
+            let result_home = validate_and_establish_packed_result(
+                site,
+                *psi_operation,
+                result,
+                PackedFloatRole::Result,
+                &[
+                    (first_operand, PackedFloatRole::FirstInput),
+                    (second_operand, PackedFloatRole::SecondInput),
+                    (third_operand, PackedFloatRole::ThirdInput),
+                ],
+                |type_id, role| {
+                    terminal_semantics::packed_float_ternary_operand_type(
+                        structural_types.declarations(),
+                        type_id,
+                        *operation,
+                        role,
+                    )
+                    .is_some()
+                },
+            )?;
+            site.operations
+                .push(TargetUnitOperation::PackedFloatTernary {
+                    psi_operation: *psi_operation,
+                    result_home,
+                    operation: *operation,
+                    a: first_operand.clone(),
+                    b: second_operand.clone(),
+                    c: third_operand.clone(),
+                });
+            site.provenance.operations.push(*psi_operation);
             Ok(())
         }
         AbstractOperation::EstablishScalarArray { .. } => {
@@ -1577,4 +1475,68 @@ pub(crate) fn lower_operation<'a>(
     }?;
     let _ = (selected, first_output);
     Ok(())
+}
+
+fn establish_fixed_scalar_home(
+    site: &mut RowSite<'_, '_>,
+    psi_operation: semantic_vocabulary::OperationId,
+    source_value: semantic_vocabulary::ValueId,
+    scalar_type: ScalarType,
+) -> Result<TargetUnitScalarHomeRequirement, LoweringError> {
+    let result_home = TargetUnitScalarHomeRequirement {
+        defining_operation: psi_operation,
+        source_value,
+        scalar_type,
+        shape: crate::target_lowering::scalar_abi::fixed_native_scalar_shape(scalar_type)
+            .ok_or(LoweringError::ValueTypeMismatch(source_value))?,
+    };
+    insert_scalar_home(
+        &mut site.live.integers,
+        &mut site.live.scalar_homes,
+        result_home,
+    )?;
+    Ok(result_home)
+}
+
+fn validate_and_establish_packed_result<'a, Role: Copy>(
+    site: &mut RowSite<'_, 'a>,
+    psi_operation: semantic_vocabulary::OperationId,
+    result: &'a terminal_psi::StructuralOperationResult,
+    result_role: Role,
+    inputs: &[(&terminal_psi::StructuralArgument, Role)],
+    mut accepts_type: impl FnMut(semantic_vocabulary::StructuralTypeId, Role) -> bool,
+) -> Result<target_operations::TargetStructuralHomeRequirement, LoweringError> {
+    let invalid = || LoweringError::UnsupportedStructuralArray(result.structural_type);
+    if !accepts_type(result.structural_type, result_role) {
+        return Err(invalid());
+    }
+    for &(source, role) in inputs {
+        let root = site
+            .live
+            .structural_observation_type(site.function, source.place)
+            .ok_or_else(invalid)?;
+        let selected_id = (!source.path.iter().any(|segment| {
+            matches!(
+                segment,
+                terminal_psi::StructuralPathSegment::RuntimeIndex { .. }
+            )
+        }))
+        .then(|| {
+            terminal_semantics::runtime_structural_copy_type(
+                site.types.declarations(),
+                root,
+                &source.path,
+                None,
+            )
+        })
+        .flatten()
+        .ok_or_else(invalid)?;
+        if source.access != terminal_psi::StructuralAccess::SharedBorrow
+            || source.place == result.place
+            || !accepts_type(selected_id, role)
+        {
+            return Err(invalid());
+        }
+    }
+    site.establish_home(psi_operation, result)
 }

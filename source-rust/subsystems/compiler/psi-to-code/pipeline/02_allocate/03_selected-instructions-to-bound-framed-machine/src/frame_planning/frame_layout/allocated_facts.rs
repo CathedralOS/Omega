@@ -40,36 +40,6 @@ fn private_origin(slot: &SelectedLocalStorageSlot) -> bool {
     }
 }
 
-fn exposed_by_edges_and_calls(function: &SelectedFunction, exposed: &mut Vec<Slot>) {
-    for block in &function.blocks {
-        for edge in terminator_successors(&block.terminator) {
-            for binding in &edge.structural_bindings {
-                if let SelectedStructuralTransport::Address {
-                    base: SelectedAddressBase::Local(slot),
-                    ..
-                }
-                | SelectedStructuralTransport::ScalarReference {
-                    base: SelectedAddressBase::Local(slot),
-                    ..
-                } = binding.transport
-                {
-                    exposed.push(slot);
-                }
-            }
-        }
-    }
-    for record in &function.normalized_foreign_calls {
-        if let Some(home) = record.call.result.structural_home()
-            && let Some(operation) = record.invocation_site.operation()
-        {
-            exposed.push(Slot::Structural {
-                operation,
-                place: home.place(),
-            });
-        }
-    }
-}
-
 /// Allocation's loan roster deliberately excludes register spills. Include
 /// *every* materialized local here, even a confined pointer into a spill.
 fn record_exposure(family: Family, address: &Address, exposed: &mut Vec<Slot>) -> bool {
@@ -150,89 +120,26 @@ pub(crate) fn bind_allocated_facts(
     if slots != selected.local_storage_slots.as_slice() {
         return Err(TargetFrameLayoutError::NonCanonicalLayout);
     }
-    let position = layout
+    let _ = layout
         .local_storage_positions(slots)
         .ok_or(TargetFrameLayoutError::NonCanonicalLayout)?;
-    let Some(stack) = environment.physical().model().view(layout.stack_pointer) else {
-        return Err(TargetFrameLayoutError::MissingStackPointerView);
-    };
-    let mut exposed = Vec::new();
-    let mut scans = Vec::new();
-    let mut known = !slots.is_empty();
-    let capture_scans = environment.target().architecture == target::Architecture::X86_64;
-    if !known && !capture_scans {
+    let mut accumulator =
+        StreamedAllocatedFactsAcc::begin(selected, machine, environment, layout.stack_pointer)?;
+    if !accumulator.known && !accumulator.capture_scans {
         layout.allocated_facts = Default::default();
         return Ok(());
     }
-    if known {
-        exposed_by_edges_and_calls(selected, &mut exposed);
+    if accumulator.known {
+        for block in &selected.blocks {
+            accumulator.visit_block_terminator(&block.terminator);
+        }
     }
     for block in machine.blocks {
         for instruction in block.instructions {
-            let family = instruction.alternative.key.family;
-            if known {
-                // A general operand carrying SP can reach any local. Implicit
-                // addressing of a frame load/store is tracked by its slot.
-                if instruction.operands.iter().any(|operand| {
-                    operand.view == stack.id
-                        || operand
-                            .read_units
-                            .iter()
-                            .any(|unit| stack.units.contains(unit))
-                }) {
-                    known = false;
-                } else if let Some(address) = instruction.address {
-                    known = record_exposure(family, address, &mut exposed);
-                } else if matches!(
-                    family,
-                    Family::FrameAddress
-                        | Family::HostedWriteByteI32
-                        | Family::SaveFloatingControl
-                        | Family::RestoreFloatingControl
-                ) {
-                    known = false;
-                }
-            }
-            if capture_scans
-                && matches!(
-                    family,
-                    Family::LeadingZerosU32
-                        | Family::LeadingZerosU64
-                        | Family::TrailingZerosU32
-                        | Family::TrailingZerosU64
-                )
-                && let Some(source) = instruction.operand_footprint(0)
-                && source.access == RegisterOperandAccess::Use
-                && !source.read_units.is_empty()
-            {
-                scans.push((
-                    instruction.instruction,
-                    block.block,
-                    family,
-                    source.virtual_register,
-                    source.view,
-                ));
-            }
+            accumulator.visit_instruction(block.block, &instruction);
         }
     }
-    exposed.sort_unstable();
-    exposed.dedup();
-    let mut matched_slots = 0;
-    let mut private = vec![false; slots.len()].into_boxed_slice();
-    for (index, slot) in slots.iter().enumerate() {
-        let materialized = exposed.binary_search(&slot.id).is_ok();
-        matched_slots += usize::from(materialized);
-        private[position(index).ok_or(TargetFrameLayoutError::NonCanonicalLayout)?] = known
-            && private_origin(slot)
-            && !materialized
-            && layout.stable_address_loans.binary_search(&slot.id).is_err();
-    }
-    if matched_slots != exposed.len() {
-        // A published address with no logical owner cannot prove disjointness.
-        private.fill(false);
-    }
-    layout.set_allocated_facts(private, scans.into_boxed_slice());
-    Ok(())
+    accumulator.finish(layout, selected, machine)
 }
 
 /// Incremental accumulator for [`bind_allocated_facts`] driven by the fused

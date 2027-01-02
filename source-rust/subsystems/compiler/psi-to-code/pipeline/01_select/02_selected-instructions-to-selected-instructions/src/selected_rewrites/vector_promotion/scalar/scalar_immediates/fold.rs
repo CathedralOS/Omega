@@ -1,6 +1,330 @@
-// Constant-propagation, bit-width-known, and immediate-ALU folding pass.
+// Intra-block scalar constant propagation, bit-width tracking, and immediate-ALU folding.
 
 use super::*;
+
+struct ScalarFoldFacts<'a> {
+    consts: &'a mut VregStampMap<u64>,
+    clean_bits: &'a mut VregStampMap<u8>,
+    masked_mod64: &'a mut VregStampMap<VirtualRegisterId>,
+    linear_offset: &'a mut VregStampMap<(VirtualRegisterId, u64)>,
+}
+
+impl ScalarFoldFacts<'_> {
+    #[inline]
+    fn clear_all(&mut self) {
+        self.consts.clear();
+        self.clean_bits.clear();
+        self.masked_mod64.clear();
+        self.linear_offset.clear();
+    }
+
+    #[inline]
+    fn clear_destination(&mut self, destination: VirtualRegisterId) {
+        clear_dst_facts(
+            destination,
+            self.consts,
+            self.clean_bits,
+            self.masked_mod64,
+            self.linear_offset,
+        );
+    }
+
+    #[inline]
+    fn record_constant(&mut self, destination: VirtualRegisterId, value: u64) {
+        record_const_and_bits(self.consts, self.clean_bits, destination, value);
+    }
+
+    #[inline]
+    fn get_const(
+        &self,
+        register: VirtualRegisterId,
+        global_consts: &VregStampMap<u64>,
+    ) -> Option<u64> {
+        self.consts
+            .get(&register)
+            .or_else(|| global_consts.get(&register))
+            .copied()
+    }
+}
+
+struct ScalarRowRewriter<'a> {
+    const_defs: &'a mut VregStampMap<(usize, usize)>,
+    folded_into: &'a mut FirstFoldMap,
+    block_index: usize,
+    instruction_index: usize,
+    rewritten: &'a mut bool,
+}
+
+impl ScalarRowRewriter<'_> {
+    fn rewrite(
+        &mut self,
+        inst: &mut walk::ScalarRow<'_>,
+        kind: SelectedInstructionKind,
+        key: RegisterConstraintKey,
+        row: &RegisterInstructionConstraint,
+        registers: &[VirtualRegisterId],
+    ) {
+        for operand in inst.operands.iter() {
+            if matches!(
+                operand.access,
+                RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
+            ) && self.const_defs.contains_key(&operand.virtual_register)
+                && !registers.contains(&operand.virtual_register)
+            {
+                self.folded_into.insert_first(
+                    operand.virtual_register,
+                    (self.block_index, self.instruction_index),
+                );
+            }
+        }
+        inst.kind = kind;
+        inst.constraint = Some(key);
+        *inst.operands = make_operands(row, registers).into();
+        inst.implicit_uses = row.implicit_uses.as_slice().into();
+        inst.implicit_defs = row.implicit_defs.as_slice().into();
+        inst.clobbers = row.clobbers.as_slice().into();
+        *self.rewritten = true;
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn fold_to_constant(
+        &mut self,
+        inst: &mut walk::ScalarRow<'_>,
+        destination: VirtualRegisterId,
+        folded_value: u64,
+        materialize_key: RegisterConstraintKey,
+        materialize_row: &RegisterInstructionConstraint,
+        facts: &mut ScalarFoldFacts<'_>,
+        is_multi_def: bool,
+    ) {
+        self.rewrite(
+            inst,
+            SelectedInstructionKind::MaterializeI64 {
+                value: selected_instructions::SelectedInt64Immediate::unsigned(folded_value),
+            },
+            materialize_key,
+            materialize_row,
+            &[destination],
+        );
+        facts.clear_destination(destination);
+        if !is_multi_def {
+            facts.record_constant(destination, folded_value);
+        }
+    }
+
+    fn fold_to_copy(
+        &mut self,
+        inst: &mut walk::ScalarRow<'_>,
+        source: VirtualRegisterId,
+        destination: VirtualRegisterId,
+        copy_key: RegisterConstraintKey,
+        copy_row: &RegisterInstructionConstraint,
+        facts: &mut ScalarFoldFacts<'_>,
+    ) {
+        self.rewrite(
+            inst,
+            SelectedInstructionKind::CopyI64,
+            copy_key,
+            copy_row,
+            &[source, destination],
+        );
+        facts.clear_destination(destination);
+    }
+}
+
+#[inline]
+fn eval_unary_immediate(kind: SelectedInstructionKind, constant: u64) -> Option<u64> {
+    if let SelectedInstructionKind::AddressOffset { byte_offset } = kind {
+        Some(constant.wrapping_add(u64::from(byte_offset)))
+    } else if let SelectedInstructionKind::ExactAddI64Immediate { immediate, .. } = kind {
+        integer_value_to_u64(immediate.into_integer_value())
+            .map(|immediate_value| constant.wrapping_add(immediate_value))
+    } else if let SelectedInstructionKind::ExactSubtractI64Immediate { immediate, .. } = kind {
+        integer_value_to_u64(immediate.into_integer_value())
+            .map(|immediate_value| constant.wrapping_sub(immediate_value))
+    } else if let SelectedInstructionKind::ShiftLeftI64Immediate { shift } = kind
+        && (1..=63).contains(&shift)
+    {
+        Some(constant.wrapping_shl(u32::from(shift)))
+    } else if let SelectedInstructionKind::ShiftRightU64Immediate { shift } = kind
+        && (1..=63).contains(&shift)
+    {
+        Some(constant.wrapping_shr(u32::from(shift)))
+    } else if let SelectedInstructionKind::ShiftRightI64Immediate { shift } = kind
+        && (1..=63).contains(&shift)
+    {
+        Some(((constant as i64).wrapping_shr(u32::from(shift))) as u64)
+    } else if let SelectedInstructionKind::RotateRightI64Immediate { shift } = kind
+        && (1..=63).contains(&shift)
+    {
+        Some(constant.rotate_right(u32::from(shift)))
+    } else if let SelectedInstructionKind::RotateRightI32Immediate { shift } = kind
+        && (1..=31).contains(&shift)
+    {
+        Some(u64::from((constant as u32).rotate_right(u32::from(shift))))
+    } else if let SelectedInstructionKind::WrappingAddI64Immediate { offset } = kind {
+        Some(constant.wrapping_add(i64::from(offset) as u64))
+    } else if let SelectedInstructionKind::BitwiseAndI64Immediate { mask } = kind {
+        Some(constant & mask)
+    } else if let SelectedInstructionKind::BitwiseOrI64Immediate { mask } = kind {
+        Some(constant | mask)
+    } else if let SelectedInstructionKind::BitwiseXorI64Immediate { mask } = kind {
+        Some(constant ^ mask)
+    } else if let SelectedInstructionKind::ExtractBitsU64 { shift, width } = kind
+        && shift >= 1
+        && width >= 1
+        && u16::from(shift) + u16::from(width) <= 64
+    {
+        let shifted = constant >> shift;
+        Some(if width == 64 {
+            shifted
+        } else {
+            shifted & ((1u64 << width) - 1)
+        })
+    } else {
+        None
+    }
+}
+
+#[inline]
+fn immediate_shift_kind(
+    kind: SelectedInstructionKind,
+    shift: u8,
+) -> Option<SelectedInstructionKind> {
+    if matches!(
+        kind,
+        SelectedInstructionKind::WrappingShiftLeftI64
+            | SelectedInstructionKind::ExactShiftLeftI64 { .. }
+    ) {
+        Some(SelectedInstructionKind::ShiftLeftI64Immediate { shift })
+    } else if matches!(
+        kind,
+        SelectedInstructionKind::WrappingShiftRightU64
+            | SelectedInstructionKind::ExactShiftRightU64 { .. }
+    ) {
+        Some(SelectedInstructionKind::ShiftRightU64Immediate { shift })
+    } else if matches!(
+        kind,
+        SelectedInstructionKind::WrappingShiftRightI64
+            | SelectedInstructionKind::ExactShiftRightI64 { .. }
+    ) {
+        Some(SelectedInstructionKind::ShiftRightI64Immediate { shift })
+    } else {
+        None
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn try_fold_const_shift(
+    inst: &mut walk::ScalarRow<'_>,
+    facts: &mut ScalarFoldFacts<'_>,
+    global_consts: &VregStampMap<u64>,
+    keys: &SelectedConstraintKeys,
+    copy_row: Option<&RegisterInstructionConstraint>,
+    extend_row: Option<&RegisterInstructionConstraint>,
+    is_multi_def_destination: bool,
+    can_rewrite: &impl Fn(&RegisterInstructionConstraint, usize, &walk::ScalarRow<'_>) -> bool,
+    rewriter: &mut ScalarRowRewriter<'_>,
+) -> bool {
+    let left_register = inst.operands[0].virtual_register;
+    let right_register = inst.operands[1].virtual_register;
+    let destination = inst.operands[2].virtual_register;
+    let Some(constant) = facts.get_const(right_register, global_consts) else {
+        return false;
+    };
+    if constant == 0 {
+        if let Some(row) = copy_row
+            && can_rewrite(row, 2, inst)
+        {
+            rewriter.fold_to_copy(inst, left_register, destination, keys.copy_i64, row, facts);
+            return true;
+        }
+    } else if (1..=63).contains(&constant)
+        && let Some(row) = extend_row
+        && can_rewrite(row, 2, inst)
+        && let Some(new_kind) = immediate_shift_kind(inst.kind, constant as u8)
+    {
+        let is_unsigned_shift_right = matches!(
+            new_kind,
+            SelectedInstructionKind::ShiftRightU64Immediate { .. }
+        );
+        rewriter.rewrite(
+            inst,
+            new_kind,
+            keys.extend_integer_word,
+            row,
+            &[left_register, destination],
+        );
+        facts.clear_destination(destination);
+        if is_unsigned_shift_right && !is_multi_def_destination {
+            facts
+                .clean_bits
+                .insert(destination, 64u8.saturating_sub(constant as u8));
+        }
+        return true;
+    }
+    false
+}
+
+#[allow(clippy::too_many_arguments)]
+fn select_compare_immediate<'a>(
+    constant: u64,
+    environment: &ValidatedTargetRegisterEnvironment,
+    is_x86_64: bool,
+    keys: &SelectedConstraintKeys,
+    compare_zero_row: Option<&'a RegisterInstructionConstraint>,
+    compare_immediate_row: Option<&'a RegisterInstructionConstraint>,
+    inst: &walk::ScalarRow<'_>,
+    can_rewrite: &impl Fn(&RegisterInstructionConstraint, usize, &walk::ScalarRow<'_>) -> bool,
+) -> Option<(
+    SelectedInstructionKind,
+    RegisterConstraintKey,
+    &'a RegisterInstructionConstraint,
+)> {
+    if constant == 0
+        && let Some(row) = compare_zero_row
+        && can_rewrite(row, 1, inst)
+    {
+        Some((
+            SelectedInstructionKind::CompareI64Zero,
+            keys.compare_i64_zero,
+            row,
+        ))
+    } else if environment.admits_scalar_unsigned_immediate(constant)
+        && let Some(row) = compare_immediate_row
+        && can_rewrite(row, 1, inst)
+    {
+        Some((
+            SelectedInstructionKind::CompareI64Immediate {
+                immediate: selected_instructions::SelectedInt64Immediate::unsigned(constant),
+            },
+            keys.compare_i64_immediate,
+            row,
+        ))
+    } else if is_x86_64
+        && let Ok(signed_immediate) = i32::try_from(constant as i64)
+        && let Some(row) = compare_immediate_row
+        && can_rewrite(row, 1, inst)
+    {
+        let immediate = if signed_immediate >= 0 {
+            IntegerValue::Unsigned(u128::from(signed_immediate as u64))
+        } else {
+            IntegerValue::Signed(i128::from(signed_immediate))
+        };
+        Some((
+            SelectedInstructionKind::CompareI64Immediate {
+                immediate: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                    immediate,
+                )
+                .expect("selected immediate fits 64 bits"),
+            },
+            keys.compare_i64_immediate,
+            row,
+        ))
+    } else {
+        None
+    }
+}
 
 #[inline]
 fn kind_may_affect_slot_analysis(kind: SelectedInstructionKind) -> bool {
@@ -23,15 +347,15 @@ pub(super) fn fold_rows(
     scratch: &mut ScalarImmScratch,
 ) -> ScalarWalkOutcome {
     let multi_def_vregs = MultiDefLookup(is_multi_def);
-    let mat_row = environment.constraint(keys.materialize_i64);
+    let materialize_row = environment.constraint(keys.materialize_i64);
     let copy_row = environment.constraint(keys.copy_i64);
-    let ext_row = environment.constraint(keys.extend_integer_word);
-    let ao_key = keys.address_offset;
-    let ao_row = ao_key.and_then(|key| environment.constraint(key));
+    let extend_row = environment.constraint(keys.extend_integer_word);
+    let address_offset_key = keys.address_offset;
+    let address_offset_row = address_offset_key.and_then(|key| environment.constraint(key));
     let add_imm_row = environment.constraint(keys.add_i64_immediate);
     let sub_imm_row = environment.constraint(keys.subtract_i64_immediate);
-    let cmp0_row = environment.constraint(keys.compare_i64_zero);
-    let cmp_imm_row = environment.constraint(keys.compare_i64_immediate);
+    let compare_zero_row = environment.constraint(keys.compare_i64_zero);
+    let compare_immediate_row = environment.constraint(keys.compare_i64_immediate);
     let flag_units = environment
         .constraint(keys.compare_i64)
         .map(|row| row.implicit_defs.as_slice())
@@ -83,6 +407,12 @@ pub(super) fn fold_rows(
     let mut clean_bits = std::mem::replace(&mut scratch.clean_bits, VregStampMap::new());
     let mut masked_mod64 = std::mem::replace(&mut scratch.masked_mod64, VregStampMap::new());
     let mut linear_offset = std::mem::replace(&mut scratch.linear_offset, VregStampMap::new());
+    let mut facts = ScalarFoldFacts {
+        consts: &mut consts,
+        clean_bits: &mut clean_bits,
+        masked_mod64: &mut masked_mod64,
+        linear_offset: &mut linear_offset,
+    };
     let mut numbers = Numbers::new(scratch.numbers.retained(), &mut scratch.epoch);
 
     let use_count = &mut scratch.use_count;
@@ -94,11 +424,8 @@ pub(super) fn fold_rows(
     let mut outcome = ScalarWalkOutcome::default();
     let mut has_materialize_i64 = false;
     let order = scratch.order.compute(&rows);
-    for &b_idx in order {
-        consts.clear();
-        clean_bits.clear();
-        masked_mod64.clear();
-        linear_offset.clear();
+    for &block_index in order {
+        facts.clear_all();
         numbers.clear();
         slot_values.clear();
         let mut pending_commuted_compare: Option<(
@@ -113,9 +440,9 @@ pub(super) fn fold_rows(
         let mut saw_shr = false;
         let mut saw_split_store = false;
         let mut saw_forward_load = false;
-        let (contracts, block) = rows.split_block_mut(b_idx);
+        let (contracts, block) = rows.split_block_mut(block_index);
         let edge_transfer = matches!(block.origin, SelectedBlockOrigin::EdgeTransfer { .. });
-        for (i_idx, output) in block.instructions.iter_mut().enumerate() {
+        for (instruction_index, output) in block.instructions.iter_mut().enumerate() {
             let old_kind = output.kind;
             let mut row = walk::ScalarRow {
                 id: output.id,
@@ -140,12 +467,6 @@ pub(super) fn fold_rows(
                     {
                         pending_commuted_compare = None;
                     }
-                    let get_const = |register: VirtualRegisterId, consts: &VregStampMap<u64>| {
-                        consts
-                            .get(&register)
-                            .or_else(|| global_consts.get(&register))
-                            .copied()
-                    };
                     let has_fixed_or_tied = inst.operands.iter().any(|operand| {
                         operand.fixed_view.is_some()
                             || operand.tied_to.is_some()
@@ -213,14 +534,9 @@ pub(super) fn fold_rows(
                             && offset == byte_offset
                             && contracts.virtual_registers[source.0 as usize].class
                                 == destination.class
-                            && let Some(constant) = get_const(source, &consts)
+                            && let Some(constant) = facts.get_const(source, global_consts)
                         {
-                            record_const_and_bits(
-                                &mut consts,
-                                &mut clean_bits,
-                                destination.virtual_register,
-                                constant,
-                            );
+                            facts.record_constant(destination.virtual_register, constant);
                             numbers.clear();
                             return;
                         } else if inst.kind.is_call_or_barrier()
@@ -232,46 +548,43 @@ pub(super) fn fold_rows(
                     }
                     // Fold the displacement as soon as both definitions are known.
                     // Structural observations and ABI transports never enter plain().
-                    if !has_fixed_or_tied && contracts.normalized_foreign_calls.is_empty()
-                && let [pointer, value] = inst.operands.as_slice()
-                && pointer.access == RegisterOperandAccess::Use
-                && plain(pointer.virtual_register) && plain(value.virtual_register)
-                && matches!(inst.kind, SelectedInstructionKind::Load8 {..} | SelectedInstructionKind::Load16 {..}
-                    | SelectedInstructionKind::Load32 {..} | SelectedInstructionKind::Load64 {..} | SelectedInstructionKind::Store {..})
-                && let Some(&(base, displacement)) = linear_offset.get(&pointer.virtual_register)
-                && plain(base) && contracts.virtual_registers[base.0 as usize].class == pointer.class
-                && let Ok(offset) = u32::try_from(displacement)
-                && let Ok(kind) = crate::selected_rewrites::address_and_load_rewrites::address_fold::admission::fold_displacement(inst.kind,offset,architecture,true)
-            {
-                inst.kind = kind;
-                inst.operands[0].virtual_register = base;
-                *rewritten = true;
-            }
-                    let mut rewrite =
-                        |inst: &mut walk::ScalarRow<'_>,
-                         kind: SelectedInstructionKind,
-                         key: RegisterConstraintKey,
-                         row: &RegisterInstructionConstraint,
-                         vregs: &[VirtualRegisterId]| {
-                            for operand in inst.operands.iter() {
-                                if matches!(
-                                    operand.access,
-                                    RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
-                                ) && const_defs.contains_key(&operand.virtual_register)
-                                    && !vregs.contains(&operand.virtual_register)
-                                {
-                                    folded_into
-                                        .insert_first(operand.virtual_register, (b_idx, i_idx));
-                                }
-                            }
-                            inst.kind = kind;
-                            inst.constraint = Some(key);
-                            *inst.operands = make_operands(row, vregs).into();
-                            inst.implicit_uses = (row.implicit_uses).as_slice().into();
-                            inst.implicit_defs = (row.implicit_defs).as_slice().into();
-                            inst.clobbers = (row.clobbers).as_slice().into();
-                            *rewritten = true;
-                        };
+                    if !has_fixed_or_tied
+                        && contracts.normalized_foreign_calls.is_empty()
+                        && let [pointer, value] = inst.operands.as_slice()
+                        && pointer.access == RegisterOperandAccess::Use
+                        && plain(pointer.virtual_register)
+                        && plain(value.virtual_register)
+                        && matches!(
+                            inst.kind,
+                            SelectedInstructionKind::Load8 { .. }
+                                | SelectedInstructionKind::Load16 { .. }
+                                | SelectedInstructionKind::Load32 { .. }
+                                | SelectedInstructionKind::Load64 { .. }
+                                | SelectedInstructionKind::Store { .. }
+                        )
+                        && let Some(&(base, displacement)) =
+                            facts.linear_offset.get(&pointer.virtual_register)
+                        && plain(base)
+                        && contracts.virtual_registers[base.0 as usize].class == pointer.class
+                        && let Ok(offset) = u32::try_from(displacement)
+                        && let Ok(kind) = crate::selected_rewrites::address_and_load_rewrites::address_fold::admission::fold_displacement(
+                            inst.kind,
+                            offset,
+                            architecture,
+                            true,
+                        )
+                    {
+                        inst.kind = kind;
+                        inst.operands[0].virtual_register = base;
+                        *rewritten = true;
+                    }
+                    let mut rewriter = ScalarRowRewriter {
+                        const_defs,
+                        folded_into,
+                        block_index,
+                        instruction_index,
+                        rewritten,
+                    };
                     // Number only untied, total GPR expressions. Keep the result ID
                     // and provenance here. Reverse cleanup owns any eventual deletion.
                     if inst.kind.is_call_or_barrier()
@@ -316,12 +629,12 @@ pub(super) fn fold_rows(
                         };
                         if let Some(current) = result(destination) {
                             if let Some(previous) = numbers.get(key)
-                                && i_idx - previous.position <= 32
+                                && instruction_index - previous.position <= 32
                                 && let Some(source) = result(previous.register)
                                 && source.scalar_type == current.scalar_type
                                 && source.class == current.class
                             {
-                                rewrite(
+                                rewriter.rewrite(
                                     inst,
                                     SelectedInstructionKind::CopyI64,
                                     keys.copy_i64,
@@ -329,7 +642,7 @@ pub(super) fn fold_rows(
                                     &[source.id, destination],
                                 );
                             } else {
-                                numbers.record(key, destination, i_idx);
+                                numbers.record(key, destination, instruction_index);
                             }
                         }
                     }
@@ -364,15 +677,11 @@ pub(super) fn fold_rows(
                                     && inst.provenance.edges_slice().is_empty()
                                     && !inst.provenance.has_any_obligations()
                                 {
-                                    const_defs.insert(destination, (b_idx, i_idx));
+                                    rewriter
+                                        .const_defs
+                                        .insert(destination, (block_index, instruction_index));
                                 }
-                                clear_dst_facts(
-                                    destination,
-                                    &mut consts,
-                                    &mut clean_bits,
-                                    &mut masked_mod64,
-                                    &mut linear_offset,
-                                );
+                                facts.clear_destination(destination);
                                 if inst.operands[0].access == RegisterOperandAccess::Def
                                     && let Some(constant) =
                                         integer_value_to_u64(value.into_integer_value())
@@ -382,554 +691,136 @@ pub(super) fn fold_rows(
                                     if !multi_def_vregs.contains(&destination) {
                                         global_consts.insert(destination, constant);
                                     }
-                                    record_const_and_bits(
-                                        &mut consts,
-                                        &mut clean_bits,
-                                        destination,
-                                        constant,
-                                    );
+                                    facts.record_constant(destination, constant);
                                 }
                                 return;
                             }
                             SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
                                 let source = inst.operands[0].virtual_register;
                                 let destination = inst.operands[1].virtual_register;
-                                let source_const = get_const(source, &consts);
-                                let source_bits = clean_bits.get(&source).copied();
-                                let source_lin = linear_offset.get(&source).copied();
-                                let src_mod64 = masked_mod64.get(&source).copied();
-                                clear_dst_facts(
-                                    destination,
-                                    &mut consts,
-                                    &mut clean_bits,
-                                    &mut masked_mod64,
-                                    &mut linear_offset,
-                                );
+                                let source_const = facts.get_const(source, global_consts);
+                                let source_bits = facts.clean_bits.get(&source).copied();
+                                let source_linear_offset =
+                                    facts.linear_offset.get(&source).copied();
+                                let source_masked_mod64 = facts.masked_mod64.get(&source).copied();
+                                facts.clear_destination(destination);
                                 if !multi_def_vregs.contains(&destination) {
                                     if let Some(constant) = source_const {
-                                        consts.insert(destination, constant);
+                                        facts.consts.insert(destination, constant);
                                     }
                                     if let Some(bits) = source_bits {
-                                        clean_bits.insert(destination, bits);
+                                        facts.clean_bits.insert(destination, bits);
                                     }
-                                    if let Some(lin) = source_lin {
-                                        linear_offset.insert(destination, lin);
+                                    if let Some(offset) = source_linear_offset {
+                                        facts.linear_offset.insert(destination, offset);
                                     }
-                                    if let Some(raw) = src_mod64 {
-                                        masked_mod64.insert(destination, raw);
+                                    if let Some(unmasked) = source_masked_mod64 {
+                                        facts.masked_mod64.insert(destination, unmasked);
                                     }
                                 }
                                 return;
                             }
-                            SelectedInstructionKind::AddressOffset { byte_offset }
+                            SelectedInstructionKind::AddressOffset { .. }
+                            | SelectedInstructionKind::ExactAddI64Immediate { .. }
+                            | SelectedInstructionKind::ExactSubtractI64Immediate { .. }
+                            | SelectedInstructionKind::ShiftLeftI64Immediate { .. }
+                            | SelectedInstructionKind::ShiftRightU64Immediate { .. }
+                            | SelectedInstructionKind::ShiftRightI64Immediate { .. }
+                            | SelectedInstructionKind::RotateRightI64Immediate { .. }
+                            | SelectedInstructionKind::RotateRightI32Immediate { .. }
+                            | SelectedInstructionKind::WrappingAddI64Immediate { .. }
+                            | SelectedInstructionKind::BitwiseAndI64Immediate { .. }
+                            | SelectedInstructionKind::BitwiseOrI64Immediate { .. }
+                            | SelectedInstructionKind::BitwiseXorI64Immediate { .. }
+                            | SelectedInstructionKind::ExtractBitsU64 { .. }
                                 if inst.operands.len() == 2 =>
                             {
                                 let source = inst.operands[0].virtual_register;
                                 let destination = inst.operands[1].virtual_register;
-                                let source_const = get_const(source, &consts);
-                                let source_lin = linear_offset.get(&source).copied();
-                                clear_dst_facts(
-                                    destination,
-                                    &mut consts,
-                                    &mut clean_bits,
-                                    &mut masked_mod64,
-                                    &mut linear_offset,
-                                );
+                                let source_const = facts.get_const(source, global_consts);
+                                let source_bits = facts.clean_bits.get(&source).copied();
+                                let source_linear_offset =
+                                    facts.linear_offset.get(&source).copied();
+                                let destination_multi_def = multi_def_vregs.contains(&destination);
                                 if let Some(constant) = source_const
-                                    && let Some(row) = mat_row
+                                    && let Some(folded_value) =
+                                        eval_unary_immediate(inst.kind, constant)
+                                    && let Some(row) = materialize_row
                                     && can_rewrite(row, 1, inst)
                                 {
-                                    let folded_value =
-                                        constant.wrapping_add(u64::from(byte_offset));
-                                    rewrite(
-                                inst,
-                                SelectedInstructionKind::MaterializeI64 {
-                                    value: selected_instructions::SelectedInt64Immediate::unsigned(folded_value),
-                                },
-                                keys.materialize_i64,
-                                row,
-                                &[destination],
-                            );
-                                    if !multi_def_vregs.contains(&destination) {
-                                        record_const_and_bits(
-                                            &mut consts,
-                                            &mut clean_bits,
-                                            destination,
-                                            folded_value,
-                                        );
-                                    }
+                                    rewriter.fold_to_constant(
+                                        inst,
+                                        destination,
+                                        folded_value,
+                                        keys.materialize_i64,
+                                        row,
+                                        &mut facts,
+                                        destination_multi_def,
+                                    );
                                     return;
                                 }
-                                if !multi_def_vregs.contains(&destination)
-                                    && !multi_def_vregs.contains(&source)
-                                {
-                                    let (root, base_off) = source_lin.unwrap_or((source, 0));
-                                    if let Some(total) =
-                                        base_off.checked_add(u64::from(byte_offset))
+                                facts.clear_destination(destination);
+                                if !destination_multi_def {
+                                    if let SelectedInstructionKind::AddressOffset { byte_offset } =
+                                        inst.kind
+                                        && !multi_def_vregs.contains(&source)
                                     {
-                                        linear_offset.insert(destination, (root, total));
+                                        let (root, base_offset) =
+                                            source_linear_offset.unwrap_or((source, 0));
+                                        if let Some(total) =
+                                            base_offset.checked_add(u64::from(byte_offset))
+                                        {
+                                            facts.linear_offset.insert(destination, (root, total));
+                                        }
+                                    } else if let SelectedInstructionKind::ExactAddI64Immediate {
+                                        immediate,
+                                        ..
+                                    } = inst.kind
+                                        && !multi_def_vregs.contains(&source)
+                                        && let Some(immediate_value) =
+                                            integer_value_to_u64(immediate.into_integer_value())
+                                    {
+                                        let (root, base_offset) =
+                                            source_linear_offset.unwrap_or((source, 0));
+                                        if let Some(total) =
+                                            base_offset.checked_add(immediate_value)
+                                        {
+                                            facts.linear_offset.insert(destination, (root, total));
+                                        }
+                                    } else if let SelectedInstructionKind::ShiftRightU64Immediate {
+                                        shift,
+                                    } = inst.kind
+                                        && (1..=63).contains(&shift)
+                                    {
+                                        let remaining_bits = 64u8.saturating_sub(shift);
+                                        let out_bits = source_bits
+                                            .unwrap_or(64)
+                                            .saturating_sub(shift)
+                                            .min(remaining_bits);
+                                        facts.clean_bits.insert(destination, out_bits);
+                                    } else if let SelectedInstructionKind::RotateRightI32Immediate {
+                                        shift,
+                                    } = inst.kind
+                                        && (1..=31).contains(&shift)
+                                    {
+                                        facts.clean_bits.insert(destination, 32);
+                                    } else if let SelectedInstructionKind::BitwiseAndI64Immediate {
+                                        mask,
+                                    } = inst.kind
+                                    {
+                                        facts
+                                            .clean_bits
+                                            .insert(destination, (64 - mask.leading_zeros()) as u8);
+                                    } else if let SelectedInstructionKind::ExtractBitsU64 {
+                                        shift,
+                                        width,
+                                    } = inst.kind
+                                        && shift >= 1
+                                        && width >= 1
+                                        && u16::from(shift) + u16::from(width) <= 64
+                                    {
+                                        facts.clean_bits.insert(destination, width);
                                     }
-                                }
-                                return;
-                            }
-                            SelectedInstructionKind::ExactAddI64Immediate { immediate, .. }
-                                if inst.operands.len() == 2 =>
-                            {
-                                let source = inst.operands[0].virtual_register;
-                                let destination = inst.operands[1].virtual_register;
-                                let source_const = get_const(source, &consts);
-                                let source_lin = linear_offset.get(&source).copied();
-                                clear_dst_facts(
-                                    destination,
-                                    &mut consts,
-                                    &mut clean_bits,
-                                    &mut masked_mod64,
-                                    &mut linear_offset,
-                                );
-                                if let (Some(constant), Some(imm), Some(row)) = (
-                                    source_const,
-                                    integer_value_to_u64(immediate.into_integer_value()),
-                                    mat_row,
-                                ) && can_rewrite(row, 1, inst)
-                                {
-                                    let folded_value = constant.wrapping_add(imm);
-                                    rewrite(
-                                inst,
-                                SelectedInstructionKind::MaterializeI64 {
-                                    value: selected_instructions::SelectedInt64Immediate::unsigned(folded_value),
-                                },
-                                keys.materialize_i64,
-                                row,
-                                &[destination],
-                            );
-                                    if !multi_def_vregs.contains(&destination) {
-                                        record_const_and_bits(
-                                            &mut consts,
-                                            &mut clean_bits,
-                                            destination,
-                                            folded_value,
-                                        );
-                                    }
-                                    return;
-                                }
-                                if !multi_def_vregs.contains(&destination)
-                                    && !multi_def_vregs.contains(&source)
-                                    && let Some(imm) =
-                                        integer_value_to_u64(immediate.into_integer_value())
-                                {
-                                    let (root, base_off) = source_lin.unwrap_or((source, 0));
-                                    if let Some(total) = base_off.checked_add(imm) {
-                                        linear_offset.insert(destination, (root, total));
-                                    }
-                                }
-                                return;
-                            }
-                            SelectedInstructionKind::ExactSubtractI64Immediate {
-                                immediate,
-                                ..
-                            } if inst.operands.len() == 2 => {
-                                let source = inst.operands[0].virtual_register;
-                                let destination = inst.operands[1].virtual_register;
-                                let source_const = get_const(source, &consts);
-                                clear_dst_facts(
-                                    destination,
-                                    &mut consts,
-                                    &mut clean_bits,
-                                    &mut masked_mod64,
-                                    &mut linear_offset,
-                                );
-                                if let (Some(constant), Some(imm), Some(row)) = (
-                                    source_const,
-                                    integer_value_to_u64(immediate.into_integer_value()),
-                                    mat_row,
-                                ) && can_rewrite(row, 1, inst)
-                                {
-                                    let folded_value = constant.wrapping_sub(imm);
-                                    rewrite(
-                                inst,
-                                SelectedInstructionKind::MaterializeI64 {
-                                    value: selected_instructions::SelectedInt64Immediate::unsigned(folded_value),
-                                },
-                                keys.materialize_i64,
-                                row,
-                                &[destination],
-                            );
-                                    if !multi_def_vregs.contains(&destination) {
-                                        record_const_and_bits(
-                                            &mut consts,
-                                            &mut clean_bits,
-                                            destination,
-                                            folded_value,
-                                        );
-                                    }
-                                }
-                                return;
-                            }
-                            SelectedInstructionKind::ShiftLeftI64Immediate { shift }
-                                if inst.operands.len() == 2 && (1..=63).contains(&shift) =>
-                            {
-                                let source = inst.operands[0].virtual_register;
-                                let destination = inst.operands[1].virtual_register;
-                                let source_const = get_const(source, &consts);
-                                clear_dst_facts(
-                                    destination,
-                                    &mut consts,
-                                    &mut clean_bits,
-                                    &mut masked_mod64,
-                                    &mut linear_offset,
-                                );
-                                if let (Some(constant), Some(row)) = (source_const, mat_row)
-                                    && can_rewrite(row, 1, inst)
-                                {
-                                    let folded_value = constant.wrapping_shl(u32::from(shift));
-                                    rewrite(
-                                inst,
-                                SelectedInstructionKind::MaterializeI64 {
-                                    value: selected_instructions::SelectedInt64Immediate::unsigned(folded_value),
-                                },
-                                keys.materialize_i64,
-                                row,
-                                &[destination],
-                            );
-                                    if !multi_def_vregs.contains(&destination) {
-                                        record_const_and_bits(
-                                            &mut consts,
-                                            &mut clean_bits,
-                                            destination,
-                                            folded_value,
-                                        );
-                                    }
-                                }
-                                return;
-                            }
-                            SelectedInstructionKind::ShiftRightU64Immediate { shift }
-                                if inst.operands.len() == 2 && (1..=63).contains(&shift) =>
-                            {
-                                let source = inst.operands[0].virtual_register;
-                                let destination = inst.operands[1].virtual_register;
-                                let source_const = get_const(source, &consts);
-                                let source_bits = clean_bits.get(&source).copied();
-                                clear_dst_facts(
-                                    destination,
-                                    &mut consts,
-                                    &mut clean_bits,
-                                    &mut masked_mod64,
-                                    &mut linear_offset,
-                                );
-                                if let (Some(constant), Some(row)) = (source_const, mat_row)
-                                    && can_rewrite(row, 1, inst)
-                                {
-                                    let folded_value = constant.wrapping_shr(u32::from(shift));
-                                    rewrite(
-                                inst,
-                                SelectedInstructionKind::MaterializeI64 {
-                                    value: selected_instructions::SelectedInt64Immediate::unsigned(folded_value),
-                                },
-                                keys.materialize_i64,
-                                row,
-                                &[destination],
-                            );
-                                    if !multi_def_vregs.contains(&destination) {
-                                        record_const_and_bits(
-                                            &mut consts,
-                                            &mut clean_bits,
-                                            destination,
-                                            folded_value,
-                                        );
-                                    }
-                                } else if !multi_def_vregs.contains(&destination) {
-                                    let remaining_bits = 64u8.saturating_sub(shift);
-                                    let out_bits = source_bits
-                                        .unwrap_or(64)
-                                        .saturating_sub(shift)
-                                        .min(remaining_bits);
-                                    clean_bits.insert(destination, out_bits);
-                                }
-                                return;
-                            }
-                            SelectedInstructionKind::ShiftRightI64Immediate { shift }
-                                if inst.operands.len() == 2 && (1..=63).contains(&shift) =>
-                            {
-                                let source = inst.operands[0].virtual_register;
-                                let destination = inst.operands[1].virtual_register;
-                                let source_const = get_const(source, &consts);
-                                clear_dst_facts(
-                                    destination,
-                                    &mut consts,
-                                    &mut clean_bits,
-                                    &mut masked_mod64,
-                                    &mut linear_offset,
-                                );
-                                if let (Some(constant), Some(row)) = (source_const, mat_row)
-                                    && can_rewrite(row, 1, inst)
-                                {
-                                    let folded_value =
-                                        ((constant as i64).wrapping_shr(u32::from(shift))) as u64;
-                                    rewrite(
-                                inst,
-                                SelectedInstructionKind::MaterializeI64 {
-                                    value: selected_instructions::SelectedInt64Immediate::unsigned(folded_value),
-                                },
-                                keys.materialize_i64,
-                                row,
-                                &[destination],
-                            );
-                                    if !multi_def_vregs.contains(&destination) {
-                                        record_const_and_bits(
-                                            &mut consts,
-                                            &mut clean_bits,
-                                            destination,
-                                            folded_value,
-                                        );
-                                    }
-                                }
-                                return;
-                            }
-                            SelectedInstructionKind::RotateRightI64Immediate { shift }
-                                if inst.operands.len() == 2 && (1..=63).contains(&shift) =>
-                            {
-                                let source = inst.operands[0].virtual_register;
-                                let destination = inst.operands[1].virtual_register;
-                                let source_const = get_const(source, &consts);
-                                clear_dst_facts(
-                                    destination,
-                                    &mut consts,
-                                    &mut clean_bits,
-                                    &mut masked_mod64,
-                                    &mut linear_offset,
-                                );
-                                if let (Some(constant), Some(row)) = (source_const, mat_row)
-                                    && can_rewrite(row, 1, inst)
-                                {
-                                    let folded_value = constant.rotate_right(u32::from(shift));
-                                    rewrite(
-                                inst,
-                                SelectedInstructionKind::MaterializeI64 {
-                                    value: selected_instructions::SelectedInt64Immediate::unsigned(folded_value),
-                                },
-                                keys.materialize_i64,
-                                row,
-                                &[destination],
-                            );
-                                    if !multi_def_vregs.contains(&destination) {
-                                        record_const_and_bits(
-                                            &mut consts,
-                                            &mut clean_bits,
-                                            destination,
-                                            folded_value,
-                                        );
-                                    }
-                                }
-                                return;
-                            }
-                            SelectedInstructionKind::RotateRightI32Immediate { shift }
-                                if inst.operands.len() == 2 && (1..=31).contains(&shift) =>
-                            {
-                                let source = inst.operands[0].virtual_register;
-                                let destination = inst.operands[1].virtual_register;
-                                let source_const = get_const(source, &consts);
-                                clear_dst_facts(
-                                    destination,
-                                    &mut consts,
-                                    &mut clean_bits,
-                                    &mut masked_mod64,
-                                    &mut linear_offset,
-                                );
-                                if let (Some(constant), Some(row)) = (source_const, mat_row)
-                                    && can_rewrite(row, 1, inst)
-                                {
-                                    let folded_value =
-                                        u64::from((constant as u32).rotate_right(u32::from(shift)));
-                                    rewrite(
-                                inst,
-                                SelectedInstructionKind::MaterializeI64 {
-                                    value: selected_instructions::SelectedInt64Immediate::unsigned(folded_value),
-                                },
-                                keys.materialize_i64,
-                                row,
-                                &[destination],
-                            );
-                                    if !multi_def_vregs.contains(&destination) {
-                                        record_const_and_bits(
-                                            &mut consts,
-                                            &mut clean_bits,
-                                            destination,
-                                            folded_value,
-                                        );
-                                    }
-                                } else if !multi_def_vregs.contains(&destination) {
-                                    clean_bits.insert(destination, 32);
-                                }
-                                return;
-                            }
-                            SelectedInstructionKind::WrappingAddI64Immediate { offset }
-                                if inst.operands.len() == 2 =>
-                            {
-                                let source = inst.operands[0].virtual_register;
-                                let destination = inst.operands[1].virtual_register;
-                                let source_const = get_const(source, &consts);
-                                clear_dst_facts(
-                                    destination,
-                                    &mut consts,
-                                    &mut clean_bits,
-                                    &mut masked_mod64,
-                                    &mut linear_offset,
-                                );
-                                if let (Some(constant), Some(row)) = (source_const, mat_row)
-                                    && can_rewrite(row, 1, inst)
-                                {
-                                    let folded_value =
-                                        constant.wrapping_add(i64::from(offset) as u64);
-                                    rewrite(
-                                inst,
-                                SelectedInstructionKind::MaterializeI64 {
-                                    value: selected_instructions::SelectedInt64Immediate::unsigned(folded_value),
-                                },
-                                keys.materialize_i64,
-                                row,
-                                &[destination],
-                            );
-                                    if !multi_def_vregs.contains(&destination) {
-                                        record_const_and_bits(
-                                            &mut consts,
-                                            &mut clean_bits,
-                                            destination,
-                                            folded_value,
-                                        );
-                                    }
-                                }
-                                return;
-                            }
-                            SelectedInstructionKind::BitwiseAndI64Immediate { mask }
-                                if inst.operands.len() == 2 =>
-                            {
-                                let source = inst.operands[0].virtual_register;
-                                let destination = inst.operands[1].virtual_register;
-                                let source_const = get_const(source, &consts);
-                                clear_dst_facts(
-                                    destination,
-                                    &mut consts,
-                                    &mut clean_bits,
-                                    &mut masked_mod64,
-                                    &mut linear_offset,
-                                );
-                                if let (Some(constant), Some(row)) = (source_const, mat_row)
-                                    && can_rewrite(row, 1, inst)
-                                {
-                                    let folded_value = constant & mask;
-                                    rewrite(
-                                inst,
-                                SelectedInstructionKind::MaterializeI64 {
-                                    value: selected_instructions::SelectedInt64Immediate::unsigned(folded_value),
-                                },
-                                keys.materialize_i64,
-                                row,
-                                &[destination],
-                            );
-                                    if !multi_def_vregs.contains(&destination) {
-                                        record_const_and_bits(
-                                            &mut consts,
-                                            &mut clean_bits,
-                                            destination,
-                                            folded_value,
-                                        );
-                                    }
-                                } else if !multi_def_vregs.contains(&destination) {
-                                    clean_bits
-                                        .insert(destination, (64 - mask.leading_zeros()) as u8);
-                                }
-                                return;
-                            }
-                            SelectedInstructionKind::BitwiseOrI64Immediate { mask }
-                            | SelectedInstructionKind::BitwiseXorI64Immediate { mask }
-                                if inst.operands.len() == 2 =>
-                            {
-                                let is_or = matches!(
-                                    inst.kind,
-                                    SelectedInstructionKind::BitwiseOrI64Immediate { .. }
-                                );
-                                let source = inst.operands[0].virtual_register;
-                                let destination = inst.operands[1].virtual_register;
-                                let source_const = get_const(source, &consts);
-                                clear_dst_facts(
-                                    destination,
-                                    &mut consts,
-                                    &mut clean_bits,
-                                    &mut masked_mod64,
-                                    &mut linear_offset,
-                                );
-                                if let (Some(constant), Some(row)) = (source_const, mat_row)
-                                    && can_rewrite(row, 1, inst)
-                                {
-                                    let folded_value = if is_or {
-                                        constant | mask
-                                    } else {
-                                        constant ^ mask
-                                    };
-                                    rewrite(
-                                inst,
-                                SelectedInstructionKind::MaterializeI64 {
-                                    value: selected_instructions::SelectedInt64Immediate::unsigned(folded_value),
-                                },
-                                keys.materialize_i64,
-                                row,
-                                &[destination],
-                            );
-                                    if !multi_def_vregs.contains(&destination) {
-                                        record_const_and_bits(
-                                            &mut consts,
-                                            &mut clean_bits,
-                                            destination,
-                                            folded_value,
-                                        );
-                                    }
-                                }
-                                return;
-                            }
-                            SelectedInstructionKind::ExtractBitsU64 { shift, width }
-                                if inst.operands.len() == 2
-                                    && shift >= 1
-                                    && width >= 1
-                                    && u16::from(shift) + u16::from(width) <= 64 =>
-                            {
-                                let source = inst.operands[0].virtual_register;
-                                let destination = inst.operands[1].virtual_register;
-                                let source_const = get_const(source, &consts);
-                                clear_dst_facts(
-                                    destination,
-                                    &mut consts,
-                                    &mut clean_bits,
-                                    &mut masked_mod64,
-                                    &mut linear_offset,
-                                );
-                                if let (Some(constant), Some(row)) = (source_const, mat_row)
-                                    && can_rewrite(row, 1, inst)
-                                {
-                                    let shifted = constant >> shift;
-                                    let folded_value = if width == 64 {
-                                        shifted
-                                    } else {
-                                        shifted & ((1u64 << width) - 1)
-                                    };
-                                    rewrite(
-                                inst,
-                                SelectedInstructionKind::MaterializeI64 {
-                                    value: selected_instructions::SelectedInt64Immediate::unsigned(folded_value),
-                                },
-                                keys.materialize_i64,
-                                row,
-                                &[destination],
-                            );
-                                    if !multi_def_vregs.contains(&destination) {
-                                        record_const_and_bits(
-                                            &mut consts,
-                                            &mut clean_bits,
-                                            destination,
-                                            folded_value,
-                                        );
-                                    }
-                                } else if !multi_def_vregs.contains(&destination) {
-                                    clean_bits.insert(destination, width);
                                 }
                                 return;
                             }
@@ -939,42 +830,27 @@ pub(super) fn fold_rows(
                                 let source = inst.operands[0].virtual_register;
                                 let destination = inst.operands[1].virtual_register;
                                 let mask = (1u64 << width) - 1;
-                                if let (Some(&constant), Some(row)) = (consts.get(&source), mat_row)
+                                if let (Some(&constant), Some(row)) =
+                                    (facts.consts.get(&source), materialize_row)
                                     && can_rewrite(row, 1, inst)
                                 {
-                                    let folded_value = constant & mask;
-                                    rewrite(
-                                inst,
-                                SelectedInstructionKind::MaterializeI64 {
-                                    value: selected_instructions::SelectedInt64Immediate::unsigned(folded_value),
-                                },
-                                keys.materialize_i64,
-                                row,
-                                &[destination],
-                            );
-                                    clear_dst_facts(
+                                    rewriter.fold_to_constant(
+                                        inst,
                                         destination,
-                                        &mut consts,
-                                        &mut clean_bits,
-                                        &mut masked_mod64,
-                                        &mut linear_offset,
+                                        constant & mask,
+                                        keys.materialize_i64,
+                                        row,
+                                        &mut facts,
+                                        multi_def_vregs.contains(&destination),
                                     );
-                                    if !multi_def_vregs.contains(&destination) {
-                                        record_const_and_bits(
-                                            &mut consts,
-                                            &mut clean_bits,
-                                            destination,
-                                            folded_value,
-                                        );
-                                    }
                                     return;
                                 }
                                 let mut kept_mask6 = false;
-                                if is_clean_within(&clean_bits, source, width)
+                                if is_clean_within(facts.clean_bits, source, width)
                                     && let Some(row) = copy_row
                                     && can_rewrite(row, 2, inst)
                                 {
-                                    rewrite(
+                                    rewriter.rewrite(
                                         inst,
                                         SelectedInstructionKind::CopyI64,
                                         keys.copy_i64,
@@ -990,28 +866,35 @@ pub(super) fn fold_rows(
                                         16 => SelectedInstructionKind::ZeroExtendU16,
                                         _ => SelectedInstructionKind::ZeroExtendU32,
                                     };
-                                    rewrite(inst, zext, keys.copy_i64, row, &[source, destination]);
+                                    rewriter.rewrite(
+                                        inst,
+                                        zext,
+                                        keys.copy_i64,
+                                        row,
+                                        &[source, destination],
+                                    );
                                 } else if width == 6 {
                                     kept_mask6 = true;
                                 }
-                                let out_bits =
-                                    clean_bits.get(&source).copied().unwrap_or(64).min(width);
-                                clear_dst_facts(
-                                    destination,
-                                    &mut consts,
-                                    &mut clean_bits,
-                                    &mut masked_mod64,
-                                    &mut linear_offset,
-                                );
+                                let out_bits = facts
+                                    .clean_bits
+                                    .get(&source)
+                                    .copied()
+                                    .unwrap_or(64)
+                                    .min(width);
+                                facts.clear_destination(destination);
                                 if !multi_def_vregs.contains(&destination) {
-                                    clean_bits.insert(destination, out_bits);
+                                    facts.clean_bits.insert(destination, out_bits);
                                     if kept_mask6 && !multi_def_vregs.contains(&source) {
-                                        masked_mod64.insert(destination, source);
+                                        facts.masked_mod64.insert(destination, source);
                                         global_masked_mod64.insert(destination, source);
                                         if inst.provenance.edges_slice().is_empty()
                                             && !inst.provenance.has_any_obligations()
                                         {
-                                            mask6_defs.insert(destination, (b_idx, i_idx));
+                                            mask6_defs.insert(
+                                                destination,
+                                                (block_index, instruction_index),
+                                            );
                                         }
                                     }
                                 }
@@ -1019,108 +902,82 @@ pub(super) fn fold_rows(
                             }
                             SelectedInstructionKind::Load8 { .. }
                             | SelectedInstructionKind::Load8Frame { .. }
-                            | SelectedInstructionKind::Load8Indexed => {
-                                if let Some(dst_op) = inst
-                                    .operands
-                                    .iter()
-                                    .find(|operand| operand.access == RegisterOperandAccess::Def)
-                                {
-                                    let destination = dst_op.virtual_register;
-                                    clear_dst_facts(
-                                        destination,
-                                        &mut consts,
-                                        &mut clean_bits,
-                                        &mut masked_mod64,
-                                        &mut linear_offset,
-                                    );
-                                    if !multi_def_vregs.contains(&destination) {
-                                        clean_bits.insert(destination, 8);
-                                    }
-                                }
-                                return;
-                            }
-                            SelectedInstructionKind::Load16 { .. }
+                            | SelectedInstructionKind::Load8Indexed
+                            | SelectedInstructionKind::Load16 { .. }
                             | SelectedInstructionKind::Load16Frame { .. }
-                            | SelectedInstructionKind::Load16Indexed => {
-                                if let Some(dst_op) = inst
-                                    .operands
-                                    .iter()
-                                    .find(|operand| operand.access == RegisterOperandAccess::Def)
-                                {
-                                    let destination = dst_op.virtual_register;
-                                    clear_dst_facts(
-                                        destination,
-                                        &mut consts,
-                                        &mut clean_bits,
-                                        &mut masked_mod64,
-                                        &mut linear_offset,
-                                    );
-                                    if !multi_def_vregs.contains(&destination) {
-                                        clean_bits.insert(destination, 16);
-                                    }
-                                }
-                                return;
-                            }
-                            SelectedInstructionKind::Load32 { .. }
+                            | SelectedInstructionKind::Load16Indexed
+                            | SelectedInstructionKind::Load32 { .. }
                             | SelectedInstructionKind::Load32Frame { .. }
                             | SelectedInstructionKind::Load32Indexed => {
-                                if let Some(dst_op) = inst
+                                let bit_width = if matches!(
+                                    inst.kind,
+                                    SelectedInstructionKind::Load8 { .. }
+                                        | SelectedInstructionKind::Load8Frame { .. }
+                                        | SelectedInstructionKind::Load8Indexed
+                                ) {
+                                    8
+                                } else if matches!(
+                                    inst.kind,
+                                    SelectedInstructionKind::Load16 { .. }
+                                        | SelectedInstructionKind::Load16Frame { .. }
+                                        | SelectedInstructionKind::Load16Indexed
+                                ) {
+                                    16
+                                } else {
+                                    32
+                                };
+                                if let Some(destination_operand) = inst
                                     .operands
                                     .iter()
                                     .find(|operand| operand.access == RegisterOperandAccess::Def)
                                 {
-                                    let destination = dst_op.virtual_register;
-                                    clear_dst_facts(
-                                        destination,
-                                        &mut consts,
-                                        &mut clean_bits,
-                                        &mut masked_mod64,
-                                        &mut linear_offset,
-                                    );
+                                    let destination = destination_operand.virtual_register;
+                                    facts.clear_destination(destination);
                                     if !multi_def_vregs.contains(&destination) {
-                                        clean_bits.insert(destination, 32);
+                                        facts.clean_bits.insert(destination, bit_width);
                                     }
                                 }
                                 return;
                             }
-                            SelectedInstructionKind::ZeroExtendU8 if inst.operands.len() == 2 => {
+                            SelectedInstructionKind::ZeroExtendU8
+                            | SelectedInstructionKind::ZeroExtendU16
+                            | SelectedInstructionKind::ZeroExtendU32
+                                if inst.operands.len() == 2 =>
+                            {
+                                let bit_width: u8 =
+                                    if matches!(inst.kind, SelectedInstructionKind::ZeroExtendU8) {
+                                        8
+                                    } else if matches!(
+                                        inst.kind,
+                                        SelectedInstructionKind::ZeroExtendU16
+                                    ) {
+                                        16
+                                    } else {
+                                        32
+                                    };
+                                let mask = (1u64 << bit_width) - 1;
                                 let source = inst.operands[0].virtual_register;
                                 let destination = inst.operands[1].virtual_register;
-                                if let (Some(&constant), Some(row)) = (consts.get(&source), mat_row)
+                                if let (Some(&constant), Some(row)) =
+                                    (facts.consts.get(&source), materialize_row)
                                     && can_rewrite(row, 1, inst)
                                 {
-                                    let folded_value = constant & 0xff;
-                                    rewrite(
-                                inst,
-                                SelectedInstructionKind::MaterializeI64 {
-                                    value: selected_instructions::SelectedInt64Immediate::unsigned(folded_value),
-                                },
-                                keys.materialize_i64,
-                                row,
-                                &[destination],
-                            );
-                                    clear_dst_facts(
+                                    rewriter.fold_to_constant(
+                                        inst,
                                         destination,
-                                        &mut consts,
-                                        &mut clean_bits,
-                                        &mut masked_mod64,
-                                        &mut linear_offset,
+                                        constant & mask,
+                                        keys.materialize_i64,
+                                        row,
+                                        &mut facts,
+                                        multi_def_vregs.contains(&destination),
                                     );
-                                    if !multi_def_vregs.contains(&destination) {
-                                        record_const_and_bits(
-                                            &mut consts,
-                                            &mut clean_bits,
-                                            destination,
-                                            folded_value,
-                                        );
-                                    }
                                     return;
                                 }
-                                if is_clean_within(&clean_bits, source, 8)
+                                if is_clean_within(facts.clean_bits, source, bit_width)
                                     && let Some(row) = copy_row
                                     && can_rewrite(row, 2, inst)
                                 {
-                                    rewrite(
+                                    rewriter.rewrite(
                                         inst,
                                         SelectedInstructionKind::CopyI64,
                                         keys.copy_i64,
@@ -1128,134 +985,15 @@ pub(super) fn fold_rows(
                                         &[source, destination],
                                     );
                                 }
-                                let out_bits = clean_bits.get(&source).copied().unwrap_or(8).min(8);
-                                clear_dst_facts(
-                                    destination,
-                                    &mut consts,
-                                    &mut clean_bits,
-                                    &mut masked_mod64,
-                                    &mut linear_offset,
-                                );
+                                let out_bits = facts
+                                    .clean_bits
+                                    .get(&source)
+                                    .copied()
+                                    .unwrap_or(bit_width)
+                                    .min(bit_width);
+                                facts.clear_destination(destination);
                                 if !multi_def_vregs.contains(&destination) {
-                                    clean_bits.insert(destination, out_bits);
-                                }
-                                return;
-                            }
-                            SelectedInstructionKind::ZeroExtendU16 if inst.operands.len() == 2 => {
-                                let source = inst.operands[0].virtual_register;
-                                let destination = inst.operands[1].virtual_register;
-                                if let (Some(&constant), Some(row)) = (consts.get(&source), mat_row)
-                                    && can_rewrite(row, 1, inst)
-                                {
-                                    let folded_value = constant & 0xffff;
-                                    rewrite(
-                                inst,
-                                SelectedInstructionKind::MaterializeI64 {
-                                    value: selected_instructions::SelectedInt64Immediate::unsigned(folded_value),
-                                },
-                                keys.materialize_i64,
-                                row,
-                                &[destination],
-                            );
-                                    clear_dst_facts(
-                                        destination,
-                                        &mut consts,
-                                        &mut clean_bits,
-                                        &mut masked_mod64,
-                                        &mut linear_offset,
-                                    );
-                                    if !multi_def_vregs.contains(&destination) {
-                                        record_const_and_bits(
-                                            &mut consts,
-                                            &mut clean_bits,
-                                            destination,
-                                            folded_value,
-                                        );
-                                    }
-                                    return;
-                                }
-                                if is_clean_within(&clean_bits, source, 16)
-                                    && let Some(row) = copy_row
-                                    && can_rewrite(row, 2, inst)
-                                {
-                                    rewrite(
-                                        inst,
-                                        SelectedInstructionKind::CopyI64,
-                                        keys.copy_i64,
-                                        row,
-                                        &[source, destination],
-                                    );
-                                }
-                                let out_bits =
-                                    clean_bits.get(&source).copied().unwrap_or(16).min(16);
-                                clear_dst_facts(
-                                    destination,
-                                    &mut consts,
-                                    &mut clean_bits,
-                                    &mut masked_mod64,
-                                    &mut linear_offset,
-                                );
-                                if !multi_def_vregs.contains(&destination) {
-                                    clean_bits.insert(destination, out_bits);
-                                }
-                                return;
-                            }
-                            SelectedInstructionKind::ZeroExtendU32 if inst.operands.len() == 2 => {
-                                let source = inst.operands[0].virtual_register;
-                                let destination = inst.operands[1].virtual_register;
-                                if let (Some(&constant), Some(row)) = (consts.get(&source), mat_row)
-                                    && can_rewrite(row, 1, inst)
-                                {
-                                    let folded_value = constant & 0xffff_ffff;
-                                    rewrite(
-                                inst,
-                                SelectedInstructionKind::MaterializeI64 {
-                                    value: selected_instructions::SelectedInt64Immediate::unsigned(folded_value),
-                                },
-                                keys.materialize_i64,
-                                row,
-                                &[destination],
-                            );
-                                    clear_dst_facts(
-                                        destination,
-                                        &mut consts,
-                                        &mut clean_bits,
-                                        &mut masked_mod64,
-                                        &mut linear_offset,
-                                    );
-                                    if !multi_def_vregs.contains(&destination) {
-                                        record_const_and_bits(
-                                            &mut consts,
-                                            &mut clean_bits,
-                                            destination,
-                                            folded_value,
-                                        );
-                                    }
-                                    return;
-                                }
-                                if is_clean_within(&clean_bits, source, 32)
-                                    && let Some(row) = copy_row
-                                    && can_rewrite(row, 2, inst)
-                                {
-                                    rewrite(
-                                        inst,
-                                        SelectedInstructionKind::CopyI64,
-                                        keys.copy_i64,
-                                        row,
-                                        &[source, destination],
-                                    );
-                                }
-                                let out_bits =
-                                    clean_bits.get(&source).copied().unwrap_or(32).min(32);
-                                clear_dst_facts(
-                                    destination,
-                                    &mut consts,
-                                    &mut clean_bits,
-                                    &mut masked_mod64,
-                                    &mut linear_offset,
-                                );
-                                if !multi_def_vregs.contains(&destination) {
-                                    clean_bits.insert(destination, out_bits);
+                                    facts.clean_bits.insert(destination, out_bits);
                                 }
                                 return;
                             }
@@ -1264,23 +1002,20 @@ pub(super) fn fold_rows(
                             {
                                 let source = inst.operands[0].virtual_register;
                                 let destination = inst.operands[1].virtual_register;
-                                clear_dst_facts(
-                                    destination,
-                                    &mut consts,
-                                    &mut clean_bits,
-                                    &mut masked_mod64,
-                                    &mut linear_offset,
-                                );
+                                facts.clear_destination(destination);
                                 if !multi_def_vregs.contains(&destination) {
                                     if width <= 32 {
-                                        clean_bits.insert(destination, width);
+                                        facts.clean_bits.insert(destination, width);
                                     }
                                     if width == 6 && !multi_def_vregs.contains(&source) {
-                                        masked_mod64.insert(destination, source);
+                                        facts.masked_mod64.insert(destination, source);
                                         if inst.provenance.edges_slice().is_empty()
                                             && !inst.provenance.has_any_obligations()
                                         {
-                                            mask6_defs.insert(destination, (b_idx, i_idx));
+                                            mask6_defs.insert(
+                                                destination,
+                                                (block_index, instruction_index),
+                                            );
                                         }
                                     }
                                 }
@@ -1291,62 +1026,42 @@ pub(super) fn fold_rows(
                                 let right_register = inst.operands[1].virtual_register;
                                 let destination = inst.operands[2].virtual_register;
                                 if let (Some(left_const), Some(right_const), Some(row)) = (
-                                    get_const(left_register, &consts),
-                                    get_const(right_register, &consts),
-                                    mat_row,
+                                    facts.get_const(left_register, global_consts),
+                                    facts.get_const(right_register, global_consts),
+                                    materialize_row,
                                 ) && can_rewrite(row, 1, inst)
                                 {
-                                    let folded_value = left_const & right_const;
-                                    rewrite(
-                                inst,
-                                SelectedInstructionKind::MaterializeI64 {
-                                    value: selected_instructions::SelectedInt64Immediate::unsigned(folded_value),
-                                },
-                                keys.materialize_i64,
-                                row,
-                                &[destination],
-                            );
-                                    clear_dst_facts(
+                                    rewriter.fold_to_constant(
+                                        inst,
                                         destination,
-                                        &mut consts,
-                                        &mut clean_bits,
-                                        &mut masked_mod64,
-                                        &mut linear_offset,
+                                        left_const & right_const,
+                                        keys.materialize_i64,
+                                        row,
+                                        &mut facts,
+                                        multi_def_vregs.contains(&destination),
                                     );
-                                    if !multi_def_vregs.contains(&destination) {
-                                        record_const_and_bits(
-                                            &mut consts,
-                                            &mut clean_bits,
-                                            destination,
-                                            folded_value,
-                                        );
-                                    }
                                     return;
                                 }
                                 if left_register == right_register
                                     && let Some(row) = copy_row
                                     && can_rewrite(row, 2, inst)
                                 {
-                                    rewrite(
+                                    rewriter.fold_to_copy(
                                         inst,
-                                        SelectedInstructionKind::CopyI64,
+                                        left_register,
+                                        destination,
                                         keys.copy_i64,
                                         row,
-                                        &[left_register, destination],
-                                    );
-                                    clear_dst_facts(
-                                        destination,
-                                        &mut consts,
-                                        &mut clean_bits,
-                                        &mut masked_mod64,
-                                        &mut linear_offset,
+                                        &mut facts,
                                     );
                                     return;
                                 }
-                                let pair = get_const(right_register, &consts)
+                                let pair = facts
+                                    .get_const(right_register, global_consts)
                                     .map(|constant| (left_register, constant))
                                     .or_else(|| {
-                                        get_const(left_register, &consts)
+                                        facts
+                                            .get_const(left_register, global_consts)
                                             .map(|constant| (right_register, constant))
                                     });
                                 let mut new_mask6_base = None;
@@ -1355,41 +1070,30 @@ pub(super) fn fold_rows(
                                     && can_rewrite(row, 2, inst)
                                 {
                                     if constant == 0
-                                        && let Some(mrow) = mat_row
-                                        && can_rewrite(mrow, 1, inst)
+                                        && let Some(row) = materialize_row
+                                        && can_rewrite(row, 1, inst)
                                     {
-                                        rewrite(
-                                    inst,
-                                    SelectedInstructionKind::MaterializeI64 {
-                                        value: selected_instructions::SelectedInt64Immediate::unsigned(0),
-                                    },
-                                    keys.materialize_i64,
-                                    mrow,
-                                    &[destination],
-                                );
-                                        clear_dst_facts(
+                                        rewriter.fold_to_constant(
+                                            inst,
                                             destination,
-                                            &mut consts,
-                                            &mut clean_bits,
-                                            &mut masked_mod64,
-                                            &mut linear_offset,
+                                            0,
+                                            keys.materialize_i64,
+                                            row,
+                                            &mut facts,
+                                            multi_def_vregs.contains(&destination),
                                         );
-                                        if !multi_def_vregs.contains(&destination) {
-                                            consts.insert(destination, 0);
-                                            clean_bits.insert(destination, 0);
-                                        }
                                         return;
                                     } else if constant == u64::MAX
                                         || (constant > 0
                                             && constant < u64::MAX
                                             && (constant & (constant + 1)) == 0
                                             && is_clean_within(
-                                                &clean_bits,
+                                                facts.clean_bits,
                                                 base,
                                                 (constant + 1).trailing_zeros() as u8,
                                             ))
                                     {
-                                        rewrite(
+                                        rewriter.rewrite(
                                             inst,
                                             SelectedInstructionKind::CopyI64,
                                             keys.copy_i64,
@@ -1397,7 +1101,7 @@ pub(super) fn fold_rows(
                                             &[base, destination],
                                         );
                                     } else if constant == 0xff {
-                                        rewrite(
+                                        rewriter.rewrite(
                                             inst,
                                             SelectedInstructionKind::ZeroExtendU8,
                                             keys.copy_i64,
@@ -1405,7 +1109,7 @@ pub(super) fn fold_rows(
                                             &[base, destination],
                                         );
                                     } else if constant == 0xffff {
-                                        rewrite(
+                                        rewriter.rewrite(
                                             inst,
                                             SelectedInstructionKind::ZeroExtendU16,
                                             keys.copy_i64,
@@ -1413,7 +1117,7 @@ pub(super) fn fold_rows(
                                             &[base, destination],
                                         );
                                     } else if constant == 0xffff_ffff {
-                                        rewrite(
+                                        rewriter.rewrite(
                                             inst,
                                             SelectedInstructionKind::ZeroExtendU32,
                                             keys.copy_i64,
@@ -1422,15 +1126,15 @@ pub(super) fn fold_rows(
                                         );
                                     } else if (1..=0x7fff_ffff).contains(&constant)
                                         && (constant & (constant + 1)) == 0
-                                        && let Some(erow) = ext_row
-                                        && can_rewrite(erow, 2, inst)
+                                        && let Some(row) = extend_row
+                                        && can_rewrite(row, 2, inst)
                                     {
                                         let width = (constant + 1).trailing_zeros() as u8;
-                                        rewrite(
+                                        rewriter.rewrite(
                                             inst,
                                             SelectedInstructionKind::BitwiseAndI64Mask { width },
                                             keys.extend_integer_word,
-                                            erow,
+                                            row,
                                             &[base, destination],
                                         );
                                         if width == 6
@@ -1440,39 +1144,35 @@ pub(super) fn fold_rows(
                                             new_mask6_base = Some(base);
                                         }
                                     } else if can_encode_logical_imm(constant)
-                                        && let Some(erow) = ext_row
-                                        && can_rewrite(erow, 2, inst)
+                                        && let Some(row) = extend_row
+                                        && can_rewrite(row, 2, inst)
                                     {
-                                        rewrite(
+                                        rewriter.rewrite(
                                             inst,
                                             SelectedInstructionKind::BitwiseAndI64Immediate {
                                                 mask: constant,
                                             },
                                             keys.extend_integer_word,
-                                            erow,
+                                            row,
                                             &[base, destination],
                                         );
                                     }
                                 }
-                                clear_dst_facts(
-                                    destination,
-                                    &mut consts,
-                                    &mut clean_bits,
-                                    &mut masked_mod64,
-                                    &mut linear_offset,
-                                );
+                                facts.clear_destination(destination);
                                 if let Some(base) = new_mask6_base {
-                                    masked_mod64.insert(destination, base);
+                                    facts.masked_mod64.insert(destination, base);
                                     if inst.provenance.edges_slice().is_empty()
                                         && !inst.provenance.has_any_obligations()
                                     {
-                                        mask6_defs.insert(destination, (b_idx, i_idx));
+                                        mask6_defs
+                                            .insert(destination, (block_index, instruction_index));
                                     }
                                 }
                                 if !multi_def_vregs.contains(&destination)
                                     && let Some((_, constant)) = pair
                                 {
-                                    clean_bits
+                                    facts
+                                        .clean_bits
                                         .insert(destination, (64 - constant.leading_zeros()) as u8);
                                 }
                                 return;
@@ -1482,72 +1182,43 @@ pub(super) fn fold_rows(
                                 let right_register = inst.operands[1].virtual_register;
                                 let destination = inst.operands[2].virtual_register;
                                 if left_register == right_register
-                                    && let Some(row) = mat_row
+                                    && let Some(row) = materialize_row
                                     && can_rewrite(row, 1, inst)
                                 {
-                                    rewrite(
-                                inst,
-                                SelectedInstructionKind::MaterializeI64 {
-                                    value: selected_instructions::SelectedInt64Immediate::unsigned(0),
-                                },
-                                keys.materialize_i64,
-                                row,
-                                &[destination],
-                            );
-                                    clear_dst_facts(
+                                    rewriter.fold_to_constant(
+                                        inst,
                                         destination,
-                                        &mut consts,
-                                        &mut clean_bits,
-                                        &mut masked_mod64,
-                                        &mut linear_offset,
+                                        0,
+                                        keys.materialize_i64,
+                                        row,
+                                        &mut facts,
+                                        multi_def_vregs.contains(&destination),
                                     );
-                                    if !multi_def_vregs.contains(&destination) {
-                                        record_const_and_bits(
-                                            &mut consts,
-                                            &mut clean_bits,
-                                            destination,
-                                            0,
-                                        );
-                                    }
                                     return;
                                 }
                                 if let (Some(left_const), Some(right_const), Some(row)) = (
-                                    get_const(left_register, &consts),
-                                    get_const(right_register, &consts),
-                                    mat_row,
+                                    facts.get_const(left_register, global_consts),
+                                    facts.get_const(right_register, global_consts),
+                                    materialize_row,
                                 ) && can_rewrite(row, 1, inst)
                                 {
-                                    let folded_value = left_const ^ right_const;
-                                    rewrite(
-                                inst,
-                                SelectedInstructionKind::MaterializeI64 {
-                                    value: selected_instructions::SelectedInt64Immediate::unsigned(folded_value),
-                                },
-                                keys.materialize_i64,
-                                row,
-                                &[destination],
-                            );
-                                    clear_dst_facts(
+                                    rewriter.fold_to_constant(
+                                        inst,
                                         destination,
-                                        &mut consts,
-                                        &mut clean_bits,
-                                        &mut masked_mod64,
-                                        &mut linear_offset,
+                                        left_const ^ right_const,
+                                        keys.materialize_i64,
+                                        row,
+                                        &mut facts,
+                                        multi_def_vregs.contains(&destination),
                                     );
-                                    if !multi_def_vregs.contains(&destination) {
-                                        record_const_and_bits(
-                                            &mut consts,
-                                            &mut clean_bits,
-                                            destination,
-                                            folded_value,
-                                        );
-                                    }
                                     return;
                                 }
-                                let pair = get_const(right_register, &consts)
+                                let pair = facts
+                                    .get_const(right_register, global_consts)
                                     .map(|constant| (left_register, constant))
                                     .or_else(|| {
-                                        get_const(left_register, &consts)
+                                        facts
+                                            .get_const(left_register, global_consts)
                                             .map(|constant| (right_register, constant))
                                     });
                                 if let Some((base, constant)) = pair {
@@ -1555,35 +1226,31 @@ pub(super) fn fold_rows(
                                         && let Some(row) = copy_row
                                         && can_rewrite(row, 2, inst)
                                     {
-                                        rewrite(
+                                        rewriter.fold_to_copy(
                                             inst,
-                                            SelectedInstructionKind::CopyI64,
+                                            base,
+                                            destination,
                                             keys.copy_i64,
                                             row,
-                                            &[base, destination],
+                                            &mut facts,
                                         );
+                                        return;
                                     } else if can_encode_logical_imm(constant)
-                                        && let Some(erow) = ext_row
-                                        && can_rewrite(erow, 2, inst)
+                                        && let Some(row) = extend_row
+                                        && can_rewrite(row, 2, inst)
                                     {
-                                        rewrite(
+                                        rewriter.rewrite(
                                             inst,
                                             SelectedInstructionKind::BitwiseXorI64Immediate {
                                                 mask: constant,
                                             },
                                             keys.extend_integer_word,
-                                            erow,
+                                            row,
                                             &[base, destination],
                                         );
                                     }
                                 }
-                                clear_dst_facts(
-                                    destination,
-                                    &mut consts,
-                                    &mut clean_bits,
-                                    &mut masked_mod64,
-                                    &mut linear_offset,
-                                );
+                                facts.clear_destination(destination);
                                 return;
                             }
                             SelectedInstructionKind::BitwiseOrI64 if inst.operands.len() == 3 => {
@@ -1594,59 +1261,39 @@ pub(super) fn fold_rows(
                                     && let Some(row) = copy_row
                                     && can_rewrite(row, 2, inst)
                                 {
-                                    rewrite(
+                                    rewriter.fold_to_copy(
                                         inst,
-                                        SelectedInstructionKind::CopyI64,
+                                        left_register,
+                                        destination,
                                         keys.copy_i64,
                                         row,
-                                        &[left_register, destination],
-                                    );
-                                    clear_dst_facts(
-                                        destination,
-                                        &mut consts,
-                                        &mut clean_bits,
-                                        &mut masked_mod64,
-                                        &mut linear_offset,
+                                        &mut facts,
                                     );
                                     return;
                                 }
                                 if let (Some(left_const), Some(right_const), Some(row)) = (
-                                    get_const(left_register, &consts),
-                                    get_const(right_register, &consts),
-                                    mat_row,
+                                    facts.get_const(left_register, global_consts),
+                                    facts.get_const(right_register, global_consts),
+                                    materialize_row,
                                 ) && can_rewrite(row, 1, inst)
                                 {
-                                    let folded_value = left_const | right_const;
-                                    rewrite(
-                                inst,
-                                SelectedInstructionKind::MaterializeI64 {
-                                    value: selected_instructions::SelectedInt64Immediate::unsigned(folded_value),
-                                },
-                                keys.materialize_i64,
-                                row,
-                                &[destination],
-                            );
-                                    clear_dst_facts(
+                                    rewriter.fold_to_constant(
+                                        inst,
                                         destination,
-                                        &mut consts,
-                                        &mut clean_bits,
-                                        &mut masked_mod64,
-                                        &mut linear_offset,
+                                        left_const | right_const,
+                                        keys.materialize_i64,
+                                        row,
+                                        &mut facts,
+                                        multi_def_vregs.contains(&destination),
                                     );
-                                    if !multi_def_vregs.contains(&destination) {
-                                        record_const_and_bits(
-                                            &mut consts,
-                                            &mut clean_bits,
-                                            destination,
-                                            folded_value,
-                                        );
-                                    }
                                     return;
                                 }
-                                let pair = get_const(right_register, &consts)
+                                let pair = facts
+                                    .get_const(right_register, global_consts)
                                     .map(|constant| (left_register, constant))
                                     .or_else(|| {
-                                        get_const(left_register, &consts)
+                                        facts
+                                            .get_const(left_register, global_consts)
                                             .map(|constant| (right_register, constant))
                                     });
                                 if let Some((base, constant)) = pair {
@@ -1654,60 +1301,45 @@ pub(super) fn fold_rows(
                                         && let Some(row) = copy_row
                                         && can_rewrite(row, 2, inst)
                                     {
-                                        rewrite(
+                                        rewriter.fold_to_copy(
                                             inst,
-                                            SelectedInstructionKind::CopyI64,
+                                            base,
+                                            destination,
                                             keys.copy_i64,
                                             row,
-                                            &[base, destination],
+                                            &mut facts,
                                         );
+                                        return;
                                     } else if constant == u64::MAX
-                                        && let Some(mrow) = mat_row
-                                        && can_rewrite(mrow, 1, inst)
+                                        && let Some(row) = materialize_row
+                                        && can_rewrite(row, 1, inst)
                                     {
-                                        rewrite(
-                                    inst,
-                                    SelectedInstructionKind::MaterializeI64 {
-                                        value: selected_instructions::SelectedInt64Immediate::unsigned(u64::MAX),
-                                    },
-                                    keys.materialize_i64,
-                                    mrow,
-                                    &[destination],
-                                );
-                                        clear_dst_facts(
+                                        rewriter.fold_to_constant(
+                                            inst,
                                             destination,
-                                            &mut consts,
-                                            &mut clean_bits,
-                                            &mut masked_mod64,
-                                            &mut linear_offset,
+                                            u64::MAX,
+                                            keys.materialize_i64,
+                                            row,
+                                            &mut facts,
+                                            multi_def_vregs.contains(&destination),
                                         );
-                                        if !multi_def_vregs.contains(&destination) {
-                                            consts.insert(destination, u64::MAX);
-                                            clean_bits.insert(destination, 64);
-                                        }
                                         return;
                                     } else if can_encode_logical_imm(constant)
-                                        && let Some(erow) = ext_row
-                                        && can_rewrite(erow, 2, inst)
+                                        && let Some(row) = extend_row
+                                        && can_rewrite(row, 2, inst)
                                     {
-                                        rewrite(
+                                        rewriter.rewrite(
                                             inst,
                                             SelectedInstructionKind::BitwiseOrI64Immediate {
                                                 mask: constant,
                                             },
                                             keys.extend_integer_word,
-                                            erow,
+                                            row,
                                             &[base, destination],
                                         );
                                     }
                                 }
-                                clear_dst_facts(
-                                    destination,
-                                    &mut consts,
-                                    &mut clean_bits,
-                                    &mut masked_mod64,
-                                    &mut linear_offset,
-                                );
+                                facts.clear_destination(destination);
                                 return;
                             }
                             SelectedInstructionKind::WrappingMultiplyI64
@@ -1718,44 +1350,30 @@ pub(super) fn fold_rows(
                                 let right_register = inst.operands[1].virtual_register;
                                 let destination = inst.operands[2].virtual_register;
                                 if let (Some(&left_const), Some(&right_const), Some(row)) = (
-                                    consts.get(&left_register),
-                                    consts.get(&right_register),
-                                    mat_row,
+                                    facts.consts.get(&left_register),
+                                    facts.consts.get(&right_register),
+                                    materialize_row,
                                 ) && can_rewrite(row, 1, inst)
                                 {
-                                    let prod = left_const.wrapping_mul(right_const);
-                                    rewrite(
-                                inst,
-                                SelectedInstructionKind::MaterializeI64 {
-                                    value: selected_instructions::SelectedInt64Immediate::unsigned(prod),
-                                },
-                                keys.materialize_i64,
-                                row,
-                                &[destination],
-                            );
-                                    clear_dst_facts(
+                                    rewriter.fold_to_constant(
+                                        inst,
                                         destination,
-                                        &mut consts,
-                                        &mut clean_bits,
-                                        &mut masked_mod64,
-                                        &mut linear_offset,
+                                        left_const.wrapping_mul(right_const),
+                                        keys.materialize_i64,
+                                        row,
+                                        &mut facts,
+                                        multi_def_vregs.contains(&destination),
                                     );
-                                    if !multi_def_vregs.contains(&destination) {
-                                        record_const_and_bits(
-                                            &mut consts,
-                                            &mut clean_bits,
-                                            destination,
-                                            prod,
-                                        );
-                                    }
                                     return;
                                 }
-                                let pair = consts
+                                let pair = facts
+                                    .consts
                                     .get(&right_register)
                                     .copied()
                                     .map(|constant| (left_register, constant))
                                     .or_else(|| {
-                                        consts
+                                        facts
+                                            .consts
                                             .get(&left_register)
                                             .copied()
                                             .map(|constant| (right_register, constant))
@@ -1765,201 +1383,55 @@ pub(super) fn fold_rows(
                                     && can_rewrite(row, 2, inst)
                                 {
                                     if constant == 1 {
-                                        rewrite(
+                                        rewriter.fold_to_copy(
                                             inst,
-                                            SelectedInstructionKind::CopyI64,
+                                            base,
+                                            destination,
                                             keys.copy_i64,
                                             row,
-                                            &[base, destination],
-                                        );
-                                        clear_dst_facts(
-                                            destination,
-                                            &mut consts,
-                                            &mut clean_bits,
-                                            &mut masked_mod64,
-                                            &mut linear_offset,
+                                            &mut facts,
                                         );
                                         return;
                                     } else if constant >= 2
                                         && constant.is_power_of_two()
-                                        && let Some(erow) = ext_row
-                                        && can_rewrite(erow, 2, inst)
+                                        && let Some(row) = extend_row
+                                        && can_rewrite(row, 2, inst)
                                     {
-                                        rewrite(
+                                        rewriter.rewrite(
                                             inst,
                                             SelectedInstructionKind::ShiftLeftI64Immediate {
                                                 shift: constant.trailing_zeros() as u8,
                                             },
                                             keys.extend_integer_word,
-                                            erow,
+                                            row,
                                             &[base, destination],
                                         );
-                                        clear_dst_facts(
-                                            destination,
-                                            &mut consts,
-                                            &mut clean_bits,
-                                            &mut masked_mod64,
-                                            &mut linear_offset,
-                                        );
+                                        facts.clear_destination(destination);
                                         return;
                                     }
                                 }
                             }
                             SelectedInstructionKind::WrappingShiftLeftI64
                             | SelectedInstructionKind::ExactShiftLeftI64 { .. }
-                                if inst.operands.len() == 3 =>
-                            {
-                                let left_register = inst.operands[0].virtual_register;
-                                let right_register = inst.operands[1].virtual_register;
-                                let destination = inst.operands[2].virtual_register;
-                                if let Some(constant) = get_const(right_register, &consts)
-                                    && let Some(row) = copy_row
-                                    && can_rewrite(row, 2, inst)
-                                {
-                                    if constant == 0 {
-                                        rewrite(
-                                            inst,
-                                            SelectedInstructionKind::CopyI64,
-                                            keys.copy_i64,
-                                            row,
-                                            &[left_register, destination],
-                                        );
-                                        clear_dst_facts(
-                                            destination,
-                                            &mut consts,
-                                            &mut clean_bits,
-                                            &mut masked_mod64,
-                                            &mut linear_offset,
-                                        );
-                                        return;
-                                    } else if (1..=63).contains(&constant)
-                                        && let Some(erow) = ext_row
-                                        && can_rewrite(erow, 2, inst)
-                                    {
-                                        rewrite(
-                                            inst,
-                                            SelectedInstructionKind::ShiftLeftI64Immediate {
-                                                shift: constant as u8,
-                                            },
-                                            keys.extend_integer_word,
-                                            erow,
-                                            &[left_register, destination],
-                                        );
-                                        clear_dst_facts(
-                                            destination,
-                                            &mut consts,
-                                            &mut clean_bits,
-                                            &mut masked_mod64,
-                                            &mut linear_offset,
-                                        );
-                                        return;
-                                    }
-                                }
-                            }
-                            SelectedInstructionKind::WrappingShiftRightU64
+                            | SelectedInstructionKind::WrappingShiftRightU64
                             | SelectedInstructionKind::ExactShiftRightU64 { .. }
-                                if inst.operands.len() == 3 =>
-                            {
-                                let left_register = inst.operands[0].virtual_register;
-                                let right_register = inst.operands[1].virtual_register;
-                                let destination = inst.operands[2].virtual_register;
-                                if let Some(constant) = get_const(right_register, &consts)
-                                    && let Some(row) = copy_row
-                                    && can_rewrite(row, 2, inst)
-                                {
-                                    if constant == 0 {
-                                        rewrite(
-                                            inst,
-                                            SelectedInstructionKind::CopyI64,
-                                            keys.copy_i64,
-                                            row,
-                                            &[left_register, destination],
-                                        );
-                                        clear_dst_facts(
-                                            destination,
-                                            &mut consts,
-                                            &mut clean_bits,
-                                            &mut masked_mod64,
-                                            &mut linear_offset,
-                                        );
-                                        return;
-                                    } else if (1..=63).contains(&constant)
-                                        && let Some(erow) = ext_row
-                                        && can_rewrite(erow, 2, inst)
-                                    {
-                                        rewrite(
-                                            inst,
-                                            SelectedInstructionKind::ShiftRightU64Immediate {
-                                                shift: constant as u8,
-                                            },
-                                            keys.extend_integer_word,
-                                            erow,
-                                            &[left_register, destination],
-                                        );
-                                        clear_dst_facts(
-                                            destination,
-                                            &mut consts,
-                                            &mut clean_bits,
-                                            &mut masked_mod64,
-                                            &mut linear_offset,
-                                        );
-                                        if !multi_def_vregs.contains(&destination) {
-                                            let out_bits = 64u8.saturating_sub(constant as u8);
-                                            clean_bits.insert(destination, out_bits);
-                                        }
-                                        return;
-                                    }
-                                }
-                            }
-                            SelectedInstructionKind::WrappingShiftRightI64
+                            | SelectedInstructionKind::WrappingShiftRightI64
                             | SelectedInstructionKind::ExactShiftRightI64 { .. }
                                 if inst.operands.len() == 3 =>
                             {
-                                let left_register = inst.operands[0].virtual_register;
-                                let right_register = inst.operands[1].virtual_register;
                                 let destination = inst.operands[2].virtual_register;
-                                if let Some(constant) = get_const(right_register, &consts)
-                                    && let Some(row) = copy_row
-                                    && can_rewrite(row, 2, inst)
-                                {
-                                    if constant == 0 {
-                                        rewrite(
-                                            inst,
-                                            SelectedInstructionKind::CopyI64,
-                                            keys.copy_i64,
-                                            row,
-                                            &[left_register, destination],
-                                        );
-                                        clear_dst_facts(
-                                            destination,
-                                            &mut consts,
-                                            &mut clean_bits,
-                                            &mut masked_mod64,
-                                            &mut linear_offset,
-                                        );
-                                        return;
-                                    } else if (1..=63).contains(&constant)
-                                        && let Some(erow) = ext_row
-                                        && can_rewrite(erow, 2, inst)
-                                    {
-                                        rewrite(
-                                            inst,
-                                            SelectedInstructionKind::ShiftRightI64Immediate {
-                                                shift: constant as u8,
-                                            },
-                                            keys.extend_integer_word,
-                                            erow,
-                                            &[left_register, destination],
-                                        );
-                                        clear_dst_facts(
-                                            destination,
-                                            &mut consts,
-                                            &mut clean_bits,
-                                            &mut masked_mod64,
-                                            &mut linear_offset,
-                                        );
-                                        return;
-                                    }
+                                if try_fold_const_shift(
+                                    inst,
+                                    &mut facts,
+                                    global_consts,
+                                    keys,
+                                    copy_row,
+                                    extend_row,
+                                    multi_def_vregs.contains(&destination),
+                                    &can_rewrite,
+                                    &mut rewriter,
+                                ) {
+                                    return;
                                 }
                             }
                             SelectedInstructionKind::WrappingSubtractI64
@@ -1969,108 +1441,67 @@ pub(super) fn fold_rows(
                                 let right_register = inst.operands[1].virtual_register;
                                 let destination = inst.operands[2].virtual_register;
                                 if left_register == right_register
-                                    && let Some(row) = mat_row
+                                    && let Some(row) = materialize_row
                                     && can_rewrite(row, 1, inst)
                                 {
-                                    rewrite(
-                                inst,
-                                SelectedInstructionKind::MaterializeI64 {
-                                    value: selected_instructions::SelectedInt64Immediate::unsigned(0),
-                                },
-                                keys.materialize_i64,
-                                row,
-                                &[destination],
-                            );
-                                    clear_dst_facts(
+                                    rewriter.fold_to_constant(
+                                        inst,
                                         destination,
-                                        &mut consts,
-                                        &mut clean_bits,
-                                        &mut masked_mod64,
-                                        &mut linear_offset,
+                                        0,
+                                        keys.materialize_i64,
+                                        row,
+                                        &mut facts,
+                                        multi_def_vregs.contains(&destination),
                                     );
-                                    if !multi_def_vregs.contains(&destination) {
-                                        record_const_and_bits(
-                                            &mut consts,
-                                            &mut clean_bits,
-                                            destination,
-                                            0,
-                                        );
-                                    }
                                     return;
                                 }
                                 if let (Some(left_const), Some(right_const), Some(row)) = (
-                                    get_const(left_register, &consts),
-                                    get_const(right_register, &consts),
-                                    mat_row,
+                                    facts.get_const(left_register, global_consts),
+                                    facts.get_const(right_register, global_consts),
+                                    materialize_row,
                                 ) && can_rewrite(row, 1, inst)
                                 {
-                                    let diff = left_const.wrapping_sub(right_const);
-                                    rewrite(
-                                inst,
-                                SelectedInstructionKind::MaterializeI64 {
-                                    value: selected_instructions::SelectedInt64Immediate::unsigned(diff),
-                                },
-                                keys.materialize_i64,
-                                row,
-                                &[destination],
-                            );
-                                    clear_dst_facts(
+                                    rewriter.fold_to_constant(
+                                        inst,
                                         destination,
-                                        &mut consts,
-                                        &mut clean_bits,
-                                        &mut masked_mod64,
-                                        &mut linear_offset,
+                                        left_const.wrapping_sub(right_const),
+                                        keys.materialize_i64,
+                                        row,
+                                        &mut facts,
+                                        multi_def_vregs.contains(&destination),
                                     );
-                                    if !multi_def_vregs.contains(&destination) {
-                                        record_const_and_bits(
-                                            &mut consts,
-                                            &mut clean_bits,
-                                            destination,
-                                            diff,
-                                        );
-                                    }
                                     return;
                                 }
-                                if let Some(constant) = get_const(right_register, &consts) {
+                                if let Some(constant) =
+                                    facts.get_const(right_register, global_consts)
+                                {
                                     if constant == 0
                                         && let Some(row) = copy_row
                                         && can_rewrite(row, 2, inst)
                                     {
-                                        rewrite(
+                                        rewriter.fold_to_copy(
                                             inst,
-                                            SelectedInstructionKind::CopyI64,
+                                            left_register,
+                                            destination,
                                             keys.copy_i64,
                                             row,
-                                            &[left_register, destination],
-                                        );
-                                        clear_dst_facts(
-                                            destination,
-                                            &mut consts,
-                                            &mut clean_bits,
-                                            &mut masked_mod64,
-                                            &mut linear_offset,
+                                            &mut facts,
                                         );
                                         return;
                                     } else if environment.admits_scalar_unsigned_immediate(constant)
                                         && let Some(row) = sub_imm_row
                                         && can_rewrite(row, 2, inst)
                                     {
-                                        rewrite(
-                                    inst,
-                                    SelectedInstructionKind::WrappingSubtractI64Immediate {
-                                        immediate: selected_instructions::SelectedInt64Immediate::unsigned(constant),
-                                    },
-                                    keys.subtract_i64_immediate,
-                                    row,
-                                    &[left_register, destination],
-                                );
-                                        clear_dst_facts(
-                                            destination,
-                                            &mut consts,
-                                            &mut clean_bits,
-                                            &mut masked_mod64,
-                                            &mut linear_offset,
+                                        rewriter.rewrite(
+                                            inst,
+                                            SelectedInstructionKind::WrappingSubtractI64Immediate {
+                                                immediate: selected_instructions::SelectedInt64Immediate::unsigned(constant),
+                                            },
+                                            keys.subtract_i64_immediate,
+                                            row,
+                                            &[left_register, destination],
                                         );
+                                        facts.clear_destination(destination);
                                         return;
                                     } else if is_x86_64
                                         && let Ok(offset) =
@@ -2078,7 +1509,7 @@ pub(super) fn fold_rows(
                                         && let Some(row) = add_imm_row
                                         && can_rewrite(row, 2, inst)
                                     {
-                                        rewrite(
+                                        rewriter.rewrite(
                                             inst,
                                             SelectedInstructionKind::WrappingAddI64Immediate {
                                                 offset,
@@ -2087,13 +1518,7 @@ pub(super) fn fold_rows(
                                             row,
                                             &[left_register, destination],
                                         );
-                                        clear_dst_facts(
-                                            destination,
-                                            &mut consts,
-                                            &mut clean_bits,
-                                            &mut masked_mod64,
-                                            &mut linear_offset,
-                                        );
+                                        facts.clear_destination(destination);
                                         return;
                                     }
                                 }
@@ -2106,42 +1531,28 @@ pub(super) fn fold_rows(
                                 let right_register = inst.operands[1].virtual_register;
                                 let destination = inst.operands[2].virtual_register;
                                 if let (Some(&left_const), Some(&right_const), Some(row)) = (
-                                    consts.get(&left_register),
-                                    consts.get(&right_register),
-                                    mat_row,
+                                    facts.consts.get(&left_register),
+                                    facts.consts.get(&right_register),
+                                    materialize_row,
                                 ) && can_rewrite(row, 1, inst)
                                 {
-                                    let sum = left_const.wrapping_add(right_const);
-                                    rewrite(
-                                inst,
-                                SelectedInstructionKind::MaterializeI64 {
-                                    value: selected_instructions::SelectedInt64Immediate::unsigned(sum),
-                                },
-                                keys.materialize_i64,
-                                row,
-                                &[destination],
-                            );
-                                    clear_dst_facts(
+                                    rewriter.fold_to_constant(
+                                        inst,
                                         destination,
-                                        &mut consts,
-                                        &mut clean_bits,
-                                        &mut masked_mod64,
-                                        &mut linear_offset,
+                                        left_const.wrapping_add(right_const),
+                                        keys.materialize_i64,
+                                        row,
+                                        &mut facts,
+                                        multi_def_vregs.contains(&destination),
                                     );
-                                    if !multi_def_vregs.contains(&destination) {
-                                        record_const_and_bits(
-                                            &mut consts,
-                                            &mut clean_bits,
-                                            destination,
-                                            sum,
-                                        );
-                                    }
                                     return;
                                 }
-                                let immediate_pair = get_const(right_register, &consts)
+                                let immediate_pair = facts
+                                    .get_const(right_register, global_consts)
                                     .map(|constant| (left_register, constant))
                                     .or_else(|| {
-                                        get_const(left_register, &consts)
+                                        facts
+                                            .get_const(left_register, global_consts)
                                             .map(|constant| (right_register, constant))
                                     });
                                 if let Some((base, constant)) = immediate_pair {
@@ -2149,19 +1560,13 @@ pub(super) fn fold_rows(
                                         && let Some(row) = copy_row
                                         && can_rewrite(row, 2, inst)
                                     {
-                                        rewrite(
+                                        rewriter.fold_to_copy(
                                             inst,
-                                            SelectedInstructionKind::CopyI64,
+                                            base,
+                                            destination,
                                             keys.copy_i64,
                                             row,
-                                            &[base, destination],
-                                        );
-                                        clear_dst_facts(
-                                            destination,
-                                            &mut consts,
-                                            &mut clean_bits,
-                                            &mut masked_mod64,
-                                            &mut linear_offset,
+                                            &mut facts,
                                         );
                                         return;
                                     } else if architecture == target::Architecture::Aarch64
@@ -2175,7 +1580,7 @@ pub(super) fn fold_rows(
                                         && can_rewrite(row, 2, inst)
                                     {
                                         // Keep page-sized scalar sums visible as arithmetic to the DAG.
-                                        rewrite(
+                                        rewriter.rewrite(
                                             inst,
                                             SelectedInstructionKind::WrappingAddI64Immediate {
                                                 offset: constant as i32,
@@ -2184,20 +1589,16 @@ pub(super) fn fold_rows(
                                             row,
                                             &[base, destination],
                                         );
-                                        clear_dst_facts(
-                                            destination,
-                                            &mut consts,
-                                            &mut clean_bits,
-                                            &mut masked_mod64,
-                                            &mut linear_offset,
-                                        );
+                                        facts.clear_destination(destination);
                                         return;
                                     } else if environment.admits_scalar_unsigned_immediate(constant)
-                                        && let (Some(key), Some(row)) = (ao_key, ao_row)
+                                        && let (Some(key), Some(row)) =
+                                            (address_offset_key, address_offset_row)
                                         && can_rewrite(row, 2, inst)
                                     {
-                                        let base_lin = linear_offset.get(&base).copied();
-                                        rewrite(
+                                        let base_linear_offset =
+                                            facts.linear_offset.get(&base).copied();
+                                        rewriter.rewrite(
                                             inst,
                                             SelectedInstructionKind::AddressOffset {
                                                 byte_offset: constant as u32,
@@ -2206,19 +1607,16 @@ pub(super) fn fold_rows(
                                             row,
                                             &[base, destination],
                                         );
-                                        clear_dst_facts(
-                                            destination,
-                                            &mut consts,
-                                            &mut clean_bits,
-                                            &mut masked_mod64,
-                                            &mut linear_offset,
-                                        );
+                                        facts.clear_destination(destination);
                                         if !multi_def_vregs.contains(&destination)
                                             && !multi_def_vregs.contains(&base)
                                         {
-                                            let (root, base_off) = base_lin.unwrap_or((base, 0));
-                                            if let Some(total) = base_off.checked_add(constant) {
-                                                linear_offset.insert(destination, (root, total));
+                                            let (root, base_offset) =
+                                                base_linear_offset.unwrap_or((base, 0));
+                                            if let Some(total) = base_offset.checked_add(constant) {
+                                                facts
+                                                    .linear_offset
+                                                    .insert(destination, (root, total));
                                             }
                                         }
                                         return;
@@ -2231,7 +1629,7 @@ pub(super) fn fold_rows(
                                         && let Some(row) = add_imm_row
                                         && can_rewrite(row, 2, inst)
                                     {
-                                        rewrite(
+                                        rewriter.rewrite(
                                             inst,
                                             SelectedInstructionKind::WrappingAddI64Immediate {
                                                 offset,
@@ -2240,13 +1638,7 @@ pub(super) fn fold_rows(
                                             row,
                                             &[base, destination],
                                         );
-                                        clear_dst_facts(
-                                            destination,
-                                            &mut consts,
-                                            &mut clean_bits,
-                                            &mut masked_mod64,
-                                            &mut linear_offset,
-                                        );
+                                        facts.clear_destination(destination);
                                         return;
                                     }
                                 }
@@ -2262,11 +1654,11 @@ pub(super) fn fold_rows(
                                     ]
                                     .into_iter()
                                     .find_map(
-                                        |(ptr_op, idx_op)| {
-                                            let &(root_idx, linear_off) =
-                                                linear_offset.get(&idx_op)?;
+                                        |(pointer_operand, index_operand)| {
+                                            let &(root_index, linear_off) =
+                                                facts.linear_offset.get(&index_operand)?;
                                             let base_ptr = numbers
-                                                .get(Key::address(ptr_op, root_idx))?
+                                                .get(Key::address(pointer_operand, root_index))?
                                                 .register;
                                             Some((base_ptr, linear_off))
                                         },
@@ -2278,27 +1670,22 @@ pub(super) fn fold_rows(
                                             && let Some(row) = copy_row
                                             && can_rewrite(row, 2, inst)
                                         {
-                                            rewrite(
+                                            rewriter.fold_to_copy(
                                                 inst,
-                                                SelectedInstructionKind::CopyI64,
+                                                base_ptr,
+                                                destination,
                                                 keys.copy_i64,
                                                 row,
-                                                &[base_ptr, destination],
-                                            );
-                                            clear_dst_facts(
-                                                destination,
-                                                &mut consts,
-                                                &mut clean_bits,
-                                                &mut masked_mod64,
-                                                &mut linear_offset,
+                                                &mut facts,
                                             );
                                             return;
                                         } else if environment
                                             .admits_scalar_unsigned_immediate(reassoc_offset)
-                                            && let (Some(key), Some(row)) = (ao_key, ao_row)
+                                            && let (Some(key), Some(row)) =
+                                                (address_offset_key, address_offset_row)
                                             && can_rewrite(row, 2, inst)
                                         {
-                                            rewrite(
+                                            rewriter.rewrite(
                                                 inst,
                                                 SelectedInstructionKind::AddressOffset {
                                                     byte_offset: reassoc_offset as u32,
@@ -2307,14 +1694,9 @@ pub(super) fn fold_rows(
                                                 row,
                                                 &[base_ptr, destination],
                                             );
-                                            clear_dst_facts(
-                                                destination,
-                                                &mut consts,
-                                                &mut clean_bits,
-                                                &mut masked_mod64,
-                                                &mut linear_offset,
-                                            );
-                                            linear_offset
+                                            facts.clear_destination(destination);
+                                            facts
+                                                .linear_offset
                                                 .insert(destination, (base_ptr, reassoc_offset));
                                             return;
                                         }
@@ -2325,7 +1707,7 @@ pub(super) fn fold_rows(
                                         numbers.record(
                                             Key::address(left_register, right_register),
                                             destination,
-                                            i_idx,
+                                            instruction_index,
                                         );
                                     }
                                 }
@@ -2336,100 +1718,43 @@ pub(super) fn fold_rows(
                             SelectedInstructionKind::CompareI64 if inst.operands.len() == 2 => {
                                 let left_register = inst.operands[0].virtual_register;
                                 let right_register = inst.operands[1].virtual_register;
-                                if let Some(constant) = get_const(right_register, &consts) {
-                                    if constant == 0
-                                        && let Some(row) = cmp0_row
-                                        && can_rewrite(row, 1, inst)
-                                    {
-                                        rewrite(
-                                            inst,
-                                            SelectedInstructionKind::CompareI64Zero,
-                                            keys.compare_i64_zero,
-                                            row,
-                                            &[left_register],
-                                        );
-                                        return;
-                                    } else if environment.admits_scalar_unsigned_immediate(constant)
-                                        && let Some(row) = cmp_imm_row
-                                        && can_rewrite(row, 1, inst)
-                                    {
-                                        rewrite(
-                                    inst,
-                                    SelectedInstructionKind::CompareI64Immediate {
-                                        immediate: selected_instructions::SelectedInt64Immediate::unsigned(constant),
-                                    },
-                                    keys.compare_i64_immediate,
-                                    row,
-                                    &[left_register],
-                                );
-                                        return;
-                                    } else if is_x86_64
-                                        && let Ok(signed_imm) = i32::try_from(constant as i64)
-                                        && let Some(row) = cmp_imm_row
-                                        && can_rewrite(row, 1, inst)
-                                    {
-                                        let immediate = if signed_imm >= 0 {
-                                            IntegerValue::Unsigned(u128::from(signed_imm as u64))
-                                        } else {
-                                            IntegerValue::Signed(i128::from(signed_imm))
-                                        };
-                                        rewrite(
-                                    inst,
-                                    SelectedInstructionKind::CompareI64Immediate { immediate: selected_instructions::SelectedInt64Immediate::from_integer_value(immediate).expect("selected immediate fits 64 bits") },
-                                    keys.compare_i64_immediate,
-                                    row,
-                                    &[left_register],
-                                );
-                                        return;
-                                    }
-                                } else if left_register != right_register
-                                    && let Some(constant) = get_const(left_register, &consts)
+                                if let Some(constant) =
+                                    facts.get_const(right_register, global_consts)
+                                    && let Some((kind, key, row)) = select_compare_immediate(
+                                        constant,
+                                        environment,
+                                        is_x86_64,
+                                        keys,
+                                        compare_zero_row,
+                                        compare_immediate_row,
+                                        inst,
+                                        &can_rewrite,
+                                    )
                                 {
-                                    if constant == 0
-                                        && let Some(row) = cmp0_row
-                                        && can_rewrite(row, 1, inst)
-                                    {
-                                        pending_commuted_compare = Some((
-                                            i_idx,
-                                            left_register,
-                                            right_register,
-                                            SelectedInstructionKind::CompareI64Zero,
-                                            keys.compare_i64_zero,
-                                            row,
-                                        ));
-                                    } else if environment.admits_scalar_unsigned_immediate(constant)
-                                        && let Some(row) = cmp_imm_row
-                                        && can_rewrite(row, 1, inst)
-                                    {
-                                        pending_commuted_compare = Some((
-                                    i_idx,
-                                    left_register,
-                                    right_register,
-                                    SelectedInstructionKind::CompareI64Immediate {
-                                        immediate: selected_instructions::SelectedInt64Immediate::unsigned(constant),
-                                    },
-                                    keys.compare_i64_immediate,
-                                    row,
-                                ));
-                                    } else if is_x86_64
-                                        && let Ok(signed_imm) = i32::try_from(constant as i64)
-                                        && let Some(row) = cmp_imm_row
-                                        && can_rewrite(row, 1, inst)
-                                    {
-                                        let immediate = if signed_imm >= 0 {
-                                            IntegerValue::Unsigned(u128::from(signed_imm as u64))
-                                        } else {
-                                            IntegerValue::Signed(i128::from(signed_imm))
-                                        };
-                                        pending_commuted_compare = Some((
-                                    i_idx,
-                                    left_register,
-                                    right_register,
-                                    SelectedInstructionKind::CompareI64Immediate { immediate: selected_instructions::SelectedInt64Immediate::from_integer_value(immediate).expect("selected immediate fits 64 bits") },
-                                    keys.compare_i64_immediate,
-                                    row,
-                                ));
-                                    }
+                                    rewriter.rewrite(inst, kind, key, row, &[left_register]);
+                                    return;
+                                } else if left_register != right_register
+                                    && let Some(constant) =
+                                        facts.get_const(left_register, global_consts)
+                                    && let Some((kind, key, row)) = select_compare_immediate(
+                                        constant,
+                                        environment,
+                                        is_x86_64,
+                                        keys,
+                                        compare_zero_row,
+                                        compare_immediate_row,
+                                        inst,
+                                        &can_rewrite,
+                                    )
+                                {
+                                    pending_commuted_compare = Some((
+                                        instruction_index,
+                                        left_register,
+                                        right_register,
+                                        kind,
+                                        key,
+                                        row,
+                                    ));
                                 }
                             }
                             SelectedInstructionKind::LoadPacked { .. }
@@ -2489,150 +1814,19 @@ pub(super) fn fold_rows(
                             ) => {}
                         }
                     } else if is_fixed_count_shift {
-                        let left_register = inst.operands[0].virtual_register;
-                        let right_register = inst.operands[1].virtual_register;
                         let destination = inst.operands[2].virtual_register;
-                        if let Some(constant) = get_const(right_register, &consts) {
-                            if constant == 0 {
-                                if let Some(row) = copy_row
-                                    && can_rewrite(row, 2, inst)
-                                {
-                                    rewrite(
-                                        inst,
-                                        SelectedInstructionKind::CopyI64,
-                                        keys.copy_i64,
-                                        row,
-                                        &[left_register, destination],
-                                    );
-                                    clear_dst_facts(
-                                        destination,
-                                        &mut consts,
-                                        &mut clean_bits,
-                                        &mut masked_mod64,
-                                        &mut linear_offset,
-                                    );
-                                    return;
-                                }
-                            } else if (1..=63).contains(&constant)
-                                && let Some(erow) = ext_row
-                                && can_rewrite(erow, 2, inst)
-                            {
-                                let immediate_kind = match inst.kind {
-                                    SelectedInstructionKind::WrappingShiftLeftI64
-                                    | SelectedInstructionKind::ExactShiftLeftI64 { .. } => {
-                                        Some(SelectedInstructionKind::ShiftLeftI64Immediate {
-                                            shift: constant as u8,
-                                        })
-                                    }
-                                    SelectedInstructionKind::WrappingShiftRightU64
-                                    | SelectedInstructionKind::ExactShiftRightU64 { .. } => {
-                                        Some(SelectedInstructionKind::ShiftRightU64Immediate {
-                                            shift: constant as u8,
-                                        })
-                                    }
-                                    SelectedInstructionKind::WrappingShiftRightI64
-                                    | SelectedInstructionKind::ExactShiftRightI64 { .. } => {
-                                        Some(SelectedInstructionKind::ShiftRightI64Immediate {
-                                            shift: constant as u8,
-                                        })
-                                    }
-                                    SelectedInstructionKind::AddShiftedLeftI64 { .. }
-                                    | SelectedInstructionKind::ShiftedAluI64 { .. }
-                                    | SelectedInstructionKind::ShiftedAluI32 { .. }
-                                    | SelectedInstructionKind::MaterializeI64 { .. }
-                                    | SelectedInstructionKind::CopyI64
-                                    | SelectedInstructionKind::Bmi2WrappingShiftI64 { .. }
-                                    | SelectedInstructionKind::Bmi2ExactShiftI64 { .. }
-                                    | SelectedInstructionKind::ShiftLeftI64Immediate { .. }
-                                    | SelectedInstructionKind::ShiftRightU64Immediate { .. }
-                                    | SelectedInstructionKind::ShiftRightI64Immediate { .. }
-                                    | SelectedInstructionKind::RotateRightI64Immediate { .. }
-                                    | SelectedInstructionKind::RotateRightI32Immediate { .. }
-                                    | SelectedInstructionKind::ExtractBitsU64 { .. }
-                                    | selected_instructions::selected_instruction_family!(
-                                        packed_memory
-                                    )
-                                    | selected_instructions::selected_instruction_family!(
-                                        packed_float
-                                    )
-                                    | selected_instructions::selected_instruction_family!(
-                                        packed_integer_arithmetic
-                                    )
-                                    | selected_instructions::selected_instruction_family!(
-                                        packed_shifts
-                                    )
-                                    | selected_instructions::selected_instruction_family!(
-                                        packed_width_changes
-                                    )
-                                    | selected_instructions::selected_instruction_family!(
-                                        packed_permutation
-                                    )
-                                    | selected_instructions::selected_instruction_family!(
-                                        packed_bitwise
-                                    )
-                                    | selected_instructions::selected_instruction_family!(
-                                        packed_register
-                                    )
-                                    | selected_instructions::selected_instruction_family!(
-                                        scalar_float
-                                    )
-                                    | selected_instructions::selected_instruction_family!(system)
-                                    | selected_instructions::selected_instruction_family!(
-                                        byte_sequence
-                                    )
-                                    | selected_instructions::selected_instruction_family!(
-                                        frame_access
-                                    )
-                                    | selected_instructions::selected_instruction_family!(memory)
-                                    | selected_instructions::selected_instruction_family!(branch)
-                                    | selected_instructions::selected_instruction_family!(
-                                        call_return
-                                    )
-                                    | selected_instructions::selected_instruction_family!(
-                                        comparison
-                                    )
-                                    | selected_instructions::selected_instruction_family!(
-                                        bit_count
-                                    )
-                                    | selected_instructions::selected_instruction_family!(
-                                        extension
-                                    )
-                                    | selected_instructions::selected_instruction_family!(
-                                        bitwise
-                                    )
-                                    | selected_instructions::selected_instruction_family!(
-                                        division
-                                    )
-                                    | selected_instructions::selected_instruction_family!(
-                                        integer_arithmetic
-                                    ) => None,
-                                };
-                                if let Some(new_kind) = immediate_kind {
-                                    let is_shr_u = matches!(
-                                        new_kind,
-                                        SelectedInstructionKind::ShiftRightU64Immediate { .. }
-                                    );
-                                    rewrite(
-                                        inst,
-                                        new_kind,
-                                        keys.extend_integer_word,
-                                        erow,
-                                        &[left_register, destination],
-                                    );
-                                    clear_dst_facts(
-                                        destination,
-                                        &mut consts,
-                                        &mut clean_bits,
-                                        &mut masked_mod64,
-                                        &mut linear_offset,
-                                    );
-                                    if is_shr_u && !multi_def_vregs.contains(&destination) {
-                                        let out_bits = 64u8.saturating_sub(constant as u8);
-                                        clean_bits.insert(destination, out_bits);
-                                    }
-                                    return;
-                                }
-                            }
+                        if try_fold_const_shift(
+                            inst,
+                            &mut facts,
+                            global_consts,
+                            keys,
+                            copy_row,
+                            extend_row,
+                            multi_def_vregs.contains(&destination),
+                            &can_rewrite,
+                            &mut rewriter,
+                        ) {
+                            return;
                         }
                     }
                     // Elide redundant `& 63` (`BitwiseAndI64Mask { width: 6 }`) on wrapping 64-bit
@@ -2655,17 +1849,19 @@ pub(super) fn fold_rows(
                             .any(|operand| operand.tied_to == Some(1))
                     {
                         let right_register = inst.operands[1].virtual_register;
-                        if let Some(&raw_cnt) = masked_mod64
+                        if let Some(&unmasked_count) = facts
+                            .masked_mod64
                             .get(&right_register)
                             .or_else(|| global_masked_mod64.get(&right_register))
-                            && !multi_def_vregs.contains(&raw_cnt)
+                            && !multi_def_vregs.contains(&unmasked_count)
                         {
-                            inst.operands[1].virtual_register = raw_cnt;
-                            *rewritten = true;
-                            if let Some(&(mask_b, _)) = mask6_defs.get(&right_register)
-                                && mask_b == b_idx
+                            inst.operands[1].virtual_register = unmasked_count;
+                            *rewriter.rewritten = true;
+                            if let Some(&(mask_block_index, _)) = mask6_defs.get(&right_register)
+                                && mask_block_index == block_index
                             {
-                                folded_mask6_into.insert_first(right_register, (b_idx, i_idx));
+                                folded_mask6_into
+                                    .insert_first(right_register, (block_index, instruction_index));
                             }
                         }
                     }
@@ -2674,10 +1870,7 @@ pub(super) fn fold_rows(
                             operand.access,
                             RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
                         ) {
-                            consts.remove(&operand.virtual_register);
-                            clean_bits.remove(&operand.virtual_register);
-                            masked_mod64.remove(&operand.virtual_register);
-                            linear_offset.remove(&operand.virtual_register);
+                            facts.clear_destination(operand.virtual_register);
                         }
                     }
                 })();
@@ -2707,23 +1900,25 @@ pub(super) fn fold_rows(
             } else if matches!(output.kind, SelectedInstructionKind::CopyI64)
                 && output.operands.len() == 2
             {
-                let src = output.operands[0].virtual_register;
-                let dst = output.operands[1].virtual_register;
-                if !consts.contains_key(&src) && !global_consts.contains_key(&src) {
-                    cross_block_copy_dsts.insert(dst.0);
+                let source = output.operands[0].virtual_register;
+                let destination = output.operands[1].virtual_register;
+                if !facts.consts.contains_key(&source) && !global_consts.contains_key(&source) {
+                    cross_block_copy_dsts.insert(destination.0);
                 }
             } else if !outcome.has_const_branch_candidate
                 && matches!(output.kind, SelectedInstructionKind::CompareI64)
                 && output.operands.len() == 2
             {
-                let lhs = output.operands[0].virtual_register;
-                let rhs = output.operands[1].virtual_register;
-                let lhs_c = consts.contains_key(&lhs) || global_consts.contains_key(&lhs);
-                let rhs_c = consts.contains_key(&rhs) || global_consts.contains_key(&rhs);
-                if lhs_c && rhs_c {
+                let left_register = output.operands[0].virtual_register;
+                let right_register = output.operands[1].virtual_register;
+                let left_is_const = facts.consts.contains_key(&left_register)
+                    || global_consts.contains_key(&left_register);
+                let right_is_const = facts.consts.contains_key(&right_register)
+                    || global_consts.contains_key(&right_register);
+                if left_is_const && right_is_const {
                     outcome.has_const_branch_candidate = true;
                 } else {
-                    deferred_const_compares.push((lhs, Some(rhs)));
+                    deferred_const_compares.push((left_register, Some(right_register)));
                 }
             } else if !outcome.has_const_branch_candidate
                 && matches!(
@@ -2733,11 +1928,13 @@ pub(super) fn fold_rows(
                 )
                 && output.operands.len() == 1
             {
-                let lhs = output.operands[0].virtual_register;
-                if consts.contains_key(&lhs) || global_consts.contains_key(&lhs) {
+                let left_register = output.operands[0].virtual_register;
+                if facts.consts.contains_key(&left_register)
+                    || global_consts.contains_key(&left_register)
+                {
                     outcome.has_const_branch_candidate = true;
                 } else {
-                    deferred_const_compares.push((lhs, None));
+                    deferred_const_compares.push((left_register, None));
                 }
             } else if let SelectedInstructionKind::ShiftLeftI64Immediate { shift } = output.kind {
                 if (1..=63).contains(&shift) {
@@ -2781,27 +1978,27 @@ pub(super) fn fold_rows(
         if saw_split_store && saw_forward_load {
             outcome.has_split_store_block = true;
         }
-        if let Some((cmp_idx, lhs_const, right_register, new_kind, new_key, new_row)) =
+        if let Some((compare_index, lhs_const, right_register, new_kind, new_key, new_row)) =
             pending_commuted_compare
             && commute_branch_for_swapped_compare(
                 &mut block.terminator,
-                &block.instructions[cmp_idx].implicit_defs,
+                &block.instructions[compare_index].implicit_defs,
             )
         {
-            let comparison_instruction = &mut block.instructions[cmp_idx];
+            let comparison_instruction = &mut block.instructions[compare_index];
             let reads = use_count
                 .get_mut(lhs_const.0)
                 .expect("commuted left operand");
             *reads -= 1;
             if const_defs.contains_key(&lhs_const) {
-                folded_into.insert_first(lhs_const, (b_idx, cmp_idx));
+                folded_into.insert_first(lhs_const, (block_index, compare_index));
             }
             comparison_instruction.kind = new_kind;
             comparison_instruction.constraint = new_key;
             comparison_instruction.operands = make_operands(new_row, &[right_register]).into();
-            comparison_instruction.implicit_uses = (new_row.implicit_uses).as_slice().into();
-            comparison_instruction.implicit_defs = (new_row.implicit_defs).as_slice().into();
-            comparison_instruction.clobbers = (new_row.clobbers).as_slice().into();
+            comparison_instruction.implicit_uses = new_row.implicit_uses.as_slice().into();
+            comparison_instruction.implicit_defs = new_row.implicit_defs.as_slice().into();
+            comparison_instruction.clobbers = new_row.clobbers.as_slice().into();
             outcome.mutated = true;
         }
         let term_inst = terminator_instruction(&block.terminator);
@@ -2816,11 +2013,11 @@ pub(super) fn fold_rows(
             )
             && term_inst.operands.len() == 1
         {
-            let reg = term_inst.operands[0].virtual_register;
-            if consts.contains_key(&reg) || global_consts.contains_key(&reg) {
+            let register = term_inst.operands[0].virtual_register;
+            if facts.consts.contains_key(&register) || global_consts.contains_key(&register) {
                 outcome.has_const_branch_candidate = true;
             } else {
-                deferred_const_compares.push((reg, None));
+                deferred_const_compares.push((register, None));
             }
         }
     }

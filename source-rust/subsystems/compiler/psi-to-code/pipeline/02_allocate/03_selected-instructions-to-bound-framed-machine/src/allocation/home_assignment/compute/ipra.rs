@@ -835,7 +835,6 @@ impl IpraClobberTable {
         context: &IpraContext,
         private_windows_x64: bool,
     ) -> Option<Vec<RegisterUnitId>> {
-        let model = physical.model();
         let max_reg_id = function
             .virtual_registers
             .iter()
@@ -854,71 +853,31 @@ impl IpraClobberTable {
         for block in &function.blocks {
             let term = terminator_instruction(&block.terminator);
             for instruction in block.instructions.iter().chain(std::iter::once(term)) {
-                // 1. Explicit operand writes (Def / UseDef) resolved to physical units.
-                for operand in &instruction.operands {
-                    if !matches!(
-                        operand.access,
-                        RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
-                    ) {
-                        continue;
-                    }
-                    let assigned_view = home_of
-                        .get(operand.virtual_register.0 as usize)
-                        .copied()
-                        .flatten()
-                        .and_then(|view_id| model.views.get(usize::from(view_id.0)));
-                    let fixed_view = operand
-                        .fixed_view
-                        .and_then(|view_id| model.views.get(usize::from(view_id.0)));
-                    // Fail closed if a written operand has neither a valid assigned home
-                    // nor a valid fixed view; callers must fall back to full ABI clobbers.
-                    if assigned_view.is_none() && fixed_view.is_none() {
-                        return None;
-                    }
-                    if let Some(view) = assigned_view {
-                        clobbered.extend_slice(&view.units);
-                        clobbered.extend_slice(&view.write_units);
-                    }
-                    if let Some(view) = fixed_view {
-                        clobbered.extend_slice(&view.units);
-                        clobbered.extend_slice(&view.write_units);
-                    }
-                }
-                // 2. Implicit definitions of the instruction.
-                clobbered.extend_slice(&instruction.implicit_defs);
-                // 3. Instruction clobbers: narrow direct internal calls to finalized
-                //    callees; keep all other clobbers (FFI, indirect, recursive, ALU) intact.
-                if let Some(callee_id) = instruction.kind.machine_callee()
-                    && let Some(callee_clobbers) = self.get(callee_id)
-                {
-                    clobbered.extend_slice(callee_clobbers);
-                    extended_argument_writes(&mut clobbered, instruction, physical);
-                    for &unit in &instruction.clobbers {
-                        if !context.is_allocatable_unit(unit) {
-                            clobbered.insert(unit);
-                        }
-                    }
-                } else {
-                    clobbered.extend_slice(&instruction.clobbers);
+                if !record_instruction_clobbers(
+                    &mut clobbered,
+                    self,
+                    physical,
+                    context,
+                    instruction,
+                    |virtual_register| home_of.get(virtual_register.0 as usize).copied().flatten(),
+                ) {
+                    return None;
                 }
             }
         }
 
-        // 4. Target frame-protocol / veneer scratch registers (AArch64 x16/x17).
-        clobbered.union_with(&context.frame_scratch_units);
-
-        // 5. Subtract ABI callee-saved units: any callee-saved unit written by
-        //    `func` is saved in its prologue and restored in its epilogue.
         if private_windows_x64 {
             let units = register_environment::private_x64_saved_units(physical)?;
             let mut preserved = UnitBitSet::default();
             preserved.extend_slice(units);
-            clobbered.subtract(&preserved);
+            Some(finalize_clobbered_units(clobbered, context, &preserved))
         } else {
-            clobbered.subtract(&context.callee_saved);
+            Some(finalize_clobbered_units(
+                clobbered,
+                context,
+                &context.callee_saved,
+            ))
         }
-
-        Some(clobbered.to_sorted_vec())
     }
 
     /// Computes and records the exact physical register units clobbered by an
@@ -942,6 +901,78 @@ impl IpraClobberTable {
             None => self.remove(function.machine),
         }
     }
+}
+
+/// Records physical register units clobbered by one instruction into `clobbered`.
+/// Returns `false` (fail closed) if a written operand has neither a valid assigned
+/// home nor a valid fixed view.
+#[inline]
+fn record_instruction_clobbers(
+    clobbered: &mut UnitBitSet,
+    table: &IpraClobberTable,
+    physical: &ValidatedPhysicalRegisterModel,
+    context: &IpraContext,
+    instruction: &selected_instructions::SelectedInstruction,
+    lookup_home: impl Fn(selected_instructions::VirtualRegisterId) -> Option<RegisterViewId>,
+) -> bool {
+    let model = physical.model();
+    // 1. Explicit operand writes (Def / UseDef) resolved to physical units.
+    for operand in &instruction.operands {
+        if !matches!(
+            operand.access,
+            RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+        ) {
+            continue;
+        }
+        let assigned_view = lookup_home(operand.virtual_register)
+            .and_then(|view_id| model.views.get(usize::from(view_id.0)));
+        let fixed_view = operand
+            .fixed_view
+            .and_then(|view_id| model.views.get(usize::from(view_id.0)));
+        // Fail closed if a written operand has neither a valid assigned home
+        // nor a valid fixed view; callers must fall back to full ABI clobbers.
+        if assigned_view.is_none() && fixed_view.is_none() {
+            return false;
+        }
+        if let Some(view) = assigned_view {
+            clobbered.extend_slice(&view.units);
+            clobbered.extend_slice(&view.write_units);
+        }
+        if let Some(view) = fixed_view {
+            clobbered.extend_slice(&view.units);
+            clobbered.extend_slice(&view.write_units);
+        }
+    }
+    // 2. Implicit definitions of the instruction.
+    clobbered.extend_slice(&instruction.implicit_defs);
+    // 3. Instruction clobbers: narrow direct internal calls to finalized
+    //    callees; keep all other clobbers (FFI, indirect, recursive, ALU) intact.
+    if let Some(callee_id) = instruction.kind.machine_callee()
+        && let Some(callee_clobbers) = table.get(callee_id)
+    {
+        clobbered.extend_slice(callee_clobbers);
+        extended_argument_writes(clobbered, instruction, physical);
+        for &unit in &instruction.clobbers {
+            if !context.is_allocatable_unit(unit) {
+                clobbered.insert(unit);
+            }
+        }
+    } else {
+        clobbered.extend_slice(&instruction.clobbers);
+    }
+    true
+}
+
+/// Adds target frame-protocol / veneer scratch registers (AArch64 `x16`/`x17`)
+/// and subtracts ABI callee-saved units preserved by the callee's prologue/epilogue.
+fn finalize_clobbered_units(
+    mut clobbered: UnitBitSet,
+    context: &IpraContext,
+    preserved: &UnitBitSet,
+) -> Vec<RegisterUnitId> {
+    clobbered.union_with(&context.frame_scratch_units);
+    clobbered.subtract(preserved);
+    clobbered.to_sorted_vec()
 }
 
 /// Incremental IPRA clobber accumulator driven by the fused Stage-06 sweep,
@@ -987,59 +1018,34 @@ impl<'a> StreamedIpraClobberAcc<'a> {
         if self.failed {
             return;
         }
-        let model = self.physical.model();
-        for operand in &instruction.operands {
-            if !matches!(
-                operand.access,
-                RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
-            ) {
-                continue;
-            }
-            let assigned_view = home_of
-                .get(operand.virtual_register.0 as usize)
-                .copied()
-                .flatten()
-                .and_then(|(_, view_id)| model.views.get(usize::from(view_id.0)));
-            let fixed_view = operand
-                .fixed_view
-                .and_then(|view_id| model.views.get(usize::from(view_id.0)));
-            if assigned_view.is_none() && fixed_view.is_none() {
-                self.failed = true;
-                return;
-            }
-            if let Some(view) = assigned_view {
-                self.clobbered.extend_slice(&view.units);
-                self.clobbered.extend_slice(&view.write_units);
-            }
-            if let Some(view) = fixed_view {
-                self.clobbered.extend_slice(&view.units);
-                self.clobbered.extend_slice(&view.write_units);
-            }
-        }
-        self.clobbered.extend_slice(&instruction.implicit_defs);
-        if let Some(callee_id) = instruction.kind.machine_callee()
-            && let Some(callee_clobbers) = self.table.get(callee_id)
-        {
-            self.clobbered.extend_slice(callee_clobbers);
-            extended_argument_writes(&mut self.clobbered, instruction, self.physical);
-            for &unit in &instruction.clobbers {
-                if !self.context.is_allocatable_unit(unit) {
-                    self.clobbered.insert(unit);
-                }
-            }
-        } else {
-            self.clobbered.extend_slice(&instruction.clobbers);
+        if !record_instruction_clobbers(
+            &mut self.clobbered,
+            self.table,
+            self.physical,
+            self.context,
+            instruction,
+            |virtual_register| {
+                home_of
+                    .get(virtual_register.0 as usize)
+                    .copied()
+                    .flatten()
+                    .map(|(_, view_id)| view_id)
+            },
+        ) {
+            self.failed = true;
         }
     }
 
-    pub(crate) fn finish(mut self) -> Option<Vec<RegisterUnitId>> {
+    pub(crate) fn finish(self) -> Option<Vec<RegisterUnitId>> {
         if self.failed {
             return None;
         }
         let preserved = self.preserved?;
-        self.clobbered.union_with(&self.context.frame_scratch_units);
-        self.clobbered.subtract(preserved);
-        Some(self.clobbered.to_sorted_vec())
+        Some(finalize_clobbered_units(
+            self.clobbered,
+            self.context,
+            preserved,
+        ))
     }
 }
 

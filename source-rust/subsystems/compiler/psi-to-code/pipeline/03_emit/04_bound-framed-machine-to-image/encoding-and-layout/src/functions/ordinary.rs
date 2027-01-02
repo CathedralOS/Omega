@@ -40,28 +40,71 @@ pub(crate) use encoding_admission::layout::geometry::{
 
 const NO_BLOCK: u32 = u32::MAX;
 
-enum BlockPositionLookup<'a> {
+trait BlockIdSlice {
+    fn block_count(&self) -> usize;
+    fn block_id_at(&self, index: usize) -> selected_instructions::SelectedBlockId;
+}
+
+impl BlockIdSlice for [EncodedLayoutBlock] {
+    #[inline]
+    fn block_count(&self) -> usize {
+        self.len()
+    }
+
+    #[inline]
+    fn block_id_at(&self, index: usize) -> selected_instructions::SelectedBlockId {
+        self[index].id
+    }
+}
+
+impl BlockIdSlice for Vec<EncodedLayoutBlock> {
+    #[inline]
+    fn block_count(&self) -> usize {
+        self.len()
+    }
+
+    #[inline]
+    fn block_id_at(&self, index: usize) -> selected_instructions::SelectedBlockId {
+        self[index].id
+    }
+}
+
+impl BlockIdSlice for selected_instructions::SelectedBlocks {
+    #[inline]
+    fn block_count(&self) -> usize {
+        self.len()
+    }
+
+    #[inline]
+    fn block_id_at(&self, index: usize) -> selected_instructions::SelectedBlockId {
+        self[index].id
+    }
+}
+
+enum BlockPositionLookup<'a, B: BlockIdSlice + ?Sized> {
     Dense(u32),
-    DirectSorted(&'a [EncodedLayoutBlock]),
+    DirectSorted(&'a B),
     SortedIndex(arena::DirectProbeTable<u32, u32>),
 }
 
-impl<'a> BlockPositionLookup<'a> {
-    fn build(blocks: &'a [EncodedLayoutBlock]) -> Option<Self> {
-        let count_u32 = blocks.len() as u32;
+impl<'a, B: BlockIdSlice + ?Sized> BlockPositionLookup<'a, B> {
+    fn build(blocks: &'a B) -> Option<Self> {
+        let block_count = blocks.block_count();
+        let count_u32 = block_count as u32;
         let mut is_dense = true;
         let mut is_strictly_sorted = true;
-        let mut prev_id = None;
-        for (position, block) in blocks.iter().enumerate() {
-            if block.id.0 as usize != position {
+        let mut previous_id = None;
+        for position in 0..block_count {
+            let block_id = blocks.block_id_at(position);
+            if block_id.0 as usize != position {
                 is_dense = false;
             }
-            if let Some(prev) = prev_id
-                && block.id <= prev
+            if let Some(previous) = previous_id
+                && block_id <= previous
             {
                 is_strictly_sorted = false;
             }
-            prev_id = Some(block.id);
+            previous_id = Some(block_id);
         }
         if is_dense {
             return Some(Self::Dense(count_u32));
@@ -69,9 +112,10 @@ impl<'a> BlockPositionLookup<'a> {
         if is_strictly_sorted {
             return Some(Self::DirectSorted(blocks));
         }
-        let mut positions = arena::DirectProbeTable::with_capacity(blocks.len());
-        for (position, block) in blocks.iter().enumerate() {
-            if positions.insert(block.id.0, position as u32).is_some() {
+        let mut positions = arena::DirectProbeTable::with_capacity(block_count);
+        for position in 0..block_count {
+            let block_id = blocks.block_id_at(position);
+            if positions.insert(block_id.0, position as u32).is_some() {
                 return None;
             }
         }
@@ -85,10 +129,19 @@ impl<'a> BlockPositionLookup<'a> {
                 let index = identity.0;
                 (index < *count_u32).then_some(index)
             }
-            Self::DirectSorted(blocks) => blocks
-                .binary_search_by_key(&identity, |block| block.id)
-                .ok()
-                .map(|position| position as u32),
+            Self::DirectSorted(blocks) => {
+                let mut low = 0usize;
+                let mut high = blocks.block_count();
+                while low < high {
+                    let mid = low + (high - low) / 2;
+                    match blocks.block_id_at(mid).cmp(&identity) {
+                        std::cmp::Ordering::Equal => return Some(mid as u32),
+                        std::cmp::Ordering::Less => low = mid + 1,
+                        std::cmp::Ordering::Greater => high = mid,
+                    }
+                }
+                None
+            }
             Self::SortedIndex(positions) => positions.get(identity.0),
         }
     }
@@ -590,46 +643,82 @@ fn layout_into(
     })
 }
 
-fn resolve_row(
-    context: &RowResolutionContext<'_>,
+type ResolvedRowPayload = (
+    machine_code::InstructionBytes,
+    Option<std::sync::Arc<ResolvedBranchEvidence>>,
+    Option<std::sync::Arc<SelectedFormInternalMachineFixup>>,
+    Option<std::sync::Arc<SelectedFormNormalizedForeignCallFixup>>,
+    Option<std::sync::Arc<SelectedFormImageAddressFixup>>,
+);
+
+enum BranchTerminatorView {
+    Jump {
+        instruction_id: selected_instructions::SelectedInstructionId,
+        target_edge: Option<semantic_vocabulary::EdgeId>,
+        successor_block: selected_instructions::SelectedBlockId,
+    },
+    Conditional {
+        predicate: machine_code::ResolvedConditionalBranchPredicate,
+        instruction_id: selected_instructions::SelectedInstructionId,
+        when_taken_edge: Option<semantic_vocabulary::EdgeId>,
+        when_taken_block: selected_instructions::SelectedBlockId,
+        when_fallthrough_edge: Option<semantic_vocabulary::EdgeId>,
+        when_fallthrough_block: selected_instructions::SelectedBlockId,
+    },
+    Other,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn resolve_row_core(
+    architecture: Architecture,
+    instruction_id: selected_instructions::SelectedInstructionId,
+    instruction_offset: u64,
     pre: &SelectedFormEncodingRow,
     encoded: &SelectedFormEncodedRowStore,
+    internal_callee: impl FnOnce() -> Option<semantic_vocabulary::MachineId>,
+    foreign_call: impl FnOnce() -> Option<(semantic_vocabulary::BoundaryMachineId, u32)>,
+    image_address_reference: impl FnOnce() -> Result<
+        selected_instructions::SelectedImageAddressReference,
+        Error,
+    >,
+    resolve_branch: impl FnOnce(
+        &machine_code::EncodedControlAlternatives,
+        &mut BranchEffectsInternTable,
+        &mut BranchReadsInternTable,
+    ) -> Result<
+        (
+            machine_code::InstructionBytes,
+            Option<std::sync::Arc<ResolvedBranchEvidence>>,
+        ),
+        Error,
+    >,
     branch_effects: &mut BranchEffectsInternTable,
     branch_reads: &mut BranchReadsInternTable,
-) -> Result<
-    (
-        machine_code::InstructionBytes,
-        Option<std::sync::Arc<ResolvedBranchEvidence>>,
-        Option<std::sync::Arc<SelectedFormInternalMachineFixup>>,
-        Option<std::sync::Arc<SelectedFormNormalizedForeignCallFixup>>,
-        Option<std::sync::Arc<SelectedFormImageAddressFixup>>,
-    ),
-    Error,
-> {
-    let RowResolutionContext {
-        architecture,
-        instruction,
-        instruction_offset,
-        ..
-    } = *context;
+) -> Result<ResolvedRowPayload, Error> {
+    match pre.machine_disposition {
+        SelectedFormMachineDisposition::RetainedV1 => {}
+        SelectedFormMachineDisposition::Aarch64ElidedCompareI64ZeroV1 { .. }
+        | SelectedFormMachineDisposition::Aarch64FusedBranchNonZeroToCbnzV1 { .. }
+        | SelectedFormMachineDisposition::Aarch64ElidedSameViewCopyI64V1 { .. } => {
+            return unexpected(instruction_id);
+        }
+    }
     let bytes = encoded.bytes(pre.code);
-    match (&pre.machine_disposition, &pre.state) {
-        (SelectedFormMachineDisposition::RetainedV1, SelectedFormEncodingState::Encoded) => Ok((
+    match &pre.state {
+        SelectedFormEncodingState::Encoded => Ok((
             machine_code::InstructionBytes::from_slice(bytes),
             None,
             None,
             None,
             None,
         )),
-        (
-            SelectedFormMachineDisposition::RetainedV1,
-            SelectedFormEncodingState::UnresolvedInternalMachineCall { fixup },
-        ) => Ok((
+        SelectedFormEncodingState::UnresolvedInternalMachineCall { fixup } => Ok((
             machine_code::InstructionBytes::from_slice(bytes),
             None,
-            Some(std::sync::Arc::new(validate_internal_fixup(
+            Some(std::sync::Arc::new(validate_internal_fixup_fields(
                 architecture,
-                instruction,
+                instruction_id,
+                internal_callee(),
                 instruction_offset,
                 bytes,
                 **fixup,
@@ -637,11 +726,19 @@ fn resolve_row(
             None,
             None,
         )),
-        (
-            SelectedFormMachineDisposition::RetainedV1,
-            SelectedFormEncodingState::UnresolvedNormalizedForeignCall { fixup },
-        ) => {
-            validate_foreign_fixup(architecture, instruction, instruction_offset, bytes, fixup)?;
+        SelectedFormEncodingState::UnresolvedNormalizedForeignCall { fixup } => {
+            let Some((boundary, ordinal)) = foreign_call() else {
+                return unexpected(instruction_id);
+            };
+            validate_foreign_fixup_fields(
+                architecture,
+                instruction_id,
+                boundary,
+                ordinal,
+                instruction_offset,
+                bytes,
+                fixup,
+            )?;
             Ok((
                 machine_code::InstructionBytes::from_slice(bytes),
                 None,
@@ -650,41 +747,68 @@ fn resolve_row(
                 None,
             ))
         }
-        (
-            SelectedFormMachineDisposition::RetainedV1,
-            SelectedFormEncodingState::UnresolvedImageAddress { fixup },
-        ) => Ok((
-            machine_code::InstructionBytes::from_slice(bytes),
-            None,
-            None,
-            None,
-            Some(std::sync::Arc::new(validate_image_address_fixup(
-                instruction,
-                bytes,
-                **fixup,
-            )?)),
-        )),
-        (
-            SelectedFormMachineDisposition::RetainedV1,
-            SelectedFormEncodingState::DeferredControl {
-                reason: DeferredControlEncodingReason::RequiresResolvedBranchLayout,
-                alternatives,
-            },
-        ) => resolve_branch(context, alternatives, branch_effects, branch_reads)
+        SelectedFormEncodingState::UnresolvedImageAddress { fixup } => {
+            let reference = image_address_reference()?;
+            Ok((
+                machine_code::InstructionBytes::from_slice(bytes),
+                None,
+                None,
+                None,
+                Some(std::sync::Arc::new(validate_image_address_fixup_fields(
+                    instruction_id,
+                    reference,
+                    bytes,
+                    **fixup,
+                )?)),
+            ))
+        }
+        SelectedFormEncodingState::DeferredControl {
+            reason: DeferredControlEncodingReason::RequiresResolvedBranchLayout,
+            alternatives,
+        } => resolve_branch(alternatives, branch_effects, branch_reads)
             .map(|(bytes, branch)| (bytes, branch, None, None, None)),
-        _ => unexpected(instruction.id),
     }
 }
 
-fn validate_image_address_fixup(
-    instruction: &EncodedLayoutRow,
-    bytes: &[u8],
-    fixup: SelectedFormImageAddressFixup,
-) -> Result<SelectedFormImageAddressFixup, Error> {
-    let EncodedLayoutOperation::ImageAddress { reference } = instruction.kind else {
-        return unexpected(instruction.id);
-    };
-    validate_image_address_fixup_fields(instruction.id, reference, bytes, fixup)
+fn resolve_row(
+    context: &RowResolutionContext<'_>,
+    pre: &SelectedFormEncodingRow,
+    encoded: &SelectedFormEncodedRowStore,
+    branch_effects: &mut BranchEffectsInternTable,
+    branch_reads: &mut BranchReadsInternTable,
+) -> Result<ResolvedRowPayload, Error> {
+    let RowResolutionContext {
+        architecture,
+        instruction,
+        instruction_offset,
+        ..
+    } = *context;
+    resolve_row_core(
+        architecture,
+        instruction.id,
+        instruction_offset,
+        pre,
+        encoded,
+        || instruction.kind.machine_callee(),
+        || {
+            if let EncodedLayoutOperation::NormalizedForeignCall { boundary, ordinal } =
+                instruction.kind
+            {
+                Some((boundary, ordinal))
+            } else {
+                None
+            }
+        },
+        || {
+            let EncodedLayoutOperation::ImageAddress { reference } = instruction.kind else {
+                return unexpected(instruction.id);
+            };
+            Ok(reference)
+        },
+        |alternatives, effects, reads| resolve_branch(context, alternatives, effects, reads),
+        branch_effects,
+        branch_reads,
+    )
 }
 
 fn validate_image_address_fixup_fields(
@@ -710,23 +834,6 @@ fn validate_image_address_fixup_fields(
         return unexpected(instruction_id);
     }
     Ok(fixup)
-}
-
-fn validate_internal_fixup(
-    architecture: Architecture,
-    instruction: &EncodedLayoutRow,
-    instruction_offset: u64,
-    bytes: &[u8],
-    fixup: SelectedFormInternalMachineFixup,
-) -> Result<SelectedFormInternalMachineFixup, Error> {
-    validate_internal_fixup_fields(
-        architecture,
-        instruction.id,
-        instruction.kind.machine_callee(),
-        instruction_offset,
-        bytes,
-        fixup,
-    )
 }
 
 fn validate_internal_fixup_fields(
@@ -773,28 +880,6 @@ fn validate_internal_fixup_fields(
         placeholder,
     )?;
     Ok(fixup)
-}
-
-fn validate_foreign_fixup(
-    architecture: Architecture,
-    instruction: &EncodedLayoutRow,
-    instruction_offset: u64,
-    bytes: &[u8],
-    fixup: &SelectedFormNormalizedForeignCallFixup,
-) -> Result<(), Error> {
-    let EncodedLayoutOperation::NormalizedForeignCall { boundary, ordinal } = instruction.kind
-    else {
-        return unexpected(instruction.id);
-    };
-    validate_foreign_fixup_fields(
-        architecture,
-        instruction.id,
-        boundary,
-        ordinal,
-        instruction_offset,
-        bytes,
-        fixup,
-    )
 }
 
 fn validate_foreign_fixup_fields(
@@ -952,6 +1037,198 @@ fn validate_callback_materializations_id(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
+fn resolve_branch_core(
+    architecture: Architecture,
+    source_block: selected_instructions::SelectedBlockId,
+    terminator: BranchTerminatorView,
+    instruction_id: selected_instructions::SelectedInstructionId,
+    instruction_offset: u64,
+    machine: &selected_instructions::MachineAlternative,
+    alternatives: &machine_code::EncodedControlAlternatives,
+    is_elided: bool,
+    elided_jump_target: Option<selected_instructions::SelectedBlockId>,
+    widened: bool,
+    resolve_trampoline_offset: impl Fn(
+        selected_instructions::SelectedBlockId,
+    ) -> Option<(selected_instructions::SelectedBlockId, u64)>,
+    direct_block_offset: impl Fn(selected_instructions::SelectedBlockId) -> Option<u64>,
+    branch_effects: &mut BranchEffectsInternTable,
+    branch_reads: &mut BranchReadsInternTable,
+) -> Result<
+    (
+        machine_code::InstructionBytes,
+        Option<std::sync::Arc<ResolvedBranchEvidence>>,
+    ),
+    Error,
+> {
+    match terminator {
+        BranchTerminatorView::Jump {
+            instruction_id: jump_id,
+            target_edge,
+            successor_block,
+        } => {
+            if jump_id != instruction_id {
+                return unexpected(instruction_id);
+            }
+            let (target_block, target_offset) = if let Some(elided_target) = elided_jump_target {
+                let offset = direct_block_offset(elided_target)
+                    .ok_or(Error::BranchFallthroughMismatch(instruction_id))?;
+                (elided_target, offset)
+            } else {
+                resolve_trampoline_offset(successor_block)
+                    .ok_or(Error::BranchFallthroughMismatch(instruction_id))?
+            };
+            let encoded = &alternatives.baseline;
+            if encoded.alternative != machine.key {
+                return Err(Error::AlternativeMismatch(instruction_id));
+            }
+            if encoded.footprint.encoded != machine.encoded {
+                return unexpected(instruction_id);
+            }
+            let effects = intern_effects(branch_effects, &encoded.footprint.encoded);
+            if is_elided {
+                if target_offset != instruction_offset {
+                    return Err(Error::BranchFallthroughMismatch(instruction_id));
+                }
+                return Ok((
+                    machine_code::InstructionBytes::empty(),
+                    Some(std::sync::Arc::new(ResolvedBranchEvidence::Jump(
+                        ResolvedJumpEvidence {
+                            source_block,
+                            target_edge,
+                            target_block,
+                            target_offset,
+                            byte_displacement: 0,
+                            decoded_effects: effects,
+                        },
+                    ))),
+                ));
+            }
+            // x86-64 PC-relative displacements measure from the end of the branch;
+            // AArch64 displacements measure from the branch instruction's own offset.
+            let instruction_displacement = byte_displacement(target_offset, instruction_offset)?;
+            let displacement = match architecture {
+                Architecture::X86_64 => byte_displacement(
+                    target_offset,
+                    instruction_offset
+                        .checked_add(encoded.bytes.len() as u64)
+                        .ok_or(Error::OffsetOverflow)?,
+                )?,
+                Architecture::Aarch64 => instruction_displacement,
+                Architecture::Riscv64
+                | Architecture::Alpha
+                | Architecture::Wasm32
+                | Architecture::Wasm64 => {
+                    return Err(Error::UnexpectedEncodingState(instruction_id));
+                }
+            };
+            let bytes = encoded
+                .patch(instruction_displacement)
+                .map_err(|_| Error::UnexpectedEncodingState(instruction_id))?;
+            if !declared_size_matches(machine.size, bytes.len() as u64) {
+                return unexpected(instruction_id);
+            }
+            Ok((
+                machine_code::InstructionBytes::from_vec(bytes),
+                Some(std::sync::Arc::new(ResolvedBranchEvidence::Jump(
+                    ResolvedJumpEvidence {
+                        source_block,
+                        target_edge,
+                        target_block,
+                        target_offset,
+                        byte_displacement: displacement,
+                        decoded_effects: effects,
+                    },
+                ))),
+            ))
+        }
+        BranchTerminatorView::Conditional {
+            predicate,
+            instruction_id: terminator_id,
+            when_taken_edge,
+            when_taken_block,
+            when_fallthrough_edge,
+            when_fallthrough_block,
+        } => {
+            if terminator_id != instruction_id {
+                return unexpected(instruction_id);
+            }
+            if machine.key.family != conditional_branch_family(predicate) {
+                return Err(Error::AlternativeMismatch(instruction_id));
+            }
+            let (taken_block, taken_offset) = resolve_trampoline_offset(when_taken_block)
+                .ok_or(Error::BranchFallthroughMismatch(instruction_id))?;
+            let fallthrough_offset = direct_block_offset(when_fallthrough_block)
+                .ok_or(Error::BranchFallthroughMismatch(instruction_id))?;
+            let encoded = if widened {
+                alternatives
+                    .widened
+                    .as_ref()
+                    .ok_or(Error::UnexpectedEncodingState(instruction_id))?
+            } else {
+                &alternatives.baseline
+            };
+            let byte_count =
+                u64::try_from(encoded.bytes.len()).map_err(|_| Error::OffsetOverflow)?;
+            let branch_end = instruction_offset
+                .checked_add(byte_count)
+                .ok_or(Error::OffsetOverflow)?;
+            if fallthrough_offset != branch_end {
+                return Err(Error::BranchFallthroughMismatch(instruction_id));
+            }
+            // x86-64 PC-relative displacements measure from the end of the branch;
+            // AArch64 displacements measure from the branch instruction's own offset.
+            let instruction_displacement = byte_displacement(taken_offset, instruction_offset)?;
+            let displacement = match architecture {
+                Architecture::X86_64 => byte_displacement(taken_offset, branch_end)?,
+                Architecture::Aarch64 => instruction_displacement,
+                Architecture::Riscv64
+                | Architecture::Alpha
+                | Architecture::Wasm32
+                | Architecture::Wasm64 => {
+                    return Err(Error::UnexpectedEncodingState(instruction_id));
+                }
+            };
+            if encoded.alternative != machine.key {
+                return Err(Error::AlternativeMismatch(instruction_id));
+            }
+            let bytes = encoded
+                .patch(instruction_displacement)
+                .map_err(|_| Error::UnexpectedEncodingState(instruction_id))?;
+            if encoded.footprint.encoded != machine.encoded {
+                return Err(Error::BranchEffectsMismatch(instruction_id));
+            }
+            let register_reads = intern_reads(branch_reads, &encoded.footprint.register_reads);
+            let effects = intern_effects(branch_effects, &encoded.footprint.encoded);
+            if u64::try_from(bytes.len()).ok() != Some(byte_count)
+                || !declared_size_matches(machine.size, byte_count)
+            {
+                return Err(Error::BranchSizeMismatch(instruction_id));
+            }
+            Ok((
+                machine_code::InstructionBytes::from_vec(bytes),
+                Some(std::sync::Arc::new(ResolvedBranchEvidence::Conditional(
+                    ResolvedConditionalBranchEvidence {
+                        predicate,
+                        source_block,
+                        when_taken_edge,
+                        when_taken_block: taken_block,
+                        when_taken_offset: taken_offset,
+                        when_fallthrough_edge,
+                        when_fallthrough_block,
+                        when_fallthrough_offset: fallthrough_offset,
+                        byte_displacement: displacement,
+                        decoded_register_reads: register_reads,
+                        decoded_effects: effects,
+                    },
+                ))),
+            ))
+        }
+        BranchTerminatorView::Other => unexpected(instruction_id),
+    }
+}
+
 fn resolve_branch(
     context: &RowResolutionContext<'_>,
     alternatives: &machine_code::EncodedControlAlternatives,
@@ -974,232 +1251,56 @@ fn resolve_branch(
         machine,
         widened,
     } = *context;
-    if let EncodedLayoutTerminator::Jump {
+    let terminator = if let EncodedLayoutTerminator::Jump {
         instruction: jump,
         successor,
     } = &block.terminator
     {
-        if jump.id != instruction.id {
-            return unexpected(instruction.id);
+        BranchTerminatorView::Jump {
+            instruction_id: jump.id,
+            target_edge: successor.psi_edge,
+            successor_block: successor.block,
         }
-        let target_block = branches
-            .elided_jump_target(instruction.id)
-            .unwrap_or_else(|| branches.resolve(successor.block));
-        let target_offset = *block_offsets
-            .get(target_block)
-            .ok_or(Error::BranchFallthroughMismatch(instruction.id))?;
-        let encoded = &alternatives.baseline;
-        if encoded.alternative != machine.key {
-            return Err(Error::AlternativeMismatch(instruction.id));
-        }
-        if encoded.footprint.encoded != machine.encoded {
-            return unexpected(instruction.id);
-        }
-        let effects = intern_effects(branch_effects, &encoded.footprint.encoded);
-        if branches.is_elided(instruction.id) {
-            if target_offset != instruction_offset {
-                return Err(Error::BranchFallthroughMismatch(instruction.id));
-            }
-            return Ok((
-                machine_code::InstructionBytes::empty(),
-                Some(std::sync::Arc::new(ResolvedBranchEvidence::Jump(
-                    ResolvedJumpEvidence {
-                        source_block: block.id,
-                        target_edge: successor.psi_edge,
-                        target_block,
-                        target_offset,
-                        byte_displacement: 0,
-                        decoded_effects: effects,
-                    },
-                ))),
-            ));
-        }
-        // x86-64 PC-relative displacements measure from the end of the branch;
-        // AArch64 displacements measure from the branch instruction's own offset.
-        let instruction_disp = byte_displacement(target_offset, instruction_offset)?;
-        let displacement = match architecture {
-            Architecture::X86_64 => byte_displacement(
-                target_offset,
-                instruction_offset
-                    .checked_add(encoded.bytes.len() as u64)
-                    .ok_or(Error::OffsetOverflow)?,
-            )?,
-            Architecture::Aarch64 => instruction_disp,
-            Architecture::Riscv64
-            | Architecture::Alpha
-            | Architecture::Wasm32
-            | Architecture::Wasm64 => {
-                return Err(Error::UnexpectedEncodingState(instruction.id));
-            }
-        };
-        let bytes = encoded
-            .patch(instruction_disp)
-            .map_err(|_| Error::UnexpectedEncodingState(instruction.id))?;
-        if !declared_size_matches(machine.size, bytes.len() as u64) {
-            return unexpected(instruction.id);
-        }
-        return Ok((
-            machine_code::InstructionBytes::from_vec(bytes),
-            Some(std::sync::Arc::new(ResolvedBranchEvidence::Jump(
-                ResolvedJumpEvidence {
-                    source_block: block.id,
-                    target_edge: successor.psi_edge,
-                    target_block,
-                    target_offset,
-                    byte_displacement: displacement,
-                    decoded_effects: effects,
-                },
-            ))),
-        ));
-    }
-    let Some(descriptor) = conditional_branch_descriptor(block) else {
-        return unexpected(instruction.id);
-    };
-    let ConditionalBranchDescriptor {
+    } else if let Some(ConditionalBranchDescriptor {
         predicate,
         terminator,
         when_taken,
         when_fallthrough,
-    } = descriptor;
-    if terminator.id != instruction.id {
-        return unexpected(instruction.id);
-    }
-    if machine.key.family != conditional_branch_family(predicate) {
-        return Err(Error::AlternativeMismatch(instruction.id));
-    }
-    let taken_block = branches.resolve(when_taken.block);
-    let taken_offset = *block_offsets
-        .get(taken_block)
-        .ok_or(Error::BranchFallthroughMismatch(instruction.id))?;
-    let fallthrough_offset = *block_offsets
-        .get(when_fallthrough.block)
-        .ok_or(Error::BranchFallthroughMismatch(instruction.id))?;
-    let encoded = if widened {
-        alternatives
-            .widened
-            .as_ref()
-            .ok_or(Error::UnexpectedEncodingState(instruction.id))?
-    } else {
-        &alternatives.baseline
-    };
-    let byte_count = u64::try_from(encoded.bytes.len()).map_err(|_| Error::OffsetOverflow)?;
-    let branch_end = instruction_offset
-        .checked_add(byte_count)
-        .ok_or(Error::OffsetOverflow)?;
-    if fallthrough_offset != branch_end {
-        return Err(Error::BranchFallthroughMismatch(instruction.id));
-    }
-    // x86-64 PC-relative displacements measure from the end of the branch;
-    // AArch64 displacements measure from the branch instruction's own offset.
-    let instruction_disp = byte_displacement(taken_offset, instruction_offset)?;
-    let displacement = match architecture {
-        Architecture::X86_64 => byte_displacement(taken_offset, branch_end)?,
-        Architecture::Aarch64 => instruction_disp,
-        Architecture::Riscv64
-        | Architecture::Alpha
-        | Architecture::Wasm32
-        | Architecture::Wasm64 => {
-            return Err(Error::UnexpectedEncodingState(instruction.id));
-        }
-    };
-
-    if encoded.alternative != machine.key {
-        return Err(Error::AlternativeMismatch(instruction.id));
-    }
-    let bytes = encoded
-        .patch(instruction_disp)
-        .map_err(|_| Error::UnexpectedEncodingState(instruction.id))?;
-    if encoded.footprint.encoded != machine.encoded {
-        return Err(Error::BranchEffectsMismatch(instruction.id));
-    }
-    let register_reads = intern_reads(branch_reads, &encoded.footprint.register_reads);
-    let effects = intern_effects(branch_effects, &encoded.footprint.encoded);
-    if u64::try_from(bytes.len()).ok() != Some(byte_count)
-        || !declared_size_matches(machine.size, byte_count)
+    }) = conditional_branch_descriptor(block)
     {
-        return Err(Error::BranchSizeMismatch(instruction.id));
-    }
-    Ok((
-        machine_code::InstructionBytes::from_vec(bytes),
-        Some(std::sync::Arc::new(ResolvedBranchEvidence::Conditional(
-            ResolvedConditionalBranchEvidence {
-                predicate,
-                source_block: block.id,
-                when_taken_edge: when_taken.psi_edge,
-                when_taken_block: taken_block,
-                when_taken_offset: taken_offset,
-                when_fallthrough_edge: when_fallthrough.psi_edge,
-                when_fallthrough_block: when_fallthrough.block,
-                when_fallthrough_offset: fallthrough_offset,
-                byte_displacement: displacement,
-                decoded_register_reads: register_reads,
-                decoded_effects: effects,
-            },
-        ))),
-    ))
-}
-
-enum SelectedBlockPositionLookup<'a> {
-    Dense(u32),
-    DirectSorted(&'a selected_instructions::SelectedBlocks),
-    SortedIndex(arena::DirectProbeTable<u32, u32>),
-}
-
-impl<'a> SelectedBlockPositionLookup<'a> {
-    fn build(blocks: &'a selected_instructions::SelectedBlocks) -> Option<Self> {
-        let count_u32 = blocks.len() as u32;
-        let mut is_dense = true;
-        let mut is_strictly_sorted = true;
-        let mut prev_id = None;
-        for (position, block) in blocks.iter().enumerate() {
-            if block.id.0 as usize != position {
-                is_dense = false;
-            }
-            if let Some(prev) = prev_id
-                && block.id <= prev
-            {
-                is_strictly_sorted = false;
-            }
-            prev_id = Some(block.id);
+        BranchTerminatorView::Conditional {
+            predicate,
+            instruction_id: terminator.id,
+            when_taken_edge: when_taken.psi_edge,
+            when_taken_block: when_taken.block,
+            when_fallthrough_edge: when_fallthrough.psi_edge,
+            when_fallthrough_block: when_fallthrough.block,
         }
-        if is_dense {
-            return Some(Self::Dense(count_u32));
-        }
-        if is_strictly_sorted {
-            return Some(Self::DirectSorted(blocks));
-        }
-        let mut positions = arena::DirectProbeTable::with_capacity(blocks.len());
-        for (position, block) in blocks.iter().enumerate() {
-            if positions.insert(block.id.0, position as u32).is_some() {
-                return None;
-            }
-        }
-        Some(Self::SortedIndex(positions))
-    }
-
-    #[inline]
-    fn get(&self, identity: selected_instructions::SelectedBlockId) -> Option<u32> {
-        match self {
-            Self::Dense(count_u32) => {
-                let index = identity.0;
-                (index < *count_u32).then_some(index)
-            }
-            Self::DirectSorted(blocks) => {
-                let mut low = 0usize;
-                let mut high = blocks.len();
-                while low < high {
-                    let mid = low + (high - low) / 2;
-                    match blocks[mid].id.cmp(&identity) {
-                        std::cmp::Ordering::Equal => return Some(mid as u32),
-                        std::cmp::Ordering::Less => low = mid + 1,
-                        std::cmp::Ordering::Greater => high = mid,
-                    }
-                }
-                None
-            }
-            Self::SortedIndex(positions) => positions.get(identity.0),
-        }
-    }
+    } else {
+        BranchTerminatorView::Other
+    };
+    resolve_branch_core(
+        architecture,
+        block.id,
+        terminator,
+        instruction.id,
+        instruction_offset,
+        machine,
+        alternatives,
+        branches.is_elided(instruction.id),
+        branches.elided_jump_target(instruction.id),
+        widened,
+        |target| {
+            let resolved = branches.resolve(target);
+            block_offsets
+                .get(resolved)
+                .copied()
+                .map(|offset| (resolved, offset))
+        },
+        |target| block_offsets.get(target).copied(),
+        branch_effects,
+        branch_reads,
+    )
 }
 
 struct SelectedConditionalBranch<'a> {
@@ -1658,7 +1759,7 @@ fn layout_selected_streamed_into(
     }
 
     // Multi-block path: derive canonical block order directly over `selected.blocks`.
-    let lookup = SelectedBlockPositionLookup::build(&selected.blocks).ok_or_else(invalid)?;
+    let lookup = BlockPositionLookup::build(&selected.blocks).ok_or_else(invalid)?;
     let entry = lookup.get(selected.entry_block).ok_or_else(invalid)?;
     let count_u32 = count as u32;
     scratch.blocks.clear();
@@ -2178,7 +2279,7 @@ fn layout_selected_streamed_into(
     ))
 }
 
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+#[allow(clippy::too_many_arguments)]
 fn resolve_selected_row(
     payloads: &selected_instructions::SelectedPayloads,
     architecture: Architecture,
@@ -2196,130 +2297,61 @@ fn resolve_selected_row(
     direct_block_offset: impl Fn(selected_instructions::SelectedBlockId) -> Option<u64>,
     branch_effects: &mut BranchEffectsInternTable,
     branch_reads: &mut BranchReadsInternTable,
-) -> Result<
-    (
-        machine_code::InstructionBytes,
-        Option<std::sync::Arc<ResolvedBranchEvidence>>,
-        Option<std::sync::Arc<SelectedFormInternalMachineFixup>>,
-        Option<std::sync::Arc<SelectedFormNormalizedForeignCallFixup>>,
-        Option<std::sync::Arc<SelectedFormImageAddressFixup>>,
-    ),
-    Error,
-> {
-    let bytes = encoded.bytes(pre.code);
-    match (&pre.machine_disposition, &pre.state) {
-        (SelectedFormMachineDisposition::RetainedV1, SelectedFormEncodingState::Encoded) => Ok((
-            machine_code::InstructionBytes::from_slice(bytes),
-            None,
-            None,
-            None,
-            None,
-        )),
-        (
-            SelectedFormMachineDisposition::RetainedV1,
-            SelectedFormEncodingState::UnresolvedInternalMachineCall { fixup },
-        ) => {
-            let callee = if matches!(
+) -> Result<ResolvedRowPayload, Error> {
+    resolve_row_core(
+        architecture,
+        instruction.id,
+        instruction_offset,
+        pre,
+        encoded,
+        || {
+            if matches!(
                 instruction.kind,
                 selected_instructions::selected_call_pattern!(..)
             ) {
                 instruction.kind.machine_callee()
             } else {
                 None
-            };
-            Ok((
-                machine_code::InstructionBytes::from_slice(bytes),
-                None,
-                Some(std::sync::Arc::new(validate_internal_fixup_fields(
-                    architecture,
-                    instruction.id,
-                    callee,
-                    instruction_offset,
-                    bytes,
-                    **fixup,
-                )?)),
-                None,
-                None,
-            ))
-        }
-        (
-            SelectedFormMachineDisposition::RetainedV1,
-            SelectedFormEncodingState::UnresolvedNormalizedForeignCall { fixup },
-        ) => {
-            let selected_instructions::SelectedInstructionKind::NormalizedForeignCall {
+            }
+        },
+        || {
+            if let selected_instructions::SelectedInstructionKind::NormalizedForeignCall {
                 boundary,
                 ordinal,
             } = instruction.kind
-            else {
-                return unexpected(instruction.id);
-            };
-            validate_foreign_fixup_fields(
-                architecture,
-                instruction.id,
-                boundary,
-                ordinal,
-                instruction_offset,
-                bytes,
-                fixup,
-            )?;
-            Ok((
-                machine_code::InstructionBytes::from_slice(bytes),
-                None,
-                None,
-                Some(std::sync::Arc::clone(fixup)),
-                None,
-            ))
-        }
-        (
-            SelectedFormMachineDisposition::RetainedV1,
-            SelectedFormEncodingState::UnresolvedImageAddress { fixup },
-        ) => {
+            {
+                Some((boundary, ordinal))
+            } else {
+                None
+            }
+        },
+        || {
             let selected_instructions::SelectedInstructionKind::ImageAddress { reference } =
                 instruction.kind
             else {
                 return unexpected(instruction.id);
             };
-            Ok((
-                machine_code::InstructionBytes::from_slice(bytes),
-                None,
-                None,
-                None,
-                Some(std::sync::Arc::new(validate_image_address_fixup_fields(
-                    instruction.id,
-                    payloads.image(reference).ok_or(Error::ArtifactMismatch)?,
-                    bytes,
-                    **fixup,
-                )?)),
-            ))
-        }
-        (
-            SelectedFormMachineDisposition::RetainedV1,
-            SelectedFormEncodingState::DeferredControl {
-                reason: DeferredControlEncodingReason::RequiresResolvedBranchLayout,
+            payloads.image(reference).ok_or(Error::ArtifactMismatch)
+        },
+        |alternatives, effects, reads| {
+            resolve_selected_branch(
+                architecture,
+                block,
+                instruction,
+                instruction_offset,
+                machine,
                 alternatives,
-            },
-        ) => resolve_selected_branch(
-            architecture,
-            block,
-            instruction,
-            instruction_offset,
-            machine,
-            alternatives,
-            elided_jump_target,
-            widened,
-            resolve_trampoline_offset,
-            direct_block_offset,
-            branch_effects,
-            branch_reads,
-        )
-        .map(|(bytes, branch)| (bytes, branch, None, None, None)),
-        (
-            SelectedFormMachineDisposition::Aarch64ElidedCompareI64ZeroV1 { .. }
-            | SelectedFormMachineDisposition::Aarch64FusedBranchNonZeroToCbnzV1 { .. }
-            | SelectedFormMachineDisposition::Aarch64ElidedSameViewCopyI64V1 { .. },
-            _,
-        ) => unexpected(instruction.id),
-    }
+                elided_jump_target,
+                widened,
+                resolve_trampoline_offset,
+                direct_block_offset,
+                effects,
+                reads,
+            )
+        },
+        branch_effects,
+        branch_reads,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2345,163 +2377,50 @@ fn resolve_selected_branch(
     ),
     Error,
 > {
-    if let selected_instructions::SelectedTerminator::Jump {
+    let terminator = if let selected_instructions::SelectedTerminator::Jump {
         instruction: jump,
         successor,
     } = &block.terminator
     {
-        if jump.id != instruction.id {
-            return unexpected(instruction.id);
+        BranchTerminatorView::Jump {
+            instruction_id: jump.id,
+            target_edge: successor.psi_edge,
+            successor_block: successor.block,
         }
-        let (target_block, target_offset) = if let Some(elided_target) = elided_jump_target {
-            let offset = direct_block_offset(elided_target)
-                .ok_or(Error::BranchFallthroughMismatch(instruction.id))?;
-            (elided_target, offset)
-        } else {
-            resolve_trampoline_offset(successor.block)
-                .ok_or(Error::BranchFallthroughMismatch(instruction.id))?
-        };
-        let encoded = &alternatives.baseline;
-        if encoded.alternative != machine.key {
-            return Err(Error::AlternativeMismatch(instruction.id));
-        }
-        if encoded.footprint.encoded != machine.encoded {
-            return unexpected(instruction.id);
-        }
-        let effects = intern_effects(branch_effects, &encoded.footprint.encoded);
-        if elided_jump_target.is_some() {
-            if target_offset != instruction_offset {
-                return Err(Error::BranchFallthroughMismatch(instruction.id));
-            }
-            return Ok((
-                machine_code::InstructionBytes::empty(),
-                Some(std::sync::Arc::new(ResolvedBranchEvidence::Jump(
-                    ResolvedJumpEvidence {
-                        source_block: block.id,
-                        target_edge: successor.psi_edge,
-                        target_block,
-                        target_offset,
-                        byte_displacement: 0,
-                        decoded_effects: effects,
-                    },
-                ))),
-            ));
-        }
-        let instruction_disp = byte_displacement(target_offset, instruction_offset)?;
-        let displacement = match architecture {
-            Architecture::X86_64 => byte_displacement(
-                target_offset,
-                instruction_offset
-                    .checked_add(encoded.bytes.len() as u64)
-                    .ok_or(Error::OffsetOverflow)?,
-            )?,
-            Architecture::Aarch64 => instruction_disp,
-            Architecture::Riscv64
-            | Architecture::Alpha
-            | Architecture::Wasm32
-            | Architecture::Wasm64 => {
-                return Err(Error::UnexpectedEncodingState(instruction.id));
-            }
-        };
-        let bytes = encoded
-            .patch(instruction_disp)
-            .map_err(|_| Error::UnexpectedEncodingState(instruction.id))?;
-        if !declared_size_matches(machine.size, bytes.len() as u64) {
-            return unexpected(instruction.id);
-        }
-        return Ok((
-            machine_code::InstructionBytes::from_vec(bytes),
-            Some(std::sync::Arc::new(ResolvedBranchEvidence::Jump(
-                ResolvedJumpEvidence {
-                    source_block: block.id,
-                    target_edge: successor.psi_edge,
-                    target_block,
-                    target_offset,
-                    byte_displacement: displacement,
-                    decoded_effects: effects,
-                },
-            ))),
-        ));
-    }
-    let Some(descriptor) = selected_conditional_branch(block) else {
-        return unexpected(instruction.id);
-    };
-    let SelectedConditionalBranch {
+    } else if let Some(SelectedConditionalBranch {
         predicate,
         terminator,
         when_taken,
         when_fallthrough,
-    } = descriptor;
-    if terminator.id != instruction.id {
-        return unexpected(instruction.id);
-    }
-    if machine.key.family != conditional_branch_family(predicate) {
-        return Err(Error::AlternativeMismatch(instruction.id));
-    }
-    let (taken_block, taken_offset) = resolve_trampoline_offset(when_taken.block)
-        .ok_or(Error::BranchFallthroughMismatch(instruction.id))?;
-    let fallthrough_offset = direct_block_offset(when_fallthrough.block)
-        .ok_or(Error::BranchFallthroughMismatch(instruction.id))?;
-    let encoded = if widened {
-        alternatives
-            .widened
-            .as_ref()
-            .ok_or(Error::UnexpectedEncodingState(instruction.id))?
-    } else {
-        &alternatives.baseline
-    };
-    let byte_count = u64::try_from(encoded.bytes.len()).map_err(|_| Error::OffsetOverflow)?;
-    let branch_end = instruction_offset
-        .checked_add(byte_count)
-        .ok_or(Error::OffsetOverflow)?;
-    if fallthrough_offset != branch_end {
-        return Err(Error::BranchFallthroughMismatch(instruction.id));
-    }
-    let instruction_disp = byte_displacement(taken_offset, instruction_offset)?;
-    let displacement = match architecture {
-        Architecture::X86_64 => byte_displacement(taken_offset, branch_end)?,
-        Architecture::Aarch64 => instruction_disp,
-        Architecture::Riscv64
-        | Architecture::Alpha
-        | Architecture::Wasm32
-        | Architecture::Wasm64 => {
-            return Err(Error::UnexpectedEncodingState(instruction.id));
-        }
-    };
-    if encoded.alternative != machine.key {
-        return Err(Error::AlternativeMismatch(instruction.id));
-    }
-    let bytes = encoded
-        .patch(instruction_disp)
-        .map_err(|_| Error::UnexpectedEncodingState(instruction.id))?;
-    if encoded.footprint.encoded != machine.encoded {
-        return Err(Error::BranchEffectsMismatch(instruction.id));
-    }
-    let register_reads = intern_reads(branch_reads, &encoded.footprint.register_reads);
-    let effects = intern_effects(branch_effects, &encoded.footprint.encoded);
-    if u64::try_from(bytes.len()).ok() != Some(byte_count)
-        || !declared_size_matches(machine.size, byte_count)
+    }) = selected_conditional_branch(block)
     {
-        return Err(Error::BranchSizeMismatch(instruction.id));
-    }
-    Ok((
-        machine_code::InstructionBytes::from_vec(bytes),
-        Some(std::sync::Arc::new(ResolvedBranchEvidence::Conditional(
-            ResolvedConditionalBranchEvidence {
-                predicate,
-                source_block: block.id,
-                when_taken_edge: when_taken.psi_edge,
-                when_taken_block: taken_block,
-                when_taken_offset: taken_offset,
-                when_fallthrough_edge: when_fallthrough.psi_edge,
-                when_fallthrough_block: when_fallthrough.block,
-                when_fallthrough_offset: fallthrough_offset,
-                byte_displacement: displacement,
-                decoded_register_reads: register_reads,
-                decoded_effects: effects,
-            },
-        ))),
-    ))
+        BranchTerminatorView::Conditional {
+            predicate,
+            instruction_id: terminator.id,
+            when_taken_edge: when_taken.psi_edge,
+            when_taken_block: when_taken.block,
+            when_fallthrough_edge: when_fallthrough.psi_edge,
+            when_fallthrough_block: when_fallthrough.block,
+        }
+    } else {
+        BranchTerminatorView::Other
+    };
+    resolve_branch_core(
+        architecture,
+        block.id,
+        terminator,
+        instruction.id,
+        instruction_offset,
+        machine,
+        alternatives,
+        elided_jump_target.is_some(),
+        elided_jump_target,
+        widened,
+        resolve_trampoline_offset,
+        direct_block_offset,
+        branch_effects,
+        branch_reads,
+    )
 }
 
 #[cfg(test)]

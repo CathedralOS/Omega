@@ -350,6 +350,103 @@ fn function_successors(
     Ok(FunctionSuccessors { offsets, targets })
 }
 
+#[allow(clippy::too_many_arguments)]
+fn evaluate_and_rewrite_candidate(
+    optimization: Optimization,
+    function_index: usize,
+    block_index: usize,
+    instruction_index: usize,
+    instruction_id: SelectedInstructionId,
+    alternatives: &[std::sync::Arc<MachineAlternative>],
+    rows: &mut MachineRowsBuilder,
+    successors: &FunctionSuccessors,
+    table: &mut Option<(Vec<RegisterUnitId>, UnitLivenessTable)>,
+    extra_units: &mut Vec<RegisterUnitId>,
+    candidates: &mut u64,
+    actions: &mut Vec<PostAllocationMachineAction>,
+    usage: &mut OptimizationWorkUsage,
+) -> Result<(), PostAllocationMachineOptimizationError> {
+    let function = rows.current_function();
+    let block_instruction_count = function.blocks.at(block_index).instructions.len();
+    *candidates = candidates.saturating_add(1);
+    usage.candidates = usage.candidates.saturating_add(1);
+    let form = declared_form(optimization, alternatives).ok_or(
+        PostAllocationMachineOptimizationError::MissingDeclaredForm {
+            optimization,
+            function: function_index,
+            instruction: instruction_id.0,
+        },
+    )?;
+    let instruction = function
+        .blocks
+        .at(block_index)
+        .instructions
+        .at(instruction_index);
+    if instruction.alternative.key == form.key {
+        return Ok(());
+    }
+    fill_extra_units(&instruction, form, extra_units);
+    let (live, scanned) = if extra_units.is_empty() {
+        // No extra units are added, so liveness is immediately false
+        // without building or displacing a table for non-empty units.
+        (
+            false,
+            (block_instruction_count - instruction_index - 1) as u64,
+        )
+    } else {
+        // The added units depend on what the instruction already
+        // writes, so a table built for another candidate's units
+        // cannot answer for this one.
+        if table
+            .as_ref()
+            .is_none_or(|(units, _)| *units != *extra_units)
+        {
+            *table = Some((
+                extra_units.clone(),
+                UnitLivenessTable::compute(function, successors, extra_units),
+            ));
+        }
+        table
+            .as_ref()
+            .map(|(_, liveness_table)| {
+                liveness_table.live_after(
+                    function,
+                    successors,
+                    block_index,
+                    instruction_index,
+                    extra_units,
+                )
+            })
+            .expect("the table was built for these units above")
+    };
+    usage.validation_steps = usage.validation_steps.saturating_add(scanned);
+    if live {
+        return Ok(());
+    }
+    let baseline_family = instruction.alternative.key.family;
+    actions.push(PostAllocationMachineAction {
+        function: function_index,
+        block: block_index,
+        instruction: instruction.instruction,
+        baseline: instruction.alternative.key,
+        selected: form.key,
+    });
+    let units = units_under_form(&instruction, form);
+    rows.rewrite_form(block_index, instruction_index, form, units)
+        .map_err(|_| PostAllocationMachineOptimizationError::CountOverflow)?;
+    // Adding clobbers alone can only shorten liveness, so the
+    // cached table stays conservatively sound unless the rewrite
+    // adds implicit uses or flips whether clobbers count as kills.
+    if !form.encoded.implicit_unit_uses.is_empty()
+        || may_preserve_clobbers_family(baseline_family)
+            != may_preserve_clobbers_family(form.key.family)
+    {
+        *table = None;
+    }
+    usage.commits = usage.commits.saturating_add(1);
+    Ok(())
+}
+
 fn rewrite_declared_forms_for_candidates(
     optimization: Optimization,
     function_index: usize,
@@ -370,76 +467,37 @@ fn rewrite_declared_forms_for_candidates(
         });
     }
     let mut table: Option<(Vec<RegisterUnitId>, UnitLivenessTable)> = None;
-    let mut extra = Vec::new();
+    let mut extra_units = Vec::new();
     for candidate in candidate_rows {
         let FormCandidate {
             block: block_index,
-            instruction: index,
+            instruction: instruction_index,
             ref alternatives,
         } = *candidate;
-        let sel_block = &selected.blocks[block_index];
-        let sel_instruction = if index < sel_block.instructions.len() {
-            &sel_block.instructions[index]
+        let selected_block = &selected.blocks[block_index];
+        let selected_instruction = if instruction_index < selected_block.instructions.len() {
+            &selected_block.instructions[instruction_index]
         } else {
-            selected_instructions::terminator_instruction(&sel_block.terminator)
+            selected_instructions::terminator_instruction(&selected_block.terminator)
         };
-        if !admits(sel_instruction.kind) {
+        if !admits(selected_instruction.kind) {
             continue;
         }
-        let function = rows.current_function();
-        let block_instruction_count = function.blocks.at(block_index).instructions.len();
-        candidates = candidates.saturating_add(1);
-        usage.candidates = usage.candidates.saturating_add(1);
-        let form = declared_form(optimization, alternatives).ok_or(
-            PostAllocationMachineOptimizationError::MissingDeclaredForm {
-                optimization,
-                function: function_index,
-                instruction: sel_instruction.id.0,
-            },
+        evaluate_and_rewrite_candidate(
+            optimization,
+            function_index,
+            block_index,
+            instruction_index,
+            selected_instruction.id,
+            alternatives,
+            rows,
+            successors,
+            &mut table,
+            &mut extra_units,
+            &mut candidates,
+            &mut actions,
+            usage,
         )?;
-        let instruction = function.blocks.at(block_index).instructions.at(index);
-        if instruction.alternative.key == form.key {
-            continue;
-        }
-        fill_extra_units(&instruction, form, &mut extra);
-        let (live, scanned) = if extra.is_empty() {
-            (false, (block_instruction_count - index - 1) as u64)
-        } else {
-            if table.as_ref().is_none_or(|(units, _)| *units != extra) {
-                table = Some((
-                    extra.clone(),
-                    UnitLivenessTable::compute(function, successors, &extra),
-                ));
-            }
-            table
-                .as_ref()
-                .map(|(_, table)| {
-                    table.live_after(function, successors, block_index, index, &extra)
-                })
-                .expect("the table was built for these units above")
-        };
-        usage.validation_steps = usage.validation_steps.saturating_add(scanned);
-        if live {
-            continue;
-        }
-        let baseline_family = instruction.alternative.key.family;
-        actions.push(PostAllocationMachineAction {
-            function: function_index,
-            block: block_index,
-            instruction: instruction.instruction,
-            baseline: instruction.alternative.key,
-            selected: form.key,
-        });
-        let units = units_under_form(&instruction, form);
-        rows.rewrite_form(block_index, index, form, units)
-            .map_err(|_| PostAllocationMachineOptimizationError::CountOverflow)?;
-        if !form.encoded.implicit_unit_uses.is_empty()
-            || may_preserve_clobbers_family(baseline_family)
-                != may_preserve_clobbers_family(form.key.family)
-        {
-            table = None;
-        }
-        usage.commits = usage.commits.saturating_add(1);
     }
     Ok(PostAllocationMachineRuleExecution {
         optimization,
@@ -472,7 +530,7 @@ fn rewrite_declared_forms(
         });
     }
     let mut table: Option<(Vec<RegisterUnitId>, UnitLivenessTable)> = None;
-    let mut extra = Vec::new();
+    let mut extra_units = Vec::new();
     for (block_index, effect_block) in effect_function.blocks.iter().enumerate().take(block_count) {
         let block = rows.current_function().blocks.at(block_index);
         if effect_block.block != block.block
@@ -484,76 +542,30 @@ fn rewrite_declared_forms(
             });
         }
         let block_instruction_count = block.instructions.len();
-        for (index, effects) in effect_block
+        for (instruction_index, effects) in effect_block
             .instructions
             .iter()
             .enumerate()
             .take(block_instruction_count)
         {
-            let function = rows.current_function();
             if !admits(effects.kind) {
                 continue;
             }
-            candidates = candidates.saturating_add(1);
-            usage.candidates = usage.candidates.saturating_add(1);
-            let form = declared_form(optimization, &effects.alternatives).ok_or(
-                PostAllocationMachineOptimizationError::MissingDeclaredForm {
-                    optimization,
-                    function: function_index,
-                    instruction: effects.instruction.0,
-                },
+            evaluate_and_rewrite_candidate(
+                optimization,
+                function_index,
+                block_index,
+                instruction_index,
+                effects.instruction,
+                &effects.alternatives,
+                rows,
+                successors,
+                &mut table,
+                &mut extra_units,
+                &mut candidates,
+                &mut actions,
+                usage,
             )?;
-            let instruction = function.blocks.at(block_index).instructions.at(index);
-            if instruction.alternative.key == form.key {
-                continue;
-            }
-            fill_extra_units(&instruction, form, &mut extra);
-            let (live, scanned) = if extra.is_empty() {
-                // No extra units are added, so liveness is immediately false
-                // without building or displacing a table for non-empty units.
-                (false, (block_instruction_count - index - 1) as u64)
-            } else {
-                // The added units depend on what the instruction already
-                // writes, so a table built for another candidate's units
-                // cannot answer for this one.
-                if table.as_ref().is_none_or(|(units, _)| *units != extra) {
-                    table = Some((
-                        extra.clone(),
-                        UnitLivenessTable::compute(function, successors, &extra),
-                    ));
-                }
-                table
-                    .as_ref()
-                    .map(|(_, table)| {
-                        table.live_after(function, successors, block_index, index, &extra)
-                    })
-                    .expect("the table was built for these units above")
-            };
-            usage.validation_steps = usage.validation_steps.saturating_add(scanned);
-            if live {
-                continue;
-            }
-            let baseline_family = instruction.alternative.key.family;
-            actions.push(PostAllocationMachineAction {
-                function: function_index,
-                block: block_index,
-                instruction: instruction.instruction,
-                baseline: instruction.alternative.key,
-                selected: form.key,
-            });
-            let units = units_under_form(&instruction, form);
-            rows.rewrite_form(block_index, index, form, units)
-                .map_err(|_| PostAllocationMachineOptimizationError::CountOverflow)?;
-            // Adding clobbers alone can only shorten liveness, so the
-            // cached table stays conservatively sound unless the rewrite
-            // adds implicit uses or flips whether clobbers count as kills.
-            if !form.encoded.implicit_unit_uses.is_empty()
-                || may_preserve_clobbers_family(baseline_family)
-                    != may_preserve_clobbers_family(form.key.family)
-            {
-                table = None;
-            }
-            usage.commits = usage.commits.saturating_add(1);
         }
     }
     Ok(PostAllocationMachineRuleExecution {

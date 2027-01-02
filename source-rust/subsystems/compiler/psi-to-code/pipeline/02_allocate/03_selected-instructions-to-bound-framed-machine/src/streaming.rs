@@ -1477,22 +1477,9 @@ impl PreparedAllocationSession {
         }
 
         let mut ipra_clobbers = ipra_acc.and_then(|acc| acc.finish().map(|units| (machine, units)));
-        if aarch64_dit_protection
-            && let Some((_, units)) = ipra_clobbers.as_mut()
-            && let Some(x9) = physical.model().view_named("x9")
-        {
-            units.extend_from_slice(&x9.units);
-            units.sort_unstable();
-            units.dedup();
-        }
+        extend_aarch64_dit_ipra_clobbers(&mut ipra_clobbers, aarch64_dit_protection, physical);
         let write_walk = write_walk_acc.finish();
-        let callee_save_storage = crate::frame_layout::derive_storage_function(
-            write_walk.requirements(),
-            &self.storage_catalog,
-        )
-        .map_err(|error| {
-            RegisterAllocationError::Frame(PhysicalFrameError::CalleeSaveStorage(error))
-        })?;
+        let callee_save_storage = self.derive_callee_save_storage(&write_walk)?;
 
         if loans.len() > 1 {
             if !loans.is_sorted() {
@@ -1530,51 +1517,41 @@ impl PreparedAllocationSession {
             outgoing_arguments: machine_fn.outgoing_arguments.to_vec(),
         };
 
-        let callee_save_slots = AllocationWorkerScratch::frame_slots(
-            &mut scratch.callee_save_slots,
-            &callee_save_storage,
-        );
-        let mut layout = crate::frame_layout::function_layout_with_aarch64_dit(
-            self.frame_constants,
-            TargetFrameLayoutPolicy::CanonicalOrdinaryCallFrameV1,
-            machine,
-            demands.call_shadow_bytes,
-            demands.writes_link_register,
-            demands.uses_uncommitted_stack,
-            &final_fn.outgoing_arguments,
-            &final_fn.local_storage_slots,
-            &demands.local_overlays,
-            demands.stable_address_loans.clone(),
-            callee_save_storage.abstract_area_bytes,
-            callee_save_slots,
-            aarch64_dit_protection,
-        )
-        .map_err(|error| RegisterAllocationError::Frame(PhysicalFrameError::FrameLayout(error)))?;
-        layout.use_vex_xmm_saves = use_vex_xmm_saves;
-        allocated_facts_acc
-            .finish(&mut layout, final_fn, machine_fn)
-            .map_err(|error| {
-                RegisterAllocationError::Frame(PhysicalFrameError::FrameLayout(error))
-            })?;
-
-        let protocol = crate::frame_protocol::plan_function_frame_protocol(
-            &layout,
-            &self.environment,
-            &mut scratch.bare_leaf,
-        )
-        .map_err(|error| {
-            RegisterAllocationError::Frame(PhysicalFrameError::FrameProtocol(error))
-        })?;
-
-        let assembly_return_result = crate::assembly_returns::validate_function(
-            self.target,
-            &self.contracts,
-            physical,
+        let call_origins = if final_fn.calls.is_empty() || (calls_sorted && ids_strictly_increasing)
+        {
+            crate::call_origins::from_resolved_occurrences(final_fn, call_occurrences.drain(..))
+        } else {
+            crate::call_origins::capture_function(final_fn)
+        };
+        let image_origins = if let Some(error) = image_origins_err {
+            Err(error)
+        } else {
+            Ok(image_origins_vec.drain(..).collect())
+        };
+        let port_writes = if let Some(error) = port_writes_err {
+            Err(error)
+        } else {
+            Ok(port_writes_vec.drain(..).collect())
+        };
+        let FinalizedFunctionFrameAndPlans {
+            layout,
+            protocol,
+            assembly_return_result,
+            foreign_calls,
+            internal_calls,
+            boundary_settlements,
+        } = self.finalize_function_frame_and_plans(
             final_fn,
             machine_fn,
-            &layout,
-            &protocol,
-        );
+            &demands,
+            &callee_save_storage,
+            Some(allocated_facts_acc),
+            use_vex_xmm_saves,
+            aarch64_dit_protection,
+            semantic,
+            semantic_strictly_sorted,
+            scratch,
+        )?;
         let cpu_summary = cpu_acc.finish(&layout, &protocol);
         if has_foreign_calls {
             if !ids_strictly_increasing && !scratch.seen_instruction_ids.is_sorted() {
@@ -1607,44 +1584,6 @@ impl PreparedAllocationSession {
             machine_fn.machine,
             has_foreign_calls.then_some(scratch.seen_instruction_ids.as_slice()),
         );
-        let call_origins = if final_fn.calls.is_empty() || (calls_sorted && ids_strictly_increasing)
-        {
-            crate::call_origins::from_resolved_occurrences(final_fn, call_occurrences.drain(..))
-        } else {
-            crate::call_origins::capture_function(final_fn)
-        };
-        let foreign_calls_vec = &mut scratch.foreign_calls_vec;
-        foreign_calls_vec.clear();
-        let foreign_calls = crate::foreign_call_plans::capture_function(
-            self.target,
-            &self.environment,
-            &self.contracts,
-            final_fn,
-            Some(&layout),
-            foreign_calls_vec,
-        )
-        .map(|()| foreign_calls_vec.drain(..).collect());
-        let internal_calls = crate::internal_call_plans::capture_function(
-            &self.contracts,
-            &layout,
-            semantic,
-            semantic_strictly_sorted,
-            final_fn,
-        );
-        let boundary_settlements = PhysicalBoundarySettlementFunction {
-            machine,
-            rows: crate::boundary_settlements::capture_function(final_fn),
-        };
-        let image_origins = if let Some(error) = image_origins_err {
-            Err(error)
-        } else {
-            Ok(image_origins_vec.drain(..).collect())
-        };
-        let port_writes = if let Some(error) = port_writes_err {
-            Err(error)
-        } else {
-            Ok(port_writes_vec.drain(..).collect())
-        };
         let (fixed_activation_bindings, has_park_fixed_activation, park_boundaries) =
             if self.has_fixed_activations {
                 collect_function_fixed_activation_bindings(final_fn)
@@ -1688,6 +1627,118 @@ impl PreparedAllocationSession {
         }))
     }
 
+    fn derive_callee_save_storage(
+        &self,
+        write_walk: &FunctionWriteWalk,
+    ) -> Result<
+        frame_admission::frame_layout::FunctionNonAuthoritativeCalleeSaveStorage,
+        RegisterAllocationError,
+    > {
+        crate::frame_layout::derive_storage_function(
+            write_walk.requirements(),
+            &self.storage_catalog,
+        )
+        .map_err(|error| {
+            RegisterAllocationError::Frame(PhysicalFrameError::CalleeSaveStorage(error))
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn finalize_function_frame_and_plans(
+        &self,
+        final_fn: &SelectedFunction,
+        machine_fn: post_allocation_machine::PostAllocationMachineFunction<'_>,
+        demands: &FunctionFrameDemands,
+        callee_save_storage: &frame_admission::frame_layout::FunctionNonAuthoritativeCalleeSaveStorage,
+        allocated_facts_acc: Option<crate::frame_layout::StreamedAllocatedFactsAcc<'_>>,
+        use_vex_xmm_saves: bool,
+        aarch64_dit_protection: bool,
+        semantic: &EmissionProgramFacts,
+        semantic_strictly_sorted: bool,
+        scratch: &mut AllocationWorkerScratch,
+    ) -> Result<FinalizedFunctionFrameAndPlans, RegisterAllocationError> {
+        let machine = final_fn.machine;
+        let physical = self.environment.physical();
+        let callee_save_slots = AllocationWorkerScratch::frame_slots(
+            &mut scratch.callee_save_slots,
+            callee_save_storage,
+        );
+        let mut layout = crate::frame_layout::function_layout_with_aarch64_dit(
+            self.frame_constants,
+            TargetFrameLayoutPolicy::CanonicalOrdinaryCallFrameV1,
+            machine,
+            demands.call_shadow_bytes,
+            demands.writes_link_register,
+            demands.uses_uncommitted_stack,
+            &final_fn.outgoing_arguments,
+            &final_fn.local_storage_slots,
+            &demands.local_overlays,
+            demands.stable_address_loans.clone(),
+            callee_save_storage.abstract_area_bytes,
+            callee_save_slots,
+            aarch64_dit_protection,
+        )
+        .map_err(|error| RegisterAllocationError::Frame(PhysicalFrameError::FrameLayout(error)))?;
+        layout.use_vex_xmm_saves = use_vex_xmm_saves;
+        match allocated_facts_acc {
+            Some(accumulator) => accumulator.finish(&mut layout, final_fn, machine_fn),
+            None => crate::frame_layout::bind_allocated_facts(
+                &mut layout,
+                final_fn,
+                machine_fn,
+                &self.environment,
+            ),
+        }
+        .map_err(|error| RegisterAllocationError::Frame(PhysicalFrameError::FrameLayout(error)))?;
+        let protocol = crate::frame_protocol::plan_function_frame_protocol(
+            &layout,
+            &self.environment,
+            &mut scratch.bare_leaf,
+        )
+        .map_err(|error| {
+            RegisterAllocationError::Frame(PhysicalFrameError::FrameProtocol(error))
+        })?;
+        let assembly_return_result = crate::assembly_returns::validate_function(
+            self.target,
+            &self.contracts,
+            physical,
+            final_fn,
+            machine_fn,
+            &layout,
+            &protocol,
+        );
+        let foreign_calls_vec = &mut scratch.foreign_calls_vec;
+        foreign_calls_vec.clear();
+        let foreign_calls = crate::foreign_call_plans::capture_function(
+            self.target,
+            &self.environment,
+            &self.contracts,
+            final_fn,
+            Some(&layout),
+            foreign_calls_vec,
+        )
+        .map(|()| foreign_calls_vec.drain(..).collect());
+        let internal_calls = crate::internal_call_plans::capture_function(
+            &self.contracts,
+            &layout,
+            semantic,
+            semantic_strictly_sorted,
+            final_fn,
+        );
+        let boundary_settlements = PhysicalBoundarySettlementFunction {
+            machine,
+            rows: crate::boundary_settlements::capture_function(final_fn),
+        };
+        Ok(FinalizedFunctionFrameAndPlans {
+            layout,
+            protocol,
+            assembly_return_result,
+            foreign_calls,
+            internal_calls,
+            boundary_settlements,
+        })
+    }
+
     /// Per-collector reference path used when target inline frame masks are
     /// unavailable or blocks are not 1:1 aligned, and verified against
     /// [`Self::collect_post_allocation_facts_fused`] in unit tests.
@@ -1715,14 +1766,7 @@ impl PreparedAllocationSession {
         } else {
             None
         };
-        if aarch64_dit_protection
-            && let Some((_, units)) = ipra_clobbers.as_mut()
-            && let Some(x9) = physical.model().view_named("x9")
-        {
-            units.extend_from_slice(&x9.units);
-            units.sort_unstable();
-            units.dedup();
-        }
+        extend_aarch64_dit_ipra_clobbers(&mut ipra_clobbers, aarch64_dit_protection, physical);
         let hardware_entry = self
             .contracts
             .function_abi(machine)
@@ -1738,13 +1782,7 @@ impl PreparedAllocationSession {
         .map_err(|error| {
             RegisterAllocationError::Admission(AllocationAdmissionError::Preservation(error))
         })?;
-        let callee_save_storage = crate::frame_layout::derive_storage_function(
-            write_walk.requirements(),
-            &self.storage_catalog,
-        )
-        .map_err(|error| {
-            RegisterAllocationError::Frame(PhysicalFrameError::CalleeSaveStorage(error))
-        })?;
+        let callee_save_storage = self.derive_callee_save_storage(&write_walk)?;
         let demands = prepare_function_frame_demands_with_scratch(
             self.target,
             &self.contracts,
@@ -1754,51 +1792,25 @@ impl PreparedAllocationSession {
             &mut scratch.overlays,
         )
         .map_err(|error| RegisterAllocationError::Frame(PhysicalFrameError::FrameLayout(error)))?;
-        let callee_save_slots = AllocationWorkerScratch::frame_slots(
-            &mut scratch.callee_save_slots,
+        let FinalizedFunctionFrameAndPlans {
+            layout,
+            protocol,
+            assembly_return_result,
+            foreign_calls,
+            internal_calls,
+            boundary_settlements,
+        } = self.finalize_function_frame_and_plans(
+            final_fn,
+            machine_fn,
+            &demands,
             &callee_save_storage,
-        );
-        let mut layout = crate::frame_layout::function_layout_with_aarch64_dit(
-            self.frame_constants,
-            TargetFrameLayoutPolicy::CanonicalOrdinaryCallFrameV1,
-            machine,
-            demands.call_shadow_bytes,
-            demands.writes_link_register,
-            demands.uses_uncommitted_stack,
-            &final_fn.outgoing_arguments,
-            &final_fn.local_storage_slots,
-            &demands.local_overlays,
-            demands.stable_address_loans.clone(),
-            callee_save_storage.abstract_area_bytes,
-            callee_save_slots,
+            None,
+            use_vex_xmm_saves,
             aarch64_dit_protection,
-        )
-        .map_err(|error| RegisterAllocationError::Frame(PhysicalFrameError::FrameLayout(error)))?;
-        layout.use_vex_xmm_saves = use_vex_xmm_saves;
-        crate::frame_layout::bind_allocated_facts(
-            &mut layout,
-            final_fn,
-            machine_fn,
-            &self.environment,
-        )
-        .map_err(|error| RegisterAllocationError::Frame(PhysicalFrameError::FrameLayout(error)))?;
-        let protocol = crate::frame_protocol::plan_function_frame_protocol(
-            &layout,
-            &self.environment,
-            &mut scratch.bare_leaf,
-        )
-        .map_err(|error| {
-            RegisterAllocationError::Frame(PhysicalFrameError::FrameProtocol(error))
-        })?;
-        let assembly_return_result = crate::assembly_returns::validate_function(
-            self.target,
-            &self.contracts,
-            physical,
-            final_fn,
-            machine_fn,
-            &layout,
-            &protocol,
-        );
+            semantic,
+            semantic_strictly_sorted,
+            scratch,
+        )?;
         let termination_result = verify_privileged_termination_function(
             self.installations
                 .as_deref()
@@ -1818,28 +1830,6 @@ impl PreparedAllocationSession {
         );
         let stack_record = capture_streamed_function(self.target, final_fn, &layout, machine_fn);
         let call_origins = crate::call_origins::capture_function(final_fn);
-        let foreign_calls_vec = &mut scratch.foreign_calls_vec;
-        foreign_calls_vec.clear();
-        let foreign_calls = crate::foreign_call_plans::capture_function(
-            self.target,
-            &self.environment,
-            &self.contracts,
-            final_fn,
-            Some(&layout),
-            foreign_calls_vec,
-        )
-        .map(|()| foreign_calls_vec.drain(..).collect());
-        let internal_calls = crate::internal_call_plans::capture_function(
-            &self.contracts,
-            &layout,
-            semantic,
-            semantic_strictly_sorted,
-            final_fn,
-        );
-        let boundary_settlements = PhysicalBoundarySettlementFunction {
-            machine,
-            rows: crate::boundary_settlements::capture_function(final_fn),
-        };
         let image_origins_vec = &mut scratch.image_origins_vec;
         image_origins_vec.clear();
         let image_origins = crate::image_origins::capture_function(final_fn, image_origins_vec)
@@ -2187,59 +2177,27 @@ impl PreparedAllocationSession {
                 allocator_availability: self.availability.receipt().identity(),
                 functions: Vec::new(),
             });
-            let manifest = Arc::new(PostAllocationOptimizationManifest {
-                stage: PostAllocationManifestStage::RegisterHomes,
-                optimization_unit: self.custody.optimization_unit,
-                selection: self.custody.selection,
-                budget_per_pass: self.custody.budget_per_pass,
-                target: self.target,
-                selected: SelectedInstructionPlanHandle::of(&header_selected_plan),
-                selected_lowering_output: optimization_history.selected_lowering_output,
-                pre_allocation_output: optimization_history.pre_allocation_output,
-                selected_transformations: all_transformations,
-                register_environment: self.environment.identity(),
-                allocator_availability: self.availability.receipt().identity(),
-                homes: RegisterHomePlanHandle::of(&header_homes),
-                spills: if any_runtime_spill {
-                    PostAllocationSpillStatus::RealizedInSelectedProgram
-                } else {
-                    PostAllocationSpillStatus::NotRequiredForValidatedHomePlan
-                },
-                frame: PostAllocationUnavailableData::Unavailable,
-                emission: PostAllocationUnavailableData::Unavailable,
-                publication: PostAllocationUnavailableData::Unavailable,
-                statistics: PostAllocationStatistics {
-                    functions: count as u64,
-                    assignments: total_assignments as u64,
-                    distinct_physical_views: distinct_views as u64,
-                    virtual_interferences: total_interferences as u64,
-                    fixed_view_transitions: 0,
-                },
-            });
-            let preservation = Arc::new(AllocatedCalleeSavedRequirementPlan {
-                selected: SelectedInstructionPlanHandle::of(&header_selected_plan),
-                homes: RegisterHomePlanHandle::of(&header_homes),
-                post_allocation_manifest: Arc::clone(&manifest),
-                register_environment: self.environment.identity(),
-                physical_register_model: self.environment.physical().identity(),
-                target: self.target,
-                abi: self.abi,
-                callee_saved_units: self.callee_saved_units.clone(),
-                policy: AllocatedCalleeSavedRequirementPolicy::AllocatedSelectedWritesIntersectAbiPreservationV1,
-                budget: self.budget_per_pass,
-                usage: preservation_usage,
-                functions: traversal.into_functions(),
-            });
-            let storage_plan = admit_storage_plan(
-                &preservation,
-                &self.environment,
-                NonAuthoritativeCalleeSaveStoragePolicy::CanonicalTargetPreservationGroupsV1,
-                self.budget_per_pass,
-                |_, _| Ok(callee_save_storage_functions),
-            )
-            .map_err(|error| {
-                RegisterAllocationError::Frame(PhysicalFrameError::CalleeSaveStorage(error))
-            })?;
+            let manifest = self.build_post_allocation_manifest(
+                &header_selected_plan,
+                &header_homes,
+                optimization_history.selected_lowering_output,
+                optimization_history.pre_allocation_output,
+                all_transformations,
+                any_runtime_spill,
+                count,
+                total_assignments,
+                distinct_views,
+                total_interferences,
+            );
+            let preservation = self.build_callee_saved_requirement_plan(
+                &header_selected_plan,
+                &header_homes,
+                &manifest,
+                preservation_usage,
+                traversal.into_functions(),
+            );
+            let storage_plan =
+                self.admit_callee_save_storage_plan(&preservation, callee_save_storage_functions)?;
             let validated_storage = seal_admitted_callee_save_storage(storage_plan);
             let header_machine_plan = Arc::new(PostAllocationMachinePlan {
                 selected: Arc::clone(&header_selected_plan),
@@ -2253,27 +2211,13 @@ impl PreparedAllocationSession {
                 choice_rule: MachineAlternativeChoiceRule::UniqueApplicableInCatalogOrderV1,
                 rows: MachineRowsBuilder::with_capacity(0, 0, 0).finish(),
             });
-            let demands = Arc::new(MachineFrameDemands {
-                plan: PostAllocationMachinePlanHandle::of(&header_machine_plan),
-                selected: SelectedInstructionPlanHandle::of(&header_selected_plan),
-                homes: header_machine_plan.homes.clone(),
-                post_allocation_manifest: Arc::clone(&manifest),
-                target: self.target,
-                register_environment: self.environment.identity(),
-                physical_register_model: self.environment.physical().identity(),
-                functions: demands_functions,
-            });
-            let layout_plan = TargetFrameLayoutPlan {
-                post_allocation_machine: PostAllocationMachinePlanHandle::of(&header_machine_plan),
-                callee_saved_requirements: Arc::clone(&preservation),
-                callee_save_storage: validated_storage.shared_plan(),
-                register_environment: self.environment.identity(),
-                physical_register_model: self.environment.physical().identity(),
-                target: self.target,
-                abi: self.abi,
-                policy: TargetFrameLayoutPolicy::CanonicalOrdinaryCallFrameV1,
-                functions: layouts,
-            };
+            let demands = self.build_machine_frame_demands(&header_machine_plan, demands_functions);
+            let layout_plan = self.build_target_frame_layout_plan(
+                &header_machine_plan,
+                &preservation,
+                validated_storage.shared_plan(),
+                layouts,
+            );
             let frame = seal_derived_target_frame_layout(
                 Arc::clone(&demands),
                 &preservation,
@@ -2472,6 +2416,131 @@ impl PreparedAllocationSession {
     }
 
     #[allow(clippy::too_many_arguments)]
+    fn build_post_allocation_manifest(
+        &self,
+        selected_plan: &Arc<SelectedInstructionPlan>,
+        homes_plan: &Arc<RegisterHomePlan>,
+        selected_lowering_output: Option<SelectedInstructionPlanHandle>,
+        pre_allocation_output: Option<SelectedInstructionPlanHandle>,
+        selected_transformations: Vec<PostAllocationSelectedTransformation>,
+        any_runtime_spill: bool,
+        function_count: usize,
+        total_assignments: usize,
+        distinct_views: usize,
+        total_interferences: usize,
+    ) -> Arc<PostAllocationOptimizationManifest> {
+        Arc::new(PostAllocationOptimizationManifest {
+            stage: PostAllocationManifestStage::RegisterHomes,
+            optimization_unit: self.custody.optimization_unit,
+            selection: self.custody.selection,
+            budget_per_pass: self.custody.budget_per_pass,
+            target: self.target,
+            selected: SelectedInstructionPlanHandle::of(selected_plan),
+            selected_lowering_output,
+            pre_allocation_output,
+            selected_transformations,
+            register_environment: self.environment.identity(),
+            allocator_availability: self.availability.receipt().identity(),
+            homes: RegisterHomePlanHandle::of(homes_plan),
+            spills: if any_runtime_spill {
+                PostAllocationSpillStatus::RealizedInSelectedProgram
+            } else {
+                PostAllocationSpillStatus::NotRequiredForValidatedHomePlan
+            },
+            frame: PostAllocationUnavailableData::Unavailable,
+            emission: PostAllocationUnavailableData::Unavailable,
+            publication: PostAllocationUnavailableData::Unavailable,
+            statistics: PostAllocationStatistics {
+                functions: function_count as u64,
+                assignments: total_assignments as u64,
+                distinct_physical_views: distinct_views as u64,
+                virtual_interferences: total_interferences as u64,
+                fixed_view_transitions: 0,
+            },
+        })
+    }
+
+    fn build_callee_saved_requirement_plan(
+        &self,
+        selected_plan: &Arc<SelectedInstructionPlan>,
+        homes_plan: &Arc<RegisterHomePlan>,
+        manifest: &Arc<PostAllocationOptimizationManifest>,
+        preservation_usage: optimization_core::OptimizationWorkUsage,
+        preservation_functions: Vec<register_homes::FunctionAllocatedCalleeSavedRequirements>,
+    ) -> Arc<AllocatedCalleeSavedRequirementPlan> {
+        Arc::new(AllocatedCalleeSavedRequirementPlan {
+            selected: SelectedInstructionPlanHandle::of(selected_plan),
+            homes: RegisterHomePlanHandle::of(homes_plan),
+            post_allocation_manifest: Arc::clone(manifest),
+            register_environment: self.environment.identity(),
+            physical_register_model: self.environment.physical().identity(),
+            target: self.target,
+            abi: self.abi,
+            callee_saved_units: self.callee_saved_units.clone(),
+            policy: AllocatedCalleeSavedRequirementPolicy::AllocatedSelectedWritesIntersectAbiPreservationV1,
+            budget: self.budget_per_pass,
+            usage: preservation_usage,
+            functions: preservation_functions,
+        })
+    }
+
+    fn admit_callee_save_storage_plan(
+        &self,
+        preservation: &Arc<AllocatedCalleeSavedRequirementPlan>,
+        callee_save_storage_functions: Vec<
+            frame_admission::frame_layout::FunctionNonAuthoritativeCalleeSaveStorage,
+        >,
+    ) -> Result<NonAuthoritativeCalleeSaveStoragePlan, RegisterAllocationError> {
+        admit_storage_plan(
+            preservation,
+            &self.environment,
+            NonAuthoritativeCalleeSaveStoragePolicy::CanonicalTargetPreservationGroupsV1,
+            self.budget_per_pass,
+            |_, _| Ok(callee_save_storage_functions),
+        )
+        .map_err(|error| {
+            RegisterAllocationError::Frame(PhysicalFrameError::CalleeSaveStorage(error))
+        })
+    }
+
+    fn build_machine_frame_demands(
+        &self,
+        machine_plan: &Arc<PostAllocationMachinePlan>,
+        demands_functions: Vec<FunctionFrameDemands>,
+    ) -> Arc<MachineFrameDemands> {
+        Arc::new(MachineFrameDemands {
+            plan: PostAllocationMachinePlanHandle::of(machine_plan),
+            selected: SelectedInstructionPlanHandle::of(&machine_plan.selected),
+            homes: machine_plan.homes.clone(),
+            post_allocation_manifest: Arc::clone(&machine_plan.post_allocation_manifest),
+            target: self.target,
+            register_environment: self.environment.identity(),
+            physical_register_model: self.environment.physical().identity(),
+            functions: demands_functions,
+        })
+    }
+
+    fn build_target_frame_layout_plan(
+        &self,
+        machine_plan: &Arc<PostAllocationMachinePlan>,
+        preservation: &Arc<AllocatedCalleeSavedRequirementPlan>,
+        callee_save_storage: Arc<NonAuthoritativeCalleeSaveStoragePlan>,
+        layouts: Vec<FunctionTargetFrameLayout>,
+    ) -> TargetFrameLayoutPlan {
+        TargetFrameLayoutPlan {
+            post_allocation_machine: PostAllocationMachinePlanHandle::of(machine_plan),
+            callee_saved_requirements: Arc::clone(preservation),
+            callee_save_storage,
+            register_environment: self.environment.identity(),
+            physical_register_model: self.environment.physical().identity(),
+            target: self.target,
+            abi: self.abi,
+            policy: TargetFrameLayoutPolicy::CanonicalOrdinaryCallFrameV1,
+            functions: layouts,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn finalize_with_audit(
         &self,
         audit_functions: Vec<Arc<SelectedFunction>>,
@@ -2571,52 +2640,28 @@ impl PreparedAllocationSession {
             },
             plan: Arc::clone(&homes_plan),
         };
-        let manifest_record = Arc::new(PostAllocationOptimizationManifest {
-            stage: PostAllocationManifestStage::RegisterHomes,
-            optimization_unit: self.custody.optimization_unit,
-            selection: self.custody.selection,
-            budget_per_pass: self.custody.budget_per_pass,
-            target: self.target,
-            selected: SelectedInstructionPlanHandle::of(&selected_plan),
-            selected_lowering_output: optimization_history.selected_lowering_output.clone(),
-            pre_allocation_output: optimization_history.pre_allocation_output.clone(),
-            selected_transformations: all_transformations,
-            register_environment: self.environment.identity(),
-            allocator_availability: self.availability.receipt().identity(),
-            homes: RegisterHomePlanHandle::of(&homes_plan),
-            spills: if any_runtime_spill {
-                PostAllocationSpillStatus::RealizedInSelectedProgram
-            } else {
-                PostAllocationSpillStatus::NotRequiredForValidatedHomePlan
-            },
-            frame: PostAllocationUnavailableData::Unavailable,
-            emission: PostAllocationUnavailableData::Unavailable,
-            publication: PostAllocationUnavailableData::Unavailable,
-            statistics: PostAllocationStatistics {
-                functions: count as u64,
-                assignments: total_assignments as u64,
-                distinct_physical_views: distinct_views as u64,
-                virtual_interferences: total_interferences as u64,
-                fixed_view_transitions: 0,
-            },
-        });
+        let manifest_record = self.build_post_allocation_manifest(
+            &selected_plan,
+            &homes_plan,
+            optimization_history.selected_lowering_output.clone(),
+            optimization_history.pre_allocation_output.clone(),
+            all_transformations,
+            any_runtime_spill,
+            count,
+            total_assignments,
+            distinct_views,
+            total_interferences,
+        );
         let validated_manifest = ValidatedPostAllocationOptimizationManifest::from_streamed_record(
             Arc::clone(&manifest_record),
         );
-        let preservation = Arc::new(AllocatedCalleeSavedRequirementPlan {
-            selected: SelectedInstructionPlanHandle::of(&selected_plan),
-            homes: RegisterHomePlanHandle::of(&homes_plan),
-            post_allocation_manifest: Arc::clone(&manifest_record),
-            register_environment: self.environment.identity(),
-            physical_register_model: self.environment.physical().identity(),
-            target: self.target,
-            abi: self.abi,
-            callee_saved_units: self.callee_saved_units.clone(),
-            policy: AllocatedCalleeSavedRequirementPolicy::AllocatedSelectedWritesIntersectAbiPreservationV1,
-            budget: self.budget_per_pass,
-            usage: preservation_usage,
-            functions: preservation_functions,
-        });
+        let preservation = self.build_callee_saved_requirement_plan(
+            &selected_plan,
+            &homes_plan,
+            &manifest_record,
+            preservation_usage,
+            preservation_functions,
+        );
         let validated_preservation =
             ValidatedAllocatedCalleeSavedRequirements::from_plan((*preservation).clone());
         let publication = Arc::new(AllocationPublicationFacts::retain(
@@ -2706,16 +2751,10 @@ impl PreparedAllocationSession {
         let retained_machine =
             RetainedPostAllocationMachine::from_streamed_parts(validated_machine, optimization_run);
 
-        let storage_plan = admit_storage_plan(
+        let storage_plan = self.admit_callee_save_storage_plan(
             &full_program.preservation,
-            &self.environment,
-            NonAuthoritativeCalleeSaveStoragePolicy::CanonicalTargetPreservationGroupsV1,
-            self.budget_per_pass,
-            |_, _| Ok(callee_save_storage_functions),
-        )
-        .map_err(|error| {
-            RegisterAllocationError::Frame(PhysicalFrameError::CalleeSaveStorage(error))
-        })?;
+            callee_save_storage_functions,
+        )?;
         let validated_storage = validate_non_authoritative_callee_save_storage(
             &full_program.preservation,
             &self.environment,
@@ -2724,27 +2763,13 @@ impl PreparedAllocationSession {
         .map_err(|error| {
             RegisterAllocationError::Frame(PhysicalFrameError::CalleeSaveStorage(error))
         })?;
-        let demands = Arc::new(MachineFrameDemands {
-            plan: PostAllocationMachinePlanHandle::of(&shared_machine),
-            selected: SelectedInstructionPlanHandle::of(&shared_machine.selected),
-            homes: shared_machine.homes.clone(),
-            post_allocation_manifest: Arc::clone(&shared_machine.post_allocation_manifest),
-            target: self.target,
-            register_environment: self.environment.identity(),
-            physical_register_model: self.environment.physical().identity(),
-            functions: demands_functions,
-        });
-        let layout_plan = TargetFrameLayoutPlan {
-            post_allocation_machine: PostAllocationMachinePlanHandle::of(&shared_machine),
-            callee_saved_requirements: Arc::clone(&full_program.preservation),
-            callee_save_storage: validated_storage.shared_plan(),
-            register_environment: self.environment.identity(),
-            physical_register_model: self.environment.physical().identity(),
-            target: self.target,
-            abi: self.abi,
-            policy: TargetFrameLayoutPolicy::CanonicalOrdinaryCallFrameV1,
-            functions: layouts,
-        };
+        let demands = self.build_machine_frame_demands(&shared_machine, demands_functions);
+        let layout_plan = self.build_target_frame_layout_plan(
+            &shared_machine,
+            &full_program.preservation,
+            validated_storage.shared_plan(),
+            layouts,
+        );
         let frame = validate_target_frame_demands(
             Arc::clone(&demands),
             &full_program.preservation,
@@ -3177,6 +3202,30 @@ impl PreparedAllocationSession {
             had_runtime_spill,
         })
     }
+}
+
+fn extend_aarch64_dit_ipra_clobbers(
+    ipra_clobbers: &mut Option<(MachineId, Vec<RegisterUnitId>)>,
+    aarch64_dit_protection: bool,
+    physical: &register_model::ValidatedPhysicalRegisterModel,
+) {
+    if aarch64_dit_protection
+        && let Some((_, units)) = ipra_clobbers.as_mut()
+        && let Some(x9) = physical.model().view_named("x9")
+    {
+        units.extend_from_slice(&x9.units);
+        units.sort_unstable();
+        units.dedup();
+    }
+}
+
+struct FinalizedFunctionFrameAndPlans {
+    layout: FunctionTargetFrameLayout,
+    protocol: PlannedFrameFunction,
+    assembly_return_result: Result<(), &'static str>,
+    foreign_calls: Result<Box<[PhysicalForeignCallPlan]>, ForeignCallPlanError>,
+    internal_calls: PhysicalFunctionInternalCalls,
+    boundary_settlements: PhysicalBoundarySettlementFunction,
 }
 
 struct PostAllocCollectedFacts {
