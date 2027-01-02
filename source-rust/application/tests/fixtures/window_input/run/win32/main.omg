@@ -42,6 +42,17 @@ machine send_test(
 ) {
     _ = Test::post(window.handle, 256, 65, 0x001E0001);
     _ = Test::post(window.handle, 257, 65, 0xC01E0001);
+    // Virtual-key input can omit the scan byte while retaining the extended flag.
+    _ = Test::post(window.handle, 256, 13, 1);
+    _ = Test::post(window.handle, 257, 13, 0xC0000001);
+    _ = Test::post(window.handle, 256, 9, 0x40000001);
+    _ = Test::post(window.handle, 256, 40, 0x01000001);
+    _ = Test::post(window.handle, 256, 38, 1);
+    _ = Test::post(window.handle, 256, 13, 0x01000001);
+    // A supplied keypad scan must take precedence over the virtual key fallback.
+    _ = Test::post(window.handle, 256, 13, 0x011C0001);
+    _ = Test::post(window.handle, 256, 38, 0x00480001);
+    _ = Test::post(window.handle, 256, 32, 1);
     _ = Test::post(window.handle, 258, 32, 0x40000001);
     _ = Test::post(window.handle, 258, 0xD83D, 1);
     _ = Test::post(window.handle, 258, 0xDE00, 1);
@@ -61,7 +72,8 @@ public machine main()
     reaches |native_exec|::NativeImageLoad + |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::DirectoryEnumeration + |fs|::FilesystemNamespaceMutation + |streams|::StandardInput + |streams|::StandardOutput + |streams|::ProcessArguments + |process|::ProcessExit
     crashes? Trap
     blocks?
-    terminates? {
+    terminates?
+{
     mutable window: |api|::Window;
     match |api|::WindowHost::open(@mutable window, 128, 96) {
         true -> {
@@ -91,7 +103,8 @@ public machine main()
 machine draw_client(
     handle: u64
 ) -> bool8
-    reaches |presentation|::SurfacePresentation {
+    reaches |presentation|::SurfacePresentation
+{
     let device: u64 = |gui|::WindowsGuiHost::get_dc(handle);
     let outcome: bool8 = match device != 0 {
         false -> false,
@@ -113,12 +126,13 @@ machine drain(
     found: u32,
     remaining: u32
 ) -> bool8
-    terminates? {
+    terminates?
+{
     mutable event: |api|::Event;
     _ = |api|::WindowHost::poll(window, @mutable event);
     let seen: u32 = found | checked(window.handle, @event);
     transition {
-        seen == 2047 -> true,
+        seen == 0xFFFFF -> true,
         remaining > 0 -> drain(window, seen, remaining - 1),
         _ -> false
     }
@@ -143,8 +157,21 @@ machine checked(
 ) -> u32 {
     let buttons: |input|::PointerButtons = event.input.motion_buttons;
     let keys: u32 = event.input.modifiers & (|input|::SHIFT | |input|::CONTROL);
+    let missing_scan: bool8 = event.kind == |input|::KEY && event.input.physical == 0;
     let outcome: u32 = match {
         event.kind == |input|::KEY && event.input.physical == 4 && event.input.pressed -> 1,
+        missing_scan && event.input.native_code == 0 && event.input.logical == |input|::SPECIAL + 40 && !event.input.repeated ->
+            match event.input.pressed {
+                true -> 2048,
+                false -> 4096
+            },
+        missing_scan && event.input.native_code == 0 && event.input.logical == |input|::SPECIAL + 43 && event.input.repeated -> 8192,
+        missing_scan && event.input.native_code == 256 && event.input.logical == |input|::SPECIAL + 81 -> 16384,
+        missing_scan && event.input.native_code == 0 && event.input.logical == |input|::SPECIAL + 82 -> 32768,
+        missing_scan && event.input.native_code == 256 && event.input.logical == |input|::SPECIAL + 88 -> 65536,
+        event.kind == |input|::KEY && event.input.native_code == 284 && event.input.physical == 88 && event.input.logical == |input|::SPECIAL + 88 -> 131072,
+        event.kind == |input|::KEY && event.input.native_code == 72 && event.input.physical == 96 && event.input.logical == |input|::SPECIAL + 96 -> 262144,
+        missing_scan && event.input.native_code == 0 && event.input.logical == 32 -> 524288,
         event.kind == |input|::TEXT && event.input.scalar == 0x1F600 && !event.input.repeated -> 2,
         event.kind == |input|::TEXT && event.input.scalar == 32 && event.input.repeated -> 64,
         event.kind == |input|::MOTION && event.input.horizontal == 12.0 && event.input.vertical == 17.0 && keys == |input|::SHIFT && buttons.left && buttons.middle && !buttons.right && buttons.side_one && !buttons.side_two ->
@@ -173,7 +200,8 @@ machine checked(
 machine resize(
     window: @mutable |api|::Window
 ) -> bool8
-    terminates? {
+    terminates?
+{
     mutable client: |gui|::WindowsRectangle;
     // Resize twice without polling. Hide the window and avoid moving,
     // activating or reordering it. Only the final client size should arrive.
@@ -198,7 +226,8 @@ machine resized(
     seen: bool8,
     remaining: u32
 ) -> bool8
-    terminates? {
+    terminates?
+{
     mutable event: |api|::Event;
     let change: bool8 = |api|::WindowHost::poll(window, @mutable event) && event.kind == |api|::RESIZED;
     transition {
@@ -213,7 +242,8 @@ machine resized(
 machine custom_client(
     window: @mutable |api|::Window
 ) -> bool8
-    terminates? {
+    terminates?
+{
     let class_name: [u8; 7] = "STATIC\0";
     let title: [u8; 7] = "Hidden\0";
     let outcome: bool8 = match |windows|::open_client(window, @class_name[..], @title[..], 0x00CF0100, 40, 40, 384, 256) {
@@ -236,7 +266,8 @@ machine custom_client(
 machine drag_capture(
     window: @mutable |api|::Window
 ) -> bool8
-    terminates? {
+    terminates?
+{
     mutable other: |api|::Window;
     let class_name: [u8; 7] = "STATIC\0";
     let title: [u8; 6] = "Other\0";
@@ -265,55 +296,48 @@ machine messages(
     seen: bool8,
     remaining: u32
 ) -> bool8
-    terminates? {
+    terminates?
+{
     mutable event: |api|::Event;
     let delivered: bool8 = |api|::WindowHost::poll(window, @mutable event);
     let client: bool8 = window.win32_dispatched && |gui|::windows_message_window(@window.win32_message) == window.handle;
-    let chosen_arm: u32 = match {
-        remaining == 0 -> 0u32,
-        client && |gui|::windows_message_kind(@window.win32_message) == 0x8000 -> 1u32,
-        client && |gui|::windows_message_kind(@window.win32_message) == 0x0203 -> 2u32,
-        _ -> 3u32,
-    };
-    transition chosen_arm {
-        0u32 -> false,
-        1u32 -> messages_advance(window, remaining, delivered, event),
-        2u32 ->
+    let kind: u64 = |gui|::windows_message_kind(@window.win32_message);
+    let posted: bool8 = client && kind == 0x8000;
+    let expected: bool8 = posted && !delivered && event.kind == 0 && |gui|::windows_message_word_parameter(@window.win32_message) == 123;
+    transition {
+        remaining == 0 -> false,
+        expected -> messages(window, true, remaining - 1),
+        posted -> false,
+        client && kind == 0x0203 ->
             seen && delivered && event.kind == |input|::BUTTON && event.input.button == |input|::LEFT && event.input.pressed && event.input.click_count == 2
                 && event.input.timestamp_ms == (window.win32_message.words[4] & 0xFFFF_FFFF),
         _ -> messages(window, seen, remaining - 1)
     }
-
-    machine messages_advance(window: @mutable |api|::Window, remaining: u32, delivered: bool8, initial_event: |api|::Event) -> bool8
-    terminates? {
-        mutable event: |api|::Event = initial_event;
-
-            let selected_branch: bool8 = !delivered && event.kind == 0 && |gui|::windows_message_word_parameter(@window.win32_message) == 123;
-            transition selected_branch {
-                true -> messages(window, true, remaining - 1),
-                false -> false
-            }
-        }
 }
 
 machine wait_for_close(
     window: @mutable |api|::Window,
     remaining: u32
 ) -> bool8
-    terminates? {
+    terminates?
+{
     mutable event: |api|::Event;
     let chosen_arm: u32 = match {
         remaining == 0 -> 0u32,
         |api|::WindowHost::poll(window, @mutable event) && event.kind == |api|::DISCONNECTED -> 1u32,
-        _ -> 2u32,
+        _ -> 2u32
     };
     transition chosen_arm {
         0u32 -> false,
-        1u32 ->
-            wait_for_close_finish(window),
+        1u32 -> wait_for_close_finish(window),
         _ -> wait_for_close(window, remaining - 1)
     }
 
-    machine wait_for_close_finish(window: @mutable |api|::Window) -> bool8
-    terminates? { window.win32_dispatched && |gui|::windows_message_kind(@window.win32_message) == 0x0010 }
+    machine wait_for_close_finish(
+        window: @mutable |api|::Window
+    ) -> bool8
+        terminates?
+    {
+        window.win32_dispatched && |gui|::windows_message_kind(@window.win32_message) == 0x0010
+    }
 }

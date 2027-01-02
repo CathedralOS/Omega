@@ -101,9 +101,28 @@ public machine decode(
         kind == 256 || kind == 257 || kind == 260 || kind == 261 -> {
             let scan: u32 = (packed >> 16) & 511;
             let usage: u32 = position(scan);
+            let scalar: u32 = |native|::UserInput::translate_key(key, 2) & 65535;
+            let logical: u32 = |input|::logical(scalar, usage);
             event.kind = |input|::KEY;
             event.input.physical = usage;
-            event.input.logical = |input|::logical(|native|::UserInput::translate_key(key, 2) & 65535, usage);
+            // Virtual-key messages can omit the scan byte. Use MAPVK_VK_TO_VSC_EX
+            // for logical identity only. Keep the physical and native fields as observed.
+            event.input.logical = match logical == 0 && (scan & 255) == 0 {
+                true -> {
+                    let mapped: u32 = |native|::UserInput::translate_key(key, 4);
+                    // Page Up through Down, Insert and Delete share scan bytes
+                    // with the keypad. Windows can return them without the E0 prefix.
+                    let navigation: bool8 = (key >= 0x21 && key <= 0x28) || key == 0x2D || key == 0x2E;
+                    let inferred: u32 = match {
+                        navigation || mapped >> 8 == 0xE0 -> (mapped & 255) | 256,
+                        mapped < 256 -> mapped | scan,
+                        _ -> 0
+                    };
+                    let mapped_usage: u32 = position(inferred);
+                    |input|::logical(scalar, mapped_usage)
+                },
+                false -> logical
+            };
             event.input.native_code = scan;
             event.input.modifiers = modifiers(|native|::UserInput::key_state(16) < 0, |native|::UserInput::key_state(17) < 0);
             event.input.pressed = kind == 256 || kind == 260;
