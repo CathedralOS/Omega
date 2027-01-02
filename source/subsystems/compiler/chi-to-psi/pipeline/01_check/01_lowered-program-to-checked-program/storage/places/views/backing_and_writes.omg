@@ -55,6 +55,7 @@ public const BACKING_ROUTE_CALL_WRITE_FALLBACK: u64 = 4u64;
 public const BACKING_ROUTE_INACTIVE_NONE: u64 = 5u64;
 public const BACKING_ROUTE_ERR_UNSUPPORTED: u64 = 6u64;
 public const BACKING_ROUTE_ERR_REFUSAL: u64 = 7u64;
+public const BACKING_ROUTE_FORWARDED_VIEW_ELEMENT: u64 = 8u64;
 
 // Captured backing region classifications (`Storage::captured_backing`).
 public const CAPTURED_REGION_EXACT_FIXED_CELL: u64 = 0u64;
@@ -226,6 +227,7 @@ public data RelativeSuffixResult [copy] {
 public data OptionalBackingRouteInput [copy] {
     is_borrowed_arrival: bool8;
     has_referent_segment: bool8;
+    has_forwarded_incoming_view_element: bool8;
     suffix_has_referent_segment: bool8;
     selected_elements_expandable: bool8;
     observed_family_status: u64;
@@ -2672,8 +2674,12 @@ public machine resolve_optional_backing_route(
 ) -> OptionalBackingRouteResult {
     let no_owner: u64 = 0u64;
     let outcome: OptionalBackingRouteResult = match !input.is_borrowed_arrival && !input.has_referent_segment {
-        true -> OptionalBackingRouteResult {
-                route_kind: BACKING_ROUTE_DIRECT,
+        true ->
+            OptionalBackingRouteResult {
+                route_kind: match input.has_forwarded_incoming_view_element {
+                    true -> BACKING_ROUTE_FORWARDED_VIEW_ELEMENT,
+                    false -> BACKING_ROUTE_DIRECT
+                },
                 has_subject_owner: false,
                 subject_owner_block: no_owner
             },

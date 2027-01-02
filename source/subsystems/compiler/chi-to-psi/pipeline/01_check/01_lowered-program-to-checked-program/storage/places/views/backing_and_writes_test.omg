@@ -433,12 +433,18 @@ public machine test_storage_backing_routes_subjects_and_transfer_guards()
     );
     |views_support_test|::assert_true(suffix.found && suffix.suffix_offset == 1u64 && suffix.suffix_count == 1u64);
 
-    // optional_backing routing: direct fast path vs call_write fallback vs leading referent owner.
+    // optional_backing routing: direct fast path vs forwarded incoming-view element vs call_write fallback.
     let direct_route: |backing_and_writes|::OptionalBackingRouteResult = |backing_and_writes|::resolve_optional_backing_route(|views_support_test|::make_optional_route_input(2u64));
     |views_support_test|::assert_true(direct_route.route_kind == |backing_and_writes|::BACKING_ROUTE_DIRECT && !direct_route.has_subject_owner);
 
+    mutable forwarded_input: |backing_and_writes|::OptionalBackingRouteInput = |views_support_test|::make_optional_route_input(2u64);
+    forwarded_input.has_forwarded_incoming_view_element = true;
+    let forwarded_route: |backing_and_writes|::OptionalBackingRouteResult = |backing_and_writes|::resolve_optional_backing_route(forwarded_input);
+    |views_support_test|::assert_true(forwarded_route.route_kind == |backing_and_writes|::BACKING_ROUTE_FORWARDED_VIEW_ELEMENT && !forwarded_route.has_subject_owner);
+
     mutable call_write_input: |backing_and_writes|::OptionalBackingRouteInput = |views_support_test|::make_optional_route_input(5u64);
     call_write_input.has_referent_segment = true;
+    call_write_input.has_forwarded_incoming_view_element = true;
     call_write_input.observed_family_status = 2u64;
     call_write_input.is_call_write = true;
     call_write_input.has_provider_write_footprint = true;

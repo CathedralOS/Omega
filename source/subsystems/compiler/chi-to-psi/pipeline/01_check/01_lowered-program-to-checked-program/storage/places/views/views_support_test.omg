@@ -166,6 +166,7 @@ machine make_optional_route_input(
     |backing_and_writes|::OptionalBackingRouteInput {
         is_borrowed_arrival: false,
         has_referent_segment: false,
+        has_forwarded_incoming_view_element: false,
         suffix_has_referent_segment: false,
         selected_elements_expandable: false,
         observed_family_status: 0u64,
