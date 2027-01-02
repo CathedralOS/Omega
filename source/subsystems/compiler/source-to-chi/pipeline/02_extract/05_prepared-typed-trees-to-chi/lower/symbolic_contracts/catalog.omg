@@ -850,6 +850,7 @@ public machine lower_boundary_symbolic_contract_with_predicates(
                                                         parameters,
                                                         resolved,
                                                         typed,
+                                                        prepared,
                                                         boundary_symbol,
                                                         declaration.parameters
                                                     );
@@ -1622,15 +1623,15 @@ machine lower_machine_symbolic_contracts_with_loaded_scope(
     let outcome: CatalogLowerOutcome = match machine_symbol == |resolved_side|::SYMBOL_NONE || machine_id == 0u32 {
         true -> outcome_error(|sc|::SYM_LOWER_ERR_INVALID_HANDLE),
         false -> {
-            let return_type: u32 = match (machine_symbol as u64) <= typed.sym_types.length {
+            let raw_return_type: u32 = match (machine_symbol as u64) <= typed.sym_types.length {
                 true -> |typed_side|::type_data_c(@typed.pool, |typed_side|::sym_types_get(typed, (machine_symbol - 1u32) as u64)),
                 false -> |typed_side|::TYPE_NONE
             };
             |sc|::clause_scope_reset_per_machine(scope, |sc|::CLAUSE_OWNER_MACHINE_REQUIRES, machine_symbol, page_generation(tables));
             scope.spec_id = spec_id;
-            _ = |sc|::clause_scope_bind_parameters(scope, parameters, resolved, typed, machine_symbol, declaration.parameters);
+            _ = |sc|::clause_scope_bind_parameters(scope, parameters, resolved, typed, prepared, machine_symbol, declaration.parameters);
             _ = |sc|::clause_scope_bind_value_generic_parameters(scope, resolved, typed, prepared, machine_symbol, declaration.parameters.count);
-            scope.result_type_id = return_type;
+            scope.result_type_id = |sc|::resolve_scoped_type(resolved, typed, prepared, @$scope, raw_return_type);
 
             let req_start: u32 = (catalog.machine_requires.length & 4294967295u64) as u32;
             let ens_start: u32 = (catalog.machine_ensures.length & 4294967295u64) as u32;

@@ -12,6 +12,7 @@ use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
 use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
 use {lowered_program_names}/values/values.omg as lp_val;
 use {prepared_source}/prepared_syntax_side_table.omg as prepared_side;
+use {stage05_instance_types}/instance_types.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as resolved_side;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/names/identifiers.omg as idents;
@@ -1092,18 +1093,20 @@ public machine clause_scope_bind_parameters(
     parameters: @|machine_decl|::ParameterPage,
     resolved: @|resolved_side|::ResolvedSyntaxSideTable,
     typed: @|typed_side|::TypedSyntaxSideTable,
+    prepared: @|prepared_side|::PreparedSyntaxSideTable,
     owner_symbol: u32,
     param_span: |reloc|::PageHandleSpan
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    bind_param_loop(scope, parameters, resolved, typed, owner_symbol, param_span, 0u32)
+    bind_param_loop(scope, parameters, resolved, typed, prepared, owner_symbol, param_span, 0u32)
 
     machine bind_param_loop(
         scope: @mutable ClauseScope,
         parameters: @|machine_decl|::ParameterPage,
         resolved: @|resolved_side|::ResolvedSyntaxSideTable,
         typed: @|typed_side|::TypedSyntaxSideTable,
+        prepared: @|prepared_side|::PreparedSyntaxSideTable,
         owner_symbol: u32,
         param_span: |reloc|::PageHandleSpan,
         param_offset: u32
@@ -1129,10 +1132,11 @@ public machine clause_scope_bind_parameters(
                                     param_slot as u32,
                                     |resolved_side|::KIND_PARAMETER
                                 );
-                                let param_type: u32 = match param_symbol != |resolved_side|::SYMBOL_NONE && (param_symbol as u64) <= typed.sym_types.length {
+                                let raw_param_type: u32 = match param_symbol != |resolved_side|::SYMBOL_NONE && (param_symbol as u64) <= typed.sym_types.length {
                                     true -> |typed_side|::sym_types_get(typed, (param_symbol - 1u32) as u64),
                                     false -> |typed_side|::TYPE_NONE
                                 };
+                                let param_type: u32 = resolve_scoped_type(resolved, typed, prepared, @$scope, raw_param_type);
                                 let place_id: u32 = match param_symbol != |resolved_side|::SYMBOL_NONE {
                                     true -> param_symbol,
                                     false -> param_offset +| 1u32
@@ -1155,7 +1159,7 @@ public machine clause_scope_bind_parameters(
                                 };
                                 match bound {
                                     false -> false,
-                                    true -> bind_param_loop(scope, parameters, resolved, typed, owner_symbol, param_span, param_offset + 1u32)
+                                    true -> bind_param_loop(scope, parameters, resolved, typed, prepared, owner_symbol, param_span, param_offset + 1u32)
                                 }
                             }
                         }
@@ -1822,6 +1826,41 @@ public machine expr_type_at(
     }
 }
 
+// Resolve a declared type inside an active generic specialization (`scope.spec_id != 0`),
+// unwrapping policy-integer wrappers (`T in Wrapping`) before applying specialization
+// arguments so generic machine contracts lower with concrete scalar/integer carrier types.
+public machine resolve_scoped_type(
+    resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+    typed: @|typed_side|::TypedSyntaxSideTable,
+    prepared: @|prepared_side|::PreparedSyntaxSideTable,
+    scope: @ClauseScope,
+    declared: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u32 = match declared == |typed_side|::TYPE_NONE || scope.spec_id == 0u32 {
+        true -> declared,
+        false -> {
+            let base: u32 = unwrap_policy_type(@typed.pool, declared);
+            let kind: u8 = |typed_side|::type_kind(@typed.pool, base);
+            let is_concrete_leaf: bool8 = kind == |typed_side|::TY_KIND_INT || kind == |typed_side|::TY_KIND_BOOL || kind == |typed_side|::TY_KIND_FLOAT
+                || kind == |typed_side|::TY_KIND_UNIT || kind == |typed_side|::TY_KIND_NEVER || kind == |typed_side|::TY_KIND_STR || kind == |typed_side|::TY_KIND_UNTYPED_INT
+                || kind == |typed_side|::TY_KIND_CONST_INTEGER || kind == |typed_side|::TY_KIND_MATHEMATICAL_INTEGER;
+            match is_concrete_leaf {
+                true -> declared,
+                false -> {
+                    let applied: u32 = |instance_types|::applied_type(resolved, typed, prepared, scope.spec_id, scope.spec_id, base);
+                    match applied != |typed_side|::TYPE_NONE {
+                        true -> applied,
+                        false -> declared
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
 public machine expr_symbol_at(
     resolved: @|resolved_side|::ResolvedSyntaxSideTable,
     slot: u64
@@ -1987,7 +2026,7 @@ public machine resolve_contract_place(
         true -> place_error(SYM_LOWER_ERR_INVALID_HANDLE),
         false -> {
             let walk_mark: u64 = scratch.place_walk.length;
-            let raw_type_id: u32 = expr_type_at(typed, initial_slot);
+            let raw_type_id: u32 = resolve_scoped_type(resolved, typed, prepared, scope, expr_type_at(typed, initial_slot));
             let initial_version: u8 = match scope.in_old_version {
                 true -> |st|::PLACE_VERSION_ENTRY,
                 false -> |st|::PLACE_VERSION_CURRENT

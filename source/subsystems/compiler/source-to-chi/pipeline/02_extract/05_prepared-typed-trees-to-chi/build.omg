@@ -67,4 +67,5 @@ machine build(
     _ = builder.tests.group::<|asm_lower_tests|::AuthoredAssemblyLoweringTests::run>();
     _ = builder.tests.group::<|relational_order_tests|::RelationalOrderTests::run>();
     _ = builder.tests.group::<|symbolic_contracts_tests|::SymbolicContractsTests::run>();
+    _ = builder.tests.group::<|symbolic_contracts_tests|::GenericPolicyContractTests::run>();
 }

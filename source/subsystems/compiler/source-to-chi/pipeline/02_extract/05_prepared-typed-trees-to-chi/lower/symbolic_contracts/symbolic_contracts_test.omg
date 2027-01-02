@@ -48,6 +48,12 @@ public trait SymbolicContractsTests {
         crashes? Trap;
 }
 
+public trait GenericPolicyContractTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
 machine assert_true(
     condition: bool8
 )
@@ -8701,6 +8707,331 @@ public machine test_param_domain_assumption_and_content_identity_twins()
         h_id_both_rem
     );
     assert_true(!r_both_rem.ok && r_both_rem.error_kind == |sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR);
+
+    |sc|::symbolic_contract_scratch_release(move scratch);
+    |sc|::clause_scope_release(move scope);
+    |machine_decl|::clause_page_release(move clauses);
+    |machine_decl|::parameter_page_release(move params);
+    |lowered_program|::lowered_program_release(move program);
+    |prepared_side|::prepared_syntax_side_table_release(move prepared);
+    |typed_side|::typed_syntax_side_table_release(move typed);
+    |resolved_side|::resolved_syntax_side_table_release(move resolved);
+    |trees|::syntax_tree_tables_release(move tables);
+}
+
+// Positive + fail-closed negative twins for specialized generic machine
+// contracts whose parameters/result use a policy-integer generic carrier
+// (`left: T in Wrapping`, `right: T in Wrapping`, `-> T in Wrapping`,
+// `ensures (result as - Wrapping) == ((left as - Wrapping) +% (right as - Wrapping))`).
+public machine test_generic_policy_param_type_substituted_in_specialized_contracts()
+    satisfies GenericPolicyContractTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable tables: |trees|::SyntaxTreeTables = match |trees|::syntax_tree_tables_create() {
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as t } -> move t
+    };
+    mutable resolved: |resolved_side|::ResolvedSyntaxSideTable = match |resolved_side|::resolved_syntax_side_table_create() {
+        |resolved_side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            |trees|::syntax_tree_tables_release(move tables);
+            crash Trap;
+        },
+        |resolved_side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as r } -> move r
+    };
+    mutable typed: |typed_side|::TypedSyntaxSideTable = match |typed_side|::typed_syntax_side_table_create() {
+        |typed_side|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+            |resolved_side|::resolved_syntax_side_table_release(move resolved);
+            |trees|::syntax_tree_tables_release(move tables);
+            crash Trap;
+        },
+        |typed_side|::TypedSyntaxSideTableCreateOutcome::Ok { typed as ty } -> move ty
+    };
+    mutable prepared: |prepared_side|::PreparedSyntaxSideTable = match |prepared_side|::prepared_syntax_side_table_create() {
+        |prepared_side|::PreparedCreateOutcome::Failed -> {
+            |typed_side|::typed_syntax_side_table_release(move typed);
+            |resolved_side|::resolved_syntax_side_table_release(move resolved);
+            |trees|::syntax_tree_tables_release(move tables);
+            crash Trap;
+        },
+        |prepared_side|::PreparedCreateOutcome::Ok { prepared as p } -> move p
+    };
+    mutable program: |lowered_program|::LoweredProgram = match |lowered_program|::lowered_program_create() {
+        |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
+            |prepared_side|::prepared_syntax_side_table_release(move prepared);
+            |typed_side|::typed_syntax_side_table_release(move typed);
+            |resolved_side|::resolved_syntax_side_table_release(move resolved);
+            |trees|::syntax_tree_tables_release(move tables);
+            crash Trap;
+        },
+        |lowered_program|::LoweredProgramCreateOutcome::Ok { program as pr } -> move pr
+    };
+    mutable params: |machine_decl|::ParameterPage = match |machine_decl|::parameter_page_create() {
+        |machine_decl|::ParameterPageCreateOutcome::Failed -> {
+            |lowered_program|::lowered_program_release(move program);
+            |prepared_side|::prepared_syntax_side_table_release(move prepared);
+            |typed_side|::typed_syntax_side_table_release(move typed);
+            |resolved_side|::resolved_syntax_side_table_release(move resolved);
+            |trees|::syntax_tree_tables_release(move tables);
+            crash Trap;
+        },
+        |machine_decl|::ParameterPageCreateOutcome::Ok { value as pg } -> move pg
+    };
+    mutable clauses: |machine_decl|::ClausePage = match |machine_decl|::clause_page_create() {
+        |machine_decl|::ClausePageCreateOutcome::Failed -> {
+            |machine_decl|::parameter_page_release(move params);
+            |lowered_program|::lowered_program_release(move program);
+            |prepared_side|::prepared_syntax_side_table_release(move prepared);
+            |typed_side|::typed_syntax_side_table_release(move typed);
+            |resolved_side|::resolved_syntax_side_table_release(move resolved);
+            |trees|::syntax_tree_tables_release(move tables);
+            crash Trap;
+        },
+        |machine_decl|::ClausePageCreateOutcome::Ok { value as cg } -> move cg
+    };
+    mutable scope: |sc|::ClauseScope = match |sc|::clause_scope_create() {
+        |sc|::ClauseScopeCreateOutcome::Failed -> {
+            |machine_decl|::clause_page_release(move clauses);
+            |machine_decl|::parameter_page_release(move params);
+            |lowered_program|::lowered_program_release(move program);
+            |prepared_side|::prepared_syntax_side_table_release(move prepared);
+            |typed_side|::typed_syntax_side_table_release(move typed);
+            |resolved_side|::resolved_syntax_side_table_release(move resolved);
+            |trees|::syntax_tree_tables_release(move tables);
+            crash Trap;
+        },
+        |sc|::ClauseScopeCreateOutcome::Ok { scope as sc_init } -> move sc_init
+    };
+    mutable scratch: |sc|::SymbolicContractScratch = match |sc|::symbolic_contract_scratch_create() {
+        |sc|::SymbolicContractScratchCreateOutcome::Failed -> {
+            |sc|::clause_scope_release(move scope);
+            |machine_decl|::clause_page_release(move clauses);
+            |machine_decl|::parameter_page_release(move params);
+            |lowered_program|::lowered_program_release(move program);
+            |prepared_side|::prepared_syntax_side_table_release(move prepared);
+            |typed_side|::typed_syntax_side_table_release(move typed);
+            |resolved_side|::resolved_syntax_side_table_release(move resolved);
+            |trees|::syntax_tree_tables_release(move tables);
+            crash Trap;
+        },
+        |sc|::SymbolicContractScratchCreateOutcome::Ok { scratch as sk } -> move sk
+    };
+
+    |resolved_side|::init_side_table(@mutable resolved);
+    |typed_side|::init_typed_side_table(@mutable typed);
+    |prepared_side|::init_prepared_side_table(@mutable prepared);
+    |lowered_program|::init_lowered_program(@mutable program);
+    tables.text.count = 1u64;
+    tables.text.sources[0u64].generation = 1u32;
+    let src_text: @[u8] = "result left right";
+    assert_true(|str_pool|::copy_source_bytes(@mutable tables.spellings, src_text));
+    tables.spellings.length = src_text.length;
+    tables.spellings.epoch = |str_pool|::DIRECT_FULL_SOURCE_EPOCH;
+    |str_pool|::finish_direct(@mutable tables.spellings, 0u64, 0u32);
+
+    let mod_sym: u32 = register_test_symbol(
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        0u32,
+        "root",
+        |resolved_side|::KIND_MODULE,
+        0u32,
+        |typed_side|::TYPE_UNIT
+    );
+    resolved.active_module = mod_sym;
+    let wrap_dom_sym: u32 = register_test_symbol(
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        mod_sym,
+        "Wrapping",
+        |resolved_side|::KIND_DOMAIN,
+        1u32,
+        |typed_side|::TYPE_UNIT
+    );
+    let add_sym: u32 = register_test_symbol(
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        mod_sym,
+        "Wrapping::add",
+        |resolved_side|::KIND_MACHINE,
+        2u32,
+        |typed_side|::TYPE_UNIT
+    );
+    let t_param_sym: u32 = register_test_symbol(
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        add_sym,
+        "T",
+        |resolved_side|::KIND_GENERIC_PARAM,
+        0u32,
+        |typed_side|::TYPE_UNIT
+    );
+    assert_true(add_sym > 0u32 && (add_sym as u64) <= resolved.type_parameters.length);
+    |resolved_side|::type_parameters_set(@mutable resolved, (add_sym - 1u32) as u64, |reloc|::PageHandleSpan { start: make_expr_handle(1u32), count: 1u32 });
+
+    let t_ty: u32 = |typed_side|::intern_type(@mutable typed.pool, |typed_side|::TY_KIND_GENERIC_PARAM, t_param_sym, 0u32, 0u32);
+    let t_wrap_ty: u32 = |typed_side|::intern_type(@mutable typed.pool, |typed_side|::TY_KIND_POLICY_INTEGER, t_ty, wrap_dom_sym, 0u32);
+    let add_fn_ty: u32 = |typed_side|::intern_type(@mutable typed.pool, |typed_side|::TY_KIND_MACHINE, 0u32, 0u32, t_wrap_ty);
+    |typed_side|::sym_types_set(@mutable typed, (add_sym - 1u32) as u64, add_fn_ty);
+
+    let left_sym: u32 = register_test_symbol(
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        add_sym,
+        "left",
+        |resolved_side|::KIND_PARAMETER,
+        0u32,
+        t_wrap_ty
+    );
+    let right_sym: u32 = register_test_symbol(
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        add_sym,
+        "right",
+        |resolved_side|::KIND_PARAMETER,
+        1u32,
+        t_wrap_ty
+    );
+
+    assert_true(params.items.length >= 2u64);
+    |machine_decl|::param_items_set(@mutable params, 0u64, |machine_decl|::StateParameterNode { .. });
+    |machine_decl|::param_items_set(@mutable params, 1u64, |machine_decl|::StateParameterNode { .. });
+    params.used = 2u32;
+
+    // Register specialization `Wrapping::add<i32>`.
+    let type_args: [u32; 1] = [0u32];
+    let structures: [u32; 1] = [|typed_side|::TYPE_I32];
+    let has_const: [bool8; 1] = [false];
+    let const_vals: [u64; 1] = [0u64];
+    let spec_id: u32 = |prepared_side|::register_specialization(
+        @mutable prepared,
+        |prepared_side|::MachineTemplate { symbol: add_sym, provider: 0u32 },
+        0u32,
+        false,
+        777u64,
+        @type_args[..],
+        @structures[..],
+        @has_const[..],
+        @const_vals[..]
+    );
+    assert_true(spec_id != |prepared_side|::SPEC_NONE);
+
+    // Build `(result as - Wrapping) == ((left as - Wrapping) +% (right as - Wrapping))`
+    // with unspecialized generic `T` / `T in Wrapping` expression types from Stage 03.
+    let h_res_raw: |reloc|::PageHandle = push_src_name_expr(
+        @mutable tables,
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        make_src_ident(0u32, 6u32),
+        |exprs|::StaticSymbolApplication { .. },
+        0u32,
+        t_wrap_ty
+    );
+    let h_left_raw: |reloc|::PageHandle = push_name_expr(@mutable tables, @mutable resolved, @mutable typed, @mutable prepared, left_sym, t_wrap_ty);
+    let h_right_raw: |reloc|::PageHandle = push_name_expr(@mutable tables, @mutable resolved, @mutable typed, @mutable prepared, right_sym, t_wrap_ty);
+    let h_res_cast: |reloc|::PageHandle = push_domain_cast_expr(
+        @mutable tables,
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        h_res_raw,
+        |semantics|::CAST_ENTRY_REMOVE,
+        t_ty
+    );
+    let h_left_cast: |reloc|::PageHandle = push_domain_cast_expr(
+        @mutable tables,
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        h_left_raw,
+        |semantics|::CAST_ENTRY_REMOVE,
+        t_ty
+    );
+    let h_right_cast: |reloc|::PageHandle = push_domain_cast_expr(
+        @mutable tables,
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        h_right_raw,
+        |semantics|::CAST_ENTRY_REMOVE,
+        t_ty
+    );
+    let h_wadd: |reloc|::PageHandle = push_binary_expr(
+        @mutable tables,
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        h_left_cast,
+        |exprs|::BinaryOperator::Add,
+        h_right_cast,
+        |arith|::ARITH_WRAPPING,
+        t_ty
+    );
+    let h_eq: |reloc|::PageHandle = push_binary_expr(
+        @mutable tables,
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        h_res_cast,
+        |exprs|::BinaryOperator::Equal,
+        h_wadd,
+        0u8,
+        |typed_side|::TYPE_BOOL
+    );
+
+    // Positive twin: `spec_id != 0` resolves `T in Wrapping` and `T` to concrete `i32`.
+    |sc|::clause_scope_reset(@mutable scope, |sc|::CLAUSE_OWNER_MACHINE_ENSURES, add_sym, 1u32);
+    scope.spec_id = spec_id;
+    let param_span: |reloc|::PageHandleSpan = |reloc|::PageHandleSpan { start: make_expr_handle(1u32), count: 2u32 };
+    assert_true(|sc|::clause_scope_bind_parameters(@mutable scope, @params, @resolved, @typed, @prepared, add_sym, param_span));
+    scope.result_type_id = |sc|::resolve_scoped_type(@resolved, @typed, @prepared, @scope, t_wrap_ty);
+    assert_true(scope.result_type_id == |typed_side|::TYPE_I32);
+
+    let r_spec: |props|::PropLowerResult = |props|::lower_proposition(
+        src_text,
+        @tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @mutable scope,
+        @mutable scratch,
+        @mutable program.symbolic_catalog.contract_props,
+        h_eq
+    );
+    assert_true(r_spec.ok);
+    let p_lk: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@program.symbolic_catalog.contract_props, r_spec.prop_id);
+    assert_true(p_lk.found && p_lk.node.kind == |sa|::PROP_NODE_EQUAL);
+    let rhs_lk: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(@program.symbolic_catalog.contract_props, p_lk.node.b);
+    assert_true(rhs_lk.found && rhs_lk.node.kind == |st|::SCALAR_KIND_WRAPPING_ADD);
+    let ity_lk: |sa|::IntTypeLookup = |sa|::symbolic_arena_get_int_type(@program.symbolic_catalog.contract_props, rhs_lk.node.aux);
+    assert_true(ity_lk.found && ity_lk.row.sign == |lp_val|::SYMBOLIC_INT_SIGN_SIGNED && ity_lk.row.bits == 32u16);
+
+    // Negative fail-closed twin: unspecialized `spec_id == 0` must refuse generic `T` instead of guessing a carrier.
+    |sc|::clause_scope_reset(@mutable scope, |sc|::CLAUSE_OWNER_MACHINE_ENSURES, add_sym, 1u32);
+    scope.spec_id = 0u32;
+    assert_true(|sc|::clause_scope_bind_parameters(@mutable scope, @params, @resolved, @typed, @prepared, add_sym, param_span));
+    scope.result_type_id = |sc|::resolve_scoped_type(@resolved, @typed, @prepared, @scope, t_wrap_ty);
+    let r_unspec: |props|::PropLowerResult = |props|::lower_proposition(
+        src_text,
+        @tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @mutable scope,
+        @mutable scratch,
+        @mutable program.symbolic_catalog.contract_props,
+        h_eq
+    );
+    assert_true(!r_unspec.ok);
 
     |sc|::symbolic_contract_scratch_release(move scratch);
     |sc|::clause_scope_release(move scope);
