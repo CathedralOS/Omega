@@ -635,13 +635,20 @@ impl PreparedEmissionSession {
         })?;
 
         // --- Stage 08d: Frame application, PGO layout, post-alloc peephole, branch patching ---
+        let dit_foreign_wrap =
+            crate::frame_application::Aarch64DitForeignCallWrap::for_aarch64_dit_slot(
+                self.target.architecture,
+                frame_layout.aarch64_dit_save_offset_bytes,
+            )
+            .map_err(|error| Ok(StreamedEmissionError::Layout(error.into())))?;
         let writer = FrameWriter::new(
             selected.machine,
             resolved.byte_count,
             &encoded_protocol.prologue,
             &encoded_protocol.epilogue,
         )
-        .map_err(|error| Ok(StreamedEmissionError::Layout(error.into())))?;
+        .map_err(|error| Ok(StreamedEmissionError::Layout(error.into())))?
+        .with_aarch64_dit_foreign_call_wrap(dit_foreign_wrap);
         let (mut fragment, mut applied_frame) = if self.retain_readback {
             emit_function_from_selected(
                 selected,

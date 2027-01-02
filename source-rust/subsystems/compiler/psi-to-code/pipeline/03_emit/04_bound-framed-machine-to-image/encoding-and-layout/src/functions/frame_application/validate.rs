@@ -342,12 +342,17 @@ impl FunctionValidationContext<'_> {
             };
         let source = &*source;
         let controls = &resolved_controls;
+        let dit_wrap = Aarch64DitForeignCallWrap::for_aarch64_dit_slot(
+            architecture,
+            frame_layout.and_then(|layout| layout.aarch64_dit_save_offset_bytes),
+        )?;
         let loop_headers = super::branch_patching::x86_64_loop_header_blocks(source, architecture);
         validate_widths(
             source,
             candidate,
             prologue.len(),
             epilogue.len(),
+            dit_wrap.as_ref(),
             controls,
             &loop_headers,
         )?;
@@ -467,7 +472,28 @@ impl FunctionValidationContext<'_> {
                     return Err(FunctionFragmentFrameApplicationError::ArtifactMismatch);
                 }
                 check_bytes(&candidate.bytes, cursor, &candidate_row.bytes)?;
-                if let Some(branch) = source_row.branch.as_deref() {
+                let wrapped_foreign_bl_shift = if let Some(wrap) = dit_wrap
+                    .as_ref()
+                    .filter(|_| is_dit_wrapped_foreign_row(source_row))
+                {
+                    let src_fixup = source_row
+                        .normalized_foreign_call_fixup()
+                        .ok_or(FunctionFragmentFrameApplicationError::ArtifactMismatch)?;
+                    let bl_rel = src_fixup
+                        .opcode_function_offset
+                        .checked_sub(source_row.offset)
+                        .and_then(|value| usize::try_from(value).ok())
+                        .ok_or(FunctionFragmentFrameApplicationError::ArtifactMismatch)?;
+                    let expected_wrapped = wrap
+                        .wrap_bytes(&source_row.bytes, bl_rel)
+                        .ok_or(FunctionFragmentFrameApplicationError::ArtifactMismatch)?;
+                    if candidate_row.branch.is_some()
+                        || candidate_row.bytes.as_slice() != expected_wrapped.as_slice()
+                    {
+                        return Err(FunctionFragmentFrameApplicationError::ArtifactMismatch);
+                    }
+                    Some(wrap.restore.len() as u64)
+                } else if let Some(branch) = source_row.branch.as_deref() {
                     validate_branch_row(
                         branch,
                         source_row.bytes.is_empty(),
@@ -496,10 +522,13 @@ impl FunctionValidationContext<'_> {
                             }
                         },
                     )?;
+                    None
                 } else if candidate_row.branch.is_some() || candidate_row.bytes != source_row.bytes
                 {
                     return Err(FunctionFragmentFrameApplicationError::ArtifactMismatch);
-                }
+                } else {
+                    None
+                };
                 let shift = candidate_row
                     .offset
                     .checked_sub(source_row.offset)
@@ -510,12 +539,35 @@ impl FunctionValidationContext<'_> {
                     shift,
                     shift_fixup,
                 )?;
-                validate_shifted_fixup(
-                    source_row.normalized_foreign_call_fixup().cloned(),
-                    candidate_row.normalized_foreign_call_fixup().cloned(),
-                    shift,
-                    shift_foreign_fixup,
-                )?;
+                if let Some(bl_shift) = wrapped_foreign_bl_shift {
+                    let Some(mut expected) = source_row.normalized_foreign_call_fixup().cloned()
+                    else {
+                        return Err(FunctionFragmentFrameApplicationError::ArtifactMismatch);
+                    };
+                    shift_foreign_fixup(&mut expected, shift)?;
+                    expected.opcode_function_offset = expected
+                        .opcode_function_offset
+                        .checked_add(bl_shift)
+                        .ok_or(FunctionFragmentFrameApplicationError::OffsetOverflow)?;
+                    expected.patch_function_offset = expected
+                        .patch_function_offset
+                        .checked_add(bl_shift)
+                        .ok_or(FunctionFragmentFrameApplicationError::OffsetOverflow)?;
+                    expected.reference_function_offset = expected
+                        .reference_function_offset
+                        .checked_add(bl_shift)
+                        .ok_or(FunctionFragmentFrameApplicationError::OffsetOverflow)?;
+                    if candidate_row.normalized_foreign_call_fixup() != Some(&expected) {
+                        return Err(FunctionFragmentFrameApplicationError::ArtifactMismatch);
+                    }
+                } else {
+                    validate_shifted_fixup(
+                        source_row.normalized_foreign_call_fixup().cloned(),
+                        candidate_row.normalized_foreign_call_fixup().cloned(),
+                        shift,
+                        shift_foreign_fixup,
+                    )?;
+                }
                 let expected_address = source_row
                     .image_address_fixup()
                     .map(|fixup| {
@@ -596,6 +648,23 @@ pub(super) fn advance(
         .ok_or(FunctionFragmentFrameApplicationError::OffsetOverflow)
 }
 
+fn is_dit_wrapped_foreign_row(row: &FunctionFragmentInstructionSpan) -> bool {
+    matches!(
+        row.control,
+        FunctionFragmentControlProvenance::NormalizedForeignCall { .. }
+    ) && row.normalized_foreign_call_fixup().is_some()
+}
+
+fn expected_row_byte_len(
+    row: &FunctionFragmentInstructionSpan,
+    dit_wrap: Option<&Aarch64DitForeignCallWrap>,
+) -> usize {
+    let extra = dit_wrap
+        .filter(|_| is_dit_wrapped_foreign_row(row))
+        .map_or(0, Aarch64DitForeignCallWrap::extra_byte_count);
+    row.bytes.len() + extra
+}
+
 // Replays the fixed-point loop-alignment and conditional-branch widening
 // simulation over `(alternative, byte_len)` pairs without copying instruction
 // bytes, then checks that the candidate matches every resulting width and key.
@@ -604,6 +673,7 @@ fn validate_widths(
     candidate: &FunctionFragment,
     prologue: usize,
     epilogue: usize,
+    dit_wrap: Option<&Aarch64DitForeignCallWrap>,
     controls: &crate::pgo_layout::ResolvedControls<'_>,
     loop_headers: &super::branch_patching::LoopHeaderSet,
 ) -> Result<(), FunctionFragmentFrameApplicationError> {
@@ -656,7 +726,7 @@ fn validate_widths(
                         .ok_or(FunctionFragmentFrameApplicationError::OffsetOverflow)?;
                 }
                 cursor = cursor
-                    .checked_add(row.bytes.len() as u64)
+                    .checked_add(expected_row_byte_len(row, dit_wrap) as u64)
                     .ok_or(FunctionFragmentFrameApplicationError::OffsetOverflow)?;
             }
         }
@@ -681,7 +751,8 @@ fn validate_widths(
                             .zip(&cand_block.instructions)
                             .any(|(src_row, cand_row)| {
                                 src_row.alternative != cand_row.alternative
-                                    || src_row.bytes.len() != cand_row.bytes.len()
+                                    || expected_row_byte_len(src_row, dit_wrap)
+                                        != cand_row.bytes.len()
                             })
                 })
         {
@@ -693,7 +764,7 @@ fn validate_widths(
     let mut widths: Vec<(MachineAlternativeKey, usize)> = Vec::with_capacity(total_rows);
     for block in &source.blocks {
         for row in &block.instructions {
-            widths.push((row.alternative, row.bytes.len()));
+            widths.push((row.alternative, expected_row_byte_len(row, dit_wrap)));
         }
     }
     let mut block_offsets = vec![0u64; block_count];

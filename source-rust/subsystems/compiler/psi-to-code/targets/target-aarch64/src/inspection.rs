@@ -182,6 +182,30 @@ pub fn floating_control_slots(save: &[u8], restore: &[u8]) -> Option<(u32, u32)>
     ))
 }
 
+/// Return the stack slot addressed by a canonical AArch64 DIT foreign-call
+/// close-and-reacquire wrapper (`ldr x9, [sp, #slot]; msr DIT, x9` before
+/// `bl #0` and `mrs x9, DIT; str x9, [sp, #slot]; msr DIT, #1; sb` after).
+pub fn timing_control_call_wrap_slot(restore: &[u8], reenter: &[u8]) -> Option<u32> {
+    let (restore_access, msr_restore) = restore.split_last_chunk::<4>()?;
+    if u32::from_le_bytes(*msr_restore) != 0xd51b_42a9 {
+        return None;
+    }
+    let (mrs_enter, enter_rest) = reenter.split_first_chunk::<4>()?;
+    let (save_access, enter_tail) = enter_rest.split_last_chunk::<8>()?;
+    let (&[msr_imm1, sb], []) = enter_tail.as_chunks::<4>() else {
+        return None;
+    };
+    if u32::from_le_bytes(*mrs_enter) != 0xd53b_42a9
+        || u32::from_le_bytes(msr_imm1) != 0xd503_415f
+        || u32::from_le_bytes(sb) != 0xd503_30ff
+    {
+        return None;
+    }
+    let restore_slot = floating_stack_slot(restore_access, 0xf940_0009, 9)?;
+    let save_slot = floating_stack_slot(save_access, 0xf900_0009, 16)?;
+    (restore_slot == save_slot).then_some(restore_slot)
+}
+
 fn floating_stack_slot(bytes: &[u8], opcode: u32, address_register: u8) -> Option<u32> {
     let (prefix, access) = bytes.split_last_chunk::<4>()?;
     let word = u32::from_le_bytes(*access);

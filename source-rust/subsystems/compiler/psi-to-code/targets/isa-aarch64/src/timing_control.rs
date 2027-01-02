@@ -196,4 +196,32 @@ mod tests {
                 <= usize::from(MAX_DIT_RESTORE_SEQUENCE_BYTES)
         );
     }
+
+    #[test]
+    fn dit_call_wrap_decoder_round_trips_small_and_large_slots_and_rejects_tampering() {
+        for slot in [0u32, 24, 32_760, 32_768, 65_544, 0x0123_4560] {
+            let restore = encode_restore_dit_from_sp_displacement(slot).unwrap();
+            let reenter = encode_enter_dit_to_sp_displacement(slot).unwrap();
+            assert_eq!(
+                target_aarch64::inspection::timing_control_call_wrap_slot(&restore, &reenter),
+                Some(slot),
+                "expected canonical DIT wrap slot {slot} to decode"
+            );
+        }
+        let restore_24 = encode_restore_dit_from_sp_displacement(24).unwrap();
+        let reenter_32 = encode_enter_dit_to_sp_displacement(32).unwrap();
+        assert_eq!(
+            target_aarch64::inspection::timing_control_call_wrap_slot(&restore_24, &reenter_32),
+            None,
+            "mismatched restore/reenter stack slots must reject"
+        );
+        let mut bad_restore = restore_24;
+        bad_restore[4..8].copy_from_slice(&MSR_DIT_IMM0.to_le_bytes());
+        let reenter_24 = encode_enter_dit_to_sp_displacement(24).unwrap();
+        assert_eq!(
+            target_aarch64::inspection::timing_control_call_wrap_slot(&bad_restore, &reenter_24),
+            None,
+            "tampered msr DIT, #0 restore must reject"
+        );
+    }
 }

@@ -2,6 +2,57 @@
 
 use super::*;
 
+/// Pre-encoded AArch64 automatic DIT close-before-call / fresh re-enter-after-call
+/// sequences for wrapping opaque `NormalizedForeignCall` (`bl #0`) rows inside a
+/// compiler-owned DIT frame (`wiki/spec/language/secret_data.md#protection-and-restoration`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Aarch64DitForeignCallWrap {
+    pub restore: Vec<u8>,
+    pub reenter: Vec<u8>,
+}
+
+impl Aarch64DitForeignCallWrap {
+    pub(crate) fn for_aarch64_dit_slot(
+        architecture: Architecture,
+        dit_save_offset_bytes: Option<u64>,
+    ) -> Result<Option<Self>, FunctionFragmentFrameApplicationError> {
+        if architecture != Architecture::Aarch64 {
+            return Ok(None);
+        }
+        let Some(offset_bytes) = dit_save_offset_bytes else {
+            return Ok(None);
+        };
+        let slot = u32::try_from(offset_bytes)
+            .map_err(|_| FunctionFragmentFrameApplicationError::OffsetOverflow)?;
+        let restore = isa_aarch64::encode_restore_dit_from_sp_displacement(slot)
+            .map_err(|_| FunctionFragmentFrameApplicationError::ArtifactMismatch)?;
+        let reenter = isa_aarch64::encode_enter_dit_to_sp_displacement(slot)
+            .map_err(|_| FunctionFragmentFrameApplicationError::ArtifactMismatch)?;
+        Ok(Some(Self { restore, reenter }))
+    }
+
+    pub(crate) fn wrap_bytes(&self, original: &[u8], bl_row_offset: usize) -> Option<Vec<u8>> {
+        if bl_row_offset > original.len() {
+            return None;
+        }
+        let (prefix, tail) = original.split_at(bl_row_offset);
+        if tail != 0x9400_0000_u32.to_le_bytes() {
+            return None;
+        }
+        let mut wrapped =
+            Vec::with_capacity(original.len() + self.restore.len() + self.reenter.len());
+        wrapped.extend_from_slice(prefix);
+        wrapped.extend_from_slice(&self.restore);
+        wrapped.extend_from_slice(tail);
+        wrapped.extend_from_slice(&self.reenter);
+        Some(wrapped)
+    }
+
+    pub(crate) fn extra_byte_count(&self) -> usize {
+        self.restore.len() + self.reenter.len()
+    }
+}
+
 /// Write each instruction at its framed offset. Source offsets advance only over
 /// instruction bytes, so empty rows retain their order beside returns.
 pub(crate) struct FrameWriter<'a> {
@@ -9,6 +60,7 @@ pub(crate) struct FrameWriter<'a> {
     pub source_offset: u64, // Unframed byte offset; excludes prologue/epilogue bytes.
     pub frame: FunctionAppliedFrameProtocol, // Recorded prologue and per-return epilogue spans.
     epilogue: &'a [u8], // Shared epilogue bytes inserted before every return or tail call.
+    dit_foreign_call_wrap: Option<Aarch64DitForeignCallWrap>,
 }
 
 impl<'a> FrameWriter<'a> {
@@ -36,6 +88,7 @@ impl<'a> FrameWriter<'a> {
             bytes,
             source_offset: 0,
             epilogue,
+            dit_foreign_call_wrap: None,
             frame: FunctionAppliedFrameProtocol {
                 machine,
                 prologue_function_offset: 0,
@@ -43,6 +96,41 @@ impl<'a> FrameWriter<'a> {
                 epilogues: Vec::new(),
             },
         })
+    }
+
+    pub(crate) fn with_aarch64_dit_foreign_call_wrap(
+        mut self,
+        wrap: Option<Aarch64DitForeignCallWrap>,
+    ) -> Self {
+        self.dit_foreign_call_wrap = wrap;
+        self
+    }
+
+    pub(crate) fn dit_foreign_call_wrap(&self) -> Option<&Aarch64DitForeignCallWrap> {
+        self.dit_foreign_call_wrap.as_ref()
+    }
+
+    pub(crate) fn write_dit_wrapped_foreign_call(
+        &mut self,
+        bytes: &[u8],
+        bl_row_offset: usize,
+    ) -> Result<(u64, machine_code::InstructionBytes, u64), FunctionFragmentFrameApplicationError>
+    {
+        let wrap = self
+            .dit_foreign_call_wrap
+            .as_ref()
+            .ok_or(FunctionFragmentFrameApplicationError::ArtifactMismatch)?;
+        let wrapped = wrap
+            .wrap_bytes(bytes, bl_row_offset)
+            .ok_or(FunctionFragmentFrameApplicationError::ArtifactMismatch)?;
+        let bl_shift = wrap.restore.len() as u64;
+        self.source_offset = advance(self.source_offset, bytes.len())?;
+        let offset = self.append(&wrapped)?;
+        Ok((
+            offset,
+            machine_code::InstructionBytes::from_vec(wrapped),
+            bl_shift,
+        ))
     }
 
     pub(crate) fn write(
