@@ -236,7 +236,6 @@ public machine inspect_interfaces(
     let psi_header: |psi|::PsiHeaderInspection = |psi|::inspect_psi_header(psi_bytes);
     let chi_artifact: |chi|::ChiArtifact = |chi|::wrap_wire_bytes(chi_bytes);
     let session: |compiler|::CompilerSession = |compiler|::CompilerSession {
-        session_token: 0u64,
         target: |compiler|::TargetEnvironment {
             architecture: |compiler|::TargetArchitecture::Arm64,
             operating_system: |compiler|::TargetOperatingSystem::MacOs

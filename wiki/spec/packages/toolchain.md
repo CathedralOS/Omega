@@ -39,21 +39,26 @@ the project for replacements.
 | --- | --- |
 | `{omega}/compiler/chi.omg` | Construct and inspect [Chi](../chi/chi.md) in memory and exchange explicit Chi artifacts. |
 | `{omega}/compiler/psi.omg` | Inspect [Psi](../terminal-psi/product.md) and exchange portable artifacts under the existing admission rules. |
-| `{omega}/compiler/compiler.omg` | Invoke compilation, checking, publication and native emission through the same compiler used by the CLI. |
+| `{omega}/compiler/compiler.omg` | Pure (`reaches none`) target, session, diagnostic, and result vocabulary shared with the bundled `compiler` library. |
 
 Pure Chi construction with caller-supplied storage is available under
 `reaches none`. A builder-only consumer has no dependency on the compiler,
-native backends or runtime loader. Importing the compiler grants no ambient
-services, provider selections, installation rights or exemption from Build
-review. The compiler owns admission and verification. A builder, serializer
-or caller cannot mint trusted input by virtue of its distribution.
+native backends or runtime loader. In-process compilation (`admit_chi_bytes`,
+`compile_chi_to_psi`, `compile_chi_to_psiart`, `compile_chi_to_native`,
+`compile_chi_to_provider`) is provided by importing the bundled pure-Omega
+`compiler` package (`Source::Bundled { name: "compiler" }`), which requires
+only `OsPageMemory` reach and grants no ambient services, provider selections,
+installation rights or exemption from Build review. The compiler owns admission
+and verification. A builder, serializer or caller cannot mint trusted input by
+virtue of its distribution.
 
 ## Selecting a bundled package
 
 The standard Omega distribution ships core, Build, and the ordinary source
-packages `system`, `hardware`, and `allocation` (including the bump strategy and
-vector). A project can build offline against any
-bundled package by selecting its declared name in Build:
+packages `system`, `hardware`, `allocation` (including the bump strategy and
+vector), and `compiler` (the pure-Omega in-process compiler library). A project
+can build offline against any bundled package by selecting its declared name in
+Build:
 
 ```omega
 let system: DependencyDescription =

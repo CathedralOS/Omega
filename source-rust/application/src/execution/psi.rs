@@ -45,9 +45,6 @@ pub(super) fn execute(
             guest_arguments,
         );
     }
-    let compiler_host = super::compiler_invocation::ToolchainCompilerInvocationHost::new();
-    let compiler_invocation =
-        terminal_runtime::TerminalCompilerInvocationDelegation::Granted(&compiler_host);
     let provider_loader = terminal_runtime::TerminalProviderLoaderDelegation::Granted(
         std::rc::Rc::new(super::provider_loader::ToolchainProviderLoaderHost::new()),
     );
@@ -71,7 +68,6 @@ pub(super) fn execute(
         standard_input: input,
         clock: Some(terminal_runtime::TerminalClockEnvironment::Host),
         program_launch,
-        compiler_invocation,
         provider_loader,
         guest_arguments: guest_arguments.into_iter().map(Into::into).collect(),
         containment: None,

@@ -1,0 +1,372 @@
+// End-to-end positive and negative twin tests for the pure-Omega compiler
+// library (`compiler.omg`): `CHI\0` wire -> admission -> Stage 06 soundness ->
+// Stage 07 `PSIART\0\0` v5 -> 5-stage native ELF64 `ET_DYN` + PCC -> schema-4
+// `OMGCMPD\0` provider description -> generic W^X `install_verified_elf64_provider`.
+
+use compiler.omg as omega_compiler;
+use {compiler_chi}/builder.omg as chi_builder;
+use {compiler_chi}/ir.omg as chi_ir;
+use {compiler_chi}/vocabulary.omg as chi_vocab;
+use {compiler_chi}/wire/encoder.omg as chi_enc;
+use {omega}/compiler/chi.omg as chi_public;
+use {system}/executable_installation/executable_installation.omg as exec_install;
+use {system}/provider/native_image.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+public trait CompilerLibraryTests {
+    machine run()
+        reaches |vm|::OsPageMemory
+        crashes? Trap;
+}
+
+const TEST_NATIVE_BUF_BYTES: u64 = 0x40000u64;
+const TEST_DESC_BUF_BYTES: u64 = 0x40000u64;
+
+machine require_true(
+    condition: bool8
+)
+    ensures condition
+    reaches none
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine empty_range(
+) -> |chi_ir|::ChiRange
+    reaches none
+{
+    |chi_ir|::ChiRange { start: 0u32, count: 0u32 }
+}
+
+// Builds a valid `CHI\0` module with `jit_scan_entry(haystack: @[u8]) -> u64`
+// that counts bytes matching `0x61u8` ('a') via a ranked self-recursive loop.
+machine encode_count_a_chi(
+    out_buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    let allocated: |chi_ir|::ChiModuleOutcome = |chi_ir|::allocate_chi_module();
+    match allocated {
+        |chi_ir|::ChiModuleOutcome::Failed -> {
+            crash Trap;
+        },
+        |chi_ir|::ChiModuleOutcome::Ok { module as raw_module } -> {
+            mutable chi_mod: |chi_ir|::ChiModule = move raw_module;
+            let origin: |chi_vocab|::ChiOrigin = |chi_vocab|::origin_none();
+            let s_haystack: u32 = |chi_builder|::module_intern_string(@mutable chi_mod, "haystack").id;
+            let s_pos: u32 = |chi_builder|::module_intern_string(@mutable chi_mod, "pos").id;
+            let s_acc: u32 = |chi_builder|::module_intern_string(@mutable chi_mod, "acc").id;
+            let s_scan_loop: u32 = |chi_builder|::module_intern_string(@mutable chi_mod, "scan_loop").id;
+            let s_entry: u32 = |chi_builder|::module_intern_string(@mutable chi_mod, "jit_scan_entry").id;
+
+            let t_u8: u32 = |chi_builder|::module_add_type(
+                @mutable chi_mod,
+                |chi_builder|::make_type_scalar(|chi_vocab|::SCALAR_U8, |chi_vocab|::SECRECY_PUBLIC, |chi_vocab|::OVERFLOW_EXACT)
+            ).id;
+            let t_u64: u32 = |chi_builder|::module_add_type(
+                @mutable chi_mod,
+                |chi_builder|::make_type_scalar(|chi_vocab|::SCALAR_U64, |chi_vocab|::SECRECY_PUBLIC, |chi_vocab|::OVERFLOW_EXACT)
+            ).id;
+            let t_slice: u32 = |chi_builder|::module_add_type(@mutable chi_mod, |chi_builder|::make_type_shared_slice(t_u8)).id;
+
+            // Helper: scan_loop(haystack: @[u8], pos: u64, acc: u64) -> u64
+            //   requires pos <= haystack.length
+            //   terminates by haystack.length - pos
+            let loop_params_arr: [|chi_ir|::ChiParam; 3] = [
+                |chi_ir|::ChiParam {
+                    name: s_haystack,
+                    param_type: t_slice,
+                    borrow_mode: |chi_vocab|::BORROW_SHARED
+                },
+                |chi_ir|::ChiParam {
+                    name: s_pos,
+                    param_type: t_u64,
+                    borrow_mode: |chi_vocab|::BORROW_OWNED
+                },
+                |chi_ir|::ChiParam {
+                    name: s_acc,
+                    param_type: t_u64,
+                    borrow_mode: |chi_vocab|::BORROW_OWNED
+                }
+            ];
+            let loop_params: |chi_ir|::ChiRange = |chi_builder|::module_add_params(@mutable chi_mod, @loop_params_arr[..]).range;
+
+            let tm_h: u32 = |chi_builder|::module_add_term(@mutable chi_mod, |chi_builder|::make_term_param(0u32)).id;
+            let tm_len: u32 = |chi_builder|::module_add_term(@mutable chi_mod, |chi_builder|::make_term_slice_length(tm_h)).id;
+            let tm_pos: u32 = |chi_builder|::module_add_term(@mutable chi_mod, |chi_builder|::make_term_param(1u32)).id;
+            let pr_le: u32 = |chi_builder|::module_add_prop(@mutable chi_mod, |chi_builder|::make_prop_compare(|chi_vocab|::COMPARE_LE, tm_pos, tm_len)).id;
+            let req_arr: [u32; 1] = [pr_le];
+            let loop_reqs: |chi_ir|::ChiRange = |chi_builder|::module_add_prop_list(@mutable chi_mod, @req_arr[..]).range;
+            let tm_rank: u32 = |chi_builder|::module_add_term(@mutable chi_mod, |chi_builder|::make_term_binary(|chi_vocab|::TERM_BINOP_SUB, tm_len, tm_pos)).id;
+
+            let e_h: u32 = |chi_builder|::module_add_expr(@mutable chi_mod, |chi_builder|::make_expr_param(0u32, origin)).id;
+            let e_pos: u32 = |chi_builder|::module_add_expr(@mutable chi_mod, |chi_builder|::make_expr_param(1u32, origin)).id;
+            let e_acc: u32 = |chi_builder|::module_add_expr(@mutable chi_mod, |chi_builder|::make_expr_param(2u32, origin)).id;
+            let e_len: u32 = |chi_builder|::module_add_expr(@mutable chi_mod, |chi_builder|::make_expr_slice_length(e_h, origin)).id;
+            let e_done: u32 = |chi_builder|::module_add_expr(@mutable chi_mod, |chi_builder|::make_expr_binary(|chi_vocab|::BINOP_GE, e_pos, e_len, origin)).id;
+            let st_ret_acc: u32 = |chi_builder|::module_add_stmt(@mutable chi_mod, |chi_builder|::make_stmt_return(e_acc, origin)).id;
+            let done_body_arr: [u32; 1] = [st_ret_acc];
+            let done_body: |chi_ir|::ChiRange = |chi_builder|::module_add_stmt_list(@mutable chi_mod, @done_body_arr[..]).range;
+
+            let e_byte: u32 = |chi_builder|::module_add_expr(@mutable chi_mod, |chi_builder|::make_expr_index_load(e_h, e_pos, origin)).id;
+            let e_a: u32 = |chi_builder|::module_add_expr(
+                @mutable chi_mod,
+                |chi_builder|::make_expr_const_int(0x61u64, 0i64, |chi_vocab|::SCALAR_U8, |chi_vocab|::SECRECY_PUBLIC, |chi_vocab|::OVERFLOW_EXACT, origin)
+            ).id;
+            let e_is_a: u32 = |chi_builder|::module_add_expr(@mutable chi_mod, |chi_builder|::make_expr_binary(|chi_vocab|::BINOP_EQ, e_byte, e_a, origin)).id;
+            let e_one: u32 = |chi_builder|::module_add_expr(
+                @mutable chi_mod,
+                |chi_builder|::make_expr_const_int(1u64, 0i64, |chi_vocab|::SCALAR_U64, |chi_vocab|::SECRECY_PUBLIC, |chi_vocab|::OVERFLOW_EXACT, origin)
+            ).id;
+            let e_zero: u32 = |chi_builder|::module_add_expr(
+                @mutable chi_mod,
+                |chi_builder|::make_expr_const_int(0u64, 0i64, |chi_vocab|::SCALAR_U64, |chi_vocab|::SECRECY_PUBLIC, |chi_vocab|::OVERFLOW_EXACT, origin)
+            ).id;
+            let e_inc: u32 = |chi_builder|::module_add_expr(@mutable chi_mod, |chi_builder|::make_expr_select(e_is_a, e_one, e_zero, origin)).id;
+            mutable add_acc_expr: |chi_ir|::ChiExpr = |chi_builder|::make_expr_binary(|chi_vocab|::BINOP_ADD, e_acc, e_inc, origin);
+            add_acc_expr.policy = |chi_vocab|::OVERFLOW_WRAPPING;
+            let e_next_acc: u32 = |chi_builder|::module_add_expr(@mutable chi_mod, add_acc_expr).id;
+            let e_next_pos: u32 = |chi_builder|::module_add_expr(
+                @mutable chi_mod,
+                |chi_builder|::make_expr_binary(|chi_vocab|::BINOP_ADD, e_pos, e_one, origin)
+            ).id;
+            let trans_args_arr: [u32; 3] = [e_h, e_next_pos, e_next_acc];
+            let trans_args: |chi_ir|::ChiRange = |chi_builder|::module_add_expr_args(@mutable chi_mod, @trans_args_arr[..]).range;
+            // Machine 0 is scan_loop (0-based index = 0u32).
+            let st_trans: u32 = |chi_builder|::module_add_stmt(
+                @mutable chi_mod,
+                |chi_builder|::make_stmt_transition(|chi_vocab|::CALL_TARGET_LOCAL_MACHINE, 0u32, trans_args, origin)
+            ).id;
+            let cont_body_arr: [u32; 1] = [st_trans];
+            let cont_body: |chi_ir|::ChiRange = |chi_builder|::module_add_stmt_list(@mutable chi_mod, @cont_body_arr[..]).range;
+
+            let arms_arr: [|chi_ir|::ChiMatchArm; 2] = [
+                |chi_ir|::ChiMatchArm {
+                    pattern_tag: |chi_vocab|::PATTERN_BOOL_LITERAL,
+                    bool_value: true,
+                    has_binding: false,
+                    int_lo: 0u64,
+                    int_hi: 0i64,
+                    case_name: 0u32,
+                    binding_local: 0u32,
+                    result_expr: 0u32,
+                    body_stmts: done_body,
+                    origin: origin
+                },
+                |chi_ir|::ChiMatchArm {
+                    pattern_tag: |chi_vocab|::PATTERN_WILDCARD,
+                    bool_value: false,
+                    has_binding: false,
+                    int_lo: 0u64,
+                    int_hi: 0i64,
+                    case_name: 0u32,
+                    binding_local: 0u32,
+                    result_expr: 0u32,
+                    body_stmts: cont_body,
+                    origin: origin
+                }
+            ];
+            let arms_range: |chi_ir|::ChiRange = |chi_builder|::module_add_match_arms(@mutable chi_mod, @arms_arr[..]).range;
+            let st_match: u32 = |chi_builder|::module_add_stmt(@mutable chi_mod, |chi_builder|::make_stmt_local_match(e_done, arms_range, origin)).id;
+            let loop_body_arr: [u32; 1] = [st_match];
+            let loop_body: |chi_ir|::ChiRange = |chi_builder|::module_add_stmt_list(@mutable chi_mod, @loop_body_arr[..]).range;
+
+            let m_loop: |chi_builder|::ChiAppendIdResult = |chi_builder|::module_add_machine(
+                @mutable chi_mod,
+                |chi_ir|::ChiMachine {
+                    name: s_scan_loop,
+                    is_public: false,
+                    parent_machine: 0u32,
+                    parameters: loop_params,
+                    return_type: t_u64,
+                    requires_props: loop_reqs,
+                    ensures_props: empty_range(),
+                    reaches_services: empty_range(),
+                    crashes_causes: empty_range(),
+                    ranking_tag: |chi_vocab|::RANKING_TERM,
+                    ranking_term: tm_rank,
+                    ranking_terms: empty_range(),
+                    body_stmts: loop_body,
+                    origin: origin
+                }
+            );
+            require_true(m_loop.ok);
+
+            // Entry: jit_scan_entry(haystack: @[u8]) -> u64
+            let entry_params_arr: [|chi_ir|::ChiParam; 1] = [|chi_ir|::ChiParam { name: s_haystack, param_type: t_slice, borrow_mode: |chi_vocab|::BORROW_SHARED }];
+            let entry_params: |chi_ir|::ChiRange = |chi_builder|::module_add_params(@mutable chi_mod, @entry_params_arr[..]).range;
+            let entry_args_arr: [u32; 3] = [e_h, e_zero, e_zero];
+            let entry_args: |chi_ir|::ChiRange = |chi_builder|::module_add_expr_args(@mutable chi_mod, @entry_args_arr[..]).range;
+            let e_call: u32 = |chi_builder|::module_add_expr(
+                @mutable chi_mod,
+                |chi_builder|::make_expr_call(|chi_vocab|::CALL_TARGET_LOCAL_MACHINE, 0u32, entry_args, origin)
+            ).id;
+            let st_entry_ret: u32 = |chi_builder|::module_add_stmt(@mutable chi_mod, |chi_builder|::make_stmt_return(e_call, origin)).id;
+            let entry_body_arr: [u32; 1] = [st_entry_ret];
+            let entry_body: |chi_ir|::ChiRange = |chi_builder|::module_add_stmt_list(@mutable chi_mod, @entry_body_arr[..]).range;
+
+            let m_entry: |chi_builder|::ChiAppendIdResult = |chi_builder|::module_add_machine(
+                @mutable chi_mod,
+                |chi_ir|::ChiMachine {
+                    name: s_entry,
+                    is_public: true,
+                    parent_machine: 0u32,
+                    parameters: entry_params,
+                    return_type: t_u64,
+                    requires_props: empty_range(),
+                    ensures_props: empty_range(),
+                    reaches_services: empty_range(),
+                    crashes_causes: empty_range(),
+                    ranking_tag: |chi_vocab|::RANKING_NONE,
+                    ranking_term: 0u32,
+                    ranking_terms: empty_range(),
+                    body_stmts: entry_body,
+                    origin: origin
+                }
+            );
+            require_true(m_entry.ok && m_entry.id < 0xffffffffu32);
+            |chi_builder|::module_set_entry_machine(@mutable chi_mod, m_entry.id + 1u32);
+
+            let enc_res: |chi_enc|::ChiEncodeResult = |chi_enc|::encode_chi_module(@chi_mod, out_buf);
+            |chi_ir|::release_chi_module(move chi_mod);
+            require_true(enc_res.status == |chi_enc|::ENCODE_OK && enc_res.bytes_written > 0u64);
+        }
+    };
+}
+
+public machine test_pure_omega_chi_to_provider_and_wx_install()
+    satisfies CompilerLibraryTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable chi_wire_buf: |dynamic_buffer|::DynamicBuffer<u8> = match |dynamic_buffer|::allocate::<u8>(0x1000u64) {
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> move buffer,
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            crash Trap;
+        }
+    };
+    encode_count_a_chi(@mutable chi_wire_buf);
+    let chi_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@chi_wire_buf);
+
+    let session: |omega_compiler|::CompilerSession = |omega_compiler|::open_session(|omega_compiler|::TargetEnvironment {
+        architecture: |omega_compiler|::TargetArchitecture::X86_64,
+        operating_system: |omega_compiler|::TargetOperatingSystem::Linux
+    });
+    let artifact: |chi_public|::ChiArtifact = |chi_public|::ChiArtifact::WireBytes { bytes: chi_slice };
+    let req: |omega_compiler|::CompileChiRequest = |omega_compiler|::compile_chi_request(session, artifact);
+
+    mutable native_buf: |dynamic_buffer|::DynamicBuffer<u8> = match |dynamic_buffer|::allocate::<u8>(TEST_NATIVE_BUF_BYTES) {
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> move buffer,
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<u8>(move chi_wire_buf);
+            crash Trap;
+        }
+    };
+    mutable desc_buf: |dynamic_buffer|::DynamicBuffer<u8> = match |dynamic_buffer|::allocate::<u8>(TEST_DESC_BUF_BYTES) {
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> move buffer,
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<u8>(move native_buf);
+            |dynamic_buffer|::release::<u8>(move chi_wire_buf);
+            crash Trap;
+        }
+    };
+    mutable flat_scratch: |dynamic_buffer|::DynamicBuffer<u8> = match |dynamic_buffer|::allocate::<u8>(TEST_NATIVE_BUF_BYTES) {
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> move buffer,
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<u8>(move desc_buf);
+            |dynamic_buffer|::release::<u8>(move native_buf);
+            |dynamic_buffer|::release::<u8>(move chi_wire_buf);
+            crash Trap;
+        }
+    };
+    require_true(|dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable native_buf, TEST_NATIVE_BUF_BYTES));
+    require_true(|dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable desc_buf, TEST_DESC_BUF_BYTES));
+    require_true(|dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable flat_scratch, TEST_NATIVE_BUF_BYTES));
+
+    mutable diags: [|omega_compiler|::CompileDiagnostic; 4];
+    mutable diag_text: [u8; 256];
+    let compiled: |omega_compiler|::CompileProviderResult = |omega_compiler|::compile_chi_to_provider(
+        req,
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable native_buf),
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable desc_buf),
+        @mutable diags[..],
+        @mutable diag_text[..]
+    );
+    let succeeded: bool8 = match compiled.status {
+        |omega_compiler|::CompileStatus::Succeeded -> true,
+        _ -> false
+    };
+    require_true(succeeded && compiled.native_bytes_written > 0u64 && compiled.description_bytes_written >= 46u64);
+
+    let image_slice: @[u8] = @|dynamic_buffer|::as_slice::<u8>(@native_buf)[0u64..compiled.native_bytes_written];
+    let desc_slice: @[u8] = @|dynamic_buffer|::as_slice::<u8>(@desc_buf)[0u64..compiled.description_bytes_written];
+
+    // Verify generic W^X provider installation & export lookup with zero CompilerInvocation!
+    require_true(|native_image|::verify_description_realization(desc_slice, "linux_x86_64", image_slice));
+
+    // Negative twin: tampered image byte MUST fail realization verification!
+    mutable bad_image: [u8; 64];
+    bad_image[0u64] = 0xffu8;
+    require_true(!|native_image|::verify_description_realization(desc_slice, "linux_x86_64", @bad_image[..]));
+
+    // Install into W^X pages, resolve the exported entry symbol, and cleanly release.
+    let installed: |native_image|::VerifiedNativeInstallResult = |native_image|::install_verified_elf64_provider(
+        1u64,
+        "linux_x86_64",
+        |native_image|::ELF_MACHINE_X86_64,
+        image_slice,
+        desc_slice,
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable flat_scratch)
+    );
+    match installed {
+        |native_image|::VerifiedNativeInstallResult::Ok { placement, layout } -> {
+            let export_lookup: |native_image|::NativeExportLookupResult = |native_image|::find_elf64_export(image_slice, layout, "jit_scan_entry");
+            let export_ok: bool8 = match export_lookup {
+                |native_image|::NativeExportLookupResult::Ok { offset as _ } -> true,
+                |native_image|::NativeExportLookupResult::Rejected { error as _ } -> false
+            };
+            _ = |exec_install|::release(move placement);
+            require_true(export_ok);
+        },
+        |native_image|::VerifiedNativeInstallResult::Rejected { error as _ } -> {
+            |dynamic_buffer|::release::<u8>(move flat_scratch);
+            |dynamic_buffer|::release::<u8>(move desc_buf);
+            |dynamic_buffer|::release::<u8>(move native_buf);
+            |dynamic_buffer|::release::<u8>(move chi_wire_buf);
+            crash Trap;
+        }
+    };
+
+    |dynamic_buffer|::release::<u8>(move flat_scratch);
+    |dynamic_buffer|::release::<u8>(move desc_buf);
+    |dynamic_buffer|::release::<u8>(move native_buf);
+    |dynamic_buffer|::release::<u8>(move chi_wire_buf);
+}
+
+public machine test_malformed_chi_fails_closed()
+    satisfies CompilerLibraryTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    let session: |omega_compiler|::CompilerSession = |omega_compiler|::open_session(|omega_compiler|::TargetEnvironment {
+        architecture: |omega_compiler|::TargetArchitecture::X86_64,
+        operating_system: |omega_compiler|::TargetOperatingSystem::Linux
+    });
+    let garbage: [u8; 8] = [0x00u8, 0x01u8, 0x02u8, 0x03u8, 0x04u8, 0x05u8, 0x06u8, 0x07u8];
+    mutable diags: [|omega_compiler|::CompileDiagnostic; 4];
+    mutable diag_text: [u8; 256];
+    let admitted: |omega_compiler|::CompileResult = |omega_compiler|::admit_chi_bytes(session, @garbage[..], @mutable diags[..], @mutable diag_text[..]);
+    let refused: bool8 = match admitted.status {
+        |omega_compiler|::CompileStatus::AdmissionRefused -> true,
+        _ -> false
+    };
+    require_true(refused && admitted.output_bytes_written == 0u64 && admitted.diagnostic_count == 1u64);
+}

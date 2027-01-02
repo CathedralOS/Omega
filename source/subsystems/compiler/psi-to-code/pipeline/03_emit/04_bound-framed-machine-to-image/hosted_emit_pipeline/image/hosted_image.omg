@@ -848,7 +848,7 @@ machine emit_hosted_image_impl(
                         ws.patch_count = 0u64;
                         ws.block_base = bstart;
                         ws.dense_prefix = true;
-                        let is_entry_function: bool8 = function.machine_id == prog.entry_machine_id;
+                        let is_entry_function: bool8 = prog.component.function_count == 0u64 && function.machine_id == prog.entry_machine_id;
                         let spill_slots: u64 = function.spill_slot_count;
                         match spill_slots > |bound_ir|::max_frame_slots_for_arch(prog.target_arch) {
                             true ->

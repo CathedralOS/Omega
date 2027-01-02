@@ -2925,6 +2925,7 @@ machine translate_machines(
     rt_rows: @mutable [|scalar_body|::RuntimeIndex],
     rr_rows: @[|inputs|::RecordResult],
     entry_machine_id: u64,
+    allow_entry_parameters: bool8,
     machine_index: u64,
     machine_count: u64,
     block_cursor: u64,
@@ -2995,8 +2996,8 @@ machine translate_machines(
                 false -> param_count -| 1
             };
             let arity: u64 = runtime_count +| fields;
-            let bad_params: bool8 = (out_input.target_arch != |abstract_ir|::TARGET_ARCH_WASM && machine_summary.id == entry_machine_id && arity != 0)
-                || arity > |abstract_ir|::ABSTRACT_CALL_ARGS_U32_LIMIT || fields > machine_summary.body.layout.fields.length;
+            let bad_params: bool8 = (!allow_entry_parameters && out_input.target_arch != |abstract_ir|::TARGET_ARCH_WASM && machine_summary.id == entry_machine_id
+                && arity != 0) || arity > |abstract_ir|::ABSTRACT_CALL_ARGS_U32_LIMIT || fields > machine_summary.body.layout.fields.length;
             let unsupported_alpha: bool8 = out_input.target_arch == |abstract_ir|::TARGET_ARCH_ALPHA && machine_summary.id == entry_machine_id
                 && (machine_summary.body.record_result.reference || machine_summary.body.record_result.count != 0 || machine_summary.body.result.scalar_type.width > 64u8);
             let unsupported_wasm_suspend: bool8 = out_input.target_arch == |abstract_ir|::TARGET_ARCH_WASM && (machine_summary.body.published_may_suspend
@@ -3228,6 +3229,7 @@ machine translate_machines(
                                                         rt_rows,
                                                         rr_rows,
                                                         entry_machine_id,
+                                                        allow_entry_parameters,
                                                         machine_index + 1u64,
                                                         machine_count,
                                                         translated.total_blocks,
@@ -4024,6 +4026,7 @@ machine translate_with_buffers(
     rt_rows: @mutable [|scalar_body|::RuntimeIndex],
     rr_rows: @[|inputs|::RecordResult],
     entry_id: u64,
+    allow_entry_parameters: bool8,
     machine_count: u64,
     input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
     ad_types: @mutable [u8],
@@ -4096,6 +4099,7 @@ machine translate_with_buffers(
                                         rt_rows,
                                         rr_rows,
                                         entry_id,
+                                        allow_entry_parameters,
                                         0u64,
                                         machine_count,
                                         0u64,
@@ -4132,6 +4136,87 @@ machine translate_with_buffers(
 public machine translate_input_with_buffers(
     buffers: @mutable TranslateMachineBuffers,
     has_recursive: @mutable bool8,
+    selected_profile: u8,
+    program: @mutable |scalar_inspection|::ScalarProgram,
+    rl_places: @[|retained|::Place],
+    rl_fields: @[|retained|::Field],
+    rl_key_segments: @[u64],
+    rl_domains: @[|retained|::DomainRow],
+    rl_clauses: @[|conditions|::Comparison],
+    machines: @[|scalar_inspection|::MachineSummary],
+    external_imports: |publication|::ExternalImportTable,
+    import_entries: @[|publication|::ExternalImportEntry],
+    import_params: @[u8],
+    parameters: @mutable [|scalar_body|::ScalarValue],
+    operations: @mutable [|scalar_body|::ScalarOperation],
+    arguments: @mutable [u64],
+    block_rows: @mutable [|scalar_body|::ScalarBlock],
+    block_params: @mutable [|scalar_body|::ScalarValue],
+    block_literals: @[u8],
+    record_rows: @[|inputs|::Input],
+    proof_rows: @[[u64; 4]],
+    rt_rows: @mutable [|scalar_body|::RuntimeIndex],
+    rr_rows: @[|inputs|::RecordResult],
+    input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
+    ad_types: @mutable [u8],
+    ad_bindings: @mutable [|abstract_ir|::ScalarBinding],
+    ad_args: @mutable [u32],
+    ad_ev_idx: @mutable [u32],
+    ad_ev_rows: @mutable [|abstract_ir|::IntegerEvidence],
+    ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @mutable [|abstract_ir|::AdmittedOpInput]
+) -> BlockTranslationStatus
+    reaches |virtual_memory|::OsPageMemory
+    requires ad_ops.length <= 4294967295u64
+        && ad_blks.length <= 4294967295u64
+        && ad_fns.length <= 4294967295u64
+        && ad_args.length <= 4294967295u64
+        && ad_bindings.length <= 4294967295u64
+        && ad_ev_idx.length <= 4294967295u64
+        && ad_ev_rows.length <= 4294967295u64
+{
+    translate_input_with_buffers_and_entry_policy(
+        buffers,
+        has_recursive,
+        false,
+        selected_profile,
+        program,
+        rl_places,
+        rl_fields,
+        rl_key_segments,
+        rl_domains,
+        rl_clauses,
+        machines,
+        external_imports,
+        import_entries,
+        import_params,
+        parameters,
+        operations,
+        arguments,
+        block_rows,
+        block_params,
+        block_literals,
+        record_rows,
+        proof_rows,
+        rt_rows,
+        rr_rows,
+        input_program,
+        ad_types,
+        ad_bindings,
+        ad_args,
+        ad_ev_idx,
+        ad_ev_rows,
+        ad_fns,
+        ad_blks,
+        ad_ops
+    )
+}
+
+public machine translate_input_with_buffers_and_entry_policy(
+    buffers: @mutable TranslateMachineBuffers,
+    has_recursive: @mutable bool8,
+    allow_entry_parameters: bool8,
     selected_profile: u8,
     program: @mutable |scalar_inspection|::ScalarProgram,
     rl_places: @[|retained|::Place],
@@ -4252,6 +4337,7 @@ public machine translate_input_with_buffers(
                                 rt_rows,
                                 rr_rows,
                                 id,
+                                allow_entry_parameters,
                                 machine_count,
                                 input_program,
                                 ad_types,

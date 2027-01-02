@@ -951,6 +951,43 @@ fn without_runtime_coordinates_in_type_enforces_window_and_dynamic_slice_bounds(
     );
     assert!(!dynamic_start.exact);
     assert!(dynamic_start.captured_address_path().is_err());
+
+    // Negative twin: indexing a dynamic ElementView or unbounded ByteSequence
+    // at literal 0 must stay erased rather than fabricating FixedIndex(0),
+    // because those shapes have no statically fixed extent.
+    let element_view = structural_decl(
+        3,
+        terminal_psi::StructuralTypeShape::ElementView {
+            element: types[0].id,
+            access: None,
+        },
+    );
+    let byte_view = structural_decl(
+        4,
+        terminal_psi::StructuralTypeShape::ByteSequence(
+            terminal_psi::ByteSequenceCarrier::BorrowedView { access: None },
+        ),
+    );
+    let dynamic_types = [
+        types[0].clone(),
+        types[1].clone(),
+        element_view.clone(),
+        byte_view.clone(),
+    ];
+    let direct_index = Projection::new(&[StructuralPathSegment::RuntimeIndex {
+        index,
+        obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
+    }])
+    .at(at);
+    for dynamic_root in [element_view.id, byte_view.id] {
+        let erased = direct_index.clone().without_runtime_coordinates_in_type(
+            |id| (id == index).then_some(0),
+            |_| true,
+            Some((&dynamic_types, dynamic_root)),
+        );
+        assert!(!erased.exact);
+        assert!(erased.captured_address_path().is_err());
+    }
 }
 
 /// byte_views.md: "unresolved callee-local range coordinates retain the

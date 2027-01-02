@@ -77,6 +77,39 @@ pub fn core_root() -> Result<PathBuf, String> {
         .clone()
 }
 
+/// Locates the verified pure-Omega compiler source tree sibling to `source/library`
+/// (in development checkouts `<repo>/source`, or in installed bundles
+/// `<install>/lib/omega/source`) containing `subsystems/compiler/library/build.omg`.
+pub fn compiler_source_root() -> Result<PathBuf, String> {
+    let library_root = root()?;
+    let parent = library_root.parent().ok_or_else(|| {
+        format!(
+            "cannot determine parent directory of Omega toolchain library {}",
+            library_root.display()
+        )
+    })?;
+    for candidate in [parent.to_path_buf(), parent.join("source")] {
+        if candidate
+            .join("subsystems")
+            .join("compiler")
+            .join("library")
+            .join("build.omg")
+            .is_file()
+        {
+            return candidate.canonicalize().map_err(|error| {
+                format!(
+                    "failed to canonicalize Omega compiler source root {}: {error}",
+                    candidate.display()
+                )
+            });
+        }
+    }
+    Err(format!(
+        "Omega compiler library source tree not found beside {}",
+        library_root.display()
+    ))
+}
+
 fn recover_development_root(executable: &Path, recorded: Option<PathBuf>) -> Option<PathBuf> {
     if let Some(recorded) = &recorded
         && recorded.join("core").is_dir()

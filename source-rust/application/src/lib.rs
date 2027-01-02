@@ -18,9 +18,6 @@
 #[path = "project_build/project_build.rs"]
 pub mod build;
 
-#[path = "execution/compiler_invocation.rs"]
-pub mod compiler_invocation;
-
 #[path = "execution/observation.rs"]
 pub mod observation;
 

@@ -1,0 +1,888 @@
+// Pure-Omega in-process compiler library (`Source::Bundled { name: "compiler" }`).
+//
+// Composes Omega's real pure-Omega compilation pipeline in-process with zero
+// shared libraries, zero C-ABI shims, zero `CompilerInvocation` boundary trait,
+// zero subprocesses, and zero `Unsafe`:
+//   1. `compiler_chi`: `CHI\0` wire decode & external Chi admission against an
+//      empty `ReceivingEnvironment` (zero ambient host bindings).
+//   2. `compiler_chi_to_psi`: Chi lowering -> Stage 06 sole soundness checker
+//      -> Stage 07 canonical `PSITERM\0` / `PSIART\0\0` v5 publication.
+//   3. `canonical_native_pipeline`: 5-stage native backend (admit -> select ->
+//      rewrite -> allocate -> emit) + mandatory Native PCC verifier ->
+//      self-contained ELF64 (`ET_DYN`) or Mach-O (`MH_DYLIB`) shared image.
+//   4. `provider_description`: schema-4 `OMGCMPD\0` BLAKE3 realization binding
+//      for generic W^X installation via `{system}/provider/native_image.omg`.
+//
+// Reach ceiling: `{system}/virtual_memory/virtual_memory.omg::OsPageMemory` only.
+
+use provider_description.omg as provider_desc;
+use {backend_target}/target_profile.omg;
+use {canonical_native_pipeline}/canonical_native_pipeline.omg as native_driver;
+use {canonical_native_pipeline}/psiart_to_canonical_native.omg as native_bridge;
+use {compiler_chi}/admission/admission.omg as chi_admission;
+use {compiler_chi}/admission/environment.omg as chi_env;
+use {compiler_chi}/ir.omg as chi_ir;
+use {compiler_chi}/vocabulary.omg as chi_vocab;
+use {compiler_chi}/wire/decoder.omg as chi_decoder;
+use {compiler_chi}/wire/limits.omg as chi_limits;
+use {compiler_chi}/wire/wire.omg as chi_wire;
+use {compiler_chi_to_psi}/driver/external_chi/compile_chi.omg as chi_compile;
+use {omega}/compiler/chi.omg as chi_public;
+use {omega}/compiler/compiler.omg as vocab;
+use {omega}/compiler/psi.omg as psi_public;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public data TargetArchitecture = |vocab|::TargetArchitecture;
+public data TargetOperatingSystem = |vocab|::TargetOperatingSystem;
+public data TargetEnvironment = |vocab|::TargetEnvironment;
+public data CompilerSession = |vocab|::CompilerSession;
+public data CompileDiagnosticSeverity = |vocab|::CompileDiagnosticSeverity;
+public data CompileDiagnostic = |vocab|::CompileDiagnostic;
+public data CompileStatus = |vocab|::CompileStatus;
+public data CompileResult = |vocab|::CompileResult;
+public data CompileProviderResult = |vocab|::CompileProviderResult;
+public data CompileChiRequest<'input> = |vocab|::CompileChiRequest<'input>;
+
+const PSIART_INTERMEDIATE_INITIAL_BYTES: u64 = 0x40000u64;
+const DIAGNOSTIC_TAG_SCRATCH_BYTES: u64 = 0x100u64;
+
+public machine open_session(
+    target: TargetEnvironment
+) -> CompilerSession
+    reaches none
+{
+    |vocab|::open_session(target)
+}
+
+public machine compile_chi_request<'input>(
+    session: CompilerSession,
+    artifact: |chi_public|::ChiArtifact<'input>
+) -> CompileChiRequest<'input>
+    reaches none
+{
+    |vocab|::compile_chi_request(session, artifact)
+}
+
+machine zero_digest(
+) -> |psi_public|::PsiCanonicalDigest
+    reaches none
+{
+    |psi_public|::PsiCanonicalDigest {
+        bytes: [
+            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+            0u8, 0u8, 0u8
+        ]
+    }
+}
+
+machine resolve_target_profile(
+    target: TargetEnvironment
+) -> u8
+    reaches none
+{
+    let profile: u8 = match target.architecture {
+        TargetArchitecture::X86_64 ->
+            match target.operating_system {
+                TargetOperatingSystem::Linux -> |target_profile|::PROFILE_LINUX_X64,
+                TargetOperatingSystem::MacOs -> |target_profile|::PROFILE_MACOS_X64,
+                TargetOperatingSystem::Windows -> |target_profile|::PROFILE_WINDOWS_X64,
+                TargetOperatingSystem::Wasi -> |target_profile|::PROFILE_NONE,
+                TargetOperatingSystem::Freestanding -> |target_profile|::PROFILE_NONE
+            },
+        TargetArchitecture::Arm64 ->
+            match target.operating_system {
+                TargetOperatingSystem::Linux -> |target_profile|::PROFILE_LINUX_ARM64,
+                TargetOperatingSystem::MacOs -> |target_profile|::PROFILE_MACOS_ARM64,
+                TargetOperatingSystem::Windows -> |target_profile|::PROFILE_WINDOWS_ARM64,
+                TargetOperatingSystem::Wasi -> |target_profile|::PROFILE_NONE,
+                TargetOperatingSystem::Freestanding -> |target_profile|::PROFILE_NONE
+            },
+        TargetArchitecture::Wasm32 ->
+            match target.operating_system {
+                TargetOperatingSystem::Wasi -> |target_profile|::PROFILE_WASM32_WASI,
+                TargetOperatingSystem::Freestanding -> |target_profile|::PROFILE_WASM32_FREESTANDING,
+                TargetOperatingSystem::Linux -> |target_profile|::PROFILE_NONE,
+                TargetOperatingSystem::MacOs -> |target_profile|::PROFILE_NONE,
+                TargetOperatingSystem::Windows -> |target_profile|::PROFILE_NONE
+            },
+        TargetArchitecture::Wasm64 ->
+            match target.operating_system {
+                TargetOperatingSystem::Wasi -> |target_profile|::PROFILE_WASM64_WASI,
+                TargetOperatingSystem::Freestanding -> |target_profile|::PROFILE_WASM64_FREESTANDING,
+                TargetOperatingSystem::Linux -> |target_profile|::PROFILE_NONE,
+                TargetOperatingSystem::MacOs -> |target_profile|::PROFILE_NONE,
+                TargetOperatingSystem::Windows -> |target_profile|::PROFILE_NONE
+            }
+    };
+    profile
+}
+
+machine map_chi_origin(
+    origin: |chi_vocab|::ChiOrigin
+) -> |chi_public|::ChiOrigin
+    reaches none
+{
+    let mapped: |chi_public|::ChiOrigin = match {
+        origin.kind == |chi_vocab|::ORIGIN_SOURCE_SPAN ->
+            |chi_public|::ChiOrigin::SourceSpan {
+                file_id: origin.file_id,
+                start_byte: origin.start_byte,
+                byte_len: origin.byte_len
+            },
+        origin.kind == |chi_vocab|::ORIGIN_GENERATOR_LOCATION ->
+            |chi_public|::ChiOrigin::GeneratorLocation {
+                guest_pc: origin.guest_pc,
+                operation_index: origin.op_index,
+                tag: |chi_public|::ChiStrId { index: origin.tag }
+            },
+        _ -> |chi_public|::ChiOrigin::None
+    };
+    mapped
+}
+
+machine copy_message_clamped(
+    destination: @mutable [u8],
+    message: @[u8],
+    byte_index: u64
+) -> u32
+    requires byte_index <= message.length && byte_index <= 0xffffffffu64
+    terminates by message.length - byte_index
+    reaches none
+{
+    let copied_len: u32 = match byte_index == message.length || byte_index >= destination.length || byte_index == 0xffffffffu64 {
+        true -> byte_index as u32,
+        false -> {
+            destination[byte_index] = message[byte_index];
+            copy_message_clamped(destination, message, byte_index + 1u64)
+        }
+    };
+    copied_len
+}
+
+machine record_single_diagnostic(
+    diagnostics_output: @mutable [CompileDiagnostic],
+    diagnostic_text_output: @mutable [u8],
+    code: u32,
+    origin: |chi_public|::ChiOrigin,
+    byte_offset: u64,
+    message: @[u8]
+) -> u64
+    reaches none
+{
+    let count: u64 = match diagnostics_output.length == 0u64 {
+        true -> 1u64,
+        false -> {
+            let written_len: u32 = copy_message_clamped(diagnostic_text_output, message, 0u64);
+            diagnostics_output[0u64] = CompileDiagnostic {
+                severity: CompileDiagnosticSeverity::Error,
+                code: code,
+                origin: origin,
+                byte_offset: byte_offset,
+                message_start: 0u32,
+                message_len: written_len
+            };
+            1u64
+        }
+    };
+    count
+}
+
+machine failed_compile_result(
+    status: CompileStatus,
+    diagnostics_output: @mutable [CompileDiagnostic],
+    diagnostic_text_output: @mutable [u8],
+    code: u32,
+    origin: |chi_public|::ChiOrigin,
+    byte_offset: u64,
+    message: @[u8]
+) -> CompileResult
+    reaches none
+{
+    let diag_count: u64 = record_single_diagnostic(diagnostics_output, diagnostic_text_output, code, origin, byte_offset, message);
+    CompileResult {
+        status: status,
+        output_bytes_written: 0u64,
+        diagnostic_count: diag_count,
+        artifact_digest: zero_digest()
+    }
+}
+
+machine failed_provider_result(
+    status: CompileStatus,
+    diagnostics_output: @mutable [CompileDiagnostic],
+    diagnostic_text_output: @mutable [u8],
+    code: u32,
+    origin: |chi_public|::ChiOrigin,
+    byte_offset: u64,
+    message: @[u8]
+) -> CompileProviderResult
+    reaches none
+{
+    let diag_count: u64 = record_single_diagnostic(diagnostics_output, diagnostic_text_output, code, origin, byte_offset, message);
+    CompileProviderResult {
+        status: status,
+        native_bytes_written: 0u64,
+        description_bytes_written: 0u64,
+        diagnostic_count: diag_count,
+        artifact_digest: zero_digest()
+    }
+}
+
+machine map_chi_compile_failure(
+    outcome: |chi_compile|::ChiCompileOutcome,
+    diagnostics_output: @mutable [CompileDiagnostic],
+    diagnostic_text_output: @mutable [u8]
+) -> CompileResult
+    reaches none
+{
+    let mapped_origin: |chi_public|::ChiOrigin = match outcome.has_origin {
+        true -> map_chi_origin(outcome.origin),
+        false -> |chi_public|::ChiOrigin::None
+    };
+    let status: CompileStatus = match {
+        outcome.status == |chi_compile|::CHI_COMPILE_ERR_DECODE -> CompileStatus::AdmissionRefused,
+        outcome.status == |chi_compile|::CHI_COMPILE_ERR_ADMISSION -> CompileStatus::AdmissionRefused,
+        outcome.status == |chi_compile|::CHI_COMPILE_ERR_ENV_MISMATCH -> CompileStatus::AdmissionRefused,
+        outcome.status == |chi_compile|::CHI_COMPILE_ERR_OUTPUT_TOO_SMALL -> CompileStatus::OutputBufferTooSmall,
+        outcome.status == |chi_compile|::CHI_COMPILE_ERR_STAGE07_PUBLISH -> CompileStatus::EmissionRefused,
+        _ -> CompileStatus::CheckRefused
+    };
+    let code: u32 = match {
+        outcome.status == |chi_compile|::CHI_COMPILE_ERR_DECODE -> 1001u32 +| (outcome.decode_status as u32),
+        outcome.status == |chi_compile|::CHI_COMPILE_ERR_ADMISSION -> 1100u32 +| (outcome.admission_code as u32),
+        outcome.status == |chi_compile|::CHI_COMPILE_ERR_LOWERING -> 2000u32 +| (outcome.lower_error as u32),
+        outcome.status == |chi_compile|::CHI_COMPILE_ERR_STAGE06_REFUSED -> 2100u32 +| (outcome.stage06_refusal_kind as u32),
+        outcome.status == |chi_compile|::CHI_COMPILE_ERR_STAGE07_PUBLISH -> 2200u32 +| (outcome.stage07_status as u32),
+        _ -> 2999u32
+    };
+    let message: @[u8] = match {
+        outcome.status == |chi_compile|::CHI_COMPILE_ERR_DECODE -> "CHI wire decode failed",
+        outcome.status == |chi_compile|::CHI_COMPILE_ERR_ADMISSION -> "Chi admission refused",
+        outcome.status == |chi_compile|::CHI_COMPILE_ERR_ENV_MISMATCH -> "Chi receiving environment mismatch",
+        outcome.status == |chi_compile|::CHI_COMPILE_ERR_LOWERING -> "Chi lowering failed",
+        outcome.status == |chi_compile|::CHI_COMPILE_ERR_STAGE06_REFUSED -> "Stage 06 soundness check refused",
+        outcome.status == |chi_compile|::CHI_COMPILE_ERR_STAGE07_PUBLISH -> "Stage 07 Psi publication failed",
+        outcome.status == |chi_compile|::CHI_COMPILE_ERR_OUTPUT_TOO_SMALL -> "output buffer too small",
+        _ -> "Chi compilation failed"
+    };
+    failed_compile_result(status, diagnostics_output, diagnostic_text_output, code, mapped_origin, 0u64, message)
+}
+
+machine resolve_entry_export_name<'module_view>(
+    chi_module: @'module_view |chi_ir|::ChiModule
+) -> @'module_view [u8]
+    reaches none
+{
+    let machines: @'module_view [|chi_ir|::ChiMachine] = |chi_ir|::machines_view(chi_module);
+    let entry_id: u32 = chi_module.entry_machine;
+    let name_id: u32 = match entry_id == 0u32 || (entry_id as u64) > machines.length {
+        true -> 0u32,
+        false -> machines[(entry_id - 1u32) as u64].name
+    };
+    |chi_ir|::string_bytes_for_id(chi_module, name_id)
+}
+
+// Admits untrusted `CHI\0` wire bytes against an empty receiving environment
+// (zero ambient host bindings).
+public machine admit_chi_bytes(
+    session: CompilerSession,
+    chi_bytes: @[u8],
+    diagnostics_output: @mutable [CompileDiagnostic],
+    diagnostic_text_output: @mutable [u8]
+) -> CompileResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let profile: u8 = resolve_target_profile(session.target);
+    let outcome: CompileResult = match profile == |target_profile|::PROFILE_NONE {
+        true ->
+            failed_compile_result(
+                CompileStatus::UnsupportedTarget,
+                diagnostics_output,
+                diagnostic_text_output,
+                1000u32,
+                |chi_public|::ChiOrigin::None,
+                0u64,
+                "unsupported target environment"
+            ),
+        false -> {
+            let admitted: |chi_compile|::ChiCompileOutcome = |chi_compile|::admit_chi_bytes_standalone(chi_bytes);
+            match admitted.status == |chi_compile|::CHI_COMPILE_OK {
+                true -> CompileResult {
+                        status: CompileStatus::Succeeded,
+                        output_bytes_written: 0u64,
+                        diagnostic_count: 0u64,
+                        artifact_digest: zero_digest()
+                    },
+                false -> map_chi_compile_failure(admitted, diagnostics_output, diagnostic_text_output)
+            }
+        }
+    };
+    outcome
+}
+
+// Compiles untrusted `CHI\0` wire bytes through admission -> lowering ->
+// Stage 06 sole soundness checker -> Stage 07 canonical `PSITERM\0`.
+public machine compile_chi_to_psi<'input>(
+    request: CompileChiRequest<'input>,
+    psi_output: @mutable [u8],
+    diagnostics_output: @mutable [CompileDiagnostic],
+    diagnostic_text_output: @mutable [u8]
+) -> CompileResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let profile: u8 = resolve_target_profile(request.session.target);
+    let outcome: CompileResult = match profile == |target_profile|::PROFILE_NONE {
+        true ->
+            failed_compile_result(
+                CompileStatus::UnsupportedTarget,
+                diagnostics_output,
+                diagnostic_text_output,
+                1000u32,
+                |chi_public|::ChiOrigin::None,
+                0u64,
+                "unsupported target environment"
+            ),
+        false ->
+            match request.artifact {
+                |chi_public|::ChiArtifact::InMemory { module_data as _ } ->
+                    failed_compile_result(
+                        CompileStatus::AdmissionRefused,
+                        diagnostics_output,
+                        diagnostic_text_output,
+                        1005u32,
+                        |chi_public|::ChiOrigin::None,
+                        0u64,
+                        "compile_chi_to_psi requires ChiArtifact::WireBytes"
+                    ),
+                |chi_public|::ChiArtifact::WireBytes { bytes } -> {
+                    mutable tag_scratch: [u8; DIAGNOSTIC_TAG_SCRATCH_BYTES];
+                    let compiled: |chi_compile|::ChiCompileOutcome = |chi_compile|::compile_chi_bytes_to_psi_standalone(
+                        bytes,
+                        psi_output,
+                        @mutable tag_scratch[..]
+                    );
+                    match compiled.status == |chi_compile|::CHI_COMPILE_OK && compiled.written <= psi_output.length {
+                        false -> map_chi_compile_failure(compiled, diagnostics_output, diagnostic_text_output),
+                        true ->
+                            CompileResult {
+                                status: CompileStatus::Succeeded,
+                                output_bytes_written: compiled.written,
+                                diagnostic_count: 0u64,
+                                artifact_digest: |psi_public|::PsiCanonicalDigest {
+                                    bytes: |provider_desc|::compute_image_digest(@psi_output[0u64..compiled.written])
+                                }
+                            }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+// Compiles untrusted `CHI\0` wire bytes through admission -> lowering ->
+// Stage 06 sole soundness checker -> Stage 07 canonical `PSIART\0\0` v5.
+public machine compile_chi_to_psiart<'input>(
+    request: CompileChiRequest<'input>,
+    psiart_output: @mutable [u8],
+    diagnostics_output: @mutable [CompileDiagnostic],
+    diagnostic_text_output: @mutable [u8]
+) -> CompileResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let profile: u8 = resolve_target_profile(request.session.target);
+    let outcome: CompileResult = match profile == |target_profile|::PROFILE_NONE {
+        true ->
+            failed_compile_result(
+                CompileStatus::UnsupportedTarget,
+                diagnostics_output,
+                diagnostic_text_output,
+                1000u32,
+                |chi_public|::ChiOrigin::None,
+                0u64,
+                "unsupported target environment"
+            ),
+        false ->
+            match request.artifact {
+                |chi_public|::ChiArtifact::InMemory { module_data as _ } ->
+                    failed_compile_result(
+                        CompileStatus::AdmissionRefused,
+                        diagnostics_output,
+                        diagnostic_text_output,
+                        1005u32,
+                        |chi_public|::ChiOrigin::None,
+                        0u64,
+                        "compile_chi_to_psiart requires ChiArtifact::WireBytes"
+                    ),
+                |chi_public|::ChiArtifact::WireBytes { bytes } -> {
+                    mutable tag_scratch: [u8; DIAGNOSTIC_TAG_SCRATCH_BYTES];
+                    let compiled: |chi_compile|::ChiCompileOutcome = |chi_compile|::compile_chi_bytes_to_psiart_standalone(
+                        bytes,
+                        psiart_output,
+                        @mutable tag_scratch[..]
+                    );
+                    match compiled.status == |chi_compile|::CHI_COMPILE_OK && compiled.written <= psiart_output.length {
+                        false -> map_chi_compile_failure(compiled, diagnostics_output, diagnostic_text_output),
+                        true ->
+                            CompileResult {
+                                status: CompileStatus::Succeeded,
+                                output_bytes_written: compiled.written,
+                                diagnostic_count: 0u64,
+                                artifact_digest: |psi_public|::PsiCanonicalDigest {
+                                    bytes: |provider_desc|::compute_image_digest(@psiart_output[0u64..compiled.written])
+                                }
+                            }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+machine compile_chi_to_native_and_optional_description<'input>(
+    request: CompileChiRequest<'input>,
+    native_output: @mutable [u8],
+    emit_description: bool8,
+    description_output: @mutable [u8],
+    diagnostics_output: @mutable [CompileDiagnostic],
+    diagnostic_text_output: @mutable [u8]
+) -> CompileProviderResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let profile: u8 = resolve_target_profile(request.session.target);
+    let supported_shared: bool8 = profile == |target_profile|::PROFILE_LINUX_X64 || profile == |target_profile|::PROFILE_LINUX_ARM64 || profile == |target_profile|::PROFILE_MACOS_ARM64
+        || profile == |target_profile|::PROFILE_MACOS_X64;
+    let outcome: CompileProviderResult = match {
+        profile == |target_profile|::PROFILE_NONE || !supported_shared ->
+            failed_provider_result(
+                CompileStatus::UnsupportedTarget,
+                diagnostics_output,
+                diagnostic_text_output,
+                1000u32,
+                |chi_public|::ChiOrigin::None,
+                0u64,
+                "target does not support self-contained native shared library emission"
+            ),
+        native_output.length == 0u64 ->
+            failed_provider_result(
+                CompileStatus::OutputBufferTooSmall,
+                diagnostics_output,
+                diagnostic_text_output,
+                3004u32,
+                |chi_public|::ChiOrigin::None,
+                0u64,
+                "native output buffer is empty"
+            ),
+        _ ->
+            match request.artifact {
+                |chi_public|::ChiArtifact::InMemory { module_data as _ } ->
+                    failed_provider_result(
+                        CompileStatus::AdmissionRefused,
+                        diagnostics_output,
+                        diagnostic_text_output,
+                        1005u32,
+                        |chi_public|::ChiOrigin::None,
+                        0u64,
+                        "compile_chi_to_provider requires ChiArtifact::WireBytes"
+                    ),
+                |chi_public|::ChiArtifact::WireBytes { bytes } ->
+                    compile_with_environment(bytes, profile, native_output, emit_description, description_output, diagnostics_output, diagnostic_text_output)
+            }
+    };
+    outcome
+
+    machine compile_with_environment(
+        chi_bytes: @[u8],
+        selected_profile: u8,
+        out_native: @mutable [u8],
+        want_description: bool8,
+        out_description: @mutable [u8],
+        out_diags: @mutable [CompileDiagnostic],
+        out_diag_text: @mutable [u8]
+    ) -> CompileProviderResult
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let result: CompileProviderResult = match |chi_env|::allocate_receiving_environment(1u64) {
+            |chi_env|::ReceivingEnvironmentOutcome::Failed ->
+                failed_provider_result(
+                    CompileStatus::EmissionRefused,
+                    out_diags,
+                    out_diag_text,
+                    3001u32,
+                    |chi_public|::ChiOrigin::None,
+                    0u64,
+                    "failed to allocate Chi receiving environment"
+                ),
+            |chi_env|::ReceivingEnvironmentOutcome::Ok { environment } -> {
+                let limits_cfg: |chi_limits|::ChiDecodeLimits = |chi_wire|::wire_default_limits();
+                let compiled: CompileProviderResult = match |chi_wire|::wire_decode_and_admit(chi_bytes, @limits_cfg, @environment) {
+                    |chi_decoder|::ChiDecodeAndAdmitOutcome::DecodeFailed { error } ->
+                        failed_provider_result(
+                            CompileStatus::AdmissionRefused,
+                            out_diags,
+                            out_diag_text,
+                            1001u32 +| (error.status as u32),
+                            |chi_public|::ChiOrigin::None,
+                            error.byte_offset,
+                            "CHI wire decode failed"
+                        ),
+                    |chi_decoder|::ChiDecodeAndAdmitOutcome::AdmissionRefused { refusal } ->
+                        failed_provider_result(
+                            CompileStatus::AdmissionRefused,
+                            out_diags,
+                            out_diag_text,
+                            1100u32 +| (refusal.code as u32),
+                            map_chi_origin(refusal.origin),
+                            0u64,
+                            "Chi admission refused"
+                        ),
+                    |chi_decoder|::ChiDecodeAndAdmitOutcome::Admitted { chi } -> {
+                        let inner: CompileProviderResult = compile_admitted_to_provider(
+                            @chi,
+                            @environment,
+                            selected_profile,
+                            out_native,
+                            want_description,
+                            out_description,
+                            out_diags,
+                            out_diag_text
+                        );
+                        |chi_admission|::release_admitted_chi(move chi);
+                        inner
+                    }
+                };
+                |chi_env|::release_receiving_environment(move environment);
+                compiled
+            }
+        };
+        result
+    }
+
+    machine push_export_symbol(
+        machine_id: u64,
+        raw_name: @[u8],
+        prepend_underscore: bool8,
+        out_specs: @mutable |dynamic_buffer|::DynamicBuffer<|native_bridge|::SharedExportSpec>,
+        out_names: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let start: u64 = out_names.length;
+        let prefix_ok: bool8 = match prepend_underscore {
+            true -> |dynamic_buffer|::push_in_place::<u8>(out_names, 0x5fu8),
+            false -> true
+        };
+        let bytes_ok: bool8 = prefix_ok && |dynamic_buffer|::extend_bytes_in_place(out_names, raw_name);
+        let written_len: u64 = out_names.length -| start;
+        bytes_ok && written_len > 0u64 && |dynamic_buffer|::push_in_place::<|native_bridge|::SharedExportSpec>(
+            out_specs,
+            |native_bridge|::SharedExportSpec {
+                machine_id: machine_id,
+                name_start: start,
+                name_length: written_len
+            }
+        )
+    }
+
+    machine collect_non_entry_public_exports(
+        chi_module: @|chi_ir|::ChiModule,
+        machines: @[|chi_ir|::ChiMachine],
+        entry_id: u64,
+        prepend_underscore: bool8,
+        out_specs: @mutable |dynamic_buffer|::DynamicBuffer<|native_bridge|::SharedExportSpec>,
+        out_names: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        machine_index: u64
+    ) -> bool8
+        requires machine_index <= machines.length
+        terminates by machines.length - machine_index
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: bool8 = match machine_index == machines.length {
+            true -> true,
+            false -> {
+                let decl: |chi_ir|::ChiMachine = machines[machine_index];
+                let machine_id: u64 = machine_index + 1u64;
+                let pushed: bool8 = match decl.is_public && machine_id != entry_id {
+                    false -> true,
+                    true -> {
+                        let name_bytes: @[u8] = |chi_ir|::string_bytes_for_id(chi_module, decl.name);
+                        match name_bytes.length == 0u64 {
+                            true -> true,
+                            false -> push_export_symbol(machine_id, name_bytes, prepend_underscore, out_specs, out_names)
+                        }
+                    }
+                };
+                match pushed {
+                    false -> false,
+                    true -> collect_non_entry_public_exports(chi_module, machines, entry_id, prepend_underscore, out_specs, out_names, machine_index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine compile_psiart_with_public_exports(
+        chi_module: @|chi_ir|::ChiModule,
+        psiart_slice: @[u8],
+        selected_profile: u8,
+        out_native: @mutable [u8]
+    ) -> |native_driver|::CanonicalNativeResult
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let prepend_underscore: bool8 = selected_profile == |target_profile|::PROFILE_MACOS_ARM64 || selected_profile == |target_profile|::PROFILE_MACOS_X64;
+        let entry_id: u64 = chi_module.entry_machine as u64;
+        let entry_name: @[u8] = resolve_entry_export_name(chi_module);
+        let machines: @[|chi_ir|::ChiMachine] = |chi_ir|::machines_view(chi_module);
+        let result: |native_driver|::CanonicalNativeResult = match |dynamic_buffer|::allocate::<|native_bridge|::SharedExportSpec>(4u64) {
+            |dynamic_buffer|::CreateOutcome::Failed ->
+                |native_driver|::CanonicalNativeResult {
+                    admitted: false,
+                    failed_stage: |native_driver|::STAGE_EMIT,
+                    status_code: 1u32,
+                    refusal_site: 0u64,
+                    target_profile: selected_profile,
+                    ..
+                },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_specs } -> {
+                mutable export_specs: |dynamic_buffer|::DynamicBuffer<|native_bridge|::SharedExportSpec> = move raw_specs;
+                let inner: |native_driver|::CanonicalNativeResult = match |dynamic_buffer|::allocate::<u8>(64u64) {
+                    |dynamic_buffer|::CreateOutcome::Failed ->
+                        |native_driver|::CanonicalNativeResult {
+                            admitted: false,
+                            failed_stage: |native_driver|::STAGE_EMIT,
+                            status_code: 1u32,
+                            refusal_site: 0u64,
+                            target_profile: selected_profile,
+                            ..
+                        },
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_names } -> {
+                        mutable export_names: |dynamic_buffer|::DynamicBuffer<u8> = move raw_names;
+                        let entry_ok: bool8 = match entry_name.length == 0u64 {
+                            true -> push_export_symbol(entry_id, "main", prepend_underscore, @mutable export_specs, @mutable export_names),
+                            false -> push_export_symbol(entry_id, entry_name, prepend_underscore, @mutable export_specs, @mutable export_names)
+                        };
+                        let all_ok: bool8 = entry_ok && collect_non_entry_public_exports(
+                            chi_module,
+                            machines,
+                            entry_id,
+                            prepend_underscore,
+                            @mutable export_specs,
+                            @mutable export_names,
+                            0u64
+                        );
+                        let emitted: |native_driver|::CanonicalNativeResult = match !all_ok {
+                            true ->
+                                |native_driver|::CanonicalNativeResult {
+                                    admitted: false,
+                                    failed_stage: |native_driver|::STAGE_EMIT,
+                                    status_code: 2u32,
+                                    refusal_site: 0u64,
+                                    target_profile: selected_profile,
+                                    ..
+                                },
+                            false ->
+                                |native_bridge|::compile_saved_psi_shared_exports(
+                                    psiart_slice,
+                                    selected_profile,
+                                    |dynamic_buffer|::as_slice::<|native_bridge|::SharedExportSpec>(@export_specs),
+                                    |dynamic_buffer|::as_slice::<u8>(@export_names),
+                                    "chi_module",
+                                    out_native
+                                )
+                        };
+                        |dynamic_buffer|::release::<u8>(move export_names);
+                        emitted
+                    }
+                };
+                |dynamic_buffer|::release::<|native_bridge|::SharedExportSpec>(move export_specs);
+                inner
+            }
+        };
+        result
+    }
+
+    machine compile_admitted_to_provider(
+        admitted: @|chi_admission|::AdmittedChi,
+        environment: @|chi_env|::ReceivingEnvironment,
+        selected_profile: u8,
+        out_native: @mutable [u8],
+        want_description: bool8,
+        out_description: @mutable [u8],
+        out_diags: @mutable [CompileDiagnostic],
+        out_diag_text: @mutable [u8]
+    ) -> CompileProviderResult
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let psiart_cap: u64 = match out_native.length > PSIART_INTERMEDIATE_INITIAL_BYTES {
+            true -> out_native.length,
+            false -> PSIART_INTERMEDIATE_INITIAL_BYTES
+        };
+        let result: CompileProviderResult = match |dynamic_buffer|::allocate::<u8>(psiart_cap) {
+            |dynamic_buffer|::CreateOutcome::Failed ->
+                failed_provider_result(
+                    CompileStatus::EmissionRefused,
+                    out_diags,
+                    out_diag_text,
+                    3002u32,
+                    |chi_public|::ChiOrigin::None,
+                    0u64,
+                    "failed to allocate PSIART scratch buffer"
+                ),
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_psiart } -> {
+                mutable psiart_buf: |dynamic_buffer|::DynamicBuffer<u8> = move raw_psiart;
+                let sized: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable psiart_buf, psiart_cap);
+                let compiled: CompileProviderResult = match !sized {
+                    true ->
+                        failed_provider_result(
+                            CompileStatus::EmissionRefused,
+                            out_diags,
+                            out_diag_text,
+                            3002u32,
+                            |chi_public|::ChiOrigin::None,
+                            0u64,
+                            "failed to size PSIART scratch buffer"
+                        ),
+                    false -> {
+                        mutable tag_scratch: [u8; DIAGNOSTIC_TAG_SCRATCH_BYTES];
+                        let psi_outcome: |chi_compile|::ChiCompileOutcome = |chi_compile|::compile_admitted_chi_to_psiart(
+                            admitted,
+                            environment,
+                            |dynamic_buffer|::as_mut_slice::<u8>(@mutable psiart_buf),
+                            @mutable tag_scratch[..]
+                        );
+                        let psiart_view: @[u8] = |dynamic_buffer|::as_slice::<u8>(@psiart_buf);
+                        match psi_outcome.status != |chi_compile|::CHI_COMPILE_OK || psi_outcome.written > psiart_view.length {
+                            true -> {
+                                let mapped: CompileResult = map_chi_compile_failure(psi_outcome, out_diags, out_diag_text);
+                                CompileProviderResult {
+                                    status: mapped.status,
+                                    native_bytes_written: 0u64,
+                                    description_bytes_written: 0u64,
+                                    diagnostic_count: mapped.diagnostic_count,
+                                    artifact_digest: zero_digest()
+                                }
+                            },
+                            false -> {
+                                let psiart_slice: @[u8] = @psiart_view[0u64..psi_outcome.written];
+                                let native_res: |native_driver|::CanonicalNativeResult = compile_psiart_with_public_exports(
+                                    @admitted.module,
+                                    psiart_slice,
+                                    selected_profile,
+                                    out_native
+                                );
+                                match !native_res.admitted || native_res.image_byte_length == 0u64 || native_res.image_byte_length > out_native.length {
+                                    true -> {
+                                        let native_status: CompileStatus = match native_res.status_code == |native_driver|::EMIT_REFUSAL_BUFFER_TOO_SMALL {
+                                            true -> CompileStatus::OutputBufferTooSmall,
+                                            false -> CompileStatus::EmissionRefused
+                                        };
+                                        failed_provider_result(
+                                            native_status,
+                                            out_diags,
+                                            out_diag_text,
+                                            3003u32 +| native_res.status_code,
+                                            |chi_public|::ChiOrigin::None,
+                                            native_res.refusal_site,
+                                            "pure-Omega native shared-library emission refused"
+                                        )
+                                    },
+                                    false -> {
+                                        let image_slice: @[u8] = @out_native[0u64..native_res.image_byte_length];
+                                        let image_digest: |psi_public|::PsiCanonicalDigest = |psi_public|::PsiCanonicalDigest {
+                                            bytes: |provider_desc|::compute_image_digest(image_slice)
+                                        };
+                                        match !want_description {
+                                            true ->
+                                                CompileProviderResult {
+                                                    status: CompileStatus::Succeeded,
+                                                    native_bytes_written: native_res.image_byte_length,
+                                                    description_bytes_written: 0u64,
+                                                    diagnostic_count: 0u64,
+                                                    artifact_digest: image_digest
+                                                },
+                                            false -> {
+                                                let target_name: @[u8] = |target_profile|::profile_target_name(selected_profile);
+                                                let desc_res: |provider_desc|::DescriptionEncodeResult = |provider_desc|::encode_native_provider_description(
+                                                    psiart_slice,
+                                                    target_name,
+                                                    image_slice,
+                                                    out_description
+                                                );
+                                                match !desc_res.ok {
+                                                    true ->
+                                                        failed_provider_result(
+                                                            CompileStatus::OutputBufferTooSmall,
+                                                            out_diags,
+                                                            out_diag_text,
+                                                            3005u32,
+                                                            |chi_public|::ChiOrigin::None,
+                                                            0u64,
+                                                            "provider description output buffer too small"
+                                                        ),
+                                                    false ->
+                                                        CompileProviderResult {
+                                                            status: CompileStatus::Succeeded,
+                                                            native_bytes_written: native_res.image_byte_length,
+                                                            description_bytes_written: desc_res.bytes_written,
+                                                            diagnostic_count: 0u64,
+                                                            artifact_digest: image_digest
+                                                        }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                };
+                |dynamic_buffer|::release::<u8>(move psiart_buf);
+                compiled
+            }
+        };
+        result
+    }
+}
+
+// Compiles untrusted `CHI\0` wire bytes into a self-contained native ELF64/Mach-O
+// shared library image exporting the Chi entry machine.
+public machine compile_chi_to_native<'input>(
+    request: CompileChiRequest<'input>,
+    native_output: @mutable [u8],
+    diagnostics_output: @mutable [CompileDiagnostic],
+    diagnostic_text_output: @mutable [u8]
+) -> CompileResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable empty_desc: [u8; 0];
+    let res: CompileProviderResult = compile_chi_to_native_and_optional_description(
+        request,
+        native_output,
+        false,
+        @mutable empty_desc[..],
+        diagnostics_output,
+        diagnostic_text_output
+    );
+    CompileResult {
+        status: res.status,
+        output_bytes_written: res.native_bytes_written,
+        diagnostic_count: res.diagnostic_count,
+        artifact_digest: res.artifact_digest
+    }
+}
+
+// Compiles untrusted `CHI\0` wire bytes into a self-contained native ELF64/Mach-O
+// shared library image plus its schema-4 `OMGCMPD\0` provider description bound
+// by BLAKE3 realization identity, ready for generic W^X installation via
+// `{system}/provider/native_image.omg`.
+public machine compile_chi_to_provider<'input>(
+    request: CompileChiRequest<'input>,
+    native_output: @mutable [u8],
+    description_output: @mutable [u8],
+    diagnostics_output: @mutable [CompileDiagnostic],
+    diagnostic_text_output: @mutable [u8]
+) -> CompileProviderResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    compile_chi_to_native_and_optional_description(request, native_output, true, description_output, diagnostics_output, diagnostic_text_output)
+}

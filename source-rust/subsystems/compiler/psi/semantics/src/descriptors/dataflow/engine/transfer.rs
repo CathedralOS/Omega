@@ -668,6 +668,36 @@ impl<'a> DescriptorDataflow<'a> {
         Some(slots)
     }
 
+    /// True when `location` is a subfield in `BorrowedStorage` whose static
+    /// type holds no borrowed descriptors, unknown descriptor contents, or
+    /// erased lifetimes. Writing a plain value into such a subfield cannot
+    /// change any descriptor backing, so inserting a `None` tombstone would
+    /// only spuriously invalidate inline element queries beneath it.
+    fn is_descriptor_free_subfield(
+        &self,
+        machine: &DescriptorMachine,
+        state: &State,
+        location: &DescriptorLocation,
+        reads: &DescriptorReadDepth<'_>,
+    ) -> bool {
+        self.slot_kind == DescriptorSlotKind::BorrowedStorage
+            && !location.path.is_empty()
+            && self
+                .resolved_location(machine, state, location, reads)
+                .is_some_and(|(_, endpoint)| match endpoint {
+                    Some(ty) => self
+                        .slot_kind
+                        .owned_inventory_template_indexed(&self.type_index, ty)
+                        .is_some_and(|template| {
+                            template.slots.is_empty() && template.unknown_contents.is_empty()
+                        }),
+                    None => {
+                        self.location_carries_backing(machine, state, location, reads)
+                            == Some(false)
+                    }
+                })
+    }
+
     fn project_payload_targets(
         targets: &mut PayloadTargetSet,
         relative: &[DescriptorPathSegment],
@@ -991,7 +1021,11 @@ impl<'a> DescriptorDataflow<'a> {
             };
             let value = self.project(machine, value, projection);
             let destination = slot;
-            assigned.push((destination.clone(), value));
+            if base.slots.get(&destination).is_some()
+                || !self.is_descriptor_free_subfield(machine, before, &destination, reads)
+            {
+                assigned.push((destination.clone(), value));
+            }
             if contents_query.is_some() {
                 continue;
             }
@@ -1106,7 +1140,10 @@ impl<'a> DescriptorDataflow<'a> {
                 }
                 // `descendants` yields `definition` whenever it is present in
                 // `base.slots.values`, so `!saw_exact` already rules out `Some(&None)`.
-                if !saw_exact && !def_in_assigned {
+                if !saw_exact
+                    && !def_in_assigned
+                    && !self.is_descriptor_free_subfield(machine, before, definition, reads)
+                {
                     cleared.push((definition.clone(), None));
                 }
             }

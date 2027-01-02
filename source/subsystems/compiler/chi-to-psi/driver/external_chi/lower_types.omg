@@ -689,6 +689,14 @@ public machine seed_program_for_external_chi(
 // Scalar, nominal, and ChiType lowering
 // ---------------------------------------------------------------------------
 
+public machine lower_bool8_type(
+    pool: @mutable |lowered_types|::TypePool
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    intern_pool_type(pool, |lowered_types|::TY_KIND_BOOL, 0u32, 8u32, 0u32)
+}
+
 public machine lower_scalar_tag_to_type_id(
     pool: @mutable |lowered_types|::TypePool,
     scalar_tag: u8
@@ -696,7 +704,7 @@ public machine lower_scalar_tag_to_type_id(
     reaches |virtual_memory|::OsPageMemory
 {
     transition scalar_tag {
-        1u8 -> |lowered_types|::TYPE_BOOL,
+        1u8 -> lower_bool8_type(pool),
         2u8 -> |lowered_types|::TYPE_U8,
         3u8 -> |lowered_types|::TYPE_U16,
         4u8 -> |lowered_types|::TYPE_U32,

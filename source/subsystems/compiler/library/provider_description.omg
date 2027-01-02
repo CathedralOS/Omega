@@ -1,0 +1,153 @@
+// Pure-Omega schema-4 `OMGCMPD\0` component description encoder binding a
+// verified `PSIART\0\0` v5 artifact and self-contained native provider image
+// via BLAKE3 realization identity (`omega.component-shared-image.v1`).
+
+use {omega}/language/core/cryptography/blake3_portable.omg as blake3;
+
+const COMPONENT_DESCRIPTION_SCHEMA: u32 = 4u32;
+const FRONTIER_NATIVE_REALIZATION: u8 = 2u8;
+
+public data DescriptionEncodeResult [copy] {
+    ok: bool8;
+    bytes_written: u64;
+}
+
+machine write_u32_le(
+    output: @mutable [u8],
+    offset: u64,
+    value: u32
+) -> u64
+    requires offset <= output.length && 4u64 <= output.length - offset
+    ensures result == offset + 4u64
+    reaches none
+{
+    output[offset] = (value & 0xffu32) as u8;
+    output[offset + 1u64] = ((value >> 8u32) & 0xffu32) as u8;
+    output[offset + 2u64] = ((value >> 16u32) & 0xffu32) as u8;
+    output[offset + 3u64] = ((value >> 24u32) & 0xffu32) as u8;
+    offset + 4u64
+}
+
+machine encode_u64_le(
+    value: u64
+) -> [u8; 8]
+    reaches none
+{
+    [
+        (value & 0xffu64) as u8,
+        ((value >> 8u64) & 0xffu64) as u8,
+        ((value >> 16u64) & 0xffu64) as u8,
+        ((value >> 24u64) & 0xffu64) as u8,
+        ((value >> 32u64) & 0xffu64) as u8,
+        ((value >> 40u64) & 0xffu64) as u8,
+        ((value >> 48u64) & 0xffu64) as u8,
+        ((value >> 56u64) & 0xffu64) as u8
+    ]
+}
+
+machine copy_bytes_at(
+    destination: @mutable [u8],
+    dest_offset: u64,
+    source: @[u8],
+    byte_index: u64
+) -> u64
+    requires byte_index <= source.length && dest_offset <= destination.length && source.length <= destination.length - dest_offset
+    ensures result == dest_offset + source.length
+    terminates by source.length - byte_index
+    reaches none
+{
+    let done_offset: u64 = match byte_index == source.length {
+        true -> dest_offset + source.length,
+        false -> {
+            destination[dest_offset + byte_index] = source[byte_index];
+            copy_bytes_at(destination, dest_offset, source, byte_index + 1u64)
+        }
+    };
+    done_offset
+}
+
+machine write_zeroes_at(
+    destination: @mutable [u8],
+    dest_offset: u64,
+    zero_count: u64,
+    byte_index: u64
+) -> u64
+    requires byte_index <= zero_count && dest_offset <= destination.length && zero_count <= destination.length - dest_offset
+    ensures result == dest_offset + zero_count
+    terminates by zero_count - byte_index
+    reaches none
+{
+    let done_offset: u64 = match byte_index == zero_count {
+        true -> dest_offset + zero_count,
+        false -> {
+            destination[dest_offset + byte_index] = 0u8;
+            write_zeroes_at(destination, dest_offset, zero_count, byte_index + 1u64)
+        }
+    };
+    done_offset
+}
+
+// Computes `DomainDigestEncoder("omega.component-shared-image.v1")` over
+// `(target_name, image_bytes)`, matching `{system}/provider/native_image.omg`.
+public machine compute_realization_identity(
+    target_name: @[u8],
+    image_bytes: @[u8]
+) -> [u8; 32]
+    reaches none
+{
+    mutable hasher: |blake3|::Hasher = |blake3|::init();
+    |blake3|::update_slice(@mutable hasher, "omega.component-shared-image.v1");
+    let target_len_le: [u8; 8] = encode_u64_le(target_name.length);
+    |blake3|::update_slice(@mutable hasher, @target_len_le[..]);
+    |blake3|::update_slice(@mutable hasher, target_name);
+    let image_len_le: [u8; 8] = encode_u64_le(image_bytes.length);
+    |blake3|::update_slice(@mutable hasher, @image_len_le[..]);
+    |blake3|::update_slice(@mutable hasher, image_bytes);
+    |blake3|::finalize(@hasher)
+}
+
+public machine compute_image_digest(
+    image_bytes: @[u8]
+) -> [u8; 32]
+    reaches none
+{
+    mutable hasher: |blake3|::Hasher = |blake3|::init();
+    |blake3|::update_slice(@mutable hasher, image_bytes);
+    |blake3|::finalize(@hasher)
+}
+
+// Encodes a schema-4 `OMGCMPD\0` component description carrying `psiart_bytes`
+// and the trailing 32-byte BLAKE3 `realization_identity` for `(target_name, image_bytes)`.
+public machine encode_native_provider_description(
+    psiart_bytes: @[u8],
+    target_name: @[u8],
+    image_bytes: @[u8],
+    description_output: @mutable [u8]
+) -> DescriptionEncodeResult
+    reaches none
+{
+    // Fixed bytes:
+    //   8 ("OMGCMPD\0") + 4 (schema) + 1 (frontier) + 4 (artifact_len)
+    // + 7 * 4 (imports, exports, entries, outgoing, service_bounds, custody, providers = 0)
+    // + 32 (provider_closure_digest = 0) + 4 (obligations = 0) + 4 (assumptions = 0)
+    // + 1 (has_realization_identity = 1) + 32 (realization_identity) = 118 bytes.
+    let fixed_overhead: u64 = 118u64;
+    let outcome: DescriptionEncodeResult = match psiart_bytes.length > 0xffffffffu64 || fixed_overhead > description_output.length || psiart_bytes.length > description_output.length - fixed_overhead {
+        true -> DescriptionEncodeResult { ok: false, bytes_written: 0u64 },
+        false -> {
+            let magic: [u8; 8] = [0x4fu8, 0x4du8, 0x47u8, 0x43u8, 0x4du8, 0x50u8, 0x44u8, 0x00u8];
+            let after_magic: u64 = copy_bytes_at(description_output, 0u64, @magic[..], 0u64);
+            let after_schema: u64 = write_u32_le(description_output, after_magic, COMPONENT_DESCRIPTION_SCHEMA);
+            description_output[after_schema] = FRONTIER_NATIVE_REALIZATION;
+            let after_art_len: u64 = write_u32_le(description_output, after_schema + 1u64, psiart_bytes.length as u32);
+            let after_art: u64 = copy_bytes_at(description_output, after_art_len, psiart_bytes, 0u64);
+            // 7 zero counts (28 bytes) + 32-byte zero provider_closure_digest + 2 zero counts (8 bytes) = 68 zero bytes.
+            let after_zeros: u64 = write_zeroes_at(description_output, after_art, 68u64, 0u64);
+            description_output[after_zeros] = 1u8;
+            let realization: [u8; 32] = compute_realization_identity(target_name, image_bytes);
+            let final_offset: u64 = copy_bytes_at(description_output, after_zeros + 1u64, @realization[..], 0u64);
+            DescriptionEncodeResult { ok: true, bytes_written: final_offset }
+        }
+    };
+    outcome
+}

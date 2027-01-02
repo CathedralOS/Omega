@@ -4,8 +4,8 @@ use {omega}/language/core/collections/slice.omg as slices;
 use {omega}/language/core/cryptography/blake3_portable.omg as blake3;
 
 // Pure-Omega, zero-`Unsafe`, zero-`dlopen` verifier and container decoder for
-// self-contained native provider images emitted by
-// `CompilerInvocation::compile_chi_to_provider`.
+// self-contained native provider images emitted by the bundled `compiler`
+// library (`compile_chi_to_provider`).
 //
 // Enforces:
 // 1. Schema-4 `OMGCMPD\0` header and cryptographic BLAKE3 `realization_identity`
@@ -722,7 +722,8 @@ machine copy_load_segments(
 
 // Looks up an exported function symbol by exact name inside `image_bytes`'s
 // `.dynsym` table and verifies its flat offset lies within `[code_start, code_end)`
-// and is 4-byte aligned.
+// and satisfies the target architecture's instruction alignment (4-byte on
+// AArch64, 1-byte on x86-64).
 public machine find_elf64_export(
     image_bytes: @[u8],
     layout: DecodedElfLayout,
@@ -733,12 +734,13 @@ public machine find_elf64_export(
     let outcome: NativeExportLookupResult = match image_bytes.length >= 64u64 && export_name.length > 0u64 {
         false -> NativeExportLookupResult::Rejected { error: NativeImageError::InvalidHeader },
         true -> {
+            let e_machine: u16 = read_u16_le(image_bytes, 18u64);
             let shoff: u64 = read_u64_le(image_bytes, 40u64);
             let shentsize: u64 = read_u16_le(image_bytes, 58u64) as u64;
             let shnum: u64 = read_u16_le(image_bytes, 60u64) as u64;
             match shentsize == 64u64 && shnum > 0u64 && shnum <= 4096u64 && shoff <= image_bytes.length && shnum * 64u64 <= image_bytes.length - shoff {
                 false -> NativeExportLookupResult::Rejected { error: NativeImageError::InvalidHeader },
-                true -> search_dynsym_sections(image_bytes, shoff, shnum, layout, export_name, 0u64)
+                true -> search_dynsym_sections(image_bytes, e_machine, shoff, shnum, layout, export_name, 0u64)
             }
         }
     };
@@ -747,6 +749,7 @@ public machine find_elf64_export(
 
 machine search_dynsym_sections(
     image_bytes: @[u8],
+    e_machine: u16,
     shoff: u64,
     shnum: u64,
     layout: DecodedElfLayout,
@@ -759,11 +762,12 @@ machine search_dynsym_sections(
 {
     transition section_index == shnum {
         true -> NativeExportLookupResult::Rejected { error: NativeImageError::ExportNotFound },
-        false -> inspect_section(image_bytes, shoff, shnum, layout, export_name, section_index)
+        false -> inspect_section(image_bytes, e_machine, shoff, shnum, layout, export_name, section_index)
     }
 
     machine inspect_section(
         image_bytes: @[u8],
+        e_machine: u16,
         shoff: u64,
         shnum: u64,
         layout: DecodedElfLayout,
@@ -777,14 +781,15 @@ machine search_dynsym_sections(
         let section_offset: u64 = shoff + section_index * 64u64;
         let is_dynsym: bool8 = read_u32_le(@image_bytes[section_offset..section_offset + 64u64], 4u64) == ELF_SHT_DYNSYM;
         transition is_dynsym {
-            false -> search_dynsym_sections(image_bytes, shoff, shnum, layout, export_name, section_index + 1u64),
-            true -> scan_dynsym_table(image_bytes, shoff, shnum, section_offset, layout, export_name)
+            false -> search_dynsym_sections(image_bytes, e_machine, shoff, shnum, layout, export_name, section_index + 1u64),
+            true -> scan_dynsym_table(image_bytes, e_machine, shoff, shnum, section_offset, layout, export_name)
         }
     }
 }
 
 machine scan_dynsym_table(
     image_bytes: @[u8],
+    e_machine: u16,
     shoff: u64,
     shnum: u64,
     section_offset: u64,
@@ -816,6 +821,7 @@ machine scan_dynsym_table(
                             find_symbol_in_dynsym(
                                 @image_bytes[dynsym_off..dynsym_off + dynsym_size],
                                 @image_bytes[dynstr_off..dynstr_off + dynstr_size],
+                                e_machine,
                                 layout,
                                 export_name,
                                 0u64
@@ -831,6 +837,7 @@ machine scan_dynsym_table(
 machine find_symbol_in_dynsym(
     dynsym_bytes: @[u8],
     dynstr_bytes: @[u8],
+    e_machine: u16,
     layout: DecodedElfLayout,
     export_name: @[u8],
     cursor: u64
@@ -842,12 +849,13 @@ machine find_symbol_in_dynsym(
     let has_symbol: bool8 = 24u64 <= dynsym_bytes.length - cursor;
     transition has_symbol {
         false -> NativeExportLookupResult::Rejected { error: NativeImageError::ExportNotFound },
-        true -> check_symbol(dynsym_bytes, dynstr_bytes, layout, export_name, cursor)
+        true -> check_symbol(dynsym_bytes, dynstr_bytes, e_machine, layout, export_name, cursor)
     }
 
     machine check_symbol(
         dynsym_bytes: @[u8],
         dynstr_bytes: @[u8],
+        e_machine: u16,
         layout: DecodedElfLayout,
         export_name: @[u8],
         cursor: u64
@@ -868,15 +876,16 @@ machine find_symbol_in_dynsym(
             true -> cstring_equals(dynstr_bytes, st_name, dynstr_bytes.length, export_name, 0u64)
         };
         transition name_matches {
-            false -> find_symbol_in_dynsym(dynsym_bytes, dynstr_bytes, layout, export_name, cursor + 24u64),
-            true -> validate_symbol_offset(st_value, layout)
+            false -> find_symbol_in_dynsym(dynsym_bytes, dynstr_bytes, e_machine, layout, export_name, cursor + 24u64),
+            true -> validate_symbol_offset(st_value, layout, e_machine)
         }
     }
 }
 
 machine validate_symbol_offset(
     st_value: u64,
-    layout: DecodedElfLayout
+    layout: DecodedElfLayout,
+    e_machine: u16
 ) -> NativeExportLookupResult
     reaches none
 {
@@ -884,7 +893,11 @@ machine validate_symbol_offset(
         false -> NativeExportLookupResult::Rejected { error: NativeImageError::ExportOutOfCodeRange },
         true -> {
             let rel_offset: u64 = st_value - layout.base_vaddr;
-            match rel_offset >= layout.code_start && rel_offset < layout.code_end && (rel_offset & 3u64) == 0u64 {
+            let aligned: bool8 = match e_machine == ELF_MACHINE_AARCH64 {
+                true -> (rel_offset & 3u64) == 0u64,
+                false -> e_machine == ELF_MACHINE_X86_64
+            };
+            match rel_offset >= layout.code_start && rel_offset < layout.code_end && aligned {
                 false -> NativeExportLookupResult::Rejected { error: NativeImageError::ExportOutOfCodeRange },
                 true -> NativeExportLookupResult::Ok { offset: rel_offset }
             }

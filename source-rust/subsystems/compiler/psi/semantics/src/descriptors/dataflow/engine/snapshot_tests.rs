@@ -5403,3 +5403,174 @@ fn pruned_case_arm_snapshots_stay_queryable_without_leaking_into_reachable_exits
     let reachable_summary = reachable_df.summary(reachable_machine.id, 0).unwrap();
     assert!(reachable_summary.invalidates_contents);
 }
+
+#[test]
+fn descriptor_free_scalar_subfield_write_skips_spurious_tombstone_while_descriptor_field_updates() {
+    use semantic_vocabulary::{BlockId, IntegerSign, IntegerType, ScalarType, StructuralFieldId};
+    use terminal_psi::{
+        BindingRelevance, ByteSequenceCarrier, StructuralAccess, StructuralFieldDeclaration,
+        StructuralFieldType, StructuralMultiplicity, StructuralRecordStorage,
+        TerminalIdentityIndex,
+    };
+
+    let scalar_field_id = StructuralFieldId::new(1).unwrap();
+    let scalar_field_identity = TerminalIdentityIndex(10);
+    let view_field_id = StructuralFieldId::new(2).unwrap();
+    let view_field_identity = TerminalIdentityIndex(11);
+    let u64_type = StructuralTypeId::new(1).unwrap();
+    let bytes_type = StructuralTypeId::new(2).unwrap();
+    let state_record_type = StructuralTypeId::new(3).unwrap();
+    let decl = |id, shape| StructuralTypeDeclaration {
+        declaration_identity: Default::default(),
+        id,
+        identity: TerminalIdentityIndex(id.get() as u32),
+        quotient_carrier: None,
+        owns_linear_claim: false,
+        multiplicity: StructuralMultiplicity::Unrestricted,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: false,
+        has_erased_lifetimes: false,
+        nominal_cleanup: None,
+        shape,
+        scalar_restriction: None,
+        requires: Vec::new(),
+    };
+    let types = vec![
+        decl(
+            u64_type,
+            StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(
+                IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
+            )),
+        ),
+        decl(
+            bytes_type,
+            StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                access: Some(StructuralAccess::MutableBorrow),
+            }),
+        ),
+        decl(
+            state_record_type,
+            StructuralTypeShape::Record {
+                fields: vec![
+                    StructuralFieldDeclaration {
+                        declaration_identity: Default::default(),
+                        inline_carrier: None,
+                        id: scalar_field_id,
+                        identity: scalar_field_identity,
+                        relevance: BindingRelevance::Relevant,
+                        field_type: StructuralFieldType::Structural(u64_type),
+                        storage: None,
+                    },
+                    StructuralFieldDeclaration {
+                        declaration_identity: Default::default(),
+                        inline_carrier: None,
+                        id: view_field_id,
+                        identity: view_field_identity,
+                        relevance: BindingRelevance::Relevant,
+                        field_type: StructuralFieldType::Structural(bytes_type),
+                        storage: None,
+                    },
+                ],
+                storage: StructuralRecordStorage::Packed,
+            },
+        ),
+    ];
+
+    let record_place = PlaceId::new(1).unwrap();
+    let block = BlockId::new(1).unwrap();
+    let position = (block, 0);
+    let scalar_subfield = DescriptorLocation {
+        root: record_place,
+        path: vec![DescriptorPathSegment::Field(scalar_field_id)],
+    };
+    let view_subfield = DescriptorLocation {
+        root: record_place,
+        path: vec![DescriptorPathSegment::Field(view_field_id)],
+    };
+    let machine = bare_machine(
+        MachineId::new(1).unwrap(),
+        vec![DescriptorPlace::parameter(
+            record_place,
+            0,
+            StructuralAccess::Owned,
+            state_record_type,
+        )],
+        BTreeMap::from([(record_place, state_record_type)]),
+        BTreeSet::new(),
+    );
+    let df = DescriptorDataflow::with_slot_kind(
+        &types,
+        std::slice::from_ref(&machine),
+        DescriptorSlotKind::BorrowedStorage,
+    );
+    let mut initial_state = State::default();
+    let initial_view_origin = Origin::Backing(DescriptorCallOrigin::Argument {
+        source: record_place,
+        projection: Projection::new(&[StructuralPathSegment::Field(view_field_identity)]),
+    });
+    let initial_slots = Arc::make_mut(&mut initial_state.slots);
+    initial_slots.alias_index = Some(AliasIndex {
+        independent: super::state::IndependentRoots::from_sorted(vec![(
+            record_place,
+            RootStorage::DirectFields,
+        )]),
+        indirect: Arc::default(),
+    });
+    initial_slots.insert(
+        view_subfield.clone(),
+        Some(OriginSet::singleton(initial_view_origin)),
+    );
+    let case_storage = super::case_flow::Storage::new(&df, &machine);
+    let mut assigned = Vec::new();
+    let reads = DescriptorReadDepth::at(&machine, &initial_state, None);
+
+    // Positive: writing the descriptor-free `u64` subfield must not insert a
+    // `None` tombstone into `state.slots` and leaves the sibling byte view intact.
+    let after_scalar_write = df
+        .transfer_states(
+            &machine,
+            (&initial_state, &initial_state),
+            std::slice::from_ref(&scalar_subfield),
+            &[],
+            std::iter::empty(),
+            super::case_flow::Transfer::Operation {
+                position,
+                reads: &reads,
+            },
+            &case_storage,
+            &mut assigned,
+        )
+        .expect("scalar subfield write transfers cleanly");
+    assert!(
+        after_scalar_write.slots.get(&scalar_subfield).is_none(),
+        "descriptor-free scalar subfield must not record a spurious None tombstone"
+    );
+    assert_eq!(
+        after_scalar_write.slots.get(&view_subfield),
+        initial_state.slots.get(&view_subfield),
+        "sibling borrowed byte-view subfield must survive scalar subfield write"
+    );
+
+    // Negative twin: writing the descriptor-bearing `ByteSequence` subfield
+    // MUST clear its tracked descriptor slot (never skipped as descriptor-free).
+    let after_view_write = df
+        .transfer_states(
+            &machine,
+            (&initial_state, &initial_state),
+            std::slice::from_ref(&view_subfield),
+            &[],
+            std::iter::empty(),
+            super::case_flow::Transfer::Operation {
+                position,
+                reads: &reads,
+            },
+            &case_storage,
+            &mut assigned,
+        )
+        .expect("view subfield write transfers cleanly");
+    assert_eq!(
+        after_view_write.slots.get(&view_subfield),
+        Some(&None),
+        "descriptor-bearing byte-view subfield write must clear its tracked slot"
+    );
+}

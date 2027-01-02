@@ -70,25 +70,17 @@ pub mod embedding {
     };
 }
 pub use execution::{
-    CohortTestEntry, CompilerChiInput, CompilerChiOrigin, CompilerDiagnosticRecord,
-    CompilerDiagnosticSeverity, CompilerInMemoryChiExpr, CompilerInMemoryChiExprNode,
-    CompilerInMemoryChiMachine, CompilerInMemoryChiModule, CompilerInMemoryChiOverflowPolicy,
-    CompilerInMemoryChiScalarType, CompilerInMemoryChiSecrecy, CompilerInMemoryChiStmt,
-    CompilerInMemoryChiStmtNode, CompilerInMemoryChiType, CompilerInvocationHost,
-    CompilerInvocationOutcome, CompilerProviderOutcome, CompilerStatusCode,
-    CompilerTargetArchitecture, CompilerTargetEnvironment, CompilerTargetOperatingSystem,
-    DEFAULT_RUNTIME_PROGRAM_TIMEOUT_MS, InitialFiles, LoadedHostProvider,
+    CohortTestEntry, DEFAULT_RUNTIME_PROGRAM_TIMEOUT_MS, InitialFiles, LoadedHostProvider,
     MAX_RUNTIME_PROGRAM_TIMEOUT_MS, ObservedFiles, ProviderInvokeError, ProviderLoadHostError,
     ProviderLoadHostRequest, ProviderLoaderHost, ProviderOperationContract,
     ProviderRetirementReport, ProviderStructuralParameter, RuntimeCallableByteSliceArgument,
     RuntimeProgramGrant, RuntimeProgramLaunchTable, TerminalClockEnvironment,
-    TerminalClockSnapshot, TerminalCompilerInvocationDelegation, TerminalDomainExitDelegation,
-    TerminalFilesystemDelegation, TerminalNativeServiceDelegation, TerminalOutputLimits,
-    TerminalProgramLaunchDelegation, TerminalProviderLoaderDelegation, TerminalRuntimeContainment,
-    TerminalRuntimeError, TerminalRuntimeObservation, TerminalRuntimeRequest,
-    TerminalStandardInput, capture_host_cpu_features, capture_host_x86_flags,
-    invoke_verified_psi_export, invoke_verified_psi_scalar_export,
-    native_provider_realization_identity,
+    TerminalClockSnapshot, TerminalDomainExitDelegation, TerminalFilesystemDelegation,
+    TerminalNativeServiceDelegation, TerminalOutputLimits, TerminalProgramLaunchDelegation,
+    TerminalProviderLoaderDelegation, TerminalRuntimeContainment, TerminalRuntimeError,
+    TerminalRuntimeObservation, TerminalRuntimeRequest, TerminalStandardInput,
+    capture_host_cpu_features, capture_host_x86_flags, invoke_verified_psi_export,
+    invoke_verified_psi_scalar_export, native_provider_realization_identity,
 };
 pub use native_provider_runtime::run_worker_if_requested as run_native_provider_worker_if_requested;
 pub use terminal_interpreter::TerminalMemoryOrderingEnvironment;

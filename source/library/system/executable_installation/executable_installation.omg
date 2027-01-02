@@ -1245,10 +1245,11 @@ public data InstalledEntryResult [copy] {
     case Rejected(error: CodePlacementError);
 }
 
-// Resolves a verified, aligned executable entry address at `entry_offset`
-// inside an `Installed` W^X `CodePlacement`. Fails closed unless the placement
-// is currently `Installed`, `entry_offset` lies strictly within the validated
-// materialized footprint, and `entry_offset` is 4-byte aligned.
+// Resolves a verified executable entry address at `entry_offset` inside an
+// `Installed` W^X `CodePlacement`. Fails closed unless the placement is
+// currently `Installed` and `entry_offset` lies strictly within the validated
+// materialized footprint (ISA-specific instruction alignment is enforced by
+// the container export decoder such as `find_elf64_export`).
 public machine resolve_installed_entry(
     placement: @CodePlacement,
     entry_offset: u64
@@ -1258,9 +1259,8 @@ public machine resolve_installed_entry(
     let base: u64 = placement.custody.base;
     let materialized: u64 = placement.custody.materialized_bytes;
     let is_installed: bool8 = placement.custody.phase_code == PHASE_INSTALLED;
-    let is_aligned: bool8 = (entry_offset & 3u64) == 0u64;
-    let in_bounds: bool8 = base != 0u64 && entry_offset < materialized && base <= 18446744073709551615u64 - entry_offset;
-    let outcome: InstalledEntryResult = match is_installed && is_aligned && in_bounds {
+    let in_bounds: bool8 = base != 0u64 && entry_offset < materialized && base <= 0xffffffffffffffffu64 - entry_offset;
+    let outcome: InstalledEntryResult = match is_installed && in_bounds {
         false -> InstalledEntryResult::Rejected { error: CodePlacementError::InvalidPhase },
         true -> InstalledEntryResult::Ok {
                 entry: InstalledEntry { target: (base + entry_offset) as address } as + InstalledEntry::Verified

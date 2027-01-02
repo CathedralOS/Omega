@@ -572,43 +572,22 @@ machine emit_select_lowered(
     let outcome: u32 = match {
         cond_ssa == 0u32 -> 0u32,
         is_bool -> {
-            let not_c: u32 = emit_inst_with_origin(
-                program,
-                origins,
-                module,
-                blk,
-                |lowered_program|::OP_LOG_NOT,
-                |lowered_types|::TYPE_BOOL,
-                cond_ssa,
-                0u32,
-                0u64,
-                origin
-            );
+            let bool8_ty: u32 = |ext_types|::lower_bool8_type(@mutable program.types.pool);
+            let not_c: u32 = emit_inst_with_origin(program, origins, module, blk, |lowered_program|::OP_LOG_NOT, bool8_ty, cond_ssa, 0u32, 0u64, origin);
             let lhs: u32 = emit_inst_with_origin(
                 program,
                 origins,
                 module,
                 blk,
                 |lowered_program|::OP_LOG_AND,
-                |lowered_types|::TYPE_BOOL,
+                bool8_ty,
                 cond_ssa,
                 true_val.ssa_id,
                 0u64,
                 origin
             );
-            let rhs: u32 = emit_inst_with_origin(
-                program,
-                origins,
-                module,
-                blk,
-                |lowered_program|::OP_LOG_AND,
-                |lowered_types|::TYPE_BOOL,
-                not_c,
-                false_val.ssa_id,
-                0u64,
-                origin
-            );
-            emit_inst_with_origin(program, origins, module, blk, |lowered_program|::OP_LOG_OR, |lowered_types|::TYPE_BOOL, lhs, rhs, 0u64, origin)
+            let rhs: u32 = emit_inst_with_origin(program, origins, module, blk, |lowered_program|::OP_LOG_AND, bool8_ty, not_c, false_val.ssa_id, 0u64, origin);
+            emit_inst_with_origin(program, origins, module, blk, |lowered_program|::OP_LOG_OR, bool8_ty, lhs, rhs, 0u64, origin)
         },
         _ -> {
             let then_blk: u32 = |lowered_program|::append_block(program);
@@ -1535,13 +1514,14 @@ machine combine_simd_with_args(
                 true -> |lowered_program|::OP_LT,
                 false -> |lowered_program|::OP_GT
             };
+            let bool8_ty: u32 = |ext_types|::lower_bool8_type(@mutable program_mut.types.pool);
             let cond: u32 = emit_inst_with_origin(
                 program_mut,
                 origins_mut,
                 module_ref,
                 state_mut.current_block,
                 cmp_op,
-                |lowered_types|::TYPE_BOOL,
+                bool8_ty,
                 lane_first,
                 lane_second,
                 0u64,
@@ -1605,7 +1585,7 @@ machine combine_binary_expr(
         false -> 0u64
     };
     let res_ty: u32 = match is_cmp_or_logic {
-        true -> |lowered_types|::TYPE_BOOL,
+        true -> |ext_types|::lower_bool8_type(@mutable program.types.pool),
         false -> left.type_id
     };
     let secrecy: u8 = match left.chi_type.secrecy == |chi_vocab|::SECRECY_SECRET || right.chi_type.secrecy == |chi_vocab|::SECRECY_SECRET {
@@ -1672,13 +1652,14 @@ machine combine_unary_expr(
             }
         },
         2u8 -> {
+            let bool8_ty: u32 = |ext_types|::lower_bool8_type(@mutable program.types.pool);
             let ssa: u32 = emit_inst_with_origin(
                 program,
                 origins,
                 module,
                 state.current_block,
                 |lowered_program|::OP_LOG_NOT,
-                |lowered_types|::TYPE_BOOL,
+                bool8_ty,
                 inner.ssa_id,
                 0u32,
                 0u64,
@@ -1686,7 +1667,7 @@ machine combine_unary_expr(
             );
             match ssa == 0u32 {
                 true -> failed_value(LOWER_ERR_CAPACITY, expr.origin),
-                false -> ok_value(ssa, |lowered_types|::TYPE_BOOL, inner.chi_type)
+                false -> ok_value(ssa, bool8_ty, inner.chi_type)
             }
         },
         3u8 -> {
@@ -2160,13 +2141,14 @@ machine lower_expr_iter(
                     true -> 1u64,
                     false -> 0u64
                 };
+                let bool8_ty: u32 = |ext_types|::lower_bool8_type(@mutable prog.types.pool);
                 let ssa: u32 = emit_inst_with_origin(
                     prog,
                     orig,
                     chi_mod,
                     mstate.current_block,
                     |lowered_program|::OP_CONST_BOOL,
-                    |lowered_types|::TYPE_BOOL,
+                    bool8_ty,
                     0u32,
                     0u32,
                     b_imm,
@@ -2174,12 +2156,7 @@ machine lower_expr_iter(
                 );
                 let v: LoweredValue = match ssa == 0u32 {
                     true -> failed_value(LOWER_ERR_CAPACITY, expr.origin),
-                    false ->
-                        ok_value(
-                            ssa,
-                            |lowered_types|::TYPE_BOOL,
-                            scalar_chi_type(|chi_vocab|::SCALAR_BOOL8, |chi_vocab|::SECRECY_PUBLIC, |chi_vocab|::OVERFLOW_EXACT)
-                        )
+                    false -> ok_value(ssa, bool8_ty, scalar_chi_type(|chi_vocab|::SCALAR_BOOL8, |chi_vocab|::SECRECY_PUBLIC, |chi_vocab|::OVERFLOW_EXACT))
                 };
                 push_leaf(mstate, vals, v)
             },
@@ -3053,6 +3030,7 @@ machine emit_match_dispatch_chain(
     ) -> u32
         reaches |virtual_memory|::OsPageMemory
     {
+        let bool8_ty: u32 = |ext_types|::lower_bool8_type(@mutable program_mut.types.pool);
         let res: u32 = match arm_row.pattern_tag {
             2u8 ->
                 match arm_row.bool_value {
@@ -3064,7 +3042,7 @@ machine emit_match_dispatch_chain(
                             module_ref,
                             block_id,
                             |lowered_program|::OP_LOG_NOT,
-                            |lowered_types|::TYPE_BOOL,
+                            bool8_ty,
                             scrutinee_val.ssa_id,
                             0u32,
                             0u64,
@@ -3092,7 +3070,7 @@ machine emit_match_dispatch_chain(
                             module_ref,
                             block_id,
                             |lowered_program|::OP_EQ,
-                            |lowered_types|::TYPE_BOOL,
+                            bool8_ty,
                             scrutinee_val.ssa_id,
                             lit_ssa,
                             0u64,
@@ -3113,7 +3091,7 @@ machine emit_match_dispatch_chain(
                             module_ref,
                             block_id,
                             |lowered_program|::OP_CASE_TEST,
-                            |lowered_types|::TYPE_BOOL,
+                            bool8_ty,
                             scrutinee_val.ssa_id,
                             0u32,
                             lookup.meta.member_symbol as u64,

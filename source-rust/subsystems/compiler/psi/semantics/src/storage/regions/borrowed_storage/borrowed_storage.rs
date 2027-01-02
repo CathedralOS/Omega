@@ -1699,7 +1699,7 @@ fn index_within_fixed_extent(
         let mut current = collection_id;
         for _ in 0..=types.len() {
             let Some(collection) = crate::structural_declaration(types.iter(), current) else {
-                return true;
+                return false;
             };
             match collection.shape {
                 terminal_psi::StructuralTypeShape::FixedArray {
@@ -1713,10 +1713,10 @@ fn index_within_fixed_extent(
                 terminal_psi::StructuralTypeShape::Reference { referent, .. } => {
                     current = referent;
                 }
-                _ => break,
+                _ => return false,
             }
         }
-        return true;
+        return false;
     }
     let exact: Option<Vec<StructuralPathSegment>> = prefix
         .iter()
@@ -1734,7 +1734,7 @@ fn index_within_fixed_extent(
     {
         return index < capacity;
     }
-    true
+    false
 }
 
 #[cfg(test)]

@@ -1,10 +1,13 @@
 use provider_checks.omg;
 use components.omg;
-// Saved PSIART v4 -> canonical native pipeline bridge.
+use shared_request.omg;
+// Saved PSIART v5 -> canonical native pipeline bridge.
 // Delegates PSIART decoding and lowering to `psiart_to_admitted_input`, then
 // invokes the full hosted/Wasm `canonical_native_pipeline` driver.
 
 use {admit_native_pipeline}/external_imports.omg as admission;
+use {backend_target}/target_profile.omg;
+use {compiler_foundation}/native_bindings.omg as export_rows;
 use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
 use {native_machine_forms}/entry.omg as publication;
@@ -1841,7 +1844,12 @@ machine emit_inspected_program_with_ad(
                 |admission|::ExternalImportStorageOutcome::Failed -> failed_bridge(BRIDGE_ERR_UNSUPPORTED_SHAPE, 0, profile),
                 |admission|::ExternalImportStorageOutcome::Ok { storage as raw_completed } -> {
                     let completed_imports: |admission|::ExternalImportStorage = move raw_completed;
-                    let lowered: |admitted_bridge|::BlockTranslationStatus = |psiart_storage|::lower_input(
+                    let is_shared_product: bool8 = match @request {
+                        |components|::Request::Shared { .. } -> true,
+                        |components|::Request::Executable { .. } -> false
+                    };
+                    let lowered: |admitted_bridge|::BlockTranslationStatus = |psiart_storage|::lower_input_with_entry_policy(
+                        is_shared_product,
                         profile,
                         program,
                         rl_places,
@@ -2248,4 +2256,304 @@ public machine inspection_workspace_slice(
     buffer: @mutable |pages|::PageBuffer<|scalar_inspection|::InspectionWorkspace>
 ) -> @mutable [|scalar_inspection|::InspectionWorkspace] {
     |pages|::as_mut_slice::<|scalar_inspection|::InspectionWorkspace>(buffer)
+}
+
+const SHARED_SAVED_PSI_ID_SLOTS: u64 = 0x2000u64;
+
+public data SharedExportSpec [copy] {
+    machine_id: u64;
+    name_start: u64;
+    name_length: u64;
+}
+
+// Compiles a verified canonical `PSIART\0\0` v5 artifact into a self-contained
+// ELF64 (`ET_DYN`) or Mach-O (`MH_DYLIB`) shared library exporting the entry
+// machine under `export_name`, with off-stack `OsPageMemory` workspaces and
+// mandatory Native PCC verification.
+public machine compile_saved_psi_shared(
+    artifact_bytes: @[u8],
+    selected_profile: u8,
+    export_name: @[u8],
+    library_identity: @[u8],
+    image_output: @mutable [u8]
+) -> |driver|::CanonicalNativeResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let single_export: [SharedExportSpec; 1] = [SharedExportSpec { machine_id: 0u64, name_start: 0u64, name_length: export_name.length }];
+    compile_saved_psi_shared_exports(artifact_bytes, selected_profile, @single_export[..], export_name, library_identity, image_output)
+}
+
+// Compiles a verified canonical `PSIART\0\0` v5 artifact into a self-contained
+// ELF64 (`ET_DYN`) or Mach-O (`MH_DYLIB`) shared library exporting every entry
+// in `exports` (first entry MUST be the module entry machine, or pass
+// `machine_id == 0u64` to bind the artifact's canonical entry machine).
+public machine compile_saved_psi_shared_exports(
+    artifact_bytes: @[u8],
+    selected_profile: u8,
+    exports: @[SharedExportSpec],
+    export_name_bytes: @[u8],
+    library_identity: @[u8],
+    image_output: @mutable [u8]
+) -> |driver|::CanonicalNativeResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let target_name: @[u8] = |target_profile|::profile_target_name(selected_profile);
+    let outcome: |driver|::CanonicalNativeResult = match {
+        image_output.length == 0u64 ->
+            |driver|::CanonicalNativeResult {
+                admitted: false,
+                failed_stage: |driver|::STAGE_EMIT,
+                status_code: |driver|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
+                refusal_site: 0u64,
+                target_profile: selected_profile,
+                ..
+            },
+        exports.length == 0u64 || export_name_bytes.length == 0u64 || library_identity.length == 0u64 || target_name.length == 0u64 ->
+            failed_bridge(BRIDGE_ERR_UNSUPPORTED_SHAPE, 0u64, selected_profile),
+        _ -> compile_saved_psi_shared_allocated(artifact_bytes, selected_profile, target_name, exports, export_name_bytes, library_identity, image_output)
+    };
+    outcome
+
+    machine append_shared_export_rows(
+        specs: @[SharedExportSpec],
+        name_bytes_len: u64,
+        name_pool_base: u64,
+        target_span: |export_rows|::Span,
+        entry_machine_id: u64,
+        out_rows: @mutable |dynamic_buffer|::DynamicBuffer<|export_rows|::Export>,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= specs.length
+        terminates by specs.length - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let result: bool8 = match cursor == specs.length {
+            true -> true,
+            false -> {
+                let spec: SharedExportSpec = specs[cursor];
+                let resolved_machine_id: u64 = match spec.machine_id == 0u64 {
+                    true -> entry_machine_id,
+                    false -> spec.machine_id
+                };
+                let valid_spec: bool8 = resolved_machine_id != 0u64 && spec.name_length > 0u64 && spec.name_start <= name_bytes_len && spec.name_length <= name_bytes_len - spec.name_start;
+                match !valid_spec {
+                    true -> false,
+                    false -> {
+                        let sym_start: u64 = name_pool_base +| spec.name_start;
+                        let sym_span: |export_rows|::Span = |export_rows|::Span { start: sym_start, end: sym_start +| spec.name_length };
+                        let pushed: bool8 = |dynamic_buffer|::push_in_place::<|export_rows|::Export>(
+                            out_rows,
+                            |export_rows|::Export {
+                                target: target_span,
+                                declaration: sym_span,
+                                symbol: sym_span,
+                                machine_id: resolved_machine_id,
+                                ..
+                            }
+                        );
+                        match pushed {
+                            false -> false,
+                            true -> append_shared_export_rows(specs, name_bytes_len, name_pool_base, target_span, entry_machine_id, out_rows, cursor + 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        result
+    }
+
+    machine compile_saved_psi_shared_allocated(
+        psiart_bytes: @[u8],
+        profile: u8,
+        target_label: @[u8],
+        export_specs: @[SharedExportSpec],
+        name_bytes: @[u8],
+        identity_name: @[u8],
+        out_image: @mutable [u8]
+    ) -> |driver|::CanonicalNativeResult
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let result: |driver|::CanonicalNativeResult = match |pages|::allocate_zeroed::<PsiartCanonicalNativeWorkspace>(1u64) {
+            |pages|::ZeroedAllocation::Failed -> failed_bridge(BRIDGE_ERR_INVALID_PSIART, 0u64, profile),
+            |pages|::ZeroedAllocation::Ready { storage as raw_workspace } -> {
+                mutable workspace_page: |pages|::PageBuffer<PsiartCanonicalNativeWorkspace> = move raw_workspace;
+                let inner: |driver|::CanonicalNativeResult = match alloc_inspection_workspace() {
+                    InspectionWorkspaceOutcome::Failed -> failed_bridge(BRIDGE_ERR_INVALID_PSIART, 0u64, profile),
+                    InspectionWorkspaceOutcome::Ok { buffer as raw_inspection } -> {
+                        mutable inspection_page: |pages|::PageBuffer<|scalar_inspection|::InspectionWorkspace> = move raw_inspection;
+                        let with_ids: |driver|::CanonicalNativeResult = match |dynamic_buffer|::allocate::<|semantic_prefix|::IdentitySlot>(SHARED_SAVED_PSI_ID_SLOTS) {
+                            |dynamic_buffer|::CreateOutcome::Failed -> failed_bridge(BRIDGE_ERR_INVALID_PSIART, 0u64, profile),
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_ids } -> {
+                                mutable ids_buffer: |dynamic_buffer|::DynamicBuffer<|semantic_prefix|::IdentitySlot> = move raw_ids;
+                                let ids_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<|semantic_prefix|::IdentitySlot>(
+                                    @mutable ids_buffer,
+                                    SHARED_SAVED_PSI_ID_SLOTS
+                                );
+                                let workspace_slice: @mutable [PsiartCanonicalNativeWorkspace] = |pages|::as_mut_slice::<PsiartCanonicalNativeWorkspace>(@mutable workspace_page);
+                                let inspection_slice: @mutable [|scalar_inspection|::InspectionWorkspace] = inspection_workspace_slice(@mutable inspection_page);
+                                let compiled: |driver|::CanonicalNativeResult = match !ids_ready || workspace_slice.length < 1u64 || inspection_slice.length < 1u64 {
+                                    true -> failed_bridge(BRIDGE_ERR_INVALID_PSIART, 0u64, profile),
+                                    false ->
+                                        compile_saved_psi_shared_with_workspaces(
+                                            psiart_bytes,
+                                            profile,
+                                            target_label,
+                                            export_specs,
+                                            name_bytes,
+                                            identity_name,
+                                            @mutable workspace_slice[0u64],
+                                            @mutable inspection_slice[0u64],
+                                            |dynamic_buffer|::as_mut_slice::<|semantic_prefix|::IdentitySlot>(@mutable ids_buffer),
+                                            out_image
+                                        )
+                                };
+                                |dynamic_buffer|::release::<|semantic_prefix|::IdentitySlot>(move ids_buffer);
+                                compiled
+                            }
+                        };
+                        release_inspection_workspace(move inspection_page);
+                        with_ids
+                    }
+                };
+                |pages|::release_plain::<PsiartCanonicalNativeWorkspace>(move workspace_page);
+                inner
+            }
+        };
+        result
+    }
+
+    machine compile_saved_psi_shared_with_workspaces(
+        psiart_bytes: @[u8],
+        profile: u8,
+        target_label: @[u8],
+        export_specs: @[SharedExportSpec],
+        name_bytes: @[u8],
+        identity_name: @[u8],
+        workspace: @mutable PsiartCanonicalNativeWorkspace,
+        scratch: @mutable |scalar_inspection|::InspectionWorkspace,
+        ids: @mutable [|semantic_prefix|::IdentitySlot],
+        out_image: @mutable [u8]
+    ) -> |driver|::CanonicalNativeResult
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let request_cfg: SavedPsiRequest = saved_psi_request(profile);
+        let result: |driver|::CanonicalNativeResult = match allocate_imports() {
+            ExternalImportsOutcome::Failed -> failed_bridge(BRIDGE_ERR_INVALID_PSIART, 0u64, profile),
+            ExternalImportsOutcome::Ok { imports as empty_imports } -> {
+                let compiled_outer: |driver|::CanonicalNativeResult = match load_rows(psiart_bytes, @request_cfg, @empty_imports, ids, scratch) {
+                    |psiart_storage|::InspectRowsOutcome::Failed { code, site } -> failed_bridge(code, site, profile),
+                    |psiart_storage|::InspectRowsOutcome::Ok { rows as raw_rows } -> {
+                        mutable rows: |psiart_storage|::InspectedRows = move raw_rows;
+                        let pool_outcome: |dynamic_buffer|::CreateOutcome<u8> = |dynamic_buffer|::allocate::<u8>(target_label.length +| name_bytes.length);
+                        let compiled: |driver|::CanonicalNativeResult = match pool_outcome {
+                            |dynamic_buffer|::CreateOutcome::Failed -> failed_bridge(BRIDGE_ERR_INVALID_PSIART, 0u64, profile),
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_pool } -> {
+                                mutable pool_buf: |dynamic_buffer|::DynamicBuffer<u8> = move raw_pool;
+                                let pool_ok: bool8 = |dynamic_buffer|::extend_bytes_in_place(@mutable pool_buf, target_label) && |dynamic_buffer|::extend_bytes_in_place(
+                                    @mutable pool_buf,
+                                    name_bytes
+                                );
+                                let step: |driver|::CanonicalNativeResult = match !pool_ok {
+                                    true -> failed_bridge(BRIDGE_ERR_INVALID_PSIART, 0u64, profile),
+                                    false ->
+                                        match |dynamic_buffer|::allocate::<|export_rows|::Export>(export_specs.length) {
+                                            |dynamic_buffer|::CreateOutcome::Failed -> failed_bridge(BRIDGE_ERR_INVALID_PSIART, 0u64, profile),
+                                            |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_exports } -> {
+                                                mutable export_row_buf: |dynamic_buffer|::DynamicBuffer<|export_rows|::Export> = move raw_exports;
+                                                let target_span: |export_rows|::Span = |export_rows|::Span { start: 0u64, end: target_label.length };
+                                                let entry_machine_id: u64 = match scratch.summary.entry {
+                                                    |semantic_prefix|::CallableEntry::Machine { id } -> id,
+                                                    |semantic_prefix|::CallableEntry::Boundary { id as _ } -> 0u64,
+                                                    |semantic_prefix|::CallableEntry::None -> 0u64
+                                                };
+                                                let built_rows: bool8 = entry_machine_id != 0u64 && append_shared_export_rows(
+                                                    export_specs,
+                                                    name_bytes.length,
+                                                    target_label.length,
+                                                    target_span,
+                                                    entry_machine_id,
+                                                    @mutable export_row_buf,
+                                                    0u64
+                                                );
+                                                let inner_shared: |driver|::CanonicalNativeResult = match !built_rows {
+                                                    true -> failed_bridge(BRIDGE_ERR_UNSUPPORTED_SHAPE, 0u64, profile),
+                                                    false ->
+                                                        match |shared_request|::allocate() {
+                                                            |shared_request|::Allocation::Failed -> failed_bridge(BRIDGE_ERR_INVALID_PSIART, 0u64, profile),
+                                                            |shared_request|::Allocation::Ready { storage as raw_shared } -> {
+                                                                mutable shared_storage: |shared_request|::Storage = move raw_shared;
+                                                                let pool_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@pool_buf);
+                                                                let export_row_slice: @[|export_rows|::Export] = |dynamic_buffer|::as_slice::<|export_rows|::Export>(@export_row_buf);
+                                                                let machines_view: @[|scalar_inspection|::MachineSummary] = |dynamic_buffer|::as_slice::<|scalar_inspection|::MachineSummary>(@rows.core.machines);
+                                                                let prepared: bool8 = |shared_request|::prepare(
+                                                                    export_row_slice,
+                                                                    pool_slice,
+                                                                    identity_name,
+                                                                    profile,
+                                                                    machines_view,
+                                                                    scratch.summary.count,
+                                                                    entry_machine_id,
+                                                                    out_image.length,
+                                                                    @mutable shared_storage
+                                                                );
+                                                                let emitted: |driver|::CanonicalNativeResult = match !prepared {
+                                                                    true -> failed_bridge(BRIDGE_ERR_UNSUPPORTED_SHAPE, 0u64, profile),
+                                                                    false -> {
+                                                                        let block_literals: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable rows.core.block_literals);
+                                                                        let record_rows: @mutable [|inputs|::Input] = |dynamic_buffer|::as_mut_slice::<|inputs|::Input>(@mutable rows.core.record_rows);
+                                                                        let proof_rows: @mutable [[u64; 4]] = |dynamic_buffer|::as_mut_slice::<[u64; 4]>(@mutable rows.core.proof_rows);
+                                                                        let rr_rows: @mutable [|inputs|::RecordResult] = |dynamic_buffer|::as_mut_slice::<|inputs|::RecordResult>(@mutable rows.core.rr_rows);
+                                                                        compile_program_into_mapped_slice_with_stage_validators(
+                                                                            |shared_request|::request(@mutable shared_storage),
+                                                                            profile,
+                                                                            request_cfg.optimizations,
+                                                                            @empty_imports,
+                                                                            @mutable scratch.summary,
+                                                                            |dynamic_buffer|::as_slice::<|retained|::Place>(@rows.layouts.rl_places),
+                                                                            |dynamic_buffer|::as_slice::<|retained|::Field>(@rows.layouts.rl_fields),
+                                                                            |dynamic_buffer|::as_slice::<u64>(@rows.layouts.rl_key_segments),
+                                                                            |dynamic_buffer|::as_slice::<|retained|::DomainRow>(@rows.layouts.rl_domains),
+                                                                            |dynamic_buffer|::as_slice::<|conditions|::Comparison>(@rows.layouts.rl_clauses),
+                                                                            machines_view,
+                                                                            |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable rows.core.parameters),
+                                                                            |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarOperation>(@mutable rows.core.operations),
+                                                                            |dynamic_buffer|::as_mut_slice::<u64>(@mutable rows.core.arguments),
+                                                                            |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarBlock>(@mutable rows.core.block_rows),
+                                                                            |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable rows.core.block_params),
+                                                                            @block_literals[..],
+                                                                            @record_rows[..],
+                                                                            @proof_rows[..],
+                                                                            |dynamic_buffer|::as_mut_slice::<|scalar_body|::RuntimeIndex>(@mutable rows.core.rt_rows),
+                                                                            @rr_rows[..],
+                                                                            workspace,
+                                                                            out_image,
+                                                                            false,
+                                                                            |driver|::VALIDATOR_MASK_NONE
+                                                                        )
+                                                                    }
+                                                                };
+                                                                |shared_request|::release(move shared_storage);
+                                                                emitted
+                                                            }
+                                                        }
+                                                };
+                                                |dynamic_buffer|::release::<|export_rows|::Export>(move export_row_buf);
+                                                inner_shared
+                                            }
+                                        }
+                                };
+                                |dynamic_buffer|::release::<u8>(move pool_buf);
+                                step
+                            }
+                        };
+                        |psiart_storage|::release_rows(move rows);
+                        compiled
+                    }
+                };
+                release_imports(move empty_imports);
+                compiled_outer
+            }
+        };
+        result
+    }
 }

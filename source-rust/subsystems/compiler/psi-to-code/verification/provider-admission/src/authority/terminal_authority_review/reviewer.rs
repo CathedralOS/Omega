@@ -383,11 +383,6 @@ impl<'a> Reviewer<'a> {
                 declaration,
             )
             .is_some()
-                || terminal_semantics::hosted_compiler_invocation(
-                    self.context.input.module(),
-                    declaration,
-                )
-                .is_some()
                 || terminal_semantics::hosted_provider_loader(
                     self.context.input.module(),
                     declaration,

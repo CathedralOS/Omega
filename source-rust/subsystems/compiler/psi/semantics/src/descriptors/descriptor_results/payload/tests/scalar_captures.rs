@@ -2462,22 +2462,12 @@ fn moving_sequence_values_does_not_write_their_backing() {
             }],
             "the moved field cannot become its disjoint sibling"
         );
-        if matches!(
-            module.types.structural_types[1].shape,
-            StructuralTypeShape::ByteSequence(_)
-        ) {
-            assert!(
-                matches!(access, crate::descriptor_lifetimes::DescriptorFlowSource::Unavailable(root) if *root == source),
-                "the byte-payload footprint remains unavailable"
-            );
-        } else {
-            assert!(
-                matches!(access, crate::descriptor_lifetimes::DescriptorFlowSource::Contents(query)
-                if query.root == source && query.steps == [DescriptorContentsStep::Address(
-                    crate::descriptor_lifetimes::DescriptorPathSegment::Field(moved))]),
-                "the element descriptor keeps its actual typed field query"
-            );
-        }
+        assert!(
+            matches!(access, crate::descriptor_lifetimes::DescriptorFlowSource::Contents(query)
+            if query.root == source && query.steps == [DescriptorContentsStep::Address(
+                crate::descriptor_lifetimes::DescriptorPathSegment::Field(moved))]),
+            "a moved borrowed sequence field keeps its actual typed field query"
+        );
         let frames = crate::borrowed_storage::inferred_write_frames(&module).unwrap();
         assert_eq!(frames.get(field_body.id), Some(&Some(Vec::new())));
         let mut analysis =

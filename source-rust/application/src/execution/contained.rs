@@ -106,7 +106,6 @@ pub(super) fn execute(
             remaining_wait_nanoseconds: CONTAINED_LIVE_WAIT_NANOSECONDS,
         }),
         program_launch,
-        compiler_invocation: terminal_runtime::TerminalCompilerInvocationDelegation::Unprovided,
         provider_loader: terminal_runtime::TerminalProviderLoaderDelegation::Unprovided,
         guest_arguments: guest_arguments.into_iter().map(Into::into).collect(),
         containment: Some(TerminalRuntimeContainment {

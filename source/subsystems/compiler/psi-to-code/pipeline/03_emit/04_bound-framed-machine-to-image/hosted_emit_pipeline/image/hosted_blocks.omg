@@ -834,10 +834,14 @@ public machine reserve_unwind_tables(
     let outcome: bool8 = match !cursor.valid || bound.function_count > functions.length {
         true -> false,
         false -> {
+            let process_entry_machine_id: u64 = match bound.component.function_count == 0u64 {
+                true -> bound.entry_machine_id,
+                false -> 0u64
+            };
             let budget: u64 = compute_pe_unwind_step_budget(
                 bound.target_arch,
                 profile,
-                bound.entry_machine_id,
+                process_entry_machine_id,
                 probe_interval,
                 functions,
                 0u64,

@@ -368,7 +368,6 @@ impl<'m, 'g> Permissions<'_, 'm, 'g> {
                         if header
                             .reach_beyond_owning_supply()
                             .all(|service| self.module.is_core_operand_bounded_service(service))
-                            || crate::hosted_compiler_invocation(self.module, header).is_some()
                 )
             {
                 // A direct native call or a provider requirement can still
@@ -1155,11 +1154,29 @@ impl<'m, 'g> Permissions<'_, 'm, 'g> {
         let origins = self
             .analysis
             .symbolic_contents_origins(machine, position, &prefix)?;
+        let is_borrowed_arrival_scalar = query.steps.is_empty()
+            && matches!(
+                self.analysis
+                    .type_index()
+                    .find(root_type)
+                    .map(|ty| &ty.shape),
+                Some(StructuralTypeShape::PrimitiveScalar(_))
+            )
+            && matches!(
+                self.descriptor(machine).ok()?.place_definition(query.root),
+                Some(crate::descriptor_results::DescriptorDefinition::Arrival { access })
+                    if *access != terminal_psi::StructuralAccess::Owned
+            );
         (!origins.is_empty()
             && origins.iter().all(|origin| match origin {
                 DescriptorSourceOrigin::Provider(provider) => {
                     self.borrowed_provider_access(provider.boundary).is_some()
                 }
+                DescriptorSourceOrigin::IncomingContents { .. }
+                | DescriptorSourceOrigin::Backing(
+                    DescriptorCallOrigin::Argument { .. }
+                    | DescriptorCallOrigin::NativeAddress { .. },
+                ) if is_borrowed_arrival_scalar => true,
                 _ => self.local_native_slice(machine, origin),
             }))
         .then_some(origins)
