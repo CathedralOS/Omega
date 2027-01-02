@@ -549,6 +549,77 @@ public machine clause_scope_release(
     |dynamic_buffer|::release::<ClauseBindingRow>(move bindings);
 }
 
+public const SYMBOLIC_SCRATCH_RETAINED_BYTES: u64 = 65536u64;
+
+machine swap_scope_buffer<T [copy]>(
+    slot: @mutable |dynamic_buffer|::DynamicBuffer<T>,
+    replacement: |dynamic_buffer|::DynamicBuffer<T>
+) -> |dynamic_buffer|::DynamicBuffer<T>
+    reaches none
+{
+    let old: |dynamic_buffer|::DynamicBuffer<T> = move $slot;
+    $slot = move replacement;
+    move old
+}
+
+machine trim_buffer_if_over<T [copy]>(
+    slot: @mutable |dynamic_buffer|::DynamicBuffer<T>,
+    max_elements: u64
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<T>(slot);
+    match |dynamic_buffer|::capacity::<T>(@$slot) > max_elements {
+        true ->
+            match |dynamic_buffer|::allocate::<T>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as empty } -> {
+                    let old: |dynamic_buffer|::DynamicBuffer<T> = swap_scope_buffer::<T>(slot, move empty);
+                    |dynamic_buffer|::release::<T>(move old);
+                },
+                |dynamic_buffer|::CreateOutcome::Failed -> {}
+            },
+        false -> {}
+    };
+}
+
+public machine clause_scope_reset_per_machine(
+    scope: @mutable ClauseScope,
+    owner_kind: u8,
+    owner_symbol: u32,
+    generation: u32
+)
+    reaches none
+{
+    |dynamic_buffer|::clear::<ClauseBindingRow>(@mutable scope.bindings);
+    substitution_frames_clear(@mutable scope.substitutions);
+    scope.inline_depth = 0u8;
+    scope.owner_kind = owner_kind;
+    scope.owner_symbol = owner_symbol;
+    scope.spec_id = 0u32;
+    scope.result_symbol = 0u32;
+    scope.result_place_id = PLACE_ID_RESULT_BASE;
+    scope.result_type_id = |typed_side|::TYPE_NONE;
+    scope.self_symbol = 0u32;
+    scope.self_place_id = PLACE_ID_SELF_BASE;
+    scope.self_type_id = |typed_side|::TYPE_NONE;
+    scope.generation = generation;
+    scope.in_old_version = false;
+    scope.allow_result = owner_kind == CLAUSE_OWNER_MACHINE_ENSURES || owner_kind == CLAUSE_OWNER_BOUNDARY_ENSURES;
+    scope.allow_old = owner_kind == CLAUSE_OWNER_MACHINE_ENSURES || owner_kind == CLAUSE_OWNER_BOUNDARY_ENSURES;
+}
+
+public machine clause_scope_trim_high_water(
+    scope: @mutable ClauseScope
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    trim_buffer_if_over::<ClauseBindingRow>(@mutable scope.bindings, 1024u64);
+    trim_buffer_if_over::<SubstitutionEntry>(@mutable scope.substitutions.entries, 1024u64);
+    trim_buffer_if_over::<u64>(@mutable scope.substitutions.frame_marks, 8192u64);
+    trim_buffer_if_over::<|sa|::PathSegmentRow>(@mutable scope.substitutions.path_segments, 2048u64);
+    trim_buffer_if_over::<u64>(@mutable scope.substitutions.path_marks, 8192u64);
+}
+
 public machine clause_scope_reset(
     scope: @mutable ClauseScope,
     owner_kind: u8,
@@ -1352,6 +1423,21 @@ public machine symbolic_contract_scratch_release(
     |dynamic_buffer|::release::<PlaceWalkStep>(move place_walk);
     |dynamic_buffer|::release::<|sa|::ReadStepRow>(move read_steps);
     |dynamic_buffer|::release::<|sa|::PathSegmentRow>(move path_segments);
+}
+
+public machine symbolic_contract_scratch_trim_high_water(
+    scratch: @mutable SymbolicContractScratch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    trim_buffer_if_over::<|sa|::PathSegmentRow>(@mutable scratch.path_segments, 2048u64);
+    trim_buffer_if_over::<|sa|::ReadStepRow>(@mutable scratch.read_steps, 2048u64);
+    trim_buffer_if_over::<PlaceWalkStep>(@mutable scratch.place_walk, 2048u64);
+    trim_buffer_if_over::<u32>(@mutable scratch.child_handles, 16384u64);
+    trim_buffer_if_over::<u32>(@mutable scratch.input_values, 16384u64);
+    trim_buffer_if_over::<u32>(@mutable scratch.input_case_subjects, 16384u64);
+    trim_buffer_if_over::<u64>(@mutable scratch.wide_limbs, 8192u64);
+    trim_buffer_if_over::<u32>(@mutable scratch.prop_members, 16384u64);
 }
 
 public machine symbolic_contract_scratch_clear(

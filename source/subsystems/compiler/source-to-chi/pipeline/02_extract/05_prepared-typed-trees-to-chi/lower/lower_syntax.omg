@@ -165,13 +165,23 @@ public data LowerWorkItem [copy] {
     aux_u32: u32;
 }
 
+public data EmptyWorkToken [linear] {}
+
+machine consume_empty_work_token(
+    token: EmptyWorkToken
+)
+    reaches none
+{
+    let {} = move token;
+}
+
 public data LowerWorkOverflow {
-    case Inline;
+    case Inline(token: EmptyWorkToken);
     case Spilled(buf: |dynamic_buffer|::DynamicBuffer<LowerWorkItem>);
 }
 
 public data WorkFinalGuardsStorage {
-    case Empty;
+    case Empty(token: EmptyWorkToken);
     case Backing(buf: |dynamic_buffer|::DynamicBuffer<|order|::Obligation>);
 }
 
@@ -203,7 +213,9 @@ machine release_work_overflow(
     reaches |virtual_memory|::OsPageMemory
 {
     match move overflow {
-        LowerWorkOverflow::Inline -> {},
+        LowerWorkOverflow::Inline { token } -> {
+            consume_empty_work_token(move token);
+        },
         LowerWorkOverflow::Spilled { buf } -> {
             |dynamic_buffer|::release::<LowerWorkItem>(move buf);
         }
@@ -216,7 +228,9 @@ machine release_work_final_guards(
     reaches |virtual_memory|::OsPageMemory
 {
     match move storage {
-        WorkFinalGuardsStorage::Empty -> {},
+        WorkFinalGuardsStorage::Empty { token } -> {
+            consume_empty_work_token(move token);
+        },
         WorkFinalGuardsStorage::Backing { buf } -> {
             |dynamic_buffer|::release::<|order|::Obligation>(move buf);
         }
@@ -255,29 +269,35 @@ machine take_work_stack(
     let previous: WorkStorage = exchange_work_storage(
         @mutable values.work_storage,
         WorkStorage {
-            overflow: LowerWorkOverflow::Inline,
-            guards: WorkFinalGuardsStorage::Empty
+            overflow: LowerWorkOverflow::Inline { token: EmptyWorkToken { } },
+            guards: WorkFinalGuardsStorage::Empty { token: EmptyWorkToken { } }
         }
     );
     let { overflow, guards } = move previous;
     // Zero capacity keeps inline-only bodies free of overflow mappings.
     let items: |dynamic_buffer|::CreateOutcome<LowerWorkItem> = match move overflow {
-        LowerWorkOverflow::Inline -> |dynamic_buffer|::allocate::<LowerWorkItem>(0u64),
+        LowerWorkOverflow::Inline { token } -> {
+            consume_empty_work_token(move token);
+            |dynamic_buffer|::allocate::<LowerWorkItem>(0u64)
+        },
         LowerWorkOverflow::Spilled { buf } -> |dynamic_buffer|::CreateOutcome::<LowerWorkItem>::Ok { buffer: move buf }
     };
     let outcome: LowerWorkStackTakeOutcome = match move items {
         |dynamic_buffer|::CreateOutcome::Failed -> {
-            store_work_buffers(values, LowerWorkOverflow::Inline, move guards);
+            store_work_buffers(values, LowerWorkOverflow::Inline { token: EmptyWorkToken { } }, move guards);
             LowerWorkStackTakeOutcome::Failed
         },
         |dynamic_buffer|::CreateOutcome::Ok { buffer as backing } -> {
             let available: |dynamic_buffer|::CreateOutcome<|order|::Obligation> = match move guards {
-                WorkFinalGuardsStorage::Empty -> |dynamic_buffer|::allocate::<|order|::Obligation>(0u64),
+                WorkFinalGuardsStorage::Empty { token } -> {
+                    consume_empty_work_token(move token);
+                    |dynamic_buffer|::allocate::<|order|::Obligation>(0u64)
+                },
                 WorkFinalGuardsStorage::Backing { buf } -> |dynamic_buffer|::CreateOutcome::<|order|::Obligation>::Ok { buffer: move buf }
             };
             match move available {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
-                    store_work_buffers(values, LowerWorkOverflow::Spilled { buf: move backing }, WorkFinalGuardsStorage::Empty);
+                    store_work_buffers(values, LowerWorkOverflow::Spilled { buf: move backing }, WorkFinalGuardsStorage::Empty { token: EmptyWorkToken { } });
                     LowerWorkStackTakeOutcome::Failed
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer } ->
@@ -571,8 +591,8 @@ public machine expr_value_map_create(
                                                 spec_head_by_sym: move spec_head_by_sym,
                                                 spec_next_by_slot: move spec_next_by_slot,
                                                 work_storage: WorkStorage {
-                                                    overflow: LowerWorkOverflow::Inline,
-                                                    guards: WorkFinalGuardsStorage::Empty
+                                                    overflow: LowerWorkOverflow::Inline { token: EmptyWorkToken { } },
+                                                    guards: WorkFinalGuardsStorage::Empty { token: EmptyWorkToken { } }
                                                 },
                                                 nested: MachineLowerStack { items: move nested_items, len: 0u64 }
                                             }
@@ -630,6 +650,74 @@ public machine expr_value_map_release(
     |dynamic_buffer|::release::<PredicateBinding>(move binding_buf);
     |dynamic_buffer|::release::<ExpressionValue>(move value_buf);
     |instance_types|::substitution_release(move substitutions);
+}
+
+machine swap_lower_buffer<T [copy]>(
+    slot: @mutable |dynamic_buffer|::DynamicBuffer<T>,
+    replacement: |dynamic_buffer|::DynamicBuffer<T>
+) -> |dynamic_buffer|::DynamicBuffer<T>
+    reaches none
+{
+    let old: |dynamic_buffer|::DynamicBuffer<T> = move $slot;
+    $slot = move replacement;
+    move old
+}
+
+machine shrink_lower_buffer_if_over<T [copy]>(
+    slot: @mutable |dynamic_buffer|::DynamicBuffer<T>,
+    max_elements: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let shrunk: bool8 = match |dynamic_buffer|::capacity::<T>(@$slot) > max_elements {
+        true ->
+            match |dynamic_buffer|::allocate::<T>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as empty } -> {
+                    let old: |dynamic_buffer|::DynamicBuffer<T> = swap_lower_buffer::<T>(slot, move empty);
+                    |dynamic_buffer|::release::<T>(move old);
+                    true
+                },
+                |dynamic_buffer|::CreateOutcome::Failed -> false
+            },
+        false -> false
+    };
+    shrunk
+}
+
+// Shrink oversized (>64 KiB) per-machine scratch buffers back to empty between
+// top-level lowered machines while keeping reusable small buffers hot with
+// zero re-zeroing churn on epoch-stamped arrays.
+public machine expr_value_map_trim_high_water(
+    values: @mutable ExprValueMap
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    match shrink_lower_buffer_if_over::<ExpressionValue>(@mutable values.values, 8192u64) {
+        true -> {
+            values.page_count = 1u32;
+            values.last_page = 0u32;
+        },
+        false -> {}
+    };
+    match shrink_lower_buffer_if_over::<PredicateBinding>(@mutable values.bindings, 2048u64) {
+        true -> {
+            values.binding_count = 0u64;
+        },
+        false -> {}
+    };
+    let _: bool8 = shrink_lower_buffer_if_over::<FieldOperand>(@mutable values.operands, 2048u64);
+    match shrink_lower_buffer_if_over::<|direct_probe|::DirectProbeSlotU64U32>(@mutable values.operand_probe, 4096u64) {
+        true -> {
+            values.operand_probe_header = zero_value::<|direct_probe|::DirectProbeHeader>();
+        },
+        false -> {}
+    };
+    match shrink_lower_buffer_if_over::<MachineLowerItem>(@mutable values.nested.items, 2048u64) {
+        true -> {
+            values.nested.len = 0u64;
+        },
+        false -> {}
+    };
 }
 
 machine clear_expression_values(
@@ -12313,6 +12401,7 @@ public machine lower_machine_with_core(
                                 tables.nested_machines.items.length
                             );
                             return_work_stack(val_map, move work_stack);
+                            expr_value_map_trim_high_water(val_map);
                         }
                     }
             };

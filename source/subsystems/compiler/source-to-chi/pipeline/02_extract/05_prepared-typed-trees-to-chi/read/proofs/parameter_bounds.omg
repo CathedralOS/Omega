@@ -610,6 +610,16 @@ public machine retain_identity(
     outcome
 }
 
+public const COLLECT_STEP_FALSE: u8 = 0u8;
+public const COLLECT_STEP_TRUE: u8 = 1u8;
+public const COLLECT_STEP_SPLIT: u8 = 2u8;
+
+public data CollectStep [copy] {
+    kind: u8;
+    left: u64;
+    right: u64;
+}
+
 public machine collect(
     source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
@@ -619,20 +629,22 @@ public machine collect(
     target: Target,
     generation: u32,
     id: u64,
-    pending: @mutable [bool8],
     program: @mutable |lowered_program|::LoweredProgram
-) -> bool8 {
-    let outcome: bool8 = match {
+) -> CollectStep {
+    let outcome: CollectStep = match {
         id == 0 || id > tables.expressions.count || id > tables.expressions.nodes.length || id > prepared.expr_const.length || id > typed.expr_types.length || generation != tables.text.sources[0].generation -> {
             |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0);
-            false
+            CollectStep { kind: COLLECT_STEP_FALSE, .. }
         },
-        !|typed_syntax_side_table|::is_boolean_type(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, id - 1)) -> false,
-        target in Target::Machine && const_generic_requires_true(tables, resolved, typed, prepared, target, id - 1u64, program) -> true,
-        target in Target::Machine && type_equality_requires_true(tables, resolved, typed, prepared, target, id - 1u64, program) -> true,
+        !|typed_syntax_side_table|::is_boolean_type(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, id - 1)) ->
+            CollectStep { kind: COLLECT_STEP_FALSE, .. },
+        target in Target::Machine && const_generic_requires_true(tables, resolved, typed, prepared, target, id - 1u64, program) ->
+            CollectStep { kind: COLLECT_STEP_TRUE, .. },
+        target in Target::Machine && type_equality_requires_true(tables, resolved, typed, prepared, target, id - 1u64, program) ->
+            CollectStep { kind: COLLECT_STEP_TRUE, .. },
         |prepared_syntax_side_table|::expr_const_get(prepared, id - 1).kind == |prepared_syntax_side_table|::CONST_BOOL -> {
             let value: bool8 = |prepared_syntax_side_table|::expr_const_get(prepared, id - 1).bool_val;
-            match target {
+            let const_ok: bool8 = match target {
                 Target::Machine { machine_index, postcondition } -> {
                     match {
                         !postcondition -> value,
@@ -663,182 +675,149 @@ public machine collect(
                     // Construction and restoration still owe a false predicate.
                     value
                 }
+            };
+            CollectStep {
+                kind: match const_ok {
+                    true -> COLLECT_STEP_TRUE,
+                    false -> COLLECT_STEP_FALSE
+                },
+                ..
             }
         },
         _ -> {
             let node: |exprs|::ExpressionNode = |exprs|::expr_nodes_get(@tables.expressions, id - 1);
             match node {
-                |exprs|::ExpressionNode::Call { slot as call_slot } -> {
-                    let value: |exprs|::TableCallExpression = |exprs|::call_at(@tables.expressions, call_slot);
-                    match target {
-                        Target::Machine { machine_index,.. } if machine_index < (program.machine_count as u64) && machine_index < program.machines.length ->
-                            |integer_carrier|::established(
-                                tables,
-                                resolved,
-                                typed,
-                                prepared,
-                                |lowered_program|::machines_at(program, machine_index),
-                                id - 1,
-                                value
-                            ) || |pb_bool|::retain_cpu_supports_guard(tables, resolved, prepared, target, id - 1, program) || |pb_bool|::retain_boolean(
-                                tables,
-                                resolved,
-                                typed,
-                                prepared,
-                                target,
-                                id - 1,
-                                true,
-                                program
-                            ),
-                        Target::Domain { .. } -> |pb_bool|::retain_boolean(tables, resolved, typed, prepared, target, id - 1, true, program),
-                        Target::Record { .. } -> |pb_bool|::retain_boolean(tables, resolved, typed, prepared, target, id - 1, true, program),
-                        _ -> false
+                |exprs|::ExpressionNode::Binary { expression as payload } if !payload.negation && (payload.operator in |exprs|::BinaryOperator::And) -> {
+                    let left_expression_index: u64 = payload.left.arena_index as u64;
+                    let right_expression_index: u64 = payload.right.arena_index as u64;
+                    match payload.left.generation != generation || payload.right.generation != generation || left_expression_index == 0 || right_expression_index == 0
+                            || left_expression_index >= id || right_expression_index >= id {
+                        true -> {
+                            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0);
+                            CollectStep { kind: COLLECT_STEP_FALSE, .. }
+                        },
+                        false -> {
+                            |result_bounds|::mark_conjunction(target, program);
+                            CollectStep {
+                                kind: COLLECT_STEP_SPLIT,
+                                left: left_expression_index,
+                                right: right_expression_index
+                            }
+                        }
                     }
                 },
-                |exprs|::ExpressionNode::Binary { expression as payload } -> {
-                    let expression: |exprs|::TableBinaryExpression = payload;
-                    let left_expression_index: u64 = expression.left.arena_index as u64;
-                    let right_expression_index: u64 = expression.right.arena_index as u64;
-                    match {
-                        expression.left.generation != generation || expression.right.generation != generation || left_expression_index == 0 || right_expression_index == 0 || left_expression_index >= id || right_expression_index >= id || left_expression_index > pending.length || right_expression_index > pending.length -> {
-                            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0);
-                            false
+                _ -> {
+                    let node_ok: bool8 = collect_non_and_node(source, tables, resolved, typed, prepared, target, generation, id, node, program);
+                    CollectStep {
+                        kind: match node_ok {
+                            true -> COLLECT_STEP_TRUE,
+                            false -> COLLECT_STEP_FALSE
                         },
-                        expression.negation -> false,
-                        expression.operator in |exprs|::BinaryOperator::And -> {
-                            |result_bounds|::mark_conjunction(target, program);
-                            pending[left_expression_index - 1] = true;
-                            pending[right_expression_index - 1] = true;
-                            true
-                        },
-                        id <= typed.call_targets.length && |typed_syntax_side_table|::call_targets_get(typed, id - 1) == 0 && (expression.operator in |exprs|::BinaryOperator::Less || expression.operator in |exprs|::BinaryOperator::Greater || expression.operator in |exprs|::BinaryOperator::LessOrEqual || expression.operator in |exprs|::BinaryOperator::GreaterOrEqual || expression.operator in |exprs|::BinaryOperator::Equal) && left_expression_index <= typed.expr_types.length && |typed_syntax_side_table|::type_kind(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, left_expression_index - 1)) == |typed_syntax_side_table|::TY_KIND_MATHEMATICAL_INTEGER ->
-                            |region_and_no_wrap|::retain_embedded_no_wrap(
-                                tables,
-                                resolved,
-                                typed,
-                                prepared,
-                                target,
-                                generation,
-                                expression.operator,
-                                left_expression_index - 1,
-                                right_expression_index - 1,
-                                program
-                            ) || match target {
-                                Target::Machine { machine_index, postcondition } ->
-                                    match postcondition {
-                                        true ->
-                                            ((expression.operator in |exprs|::BinaryOperator::LessOrEqual || expression.operator in |exprs|::BinaryOperator::GreaterOrEqual
-                                                || expression.operator in |exprs|::BinaryOperator::Equal) && (|pb_bool|::retain_embedding(
-                                                tables,
-                                                resolved,
-                                                typed,
-                                                prepared,
-                                                machine_index,
-                                                generation,
-                                                left_expression_index - 1,
-                                                right_expression_index - 1,
-                                                program
-                                            ) || (expression.operator in |exprs|::BinaryOperator::Equal && |ensures_and_linear|::retain_embedded_arithmetic(
-                                                tables,
-                                                resolved,
-                                                typed,
-                                                machine_index,
-                                                generation,
-                                                left_expression_index - 1,
-                                                right_expression_index - 1,
-                                                program
-                                            )))) || |embed_equations|::retain_embed_comparison(
-                                                tables,
-                                                resolved,
-                                                typed,
-                                                prepared,
-                                                true,
-                                                machine_index,
-                                                true,
-                                                0u32,
-                                                0u32,
-                                                generation,
-                                                expression.operator,
-                                                left_expression_index - 1,
-                                                right_expression_index - 1,
-                                                |lowered_program|::EMBED_GUARD_NONE,
-                                                0u32,
-                                                program
-                                            ) || (expression.operator in |exprs|::BinaryOperator::Equal && retain_mod_zero_general(
-                                                tables,
-                                                resolved,
-                                                typed,
-                                                prepared,
-                                                target,
-                                                generation,
-                                                left_expression_index - 1,
-                                                right_expression_index - 1,
-                                                program
-                                            )),
-                                        false ->
-                                            (expression.operator in |exprs|::BinaryOperator::LessOrEqual && |ensures_and_linear|::binary_pair(
-                                                tables,
-                                                typed,
-                                                id - 1
-                                            ).valid && |ensures_and_linear|::embedded_sum(
-                                                tables,
-                                                resolved,
-                                                typed,
-                                                prepared,
-                                                target,
-                                                |ensures_and_linear|::binary_pair(tables, typed, left_expression_index - 1),
-                                                |ensures_and_linear|::natural(prepared, right_expression_index - 1),
-                                                program
-                                            )) || |ensures_and_linear|::retain_embedded_window(
-                                                tables,
-                                                resolved,
-                                                typed,
-                                                prepared,
-                                                target,
-                                                expression.operator,
-                                                left_expression_index - 1,
-                                                right_expression_index - 1,
-                                                program
-                                            ) || |embed_equations|::retain_embed_comparison(
-                                                tables,
-                                                resolved,
-                                                typed,
-                                                prepared,
-                                                true,
-                                                machine_index,
-                                                false,
-                                                0u32,
-                                                0u32,
-                                                generation,
-                                                expression.operator,
-                                                left_expression_index - 1,
-                                                right_expression_index - 1,
-                                                |lowered_program|::EMBED_GUARD_NONE,
-                                                0u32,
-                                                program
-                                            ) || (expression.operator in |exprs|::BinaryOperator::Equal && retain_mod_zero_general(
-                                                tables,
-                                                resolved,
-                                                typed,
-                                                prepared,
-                                                target,
-                                                generation,
-                                                left_expression_index - 1,
-                                                right_expression_index - 1,
-                                                program
-                                            ))
-                                    },
-                                Target::Record { symbol, subject as record_subject } ->
-                                    |embed_equations|::retain_embed_comparison(
+                        ..
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine collect_non_and_node(
+    source: @|spelling_pool|::StringPool,
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    target: Target,
+    generation: u32,
+    id: u64,
+    node: |exprs|::ExpressionNode,
+    program: @mutable |lowered_program|::LoweredProgram
+) -> bool8
+    requires id > 0u64
+        && id <= tables.expressions.count
+        && id <= tables.expressions.nodes.length
+        && id <= prepared.expr_const.length
+        && id <= typed.expr_types.length
+{
+    let outcome: bool8 = match node {
+        |exprs|::ExpressionNode::Call { slot as call_slot } -> {
+            let value: |exprs|::TableCallExpression = |exprs|::call_at(@tables.expressions, call_slot);
+            match target {
+                Target::Machine { machine_index,.. } if machine_index < (program.machine_count as u64) && machine_index < program.machines.length ->
+                    |integer_carrier|::established(tables, resolved, typed, prepared, |lowered_program|::machines_at(program, machine_index), id - 1, value)
+                        || |pb_bool|::retain_cpu_supports_guard(tables, resolved, prepared, target, id - 1, program) || |pb_bool|::retain_boolean(
+                        tables,
+                        resolved,
+                        typed,
+                        prepared,
+                        target,
+                        id - 1,
+                        true,
+                        program
+                    ),
+                Target::Domain { .. } -> |pb_bool|::retain_boolean(tables, resolved, typed, prepared, target, id - 1, true, program),
+                Target::Record { .. } -> |pb_bool|::retain_boolean(tables, resolved, typed, prepared, target, id - 1, true, program),
+                _ -> false
+            }
+        },
+        |exprs|::ExpressionNode::Binary { expression as payload } -> {
+            let expression: |exprs|::TableBinaryExpression = payload;
+            let left_expression_index: u64 = expression.left.arena_index as u64;
+            let right_expression_index: u64 = expression.right.arena_index as u64;
+            match {
+                expression.left.generation != generation || expression.right.generation != generation || left_expression_index == 0 || right_expression_index == 0 || left_expression_index >= id || right_expression_index >= id -> {
+                    |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0);
+                    false
+                },
+                expression.negation -> false,
+                expression.operator in |exprs|::BinaryOperator::And -> false,
+                id <= typed.call_targets.length && |typed_syntax_side_table|::call_targets_get(typed, id - 1) == 0 && (expression.operator in |exprs|::BinaryOperator::Less || expression.operator in |exprs|::BinaryOperator::Greater || expression.operator in |exprs|::BinaryOperator::LessOrEqual || expression.operator in |exprs|::BinaryOperator::GreaterOrEqual || expression.operator in |exprs|::BinaryOperator::Equal) && left_expression_index <= typed.expr_types.length && |typed_syntax_side_table|::type_kind(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, left_expression_index - 1)) == |typed_syntax_side_table|::TY_KIND_MATHEMATICAL_INTEGER ->
+                    |region_and_no_wrap|::retain_embedded_no_wrap(
+                        tables,
+                        resolved,
+                        typed,
+                        prepared,
+                        target,
+                        generation,
+                        expression.operator,
+                        left_expression_index - 1,
+                        right_expression_index - 1,
+                        program
+                    ) || match target {
+                        Target::Machine { machine_index, postcondition } ->
+                            match postcondition {
+                                true ->
+                                    ((expression.operator in |exprs|::BinaryOperator::LessOrEqual || expression.operator in |exprs|::BinaryOperator::GreaterOrEqual
+                                        || expression.operator in |exprs|::BinaryOperator::Equal) && (|pb_bool|::retain_embedding(
                                         tables,
                                         resolved,
                                         typed,
                                         prepared,
-                                        false,
-                                        0u64,
-                                        false,
-                                        symbol,
-                                        record_subject,
+                                        machine_index,
+                                        generation,
+                                        left_expression_index - 1,
+                                        right_expression_index - 1,
+                                        program
+                                    ) || (expression.operator in |exprs|::BinaryOperator::Equal && |ensures_and_linear|::retain_embedded_arithmetic(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        machine_index,
+                                        generation,
+                                        left_expression_index - 1,
+                                        right_expression_index - 1,
+                                        program
+                                    )))) || |embed_equations|::retain_embed_comparison(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        true,
+                                        machine_index,
+                                        true,
+                                        0u32,
+                                        0u32,
                                         generation,
                                         expression.operator,
                                         left_expression_index - 1,
@@ -846,7 +825,7 @@ public machine collect(
                                         |lowered_program|::EMBED_GUARD_NONE,
                                         0u32,
                                         program
-                                    ) == true || (expression.operator in |exprs|::BinaryOperator::Equal && retain_mod_zero_general(
+                                    ) || (expression.operator in |exprs|::BinaryOperator::Equal && retain_mod_zero_general(
                                         tables,
                                         resolved,
                                         typed,
@@ -857,187 +836,317 @@ public machine collect(
                                         right_expression_index - 1,
                                         program
                                     )),
-                                _ -> false
-                            },
-                        expression.operator in |exprs|::BinaryOperator::Or ->
-                            match target {
-                                Target::Record { symbol, subject } ->
-                                    |ensures_and_linear|::alternative(tables, resolved, typed, prepared, target, id - 1, program) || |ensures_and_linear|::case_equality(
-                                        tables,
-                                        resolved,
-                                        typed,
-                                        prepared,
-                                        symbol,
-                                        subject,
-                                        left_expression_index - 1,
-                                        right_expression_index - 1,
-                                        program
-                                    ) || |ensures_and_linear|::case_equality(
-                                        tables,
-                                        resolved,
-                                        typed,
-                                        prepared,
-                                        symbol,
-                                        subject,
-                                        right_expression_index - 1,
-                                        left_expression_index - 1,
-                                        program
-                                    ) || retain_disjunction(tables, resolved, typed, prepared, id - 1, generation, symbol, subject, program) || |embed_equations|::retain_embed_disjunction(
-                                        tables,
-                                        resolved,
-                                        typed,
-                                        prepared,
-                                        false,
-                                        0u64,
-                                        false,
-                                        symbol,
-                                        subject,
-                                        generation,
-                                        left_expression_index - 1,
-                                        right_expression_index - 1,
-                                        program
-                                    ),
-                                Target::Machine { machine_index, postcondition } ->
-                                    machine_index < (program.machine_count as u64) && machine_index < program.machines.length && ((!postcondition
-                                        && (|pb_bool|::retain_cpu_supports_disjunction(
-                                        tables,
-                                        resolved,
-                                        prepared,
-                                        target,
-                                        left_expression_index - 1,
-                                        right_expression_index - 1,
-                                        program
-                                    ) || |ensures_and_linear|::retain_sub_upper_disjunction(
+                                false ->
+                                    (expression.operator in |exprs|::BinaryOperator::LessOrEqual && |ensures_and_linear|::binary_pair(tables, typed, id - 1).valid
+                                        && |ensures_and_linear|::embedded_sum(
                                         tables,
                                         resolved,
                                         typed,
                                         prepared,
                                         target,
-                                        left_expression_index - 1,
-                                        right_expression_index - 1,
+                                        |ensures_and_linear|::binary_pair(tables, typed, left_expression_index - 1),
+                                        |ensures_and_linear|::natural(prepared, right_expression_index - 1),
                                         program
-                                    ) || |ensures_and_linear|::retain_entry_cond_order_disjunction(
+                                    )) || |ensures_and_linear|::retain_embedded_window(
                                         tables,
                                         resolved,
                                         typed,
                                         prepared,
                                         target,
+                                        expression.operator,
                                         left_expression_index - 1,
                                         right_expression_index - 1,
                                         program
-                                    ) || retain_const_set_disjunction(tables, resolved, typed, prepared, target, machine_index, generation, id - 1, program)
-                                        || retain_align_of_set_disjunction(tables, resolved, typed, prepared, machine_index, generation, id - 1, program)
-                                        || retain_merge_extents_adj(tables, resolved, typed, prepared, target, machine_index, generation, id - 1, program)
-                                        || |ensures_and_linear|::alternative(tables, resolved, typed, prepared, target, id - 1, program))) || (postcondition
-                                        && (|result_bounds|::retain_result_zero_or_lower(
-                                        tables,
-                                        resolved,
-                                        typed,
-                                        prepared,
-                                        |lowered_program|::machines_at(program, machine_index),
-                                        machine_index,
-                                        generation,
-                                        left_expression_index - 1,
-                                        right_expression_index - 1,
-                                        program
-                                    ) || |result_bounds|::retain_result_sentinel_or_upper(
-                                        tables,
-                                        resolved,
-                                        typed,
-                                        prepared,
-                                        |lowered_program|::machines_at(program, machine_index),
-                                        machine_index,
-                                        generation,
-                                        left_expression_index - 1,
-                                        right_expression_index - 1,
-                                        program
-                                    ) || |result_bounds|::retain_result_bool_guard_disjunction(
-                                        tables,
-                                        resolved,
-                                        typed,
-                                        prepared,
-                                        |lowered_program|::machines_at(program, machine_index),
-                                        machine_index,
-                                        generation,
-                                        left_expression_index - 1,
-                                        right_expression_index - 1,
-                                        program
-                                    ) || |ensures_and_linear|::retain_result_field_guard_disjunction(
-                                        tables,
-                                        resolved,
-                                        typed,
-                                        prepared,
-                                        |lowered_program|::machines_at(program, machine_index),
-                                        machine_index,
-                                        generation,
-                                        left_expression_index - 1,
-                                        right_expression_index - 1,
-                                        program
-                                    ) || |ensures_and_linear|::retain_result_guarded_equality_disjunction(
-                                        tables,
-                                        resolved,
-                                        typed,
-                                        machine_index,
-                                        id - 1,
-                                        program
-                                    ) || |ensures_and_linear|::retain_result_case_disjunction(
-                                        tables,
-                                        resolved,
-                                        typed,
-                                        prepared,
-                                        |lowered_program|::machines_at(program, machine_index),
-                                        machine_index,
-                                        generation,
-                                        left_expression_index - 1,
-                                        right_expression_index - 1,
-                                        program
-                                    ) || |postcondition_terms|::retain(
-                                        source,
-                                        tables,
-                                        resolved,
-                                        typed,
-                                        machine_index,
-                                        |lowered_program|::machines_at(program, machine_index),
-                                        generation,
-                                        id,
-                                        program
-                                    ))) || |embed_equations|::retain_embed_disjunction(
+                                    ) || |embed_equations|::retain_embed_comparison(
                                         tables,
                                         resolved,
                                         typed,
                                         prepared,
                                         true,
                                         machine_index,
-                                        postcondition,
+                                        false,
                                         0u32,
                                         0u32,
                                         generation,
+                                        expression.operator,
                                         left_expression_index - 1,
                                         right_expression_index - 1,
+                                        |lowered_program|::EMBED_GUARD_NONE,
+                                        0u32,
                                         program
-                                    )),
-                                Target::Domain { symbol, subject } -> {
-                                    let tests: @[|lowered_program|::DomainTest] = |lowered_program|::domain_test_rows(program);
-                                    retain_domain_choices(
+                                    ) || (expression.operator in |exprs|::BinaryOperator::Equal && retain_mod_zero_general(
                                         tables,
                                         resolved,
                                         typed,
                                         prepared,
-                                        symbol,
-                                        subject,
+                                        target,
                                         generation,
-                                        id - 1u64,
-                                        tests.length +| 1u64,
+                                        left_expression_index - 1,
+                                        right_expression_index - 1,
                                         program
-                                    )
-                                },
-                                Target::Boundary { .. } -> false
+                                    ))
                             },
-                        _ -> {
-                            let left_operand: u64 = left_expression_index - 1;
-                            let right_operand: u64 = right_expression_index - 1;
-                            |ensures_and_linear|::require_shift_bounds(tables, resolved, typed, prepared, target, id - 1, program);
-                            |region_and_no_wrap|::retain_u64_no_wrap(
+                        Target::Record { symbol, subject as record_subject } ->
+                            |embed_equations|::retain_embed_comparison(
+                                tables,
+                                resolved,
+                                typed,
+                                prepared,
+                                false,
+                                0u64,
+                                false,
+                                symbol,
+                                record_subject,
+                                generation,
+                                expression.operator,
+                                left_expression_index - 1,
+                                right_expression_index - 1,
+                                |lowered_program|::EMBED_GUARD_NONE,
+                                0u32,
+                                program
+                            ) == true || (expression.operator in |exprs|::BinaryOperator::Equal && retain_mod_zero_general(
+                                tables,
+                                resolved,
+                                typed,
+                                prepared,
+                                target,
+                                generation,
+                                left_expression_index - 1,
+                                right_expression_index - 1,
+                                program
+                            )),
+                        _ -> false
+                    },
+                expression.operator in |exprs|::BinaryOperator::Or ->
+                    match target {
+                        Target::Record { symbol, subject } ->
+                            |ensures_and_linear|::alternative(tables, resolved, typed, prepared, target, id - 1, program) || |ensures_and_linear|::case_equality(
+                                tables,
+                                resolved,
+                                typed,
+                                prepared,
+                                symbol,
+                                subject,
+                                left_expression_index - 1,
+                                right_expression_index - 1,
+                                program
+                            ) || |ensures_and_linear|::case_equality(
+                                tables,
+                                resolved,
+                                typed,
+                                prepared,
+                                symbol,
+                                subject,
+                                right_expression_index - 1,
+                                left_expression_index - 1,
+                                program
+                            ) || retain_disjunction(tables, resolved, typed, prepared, id - 1, generation, symbol, subject, program) || |embed_equations|::retain_embed_disjunction(
+                                tables,
+                                resolved,
+                                typed,
+                                prepared,
+                                false,
+                                0u64,
+                                false,
+                                symbol,
+                                subject,
+                                generation,
+                                left_expression_index - 1,
+                                right_expression_index - 1,
+                                program
+                            ),
+                        Target::Machine { machine_index, postcondition } ->
+                            machine_index < (program.machine_count as u64) && machine_index < program.machines.length && ((!postcondition && (|pb_bool|::retain_cpu_supports_disjunction(
+                                tables,
+                                resolved,
+                                prepared,
+                                target,
+                                left_expression_index - 1,
+                                right_expression_index - 1,
+                                program
+                            ) || |ensures_and_linear|::retain_sub_upper_disjunction(
+                                tables,
+                                resolved,
+                                typed,
+                                prepared,
+                                target,
+                                left_expression_index - 1,
+                                right_expression_index - 1,
+                                program
+                            ) || |ensures_and_linear|::retain_entry_cond_order_disjunction(
+                                tables,
+                                resolved,
+                                typed,
+                                prepared,
+                                target,
+                                left_expression_index - 1,
+                                right_expression_index - 1,
+                                program
+                            ) || retain_const_set_disjunction(tables, resolved, typed, prepared, target, machine_index, generation, id - 1, program)
+                                || retain_align_of_set_disjunction(tables, resolved, typed, prepared, machine_index, generation, id - 1, program)
+                                || retain_merge_extents_adj(tables, resolved, typed, prepared, target, machine_index, generation, id - 1, program)
+                                || |ensures_and_linear|::alternative(tables, resolved, typed, prepared, target, id - 1, program))) || (postcondition
+                                && (|result_bounds|::retain_result_zero_or_lower(
+                                tables,
+                                resolved,
+                                typed,
+                                prepared,
+                                |lowered_program|::machines_at(program, machine_index),
+                                machine_index,
+                                generation,
+                                left_expression_index - 1,
+                                right_expression_index - 1,
+                                program
+                            ) || |result_bounds|::retain_result_sentinel_or_upper(
+                                tables,
+                                resolved,
+                                typed,
+                                prepared,
+                                |lowered_program|::machines_at(program, machine_index),
+                                machine_index,
+                                generation,
+                                left_expression_index - 1,
+                                right_expression_index - 1,
+                                program
+                            ) || |result_bounds|::retain_result_bool_guard_disjunction(
+                                tables,
+                                resolved,
+                                typed,
+                                prepared,
+                                |lowered_program|::machines_at(program, machine_index),
+                                machine_index,
+                                generation,
+                                left_expression_index - 1,
+                                right_expression_index - 1,
+                                program
+                            ) || |ensures_and_linear|::retain_result_field_guard_disjunction(
+                                tables,
+                                resolved,
+                                typed,
+                                prepared,
+                                |lowered_program|::machines_at(program, machine_index),
+                                machine_index,
+                                generation,
+                                left_expression_index - 1,
+                                right_expression_index - 1,
+                                program
+                            ) || |ensures_and_linear|::retain_result_guarded_equality_disjunction(tables, resolved, typed, machine_index, id - 1, program)
+                                || |ensures_and_linear|::retain_result_case_disjunction(
+                                tables,
+                                resolved,
+                                typed,
+                                prepared,
+                                |lowered_program|::machines_at(program, machine_index),
+                                machine_index,
+                                generation,
+                                left_expression_index - 1,
+                                right_expression_index - 1,
+                                program
+                            ) || |postcondition_terms|::retain(
+                                source,
+                                tables,
+                                resolved,
+                                typed,
+                                machine_index,
+                                |lowered_program|::machines_at(program, machine_index),
+                                generation,
+                                id,
+                                program
+                            ))) || |embed_equations|::retain_embed_disjunction(
+                                tables,
+                                resolved,
+                                typed,
+                                prepared,
+                                true,
+                                machine_index,
+                                postcondition,
+                                0u32,
+                                0u32,
+                                generation,
+                                left_expression_index - 1,
+                                right_expression_index - 1,
+                                program
+                            )),
+                        Target::Domain { symbol, subject } -> {
+                            let tests: @[|lowered_program|::DomainTest] = |lowered_program|::domain_test_rows(program);
+                            retain_domain_choices(tables, resolved, typed, prepared, symbol, subject, generation, id - 1u64, tests.length +| 1u64, program)
+                        },
+                        Target::Boundary { .. } -> false
+                    },
+                _ -> {
+                    let left_operand: u64 = left_expression_index - 1;
+                    let right_operand: u64 = right_expression_index - 1;
+                    |ensures_and_linear|::require_shift_bounds(tables, resolved, typed, prepared, target, id - 1, program);
+                    |region_and_no_wrap|::retain_u64_no_wrap(
+                        tables,
+                        resolved,
+                        typed,
+                        prepared,
+                        target,
+                        generation,
+                        expression.operator,
+                        left_operand,
+                        right_operand,
+                        program
+                    ) || |ensures_and_linear|::compound(tables, resolved, typed, prepared, target, id - 1, program) || |ensures_and_linear|::retain_linear_relation(
+                        tables,
+                        resolved,
+                        typed,
+                        prepared,
+                        target,
+                        id - 1,
+                        program
+                    ) || compare(source, tables, resolved, typed, prepared, target, id, 0u32, expression.operator, left_operand, right_operand, false, program)
+                        || compare(source, tables, resolved, typed, prepared, target, id, 0u32, expression.operator, right_operand, left_operand, true, program)
+                        || match target {
+                        Target::Machine { machine_index, postcondition } ->
+                            collect_machine_binary(
+                                tables,
+                                resolved,
+                                typed,
+                                prepared,
+                                target,
+                                machine_index,
+                                postcondition,
+                                id,
+                                generation,
+                                expression,
+                                left_operand,
+                                right_operand,
+                                program
+                            ) || (!expression.negation && id > 0u64 && id <= typed.call_targets.length && |typed_syntax_side_table|::call_targets_get(
+                                typed,
+                                id - 1u64
+                            ) == 0u32 && |embed_equations|::retain_plain_field_comparison(
+                                tables,
+                                resolved,
+                                typed,
+                                prepared,
+                                true,
+                                machine_index,
+                                postcondition,
+                                0u32,
+                                0u32,
+                                generation,
+                                expression.operator,
+                                left_operand,
+                                right_operand,
+                                program
+                            )) || (postcondition && !expression.negation && id > 0u64 && id <= typed.call_targets.length && |typed_syntax_side_table|::call_targets_get(
+                                typed,
+                                id - 1u64
+                            ) == 0u32 && |embed_equations|::retain_plain_ensures_sub_bound(
+                                tables,
+                                resolved,
+                                typed,
+                                prepared,
+                                machine_index,
+                                generation,
+                                expression.operator,
+                                left_operand,
+                                right_operand,
+                                program
+                            )) || (postcondition && |ensures_and_linear|::retain_ensures_param_field_add_const(
                                 tables,
                                 resolved,
                                 typed,
@@ -1048,173 +1157,76 @@ public machine collect(
                                 left_operand,
                                 right_operand,
                                 program
-                            ) || |ensures_and_linear|::compound(tables, resolved, typed, prepared, target, id - 1, program) || |ensures_and_linear|::retain_linear_relation(
+                            )) || (!postcondition && (|ensures_and_linear|::retain_param_element_comparison(
                                 tables,
                                 resolved,
                                 typed,
                                 prepared,
                                 target,
-                                id - 1,
-                                program
-                            ) || compare(
-                                source,
-                                tables,
-                                resolved,
-                                typed,
-                                prepared,
-                                target,
-                                id,
-                                0u32,
-                                expression.operator,
-                                left_operand,
-                                right_operand,
-                                false,
-                                program
-                            ) || compare(
-                                source,
-                                tables,
-                                resolved,
-                                typed,
-                                prepared,
-                                target,
-                                id,
-                                0u32,
-                                expression.operator,
-                                right_operand,
-                                left_operand,
-                                true,
-                                program
-                            ) || match target {
-                                Target::Machine { machine_index, postcondition } ->
-                                    collect_machine_binary(
-                                        tables,
-                                        resolved,
-                                        typed,
-                                        prepared,
-                                        target,
-                                        machine_index,
-                                        postcondition,
-                                        id,
-                                        generation,
-                                        expression,
-                                        left_operand,
-                                        right_operand,
-                                        program
-                                    ) || (!expression.negation && id > 0u64 && id <= typed.call_targets.length && |typed_syntax_side_table|::call_targets_get(
-                                        typed,
-                                        id - 1u64
-                                    ) == 0u32 && |embed_equations|::retain_plain_field_comparison(
-                                        tables,
-                                        resolved,
-                                        typed,
-                                        prepared,
-                                        true,
-                                        machine_index,
-                                        postcondition,
-                                        0u32,
-                                        0u32,
-                                        generation,
-                                        expression.operator,
-                                        left_operand,
-                                        right_operand,
-                                        program
-                                    )) || (postcondition && !expression.negation && id > 0u64 && id <= typed.call_targets.length && |typed_syntax_side_table|::call_targets_get(
-                                        typed,
-                                        id - 1u64
-                                    ) == 0u32 && |embed_equations|::retain_plain_ensures_sub_bound(
-                                        tables,
-                                        resolved,
-                                        typed,
-                                        prepared,
-                                        machine_index,
-                                        generation,
-                                        expression.operator,
-                                        left_operand,
-                                        right_operand,
-                                        program
-                                    )) || (postcondition && |ensures_and_linear|::retain_ensures_param_field_add_const(
-                                        tables,
-                                        resolved,
-                                        typed,
-                                        prepared,
-                                        target,
-                                        generation,
-                                        expression.operator,
-                                        left_operand,
-                                        right_operand,
-                                        program
-                                    )) || (!postcondition && (|ensures_and_linear|::retain_param_element_comparison(
-                                        tables,
-                                        resolved,
-                                        typed,
-                                        prepared,
-                                        target,
-                                        machine_index,
-                                        expression.operator,
-                                        left_operand,
-                                        right_operand,
-                                        program
-                                    ) || |ensures_and_linear|::retain_param_bitwise_guard(
-                                        tables,
-                                        resolved,
-                                        typed,
-                                        prepared,
-                                        target,
-                                        machine_index,
-                                        expression.operator,
-                                        left_operand,
-                                        right_operand,
-                                        program
-                                    ))),
-                                _ -> false
-                            }
-                        }
-                    }
-                },
-                |exprs|::ExpressionNode::Member { .. } -> |pb_bool|::retain_boolean(tables, resolved, typed, prepared, target, id - 1, true, program),
-                |exprs|::ExpressionNode::Membership { slot as mem_slot } -> {
-                    let expression: |exprs|::TableMembershipExpression = |exprs|::membership_at(@tables.expressions, mem_slot);
-                    match target {
-                        Target::Record { symbol, subject } -> |data_bounds|::retain_case(tables, resolved, typed, id - 1, symbol, subject, program),
-                        Target::Machine { machine_index, postcondition } -> {
-                            let domain_symbol: u32 = match (id - 1) < typed.membership_domains.length && |typed_syntax_side_table|::membership_domains_get(
-                                    typed,
-                                    id - 1
-                                ) != 0u32 {
-                                true -> |typed_syntax_side_table|::membership_domains_get(typed, id - 1),
-                                false -> |resolved_syntax_side_table|::expr_syms_get(resolved, id - 1)
-                            };
-                            |pb_bool|::retain_machine_membership(
-                                tables,
-                                resolved,
-                                typed,
-                                prepared,
-                                expression.value,
-                                domain_symbol,
                                 machine_index,
-                                postcondition,
+                                expression.operator,
+                                left_operand,
+                                right_operand,
                                 program
-                            )
-                        },
+                            ) || |ensures_and_linear|::retain_param_bitwise_guard(
+                                tables,
+                                resolved,
+                                typed,
+                                prepared,
+                                target,
+                                machine_index,
+                                expression.operator,
+                                left_operand,
+                                right_operand,
+                                program
+                            ))),
                         _ -> false
                     }
+                }
+            }
+        },
+        |exprs|::ExpressionNode::Member { .. } -> |pb_bool|::retain_boolean(tables, resolved, typed, prepared, target, id - 1, true, program),
+        |exprs|::ExpressionNode::Membership { slot as mem_slot } -> {
+            let expression: |exprs|::TableMembershipExpression = |exprs|::membership_at(@tables.expressions, mem_slot);
+            match target {
+                Target::Record { symbol, subject } -> |data_bounds|::retain_case(tables, resolved, typed, id - 1, symbol, subject, program),
+                Target::Machine { machine_index, postcondition } -> {
+                    let domain_symbol: u32 = match (id - 1) < typed.membership_domains.length && |typed_syntax_side_table|::membership_domains_get(
+                            typed,
+                            id - 1
+                        ) != 0u32 {
+                        true -> |typed_syntax_side_table|::membership_domains_get(typed, id - 1),
+                        false -> |resolved_syntax_side_table|::expr_syms_get(resolved, id - 1)
+                    };
+                    |pb_bool|::retain_machine_membership(
+                        tables,
+                        resolved,
+                        typed,
+                        prepared,
+                        expression.value,
+                        domain_symbol,
+                        machine_index,
+                        postcondition,
+                        program
+                    )
                 },
-                |exprs|::ExpressionNode::Name { .. } -> |pb_bool|::retain_boolean(tables, resolved, typed, prepared, target, id - 1, true, program),
-                |exprs|::ExpressionNode::Unary { .. } ->
-                    |pb_bool|::retain_boolean(tables, resolved, typed, prepared, target, id - 1, true, program) || match target {
-                        Target::Machine { machine_index, postcondition } if !postcondition ->
-                            |ensures_and_linear|::retain_param_negated_conjunction(tables, resolved, typed, prepared, target, machine_index, id - 1, program),
-                        _ -> false
-                    },
-                |exprs|::ExpressionNode::Match { value } ->
-                    match target {
-                        Target::Machine { machine_index, postcondition } if postcondition ->
-                            |ensures_and_linear|::retain_result_match(tables, resolved, typed, prepared, machine_index, generation, value, program),
-                        _ -> false
-                    },
                 _ -> false
             }
-        }
+        },
+        |exprs|::ExpressionNode::Name { .. } -> |pb_bool|::retain_boolean(tables, resolved, typed, prepared, target, id - 1, true, program),
+        |exprs|::ExpressionNode::Unary { .. } ->
+            |pb_bool|::retain_boolean(tables, resolved, typed, prepared, target, id - 1, true, program) || match target {
+                Target::Machine { machine_index, postcondition } if !postcondition ->
+                    |ensures_and_linear|::retain_param_negated_conjunction(tables, resolved, typed, prepared, target, machine_index, id - 1, program),
+                _ -> false
+            },
+        |exprs|::ExpressionNode::Match { value } ->
+            match target {
+                Target::Machine { machine_index, postcondition } if postcondition ->
+                    |ensures_and_linear|::retain_result_match(tables, resolved, typed, prepared, machine_index, generation, value, program),
+                _ -> false
+            },
+        _ -> false
     };
     outcome
 }
@@ -1503,13 +1515,32 @@ machine retain_disjunction(
     // A false alternative supplies no case and no payload bounds.
     // Commit only a completely understood disjunction with a live case.
     let start: u64 = program.field_bound_count;
-    let complete: bool8 = match need_stack <= 64u64 {
-        true -> {
-            mutable stack: [u64; 64];
-            stack[0] = root;
-            drain_disjunction(tables, resolved, typed, prepared, @mutable stack[..], 1u64, generation, owner, subject, program, need_stack +| need_stack)
-        },
-        false ->
+    mutable inline_stack: [u64; 64];
+    inline_stack[0] = root;
+    let inline_status: u8 = drain_disjunction(
+        tables,
+        resolved,
+        typed,
+        prepared,
+        @mutable inline_stack[..],
+        1u64,
+        generation,
+        owner,
+        subject,
+        program,
+        need_stack +| need_stack
+    );
+    let complete: bool8 = match inline_status {
+        1u8 -> true,
+        0u8 -> false,
+        _ -> {
+            match program.field_bound_count > start {
+                true -> {
+                    program.field_bound_count = start;
+                    |lowered_program|::rebuild_field_bound_index(program);
+                },
+                false -> {}
+            };
             match |dynamic_buffer|::allocate_zeroed::<u64>(need_stack) {
                 |dynamic_buffer|::CreateOutcome::Failed -> false,
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as stack_raw } -> {
@@ -1531,13 +1562,14 @@ machine retain_disjunction(
                                 subject,
                                 program,
                                 need_stack +| need_stack
-                            )
+                            ) == 1u8
                         }
                     };
                     |dynamic_buffer|::release::<u64>(move stack_buf);
                     drained
                 }
             }
+        }
     };
     let end_count: u64 = program.field_bound_count;
     let outcome: bool8 = match complete && start < end_count && start < program.field_bounds.length {
@@ -1572,29 +1604,29 @@ machine drain_disjunction(
     subject: u32,
     program: @mutable |lowered_program|::LoweredProgram,
     fuel: u64
-) -> bool8
+) -> u8
     requires len <= stack.length
     terminates by fuel
 {
-    let outcome: bool8 = match {
-        len == 0u64 -> true,
-        fuel == 0u64 -> false,
+    let outcome: u8 = match {
+        len == 0u64 -> 1u8,
+        fuel == 0u64 -> 0u8,
         _ -> {
             let slot: u64 = stack[len - 1u64];
             let next_length: u64 = len - 1u64;
             match slot >= tables.expressions.nodes.length || slot >= tables.expressions.count {
-                true -> false,
+                true -> 0u8,
                 false -> {
                     let node: |exprs|::ExpressionNode = |exprs|::expr_nodes_get(@tables.expressions, slot);
                     match node {
                         |exprs|::ExpressionNode::Binary { expression } if !expression.negation && (expression.operator in |exprs|::BinaryOperator::Or) -> {
                             let left_expression_index: u64 = expression.left.arena_index as u64;
                             let right_expression_index: u64 = expression.right.arena_index as u64;
-                            match expression.left.generation == generation && expression.right.generation == generation && left_expression_index > 0
-                                    && right_expression_index > 0 && left_expression_index <= slot && right_expression_index <= slot && stack.length >= 2u64
-                                    && next_length <= stack.length - 2u64 {
-                                false -> false,
-                                true -> {
+                            match {
+                                expression.left.generation != generation || expression.right.generation != generation || left_expression_index == 0 || right_expression_index == 0 || left_expression_index > slot || right_expression_index > slot ->
+                                    0u8,
+                                stack.length < 2u64 || next_length > stack.length - 2u64 -> 2u8,
+                                _ -> {
                                     stack[next_length] = right_expression_index - 1;
                                     stack[next_length + 1u64] = left_expression_index - 1;
                                     drain_disjunction(
@@ -1617,7 +1649,7 @@ machine drain_disjunction(
                             match |pb_bool|::retain_disjunct(tables, resolved, typed, prepared, slot, generation, owner, subject, program) {
                                 true ->
                                     drain_disjunction(tables, resolved, typed, prepared, stack, next_length, generation, owner, subject, program, fuel - 1u64),
-                                false -> false
+                                false -> 0u8
                             }
                     }
                 }
@@ -1642,26 +1674,34 @@ public machine retain_case_conjunction(
     reaches |virtual_memory|::OsPageMemory
 {
     let need_stack: u64 = tables.expressions.count +| 1u64;
-    let outcome: bool8 = match need_stack <= 64u64 {
-        true -> {
-            mutable stack: [u64; 64];
-            stack[0] = root;
-            drain_case_conjunction(
-                tables,
-                resolved,
-                typed,
-                prepared,
-                @mutable stack[..],
-                1u64,
-                generation,
-                owner,
-                subject,
-                variant,
-                program,
-                need_stack +| need_stack
-            )
-        },
-        false ->
+    let saved_bounds: u64 = program.field_bound_count;
+    mutable inline_stack: [u64; 64];
+    inline_stack[0] = root;
+    let inline_status: u8 = drain_case_conjunction(
+        tables,
+        resolved,
+        typed,
+        prepared,
+        @mutable inline_stack[..],
+        1u64,
+        generation,
+        owner,
+        subject,
+        variant,
+        program,
+        need_stack +| need_stack
+    );
+    let outcome: bool8 = match inline_status {
+        1u8 -> true,
+        0u8 -> false,
+        _ -> {
+            match program.field_bound_count > saved_bounds {
+                true -> {
+                    program.field_bound_count = saved_bounds;
+                    |lowered_program|::rebuild_field_bound_index(program);
+                },
+                false -> {}
+            };
             match |dynamic_buffer|::allocate_zeroed::<u64>(need_stack) {
                 |dynamic_buffer|::CreateOutcome::Failed -> false,
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as stack_raw } -> {
@@ -1684,13 +1724,14 @@ public machine retain_case_conjunction(
                                 variant,
                                 program,
                                 need_stack +| need_stack
-                            )
+                            ) == 1u8
                         }
                     };
                     |dynamic_buffer|::release::<u64>(move stack_buf);
                     drained
                 }
             }
+        }
     };
     outcome
 }
@@ -1708,18 +1749,18 @@ machine drain_case_conjunction(
     variant: u32,
     program: @mutable |lowered_program|::LoweredProgram,
     fuel: u64
-) -> bool8
+) -> u8
     requires len <= stack.length
     terminates by fuel
 {
-    let outcome: bool8 = match {
-        len == 0u64 -> true,
-        fuel == 0u64 -> false,
+    let outcome: u8 = match {
+        len == 0u64 -> 1u8,
+        fuel == 0u64 -> 0u8,
         _ -> {
             let slot: u64 = stack[len - 1u64];
             let next_length: u64 = len - 1u64;
             match slot >= tables.expressions.nodes.length || slot >= tables.expressions.count {
-                true -> false,
+                true -> 0u8,
                 false -> {
                     let node: |exprs|::ExpressionNode = |exprs|::expr_nodes_get(@tables.expressions, slot);
                     match node {
@@ -1740,17 +1781,17 @@ machine drain_case_conjunction(
                                         program,
                                         fuel - 1u64
                                     ),
-                                false -> false
+                                false -> 0u8
                             },
                         |exprs|::ExpressionNode::Binary { expression } -> {
                             let left_expression_index: u64 = expression.left.arena_index as u64;
                             let right_expression_index: u64 = expression.right.arena_index as u64;
                             match {
                                 expression.negation || expression.left.generation != generation || expression.right.generation != generation || left_expression_index == 0 || right_expression_index == 0 || left_expression_index > slot || right_expression_index > slot ->
-                                    false,
+                                    0u8,
                                 expression.operator in |exprs|::BinaryOperator::And ->
                                     match stack.length >= 2u64 && next_length <= stack.length - 2u64 {
-                                        false -> false,
+                                        false -> 2u8,
                                         true -> {
                                             stack[next_length] = right_expression_index - 1;
                                             stack[next_length + 1u64] = left_expression_index - 1;
@@ -1817,12 +1858,12 @@ machine drain_case_conjunction(
                                                 program,
                                                 fuel - 1u64
                                             ),
-                                        false -> false
+                                        false -> 0u8
                                     }
                                 }
                             }
                         },
-                        _ -> false
+                        _ -> 0u8
                     }
                 }
             }
@@ -2287,6 +2328,14 @@ machine compare_record_target(
     outcome
 }
 
+data ChoiceWalk [copy] {
+    status: u8;
+    count: u64;
+    fuel: u64;
+    overflow_first: u64;
+    overflow_second: u64;
+}
+
 // Record a whole disjunction as one obligation. An unsupported leaf makes
 // the enclosing predicate incomplete, even if earlier leaves were retained.
 machine retain_domain_choices(
@@ -2302,27 +2351,92 @@ machine retain_domain_choices(
     program: @mutable |lowered_program|::LoweredProgram
 ) -> bool8 {
     let carrier: u32 = |lowered_program|::domain_predicate(program, symbol as u64).carrier;
+    let fuel: u64 = (slot +| 1u64) *| 2u64;
     let outcome: bool8 = match |typed_syntax_side_table|::type_kind(@typed.pool, carrier) == |typed_syntax_side_table|::TY_KIND_INT && slot < tables.expressions.nodes.length {
         false -> false,
-        true ->
-            match |dynamic_buffer|::allocate_zeroed::<bool8>(slot + 1u64) {
-                |dynamic_buffer|::CreateOutcome::Failed -> {
-                    |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, symbol);
-                    false
-                },
-                |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
-                    mutable marks: |dynamic_buffer|::DynamicBuffer<bool8> = move buffer;
-                    let pending: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable marks);
-                    pending[slot] = true;
-                    let retained: bool8 = walk(tables, resolved, typed, prepared, symbol, subject, generation, slot + 1u64, group, pending, program);
-                    |dynamic_buffer|::release::<bool8>(move marks);
-                    retained
-                }
+        true -> {
+            mutable inline_stack: [u64; 64];
+            inline_stack[0] = slot;
+            let inline_res: ChoiceWalk = walk_stack(
+                tables,
+                resolved,
+                typed,
+                prepared,
+                symbol,
+                subject,
+                generation,
+                group,
+                @mutable inline_stack[..],
+                1u64,
+                fuel,
+                program
+            );
+            match inline_res.status {
+                1u8 -> true,
+                0u8 -> false,
+                _ ->
+                    match |dynamic_buffer|::allocate_zeroed::<u64>(slot +| 2u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, symbol);
+                            false
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+                            mutable heap_stack: |dynamic_buffer|::DynamicBuffer<u64> = move buffer;
+                            let heap_slice: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable heap_stack);
+                            let copied: bool8 = inline_res.count <= inline_stack.length && heap_slice.length >= 2u64 && inline_res.count <= heap_slice.length - 2u64;
+                            let retained: bool8 = match copied {
+                                false -> false,
+                                true -> {
+                                    copy_u64_prefix(@inline_stack[..], heap_slice, inline_res.count, 0u64);
+                                    heap_slice[inline_res.count] = inline_res.overflow_first;
+                                    heap_slice[inline_res.count + 1u64] = inline_res.overflow_second;
+                                    walk_stack(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        symbol,
+                                        subject,
+                                        generation,
+                                        group,
+                                        heap_slice,
+                                        inline_res.count + 2u64,
+                                        inline_res.fuel,
+                                        program
+                                    ).status == 1u8
+                                }
+                            };
+                            |dynamic_buffer|::release::<u64>(move heap_stack);
+                            retained
+                        }
+                    }
             }
+        }
     };
     outcome
 
-    machine walk(
+    machine copy_u64_prefix(
+        src: @[u64],
+        dst: @mutable [u64],
+        count: u64,
+        pos: u64
+    )
+        requires pos <= count && count <= src.length && count <= dst.length
+        terminates by count - pos
+    {
+        match pos < count {
+            true -> {
+                dst[pos] = src[pos];
+            },
+            false -> {}
+        };
+        transition pos < count {
+            true -> copy_u64_prefix(src, dst, count, pos + 1u64),
+            false -> {}
+        }
+    }
+
+    machine walk_stack(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
@@ -2330,47 +2444,96 @@ machine retain_domain_choices(
         symbol: u32,
         subject: u32,
         generation: u32,
-        remaining: u64,
         group: u64,
-        pending: @mutable [bool8],
+        stack: @mutable [u64],
+        count: u64,
+        remaining: u64,
         program: @mutable |lowered_program|::LoweredProgram
-    ) -> bool8
-        requires remaining <= pending.length
+    ) -> ChoiceWalk
+        requires count <= stack.length
         terminates by remaining
     {
-        let outcome: bool8 = match remaining == 0u64 {
-            true -> true,
-            false -> {
-                let index: u64 = remaining - 1u64;
-                let valid: bool8 = match {
-                    !pending[index] -> true,
-                    index >= tables.expressions.nodes.length || index >= typed.call_targets.length || |typed_syntax_side_table|::call_targets_get(typed, index) != 0u32 ->
-                        false,
-                    _ ->
+        let outcome: ChoiceWalk = match {
+            count == 0u64 -> ChoiceWalk { status: 1u8, .. },
+            remaining == 0u64 -> ChoiceWalk { status: 0u8, .. },
+            _ -> {
+                let top: u64 = count - 1u64;
+                let index: u64 = stack[top];
+                match index >= tables.expressions.nodes.length || index >= typed.call_targets.length || |typed_syntax_side_table|::call_targets_get(
+                        typed,
+                        index
+                    ) != 0u32 {
+                    true -> ChoiceWalk { status: 0u8, .. },
+                    false ->
                         match |exprs|::expr_nodes_get(@tables.expressions, index) {
                             |exprs|::ExpressionNode::Binary { expression } -> {
                                 let left: u64 = expression.left.arena_index as u64;
                                 let right: u64 = expression.right.arena_index as u64;
                                 match {
                                     expression.negation || expression.left.generation != generation || expression.right.generation != generation || left == 0u64 || right == 0u64 || left > index || right > index ->
-                                        false,
+                                        ChoiceWalk { status: 0u8, .. },
                                     expression.operator in |exprs|::BinaryOperator::Or -> {
-                                        pending[left - 1u64] = true;
-                                        pending[right - 1u64] = true;
-                                        true
+                                        let low: u64 = match left <= right {
+                                            true -> left - 1u64,
+                                            false -> right - 1u64
+                                        };
+                                        let high: u64 = match left <= right {
+                                            true -> right - 1u64,
+                                            false -> left - 1u64
+                                        };
+                                        match stack.length >= 2u64 && top <= stack.length - 2u64 {
+                                            false -> ChoiceWalk {
+                                                    status: 2u8,
+                                                    count: top,
+                                                    fuel: remaining - 1u64,
+                                                    overflow_first: low,
+                                                    overflow_second: high
+                                                },
+                                            true -> {
+                                                stack[top] = low;
+                                                stack[top + 1u64] = high;
+                                                walk_stack(
+                                                    tables,
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    symbol,
+                                                    subject,
+                                                    generation,
+                                                    group,
+                                                    stack,
+                                                    top + 2u64,
+                                                    remaining - 1u64,
+                                                    program
+                                                )
+                                            }
+                                        }
                                     },
                                     expression.operator in |exprs|::BinaryOperator::Equal ->
-                                        retain_choice(tables, resolved, typed, prepared, symbol, subject, left - 1u64, right - 1u64, group, program)
-                                            || retain_choice(tables, resolved, typed, prepared, symbol, subject, right - 1u64, left - 1u64, group, program),
-                                    _ -> false
+                                        match retain_choice(tables, resolved, typed, prepared, symbol, subject, left - 1u64, right - 1u64, group, program)
+                                                || retain_choice(tables, resolved, typed, prepared, symbol, subject, right - 1u64, left - 1u64, group, program) {
+                                            true ->
+                                                walk_stack(
+                                                    tables,
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    symbol,
+                                                    subject,
+                                                    generation,
+                                                    group,
+                                                    stack,
+                                                    top,
+                                                    remaining - 1u64,
+                                                    program
+                                                ),
+                                            false -> ChoiceWalk { status: 0u8, .. }
+                                        },
+                                    _ -> ChoiceWalk { status: 0u8, .. }
                                 }
                             },
-                            _ -> false
+                            _ -> ChoiceWalk { status: 0u8, .. }
                         }
-                };
-                match valid {
-                    false -> false,
-                    true -> walk(tables, resolved, typed, prepared, symbol, subject, generation, index, group, pending, program)
                 }
             }
         };

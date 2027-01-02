@@ -533,26 +533,29 @@ public machine retain_result_bool_guard_disjunction(
             let saved_fields: u64 = program.ensures_field_bound_count;
             let saved_guarantee: |lowered_program|::ScalarGuarantee = |lowered_program|::guarantee_at(program, owner);
             let need_stack: u64 = tables.expressions.count +| 1u64;
-            let lower_conjunction_succeeded: bool8 = match need_stack <= 16u64 {
-                true -> {
-                    mutable stack: [u64; 16];
-                    stack[0] = body_slot;
-                    lower_conjunction(
-                        tables,
-                        resolved,
-                        typed,
-                        prepared,
-                        target,
-                        owner,
-                        generation,
-                        guard_slot,
-                        @mutable stack[..],
-                        1u64,
-                        program,
-                        need_stack +| need_stack
-                    )
-                },
-                false ->
+            mutable inline_stack: [u64; 64];
+            inline_stack[0] = body_slot;
+            let inline_status: u8 = lower_conjunction(
+                tables,
+                resolved,
+                typed,
+                prepared,
+                target,
+                owner,
+                generation,
+                guard_slot,
+                @mutable inline_stack[..],
+                1u64,
+                program,
+                need_stack +| need_stack
+            );
+            let lower_conjunction_succeeded: bool8 = match inline_status {
+                1u8 -> true,
+                0u8 -> false,
+                _ -> {
+                    program.result_bool_guard_count = saved_guards;
+                    program.ensures_field_bound_count = saved_fields;
+                    _ = |lowered_program|::set_guarantee(program, owner, saved_guarantee);
                     match |dynamic_buffer|::allocate_zeroed::<u64>(need_stack) {
                         |dynamic_buffer|::CreateOutcome::Failed -> false,
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as stack_raw } -> {
@@ -575,13 +578,14 @@ public machine retain_result_bool_guard_disjunction(
                                         1u64,
                                         program,
                                         need_stack +| need_stack
-                                    )
+                                    ) == 1u8
                                 }
                             };
                             |dynamic_buffer|::release::<u64>(move stack_buf);
                             lowered
                         }
                     }
+                }
             };
             match lower_conjunction_succeeded {
                 true -> true,
@@ -639,24 +643,24 @@ public machine retain_result_bool_guard_disjunction(
         count: u64,
         program: @mutable |lowered_program|::LoweredProgram,
         remaining: u64
-    ) -> bool8
+    ) -> u8
         terminates by remaining
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: bool8 = match {
-            count == 0u64 -> true,
-            remaining == 0u64 || count > stack.length -> false,
+        let outcome: u8 = match {
+            count == 0u64 -> 1u8,
+            remaining == 0u64 || count > stack.length -> 0u8,
             _ -> {
                 let top: u64 = count - 1u64;
                 let slot: u64 = stack[top];
                 match slot >= tables.expressions.nodes.length {
-                    true -> false,
+                    true -> 0u8,
                     false -> {
                         let pair: |ensures_and_linear|::Pair = |ensures_and_linear|::binary_pair(tables, typed, slot);
                         match {
                             pair.valid && pair.operator in |exprs|::BinaryOperator::And -> {
                                 match top + 1u64 >= stack.length {
-                                    true -> false,
+                                    true -> 2u8,
                                     false -> {
                                         stack[top] = pair.right;
                                         stack[top + 1u64] = pair.left;
@@ -692,7 +696,7 @@ public machine retain_result_bool_guard_disjunction(
                                     program,
                                     remaining - 1u64
                                 ),
-                            _ -> false
+                            _ -> 0u8
                         }
                     }
                 }
@@ -1560,26 +1564,27 @@ public machine retain_result_sentinel_or_upper(
     ) -> bool8 {
         mutable row: |lowered_program|::ResultConstSet = |lowered_program|::ResultConstSet { owner: owner, carrier: carrier, .. };
         let need_pending: u64 = tables.expressions.count +| 2u64;
-        let drain_equal_consts_succeeded: bool8 = match need_pending <= 16u64 {
-            true -> {
-                mutable pending: [u64; 16];
-                pending[0u64] = left_id;
-                pending[1u64] = right_id;
-                drain_eq_consts(
-                    tables,
-                    resolved,
-                    typed,
-                    prepared,
-                    target,
-                    carrier,
-                    generation,
-                    @mutable pending[..],
-                    2u64,
-                    @mutable row,
-                    need_pending +| need_pending
-                )
-            },
-            false ->
+        mutable inline_pending: [u64; 64];
+        inline_pending[0u64] = left_id;
+        inline_pending[1u64] = right_id;
+        let inline_status: u8 = drain_eq_consts(
+            tables,
+            resolved,
+            typed,
+            prepared,
+            target,
+            carrier,
+            generation,
+            @mutable inline_pending[..],
+            2u64,
+            @mutable row,
+            need_pending +| need_pending
+        );
+        let drain_equal_consts_succeeded: bool8 = match inline_status {
+            1u8 -> true,
+            0u8 -> false,
+            _ -> {
+                row = |lowered_program|::ResultConstSet { owner: owner, carrier: carrier, .. };
                 match |dynamic_buffer|::allocate_zeroed::<u64>(need_pending) {
                     |dynamic_buffer|::CreateOutcome::Failed -> false,
                     |dynamic_buffer|::CreateOutcome::Ok { buffer as pending_raw } -> {
@@ -1602,13 +1607,14 @@ public machine retain_result_sentinel_or_upper(
                                     2u64,
                                     @mutable row,
                                     need_pending +| need_pending
-                                )
+                                ) == 1u8
                             }
                         };
                         |dynamic_buffer|::release::<u64>(move pending_buf);
                         drained
                     }
                 }
+            }
         };
         drain_equal_consts_succeeded && row.count >= 2u8 && |lowered_program|::append_result_const_set(program, row)
     }
@@ -1625,13 +1631,13 @@ public machine retain_result_sentinel_or_upper(
         pending_count: u64,
         row: @mutable |lowered_program|::ResultConstSet,
         remaining_steps: u64
-    ) -> bool8
+    ) -> u8
         requires pending_count <= pending.length
         terminates by remaining_steps
     {
-        let outcome: bool8 = match {
-            pending_count == 0u64 -> true,
-            remaining_steps == 0u64 -> false,
+        let outcome: u8 = match {
+            pending_count == 0u64 -> 1u8,
+            remaining_steps == 0u64 -> 0u8,
             _ -> {
                 let next_count: u64 = pending_count - 1u64;
                 let expression_slot: u64 = pending[next_count];
@@ -1639,14 +1645,14 @@ public machine retain_result_sentinel_or_upper(
                         typed,
                         expression_slot
                     ) != 0u32 {
-                    true -> false,
+                    true -> 0u8,
                     false -> {
                         let single: SentinelMatch = match_result_eq_const(tables, resolved, typed, prepared, target, carrier, generation, expression_slot);
                         match single.valid {
                             true -> {
                                 let count: u64 = row.count as u64;
                                 match count >= row.values.length {
-                                    true -> false,
+                                    true -> 0u8,
                                     false -> {
                                         row.values[count] = single.value;
                                         row.count = (count + 1u64) as u8;
@@ -1668,10 +1674,10 @@ public machine retain_result_sentinel_or_upper(
                             },
                             false -> {
                                 let pair: |ensures_and_linear|::Pair = |ensures_and_linear|::binary_pair(tables, typed, expression_slot);
-                                match pair.valid && pair.suffix == 0u64 && pair.operator in |exprs|::BinaryOperator::Or && pending.length >= 2u64
-                                        && next_count <= pending.length - 2u64 {
-                                    false -> false,
-                                    true -> {
+                                match {
+                                    !pair.valid || pair.suffix != 0u64 || !(pair.operator in |exprs|::BinaryOperator::Or) -> 0u8,
+                                    pending.length < 2u64 || next_count > pending.length - 2u64 -> 2u8,
+                                    _ -> {
                                         pending[next_count] = pair.left;
                                         pending[next_count + 1u64] = pair.right;
                                         drain_eq_consts(
@@ -2123,6 +2129,15 @@ public machine retain_parameters(
     }
 }
 
+data CollectWalk [copy] {
+    overflow: bool8;
+    complete: bool8;
+    count: u64;
+    fuel: u64;
+    overflow_first: u64;
+    overflow_second: u64;
+}
+
 public machine constrain(
     source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
@@ -2141,26 +2156,62 @@ public machine constrain(
             false
         },
         false -> {
-            // Binary parents follow their operands. Visit each marked node
-            // once in descending order, even when two facts share a subject.
-            match index_id <= 256u64 {
-                true -> {
-                    mutable pending: [bool8; 256];
-                    pending[index_id - 1] = true;
-                    walk(source, tables, resolved, typed, prepared, target, generation, index_id, @mutable pending[..], true, program)
-                },
-                false ->
-                    match |dynamic_buffer|::allocate_zeroed::<bool8>(index_id) {
+            // Walk only reachable conjunction operands via an explicit 64-slot stack
+            // (preserving descending child visit order) instead of scanning all
+            // prior expressions in the compilation unit.
+            let fuel: u64 = index_id *| 2u64;
+            mutable inline_stack: [u64; 64];
+            inline_stack[0] = index_id;
+            let inline_walk: CollectWalk = walk_stack(
+                source,
+                tables,
+                resolved,
+                typed,
+                prepared,
+                target,
+                generation,
+                @mutable inline_stack[..],
+                1u64,
+                true,
+                fuel,
+                program
+            );
+            match inline_walk.overflow {
+                false -> inline_walk.complete,
+                true ->
+                    match |dynamic_buffer|::allocate_zeroed::<u64>(index_id +| 2u64) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
                             |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0);
                             false
                         },
                         |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
-                            mutable pending_buffer: |dynamic_buffer|::DynamicBuffer<bool8> = move buffer;
-                            let slice: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable pending_buffer);
-                            slice[index_id - 1] = true;
-                            let walk_succeeded: bool8 = walk(source, tables, resolved, typed, prepared, target, generation, index_id, slice, true, program);
-                            |dynamic_buffer|::release::<bool8>(move pending_buffer);
+                            mutable heap_stack: |dynamic_buffer|::DynamicBuffer<u64> = move buffer;
+                            let heap_slice: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable heap_stack);
+                            let can_resume: bool8 = inline_walk.count <= inline_stack.length && heap_slice.length >= 2u64 && inline_walk.count <= heap_slice.length - 2u64;
+                            let walk_succeeded: bool8 = match can_resume {
+                                false -> false,
+                                true -> {
+                                    copy_stack_prefix(@inline_stack[..], heap_slice, inline_walk.count, 0u64);
+                                    heap_slice[inline_walk.count] = inline_walk.overflow_first;
+                                    heap_slice[inline_walk.count + 1u64] = inline_walk.overflow_second;
+                                    let resumed: CollectWalk = walk_stack(
+                                        source,
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        target,
+                                        generation,
+                                        heap_slice,
+                                        inline_walk.count + 2u64,
+                                        inline_walk.complete,
+                                        inline_walk.fuel,
+                                        program
+                                    );
+                                    !resumed.overflow && resumed.complete
+                                }
+                            };
+                            |dynamic_buffer|::release::<u64>(move heap_stack);
                             walk_succeeded
                         }
                     }
@@ -2168,32 +2219,100 @@ public machine constrain(
         }
     };
     outcome
-}
 
-public machine walk(
-    source: @|spelling_pool|::StringPool,
-    tables: @|trees|::SyntaxTreeTables,
-    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
-    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
-    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
-    target: |pb_root|::Target,
-    generation: u32,
-    id: u64,
-    pending: @mutable [bool8],
-    complete: bool8,
-    program: @mutable |lowered_program|::LoweredProgram
-) -> bool8
-    requires id <= pending.length
-    terminates by id
-{
-    let outcome: bool8 = match id == 0 || !|lowered_program|::is_ok(program) {
-        true -> complete,
-        false -> {
-            let proved: bool8 = !pending[id - 1] || |pb_root|::collect(source, tables, resolved, typed, prepared, target, generation, id, pending, program);
-            walk(source, tables, resolved, typed, prepared, target, generation, id - 1, pending, complete && proved, program)
+    machine copy_stack_prefix(
+        src: @[u64],
+        dst: @mutable [u64],
+        count: u64,
+        pos: u64
+    )
+        requires pos <= count && count <= src.length && count <= dst.length
+        terminates by count - pos
+    {
+        match pos < count {
+            true -> {
+                dst[pos] = src[pos];
+            },
+            false -> {}
+        };
+        transition pos < count {
+            true -> copy_stack_prefix(src, dst, count, pos + 1u64),
+            false -> {}
         }
-    };
-    outcome
+    }
+
+    machine walk_stack(
+        source: @|spelling_pool|::StringPool,
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        target: |pb_root|::Target,
+        generation: u32,
+        stack: @mutable [u64],
+        count: u64,
+        complete: bool8,
+        remaining: u64,
+        program: @mutable |lowered_program|::LoweredProgram
+    ) -> CollectWalk
+        requires count <= stack.length
+        terminates by remaining
+    {
+        let outcome: CollectWalk = match {
+            count == 0u64 || !|lowered_program|::is_ok(program) -> CollectWalk { overflow: false, complete: complete, .. },
+            remaining == 0u64 -> CollectWalk { overflow: false, complete: false, .. },
+            _ -> {
+                let top: u64 = count - 1u64;
+                let id: u64 = stack[top];
+                let step: |pb_root|::CollectStep = |pb_root|::collect(source, tables, resolved, typed, prepared, target, generation, id, program);
+                match step.kind {
+                    |pb_root|::COLLECT_STEP_SPLIT -> {
+                        let low: u64 = match step.left <= step.right {
+                            true -> step.left,
+                            false -> step.right
+                        };
+                        let high: u64 = match step.left <= step.right {
+                            true -> step.right,
+                            false -> step.left
+                        };
+                        match stack.length >= 2u64 && top <= stack.length - 2u64 {
+                            false ->
+                                CollectWalk {
+                                    overflow: true,
+                                    complete: complete,
+                                    count: top,
+                                    fuel: remaining - 1u64,
+                                    overflow_first: low,
+                                    overflow_second: high
+                                },
+                            true -> {
+                                stack[top] = low;
+                                stack[top + 1u64] = high;
+                                walk_stack(
+                                    source,
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    target,
+                                    generation,
+                                    stack,
+                                    top + 2u64,
+                                    complete,
+                                    remaining - 1u64,
+                                    program
+                                )
+                            }
+                        }
+                    },
+                    |pb_root|::COLLECT_STEP_TRUE ->
+                        walk_stack(source, tables, resolved, typed, prepared, target, generation, stack, top, complete, remaining - 1u64, program),
+                    _ -> walk_stack(source, tables, resolved, typed, prepared, target, generation, stack, top, false, remaining - 1u64, program)
+                }
+            }
+        };
+        outcome
+    }
 }
 
 public machine mark_conjunction(

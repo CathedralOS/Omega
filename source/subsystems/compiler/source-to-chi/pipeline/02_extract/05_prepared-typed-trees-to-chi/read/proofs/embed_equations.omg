@@ -1079,7 +1079,12 @@ data PolyFrame [copy] {
     lhs: ParsedPoly;
 }
 
-const INLINE_POLY_STACK: u64 = 16u64;
+data PolyEvalOutcome [copy] {
+    poly: ParsedPoly;
+    overflow: bool8;
+}
+
+const INLINE_POLY_STACK: u64 = 64u64;
 
 machine parse_embed_poly(
     tables: @|trees|::SyntaxTreeTables,
@@ -1100,60 +1105,67 @@ machine parse_embed_poly(
     reaches |virtual_memory|::OsPageMemory
 {
     let need_stack: u64 = tables.expressions.count +| 1u64;
-    let outcome: ParsedPoly = match need_stack <= INLINE_POLY_STACK {
+    let saved_pending: u64 = program.pending_embed_terms.length;
+    mutable inline_stack: [PolyFrame; INLINE_POLY_STACK];
+    inline_stack[0] = PolyFrame { slot: root_slot, stage: 0u8, .. };
+    let inline_res: PolyEvalOutcome = eval_loop(
+        tables,
+        resolved,
+        typed,
+        prepared,
+        owner_is_machine,
+        machine_index,
+        is_postcondition,
+        record_sym,
+        record_subject,
+        generation,
+        embed_symbol,
+        @mutable inline_stack[..],
+        1u64,
+        ParsedPoly { valid: false, .. },
+        false,
+        fuel,
+        program
+    );
+    let outcome: ParsedPoly = match inline_res.overflow {
+        false -> inline_res.poly,
         true -> {
-            mutable stack: [PolyFrame; INLINE_POLY_STACK];
-            stack[0] = PolyFrame { slot: root_slot, stage: 0u8, .. };
-            eval_loop(
-                tables,
-                resolved,
-                typed,
-                prepared,
-                owner_is_machine,
-                machine_index,
-                is_postcondition,
-                record_sym,
-                record_subject,
-                generation,
-                embed_symbol,
-                @mutable stack[..],
-                1u64,
-                ParsedPoly { valid: false, .. },
-                false,
-                fuel,
-                program
-            )
-        },
-        false ->
+            |dynamic_buffer|::truncate::<|lowered_program|::EmbedMonomial>(@mutable program.pending_embed_terms, saved_pending);
             match |dynamic_buffer|::allocate_zeroed::<PolyFrame>(need_stack) {
                 |dynamic_buffer|::CreateOutcome::Failed -> ParsedPoly { valid: false, .. },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as stack_raw } -> {
                     mutable stack_buf: |dynamic_buffer|::DynamicBuffer<PolyFrame> = move stack_raw;
                     let stack_slice: @mutable [PolyFrame] = |dynamic_buffer|::as_mut_slice::<PolyFrame>(@mutable stack_buf);
-                    stack_slice[0] = PolyFrame { slot: root_slot, stage: 0u8, .. };
-                    let parsed: ParsedPoly = eval_loop(
-                        tables,
-                        resolved,
-                        typed,
-                        prepared,
-                        owner_is_machine,
-                        machine_index,
-                        is_postcondition,
-                        record_sym,
-                        record_subject,
-                        generation,
-                        embed_symbol,
-                        stack_slice,
-                        1u64,
-                        ParsedPoly { valid: false, .. },
-                        false,
-                        fuel,
-                        program
-                    );
+                    let parsed: ParsedPoly = match stack_slice.length > 0u64 {
+                        false -> ParsedPoly { valid: false, .. },
+                        true -> {
+                            stack_slice[0] = PolyFrame { slot: root_slot, stage: 0u8, .. };
+                            eval_loop(
+                                tables,
+                                resolved,
+                                typed,
+                                prepared,
+                                owner_is_machine,
+                                machine_index,
+                                is_postcondition,
+                                record_sym,
+                                record_subject,
+                                generation,
+                                embed_symbol,
+                                stack_slice,
+                                1u64,
+                                ParsedPoly { valid: false, .. },
+                                false,
+                                fuel,
+                                program
+                            ).poly
+                        }
+                    };
                     |dynamic_buffer|::release::<PolyFrame>(move stack_buf);
                     parsed
                 }
             }
+        }
     };
     outcome
 
@@ -1281,25 +1293,27 @@ machine parse_embed_poly(
         has_return: bool8,
         fuel: u64,
         program: @mutable |lowered_program|::LoweredProgram
-    ) -> ParsedPoly
+    ) -> PolyEvalOutcome
         requires top <= stack.length
         terminates by fuel
     {
         let invalid: ParsedPoly = ParsedPoly { valid: false, .. };
-        let outcome: ParsedPoly = match {
-            fuel == 0u64 -> invalid,
-            has_return && top == 0u64 -> returned,
+        let fail: PolyEvalOutcome = PolyEvalOutcome { poly: invalid, overflow: false };
+        let overflow: PolyEvalOutcome = PolyEvalOutcome { poly: invalid, overflow: true };
+        let outcome: PolyEvalOutcome = match {
+            fuel == 0u64 -> fail,
+            has_return && top == 0u64 -> PolyEvalOutcome { poly: returned, overflow: false },
             has_return -> {
                 let frame: PolyFrame = stack[top - 1u64];
                 match !returned.valid {
-                    true -> invalid,
+                    true -> fail,
                     false ->
                         match frame.stage == 1u8 {
                             true -> {
                                 stack[top - 1u64].stage = 2u8;
                                 stack[top - 1u64].lhs = returned;
                                 match top >= stack.length {
-                                    true -> invalid,
+                                    true -> overflow,
                                     false -> {
                                         stack[top] = PolyFrame { slot: frame.right_slot, stage: 0u8, .. };
                                         eval_loop(
@@ -1356,11 +1370,11 @@ machine parse_embed_poly(
                         }
                 }
             },
-            top == 0u64 -> invalid,
+            top == 0u64 -> fail,
             _ -> {
                 let slot: u64 = stack[top - 1u64].slot;
                 match slot >= tables.expressions.nodes.length || slot >= typed.expr_types.length {
-                    true -> invalid,
+                    true -> fail,
                     false -> {
                         let leaf: ParsedPoly = eval_leaf(
                             tables,
@@ -1399,28 +1413,32 @@ machine parse_embed_poly(
                                     program
                                 ),
                             false ->
-                                match top < stack.length && try_push_binary(tables, generation, slot, stack, top) {
-                                    true ->
-                                        eval_loop(
-                                            tables,
-                                            resolved,
-                                            typed,
-                                            prepared,
-                                            owner_is_machine,
-                                            machine_index,
-                                            is_postcondition,
-                                            record_sym,
-                                            record_subject,
-                                            generation,
-                                            embed_symbol,
-                                            stack,
-                                            top + 1u64,
-                                            invalid,
-                                            false,
-                                            fuel - 1u64,
-                                            program
-                                        ),
-                                    false -> invalid
+                                match top >= stack.length {
+                                    true -> overflow,
+                                    false ->
+                                        match try_push_binary(tables, generation, slot, stack, top) {
+                                            true ->
+                                                eval_loop(
+                                                    tables,
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    owner_is_machine,
+                                                    machine_index,
+                                                    is_postcondition,
+                                                    record_sym,
+                                                    record_subject,
+                                                    generation,
+                                                    embed_symbol,
+                                                    stack,
+                                                    top + 1u64,
+                                                    invalid,
+                                                    false,
+                                                    fuel - 1u64,
+                                                    program
+                                                ),
+                                            false -> fail
+                                        }
                                 }
                         }
                     }
@@ -3613,54 +3631,61 @@ machine parse_boundary_embed_poly(
     reaches |virtual_memory|::OsPageMemory
 {
     let need_stack: u64 = tables.expressions.count +| 1u64;
-    let outcome: ParsedPoly = match need_stack <= INLINE_POLY_STACK {
+    let saved_pending: u64 = program.pending_embed_terms.length;
+    mutable inline_stack: [PolyFrame; INLINE_POLY_STACK];
+    inline_stack[0] = PolyFrame { slot: root_slot, stage: 0u8, .. };
+    let inline_res: PolyEvalOutcome = eval_loop(
+        tables,
+        resolved,
+        typed,
+        prepared,
+        parameters,
+        member,
+        generation,
+        embed_symbol,
+        @mutable inline_stack[..],
+        1u64,
+        ParsedPoly { valid: false, .. },
+        false,
+        fuel,
+        program
+    );
+    let outcome: ParsedPoly = match inline_res.overflow {
+        false -> inline_res.poly,
         true -> {
-            mutable stack: [PolyFrame; INLINE_POLY_STACK];
-            stack[0] = PolyFrame { slot: root_slot, stage: 0u8, .. };
-            eval_loop(
-                tables,
-                resolved,
-                typed,
-                prepared,
-                parameters,
-                member,
-                generation,
-                embed_symbol,
-                @mutable stack[..],
-                1u64,
-                ParsedPoly { valid: false, .. },
-                false,
-                fuel,
-                program
-            )
-        },
-        false ->
+            |dynamic_buffer|::truncate::<|lowered_program|::EmbedMonomial>(@mutable program.pending_embed_terms, saved_pending);
             match |dynamic_buffer|::allocate_zeroed::<PolyFrame>(need_stack) {
                 |dynamic_buffer|::CreateOutcome::Failed -> ParsedPoly { valid: false, .. },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as stack_raw } -> {
                     mutable stack_buf: |dynamic_buffer|::DynamicBuffer<PolyFrame> = move stack_raw;
                     let stack_slice: @mutable [PolyFrame] = |dynamic_buffer|::as_mut_slice::<PolyFrame>(@mutable stack_buf);
-                    stack_slice[0] = PolyFrame { slot: root_slot, stage: 0u8, .. };
-                    let parsed: ParsedPoly = eval_loop(
-                        tables,
-                        resolved,
-                        typed,
-                        prepared,
-                        parameters,
-                        member,
-                        generation,
-                        embed_symbol,
-                        stack_slice,
-                        1u64,
-                        ParsedPoly { valid: false, .. },
-                        false,
-                        fuel,
-                        program
-                    );
+                    let parsed: ParsedPoly = match stack_slice.length > 0u64 {
+                        false -> ParsedPoly { valid: false, .. },
+                        true -> {
+                            stack_slice[0] = PolyFrame { slot: root_slot, stage: 0u8, .. };
+                            eval_loop(
+                                tables,
+                                resolved,
+                                typed,
+                                prepared,
+                                parameters,
+                                member,
+                                generation,
+                                embed_symbol,
+                                stack_slice,
+                                1u64,
+                                ParsedPoly { valid: false, .. },
+                                false,
+                                fuel,
+                                program
+                            ).poly
+                        }
+                    };
                     |dynamic_buffer|::release::<PolyFrame>(move stack_buf);
                     parsed
                 }
             }
+        }
     };
     outcome
 
@@ -3835,25 +3860,27 @@ machine parse_boundary_embed_poly(
         has_return: bool8,
         fuel: u64,
         program: @mutable |lowered_program|::LoweredProgram
-    ) -> ParsedPoly
+    ) -> PolyEvalOutcome
         requires top <= stack.length
         terminates by fuel
     {
         let invalid: ParsedPoly = ParsedPoly { valid: false, .. };
-        let outcome: ParsedPoly = match {
-            fuel == 0u64 -> invalid,
-            has_return && top == 0u64 -> returned,
+        let fail: PolyEvalOutcome = PolyEvalOutcome { poly: invalid, overflow: false };
+        let overflow: PolyEvalOutcome = PolyEvalOutcome { poly: invalid, overflow: true };
+        let outcome: PolyEvalOutcome = match {
+            fuel == 0u64 -> fail,
+            has_return && top == 0u64 -> PolyEvalOutcome { poly: returned, overflow: false },
             has_return -> {
                 let frame: PolyFrame = stack[top - 1u64];
                 match !returned.valid {
-                    true -> invalid,
+                    true -> fail,
                     false ->
                         match frame.stage == 1u8 {
                             true -> {
                                 stack[top - 1u64].stage = 2u8;
                                 stack[top - 1u64].lhs = returned;
                                 match top >= stack.length {
-                                    true -> invalid,
+                                    true -> overflow,
                                     false -> {
                                         stack[top] = PolyFrame { slot: frame.right_slot, stage: 0u8, .. };
                                         eval_loop(
@@ -3904,11 +3931,11 @@ machine parse_boundary_embed_poly(
                         }
                 }
             },
-            top == 0u64 -> invalid,
+            top == 0u64 -> fail,
             _ -> {
                 let slot: u64 = stack[top - 1u64].slot;
                 match slot >= tables.expressions.nodes.length || slot >= typed.expr_types.length {
-                    true -> invalid,
+                    true -> fail,
                     false -> {
                         let leaf: ParsedPoly = eval_leaf(tables, resolved, typed, prepared, parameters, member, generation, embed_symbol, slot, program);
                         match leaf.valid {
@@ -3930,25 +3957,29 @@ machine parse_boundary_embed_poly(
                                     program
                                 ),
                             false ->
-                                match top < stack.length && try_push_binary(tables, typed, generation, slot, stack, top) {
-                                    true ->
-                                        eval_loop(
-                                            tables,
-                                            resolved,
-                                            typed,
-                                            prepared,
-                                            parameters,
-                                            member,
-                                            generation,
-                                            embed_symbol,
-                                            stack,
-                                            top + 1u64,
-                                            invalid,
-                                            false,
-                                            fuel - 1u64,
-                                            program
-                                        ),
-                                    false -> invalid
+                                match top >= stack.length {
+                                    true -> overflow,
+                                    false ->
+                                        match try_push_binary(tables, typed, generation, slot, stack, top) {
+                                            true ->
+                                                eval_loop(
+                                                    tables,
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    parameters,
+                                                    member,
+                                                    generation,
+                                                    embed_symbol,
+                                                    stack,
+                                                    top + 1u64,
+                                                    invalid,
+                                                    false,
+                                                    fuel - 1u64,
+                                                    program
+                                                ),
+                                            false -> fail
+                                        }
                                 }
                         }
                     }
@@ -4397,52 +4428,83 @@ public machine retain_boundary_embed_disjunction(
 {
     let next_clause: u64 = program.boundary_embed_equation_count +| 1u64;
     let stack_cap: u64 = tables.expressions.count +| 1u64;
+    let saved_eqs: u64 = program.boundary_embed_equation_count;
+    let saved_terms: u64 = program.embed_terms.length;
     let outcome: bool8 = match member == 0u32 || root_slot >= tables.expressions.nodes.length || next_clause > 4294967294u64 {
         true -> false,
-        false ->
-            match |dynamic_buffer|::allocate_zeroed::<u64>(stack_cap) {
-                |dynamic_buffer|::CreateOutcome::Failed -> false,
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as or_raw } -> {
-                    mutable or_buf: |dynamic_buffer|::DynamicBuffer<u64> = move or_raw;
+        false -> {
+            mutable inline_or: [u64; 64];
+            mutable inline_and: [u64; 64];
+            inline_or[0] = root_slot;
+            let inline_status: u8 = drain_or(
+                tables,
+                resolved,
+                typed,
+                prepared,
+                parameters,
+                member,
+                next_clause as u32,
+                generation,
+                @mutable inline_or[..],
+                1u64,
+                @mutable inline_and[..],
+                1u32,
+                0u32,
+                (tables.expressions.count +| 1u64) *| 2u64,
+                program
+            );
+            match inline_status {
+                1u8 -> true,
+                0u8 -> false,
+                _ -> {
+                    program.boundary_embed_equation_count = saved_eqs;
+                    |dynamic_buffer|::truncate::<|lowered_program|::EmbedMonomial>(@mutable program.embed_terms, saved_terms);
                     match |dynamic_buffer|::allocate_zeroed::<u64>(stack_cap) {
-                        |dynamic_buffer|::CreateOutcome::Failed -> {
-                            |dynamic_buffer|::release::<u64>(move or_buf);
-                            false
-                        },
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as and_raw } -> {
-                            mutable and_buf: |dynamic_buffer|::DynamicBuffer<u64> = move and_raw;
-                            let or_slice: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable or_buf);
-                            let and_slice: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable and_buf);
-                            let result_ok: bool8 = match or_slice.length > 0u64 {
-                                false -> false,
-                                true -> {
-                                    or_slice[0] = root_slot;
-                                    drain_or(
-                                        tables,
-                                        resolved,
-                                        typed,
-                                        prepared,
-                                        parameters,
-                                        member,
-                                        next_clause as u32,
-                                        generation,
-                                        or_slice,
-                                        1u64,
-                                        and_slice,
-                                        1u32,
-                                        0u32,
-                                        (tables.expressions.count +| 1u64) *| 2u64,
-                                        program
-                                    )
+                        |dynamic_buffer|::CreateOutcome::Failed -> false,
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as or_raw } -> {
+                            mutable or_buf: |dynamic_buffer|::DynamicBuffer<u64> = move or_raw;
+                            match |dynamic_buffer|::allocate_zeroed::<u64>(stack_cap) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u64>(move or_buf);
+                                    false
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as and_raw } -> {
+                                    mutable and_buf: |dynamic_buffer|::DynamicBuffer<u64> = move and_raw;
+                                    let or_slice: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable or_buf);
+                                    let and_slice: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable and_buf);
+                                    let result_ok: bool8 = match or_slice.length > 0u64 {
+                                        false -> false,
+                                        true -> {
+                                            or_slice[0] = root_slot;
+                                            drain_or(
+                                                tables,
+                                                resolved,
+                                                typed,
+                                                prepared,
+                                                parameters,
+                                                member,
+                                                next_clause as u32,
+                                                generation,
+                                                or_slice,
+                                                1u64,
+                                                and_slice,
+                                                1u32,
+                                                0u32,
+                                                (tables.expressions.count +| 1u64) *| 2u64,
+                                                program
+                                            ) == 1u8
+                                        }
+                                    };
+                                    |dynamic_buffer|::release::<u64>(move and_buf);
+                                    |dynamic_buffer|::release::<u64>(move or_buf);
+                                    result_ok
                                 }
-                            };
-                            |dynamic_buffer|::release::<u64>(move and_buf);
-                            |dynamic_buffer|::release::<u64>(move or_buf);
-                            result_ok
+                            }
                         }
                     }
                 }
             }
+        }
     };
     outcome
 
@@ -4486,27 +4548,32 @@ public machine retain_boundary_embed_disjunction(
         lowered_count: u64,
         fuel: u64,
         program: @mutable |lowered_program|::LoweredProgram
-    ) -> bool8
+    ) -> u8
         requires top <= and_stack.length
         terminates by fuel
     {
-        let outcome: bool8 = match {
-            top == 0u64 -> lowered_count > 0u64,
-            fuel == 0u64 -> false,
+        let outcome: u8 = match {
+            top == 0u64 ->
+                match lowered_count > 0u64 {
+                    true -> 1u8,
+                    false -> 0u8
+                },
+            fuel == 0u64 -> 0u8,
             _ -> {
                 let slot: u64 = and_stack[top - 1u64];
                 let popped: u64 = top - 1u64;
                 match slot >= tables.expressions.nodes.length {
-                    true -> false,
+                    true -> 0u8,
                     false ->
                         match |exprs|::expr_nodes_get(@tables.expressions, slot) {
                             |exprs|::ExpressionNode::Binary { expression } if !expression.negation && (expression.operator in |exprs|::BinaryOperator::And) -> {
                                 let left_idx: u64 = expression.left.arena_index as u64;
                                 let right_idx: u64 = expression.right.arena_index as u64;
-                                match expression.left.generation == generation && expression.right.generation == generation && left_idx > 0u64
-                                        && right_idx > 0u64 && left_idx <= slot && right_idx <= slot && and_stack.length >= 2u64 && popped <= and_stack.length - 2u64 {
-                                    false -> false,
-                                    true -> {
+                                match {
+                                    expression.left.generation != generation || expression.right.generation != generation || left_idx == 0u64 || right_idx == 0u64 || left_idx > slot || right_idx > slot ->
+                                        0u8,
+                                    and_stack.length < 2u64 || popped > and_stack.length - 2u64 -> 2u8,
+                                    _ -> {
                                         and_stack[popped] = right_idx - 1u64;
                                         and_stack[popped + 1u64] = left_idx - 1u64;
                                         drain_and(
@@ -4548,7 +4615,7 @@ public machine retain_boundary_embed_disjunction(
                                     program
                                 );
                                 match ok {
-                                    false -> false,
+                                    false -> 0u8,
                                     true ->
                                         drain_and(
                                             tables,
@@ -4582,7 +4649,7 @@ public machine retain_boundary_embed_disjunction(
                                         slot,
                                         program
                                     ) {
-                                    false -> false,
+                                    false -> 0u8,
                                     true ->
                                         drain_and(
                                             tables,
@@ -4624,27 +4691,32 @@ public machine retain_boundary_embed_disjunction(
         valid_branches: u32,
         fuel: u64,
         program: @mutable |lowered_program|::LoweredProgram
-    ) -> bool8
+    ) -> u8
         requires top <= or_stack.length
         terminates by fuel
     {
-        let outcome: bool8 = match {
-            top == 0u64 -> valid_branches > 0u32,
-            fuel == 0u64 || next_branch >= 4294967294u32 -> false,
+        let outcome: u8 = match {
+            top == 0u64 ->
+                match valid_branches > 0u32 {
+                    true -> 1u8,
+                    false -> 0u8
+                },
+            fuel == 0u64 || next_branch >= 4294967294u32 -> 0u8,
             _ -> {
                 let slot: u64 = or_stack[top - 1u64];
                 let popped: u64 = top - 1u64;
                 match slot >= tables.expressions.nodes.length {
-                    true -> false,
+                    true -> 0u8,
                     false ->
                         match |exprs|::expr_nodes_get(@tables.expressions, slot) {
                             |exprs|::ExpressionNode::Binary { expression } if !expression.negation && (expression.operator in |exprs|::BinaryOperator::Or) -> {
                                 let left_idx: u64 = expression.left.arena_index as u64;
                                 let right_idx: u64 = expression.right.arena_index as u64;
-                                match expression.left.generation == generation && expression.right.generation == generation && left_idx > 0u64
-                                        && right_idx > 0u64 && left_idx <= slot && right_idx <= slot && or_stack.length >= 2u64 && popped <= or_stack.length - 2u64 {
-                                    false -> false,
-                                    true -> {
+                                match {
+                                    expression.left.generation != generation || expression.right.generation != generation || left_idx == 0u64 || right_idx == 0u64 || left_idx > slot || right_idx > slot ->
+                                        0u8,
+                                    or_stack.length < 2u64 || popped > or_stack.length - 2u64 -> 2u8,
+                                    _ -> {
                                         or_stack[popped] = right_idx - 1u64;
                                         or_stack[popped + 1u64] = left_idx - 1u64;
                                         drain_or(
@@ -4668,8 +4740,8 @@ public machine retain_boundary_embed_disjunction(
                                 }
                             },
                             _ -> {
-                                let branch_ok: bool8 = match and_stack.length > 0u64 {
-                                    false -> false,
+                                let branch_status: u8 = match and_stack.length > 0u64 {
+                                    false -> 2u8,
                                     true -> {
                                         and_stack[0] = slot;
                                         drain_and(
@@ -4690,8 +4762,9 @@ public machine retain_boundary_embed_disjunction(
                                         )
                                     }
                                 };
-                                match branch_ok {
-                                    true ->
+                                match branch_status {
+                                    2u8 -> 2u8,
+                                    1u8 ->
                                         drain_or(
                                             tables,
                                             resolved,
@@ -4709,7 +4782,7 @@ public machine retain_boundary_embed_disjunction(
                                             fuel - 1u64,
                                             program
                                         ),
-                                    false -> {
+                                    _ -> {
                                         poison_branch(member, clause_id, next_branch, program);
                                         drain_or(
                                             tables,

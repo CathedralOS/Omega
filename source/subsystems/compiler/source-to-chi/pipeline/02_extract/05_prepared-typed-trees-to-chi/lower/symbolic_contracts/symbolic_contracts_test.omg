@@ -7405,3 +7405,118 @@ public machine test_value_generic_param_scope_binding_twins()
     |typed_side|::typed_syntax_side_table_release(move typed);
     |resolved_side|::resolved_syntax_side_table_release(move resolved);
 }
+
+// Positive + fail-closed negative twins for wave-scoped scratch reuse and
+// >64 KiB high-water trimming across `ClauseScope` and `SymbolicContractScratch`.
+public machine test_scratch_high_water_trim_and_hoisted_scope_reuse_twins()
+    satisfies SymbolicContractsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable scope: |sc|::ClauseScope = match |sc|::clause_scope_create() {
+        |sc|::ClauseScopeCreateOutcome::Ok { scope as created } -> move created,
+        |sc|::ClauseScopeCreateOutcome::Failed -> {
+            crash Trap;
+        }
+    };
+    mutable scratch: |sc|::SymbolicContractScratch = match |sc|::symbolic_contract_scratch_create() {
+        |sc|::SymbolicContractScratchCreateOutcome::Ok { scratch as created } -> move created,
+        |sc|::SymbolicContractScratchCreateOutcome::Failed -> {
+            |sc|::clause_scope_release(move scope);
+            crash Trap;
+        }
+    };
+
+    // Load a catalog-wide predicate summary once and verify `clause_scope_trim_high_water`
+    // and `clause_scope_reset_per_machine` preserve it across machine boundaries.
+    let summaries: [|lowered_program|::PredicateSummary; 1] = [|lowered_program|::PredicateSummary { machine_symbol: 99u32, kind: |lowered_program|::PRED_KIND_BOOL_PARAM,.. }];
+    assert_true(|sc|::clause_scope_load_predicate_summaries(@mutable scope, @summaries[..]));
+
+    // Positive twin 1: <= 64 KiB buffers stay hot after trim (`capacity > 0`), lengths reset to 0.
+    push_bindings(@mutable scope, 12u32, 0u32);
+    assert_true(scope.bindings.length == 12u64);
+    |sc|::clause_scope_trim_high_water(@mutable scope);
+    assert_true(scope.bindings.length == 0u64);
+    assert_true(|dynamic_buffer|::capacity::<|sc|::ClauseBindingRow>(@scope.bindings) > 0u64);
+    assert_true(scope.predicate_summaries.length == 1u64);
+    // Negative twin: stale binding from prior machine must NOT survive trim.
+    assert_true(!|sc|::clause_scope_lookup_symbol(@scope, 1u32).found);
+
+    // Positive twin 2: > 64 KiB spike (`> 1024` bindings, `> 2048` path segments) shrinks back to capacity 0
+    // while preserving catalog-wide tables.
+    push_bindings(@mutable scope, 1200u32, 0u32);
+    assert_true(|dynamic_buffer|::resize_zeroed_in_place::<|sa|::PathSegmentRow>(@mutable scope.substitutions.path_segments, 2200u64));
+    assert_true(|dynamic_buffer|::capacity::<|sc|::ClauseBindingRow>(@scope.bindings) > 1024u64);
+    assert_true(|dynamic_buffer|::capacity::<|sa|::PathSegmentRow>(@scope.substitutions.path_segments) > 2048u64);
+    |sc|::clause_scope_trim_high_water(@mutable scope);
+    assert_true(scope.bindings.length == 0u64 && |dynamic_buffer|::capacity::<|sc|::ClauseBindingRow>(@scope.bindings) == 0u64);
+    assert_true(scope.substitutions.path_segments.length == 0u64 && |dynamic_buffer|::capacity::<|sa|::PathSegmentRow>(@scope.substitutions.path_segments) == 0u64);
+    assert_true(scope.predicate_summaries.length == 1u64);
+
+    // Positive twin 3: clean reuse after trim + `clause_scope_reset_per_machine` fail-closed reset.
+    |sc|::clause_scope_reset_per_machine(@mutable scope, |sc|::CLAUSE_OWNER_MACHINE_ENSURES, 42u32, 1u32);
+    assert_true(scope.allow_result && scope.allow_old && scope.owner_symbol == 42u32 && scope.predicate_summaries.length == 1u64);
+    assert_true(|sc|::clause_scope_bind(
+        @mutable scope,
+        |sc|::ClauseBindingRow {
+            symbol_id: 77u32,
+            place_id: 77u32,
+            type_id: |typed_side|::TYPE_U64,
+            param_position: 0u32,
+            is_result: true,
+            is_self: false,
+            is_mutable: false
+        }
+    ));
+    assert_true(|sc|::clause_scope_lookup_symbol(@scope, 77u32).found && scope.result_symbol == 77u32);
+    |sc|::clause_scope_reset_per_machine(@mutable scope, |sc|::CLAUSE_OWNER_MACHINE_REQUIRES, 43u32, 1u32);
+    assert_true(!|sc|::clause_scope_lookup_symbol(@scope, 77u32).found && scope.result_symbol == 0u32 && !scope.allow_result && !scope.allow_old);
+
+    // Positive twin 4: `SymbolicContractScratch` keeps <= 64 KiB hot and trims > 64 KiB spikes.
+    assert_true(|dynamic_buffer|::resize_zeroed_in_place::<u32>(@mutable scratch.prop_members, 32u64));
+    assert_true(|dynamic_buffer|::resize_zeroed_in_place::<|sa|::PathSegmentRow>(@mutable scratch.path_segments, 2100u64));
+    assert_true(|dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable scratch.wide_limbs, 8300u64));
+    |sc|::symbolic_contract_scratch_trim_high_water(@mutable scratch);
+    assert_true(scratch.prop_members.length == 0u64 && |dynamic_buffer|::capacity::<u32>(@scratch.prop_members) > 0u64);
+    assert_true(scratch.path_segments.length == 0u64 && |dynamic_buffer|::capacity::<|sa|::PathSegmentRow>(@scratch.path_segments) == 0u64);
+    assert_true(scratch.wide_limbs.length == 0u64 && |dynamic_buffer|::capacity::<u64>(@scratch.wide_limbs) == 0u64);
+    // Reuse trimmed buffer cleanly.
+    assert_true(|dynamic_buffer|::push_in_place::<u64>(@mutable scratch.wide_limbs, 12345u64));
+    assert_true(scratch.wide_limbs.length == 1u64);
+
+    |sc|::symbolic_contract_scratch_release(move scratch);
+    |sc|::clause_scope_release(move scope);
+
+    machine push_bindings(
+        target_scope: @mutable |sc|::ClauseScope,
+        total: u32,
+        cursor: u32
+    )
+        requires cursor <= total
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        terminates by total - cursor
+    {
+        match cursor < total {
+            true -> {
+                assert_true(|sc|::clause_scope_bind(
+                    target_scope,
+                    |sc|::ClauseBindingRow {
+                        symbol_id: cursor +| 1u32,
+                        place_id: cursor +| 1u32,
+                        type_id: |typed_side|::TYPE_U64,
+                        param_position: cursor,
+                        is_result: false,
+                        is_self: false,
+                        is_mutable: false
+                    }
+                ));
+            },
+            false -> {}
+        };
+        transition cursor < total {
+            true -> push_bindings(target_scope, total, cursor + 1u32),
+            false -> {}
+        }
+    }
+}

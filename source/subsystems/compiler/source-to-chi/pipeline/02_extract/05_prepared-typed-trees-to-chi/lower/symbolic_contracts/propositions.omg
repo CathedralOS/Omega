@@ -797,6 +797,59 @@ machine lookup_scope_domain_pred(
     }
 }
 
+const INLINE_PATH_SEGS: u64 = 32u64;
+
+machine copy_arena_path_segs_into(
+    arena: @|sa|::SymbolicPropArena,
+    start: u32,
+    len: u32,
+    pos: u32,
+    dst: @mutable [|sa|::PathSegmentRow],
+    out_base: u64
+) -> bool8
+    requires pos <= len && out_base <= dst.length && (len as u64) <= dst.length - out_base
+    reaches none
+    terminates by len - pos
+{
+    let r: bool8 = match pos == len {
+        true -> true,
+        false -> {
+            let idx: u64 = (start as u64) +| (pos as u64);
+            let dst_idx: u64 = out_base +| (pos as u64);
+            let segs: @[|sa|::PathSegmentRow] = |dynamic_buffer|::as_slice::<|sa|::PathSegmentRow>(@arena.scalars.path_segments);
+            match idx < segs.length && dst_idx < dst.length {
+                false -> false,
+                true -> {
+                    dst[dst_idx] = segs[idx];
+                    copy_arena_path_segs_into(arena, start, len, pos + 1u32, dst, out_base)
+                }
+            }
+        }
+    };
+    r
+}
+
+machine copy_slice_path_segs_into(
+    src: @[|sa|::PathSegmentRow],
+    pos: u64,
+    dst: @mutable [|sa|::PathSegmentRow]
+)
+    requires pos <= src.length && src.length <= dst.length
+    reaches none
+    terminates by src.length - pos
+{
+    match pos < src.length {
+        true -> {
+            dst[pos] = src[pos];
+        },
+        false -> {}
+    };
+    transition pos < src.length {
+        true -> copy_slice_path_segs_into(src, pos + 1u64, dst),
+        false -> {}
+    }
+}
+
 machine copy_arena_path_segs(
     arena: @|sa|::SymbolicPropArena,
     start: u32,
@@ -945,20 +998,21 @@ machine subst_domain_scalar_in_arena(
                                         let clk: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(@$arena, n.a);
                                         let rebuilt: u32 = match !clk.found || clk.row.primary_id != (binder_place as u64) || rep_root_place == 0u64 {
                                             true -> tid,
-                                            false ->
-                                                match |dynamic_buffer|::allocate::<|sa|::PathSegmentRow>(rep_segs.length +| (clk.row.span_len as u64)) {
-                                                    |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
-                                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as seg_buf_init } -> {
-                                                        mutable seg_buf: |dynamic_buffer|::DynamicBuffer<|sa|::PathSegmentRow> = move seg_buf_init;
-                                                        let ok1: bool8 = copy_slice_path_segs(rep_segs, 0u64, @mutable seg_buf);
-                                                        let ok2: bool8 = ok1 && copy_arena_path_segs(
+                                            false -> {
+                                                let total_segs: u64 = rep_segs.length +| (clk.row.span_len as u64);
+                                                match total_segs <= INLINE_PATH_SEGS && (clk.row.span_len as u64) <= total_segs && rep_segs.length <= total_segs - (clk.row.span_len as u64) {
+                                                    true -> {
+                                                        mutable inline_segs: [|sa|::PathSegmentRow; INLINE_PATH_SEGS];
+                                                        copy_slice_path_segs_into(rep_segs, 0u64, @mutable inline_segs[..]);
+                                                        let ok_in: bool8 = copy_arena_path_segs_into(
                                                             @$arena,
                                                             clk.row.span_start,
                                                             clk.row.span_len,
                                                             0u32,
-                                                            @mutable seg_buf
+                                                            @mutable inline_segs[..],
+                                                            rep_segs.length
                                                         );
-                                                        let rid: u32 = match ok2 {
+                                                        match ok_in {
                                                             false -> |sa|::SYMBOLIC_NONE,
                                                             true ->
                                                                 |sa|::symbolic_arena_intern_scalar_field_or_extent(
@@ -968,13 +1022,42 @@ machine subst_domain_scalar_in_arena(
                                                                     clk.row.aux_tag,
                                                                     rep_root_place,
                                                                     clk.row.secondary_id,
-                                                                    |dynamic_buffer|::as_slice::<|sa|::PathSegmentRow>(@seg_buf)
+                                                                    @inline_segs[..total_segs]
                                                                 )
-                                                        };
-                                                        |dynamic_buffer|::release::<|sa|::PathSegmentRow>(move seg_buf);
-                                                        rid
-                                                    }
+                                                        }
+                                                    },
+                                                    false ->
+                                                        match |dynamic_buffer|::allocate::<|sa|::PathSegmentRow>(total_segs) {
+                                                            |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
+                                                            |dynamic_buffer|::CreateOutcome::Ok { buffer as seg_buf_init } -> {
+                                                                mutable seg_buf: |dynamic_buffer|::DynamicBuffer<|sa|::PathSegmentRow> = move seg_buf_init;
+                                                                let ok1: bool8 = copy_slice_path_segs(rep_segs, 0u64, @mutable seg_buf);
+                                                                let ok2: bool8 = ok1 && copy_arena_path_segs(
+                                                                    @$arena,
+                                                                    clk.row.span_start,
+                                                                    clk.row.span_len,
+                                                                    0u32,
+                                                                    @mutable seg_buf
+                                                                );
+                                                                let rid: u32 = match ok2 {
+                                                                    false -> |sa|::SYMBOLIC_NONE,
+                                                                    true ->
+                                                                        |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                                                                            arena,
+                                                                            n.kind,
+                                                                            clk.row.sub_tag,
+                                                                            clk.row.aux_tag,
+                                                                            rep_root_place,
+                                                                            clk.row.secondary_id,
+                                                                            |dynamic_buffer|::as_slice::<|sa|::PathSegmentRow>(@seg_buf)
+                                                                        )
+                                                                };
+                                                                |dynamic_buffer|::release::<|sa|::PathSegmentRow>(move seg_buf);
+                                                                rid
+                                                            }
+                                                        }
                                                 }
+                                            }
                                         };
                                         match rebuilt == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, rebuilt) {
                                             true -> |sa|::SYMBOLIC_NONE,
@@ -1211,27 +1294,41 @@ machine subst_float_field_in_arena(
     let lk: |sa|::FloatFieldLookup = |sa|::symbolic_arena_get_float_field(@$arena, field_id);
     let outcome: u32 = match !lk.found || lk.row.root_place != (binder_place as u64) || rep_root_place == 0u64 {
         true -> field_id,
-        false ->
-            match |dynamic_buffer|::allocate::<|sa|::PathSegmentRow>(rep_segs.length +| (lk.row.path_len as u64)) {
-                |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as fbuf_init } -> {
-                    mutable fbuf: |dynamic_buffer|::DynamicBuffer<|sa|::PathSegmentRow> = move fbuf_init;
-                    let ok1: bool8 = copy_slice_path_segs(rep_segs, 0u64, @mutable fbuf);
-                    let ok2: bool8 = ok1 && copy_arena_path_segs(@$arena, lk.row.path_start, lk.row.path_len, 0u32, @mutable fbuf);
-                    let fid: u32 = match ok2 {
+        false -> {
+            let total_segs: u64 = rep_segs.length +| (lk.row.path_len as u64);
+            match total_segs <= INLINE_PATH_SEGS && (lk.row.path_len as u64) <= total_segs && rep_segs.length <= total_segs - (lk.row.path_len as u64) {
+                true -> {
+                    mutable inline_segs: [|sa|::PathSegmentRow; INLINE_PATH_SEGS];
+                    copy_slice_path_segs_into(rep_segs, 0u64, @mutable inline_segs[..]);
+                    let ok_in: bool8 = copy_arena_path_segs_into(@$arena, lk.row.path_start, lk.row.path_len, 0u32, @mutable inline_segs[..], rep_segs.length);
+                    match ok_in {
                         false -> |sa|::SYMBOLIC_NONE,
-                        true ->
-                            |sa|::symbolic_arena_intern_float_field(
-                                arena,
-                                lk.row.version,
-                                rep_root_place,
-                                |dynamic_buffer|::as_slice::<|sa|::PathSegmentRow>(@fbuf)
-                            )
-                    };
-                    |dynamic_buffer|::release::<|sa|::PathSegmentRow>(move fbuf);
-                    fid
-                }
+                        true -> |sa|::symbolic_arena_intern_float_field(arena, lk.row.version, rep_root_place, @inline_segs[..total_segs])
+                    }
+                },
+                false ->
+                    match |dynamic_buffer|::allocate::<|sa|::PathSegmentRow>(total_segs) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as fbuf_init } -> {
+                            mutable fbuf: |dynamic_buffer|::DynamicBuffer<|sa|::PathSegmentRow> = move fbuf_init;
+                            let ok1: bool8 = copy_slice_path_segs(rep_segs, 0u64, @mutable fbuf);
+                            let ok2: bool8 = ok1 && copy_arena_path_segs(@$arena, lk.row.path_start, lk.row.path_len, 0u32, @mutable fbuf);
+                            let fid: u32 = match ok2 {
+                                false -> |sa|::SYMBOLIC_NONE,
+                                true ->
+                                    |sa|::symbolic_arena_intern_float_field(
+                                        arena,
+                                        lk.row.version,
+                                        rep_root_place,
+                                        |dynamic_buffer|::as_slice::<|sa|::PathSegmentRow>(@fbuf)
+                                    )
+                            };
+                            |dynamic_buffer|::release::<|sa|::PathSegmentRow>(move fbuf);
+                            fid
+                        }
+                    }
             }
+        }
     };
     outcome
 }
@@ -1399,41 +1496,65 @@ machine subst_domain_prop_in_arena(
                                         let cs: |sa|::CaseSubjectLookup = |sa|::symbolic_arena_get_case_subject(@$arena, p.a);
                                         let built: u32 = match !cs.found || cs.row.root_place != (binder_place as u64) || rep_root_place == 0u64 {
                                             true -> arg,
-                                            false ->
-                                                match |dynamic_buffer|::allocate::<|sa|::PathSegmentRow>(rep_segs.length +| (cs.row.path_len as u64)) {
-                                                    |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
-                                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as cbuf_init } -> {
-                                                        mutable cbuf: |dynamic_buffer|::DynamicBuffer<|sa|::PathSegmentRow> = move cbuf_init;
-                                                        let ok1: bool8 = copy_slice_path_segs(rep_segs, 0u64, @mutable cbuf);
-                                                        let ok2: bool8 = ok1 && copy_arena_path_segs(
+                                            false -> {
+                                                let total_segs: u64 = rep_segs.length +| (cs.row.path_len as u64);
+                                                let nsubj: u32 = match total_segs <= INLINE_PATH_SEGS && (cs.row.path_len as u64) <= total_segs
+                                                        && rep_segs.length <= total_segs - (cs.row.path_len as u64) {
+                                                    true -> {
+                                                        mutable inline_segs: [|sa|::PathSegmentRow; INLINE_PATH_SEGS];
+                                                        copy_slice_path_segs_into(rep_segs, 0u64, @mutable inline_segs[..]);
+                                                        let ok_in: bool8 = copy_arena_path_segs_into(
                                                             @$arena,
                                                             cs.row.path_start,
                                                             cs.row.path_len,
                                                             0u32,
-                                                            @mutable cbuf
+                                                            @mutable inline_segs[..],
+                                                            rep_segs.length
                                                         );
-                                                        let nsubj: u32 = match ok2 {
+                                                        match ok_in {
                                                             true ->
                                                                 |sa|::symbolic_arena_intern_case_subject_versioned(
                                                                     arena,
                                                                     cs.row.version,
                                                                     rep_root_place,
-                                                                    |dynamic_buffer|::as_slice::<|sa|::PathSegmentRow>(@cbuf)
+                                                                    @inline_segs[..total_segs]
                                                                 ),
                                                             false -> |sa|::SYMBOLIC_NONE
-                                                        };
-                                                        |dynamic_buffer|::release::<|sa|::PathSegmentRow>(move cbuf);
-                                                        match nsubj == |sa|::SYMBOLIC_NONE {
-                                                            true -> |sa|::SYMBOLIC_NONE,
-                                                            false ->
-                                                                |sa|::symbolic_arena_intern_case_membership(
-                                                                    arena,
-                                                                    nsubj,
-                                                                    (p.b as u64) | ((p.aux as u64) << 32u64)
-                                                                )
                                                         }
-                                                    }
+                                                    },
+                                                    false ->
+                                                        match |dynamic_buffer|::allocate::<|sa|::PathSegmentRow>(total_segs) {
+                                                            |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
+                                                            |dynamic_buffer|::CreateOutcome::Ok { buffer as cbuf_init } -> {
+                                                                mutable cbuf: |dynamic_buffer|::DynamicBuffer<|sa|::PathSegmentRow> = move cbuf_init;
+                                                                let ok1: bool8 = copy_slice_path_segs(rep_segs, 0u64, @mutable cbuf);
+                                                                let ok2: bool8 = ok1 && copy_arena_path_segs(
+                                                                    @$arena,
+                                                                    cs.row.path_start,
+                                                                    cs.row.path_len,
+                                                                    0u32,
+                                                                    @mutable cbuf
+                                                                );
+                                                                let sub: u32 = match ok2 {
+                                                                    true ->
+                                                                        |sa|::symbolic_arena_intern_case_subject_versioned(
+                                                                            arena,
+                                                                            cs.row.version,
+                                                                            rep_root_place,
+                                                                            |dynamic_buffer|::as_slice::<|sa|::PathSegmentRow>(@cbuf)
+                                                                        ),
+                                                                    false -> |sa|::SYMBOLIC_NONE
+                                                                };
+                                                                |dynamic_buffer|::release::<|sa|::PathSegmentRow>(move cbuf);
+                                                                sub
+                                                            }
+                                                        }
+                                                };
+                                                match nsubj == |sa|::SYMBOLIC_NONE {
+                                                    true -> |sa|::SYMBOLIC_NONE,
+                                                    false -> |sa|::symbolic_arena_intern_case_membership(arena, nsubj, (p.b as u64) | ((p.aux as u64) << 32u64))
                                                 }
+                                            }
                                         };
                                         match built == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, built) {
                                             true -> |sa|::SYMBOLIC_NONE,
@@ -5418,19 +5539,20 @@ machine remap_scalar_params_in_arena(
                                                 let new_place: u64 = remap_place_id_u64(clk.row.primary_id, from_syms, to_places);
                                                 match new_place == clk.row.primary_id {
                                                     true -> tid,
-                                                    false ->
-                                                        match |dynamic_buffer|::allocate::<|sa|::PathSegmentRow>(clk.row.span_len as u64) {
-                                                            |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
-                                                            |dynamic_buffer|::CreateOutcome::Ok { buffer as seg_buf_init } -> {
-                                                                mutable seg_buf: |dynamic_buffer|::DynamicBuffer<|sa|::PathSegmentRow> = move seg_buf_init;
-                                                                let ok_copy: bool8 = copy_arena_path_segs(
+                                                    false -> {
+                                                        let seg_len: u64 = clk.row.span_len as u64;
+                                                        match seg_len <= INLINE_PATH_SEGS {
+                                                            true -> {
+                                                                mutable inline_segs: [|sa|::PathSegmentRow; INLINE_PATH_SEGS];
+                                                                let ok_in: bool8 = copy_arena_path_segs_into(
                                                                     @$arena,
                                                                     clk.row.span_start,
                                                                     clk.row.span_len,
                                                                     0u32,
-                                                                    @mutable seg_buf
+                                                                    @mutable inline_segs[..],
+                                                                    0u64
                                                                 );
-                                                                let rid: u32 = match ok_copy {
+                                                                match ok_in {
                                                                     false -> |sa|::SYMBOLIC_NONE,
                                                                     true ->
                                                                         |sa|::symbolic_arena_intern_scalar_field_or_extent(
@@ -5440,13 +5562,41 @@ machine remap_scalar_params_in_arena(
                                                                             clk.row.aux_tag,
                                                                             new_place,
                                                                             clk.row.secondary_id,
-                                                                            |dynamic_buffer|::as_slice::<|sa|::PathSegmentRow>(@seg_buf)
+                                                                            @inline_segs[..seg_len]
                                                                         )
-                                                                };
-                                                                |dynamic_buffer|::release::<|sa|::PathSegmentRow>(move seg_buf);
-                                                                rid
-                                                            }
+                                                                }
+                                                            },
+                                                            false ->
+                                                                match |dynamic_buffer|::allocate::<|sa|::PathSegmentRow>(seg_len) {
+                                                                    |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
+                                                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as seg_buf_init } -> {
+                                                                        mutable seg_buf: |dynamic_buffer|::DynamicBuffer<|sa|::PathSegmentRow> = move seg_buf_init;
+                                                                        let ok_copy: bool8 = copy_arena_path_segs(
+                                                                            @$arena,
+                                                                            clk.row.span_start,
+                                                                            clk.row.span_len,
+                                                                            0u32,
+                                                                            @mutable seg_buf
+                                                                        );
+                                                                        let rid: u32 = match ok_copy {
+                                                                            false -> |sa|::SYMBOLIC_NONE,
+                                                                            true ->
+                                                                                |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                                                                                    arena,
+                                                                                    n.kind,
+                                                                                    clk.row.sub_tag,
+                                                                                    clk.row.aux_tag,
+                                                                                    new_place,
+                                                                                    clk.row.secondary_id,
+                                                                                    |dynamic_buffer|::as_slice::<|sa|::PathSegmentRow>(@seg_buf)
+                                                                                )
+                                                                        };
+                                                                        |dynamic_buffer|::release::<|sa|::PathSegmentRow>(move seg_buf);
+                                                                        rid
+                                                                    }
+                                                                }
                                                         }
+                                                    }
                                                 }
                                             }
                                         };
@@ -5867,26 +6017,39 @@ machine remap_float_field_params_in_arena(
             let new_place: u64 = remap_place_id_u64(lk.row.root_place, from_syms, to_places);
             match new_place == lk.row.root_place {
                 true -> field_id,
-                false ->
-                    match |dynamic_buffer|::allocate::<|sa|::PathSegmentRow>(lk.row.path_len as u64) {
-                        |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as fbuf_init } -> {
-                            mutable fbuf: |dynamic_buffer|::DynamicBuffer<|sa|::PathSegmentRow> = move fbuf_init;
-                            let ok_copy: bool8 = copy_arena_path_segs(@$arena, lk.row.path_start, lk.row.path_len, 0u32, @mutable fbuf);
-                            let fid: u32 = match ok_copy {
+                false -> {
+                    let seg_len: u64 = lk.row.path_len as u64;
+                    match seg_len <= INLINE_PATH_SEGS {
+                        true -> {
+                            mutable inline_segs: [|sa|::PathSegmentRow; INLINE_PATH_SEGS];
+                            let ok_in: bool8 = copy_arena_path_segs_into(@$arena, lk.row.path_start, lk.row.path_len, 0u32, @mutable inline_segs[..], 0u64);
+                            match ok_in {
                                 false -> |sa|::SYMBOLIC_NONE,
-                                true ->
-                                    |sa|::symbolic_arena_intern_float_field(
-                                        arena,
-                                        lk.row.version,
-                                        new_place,
-                                        |dynamic_buffer|::as_slice::<|sa|::PathSegmentRow>(@fbuf)
-                                    )
-                            };
-                            |dynamic_buffer|::release::<|sa|::PathSegmentRow>(move fbuf);
-                            fid
-                        }
+                                true -> |sa|::symbolic_arena_intern_float_field(arena, lk.row.version, new_place, @inline_segs[..seg_len])
+                            }
+                        },
+                        false ->
+                            match |dynamic_buffer|::allocate::<|sa|::PathSegmentRow>(seg_len) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as fbuf_init } -> {
+                                    mutable fbuf: |dynamic_buffer|::DynamicBuffer<|sa|::PathSegmentRow> = move fbuf_init;
+                                    let ok_copy: bool8 = copy_arena_path_segs(@$arena, lk.row.path_start, lk.row.path_len, 0u32, @mutable fbuf);
+                                    let fid: u32 = match ok_copy {
+                                        false -> |sa|::SYMBOLIC_NONE,
+                                        true ->
+                                            |sa|::symbolic_arena_intern_float_field(
+                                                arena,
+                                                lk.row.version,
+                                                new_place,
+                                                |dynamic_buffer|::as_slice::<|sa|::PathSegmentRow>(@fbuf)
+                                            )
+                                    };
+                                    |dynamic_buffer|::release::<|sa|::PathSegmentRow>(move fbuf);
+                                    fid
+                                }
+                            }
                     }
+                }
             }
         }
     };
@@ -6365,40 +6528,67 @@ public machine remap_contract_prop_params_in_arena(
                                                 let new_place: u64 = remap_place_id_u64(cs.row.root_place, from_syms, to_places);
                                                 match new_place == cs.row.root_place {
                                                     true -> arg,
-                                                    false ->
-                                                        match |dynamic_buffer|::allocate::<|sa|::PathSegmentRow>(cs.row.path_len as u64) {
-                                                            |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
-                                                            |dynamic_buffer|::CreateOutcome::Ok { buffer as cbuf_init } -> {
-                                                                mutable cbuf: |dynamic_buffer|::DynamicBuffer<|sa|::PathSegmentRow> = move cbuf_init;
-                                                                let ok_copy: bool8 = copy_arena_path_segs(
+                                                    false -> {
+                                                        let seg_len: u64 = cs.row.path_len as u64;
+                                                        let nsubj: u32 = match seg_len <= INLINE_PATH_SEGS {
+                                                            true -> {
+                                                                mutable inline_segs: [|sa|::PathSegmentRow; INLINE_PATH_SEGS];
+                                                                let ok_in: bool8 = copy_arena_path_segs_into(
                                                                     @$arena,
                                                                     cs.row.path_start,
                                                                     cs.row.path_len,
                                                                     0u32,
-                                                                    @mutable cbuf
+                                                                    @mutable inline_segs[..],
+                                                                    0u64
                                                                 );
-                                                                let nsubj: u32 = match ok_copy {
+                                                                match ok_in {
                                                                     false -> |sa|::SYMBOLIC_NONE,
                                                                     true ->
                                                                         |sa|::symbolic_arena_intern_case_subject_versioned(
                                                                             arena,
                                                                             cs.row.version,
                                                                             new_place,
-                                                                            |dynamic_buffer|::as_slice::<|sa|::PathSegmentRow>(@cbuf)
-                                                                        )
-                                                                };
-                                                                |dynamic_buffer|::release::<|sa|::PathSegmentRow>(move cbuf);
-                                                                match nsubj == |sa|::SYMBOLIC_NONE {
-                                                                    true -> |sa|::SYMBOLIC_NONE,
-                                                                    false ->
-                                                                        |sa|::symbolic_arena_intern_case_membership(
-                                                                            arena,
-                                                                            nsubj,
-                                                                            ((p.aux as u64) << 32u64) | (p.b as u64)
+                                                                            @inline_segs[..seg_len]
                                                                         )
                                                                 }
-                                                            }
+                                                            },
+                                                            false ->
+                                                                match |dynamic_buffer|::allocate::<|sa|::PathSegmentRow>(seg_len) {
+                                                                    |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
+                                                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as cbuf_init } -> {
+                                                                        mutable cbuf: |dynamic_buffer|::DynamicBuffer<|sa|::PathSegmentRow> = move cbuf_init;
+                                                                        let ok_copy: bool8 = copy_arena_path_segs(
+                                                                            @$arena,
+                                                                            cs.row.path_start,
+                                                                            cs.row.path_len,
+                                                                            0u32,
+                                                                            @mutable cbuf
+                                                                        );
+                                                                        let sub: u32 = match ok_copy {
+                                                                            false -> |sa|::SYMBOLIC_NONE,
+                                                                            true ->
+                                                                                |sa|::symbolic_arena_intern_case_subject_versioned(
+                                                                                    arena,
+                                                                                    cs.row.version,
+                                                                                    new_place,
+                                                                                    |dynamic_buffer|::as_slice::<|sa|::PathSegmentRow>(@cbuf)
+                                                                                )
+                                                                        };
+                                                                        |dynamic_buffer|::release::<|sa|::PathSegmentRow>(move cbuf);
+                                                                        sub
+                                                                    }
+                                                                }
+                                                        };
+                                                        match nsubj == |sa|::SYMBOLIC_NONE {
+                                                            true -> |sa|::SYMBOLIC_NONE,
+                                                            false ->
+                                                                |sa|::symbolic_arena_intern_case_membership(
+                                                                    arena,
+                                                                    nsubj,
+                                                                    ((p.aux as u64) << 32u64) | (p.b as u64)
+                                                                )
                                                         }
+                                                    }
                                                 }
                                             }
                                         };
@@ -6416,51 +6606,90 @@ public machine remap_contract_prop_params_in_arena(
                                                 let nr: u64 = remap_place_id_u64(clk.row.right_place, from_syms, to_places);
                                                 match nl == clk.row.left_place && nr == clk.row.right_place {
                                                     true -> arg,
-                                                    false ->
-                                                        match |dynamic_buffer|::allocate::<|sa|::PathSegmentRow>(clk.row.left_path_len as u64) {
-                                                            |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
-                                                            |dynamic_buffer|::CreateOutcome::Ok { buffer as lbuf_init } ->
-                                                                match |dynamic_buffer|::allocate::<|sa|::PathSegmentRow>(clk.row.right_path_len as u64) {
-                                                                    |dynamic_buffer|::CreateOutcome::Failed -> {
-                                                                        |dynamic_buffer|::release::<|sa|::PathSegmentRow>(move lbuf_init);
-                                                                        |sa|::SYMBOLIC_NONE
-                                                                    },
-                                                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as rbuf_init } -> {
-                                                                        mutable lbuf: |dynamic_buffer|::DynamicBuffer<|sa|::PathSegmentRow> = move lbuf_init;
-                                                                        mutable rbuf: |dynamic_buffer|::DynamicBuffer<|sa|::PathSegmentRow> = move rbuf_init;
-                                                                        let ok_l: bool8 = copy_arena_path_segs(
-                                                                            @$arena,
-                                                                            clk.row.left_path_start,
-                                                                            clk.row.left_path_len,
-                                                                            0u32,
-                                                                            @mutable lbuf
-                                                                        );
-                                                                        let ok_r: bool8 = ok_l && copy_arena_path_segs(
-                                                                            @$arena,
-                                                                            clk.row.right_path_start,
-                                                                            clk.row.right_path_len,
-                                                                            0u32,
-                                                                            @mutable rbuf
-                                                                        );
-                                                                        let cid: u32 = match ok_r {
-                                                                            false -> |sa|::SYMBOLIC_NONE,
-                                                                            true ->
-                                                                                |sa|::symbolic_arena_intern_content_conservation(
-                                                                                    arena,
-                                                                                    clk.row.left_version,
-                                                                                    nl,
-                                                                                    |dynamic_buffer|::as_slice::<|sa|::PathSegmentRow>(@lbuf),
-                                                                                    clk.row.right_version,
-                                                                                    nr,
-                                                                                    |dynamic_buffer|::as_slice::<|sa|::PathSegmentRow>(@rbuf)
-                                                                                )
-                                                                        };
-                                                                        |dynamic_buffer|::release::<|sa|::PathSegmentRow>(move rbuf);
-                                                                        |dynamic_buffer|::release::<|sa|::PathSegmentRow>(move lbuf);
-                                                                        cid
-                                                                    }
+                                                    false -> {
+                                                        let l_len: u64 = clk.row.left_path_len as u64;
+                                                        let r_len: u64 = clk.row.right_path_len as u64;
+                                                        match l_len <= INLINE_PATH_SEGS && r_len <= INLINE_PATH_SEGS {
+                                                            true -> {
+                                                                mutable inline_l: [|sa|::PathSegmentRow; INLINE_PATH_SEGS];
+                                                                mutable inline_r: [|sa|::PathSegmentRow; INLINE_PATH_SEGS];
+                                                                let ok_l: bool8 = copy_arena_path_segs_into(
+                                                                    @$arena,
+                                                                    clk.row.left_path_start,
+                                                                    clk.row.left_path_len,
+                                                                    0u32,
+                                                                    @mutable inline_l[..],
+                                                                    0u64
+                                                                );
+                                                                let ok_r: bool8 = ok_l && copy_arena_path_segs_into(
+                                                                    @$arena,
+                                                                    clk.row.right_path_start,
+                                                                    clk.row.right_path_len,
+                                                                    0u32,
+                                                                    @mutable inline_r[..],
+                                                                    0u64
+                                                                );
+                                                                match ok_r {
+                                                                    false -> |sa|::SYMBOLIC_NONE,
+                                                                    true ->
+                                                                        |sa|::symbolic_arena_intern_content_conservation(
+                                                                            arena,
+                                                                            clk.row.left_version,
+                                                                            nl,
+                                                                            @inline_l[..l_len],
+                                                                            clk.row.right_version,
+                                                                            nr,
+                                                                            @inline_r[..r_len]
+                                                                        )
+                                                                }
+                                                            },
+                                                            false ->
+                                                                match |dynamic_buffer|::allocate::<|sa|::PathSegmentRow>(l_len) {
+                                                                    |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
+                                                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as lbuf_init } ->
+                                                                        match |dynamic_buffer|::allocate::<|sa|::PathSegmentRow>(r_len) {
+                                                                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                                                |dynamic_buffer|::release::<|sa|::PathSegmentRow>(move lbuf_init);
+                                                                                |sa|::SYMBOLIC_NONE
+                                                                            },
+                                                                            |dynamic_buffer|::CreateOutcome::Ok { buffer as rbuf_init } -> {
+                                                                                mutable lbuf: |dynamic_buffer|::DynamicBuffer<|sa|::PathSegmentRow> = move lbuf_init;
+                                                                                mutable rbuf: |dynamic_buffer|::DynamicBuffer<|sa|::PathSegmentRow> = move rbuf_init;
+                                                                                let ok_l: bool8 = copy_arena_path_segs(
+                                                                                    @$arena,
+                                                                                    clk.row.left_path_start,
+                                                                                    clk.row.left_path_len,
+                                                                                    0u32,
+                                                                                    @mutable lbuf
+                                                                                );
+                                                                                let ok_r: bool8 = ok_l && copy_arena_path_segs(
+                                                                                    @$arena,
+                                                                                    clk.row.right_path_start,
+                                                                                    clk.row.right_path_len,
+                                                                                    0u32,
+                                                                                    @mutable rbuf
+                                                                                );
+                                                                                let cid: u32 = match ok_r {
+                                                                                    false -> |sa|::SYMBOLIC_NONE,
+                                                                                    true ->
+                                                                                        |sa|::symbolic_arena_intern_content_conservation(
+                                                                                            arena,
+                                                                                            clk.row.left_version,
+                                                                                            nl,
+                                                                                            |dynamic_buffer|::as_slice::<|sa|::PathSegmentRow>(@lbuf),
+                                                                                            clk.row.right_version,
+                                                                                            nr,
+                                                                                            |dynamic_buffer|::as_slice::<|sa|::PathSegmentRow>(@rbuf)
+                                                                                        )
+                                                                                };
+                                                                                |dynamic_buffer|::release::<|sa|::PathSegmentRow>(move rbuf);
+                                                                                |dynamic_buffer|::release::<|sa|::PathSegmentRow>(move lbuf);
+                                                                                cid
+                                                                            }
+                                                                        }
                                                                 }
                                                         }
+                                                    }
                                                 }
                                             }
                                         };
@@ -6931,23 +7160,24 @@ public machine substitute_domain_predicate_in_arena(
                                                         false ->
                                                             match field_sym == 0u32 {
                                                                 true -> |sa|::SYMBOLIC_NONE,
-                                                                false ->
-                                                                    match |dynamic_buffer|::allocate::<|sa|::PathSegmentRow>((clk.row.span_len as u64) +| 1u64) {
-                                                                        |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
-                                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as seg_buf_init } -> {
-                                                                            mutable seg_buf: |dynamic_buffer|::DynamicBuffer<|sa|::PathSegmentRow> = move seg_buf_init;
-                                                                            let ok_head: bool8 = |dynamic_buffer|::push_in_place::<|sa|::PathSegmentRow>(
-                                                                                @mutable seg_buf,
-                                                                                |sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: field_sym as u64 }
-                                                                            );
-                                                                            let ok_copy: bool8 = ok_head && copy_arena_path_segs(
+                                                                false -> {
+                                                                    let total_segs: u64 = (clk.row.span_len as u64) +| 1u64;
+                                                                    match total_segs <= INLINE_PATH_SEGS && (clk.row.span_len as u64) <= INLINE_PATH_SEGS - 1u64 {
+                                                                        true -> {
+                                                                            mutable inline_segs: [|sa|::PathSegmentRow; INLINE_PATH_SEGS];
+                                                                            inline_segs[0u64] = |sa|::PathSegmentRow {
+                                                                                kind: |st|::PATH_SEG_FIELD,
+                                                                                payload: field_sym as u64
+                                                                            };
+                                                                            let ok_in: bool8 = copy_arena_path_segs_into(
                                                                                 @$arena,
                                                                                 clk.row.span_start,
                                                                                 clk.row.span_len,
                                                                                 0u32,
-                                                                                @mutable seg_buf
+                                                                                @mutable inline_segs[..],
+                                                                                1u64
                                                                             );
-                                                                            let rid: u32 = match ok_copy {
+                                                                            match ok_in {
                                                                                 false -> |sa|::SYMBOLIC_NONE,
                                                                                 true ->
                                                                                     |sa|::symbolic_arena_intern_scalar_field_or_extent(
@@ -6957,13 +7187,48 @@ public machine substitute_domain_predicate_in_arena(
                                                                                         clk.row.aux_tag,
                                                                                         |sc|::PLACE_ID_SELF_BASE as u64,
                                                                                         clk.row.secondary_id,
-                                                                                        |dynamic_buffer|::as_slice::<|sa|::PathSegmentRow>(@seg_buf)
+                                                                                        @inline_segs[..total_segs]
                                                                                     )
-                                                                            };
-                                                                            |dynamic_buffer|::release::<|sa|::PathSegmentRow>(move seg_buf);
-                                                                            rid
-                                                                        }
+                                                                            }
+                                                                        },
+                                                                        false ->
+                                                                            match |dynamic_buffer|::allocate::<|sa|::PathSegmentRow>(total_segs) {
+                                                                                |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
+                                                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as seg_buf_init } -> {
+                                                                                    mutable seg_buf: |dynamic_buffer|::DynamicBuffer<|sa|::PathSegmentRow> = move seg_buf_init;
+                                                                                    let ok_head: bool8 = |dynamic_buffer|::push_in_place::<|sa|::PathSegmentRow>(
+                                                                                        @mutable seg_buf,
+                                                                                        |sa|::PathSegmentRow {
+                                                                                            kind: |st|::PATH_SEG_FIELD,
+                                                                                            payload: field_sym as u64
+                                                                                        }
+                                                                                    );
+                                                                                    let ok_copy: bool8 = ok_head && copy_arena_path_segs(
+                                                                                        @$arena,
+                                                                                        clk.row.span_start,
+                                                                                        clk.row.span_len,
+                                                                                        0u32,
+                                                                                        @mutable seg_buf
+                                                                                    );
+                                                                                    let rid: u32 = match ok_copy {
+                                                                                        false -> |sa|::SYMBOLIC_NONE,
+                                                                                        true ->
+                                                                                            |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                                                                                                arena,
+                                                                                                n.kind,
+                                                                                                clk.row.sub_tag,
+                                                                                                clk.row.aux_tag,
+                                                                                                |sc|::PLACE_ID_SELF_BASE as u64,
+                                                                                                clk.row.secondary_id,
+                                                                                                |dynamic_buffer|::as_slice::<|sa|::PathSegmentRow>(@seg_buf)
+                                                                                            )
+                                                                                    };
+                                                                                    |dynamic_buffer|::release::<|sa|::PathSegmentRow>(move seg_buf);
+                                                                                    rid
+                                                                                }
+                                                                            }
                                                                     }
+                                                                }
                                                             }
                                                     }
                                             };

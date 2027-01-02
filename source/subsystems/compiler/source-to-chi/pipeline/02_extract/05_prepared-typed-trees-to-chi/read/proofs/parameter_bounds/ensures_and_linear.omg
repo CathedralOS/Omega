@@ -4686,12 +4686,11 @@ public machine retain_result_case_disjunction(
             let count: u64 = flatten(tables, generation, @mutable work, true, 2u64, 0u64, fuel);
             let retained: bool8 = match count < 2u64 || count > work.length {
                 true -> false,
-                false ->
-                    match |dynamic_buffer|::allocate_zeroed::<u32>(count) {
-                        |dynamic_buffer|::CreateOutcome::Failed -> false,
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as symbols } -> {
-                            mutable variants: |dynamic_buffer|::DynamicBuffer<u32> = move symbols;
-                            let saved_bounds: u64 = program.ensures_field_bound_count;
+                false -> {
+                    let saved_bounds: u64 = program.ensures_field_bound_count;
+                    let complete: bool8 = match count <= 32u64 {
+                        true -> {
+                            mutable inline_variants: [u32; 32];
                             let lowered: bool8 = lower_case_branches(
                                 tables,
                                 resolved,
@@ -4702,37 +4701,64 @@ public machine retain_result_case_disjunction(
                                 generation,
                                 @mutable work,
                                 0u64,
-                                |dynamic_buffer|::as_mut_slice::<u32>(@mutable variants),
+                                @mutable inline_variants[..count],
                                 fuel,
                                 program
                             );
-                            let complete: bool8 = match lowered {
+                            match lowered {
                                 false -> false,
-                                true ->
-                                    |lowered_program|::append_result_case_disjunction(
-                                        program,
+                                true -> |lowered_program|::append_result_case_disjunction(program, owner, @inline_variants[..count], target_row.sym_id)
+                            }
+                        },
+                        false ->
+                            match |dynamic_buffer|::allocate_zeroed::<u32>(count) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as symbols } -> {
+                                    mutable variants: |dynamic_buffer|::DynamicBuffer<u32> = move symbols;
+                                    let lowered: bool8 = lower_case_branches(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        target_row,
                                         owner,
-                                        |dynamic_buffer|::as_slice::<u32>(@variants),
-                                        target_row.sym_id
-                                    )
-                            };
-                            |dynamic_buffer|::release::<u32>(move variants);
-                            match complete {
-                                true -> {
-                                    match owner < program.machine_meta.length {
-                                        true -> {
-                                            _ = |lowered_program|::set_guarantee(program, owner, |lowered_program|::ScalarGuarantee::Other);
-                                        },
-                                        false -> {}
+                                        generation,
+                                        @mutable work,
+                                        0u64,
+                                        |dynamic_buffer|::as_mut_slice::<u32>(@mutable variants),
+                                        fuel,
+                                        program
+                                    );
+                                    let ok: bool8 = match lowered {
+                                        false -> false,
+                                        true ->
+                                            |lowered_program|::append_result_case_disjunction(
+                                                program,
+                                                owner,
+                                                |dynamic_buffer|::as_slice::<u32>(@variants),
+                                                target_row.sym_id
+                                            )
                                     };
-                                },
-                                false -> {
-                                    program.ensures_field_bound_count = saved_bounds;
+                                    |dynamic_buffer|::release::<u32>(move variants);
+                                    ok
                                 }
+                            }
+                    };
+                    match complete {
+                        true -> {
+                            match owner < program.machine_meta.length {
+                                true -> {
+                                    _ = |lowered_program|::set_guarantee(program, owner, |lowered_program|::ScalarGuarantee::Other);
+                                },
+                                false -> {}
                             };
-                            complete
+                        },
+                        false -> {
+                            program.ensures_field_bound_count = saved_bounds;
                         }
-                    }
+                    };
+                    complete
+                }
             };
             |dynamic_buffer|::release::<CaseWork>(move work);
             retained
@@ -6752,19 +6778,10 @@ public machine retain_result_guarded_equality_disjunction(
         // One leaf for each guard or selected parameter. A binary tree of
         // these leaves needs fewer pending siblings than there are leaves.
         let leaves: u64 = row.result_params.length + row.cmp_lhs.length;
-        let complete: bool8 = match supported {
+        mutable inline_work: [u64; 64];
+        let complete: bool8 = match supported && leaves <= 64u64 {
             false -> false,
-            true ->
-                match |dynamic_buffer|::allocate_zeroed::<u64>(leaves) {
-                    |dynamic_buffer|::CreateOutcome::Failed -> false,
-                    |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
-                        mutable scratch: |dynamic_buffer|::DynamicBuffer<u64> = move buffer;
-                        let work: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch);
-                        let valid: bool8 = collect_arms(tables, resolved, typed, target, slot, work, 0u64, leaves * 2u64, @mutable row, program);
-                        |dynamic_buffer|::release::<u64>(move scratch);
-                        valid
-                    }
-                }
+            true -> collect_arms(tables, resolved, typed, target, slot, @mutable inline_work[..leaves], 0u64, leaves * 2u64, @mutable row, program)
         };
         complete && row.arm_count > 1u8 && |lowered_program|::append_result_guarded_equality(program, row)
     }

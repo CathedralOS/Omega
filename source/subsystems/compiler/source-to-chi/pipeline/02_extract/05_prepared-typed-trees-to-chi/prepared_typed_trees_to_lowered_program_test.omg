@@ -28,6 +28,7 @@ use read/storage/record_storage.omg;
 use {stage05_instance_types}/instance_types.omg;
 use {lowered_program_names}/call_facts.omg;
 use read/proofs/parameter_bounds.omg;
+use read/proofs/parameter_bounds/result_bounds.omg;
 use service_ceilings.omg;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
@@ -3160,4 +3161,206 @@ public machine test_service_ceilings_ordinary_trait_requirement_twins()
     |machine_declarations|::machine_page_release(move signatures);
     |type_references|::type_reference_table_release(move type_page);
     |support|::release_resolved_typed_program(move resolved, move typed, move program);
+}
+
+// Positive + negative twins for `ExprValueMap` >64 KiB high-water trimming:
+// small reusable epoch-stamped buffers stay hot without re-zeroing churn while
+// oversized spikes shrink back to empty with clean post-trim reuse.
+public machine test_expr_value_map_trim_high_water_twins()
+    satisfies PreparedTypedTreesToLoweredProgramTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable values: |lower_syntax|::ExprValueMap = match |lower_syntax|::expr_value_map_create() {
+        |lower_syntax|::ExprValueMapCreateOutcome::Ok { values as map } -> move map,
+        |lower_syntax|::ExprValueMapCreateOutcome::Failed -> {
+            crash Trap;
+        }
+    };
+
+    // Small <= 64 KiB buffers remain hot and retain epoch-stamped length.
+    |support|::require_ok(|dynamic_buffer|::resize_zeroed_in_place::<|lower_syntax|::ExpressionValue>(@mutable values.values, 256u64));
+    |support|::require_ok(|dynamic_buffer|::resize_zeroed_in_place::<|lower_syntax|::FieldOperand>(@mutable values.operands, 32u64));
+    values.page_count = 3u32;
+    |lower_syntax|::expr_value_map_trim_high_water(@mutable values);
+    |support|::require_ok(values.values.length == 256u64 && |dynamic_buffer|::capacity::<|lower_syntax|::ExpressionValue>(@values.values) > 0u64);
+    |support|::require_ok(values.operands.length == 32u64 && |dynamic_buffer|::capacity::<|lower_syntax|::FieldOperand>(@values.operands) > 0u64);
+    |support|::require_ok(values.page_count == 3u32);
+
+    // Spike > 64 KiB (`values > 8192`, `nested.items > 2048`) -> shrinks to empty,
+    // resets `page_count`/`last_page`/`nested.len`, while small `operands` stays hot.
+    |support|::require_ok(|dynamic_buffer|::resize_zeroed_in_place::<|lower_syntax|::ExpressionValue>(@mutable values.values, 9000u64));
+    |support|::require_ok(|dynamic_buffer|::resize_zeroed_in_place::<|lower_syntax|::MachineLowerItem>(@mutable values.nested.items, 2100u64));
+    values.nested.len = 2100u64;
+    values.last_page = 7u32;
+    |lower_syntax|::expr_value_map_trim_high_water(@mutable values);
+    |support|::require_ok(values.values.length == 0u64 && |dynamic_buffer|::capacity::<|lower_syntax|::ExpressionValue>(@values.values) == 0u64);
+    |support|::require_ok(values.page_count == 1u32 && values.last_page == 0u32);
+    |support|::require_ok(values.nested.len == 0u64 && |dynamic_buffer|::capacity::<|lower_syntax|::MachineLowerItem>(@values.nested.items) == 0u64);
+    |support|::require_ok(values.operands.length == 32u64 && |dynamic_buffer|::capacity::<|lower_syntax|::FieldOperand>(@values.operands) > 0u64);
+
+    // Clean post-trim reuse via `begin_instance` and `begin_operand_probe`.
+    |lower_syntax|::begin_instance(@mutable values, 1u32);
+    |support|::require_ok(|lower_syntax|::begin_operand_probe(@mutable values, 8u64));
+
+    |lower_syntax|::expr_value_map_release(move values);
+}
+
+// Positive + fail-closed negative twins for `result_bounds::constrain` explicit
+// 64-slot stack fast path and >64 depth heap overflow spill.
+public machine test_constrain_stack_fastpath_and_overflow_spill_twins()
+    satisfies PreparedTypedTreesToLoweredProgramTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable fixture_pool: |string_pool|::StringPool = |support|::create_string_pool();
+    |spelling_fixtures|::prepare(@mutable fixture_pool, "f x");
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = |support|::create_compact_resolved(128u64, 16u64);
+    let machine_sym: u32 = |support|::declare_machine(@mutable resolved, "f", 0u32, 0u64, 1u64);
+    let param_sym: u32 = |support|::declare_local(@mutable resolved, machine_sym, "x", 0u32, 2u64, 3u64);
+
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |support|::create_compact_typed(128u64, 16u64);
+    mutable prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable = |support|::create_compact_prepared(128u64, 16u64);
+    mutable tables: |syntax_trees|::SyntaxTreeTables = |support|::create_cleared_tables_with_members();
+
+    // Slot 0 (idx 1): x (u64)
+    |support|::set_plain_name_expression(@mutable tables, @mutable resolved, @mutable typed, 0u64, param_sym, |typed_syntax_side_table|::TYPE_U64);
+    // Slot 1 (idx 2): 5u64
+    |support|::set_const_u64_expression(@mutable tables, @mutable typed, @mutable prepared, 1u64, 5u64);
+    // Slot 2 (idx 3): 99u64
+    |support|::set_const_u64_expression(@mutable tables, @mutable typed, @mutable prepared, 2u64, 99u64);
+    // Slot 3 (idx 4): x >= 5u64
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        3u64,
+        |expression_values|::BinaryOperator::GreaterOrEqual,
+        |support|::make_indexed_handle(1u64),
+        |support|::make_indexed_handle(2u64),
+        |typed_syntax_side_table|::TYPE_BOOL
+    );
+    // Slot 4 (idx 5): x <= 99u64
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        4u64,
+        |expression_values|::BinaryOperator::LessOrEqual,
+        |support|::make_indexed_handle(1u64),
+        |support|::make_indexed_handle(3u64),
+        |typed_syntax_side_table|::TYPE_BOOL
+    );
+    // Slot 5 (idx 6): (x >= 5u64) && (x <= 99u64) -- shallow stack fast path!
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        5u64,
+        |expression_values|::BinaryOperator::And,
+        |support|::make_indexed_handle(4u64),
+        |support|::make_indexed_handle(5u64),
+        |typed_syntax_side_table|::TYPE_BOOL
+    );
+    // Slots 6..75 (idx 7..76): 70-deep chain `And(idx 4, prev_and)` where
+    // `left = 4 < right = prev_and`, forcing 70 pending stack entries (> 64)
+    // to exercise the seamless heap overflow spill + resume path.
+    build_deep_and_chain(@mutable tables, @mutable typed, 6u64, 76u64);
+    |support|::finalize_expression_slots(@mutable tables, @mutable resolved, @mutable typed, @mutable prepared, 75u64);
+
+    // Positive twin A: shallow conjunction handled entirely on 64-slot stack.
+    mutable shallow_prog: |lowered_program|::LoweredProgram = |support|::create_initialized_program();
+    let shallow_param: u32 = |lowered_program|::append_local(@mutable shallow_prog, param_sym, |typed_syntax_side_table|::TYPE_U64, true, false);
+    |support|::set_lowered_machine(@mutable shallow_prog, 0u64, machine_sym, 1u32, 0u32, 1u32, |typed_syntax_side_table|::TYPE_U64);
+    shallow_prog.machine_count = 1u32;
+    let shallow_ok: bool8 = |result_bounds|::constrain(
+        @fixture_pool,
+        @tables,
+        @resolved,
+        @typed,
+        @prepared,
+        |parameter_bounds|::Target::Machine { machine_index: 0u64, postcondition: false },
+        1u32,
+        6u32,
+        @mutable shallow_prog
+    );
+    |support|::require_ok(shallow_ok && |lowered_program|::is_ok(@shallow_prog));
+    let shallow_bounded: bool8 = match |lowered_program|::local_entry_range_at(@shallow_prog, (shallow_param -| 1u32) as u64) {
+        |lowered_program|::EntryRange::Bounded { minimum, maximum } -> minimum == 5i128 && maximum == 99i128,
+        |lowered_program|::EntryRange::Unrestricted -> false
+    };
+    |support|::require_ok(shallow_bounded);
+    |lowered_program|::lowered_program_release(move shallow_prog);
+
+    // Positive twin B: 70-deep conjunction spills >64 stack cleanly onto heap and retains exact bounds.
+    mutable deep_prog: |lowered_program|::LoweredProgram = |support|::create_initialized_program();
+    let deep_param: u32 = |lowered_program|::append_local(@mutable deep_prog, param_sym, |typed_syntax_side_table|::TYPE_U64, true, false);
+    |support|::set_lowered_machine(@mutable deep_prog, 0u64, machine_sym, 1u32, 0u32, 1u32, |typed_syntax_side_table|::TYPE_U64);
+    deep_prog.machine_count = 1u32;
+    let deep_ok: bool8 = |result_bounds|::constrain(
+        @fixture_pool,
+        @tables,
+        @resolved,
+        @typed,
+        @prepared,
+        |parameter_bounds|::Target::Machine { machine_index: 0u64, postcondition: false },
+        1u32,
+        76u32,
+        @mutable deep_prog
+    );
+    |support|::require_ok(deep_ok && |lowered_program|::is_ok(@deep_prog));
+    let deep_bounded: bool8 = match |lowered_program|::local_entry_range_at(@deep_prog, (deep_param -| 1u32) as u64) {
+        |lowered_program|::EntryRange::Bounded { minimum, maximum } -> minimum == 5i128 && maximum == 99i128,
+        |lowered_program|::EntryRange::Unrestricted -> false
+    };
+    |support|::require_ok(deep_bounded);
+
+    // Negative twin: fail-closed on zero/out-of-bounds expression index and wrong generation.
+    let bad_zero: bool8 = |result_bounds|::constrain(
+        @fixture_pool,
+        @tables,
+        @resolved,
+        @typed,
+        @prepared,
+        |parameter_bounds|::Target::Machine { machine_index: 0u64, postcondition: false },
+        1u32,
+        0u32,
+        @mutable deep_prog
+    );
+    |support|::require_ok(!bad_zero && deep_prog.refusal.kind == |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE);
+
+    |lowered_program|::lowered_program_release(move deep_prog);
+    |syntax_trees|::syntax_tree_tables_release(move tables);
+    |prepared_syntax_side_table|::prepared_syntax_side_table_release(move prepared);
+    |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+    |string_pool|::string_pool_release(move fixture_pool);
+
+    machine build_deep_and_chain(
+        tables: @mutable |syntax_trees|::SyntaxTreeTables,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+        slot: u64,
+        end_slot: u64
+    )
+        requires slot <= end_slot && end_slot <= 128u64
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        terminates by end_slot - slot
+    {
+        match slot < end_slot {
+            true -> {
+                |support|::set_binary_expression(
+                    tables,
+                    typed,
+                    slot,
+                    |expression_values|::BinaryOperator::And,
+                    |support|::make_indexed_handle(4u64),
+                    |support|::make_indexed_handle(slot),
+                    |typed_syntax_side_table|::TYPE_BOOL
+                );
+            },
+            false -> {}
+        };
+        transition slot < end_slot {
+            true -> build_deep_and_chain(tables, typed, slot + 1u64, end_slot),
+            false -> {}
+        }
+    }
 }
