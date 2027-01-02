@@ -5483,6 +5483,7 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
         // helper proof machines first and then lower via `append_law`.
         if !has_inductive_record_formal
             && let Some(carrier_sym) = law_carrier(self.context, theorem_machine)
+            && !contains_quotient(self.context, carrier_sym)
             && facts
                 .iter()
                 .all(|(_, expr)| match syntax.expressions.expression(*expr) {
@@ -5495,10 +5496,11 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
             && param_handles.iter().all(|&param_h| {
                 let param = syntax.items.state_parameter(param_h);
                 data_symbol(self.context, param.type_reference).is_some_and(|sym| {
-                    sym == carrier_sym
-                        || is_recursive(self.context, sym)
-                        || nested_record_carrier(self.context, sym, &mut Vec::new())
-                            == Some(carrier_sym)
+                    !contains_quotient(self.context, sym)
+                        && (sym == carrier_sym
+                            || is_recursive(self.context, sym)
+                            || nested_record_carrier(self.context, sym, &mut Vec::new())
+                                == Some(carrier_sym))
                 })
             })
         {

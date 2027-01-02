@@ -242,8 +242,11 @@ pub(crate) fn prove_licensed(
     const FOLDED_PASS_SEARCH_STEPS: usize = 16_384;
 
     let saved_mode = env.definitions.unfolding_mode();
+    let saved_budget = env.conversion.remaining();
     let is_quotient_goal = env.definitions.has_quotient_wrappers()
-        && env.definitions.is_quotient_equality_goal(env.arena, head);
+        && env
+            .definitions
+            .is_quotient_equality_goal(env.arena, env.context.signature(), head);
     if is_quotient_goal {
         let folded_citations = env.definitions.filter_out_lift_beta(env.arena, citations);
         env.definitions.set_unfolding_mode(UnfoldingMode::FoldAll);
@@ -268,7 +271,7 @@ pub(crate) fn prove_licensed(
             found => return found,
         }
 
-        if env.definitions.abbreviates() && env.definitions.mentions_abbreviation(env.arena, head) {
+        if env.definitions.abbreviates() {
             env.definitions
                 .set_unfolding_mode(UnfoldingMode::FoldQuotientWrappers);
             let mut folded_quotients_budget =
@@ -291,6 +294,12 @@ pub(crate) fn prove_licensed(
                 Err(SearchError::NoProof | SearchError::Budget(_)) => {}
                 found => return found,
             }
+        }
+
+        if let Some(proof) =
+            prove_sigma_pair_identity(env, head, citations, licenses, search_steps, saved_budget)
+        {
+            return Ok(proof);
         }
     }
     if env.definitions.abbreviates() {
@@ -316,7 +325,6 @@ pub(crate) fn prove_licensed(
             found => return found,
         }
     }
-    let saved_budget = env.conversion.remaining();
     let result = prove_as(env, head, citations, licenses, search_steps);
     // A named mathematical function is transparent to the kernel even
     // when the rewrite search retains its application or exhausts its
@@ -331,8 +339,137 @@ pub(crate) fn prove_licensed(
         {
             return Ok(env.arena.insert(Term::Refl { ty, value: left }));
         }
+        if !is_quotient_goal
+            && let Some(proof) = prove_sigma_pair_identity(
+                env,
+                head,
+                citations,
+                licenses,
+                search_steps,
+                saved_budget,
+            )
+        {
+            return Ok(proof);
+        }
     }
     result
+}
+
+fn term_mentions_variable(arena: &TermArena, root: TermHandle, target_depth: u32) -> bool {
+    let mut stack = vec![(root, target_depth)];
+    while let Some((term, depth)) = stack.pop() {
+        let node = arena.get(term);
+        if let Term::Variable(index) = node {
+            if index == depth {
+                return true;
+            }
+            continue;
+        }
+        for (child, bound) in node.bound_children() {
+            stack.push((child, depth + bound));
+        }
+    }
+    false
+}
+
+/// Proves `Id ty left right` when `ty` weak-head normalizes to a non-dependent
+/// `Sigma domain codomain` by recursively proving `Fst left = Fst right` and
+/// `Snd left = Snd right` and combining them via kernel surjective pairing.
+fn prove_sigma_pair_identity(
+    env: &mut EqualitySearchEnv<'_>,
+    head: TermHandle,
+    citations: &[TermHandle],
+    licenses: Licenses<'_>,
+    search_steps: usize,
+    saved_budget: u32,
+) -> Option<TermHandle> {
+    let remaining = search_steps.checked_sub(1)?;
+    let Term::Id { ty, left, right } = env.arena.get(head) else {
+        return None;
+    };
+    let mut ty_budget = Budget::new(saved_budget.min(4096));
+    let normalized_ty =
+        weak_head_normalize(env.arena, env.context.signature(), ty, &mut ty_budget).ok()?;
+    let Term::Sigma { domain, codomain } = env.arena.get(normalized_ty) else {
+        return None;
+    };
+    if term_mentions_variable(env.arena, codomain, 0) {
+        return None;
+    }
+    let fst_left = env.arena.insert(Term::Fst { pair: left });
+    let fst_right = env.arena.insert(Term::Fst { pair: right });
+    let snd_left = env.arena.insert(Term::Snd { pair: left });
+    let snd_right = env.arena.insert(Term::Snd { pair: right });
+    let codomain_ty = infer_type(env.arena, env.context, snd_left, &mut ty_budget).ok()?;
+    let fst_goal = env.arena.insert(Term::Id {
+        ty: domain,
+        left: fst_left,
+        right: fst_right,
+    });
+    let snd_goal = env.arena.insert(Term::Id {
+        ty: codomain_ty,
+        left: snd_left,
+        right: snd_right,
+    });
+    let mut fst_budget = Budget::new(saved_budget);
+    let mut fst_env = EqualitySearchEnv {
+        arena: env.arena,
+        context: env.context,
+        definitions: env.definitions,
+        conversion: &mut fst_budget,
+    };
+    let fst_proof = prove_licensed(&mut fst_env, fst_goal, citations, licenses, remaining).ok()?;
+    let mut snd_budget = Budget::new(saved_budget);
+    let mut snd_env = EqualitySearchEnv {
+        arena: env.arena,
+        context: env.context,
+        definitions: env.definitions,
+        conversion: &mut snd_budget,
+    };
+    let snd_proof = prove_licensed(&mut snd_env, snd_goal, citations, licenses, remaining).ok()?;
+    let rebuilt = env.arena.insert(Term::Pair {
+        first: fst_left,
+        second: snd_left,
+    });
+    let base = env.arena.insert(Term::Refl { ty, value: rebuilt });
+    let var1 = env.arena.insert(Term::Variable(1));
+    let ty_lifted = shift(env.arena, ty, 0, 2);
+    let rebuilt_lifted = shift(env.arena, rebuilt, 0, 2);
+    let snd_left_lifted = shift(env.arena, snd_left, 0, 2);
+    let target1 = env.arena.insert(Term::Pair {
+        first: var1,
+        second: snd_left_lifted,
+    });
+    let conclusion1 = env.arena.insert(Term::Id {
+        ty: ty_lifted,
+        left: rebuilt_lifted,
+        right: target1,
+    });
+    let step1 = Equality {
+        carrier: domain,
+        from: fst_left,
+        to: fst_right,
+        proof: fst_proof,
+    }
+    .eliminate(env.arena, conclusion1, base);
+    let fst_right_lifted = shift(env.arena, fst_right, 0, 2);
+    let target2 = env.arena.insert(Term::Pair {
+        first: fst_right_lifted,
+        second: var1,
+    });
+    let conclusion2 = env.arena.insert(Term::Id {
+        ty: ty_lifted,
+        left: rebuilt_lifted,
+        right: target2,
+    });
+    let step2 = Equality {
+        carrier: codomain_ty,
+        from: snd_left,
+        to: snd_right,
+        proof: snd_proof,
+    }
+    .eliminate(env.arena, conclusion2, step1);
+    Some(step2)
 }
 
 // Proves `Squash G`: a citation of that exact type proves it directly;
