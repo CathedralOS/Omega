@@ -4,6 +4,7 @@
 
 use build_section.omg as bsec;
 use compile.omg;
+use host_path.omg;
 use subcommands.omg;
 use validation.omg;
 
@@ -61,4 +62,15 @@ public machine validate_run_flag_combinations(
     tests: bool8
 ) -> |validation|::RunFlagValidation {
     |validation|::validate_run_flag_combinations(is_saved_psi, has_build_dirs, has_build_inputs, has_trusted_artifact, has_max_psi_input_bytes, tests)
+}
+
+public machine join_host_path(
+    directory: @[u8],
+    child: @[u8],
+    windows: bool8,
+    output: @mutable [u8]
+) -> u64
+    ensures result <= output.length
+{
+    |host_path|::join_host_path(directory, child, windows, output)
 }
