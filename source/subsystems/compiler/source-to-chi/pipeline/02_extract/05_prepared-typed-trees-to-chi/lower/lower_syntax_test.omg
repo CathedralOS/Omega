@@ -12342,6 +12342,33 @@ public machine test_const_string_aggregate_lowers_and_refuses_bad_kind()
         && |lowered_program|::insts_at(@program, 2).imm_u64 == 3);
     |support|::require_ok(|lowered_program|::insts_at(@program, 3).op == |lowered_program|::OP_ARRAY_INIT && |lowered_program|::insts_at(@program, 3).arg_b == 3
         && |lowered_program|::args_at(@program, 1) == 2);
+    // Repeated bytes keep their positions, not a second producing instruction.
+    |prepared_syntax_side_table|::aggregate_operands_set(
+        @mutable prepared,
+        2,
+        |prepared_syntax_side_table|::AggregateOperand { field: 0, value: |prepared_syntax_side_table|::const_uint(7) }
+    );
+    |lowered_program|::init_lowered_program(@mutable program);
+    |syntax_lowerer|::lower_machine(
+        @decoded[..],
+        @tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @parameters,
+        @clauses,
+        body_declaration,
+        machine_symbol,
+        @mutable program
+    );
+    |support|::require_ok(|syntax_lowerer|::is_ok(@program) && program.inst_count == 3 && program.arg_count == 3);
+    |support|::require_ok(|lowered_program|::insts_at(@program, 2).op == |lowered_program|::OP_ARRAY_INIT && |lowered_program|::args_at(@program, 0) == 1
+        && |lowered_program|::args_at(@program, 1) == 2 && |lowered_program|::args_at(@program, 2) == 1);
+    |prepared_syntax_side_table|::aggregate_operands_set(
+        @mutable prepared,
+        2,
+        |prepared_syntax_side_table|::AggregateOperand { field: 0, value: |prepared_syntax_side_table|::const_uint(3) }
+    );
     |prepared_syntax_side_table|::aggregate_operands_set(
         @mutable prepared,
         1,

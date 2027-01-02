@@ -115,6 +115,7 @@ const WORK_PREPARED_AGGREGATE: u8 = 31u8;
 const WORK_DECOMPOSE: u8 = 32u8;
 // control.rs::complete_value finishes a returned match inside each arm.
 const WORK_RETURN_VALUE: u8 = 33u8;
+const SPAN_ARRAY_ELEMENTS: u8 = 34u8;
 
 machine nested_suspend(
     expressions: @|exprs|::ExpressionTable,
@@ -191,7 +192,15 @@ public data WorkStorage [linear] {
     guards: WorkFinalGuardsStorage;
 }
 
+data ByteArrayLiterals {
+    block: u32;
+    prepared: bool8;
+    row: u32;
+    values: [u32; 256];
+}
+
 data LowerWorkStack [linear] {
+    array_literals: ByteArrayLiterals;
     final_guards: |dynamic_buffer|::DynamicBuffer<|order|::Obligation>;
     initializer: u32;
     erased_context: bool8;
@@ -303,6 +312,7 @@ machine take_work_stack(
                 |dynamic_buffer|::CreateOutcome::Ok { buffer } ->
                     LowerWorkStackTakeOutcome::Ok {
                         stack: LowerWorkStack {
+                            array_literals: ByteArrayLiterals { .. },
                             final_guards: move buffer,
                             initializer: 0u32,
                             erased_context: false,
@@ -330,6 +340,7 @@ machine return_work_stack(
         erased_context as _,
         declared_result as _,
         machine_result as _,
+        array_literals as _,
         final_guards,
         inline_items as _,
         overflow,
@@ -1484,9 +1495,10 @@ machine push_span(
         span.count == 0 -> {},
         first == 0 || last > limit || last > 4294967295 -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         _ -> {
-            let ordinal: u32 = match kind == SPAN_STATEMENTS {
-                true -> 1,
-                false -> 0
+            let ordinal: u32 = match {
+                kind == SPAN_STATEMENTS -> 1,
+                kind == SPAN_ARRAY_ELEMENTS -> span.start.arena_index,
+                _ -> 0
             };
             push_item(
                 stack,
@@ -1518,7 +1530,7 @@ machine current_work(
         _ -> {
             let slot: u64 = index - 1;
             let handle: |relocation|::PageHandle = match {
-                cursor.kind == SPAN_EXPRESSIONS && slot < tables.expressions.expression_handles.length ->
+                (cursor.kind == SPAN_EXPRESSIONS || cursor.kind == SPAN_ARRAY_ELEMENTS) && slot < tables.expressions.expression_handles.length ->
                     |exprs|::expr_expression_handles_get(@tables.expressions, slot),
                 cursor.kind == SPAN_FIELDS && slot < tables.expressions.fields.length -> |exprs|::expr_fields_get(@tables.expressions, slot).value,
                 cursor.kind == SPAN_STATEMENTS && slot < tables.statements.handles.length -> |flow|::stmt_handles_get(@tables.statements, slot),
@@ -4903,7 +4915,10 @@ machine lower_aggregate(
                 item.kind == |prepared_syntax_side_table|::CONST_AGGREGATE ->
                     schedule_aggregate(typed, prepared, program, stack, work.handle, element, item, (slot +| 1) as u32, work.aux_u32),
                 _ -> {
-                    let id: u32 = emit_const_value(program, block, element, item);
+                    let id: u32 = match row.record == 0 && element == |typed_syntax_side_table|::TYPE_U8 && item.kind == |prepared_syntax_side_table|::CONST_UINT {
+                        true -> emit_array_byte(program, @mutable stack.array_literals, block, true, row.args, item),
+                        false -> emit_const_value(program, block, element, item)
+                    };
                     match id != |lowered_program|::VALUE_NONE {
                         true -> {
                             let mutable_slice_6: @mutable [u32] = |lowered_program|::args_mut_slice(program);
@@ -5000,6 +5015,43 @@ machine integer_const_to_ieee_bits(
             _ -> find_msb(magnitude, bit - 1u64)
         }
     }
+}
+
+// The table is indexed by the value space of u8, not by the array length.
+// A different row or block starts a new set of dominating definitions.
+machine emit_array_byte(
+    program: @mutable |lowered_program|::LoweredProgram,
+    literals: @mutable ByteArrayLiterals,
+    block: u32,
+    prepared: bool8,
+    row: u32,
+    value: |prepared_syntax_side_table|::ConstValue
+) -> u32 {
+    match literals.block != block || literals.prepared != prepared || literals.row != row {
+        true -> {
+            literals.block = block;
+            literals.prepared = prepared;
+            literals.row = row;
+            literals.values = zero_value::<[u32; 256]>();
+        },
+        false -> {}
+    };
+    let index: u64 = value.u64_val;
+    mutable result: u32 = |lowered_program|::VALUE_NONE;
+    match index < 256 {
+        true -> {
+            result = literals.values[index];
+            match result == |lowered_program|::VALUE_NONE {
+                true -> {
+                    result = emit_const_value(program, block, |typed_syntax_side_table|::TYPE_U8, value);
+                    literals.values[index] = result;
+                },
+                false -> {}
+            };
+        },
+        false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, 0)
+    };
+    result
 }
 
 machine emit_const_value(
@@ -5670,6 +5722,8 @@ machine is_reflection_call_expr(
 }
 
 machine finish_lower_expr(
+    array_literals: @mutable ByteArrayLiterals,
+    array_row: u32,
     initializer: u32,
     suspension_position: bool8,
     erased_context: bool8,
@@ -5742,7 +5796,12 @@ machine finish_lower_expr(
                                 || folded.kind == |prepared_syntax_side_table|::CONST_BOOL || folded.kind == |prepared_syntax_side_table|::CONST_INTEGER128
                     };
                     let emitted: u32 = match ready {
-                        true -> emit_const_value(program, block_id, expression_type, folded),
+                        true ->
+                            match array_row != 0 && node in |exprs|::ExpressionNode::Integer && declared == |typed_syntax_side_table|::TYPE_U8
+                                    && expression_type == |typed_syntax_side_table|::TYPE_U8 && folded.kind == |prepared_syntax_side_table|::CONST_UINT {
+                                true -> emit_array_byte(program, array_literals, block_id, false, array_row, folded),
+                                false -> emit_const_value(program, block_id, expression_type, folded)
+                            },
                         false -> {
                             match node {
                                 |exprs|::ExpressionNode::Float { slot as float_slot } ->
@@ -9588,7 +9647,7 @@ machine drain_lower_worklist(
                                                 true -> WORK_SUSPENSION_FINISH,
                                                 false -> WORK_EXPR_FINISH
                                             };
-                                            push_work(stack, finish, work.handle, 0u32, program);
+                                            push_work(stack, finish, work.handle, work.local_id, program);
                                             match folded.kind == |prepared_syntax_side_table|::CONST_UINT || folded.kind == |prepared_syntax_side_table|::CONST_INT
                                                     || folded.kind == |prepared_syntax_side_table|::CONST_BOOL {
                                                 true -> {},
@@ -9748,7 +9807,13 @@ machine drain_lower_worklist(
                                                                 false -> {}
                                                             },
                                                         |exprs|::ExpressionNode::ArrayLiteral { elements } ->
-                                                            push_span(stack, SPAN_EXPRESSIONS, elements, tables.expressions.expression_handles.length, program),
+                                                            push_span(
+                                                                stack,
+                                                                SPAN_ARRAY_ELEMENTS,
+                                                                elements,
+                                                                tables.expressions.expression_handles.length,
+                                                                program
+                                                            ),
                                                         |exprs|::ExpressionNode::Indexed { expression } -> {
                                                             let subscript: |relocation|::PageHandle = expression.index;
                                                             match selector(tables, subscript) {
@@ -9847,6 +9912,8 @@ machine drain_lower_worklist(
                 },
                 work.kind == WORK_EXPR_FINISH || work.kind == WORK_SUSPENSION_FINISH ->
                     finish_lower_expr(
+                        @mutable stack.array_literals,
+                        work.local_id,
                         work.initializer,
                         work.kind == WORK_SUSPENSION_FINISH,
                         work.erased_context,

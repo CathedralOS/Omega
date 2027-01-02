@@ -340,12 +340,43 @@ impl<'a> Lowering<'a> {
         }
         let value_type = self.storage_value_type(element_type, qualification)?;
         let mut operands = Vec::with_capacity(elements.len());
+        // A fixed byte table needs one scalar producer per distinct literal,
+        // not one per position. Assign IDs before proof and source rows exist.
+        let plain_bytes = matches!(length, CollectionExtent::Fixed(_))
+            && matches!(value_type, ValueType::Scalar(ScalarType::Integer(integer), domain)
+                if domain == Qualification::NONE && !integer.is_address()
+                    && integer.sign() == semantic_vocabulary::IntegerSign::Unsigned
+                    && integer.bits() == Some(8));
+        let mut literal_block = self.current;
+        let mut literals = [None; 256];
         for element in elements {
             if element.result.map(ValueType::erased) != Some(value_type.erased()) {
                 return Err(self.internal("an array literal element has another type"));
             }
             operands.push(match value_type {
                 ValueType::Scalar(..) => {
+                    if plain_bytes
+                        && element.result == Some(value_type)
+                        && element.call_context.is_none()
+                        && let ExpressionKind::Integer(IntegerValue::Unsigned(raw)) = element.kind
+                        && let Ok(byte) = u8::try_from(raw)
+                    {
+                        if literal_block != self.current {
+                            literals.fill(None);
+                            literal_block = self.current;
+                        }
+                        let prior = &mut literals[usize::from(byte)];
+                        let value = match *prior {
+                            Some(value) => value,
+                            None => {
+                                let value = continuing!(self.scalar(element));
+                                *prior = Some(value);
+                                value
+                            }
+                        };
+                        operands.push(Operand::Scalar(value));
+                        continue;
+                    }
                     let value = continuing!(self.scalar(element));
                     if length == CollectionExtent::StoredLength {
                         let identity: &str = self.record_type(element_type)?.identity.as_ref();

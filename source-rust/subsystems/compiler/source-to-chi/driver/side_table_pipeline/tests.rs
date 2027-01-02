@@ -6656,6 +6656,48 @@ requires ctx <= 2u64 {
 }
 
 #[test]
+fn fixed_byte_array_preserves_positions_without_repeating_literal_producers() {
+    use terminal_psi::OperationKind;
+
+    for source in [
+        "public machine main() -> [u8; 3] { [7u8, 42u8, 7u8] }",
+        "const TABLE: [u8; 3] = [7u8, 42u8, 7u8]; public machine main() -> [u8; 3] { TABLE }",
+    ] {
+        let artifact = publish_with_optimizations(source, PsiOptimizationSelections::default());
+        let mut producers = Vec::new();
+        let mut arrays = 0;
+        for operation in artifact
+            .view()
+            .module()
+            .machines
+            .iter()
+            .flat_map(|machine| machine.operations())
+        {
+            if let OperationKind::IntegerConstant { value } = &operation.kind {
+                producers.push((operation.result.scalar().unwrap().id, *value));
+            }
+            if let OperationKind::EstablishScalarArray { elements } = &operation.kind {
+                arrays += 1;
+                assert_eq!(producers.len(), 2);
+                assert_eq!(
+                    producers[0].1,
+                    semantic_vocabulary::IntegerValue::Unsigned(7)
+                );
+                assert_eq!(
+                    producers[1].1,
+                    semantic_vocabulary::IntegerValue::Unsigned(42)
+                );
+                assert_eq!(
+                    elements.as_slice(),
+                    &[producers[0].0, producers[1].0, producers[0].0]
+                );
+            }
+        }
+        assert_eq!(arrays, 1);
+    }
+}
+
+#[test]
 fn stage_05_preserves_unoptimized_runtime_constants_and_boolean_comparisons() {
     use optimization::PsiOptimization;
     use terminal_psi::OperationKind;
