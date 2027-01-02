@@ -1712,6 +1712,22 @@ public machine parse_static_selection_with_stack(
     parse_with_stack(source, stream, cursor, generation, Start::Symbol, tables, stack)
 }
 
+// expressions/postfix.rs::parse_name_selection(..., SelectionPosition::Argument).
+// Mathematical annotations accept `::<...>` and `<...>` selections with
+// optional chained `::member` suffixes, leaving a following `(` for
+// type application.
+public machine parse_argument_selection_with_stack(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable Stack
+) -> TypeResult {
+    initialize(stack);
+    parse_with_stack(source, stream, cursor, generation, Start::ArgumentSymbol, tables, stack)
+}
+
 // Declarations publish a static argument. A scoped type or expression
 // receiver wraps the same selection in a type reference.
 machine begin_symbol(
@@ -1727,6 +1743,7 @@ machine begin_symbol(
         |paths|::PathResult::Expected { expected as code, site } -> {
             match position {
                 |generic|::SelectionPosition::Declaration -> expected(site, code),
+                |generic|::SelectionPosition::Argument -> expected(site, code),
                 |generic|::SelectionPosition::Type -> invalid_selection(position, cursor),
                 |generic|::SelectionPosition::Expression -> invalid_arguments(site)
             }
@@ -1807,6 +1824,7 @@ machine symbol_step(
         |generic|::Result::Uninvoked { application, after,.. } -> {
             let complete: bool8 = match head.position {
                 |generic|::SelectionPosition::Declaration -> true,
+                |generic|::SelectionPosition::Argument -> true,
                 |generic|::SelectionPosition::Type -> application.member.arena_index != 0,
                 |generic|::SelectionPosition::Expression -> application.member.arena_index != 0 && after.pos == head.site.end
             };
@@ -1817,7 +1835,8 @@ machine symbol_step(
                     let handle: |spans|::PageHandle = |values|::insert_static_argument(table, generation, root);
                     match {
                         handle.arena_index == 0 -> Step::Stop { result: TypeResult::Incomplete },
-                        head.position in |generic|::SelectionPosition::Declaration -> Step::Stop { result: TypeResult::Parsed { handle: handle, rest: after } },
+                        (head.position in |generic|::SelectionPosition::Declaration) || (head.position in |generic|::SelectionPosition::Argument) ->
+                            Step::Stop { result: TypeResult::Parsed { handle: handle, rest: after } },
                         _ -> set_emit(stack, |types|::TypeReferenceNode::StaticSelection { selection: handle }, after)
                     }
                 }
@@ -2608,6 +2627,7 @@ public machine expression_result(
 
 data Start [copy] {
     case Symbol;
+    case ArgumentSymbol;
     case Type(position: TypePosition);
     case Expression(goal: |expr_state|::Goal);
 }
@@ -2775,6 +2795,7 @@ machine parse_with_stack(
     let checkpoint: |trees|::OperandCheckpoint = |trees|::operand_checkpoint(tables);
     let first: Step = match start {
         Start::Symbol -> begin_symbol(source, stream, cursor, generation, @mutable tables.expressions, stack, |generic|::SelectionPosition::Declaration),
+        Start::ArgumentSymbol -> begin_symbol(source, stream, cursor, generation, @mutable tables.expressions, stack, |generic|::SelectionPosition::Argument),
         Start::Type { position } ->
             match position {
                 TypePosition::DomainTarget -> enter_named(source, stream, cursor, generation, tables, stack, argument_start, false, position),

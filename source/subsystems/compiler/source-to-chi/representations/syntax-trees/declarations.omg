@@ -142,6 +142,7 @@ public data DataField [copy] {
     identity: |numbers|::OptU64;
     name: |identifiers|::Identifier;
     type_reference: |spans|::PageHandle;
+    mathematical_type: |spans|::PageHandle;
     is_erased: bool8;
     inline_data: u32;
 }

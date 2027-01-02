@@ -3,6 +3,7 @@
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use {source_parser_token_input}/literals.omg;
 use {source_parser_expressions}/parse/state.omg as expr_state;
+use {source_parser_expressions}/primary/static_calls.omg as generic;
 use {stage01_parameters_and_properties}/requirements.omg;
 use {stage01_parameters_and_properties}/generic_parameters.omg as generics;
 use {stage01_machines_and_math_bindings}/clauses/facts.omg;
@@ -19,11 +20,13 @@ use {syntax_trees_text}/names/identifiers.omg;
 use {syntax_trees_text}/storage/relocation.omg as spans;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/declarations.omg as decl;
+use {syntax_trees_text}/mathematics.omg as math;
 use {syntax_trees_text}/types/types.omg as type_ir;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use {stage01_data_and_domain_declarations}/data_identity_and_members.omg as members;
 use {stage01_types_and_cast_entries}/references.omg;
+use {stage01_types_and_cast_entries}/mathematical_types.omg as annotations;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/bindings/callable_aliases.omg as aliases;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/domains.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/quotients.omg;
@@ -31,7 +34,10 @@ use pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
 
 const HASH: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_HASH;
 const EQUAL: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_EQUAL;
+const ARROW: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW;
+const DOT: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_DOT;
 const DATA: u8 = |tokens|::KEYWORD_BASE + |keywords|::KW_DATA;
+const MACHINE: u8 = |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE;
 
 public data DataItem [copy] {
     case Definition(definition: |decl|::DataDefinition);
@@ -237,6 +243,7 @@ machine parse_default_domain(
     stack: @mutable |references|::Stack,
     remaining: u64
 ) -> DataResult
+    reaches |virtual_memory|::OsPageMemory
     terminates by remaining
     crashes? Trap
 {
@@ -515,6 +522,7 @@ machine parse_data_members(
     stack: @mutable |references|::Stack,
     remaining: u64
 ) -> DataResult
+    reaches |virtual_memory|::OsPageMemory
     terminates by remaining
     crashes? Trap
 {
@@ -547,6 +555,7 @@ machine parse_data_members_fast(
     remaining: u64
 ) -> DataResult
     requires limit <= |tokens|::COMPACT_MAX_TOKENS
+    reaches |virtual_memory|::OsPageMemory
     terminates by remaining
     crashes? Trap
 {
@@ -753,6 +762,7 @@ machine write_fast_data_field(
                         arena_index: (node_slot + 1u64) as u32,
                         generation: generation
                     },
+                    mathematical_type: |spans|::PageHandle { .. },
                     is_erased: false,
                     identity: |numbers|::OptU64 { .. },
                     inline_data: 0u32
@@ -777,6 +787,7 @@ machine parse_data_members_slow(
     stack: @mutable |references|::Stack,
     remaining: u64
 ) -> DataResult
+    reaches |virtual_memory|::OsPageMemory
     terminates by remaining
     crashes? Trap
 {
@@ -869,6 +880,7 @@ machine parse_member(
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |references|::Stack
 ) -> MemberResult
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let span: |spans|::SyntaxSpan = member.source_span.span;
@@ -909,7 +921,6 @@ machine parse_member(
                             MemberResult::Refused {
                                 error: |expected|::data_error(stream, next, |expected|::DataError::FieldDefault { field: member.source_span.span })
                             },
-                        tail == |input|::PUNCT_LEFT_PAREN || tail == |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW -> MemberResult::Incomplete,
                         _ -> MemberResult::Parsed {
                                 entry: |decl|::DataMember::Field { value: field },
                                 rest: next
@@ -931,6 +942,7 @@ machine parse_case(
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |references|::Stack
 ) -> MemberResult
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let outcome: MemberResult = match |input|::take_identifier(stream, cursor, generation) {
@@ -978,6 +990,7 @@ machine payload_fields(
     stack: @mutable |references|::Stack,
     remaining: u64
 ) -> MemberResult
+    reaches |virtual_memory|::OsPageMemory
     terminates by remaining
     crashes? Trap
 {
@@ -1030,7 +1043,6 @@ machine payload_fields(
                         FieldResult::Parsed { field, rest as next } -> {
                             let separator: u8 = |input|::cursor_code(stream, next);
                             match {
-                                separator == |input|::PUNCT_LEFT_PAREN || separator == |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW -> MemberResult::Incomplete,
                                 separator != |input|::PUNCT_COMMA && separator != |input|::PUNCT_RIGHT_PAREN ->
                                     MemberResult::Refused {
                                         error: |expected|::token(stream, next, |input|::PUNCT_RIGHT_PAREN)
@@ -1130,6 +1142,224 @@ data FieldResult [copy] {
     case Incomplete;
 }
 
+machine is_compound_mathematical_type(
+    page: @|math|::Page,
+    handle: |spans|::PageHandle
+) -> bool8 {
+    let index: u64 = handle.arena_index as u64;
+    let outcome: bool8 = match index > 0u64 && index <= page.types.length {
+        false -> false,
+        true -> {
+            let node: |math|::TypeNode = |math|::math_types_get(page, index - 1u64);
+            (node in |math|::TypeNode::Application) || (node in |math|::TypeNode::Arrow)
+        }
+    };
+    outcome
+}
+
+machine parse_mathematical_field_type(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    start: |input|::ParserCursor,
+    generation: u32,
+    name: |identifiers|::Identifier,
+    identity: |numbers|::OptU64,
+    erased: bool8,
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |references|::Stack
+) -> FieldResult
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: FieldResult = match |annotations|::annotation_with_stack(source, stream, start, generation, table, stack) {
+        |annotations|::Read::Incomplete -> FieldResult::Incomplete,
+        |annotations|::Read::Refused { error, site } -> FieldResult::Refused { error: |expected|::annotation_error(stream, site, error) },
+        |annotations|::Read::Parsed { handle, rest as tail } ->
+            FieldResult::Parsed {
+                field: |decl|::DataField {
+                    name: name,
+                    type_reference: |spans|::PageHandle { .. },
+                    mathematical_type: handle,
+                    is_erased: erased,
+                    identity: identity,
+                    inline_data: 0u32
+                },
+                rest: tail
+            }
+    };
+    outcome
+}
+
+machine parse_ordinary_field_type(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    start: |input|::ParserCursor,
+    generation: u32,
+    name: |identifiers|::Identifier,
+    identity: |numbers|::OptU64,
+    erased: bool8,
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |references|::Stack
+) -> FieldResult {
+    let outcome: FieldResult = match |references|::parse_type_reference_handle_with_stack(
+            source,
+            stream,
+            start,
+            generation,
+            |references|::TypePosition::Ordinary,
+            table,
+            stack
+        ) {
+        |references|::TypeResult::Incomplete -> FieldResult::Incomplete,
+        |references|::TypeResult::Refused { error, site } -> FieldResult::Refused { error: |expected|::type_error(stream, site, error) },
+        |references|::TypeResult::Parsed { handle, rest as tail } ->
+            FieldResult::Parsed {
+                field: |decl|::DataField {
+                    name: name,
+                    type_reference: handle,
+                    mathematical_type: |spans|::PageHandle { .. },
+                    is_erased: erased,
+                    identity: identity,
+                    inline_data: 0u32
+                },
+                rest: tail
+            }
+    };
+    outcome
+}
+
+// declarations/contracts_and_types/data/data.rs::parse_field_type_with_delimiters.
+// Admits both ordinary type references and mathematical evidence types such as
+// `|proof|::Identity::<T>(a, b)` or `(x: T) -> P(x)`.
+machine parse_field_type(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    start: |input|::ParserCursor,
+    generation: u32,
+    name: |identifiers|::Identifier,
+    identity: |numbers|::OptU64,
+    erased: bool8,
+    in_case_payload: bool8,
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |references|::Stack
+) -> FieldResult
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let head_code: u8 = |input|::cursor_code(stream, start);
+    let after_paren: |input|::ParserCursor = |input|::cursor_advance(stream, start);
+    let after_unit: |input|::ParserCursor = |input|::cursor_advance(stream, after_paren);
+    let is_non_unit_paren: bool8 = head_code == |input|::PUNCT_LEFT_PAREN && !(|input|::cursor_code(stream, after_paren) == |input|::PUNCT_RIGHT_PAREN
+        && |input|::cursor_code(stream, after_unit) != ARROW);
+    let outcome: FieldResult = match is_non_unit_paren {
+        true -> parse_mathematical_field_type(source, stream, start, generation, name, identity, erased, table, stack),
+        false -> {
+            let checkpoint: |trees|::OperandCheckpoint = |trees|::operand_checkpoint(table);
+            match |references|::parse_type_reference_handle_with_stack(source, stream, start, generation, |references|::TypePosition::Ordinary, table, stack) {
+                |references|::TypeResult::Incomplete -> FieldResult::Incomplete,
+                |references|::TypeResult::Parsed { handle, rest as tail } -> {
+                    let tail_code: u8 = |input|::cursor_code(stream, tail);
+                    match {
+                        tail_code == ARROW || tail_code == |input|::PUNCT_LEFT_PAREN || tail_code == DOT -> {
+                            |trees|::rewind_operand(table, checkpoint);
+                            parse_mathematical_field_type(source, stream, start, generation, name, identity, erased, table, stack)
+                        },
+                        |generic|::at_expression_arguments(stream, tail) -> {
+                            |trees|::rewind_operand(table, checkpoint);
+                            let math_checkpoint: |trees|::OperandCheckpoint = |trees|::operand_checkpoint(table);
+                            let saved_math: |math|::Counts = table.mathematics.used;
+                            match |annotations|::annotation_with_stack(source, stream, start, generation, table, stack) {
+                                |annotations|::Read::Parsed { handle as math_handle, rest as math_tail } -> {
+                                    match is_compound_mathematical_type(@table.mathematics, math_handle) {
+                                        true ->
+                                            FieldResult::Parsed {
+                                                field: |decl|::DataField {
+                                                    name: name,
+                                                    type_reference: |spans|::PageHandle { .. },
+                                                    mathematical_type: math_handle,
+                                                    is_erased: erased,
+                                                    identity: identity,
+                                                    inline_data: 0u32
+                                                },
+                                                rest: math_tail
+                                            },
+                                        false -> {
+                                            table.mathematics.used = saved_math;
+                                            |trees|::rewind_operand(table, math_checkpoint);
+                                            parse_ordinary_field_type(source, stream, start, generation, name, identity, erased, table, stack)
+                                        }
+                                    }
+                                },
+                                _ -> {
+                                    table.mathematics.used = saved_math;
+                                    |trees|::rewind_operand(table, math_checkpoint);
+                                    parse_ordinary_field_type(source, stream, start, generation, name, identity, erased, table, stack)
+                                }
+                            }
+                        },
+                        _ ->
+                            FieldResult::Parsed {
+                                field: |decl|::DataField {
+                                    name: name,
+                                    type_reference: handle,
+                                    mathematical_type: |spans|::PageHandle { .. },
+                                    is_erased: erased,
+                                    identity: identity,
+                                    inline_data: 0u32
+                                },
+                                rest: tail
+                            }
+                    }
+                },
+                |references|::TypeResult::Refused { error, site } -> {
+                    |trees|::rewind_operand(table, checkpoint);
+                    match head_code == MACHINE {
+                        true -> FieldResult::Refused { error: |expected|::type_error(stream, site, error) },
+                        false -> {
+                            let math_checkpoint: |trees|::OperandCheckpoint = |trees|::operand_checkpoint(table);
+                            let saved_math: |math|::Counts = table.mathematics.used;
+                            match |annotations|::annotation_with_stack(source, stream, start, generation, table, stack) {
+                                |annotations|::Read::Parsed { handle as math_handle, rest as math_tail } -> {
+                                    let next_code: u8 = |input|::cursor_code(stream, math_tail);
+                                    let delimiter_ok: bool8 = match in_case_payload {
+                                        true -> next_code == |input|::PUNCT_COMMA || next_code == |input|::PUNCT_RIGHT_PAREN,
+                                        false -> next_code == |input|::PUNCT_SEMICOLON || next_code == |input|::PUNCT_RIGHT_BRACE
+                                    };
+                                    match is_compound_mathematical_type(@table.mathematics, math_handle) && delimiter_ok {
+                                        true ->
+                                            FieldResult::Parsed {
+                                                field: |decl|::DataField {
+                                                    name: name,
+                                                    type_reference: |spans|::PageHandle { .. },
+                                                    mathematical_type: math_handle,
+                                                    is_erased: erased,
+                                                    identity: identity,
+                                                    inline_data: 0u32
+                                                },
+                                                rest: math_tail
+                                            },
+                                        false -> {
+                                            table.mathematics.used = saved_math;
+                                            |trees|::rewind_operand(table, math_checkpoint);
+                                            FieldResult::Refused { error: |expected|::type_error(stream, site, error) }
+                                        }
+                                    }
+                                },
+                                _ -> {
+                                    table.mathematics.used = saved_math;
+                                    |trees|::rewind_operand(table, math_checkpoint);
+                                    FieldResult::Refused { error: |expected|::type_error(stream, site, error) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
 machine parse_field(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
@@ -1142,6 +1372,7 @@ machine parse_field(
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |references|::Stack
 ) -> FieldResult
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let outcome: FieldResult = match |callable|::parse_relevance(source, stream, cursor) {
@@ -1166,31 +1397,7 @@ machine parse_field(
                         false -> parse_inline_data_field(source, stream, start, generation, name, identity, erased, clauses, table, stack)
                     }
                 },
-                _ -> {
-                    match |references|::parse_type_reference_handle_with_stack(
-                            source,
-                            stream,
-                            start,
-                            generation,
-                            |references|::TypePosition::Ordinary,
-                            table,
-                            stack
-                        ) {
-                        |references|::TypeResult::Incomplete -> FieldResult::Incomplete,
-                        |references|::TypeResult::Refused { error, site } -> FieldResult::Refused { error: |expected|::type_error(stream, site, error) },
-                        |references|::TypeResult::Parsed { handle, rest as tail } ->
-                            FieldResult::Parsed {
-                                field: |decl|::DataField {
-                                    name: name,
-                                    type_reference: handle,
-                                    is_erased: erased,
-                                    identity: identity,
-                                    inline_data: 0u32
-                                },
-                                rest: tail
-                            }
-                    }
-                }
+                _ -> parse_field_type(source, stream, start, generation, name, identity, erased, payload, table, stack)
             }
         }
     };
@@ -1209,6 +1416,7 @@ machine parse_inline_data_field(
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |references|::Stack
 ) -> FieldResult
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let name_cursor: |input|::ParserCursor = |input|::cursor_advance(stream, data_cursor);
@@ -1288,6 +1496,7 @@ machine parse_inline_data_field(
                                                 field: |decl|::DataField {
                                                     name: field_name,
                                                     type_reference: handle,
+                                                    mathematical_type: |spans|::PageHandle { .. },
                                                     is_erased: erased,
                                                     identity: identity,
                                                     inline_data: inline_data
@@ -1419,6 +1628,7 @@ machine parse_inline_data_members(
     stack: @mutable |references|::Stack,
     remaining: u64
 ) -> DataResult
+    reaches |virtual_memory|::OsPageMemory
     terminates by remaining
     crashes? Trap
 {
@@ -1509,6 +1719,7 @@ machine parse_inline_member(
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |references|::Stack
 ) -> MemberResult
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let span: |spans|::SyntaxSpan = member.source_span.span;
@@ -1549,7 +1760,6 @@ machine parse_inline_member(
                             MemberResult::Refused {
                                 error: |expected|::data_error(stream, next, |expected|::DataError::FieldDefault { field: member.source_span.span })
                             },
-                        tail == |input|::PUNCT_LEFT_PAREN || tail == |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW -> MemberResult::Incomplete,
                         _ -> MemberResult::Parsed {
                                 entry: |decl|::DataMember::Field { value: field },
                                 rest: next
@@ -1572,7 +1782,10 @@ machine parse_simple_field(
     payload: bool8,
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |references|::Stack
-) -> FieldResult {
+) -> FieldResult
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     let outcome: FieldResult = match |callable|::parse_relevance(source, stream, cursor) {
         |callable|::Relevance::Refused { error, site } ->
             FieldResult::Refused {
@@ -1590,31 +1803,7 @@ machine parse_simple_field(
                         }
                     },
                 |input|::cursor_code(stream, start) == DATA -> FieldResult::Incomplete,
-                _ -> {
-                    match |references|::parse_type_reference_handle_with_stack(
-                            source,
-                            stream,
-                            start,
-                            generation,
-                            |references|::TypePosition::Ordinary,
-                            table,
-                            stack
-                        ) {
-                        |references|::TypeResult::Incomplete -> FieldResult::Incomplete,
-                        |references|::TypeResult::Refused { error, site } -> FieldResult::Refused { error: |expected|::type_error(stream, site, error) },
-                        |references|::TypeResult::Parsed { handle, rest as tail } ->
-                            FieldResult::Parsed {
-                                field: |decl|::DataField {
-                                    name: name,
-                                    type_reference: handle,
-                                    is_erased: erased,
-                                    identity: identity,
-                                    inline_data: 0u32
-                                },
-                                rest: tail
-                            }
-                    }
-                }
+                _ -> parse_field_type(source, stream, start, generation, name, identity, erased, payload, table, stack)
             }
         }
     };

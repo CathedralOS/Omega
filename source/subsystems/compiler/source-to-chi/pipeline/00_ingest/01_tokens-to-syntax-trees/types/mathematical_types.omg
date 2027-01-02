@@ -309,7 +309,7 @@ machine advance(
                                 },
                                 |generic|::at_expression_arguments(stream, rest) -> {
                                     |trees|::rewind_operand(tables, checkpoint);
-                                    match |references|::parse_static_selection_with_stack(source, stream, cursor, generation, tables, stack) {
+                                    match |references|::parse_argument_selection_with_stack(source, stream, cursor, generation, tables, stack) {
                                         |references|::TypeResult::Incomplete -> Progress::Done { result: Read::Incomplete },
                                         |references|::TypeResult::Refused { error, site } ->
                                             Progress::Done {
