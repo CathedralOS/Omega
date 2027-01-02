@@ -960,6 +960,11 @@ pub(super) fn register_specialized_generic_boundary_machines(
         let Item::Machine(machine_decl) = context.syntax.items.item(item_handle) else {
             continue;
         };
+        if !context.allow_external_chi_boundaries
+            && is_standalone_mathematical_assumption(context, symbol_id, machine_decl)
+        {
+            continue;
+        }
         if machine_decl.type_parameters.is_empty()
             || !in_scope(machine_decl.name.source_span().source_id)
         {

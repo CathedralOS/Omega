@@ -167,7 +167,9 @@ impl<'a> SideTableContext<'a> {
         source: MachineSource,
     ) -> Option<source_text::SourceId> {
         match source {
-            MachineSource::Item(_) | MachineSource::TraitDefault { .. } => {
+            MachineSource::Item(_)
+            | MachineSource::TraitDefault { .. }
+            | MachineSource::MathematicalEquation { .. } => {
                 Some(self.machine_decl(source)?.name.source_span().source_id)
             }
             MachineSource::ConformanceMember {

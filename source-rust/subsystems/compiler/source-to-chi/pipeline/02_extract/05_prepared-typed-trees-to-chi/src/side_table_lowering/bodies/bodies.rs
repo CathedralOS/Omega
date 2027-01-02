@@ -826,6 +826,9 @@ pub(super) fn lower_machine_bodies_with_tail(
                             .resolved
                             .conformance_member_symbol(conf_sym.raw(), member_index)
                     }),
+                MachineSource::MathematicalEquation { index } => {
+                    Some(context.equations[index].symbol)
+                }
             };
             if let Some(symbol) = plan_symbol
                 && deferred_symbols.binary_search(&symbol.raw()).is_ok()

@@ -7,10 +7,10 @@ const CONTRACT: &str = r#"
 data Cell { value: u32; }
 data Outer { inner: Cell; }
 
-machine cell(value: u32) -> Cell { Cell { value: value } }
+machine cell(value: u32) -> Cell = Cell { value: value };
 machine outer(value: u32) -> Outer
 requires value > 0u32
-{ Outer { inner: cell(value) } }
+= Outer { inner: cell(value) };
 
 machine admit(value: u32)
 requires value > 0u32
@@ -53,7 +53,7 @@ fn a_returned_field_still_requires_the_callees_precondition() {
 
 #[test]
 fn a_clause_call_proves_its_requirement_from_prior_conditions() {
-    let helper_source = "machine positive(n: u8) -> u8 requires n > 0u8 { n }";
+    let helper_source = "machine positive(n: u8) -> u8 requires n > 0u8 = n;";
     for (clauses, accepted) in [
         ("requires n >= 2u8 ensures positive(n) == result", true),
         ("requires n > 0u8 ensures positive(n) == result", true),

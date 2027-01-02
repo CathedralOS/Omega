@@ -183,7 +183,9 @@ pub(super) fn plan_specialized_provider_conformance_members(
                                     member_index,
                                     decl.name.as_str(context.syntax),
                                 ),
-                            MachineSource::Item(_) | MachineSource::TraitDefault { .. } => context
+                            MachineSource::Item(_)
+                            | MachineSource::TraitDefault { .. }
+                            | MachineSource::MathematicalEquation { .. } => context
                                 .boundary_requirement(
                                     conformance_item,
                                     decl.name.as_str(context.syntax),

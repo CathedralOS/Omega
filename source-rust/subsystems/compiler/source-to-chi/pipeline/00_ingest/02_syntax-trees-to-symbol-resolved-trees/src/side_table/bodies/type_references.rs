@@ -980,7 +980,7 @@ pub(super) fn resolve_static_machine_argument(
                 scope,
                 source_id,
                 sub_argument,
-                NS_TYPE | NS_VALUE | NS_CONFORMANCE,
+                NS_TYPE | NS_VALUE | NS_CONFORMANCE | NS_MATHEMATICAL,
             );
         }
         let mut next_member = application.member;
@@ -999,7 +999,7 @@ pub(super) fn resolve_static_machine_argument(
                         scope,
                         source_id,
                         sub_argument,
-                        NS_TYPE | NS_VALUE | NS_CONFORMANCE,
+                        NS_TYPE | NS_VALUE | NS_CONFORMANCE | NS_MATHEMATICAL,
                     );
                 }
                 next_member = member_app.member;

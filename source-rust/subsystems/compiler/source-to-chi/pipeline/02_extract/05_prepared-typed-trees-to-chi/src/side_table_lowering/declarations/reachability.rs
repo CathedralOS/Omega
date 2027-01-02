@@ -15,6 +15,7 @@ impl arena::FnvKey for MachineSource {
                 conformance_item,
                 member_index,
             } => (conformance_item, 2, member_index),
+            Self::MathematicalEquation { index } => (ItemHandle::invalid(), 3, index),
         };
         let owner = (item.arena_index(), item.generation()).fnv1a_hash();
         arena::fnv1a_mix_u64(arena::fnv1a_mix_u32(owner, kind), index as u64)
@@ -154,6 +155,9 @@ pub(super) fn collect_reachable_machine_sources(
             all_sources
         };
         for &(_, candidate) in scan_sources {
+            if matches!(candidate, MachineSource::MathematicalEquation { .. }) {
+                continue;
+            }
             if let Some(cand_decl) = context.machine_decl(candidate) {
                 let cand_sid = cand_decl.name.source_span().source_id;
                 let in_primary = seed_primary_file && seed_source_id == Some(cand_sid);
@@ -279,7 +283,9 @@ pub(super) fn collect_reachable_machine_sources(
                             member_index,
                             machine.name.as_str(context.syntax),
                         ),
-                    MachineSource::Item(_) | MachineSource::TraitDefault { .. } => {
+                    MachineSource::Item(_)
+                    | MachineSource::TraitDefault { .. }
+                    | MachineSource::MathematicalEquation { .. } => {
                         context.boundary_requirement(item, machine.name.as_str(context.syntax))
                     }
                 });
@@ -489,16 +495,20 @@ pub(super) fn collect_reachable_machine_sources(
             // A generic call through an implementation binder names a trait
             // requirement in the syntax. Preparation knows the selected member
             // separately for each specialization of the reachable caller.
-            if !spec_entry.type_args.is_empty() {
-                for &target_raw in edges.targets_for(spec_slot) {
-                    let target = SpecId::from_zero_based(target_raw as usize);
-                    if let Some(target) = context.prepared.specialization(target)
-                        && let Some(
-                            member @ (MachineSource::ConformanceMember { .. }
-                            | MachineSource::TraitDefault { .. }),
-                        ) = context.machine_source_for_symbol(target.declaration_symbol_id)
-                    {
-                        enqueue(member, &mut reachable, &mut worklist);
+            for &target_raw in edges.targets_for(spec_slot) {
+                let target = SpecId::from_zero_based(target_raw as usize);
+                if let Some(target) = context.prepared.specialization(target)
+                    && let Some(candidate) =
+                        context.machine_source_for_symbol(target.declaration_symbol_id)
+                {
+                    let should_enqueue = match candidate {
+                        MachineSource::MathematicalEquation { .. } => true,
+                        MachineSource::ConformanceMember { .. }
+                        | MachineSource::TraitDefault { .. } => !spec_entry.type_args.is_empty(),
+                        MachineSource::Item(_) => false,
+                    };
+                    if should_enqueue {
+                        enqueue(candidate, &mut reachable, &mut worklist);
                     }
                 }
             }

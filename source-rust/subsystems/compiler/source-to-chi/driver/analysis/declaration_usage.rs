@@ -668,7 +668,45 @@ impl DeclarationUsageAdvisories {
                     matches!(contract.kind, CapabilityContractKind::Ensures)
                         && !contract.facts.is_empty()
                 });
-            if !authors_fact {
+            let is_pure_result_assumption = {
+                let entry_state = syntax
+                    .items
+                    .state_handles(machine.states)
+                    .first()
+                    .map(|&state_handle| syntax.items.state(state_handle));
+                let has_result = entry_state.is_some_and(|state| state.return_type.is_valid());
+                let has_mutable_or_borrowed_param = entry_state.is_some_and(|state| {
+                    syntax
+                        .items
+                        .state_parameters(state.parameters)
+                        .iter()
+                        .any(|&param_handle| {
+                            let param = syntax.items.state_parameter(param_handle);
+                            param.is_mutable
+                                || (param.type_reference.is_valid()
+                                    && matches!(
+                                        syntax.type_references.type_reference(param.type_reference),
+                                        syntax_trees::types::TypeReferenceNode::Reference { .. }
+                                    ))
+                        })
+                });
+                let has_operational_clause = !machine.service_reaches.is_empty()
+                    || !machine.invokes.is_empty()
+                    || machine.suspends
+                    || machine.blocks
+                    || !machine.terminates_guarantee
+                    || !machine.declares_no_crash_route
+                    || machine.admitted_same_stack_bytes != 0
+                    || machine.assembly_verbatim;
+                has_result
+                    && machine.attached_data.is_none()
+                    && machine.spelling.is_none()
+                    && machine.satisfies.is_empty()
+                    && machine.lifetime_parameters.is_empty()
+                    && !has_mutable_or_borrowed_param
+                    && !has_operational_clause
+            };
+            if !authors_fact && !is_pure_result_assumption {
                 continue;
             }
             let span = machine.name.source_span();
@@ -694,6 +732,34 @@ impl DeclarationUsageAdvisories {
             observed.push((
                 AdvisoryKey::new(&file.path, span.span.start, &file.source),
                 (Box::from(machine.name.as_str(syntax)), granted),
+            ));
+        }
+        for &(symbol, math_handle) in &resolved.mathematical_definitions {
+            let definition = syntax.root_mathematical_definition(math_handle);
+            if !matches!(
+                definition.body,
+                syntax_trees::item::MathematicalDefinitionBody::Assumption
+            ) {
+                continue;
+            }
+            let span = definition.name.source_span();
+            let Some(file) = sources.get(span.source_id) else {
+                continue;
+            };
+            let requested = subjects.contains(&file.package_identity)
+                || (subjects.contains(&None)
+                    && file.origin == source_admission::SourceOrigin::User);
+            if file.origin.is_toolchain()
+                || !sources.source_is_selected(span.source_id)
+                || file.dependency_scope != purpose
+                || !requested
+            {
+                continue;
+            }
+            let granted = granted_sorted.binary_search(&symbol.raw()).is_ok();
+            observed.push((
+                AdvisoryKey::new(&file.path, span.span.start, &file.source),
+                (Box::from(definition.name.as_str(syntax)), granted),
             ));
         }
         merge_owned_advisories(&mut self.1, observed, |existing, incoming| {

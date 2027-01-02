@@ -648,6 +648,67 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 contract,
             }
         } else {
+            let called_symbol = self
+                .context
+                .effective_expression_symbol(self.active_spec, handle)
+                .or_else(|| {
+                    call.callee
+                        .is_valid()
+                        .then(|| {
+                            self.context
+                                .effective_expression_symbol(self.active_spec, call.callee)
+                        })
+                        .flatten()
+                });
+            if !self.erased_context
+                && let Some(sym) = called_symbol
+            {
+                if let Some(&(_, def_handle)) = self
+                    .context
+                    .resolved
+                    .mathematical_definitions
+                    .iter()
+                    .find(|(candidate, _)| *candidate == sym)
+                {
+                    let def = self.context.syntax.root_mathematical_definition(def_handle);
+                    let name = def.name.as_str(self.context.syntax);
+                    let message = match def.body {
+                        syntax_trees::item::MathematicalDefinitionBody::Assumption => {
+                            format!(
+                                "mathematical assumption `{name}` has no executable realization"
+                            )
+                        }
+                        syntax_trees::item::MathematicalDefinitionBody::Definition(_)
+                        | syntax_trees::item::MathematicalDefinitionBody::DependentArrow {
+                            ..
+                        } => {
+                            format!(
+                                "transparent machine equation `{name}` has no executable realization"
+                            )
+                        }
+                    };
+                    return Err(crate::reject(self.machine_id, source, message));
+                }
+                if let Some(item_handle) = self.context.item_for_symbol(sym.raw())
+                    && let syntax_trees::item::Item::Machine(machine_decl) =
+                        self.context.syntax.items.item(item_handle)
+                    && !self.context.allow_external_chi_boundaries
+                    && crate::side_table_lowering::declarations::is_standalone_mathematical_assumption(
+                        &self.context,
+                        sym.raw(),
+                        machine_decl,
+                    )
+                {
+                    return Err(crate::reject(
+                        self.machine_id,
+                        source,
+                        format!(
+                            "mathematical assumption `{}` has no executable realization",
+                            machine_decl.name.as_str(self.context.syntax)
+                        ),
+                    ));
+                }
+            }
             let mut error = Unserved::Call("unresolved call target in PreparedSideTable")
                 .at_machine(self.machine_id);
             error.source_span = source.span();
@@ -774,6 +835,26 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     .is_some_and(|sig| sig.is_erased(arg_pos)),
                 _ => false,
             };
+            if argument_is_erased
+                && let CallTarget::Machine(target_id) = callee
+                && let Some(plan) = self.context.machine_plan(target_id)
+                && let crate::side_table_lowering::context::MachineSource::MathematicalEquation {
+                    index,
+                } = plan.source
+                && self
+                    .context
+                    .erased_equation_identity_endpoints(index, arg_pos)
+                    .is_some()
+            {
+                arguments.push(Expression::new(
+                    ExpressionKind::Boolean(true),
+                    Some(ValueType::plain(ScalarType::BooleanBits(
+                        semantic_vocabulary::BooleanWidth::BYTE,
+                    ))),
+                    self.origin_for_expression(argument_handle),
+                ));
+                continue;
+            }
             let saved_erased_context = self.erased_context;
             if argument_is_erased {
                 self.erased_context = true;

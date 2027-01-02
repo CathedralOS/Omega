@@ -12,6 +12,7 @@ use syntax_trees::item::{
     MathematicalDefinition, MathematicalDefinitionBody, MathematicalParameterNode,
     MathematicalTypeHandle, MathematicalTypeNode,
 };
+use syntax_trees::types::TypeReferenceHandle;
 use tokens::PunctuationKind;
 
 pub(crate) fn parse_let_definition<'tokens, 'source>(
@@ -96,12 +97,62 @@ pub(crate) fn parse_let_definition<'tokens, 'source>(
             body: term,
         }
     };
+    let (executable_parameters, executable_statements) = match body {
+        MathematicalDefinitionBody::Definition(expression) if expression.is_valid() => {
+            let mut exec_params = arena::HandleSpan::empty();
+            let math_params: Vec<_> = syntax_trees
+                .items
+                .mathematical_parameters(parameters)
+                .to_vec();
+            for math_param_handle in math_params {
+                let math_param = syntax_trees
+                    .items
+                    .mathematical_parameter(math_param_handle)
+                    .clone();
+                let type_reference = match syntax_trees.items.mathematical_type(math_param.ty) {
+                    MathematicalTypeNode::Ordinary(type_ref) => *type_ref,
+                    MathematicalTypeNode::Arrow { .. }
+                    | MathematicalTypeNode::Application { .. } => TypeReferenceHandle::invalid(),
+                };
+                let state_param = syntax_trees.items.insert_state_parameter_node(
+                    syntax_trees::item::StateParameterNode {
+                        name: math_param.name,
+                        type_reference,
+                        is_const: false,
+                        is_mutable: false,
+                        relevance: math_param.relevance,
+                    },
+                );
+                let handle = syntax_trees
+                    .items
+                    .append_state_parameter_handle(state_param);
+                exec_params.push_contiguous(handle);
+            }
+            let statement =
+                syntax_trees
+                    .statements
+                    .insert(syntax_trees::statement::StatementNode::Expression(
+                        expression,
+                    ));
+            let stmt_handle = syntax_trees.items.append_statement_handle(statement);
+            let mut exec_stmts = arena::HandleSpan::empty();
+            exec_stmts.push_contiguous(stmt_handle);
+            (exec_params, exec_stmts)
+        }
+        MathematicalDefinitionBody::Definition(_)
+        | MathematicalDefinitionBody::DependentArrow { .. }
+        | MathematicalDefinitionBody::Assumption => {
+            (arena::HandleSpan::empty(), arena::HandleSpan::empty())
+        }
+    };
     Ok((
         MathematicalDefinition {
             name,
             type_parameters: generics.type_parameters,
             parameters,
             result,
+            executable_parameters,
+            executable_statements,
             body,
             ..Default::default()
         },

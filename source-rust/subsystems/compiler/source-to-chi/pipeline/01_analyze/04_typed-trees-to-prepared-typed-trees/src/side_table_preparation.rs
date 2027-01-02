@@ -426,6 +426,10 @@ fn prepare_indexed(
         if (record.generic_param_count == 0 || runtime_only)
             && record.enclosing_generic_param_count == 0
             && !record.is_bodyless
+            && !matches!(
+                record.body_source,
+                MachineBodySource::MathematicalEquation { .. }
+            )
             && let Some(spec_id) = prepared.register_monomorphic_specialization(
                 record.symbol_id,
                 record.declaration_index,

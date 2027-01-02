@@ -258,6 +258,7 @@ where
             entry_scope: SideTableEntryScope::PrimaryFile,
             extra_root_symbols: &extra_root_symbols,
             collect_mathematics: true,
+            allow_external_chi_boundaries: true,
             ..Default::default()
         },
     )

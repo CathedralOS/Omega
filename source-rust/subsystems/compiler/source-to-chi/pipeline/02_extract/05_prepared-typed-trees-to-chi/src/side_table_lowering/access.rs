@@ -339,7 +339,7 @@ fn resolve_issuer(
                     MachineSource::TraitDefault { .. } => {
                         same_source && machine.name.source_span() == requirement.name.source_span()
                     }
-                    MachineSource::Item(_) => syntax
+                    MachineSource::Item(_) | MachineSource::MathematicalEquation { .. } => syntax
                         .items
                         .satisfies_clauses(machine.satisfies)
                         .iter()

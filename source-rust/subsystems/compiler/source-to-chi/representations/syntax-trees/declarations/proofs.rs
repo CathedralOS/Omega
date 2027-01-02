@@ -26,6 +26,8 @@ pub struct MathematicalDefinition {
     pub ranking_view_arguments: HandleSpan<ExpressionHandle>,
     pub contracts: HandleSpan<CapabilityContract>,
     pub declares_reaches_none: bool,
+    pub executable_parameters: HandleSpan<StateParameterHandle>,
+    pub executable_statements: HandleSpan<StatementHandle>,
     pub body: MathematicalDefinitionBody,
 }
 

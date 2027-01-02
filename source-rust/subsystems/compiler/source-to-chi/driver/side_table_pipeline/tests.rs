@@ -1785,6 +1785,8 @@ boundary machine claimed_axiom(value: u64) -> u64
 
 boundary machine plain_boundary(value: u64) -> u64;
 
+boundary machine operational_boundary() reaches none;
+
 machine main() -> u64 {
     0
 }
@@ -1816,8 +1818,9 @@ machine main() -> u64 {
         crate::ParsedStageSources::parse(Arc::new(sources), vec![build_id, product_id], Vec::new())
             .expect("parse sources for boundary claim advisory test");
 
-    // Negative twin: without a Build grant, `claimed_axiom` emits a standing boundary-claim warning,
-    // while `plain_boundary` (no `ensures` fact) does not.
+    // Negative twin: without a Build grant, both `claimed_axiom` and result-bearing
+    // `plain_boundary` emit standing unproved-axiom warnings, while a resultless
+    // non-claiming boundary (`operational_boundary`) does not.
     let mut ungranted_usage = crate::DeclarationUsageAdvisories::default();
     let _ = crate::driver::publish_stage(
         crate::StageSource {
@@ -1833,11 +1836,12 @@ machine main() -> u64 {
     .expect("ungranted own-package boundary claim should publish with a standing warning");
     let ungranted_warnings = ungranted_usage.warnings();
     assert_diagnostics_contain(&ungranted_warnings, "boundary claim `claimed_axiom`");
+    assert_diagnostics_contain(&ungranted_warnings, "boundary claim `plain_boundary`");
     assert!(
-        !ungranted_warnings
-            .iter()
-            .any(|diag| diag.message.contains("boundary claim `plain_boundary`")),
-        "plain_boundary without ensures must not emit a boundary claim warning: {ungranted_warnings:?}"
+        !ungranted_warnings.iter().any(|diag| diag
+            .message
+            .contains("boundary claim `operational_boundary`")),
+        "resultless boundary without ensures must not emit a boundary claim warning: {ungranted_warnings:?}"
     );
 
     // Positive twin: once Build grants `BoundaryAcceptance` for `claimed_axiom`,

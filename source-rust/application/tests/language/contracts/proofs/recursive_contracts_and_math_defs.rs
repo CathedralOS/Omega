@@ -35,27 +35,10 @@ machine cells_below_from(
     requires limit > 0u32 && index <= 4u64
     terminates by 4u64 - index
     reaches none
-{
-    transition index == 4u64 {
-        true -> true,
-        false -> step(cells, limit, index)
-    }
-
-    machine step(
-        cells: @[u32; 4],
-        limit: u32,
-        index: u64
-    ) -> bool8
-        requires limit > 0u32 && index < 4u64
-        terminates by 4u64 - index
-        reaches none
-    {
-        transition cells[index] < limit {
-            true -> cells_below_from(cells, limit, index + 1u64),
-            false -> false
-        }
-    }
-}
+= match index == 4u64 {
+    true -> true,
+    false -> cells[index] < limit && cells_below_from(cells, limit, index + 1u64)
+};
 
 public machine read_first_valid(
     cells: @[u32; 4],
@@ -87,27 +70,10 @@ machine cells_below_from(
     requires limit > 0u32 && index <= 4u64
     terminates by 4u64 - index
     reaches none
-{
-    transition index == 4u64 {
-        true -> true,
-        false -> step(cells, limit, index)
-    }
-
-    machine step(
-        cells: @[u32; 4],
-        limit: u32,
-        index: u64
-    ) -> bool8
-        requires limit > 0u32 && index < 4u64
-        terminates by 4u64 - index
-        reaches none
-    {
-        transition cells[index] < limit {
-            true -> cells_below_from(cells, limit, index + 1u64),
-            false -> false
-        }
-    }
-}
+= match index == 4u64 {
+    true -> true,
+    false -> cells[index] < limit && cells_below_from(cells, limit, index + 1u64)
+};
 
 public machine read_first_missing_premise(
     cells: @[u32; 4],
@@ -131,27 +97,10 @@ machine cells_below_from(
     requires limit > 0u32 && index <= 4u64
     terminates by 4u64 - index
     reaches none
-{
-    transition index == 4u64 {
-        true -> true,
-        false -> step(cells, limit, index)
-    }
-
-    machine step(
-        cells: @[u32; 4],
-        limit: u32,
-        index: u64
-    ) -> bool8
-        requires limit > 0u32 && index < 4u64
-        terminates by 4u64 - index
-        reaches none
-    {
-        transition cells[index] < limit {
-            true -> cells_below_from(cells, limit, index + 1u64),
-            false -> false
-        }
-    }
-}
+= match index == 4u64 {
+    true -> true,
+    false -> cells[index] < limit && cells_below_from(cells, limit, index + 1u64)
+};
 
 public machine read_first_valid(
     cells: @[u32; 4],

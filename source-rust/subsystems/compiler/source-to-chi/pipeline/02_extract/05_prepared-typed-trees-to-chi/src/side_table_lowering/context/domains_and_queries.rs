@@ -2729,6 +2729,7 @@ impl<'a> SideTableContext<'a> {
                         .and_then(|map| map.get(index).copied())
                 })
             }
+            MachineSource::MathematicalEquation { .. } => None,
             MachineSource::ConformanceMember {
                 conformance_item, ..
             }

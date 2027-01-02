@@ -613,7 +613,7 @@ fn resolve_expression_inner(
                         scope,
                         source_id,
                         argument,
-                        NS_TYPE | NS_VALUE,
+                        NS_TYPE | NS_VALUE | NS_MATHEMATICAL,
                     );
                 }
             }
@@ -1643,7 +1643,7 @@ fn resolve_call_expression(
     let static_arg_namespaces = if matches!(route.kind, CallRouteKind::DataLayout(_)) {
         NS_TYPE
     } else {
-        NS_TYPE | NS_VALUE
+        NS_TYPE | NS_VALUE | NS_MATHEMATICAL
     };
     for (position, static_argument) in call.machine_arguments.iter().enumerate() {
         // Designated Build product operands (e.g. `builder.tests.group::<|tests|::Suite::run>()`,

@@ -149,7 +149,8 @@ fn registrar_operands(
                         .and_then(|(_, req)| req)
                         == Some(requirement)
             }
-            context::MachineSource::Item(_) => context
+            context::MachineSource::Item(_)
+            | context::MachineSource::MathematicalEquation { .. } => context
                 .syntax
                 .items
                 .satisfies_clauses(handler.satisfies)

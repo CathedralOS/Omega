@@ -649,6 +649,13 @@ pub(super) fn lower_contract_match_subject(
         ExpressionNode::Boolean(_)
     );
     if is_bool_comparison {
+        if let Some(const_bool) = try_eval_const_bool_expr(context, scope, subject_expression) {
+            return Ok(ContractMatchSubject::Boolean(if const_bool {
+                Proposition::Truth
+            } else {
+                Proposition::Falsehood
+            }));
+        }
         return lower_proposition(context, scope, subject_expression)
             .map(ContractMatchSubject::Boolean);
     }
@@ -1124,7 +1131,7 @@ fn lower_match_proposition(
         return crate::canonical::conjunction(clauses, scope.machine_id);
     }
 
-    let (subject_term, subject_type) = lower_scalar_term(context, scope, subject_expression, None)?;
+    let subject = lower_contract_match_subject(context, scope, subject_expression)?;
     let mut prior_conditions = Vec::new();
     for arm in arms {
         let patterns = context.syntax.expressions.match_patterns(arm.patterns);
@@ -1141,10 +1148,8 @@ fn lower_match_proposition(
             .collect();
         match &patterns[0] {
             MatchPattern::Value(val_expr) => {
-                let (val_term, _) =
-                    lower_scalar_term(context, scope, *val_expr, Some(subject_type))?;
                 let matched =
-                    crate::canonical::equal(subject_term.clone(), val_term, scope.machine_id)?;
+                    lower_contract_match_pattern(context, &arm_scope, &subject, *val_expr)?;
                 prior_conditions.push(matched.clone());
                 arm_premises.push(matched);
             }
@@ -1156,8 +1161,17 @@ fn lower_match_proposition(
                 .at_machine(scope.machine_id));
             }
         }
+        if arm_premises
+            .iter()
+            .any(|premise| matches!(premise, Proposition::Falsehood))
+        {
+            continue;
+        }
         if arm.guard.is_valid() {
             let guard = lower_proposition(context, &arm_scope, arm.guard)?;
+            if matches!(guard, Proposition::Falsehood) {
+                continue;
+            }
             arm_premises.push(guard);
         }
         for premise in &arm_premises {

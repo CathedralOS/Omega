@@ -147,6 +147,80 @@ pub(super) fn collect_prelude_array_extent_machine_symbols(
     reachability::collect_array_extent_machine_symbols_in_root_items(context)
 }
 
+pub(in super::super) fn is_standalone_mathematical_assumption(
+    context: &SideTableContext<'_>,
+    symbol_id: u32,
+    machine_decl: &Machine,
+) -> bool {
+    if !machine_decl.boundary || !machine_decl.bodyless {
+        return false;
+    }
+    let Some(sources) = context.sources else {
+        return false;
+    };
+    let span = machine_decl.name.source_span();
+    let Some(file) = sources.get(span.source_id) else {
+        return false;
+    };
+    if file.origin.is_toolchain() {
+        return false;
+    }
+    if context.resolved.intrinsic(symbol_id).is_some()
+        || SymbolId::new(symbol_id)
+            .and_then(|symbol| context.resolved.core_observation(symbol))
+            .is_some()
+    {
+        return false;
+    }
+    if !machine_decl.service_reaches.is_empty()
+        || machine_decl.service_reach_is_installation_bound
+        || !machine_decl.invokes.is_empty()
+        || machine_decl.suspends
+        || machine_decl.blocks
+        || !machine_decl.terminates_guarantee
+        || !machine_decl.declares_no_crash_route
+        || machine_decl.admitted_same_stack_bytes != 0
+        || !machine_decl.satisfies.is_empty()
+        || machine_decl.attached_data.is_some()
+        || machine_decl.spelling.is_some()
+        || !machine_decl.lifetime_parameters.is_empty()
+    {
+        return false;
+    }
+    let states = context.syntax.items.state_handles(machine_decl.states);
+    let first_state = states
+        .first()
+        .map(|&state_handle| context.syntax.items.state(state_handle));
+    let has_result = first_state.is_some_and(|state| state.return_type.is_valid());
+    if !has_result {
+        return false;
+    }
+    if let Some(state) = first_state {
+        for &param_handle in context.syntax.items.state_parameters(state.parameters) {
+            let formal = context.syntax.items.state_parameter(param_handle);
+            if formal.is_mutable || formal.is_const {
+                return false;
+            }
+            if formal.type_reference.is_valid()
+                && matches!(
+                    context
+                        .syntax
+                        .type_references
+                        .type_reference(formal.type_reference),
+                    syntax_trees::types::TypeReferenceNode::Reference {
+                        access: language_core::ReferenceAccess::Mutable
+                            | language_core::ReferenceAccess::WriteOnly,
+                        ..
+                    }
+                )
+            {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 pub(super) fn state_signature_mentions_type_params_prelude(
     syntax: &syntax_trees::SyntaxTrees,
     state_signature: &syntax_trees::item::StateSignature,
@@ -285,6 +359,12 @@ pub(crate) fn lower_declarations_and_signatures(
                 &mut nested_in_conformance,
             );
         }
+        for (eq_index, equation) in context.equations.iter().enumerate() {
+            machine_sources.push((
+                equation.symbol.raw(),
+                MachineSource::MathematicalEquation { index: eq_index },
+            ));
+        }
         data_items.extend_from_slice(&snapshot.default_data_items);
         machine_sources.extend_from_slice(&snapshot.default_machine_sources);
         boundary_items.extend_from_slice(&snapshot.default_boundary_items);
@@ -317,6 +397,13 @@ pub(crate) fn lower_declarations_and_signatures(
                 &mut boundary_items,
                 &mut nested_in_conformance,
             );
+        }
+
+        for (eq_index, equation) in context.equations.iter().enumerate() {
+            machine_sources.push((
+                equation.symbol.raw(),
+                MachineSource::MathematicalEquation { index: eq_index },
+            ));
         }
 
         for default in context.defaults {
@@ -807,6 +894,13 @@ pub(crate) fn lower_declarations_and_signatures(
         // retain their declaration and immutable arguments in the law.
         if machine_decl.boundary
             && super::structural_laws::recursive_result(context, machine_decl).is_some()
+        {
+            continue;
+        }
+        // Standalone pure result-bearing `boundary machine` assumptions have no
+        // provider-search slot and must never diagnose as missing providers.
+        if !context.allow_external_chi_boundaries
+            && is_standalone_mathematical_assumption(context, symbol_id, machine_decl)
         {
             continue;
         }

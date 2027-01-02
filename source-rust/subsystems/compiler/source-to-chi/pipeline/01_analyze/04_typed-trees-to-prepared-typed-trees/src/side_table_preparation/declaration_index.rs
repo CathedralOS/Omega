@@ -94,6 +94,10 @@ pub(super) enum MachineBodySource {
         conformance_item: ItemHandle,
         member_index: usize,
     },
+    MathematicalEquation {
+        definition: syntax_trees::item::MathematicalDefinitionHandle,
+        header: usize,
+    },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -324,6 +328,52 @@ impl DeclarationIndex {
                     index.index_item(inputs, nested, None, start..end);
                 }
             }
+        }
+        for &(symbol, def_handle) in &resolved.mathematical_definitions {
+            let definition = syntax.root_mathematical_definition(def_handle);
+            let syntax_trees::item::MathematicalDefinitionBody::Definition(body_expr) =
+                definition.body
+            else {
+                continue;
+            };
+            if !body_expr.is_valid() {
+                continue;
+            }
+            let header = index.default_headers.len();
+            index.default_headers.push(Machine {
+                name: definition.name.clone(),
+                attached_data: definition.attached_data.clone(),
+                spelling: definition.spelling,
+                is_public: definition.is_public,
+                lifetime_parameters: definition.lifetime_parameters.clone(),
+                type_parameters: definition.type_parameters,
+                satisfies: definition.satisfies,
+                terminates_guarantee: true,
+                ranking_subjects: definition.ranking_subjects,
+                ranking_view: definition.ranking_view,
+                ranking_view_arguments: definition.ranking_view_arguments,
+                declares_no_crash_route: true,
+                contracts: definition.contracts,
+                ..Machine::default()
+            });
+            let generic_param_count = syntax
+                .items
+                .type_parameters(definition.type_parameters)
+                .len();
+            index.machines.push(MachineTemplateRecord {
+                symbol_id: symbol.raw(),
+                declaration_index: NONE_SENTINEL,
+                body_source: MachineBodySource::MathematicalEquation {
+                    definition: def_handle,
+                    header,
+                },
+                is_nested: false,
+                is_bodyless: false,
+                generic_param_count,
+                enclosing_generic_param_count: 0,
+                enclosing_type_params_start: 0,
+                monomorphic_spec_id: None,
+            });
         }
         index.consts.sort_unstable_by_key(|record| record.symbol_id);
         index
@@ -840,7 +890,9 @@ impl DeclarationIndex {
             MachineBodySource::TraitDefault { signature, .. } => {
                 Some(syntax.items.state_signature(signature).name.as_str(syntax))
             }
-            MachineBodySource::RootItem(_) | MachineBodySource::ConformanceMember { .. } => None,
+            MachineBodySource::RootItem(_)
+            | MachineBodySource::ConformanceMember { .. }
+            | MachineBodySource::MathematicalEquation { .. } => None,
         }
     }
 
@@ -949,7 +1001,8 @@ impl DeclarationIndex {
         record: MachineTemplateRecord,
     ) -> Option<&'a Machine> {
         match record.body_source {
-            MachineBodySource::TraitDefault { header, .. } => {
+            MachineBodySource::TraitDefault { header, .. }
+            | MachineBodySource::MathematicalEquation { header, .. } => {
                 self.catalog().default_headers.get(header)
             }
             MachineBodySource::RootItem(item_handle) => {

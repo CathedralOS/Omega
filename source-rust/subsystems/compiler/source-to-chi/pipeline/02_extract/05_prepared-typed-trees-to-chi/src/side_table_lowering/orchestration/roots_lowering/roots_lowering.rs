@@ -83,6 +83,7 @@ pub(in crate::side_table_lowering) struct SideTableLoweringContext<'a> {
     pub target: SideTableTarget<'a>,
     pub publication: terminal_codec::TerminalPublication,
     pub scope: EntryScope,
+    pub allow_external_chi_boundaries: bool,
     pub prelude_declarations: Option<&'a BuildPreludeDeclarations>,
 }
 
@@ -195,6 +196,7 @@ pub(in crate::side_table_lowering) fn extract_side_table_bodies_internal(
         target,
         publication,
         scope,
+        allow_external_chi_boundaries,
         prelude_declarations,
     } = lowering_context;
     let SideTableRootSelections {
@@ -236,6 +238,7 @@ pub(in crate::side_table_lowering) fn extract_side_table_bodies_internal(
     } else {
         self::context::trait_defaults(input.syntax, input.dense_index, input.resolved, input.typed)
     };
+    let owned_equations = self::context::realized_equations(input.syntax, input.resolved);
     let mut context = if let Some(snapshot) = matched_prelude_declarations {
         SideTableContext::from_prelude_snapshot(
             input.syntax,
@@ -256,6 +259,8 @@ pub(in crate::side_table_lowering) fn extract_side_table_bodies_internal(
         context.defaults = &owned_defaults;
         context
     };
+    context.equations = &owned_equations;
+    context.allow_external_chi_boundaries = allow_external_chi_boundaries;
     context.prepared_provider_selections = prepared_provider_selections;
     context.target = target;
     context.publication = publication;

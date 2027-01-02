@@ -329,8 +329,19 @@ impl<'input> SideTableTyper<'input> {
                 } else {
                     TypeId::UNIT
                 };
+                let ordinary_type_ref = if parameter.ty.is_valid() {
+                    match self.ast.items.mathematical_type(parameter.ty) {
+                        syntax_trees::item::MathematicalTypeNode::Ordinary(type_ref) => *type_ref,
+                        syntax_trees::item::MathematicalTypeNode::Arrow { .. }
+                        | syntax_trees::item::MathematicalTypeNode::Application { .. } => {
+                            TypeReferenceHandle::invalid()
+                        }
+                    }
+                } else {
+                    TypeReferenceHandle::invalid()
+                };
                 self.local_bindings.push(LocalBindingEntry {
-                    type_reference: TypeReferenceHandle::invalid(),
+                    type_reference: ordinary_type_ref,
                     symbol_id: self.resolved.parameter_symbol(parameter.name.source_span()),
                     name_text: parameter.name.as_str(self.ast),
                     type_id: parameter_type,
@@ -339,16 +350,46 @@ impl<'input> SideTableTyper<'input> {
                     is_parameter: true,
                 });
             }
-            let result_type = if definition.result.is_valid() {
+            let (result_type, expected_body_type) = if definition.result.is_valid() {
                 self.type_mathematical_type_expressions(
                     definition.result,
                     definition.name.source_span(),
                     body_expression.is_none(),
                 );
-                self.lower_mathematical_field_type(definition.result, definition.name.source_span())
-                    .unwrap_or(TypeId::UNIT)
+                let lowered = self
+                    .lower_mathematical_field_type(definition.result, definition.name.source_span())
+                    .unwrap_or(TypeId::UNIT);
+                let expected = match self.ast.items.mathematical_type(definition.result) {
+                    syntax_trees::item::MathematicalTypeNode::Ordinary(type_ref)
+                        if type_ref.is_valid() =>
+                    {
+                        let is_const_expr = matches!(
+                            self.ast.type_references.type_reference(*type_ref),
+                            TypeReferenceNode::ConstExpression(_)
+                        );
+                        let is_proof_sort = matches!(
+                            self.resolved
+                                .type_symbol(self.dense_index, *type_ref)
+                                .and_then(|sym| self.resolved.intrinsic(sym.raw())),
+                            Some(
+                                IntrinsicDeclaration::Strict
+                                    | IntrinsicDeclaration::Proposition
+                                    | IntrinsicDeclaration::UniverseLevel
+                                    | IntrinsicDeclaration::Identity
+                                    | IntrinsicDeclaration::TypeWitness
+                                    | IntrinsicDeclaration::ProofEmpty
+                            )
+                        );
+                        (!is_const_expr && !is_proof_sort && lowered != TypeId::UNIT)
+                            .then_some(lowered)
+                    }
+                    syntax_trees::item::MathematicalTypeNode::Ordinary(_)
+                    | syntax_trees::item::MathematicalTypeNode::Arrow { .. }
+                    | syntax_trees::item::MathematicalTypeNode::Application { .. } => None,
+                };
+                (lowered, expected)
             } else {
-                TypeId::UNIT
+                (TypeId::UNIT, None)
             };
             if !definition.contracts.is_empty() {
                 self.type_contracts(definition.contracts, result_type);
@@ -368,7 +409,7 @@ impl<'input> SideTableTyper<'input> {
                 let _ = self.type_expression(arg, None);
             }
             if let Some(body_expression) = body_expression {
-                let _ = self.type_expression(body_expression, None);
+                let _ = self.type_expression(body_expression, expected_body_type);
             }
             self.in_mathematical_definition = saved_in_math_def;
             self.in_contract = saved_in_contract;
