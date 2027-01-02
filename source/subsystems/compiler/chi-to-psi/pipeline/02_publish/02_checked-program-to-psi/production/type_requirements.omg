@@ -34,6 +34,31 @@ const INT_WIRE_UNSIGNED: u8 = 2u8;
 const INT_WIRE_ADDRESS: u8 = 3u8;
 
 const U32_MAX_U64: u64 = 4294967295u64;
+const REQUIREMENTS_HIGH_WATER_TRIM_BYTES: u64 = 65536u64;
+
+machine trim_req_buffer_high_water<T [copy]>(
+    slot: @mutable |dynamic_buffer|::DynamicBuffer<T>
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    let cap: u64 = |dynamic_buffer|::capacity::<T>(@$slot);
+    let stride: u64 = size_of::<T>();
+    let exceeds: bool8 = cap > 0u64 && stride > 0u64 && cap > REQUIREMENTS_HIGH_WATER_TRIM_BYTES / stride;
+    let trimmed: u64 = match exceeds {
+        false -> 0u64,
+        true ->
+            match |dynamic_buffer|::allocate::<T>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> 0u64,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as empty } -> {
+                    let old: |dynamic_buffer|::DynamicBuffer<T> = move $slot;
+                    $slot = move empty;
+                    |dynamic_buffer|::release::<T>(move old);
+                    1u64
+                }
+            }
+    };
+    trimmed
+}
 
 public data PublishStatus [copy] {
     case Ready;
@@ -148,6 +173,14 @@ public machine release_scratch(
     |dynamic_buffer|::release::<u8>(move atom_bytes);
     |dynamic_buffer|::release::<ClauseSpan>(move clause_spans);
     |dynamic_buffer|::release::<u8>(move clause_bytes);
+}
+
+public machine trim_scratch_high_water(
+    scratch: @mutable RequirementsScratch
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    trim_req_buffer_high_water::<u8>(@mutable scratch.clause_bytes) +| trim_req_buffer_high_water::<ClauseSpan>(@mutable scratch.clause_spans) +| trim_req_buffer_high_water::<u8>(@mutable scratch.atom_bytes) +| trim_req_buffer_high_water::<ClauseSpan>(@mutable scratch.atom_spans) +| trim_req_buffer_high_water::<u8>(@mutable scratch.final_bytes) +| trim_req_buffer_high_water::<u32>(@mutable scratch.root_indices)
 }
 
 public data FixedScalar [copy] {
@@ -1781,6 +1814,7 @@ public machine publish_record_requirements_with_scratch(
             }
         }
     };
+    _ = trim_scratch_high_water(scratch);
     outcome
 
     machine collect_record_invariants(

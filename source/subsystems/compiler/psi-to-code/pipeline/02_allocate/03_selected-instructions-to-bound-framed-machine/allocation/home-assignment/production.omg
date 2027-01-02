@@ -3,6 +3,7 @@
 use solver/exact_home_solver.omg as exact;
 use solver/recolor.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/page_run_pool.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 // Default domain storage for hosted placement.
@@ -444,8 +445,9 @@ data PlaceHomesBufsOutcome {
     case Ok(bufs: PlaceHomesBufs);
 }
 
-machine release_place_homes_bufs(
-    buffers: PlaceHomesBufs
+machine release_place_homes_bufs_pooled(
+    buffers: PlaceHomesBufs,
+    pool: @mutable |page_run_pool|::PageRunPool
 )
     reaches |virtual_memory|::OsPageMemory
 {
@@ -459,27 +461,28 @@ machine release_place_homes_bufs(
         change_old_view,
         membership_epoch
     } = move buffers;
-    |dynamic_buffer|::release::<u64>(move membership_epoch);
-    |dynamic_buffer|::release::<u16>(move change_old_view);
-    |dynamic_buffer|::release::<u64>(move change_domain);
-    |dynamic_buffer|::release::<u16>(move colors);
-    |dynamic_buffer|::release::<u16>(move homes);
-    |dynamic_buffer|::release::<|recolor|::WeightedAffinity>(move affinities);
-    |dynamic_buffer|::release::<u32>(move neighbors);
-    |dynamic_buffer|::release::<|recolor|::RecolorDomain>(move domains);
+    |page_run_pool|::recycle_dynamic_buffer::<u64>(pool, move membership_epoch);
+    |page_run_pool|::recycle_dynamic_buffer::<u16>(pool, move change_old_view);
+    |page_run_pool|::recycle_dynamic_buffer::<u64>(pool, move change_domain);
+    |page_run_pool|::recycle_dynamic_buffer::<u16>(pool, move colors);
+    |page_run_pool|::recycle_dynamic_buffer::<u16>(pool, move homes);
+    |page_run_pool|::recycle_dynamic_buffer::<|recolor|::WeightedAffinity>(pool, move affinities);
+    |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move neighbors);
+    |page_run_pool|::recycle_dynamic_buffer::<|recolor|::RecolorDomain>(pool, move domains);
 }
 
-machine alloc_place_homes_bufs(
+machine alloc_place_homes_bufs_pooled(
     domain_cap: u64,
     neighbor_cap: u64,
     affinity_cap: u64,
-    change_cap: u64
+    change_cap: u64,
+    pool: @mutable |page_run_pool|::PageRunPool
 ) -> PlaceHomesBufsOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: PlaceHomesBufsOutcome = match |dynamic_buffer|::allocate_zeroed::<|recolor|::RecolorDomain>(domain_cap) {
+    let outcome: PlaceHomesBufsOutcome = match |page_run_pool|::acquire_dynamic_buffer_zeroed::<|recolor|::RecolorDomain>(pool, domain_cap) {
         |dynamic_buffer|::CreateOutcome::Failed -> PlaceHomesBufsOutcome::Failed,
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as domains } -> alloc_ph_neighbors(domain_cap, neighbor_cap, affinity_cap, change_cap, move domains)
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as domains } -> alloc_ph_neighbors(domain_cap, neighbor_cap, affinity_cap, change_cap, pool, move domains)
     };
     outcome
 }
@@ -489,16 +492,18 @@ machine alloc_ph_neighbors(
     neighbor_cap: u64,
     affinity_cap: u64,
     change_cap: u64,
+    pool: @mutable |page_run_pool|::PageRunPool,
     domains: |dynamic_buffer|::DynamicBuffer<|recolor|::RecolorDomain>
 ) -> PlaceHomesBufsOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: PlaceHomesBufsOutcome = match |dynamic_buffer|::allocate_zeroed::<u32>(neighbor_cap) {
+    let outcome: PlaceHomesBufsOutcome = match |page_run_pool|::acquire_dynamic_buffer_zeroed::<u32>(pool, neighbor_cap) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
-            |dynamic_buffer|::release::<|recolor|::RecolorDomain>(move domains);
+            |page_run_pool|::recycle_dynamic_buffer::<|recolor|::RecolorDomain>(pool, move domains);
             PlaceHomesBufsOutcome::Failed
         },
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as neighbors } -> alloc_ph_affinities(domain_cap, affinity_cap, change_cap, move domains, move neighbors)
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as neighbors } ->
+            alloc_ph_affinities(domain_cap, affinity_cap, change_cap, pool, move domains, move neighbors)
     };
     outcome
 }
@@ -507,18 +512,20 @@ machine alloc_ph_affinities(
     domain_cap: u64,
     affinity_cap: u64,
     change_cap: u64,
+    pool: @mutable |page_run_pool|::PageRunPool,
     domains: |dynamic_buffer|::DynamicBuffer<|recolor|::RecolorDomain>,
     neighbors: |dynamic_buffer|::DynamicBuffer<u32>
 ) -> PlaceHomesBufsOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: PlaceHomesBufsOutcome = match |dynamic_buffer|::allocate_zeroed::<|recolor|::WeightedAffinity>(affinity_cap) {
+    let outcome: PlaceHomesBufsOutcome = match |page_run_pool|::acquire_dynamic_buffer_zeroed::<|recolor|::WeightedAffinity>(pool, affinity_cap) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
-            |dynamic_buffer|::release::<u32>(move neighbors);
-            |dynamic_buffer|::release::<|recolor|::RecolorDomain>(move domains);
+            |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move neighbors);
+            |page_run_pool|::recycle_dynamic_buffer::<|recolor|::RecolorDomain>(pool, move domains);
             PlaceHomesBufsOutcome::Failed
         },
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as affinities } -> alloc_ph_homes(domain_cap, change_cap, move domains, move neighbors, move affinities)
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as affinities } ->
+            alloc_ph_homes(domain_cap, change_cap, pool, move domains, move neighbors, move affinities)
     };
     outcome
 }
@@ -526,21 +533,22 @@ machine alloc_ph_affinities(
 machine alloc_ph_homes(
     domain_cap: u64,
     change_cap: u64,
+    pool: @mutable |page_run_pool|::PageRunPool,
     domains: |dynamic_buffer|::DynamicBuffer<|recolor|::RecolorDomain>,
     neighbors: |dynamic_buffer|::DynamicBuffer<u32>,
     affinities: |dynamic_buffer|::DynamicBuffer<|recolor|::WeightedAffinity>
 ) -> PlaceHomesBufsOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: PlaceHomesBufsOutcome = match |dynamic_buffer|::allocate_zeroed::<u16>(domain_cap) {
+    let outcome: PlaceHomesBufsOutcome = match |page_run_pool|::acquire_dynamic_buffer_zeroed::<u16>(pool, domain_cap) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
-            |dynamic_buffer|::release::<|recolor|::WeightedAffinity>(move affinities);
-            |dynamic_buffer|::release::<u32>(move neighbors);
-            |dynamic_buffer|::release::<|recolor|::RecolorDomain>(move domains);
+            |page_run_pool|::recycle_dynamic_buffer::<|recolor|::WeightedAffinity>(pool, move affinities);
+            |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move neighbors);
+            |page_run_pool|::recycle_dynamic_buffer::<|recolor|::RecolorDomain>(pool, move domains);
             PlaceHomesBufsOutcome::Failed
         },
         |dynamic_buffer|::CreateOutcome::Ok { buffer as homes } ->
-            alloc_ph_colors(domain_cap, change_cap, move domains, move neighbors, move affinities, move homes)
+            alloc_ph_colors(domain_cap, change_cap, pool, move domains, move neighbors, move affinities, move homes)
     };
     outcome
 }
@@ -548,6 +556,7 @@ machine alloc_ph_homes(
 machine alloc_ph_colors(
     domain_cap: u64,
     change_cap: u64,
+    pool: @mutable |page_run_pool|::PageRunPool,
     domains: |dynamic_buffer|::DynamicBuffer<|recolor|::RecolorDomain>,
     neighbors: |dynamic_buffer|::DynamicBuffer<u32>,
     affinities: |dynamic_buffer|::DynamicBuffer<|recolor|::WeightedAffinity>,
@@ -555,16 +564,16 @@ machine alloc_ph_colors(
 ) -> PlaceHomesBufsOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: PlaceHomesBufsOutcome = match |dynamic_buffer|::allocate_zeroed::<u16>(domain_cap) {
+    let outcome: PlaceHomesBufsOutcome = match |page_run_pool|::acquire_dynamic_buffer_zeroed::<u16>(pool, domain_cap) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
-            |dynamic_buffer|::release::<u16>(move homes);
-            |dynamic_buffer|::release::<|recolor|::WeightedAffinity>(move affinities);
-            |dynamic_buffer|::release::<u32>(move neighbors);
-            |dynamic_buffer|::release::<|recolor|::RecolorDomain>(move domains);
+            |page_run_pool|::recycle_dynamic_buffer::<u16>(pool, move homes);
+            |page_run_pool|::recycle_dynamic_buffer::<|recolor|::WeightedAffinity>(pool, move affinities);
+            |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move neighbors);
+            |page_run_pool|::recycle_dynamic_buffer::<|recolor|::RecolorDomain>(pool, move domains);
             PlaceHomesBufsOutcome::Failed
         },
         |dynamic_buffer|::CreateOutcome::Ok { buffer as colors } ->
-            alloc_ph_change_domain(domain_cap, change_cap, move domains, move neighbors, move affinities, move homes, move colors)
+            alloc_ph_change_domain(domain_cap, change_cap, pool, move domains, move neighbors, move affinities, move homes, move colors)
     };
     outcome
 }
@@ -572,6 +581,7 @@ machine alloc_ph_colors(
 machine alloc_ph_change_domain(
     domain_cap: u64,
     change_cap: u64,
+    pool: @mutable |page_run_pool|::PageRunPool,
     domains: |dynamic_buffer|::DynamicBuffer<|recolor|::RecolorDomain>,
     neighbors: |dynamic_buffer|::DynamicBuffer<u32>,
     affinities: |dynamic_buffer|::DynamicBuffer<|recolor|::WeightedAffinity>,
@@ -580,17 +590,17 @@ machine alloc_ph_change_domain(
 ) -> PlaceHomesBufsOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: PlaceHomesBufsOutcome = match |dynamic_buffer|::allocate_zeroed::<u64>(change_cap) {
+    let outcome: PlaceHomesBufsOutcome = match |page_run_pool|::acquire_dynamic_buffer_zeroed::<u64>(pool, change_cap) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
-            |dynamic_buffer|::release::<u16>(move colors);
-            |dynamic_buffer|::release::<u16>(move homes);
-            |dynamic_buffer|::release::<|recolor|::WeightedAffinity>(move affinities);
-            |dynamic_buffer|::release::<u32>(move neighbors);
-            |dynamic_buffer|::release::<|recolor|::RecolorDomain>(move domains);
+            |page_run_pool|::recycle_dynamic_buffer::<u16>(pool, move colors);
+            |page_run_pool|::recycle_dynamic_buffer::<u16>(pool, move homes);
+            |page_run_pool|::recycle_dynamic_buffer::<|recolor|::WeightedAffinity>(pool, move affinities);
+            |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move neighbors);
+            |page_run_pool|::recycle_dynamic_buffer::<|recolor|::RecolorDomain>(pool, move domains);
             PlaceHomesBufsOutcome::Failed
         },
         |dynamic_buffer|::CreateOutcome::Ok { buffer as change_domain } ->
-            alloc_ph_change_old_view(domain_cap, change_cap, move domains, move neighbors, move affinities, move homes, move colors, move change_domain)
+            alloc_ph_change_old_view(domain_cap, change_cap, pool, move domains, move neighbors, move affinities, move homes, move colors, move change_domain)
     };
     outcome
 }
@@ -598,6 +608,7 @@ machine alloc_ph_change_domain(
 machine alloc_ph_change_old_view(
     domain_cap: u64,
     change_cap: u64,
+    pool: @mutable |page_run_pool|::PageRunPool,
     domains: |dynamic_buffer|::DynamicBuffer<|recolor|::RecolorDomain>,
     neighbors: |dynamic_buffer|::DynamicBuffer<u32>,
     affinities: |dynamic_buffer|::DynamicBuffer<|recolor|::WeightedAffinity>,
@@ -607,24 +618,25 @@ machine alloc_ph_change_old_view(
 ) -> PlaceHomesBufsOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: PlaceHomesBufsOutcome = match |dynamic_buffer|::allocate_zeroed::<u16>(change_cap) {
+    let outcome: PlaceHomesBufsOutcome = match |page_run_pool|::acquire_dynamic_buffer_zeroed::<u16>(pool, change_cap) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
-            |dynamic_buffer|::release::<u64>(move change_domain);
-            |dynamic_buffer|::release::<u16>(move colors);
-            |dynamic_buffer|::release::<u16>(move homes);
-            |dynamic_buffer|::release::<|recolor|::WeightedAffinity>(move affinities);
-            |dynamic_buffer|::release::<u32>(move neighbors);
-            |dynamic_buffer|::release::<|recolor|::RecolorDomain>(move domains);
+            |page_run_pool|::recycle_dynamic_buffer::<u64>(pool, move change_domain);
+            |page_run_pool|::recycle_dynamic_buffer::<u16>(pool, move colors);
+            |page_run_pool|::recycle_dynamic_buffer::<u16>(pool, move homes);
+            |page_run_pool|::recycle_dynamic_buffer::<|recolor|::WeightedAffinity>(pool, move affinities);
+            |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move neighbors);
+            |page_run_pool|::recycle_dynamic_buffer::<|recolor|::RecolorDomain>(pool, move domains);
             PlaceHomesBufsOutcome::Failed
         },
         |dynamic_buffer|::CreateOutcome::Ok { buffer as change_old_view } ->
-            alloc_ph_epoch(domain_cap, move domains, move neighbors, move affinities, move homes, move colors, move change_domain, move change_old_view)
+            alloc_ph_epoch(domain_cap, pool, move domains, move neighbors, move affinities, move homes, move colors, move change_domain, move change_old_view)
     };
     outcome
 }
 
 machine alloc_ph_epoch(
     domain_cap: u64,
+    pool: @mutable |page_run_pool|::PageRunPool,
     domains: |dynamic_buffer|::DynamicBuffer<|recolor|::RecolorDomain>,
     neighbors: |dynamic_buffer|::DynamicBuffer<u32>,
     affinities: |dynamic_buffer|::DynamicBuffer<|recolor|::WeightedAffinity>,
@@ -635,15 +647,15 @@ machine alloc_ph_epoch(
 ) -> PlaceHomesBufsOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: PlaceHomesBufsOutcome = match |dynamic_buffer|::allocate_zeroed::<u64>(domain_cap) {
+    let outcome: PlaceHomesBufsOutcome = match |page_run_pool|::acquire_dynamic_buffer_zeroed::<u64>(pool, domain_cap) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
-            |dynamic_buffer|::release::<u16>(move change_old_view);
-            |dynamic_buffer|::release::<u64>(move change_domain);
-            |dynamic_buffer|::release::<u16>(move colors);
-            |dynamic_buffer|::release::<u16>(move homes);
-            |dynamic_buffer|::release::<|recolor|::WeightedAffinity>(move affinities);
-            |dynamic_buffer|::release::<u32>(move neighbors);
-            |dynamic_buffer|::release::<|recolor|::RecolorDomain>(move domains);
+            |page_run_pool|::recycle_dynamic_buffer::<u16>(pool, move change_old_view);
+            |page_run_pool|::recycle_dynamic_buffer::<u64>(pool, move change_domain);
+            |page_run_pool|::recycle_dynamic_buffer::<u16>(pool, move colors);
+            |page_run_pool|::recycle_dynamic_buffer::<u16>(pool, move homes);
+            |page_run_pool|::recycle_dynamic_buffer::<|recolor|::WeightedAffinity>(pool, move affinities);
+            |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move neighbors);
+            |page_run_pool|::recycle_dynamic_buffer::<|recolor|::RecolorDomain>(pool, move domains);
             PlaceHomesBufsOutcome::Failed
         },
         |dynamic_buffer|::CreateOutcome::Ok { buffer as membership_epoch } ->
@@ -663,14 +675,15 @@ machine alloc_ph_epoch(
     outcome
 }
 
-public machine place_homes(
+public machine place_homes_pooled(
     views: @[|exact|::ViewSpec],
     masks: @[u64],
     interference: @[|exact|::SolverEdge],
     early: @[|exact|::SolverEdge],
     copies: @[|exact|::SolverEdge],
     use_incumbent: bool8,
-    homes: @mutable [u64]
+    homes: @mutable [u64],
+    pool: @mutable |page_run_pool|::PageRunPool
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
@@ -694,7 +707,7 @@ public machine place_homes(
         true -> doubled_domains,
         false -> 2048u64
     };
-    let outcome: bool8 = match alloc_place_homes_bufs(domain_cap, neighbor_cap, affinity_cap, change_cap) {
+    let outcome: bool8 = match alloc_place_homes_bufs_pooled(domain_cap, neighbor_cap, affinity_cap, change_cap, pool) {
         PlaceHomesBufsOutcome::Failed -> false,
         PlaceHomesBufsOutcome::Ok { bufs as raw_bufs } -> {
             mutable buffers: PlaceHomesBufs = move raw_bufs;
@@ -717,10 +730,27 @@ public machine place_homes(
                 |dynamic_buffer|::as_mut_slice::<u16>(@mutable buffers.change_old_view),
                 |dynamic_buffer|::as_mut_slice::<u64>(@mutable buffers.membership_epoch)
             );
-            release_place_homes_bufs(move buffers);
+            release_place_homes_bufs_pooled(move buffers, pool);
             ok
         }
     };
+    outcome
+}
+
+public machine place_homes(
+    views: @[|exact|::ViewSpec],
+    masks: @[u64],
+    interference: @[|exact|::SolverEdge],
+    early: @[|exact|::SolverEdge],
+    copies: @[|exact|::SolverEdge],
+    use_incumbent: bool8,
+    homes: @mutable [u64]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable zero_pool: |page_run_pool|::PageRunPool = |page_run_pool|::create(0u64);
+    let outcome: bool8 = place_homes_pooled(views, masks, interference, early, copies, use_incumbent, homes, @mutable zero_pool);
+    |page_run_pool|::release(move zero_pool);
     outcome
 }
 
@@ -869,9 +899,10 @@ public machine place_homes_with_scratch(
     outcome
 }
 
-public machine place_scalar_homes(
+public machine place_scalar_homes_pooled(
     problem: @|exact|::SolverProblem,
-    homes: @mutable [u64]
+    homes: @mutable [u64],
+    pool: @mutable |page_run_pool|::PageRunPool
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
@@ -879,34 +910,49 @@ public machine place_scalar_homes(
             && problem.early_len <= problem.early.length && problem.copies_len <= problem.copies.length {
         false -> false,
         true ->
-            place_homes(
+            place_homes_pooled(
                 |dynamic_buffer|::as_slice::<|exact|::ViewSpec>(@problem.views),
                 @|dynamic_buffer|::as_slice::<u64>(@problem.domain_masks)[..problem.domain_count],
                 @|dynamic_buffer|::as_slice::<|exact|::SolverEdge>(@problem.interference)[..problem.interference_len],
                 @|dynamic_buffer|::as_slice::<|exact|::SolverEdge>(@problem.early)[..problem.early_len],
                 @|dynamic_buffer|::as_slice::<|exact|::SolverEdge>(@problem.copies)[..problem.copies_len],
                 false,
-                homes
+                homes,
+                pool
             )
     };
     outcome
 }
 
+public machine place_scalar_homes(
+    problem: @|exact|::SolverProblem,
+    homes: @mutable [u64]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable zero_pool: |page_run_pool|::PageRunPool = |page_run_pool|::create(0u64);
+    let outcome: bool8 = place_scalar_homes_pooled(problem, homes, @mutable zero_pool);
+    |page_run_pool|::release(move zero_pool);
+    outcome
+}
+
 // The prepared-problem entry promises an optimum. A legal zero-cost
 // placement attains both lower bounds. Other cases retain exact search.
-public machine solve_prepared_homes(
+public machine solve_prepared_homes_pooled(
     problem: @|exact|::SolverProblem,
     max_trials: u64,
-    workspace: @mutable |exact|::ExactSolverWorkspace
+    workspace: @mutable |exact|::ExactSolverWorkspace,
+    pool: @mutable |page_run_pool|::PageRunPool
 ) -> |exact|::SolveResult
     reaches |virtual_memory|::OsPageMemory
 {
     let count: u64 = problem.domain_count;
-    let outcome: |exact|::SolveResult = match count <= workspace.assigned_homes.length && place_scalar_homes(
+    let outcome: |exact|::SolveResult = match count <= workspace.assigned_homes.length && place_scalar_homes_pooled(
             problem,
-            @mutable workspace.assigned_homes[0u64..count]
+            @mutable workspace.assigned_homes[0u64..count],
+            pool
         ) {
-        false -> |exact|::solve_exact_homes(problem, max_trials, workspace),
+        false -> |exact|::solve_exact_homes_pooled(problem, max_trials, workspace, pool),
         true -> {
             let score: |exact|::ScoreResult = |exact|::score_homes(problem, @workspace.assigned_homes[0u64..count]);
             match score.valid && score.saved_count == 0u64 && score.broken_copies == 0u64 {
@@ -917,9 +963,22 @@ public machine solve_prepared_homes(
                         broken_copies: 0u64,
                         trials: 0u64
                     },
-                false -> |exact|::solve_exact_homes(problem, max_trials, workspace)
+                false -> |exact|::solve_exact_homes_pooled(problem, max_trials, workspace, pool)
             }
         }
     };
+    outcome
+}
+
+public machine solve_prepared_homes(
+    problem: @|exact|::SolverProblem,
+    max_trials: u64,
+    workspace: @mutable |exact|::ExactSolverWorkspace
+) -> |exact|::SolveResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable zero_pool: |page_run_pool|::PageRunPool = |page_run_pool|::create(0u64);
+    let outcome: |exact|::SolveResult = solve_prepared_homes_pooled(problem, max_trials, workspace, @mutable zero_pool);
+    |page_run_pool|::release(move zero_pool);
     outcome
 }

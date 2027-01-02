@@ -10,6 +10,7 @@ use production/machines/machine_order.omg as order;
 use {checked_program}/checked_facts.omg as cfacts;
 use {checked_program}/checked_program_verdict.omg as checked_verdict;
 use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/page_run_pool.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use {wire}/hashes/digest_encoder.omg as digest_enc;
 use {psi_artifact_codec}/proof_ledger.omg as codec_ledger;
@@ -75,7 +76,9 @@ public machine compute_published_machine_keys_with_verdict(
 // published `PSIART\0\0` v4 prefix in `output[..prefix_written]`, preserving
 // reused external seal payloads for `reused_mask[slot] == 1u8` and emitting
 // canonical proof payloads for freshly verified machines.
-public machine append_mode_a_proof_ledger_with_reuse(
+// Pooled variant of `append_mode_a_proof_ledger_with_reuse`: routes temporary
+// `MachineKey`, `zero_offsets`, and `RawSealRecord` buffers through `page_pool`.
+public machine append_mode_a_proof_ledger_with_reuse_pooled(
     prefix_written: u64,
     compiler_identity: @[u8; 32],
     machine_keys: @[PublishedMachineKey],
@@ -83,7 +86,8 @@ public machine append_mode_a_proof_ledger_with_reuse(
     matched_seal_index: @[u32],
     external_seals: @[PublishedExternalSeal],
     external_seal_payloads: @[u8],
-    output: @mutable [u8]
+    output: @mutable [u8],
+    page_pool: @mutable |page_run_pool|::PageRunPool
 ) -> ModeALedgerAppendResult
     reaches |virtual_memory|::OsPageMemory
 {
@@ -107,7 +111,8 @@ public machine append_mode_a_proof_ledger_with_reuse(
                         matched_seal_index,
                         external_seals,
                         external_seal_payloads,
-                        output
+                        output,
+                        page_pool
                     )
             }
         }
@@ -123,7 +128,8 @@ public machine append_mode_a_proof_ledger_with_reuse(
         matched_seal_index: @[u32],
         external_seals: @[PublishedExternalSeal],
         external_seal_payloads: @[u8],
-        output: @mutable [u8]
+        output: @mutable [u8],
+        page_pool: @mutable |page_run_pool|::PageRunPool
     ) -> ModeALedgerAppendResult
         requires machine_keys.length > 0u64
             && machine_keys.length <= 4294967295u64
@@ -134,7 +140,7 @@ public machine append_mode_a_proof_ledger_with_reuse(
     {
         let fail: ModeALedgerAppendResult = ModeALedgerAppendResult { ok: false, written: 0u64 };
         let machine_count: u64 = machine_keys.length;
-        let outcome: ModeALedgerAppendResult = match |dynamic_buffer|::allocate_zeroed::<|codec_ledger|::MachineKey>(machine_count) {
+        let outcome: ModeALedgerAppendResult = match |page_run_pool|::acquire_dynamic_buffer_zeroed::<|codec_ledger|::MachineKey>(page_pool, machine_count) {
             |dynamic_buffer|::CreateOutcome::<|codec_ledger|::MachineKey>::Failed -> fail,
             |dynamic_buffer|::CreateOutcome::<|codec_ledger|::MachineKey>::Ok { buffer as codec_keys_in } -> {
                 mutable codec_keys_buf: |dynamic_buffer|::DynamicBuffer<|codec_ledger|::MachineKey> = move codec_keys_in;
@@ -149,9 +155,10 @@ public machine append_mode_a_proof_ledger_with_reuse(
                     matched_seal_index,
                     external_seals,
                     external_seal_payloads,
-                    output
+                    output,
+                    page_pool
                 );
-                |dynamic_buffer|::release::<|codec_ledger|::MachineKey>(move codec_keys_buf);
+                |page_run_pool|::recycle_dynamic_buffer::<|codec_ledger|::MachineKey>(page_pool, move codec_keys_buf);
                 res
             }
         };
@@ -189,7 +196,8 @@ public machine append_mode_a_proof_ledger_with_reuse(
         matched_seal_index: @[u32],
         external_seals: @[PublishedExternalSeal],
         external_seal_payloads: @[u8],
-        output: @mutable [u8]
+        output: @mutable [u8],
+        page_pool: @mutable |page_run_pool|::PageRunPool
     ) -> ModeALedgerAppendResult
         requires codec_keys.length > 0u64
             && codec_keys.length <= 4294967295u64
@@ -200,7 +208,7 @@ public machine append_mode_a_proof_ledger_with_reuse(
     {
         let fail: ModeALedgerAppendResult = ModeALedgerAppendResult { ok: false, written: 0u64 };
         let machine_count: u64 = codec_keys.length;
-        let outcome: ModeALedgerAppendResult = match |dynamic_buffer|::allocate_zeroed::<u32>(machine_count + 1u64) {
+        let outcome: ModeALedgerAppendResult = match |page_run_pool|::acquire_dynamic_buffer_zeroed::<u32>(page_pool, machine_count + 1u64) {
             |dynamic_buffer|::CreateOutcome::<u32>::Failed -> fail,
             |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as zero_offsets_in } -> {
                 mutable zero_offsets: |dynamic_buffer|::DynamicBuffer<u32> = move zero_offsets_in;
@@ -214,9 +222,10 @@ public machine append_mode_a_proof_ledger_with_reuse(
                     |dynamic_buffer|::as_slice::<u32>(@zero_offsets),
                     external_seals,
                     external_seal_payloads,
-                    output
+                    output,
+                    page_pool
                 );
-                |dynamic_buffer|::release::<u32>(move zero_offsets);
+                |page_run_pool|::recycle_dynamic_buffer::<u32>(page_pool, move zero_offsets);
                 res
             }
         };
@@ -233,7 +242,8 @@ public machine append_mode_a_proof_ledger_with_reuse(
         zero_offsets: @[u32],
         external_seals: @[PublishedExternalSeal],
         external_seal_payloads: @[u8],
-        output: @mutable [u8]
+        output: @mutable [u8],
+        page_pool: @mutable |page_run_pool|::PageRunPool
     ) -> ModeALedgerAppendResult
         requires codec_keys.length > 0u64
             && codec_keys.length <= 4294967295u64
@@ -244,7 +254,7 @@ public machine append_mode_a_proof_ledger_with_reuse(
     {
         let fail: ModeALedgerAppendResult = ModeALedgerAppendResult { ok: false, written: 0u64 };
         let machine_count: u64 = codec_keys.length;
-        let outcome: ModeALedgerAppendResult = match |dynamic_buffer|::allocate_zeroed::<|oevd|::RawSealRecord>(machine_count) {
+        let outcome: ModeALedgerAppendResult = match |page_run_pool|::acquire_dynamic_buffer_zeroed::<|oevd|::RawSealRecord>(page_pool, machine_count) {
             |dynamic_buffer|::CreateOutcome::<|oevd|::RawSealRecord>::Failed -> fail,
             |dynamic_buffer|::CreateOutcome::<|oevd|::RawSealRecord>::Ok { buffer as seals_in } -> {
                 mutable seals_buf: |dynamic_buffer|::DynamicBuffer<|oevd|::RawSealRecord> = move seals_in;
@@ -265,12 +275,40 @@ public machine append_mode_a_proof_ledger_with_reuse(
                     seals_mut,
                     output
                 );
-                |dynamic_buffer|::release::<|oevd|::RawSealRecord>(move seals_buf);
+                |page_run_pool|::recycle_dynamic_buffer::<|oevd|::RawSealRecord>(page_pool, move seals_buf);
                 res
             }
         };
         outcome
     }
+}
+
+public machine append_mode_a_proof_ledger_with_reuse(
+    prefix_written: u64,
+    compiler_identity: @[u8; 32],
+    machine_keys: @[PublishedMachineKey],
+    reused_mask: @[u8],
+    matched_seal_index: @[u32],
+    external_seals: @[PublishedExternalSeal],
+    external_seal_payloads: @[u8],
+    output: @mutable [u8]
+) -> ModeALedgerAppendResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable zero_pool: |page_run_pool|::PageRunPool = |page_run_pool|::create(0u64);
+    let outcome: ModeALedgerAppendResult = append_mode_a_proof_ledger_with_reuse_pooled(
+        prefix_written,
+        compiler_identity,
+        machine_keys,
+        reused_mask,
+        matched_seal_index,
+        external_seals,
+        external_seal_payloads,
+        output,
+        @mutable zero_pool
+    );
+    |page_run_pool|::release(move zero_pool);
+    outcome
 }
 
 machine read_u32_le(
@@ -943,7 +981,9 @@ machine compute_declarations_digest(
 // the real Stage 06 pre-encoded `verdict.evidence_seals` for every freshly
 // verified machine (zero dummy `PROP_TRUTH` synthesis; fails closed if the
 // verdict is not admitted or any seal payload is empty/out-of-bounds).
-public machine append_mode_a_proof_ledger_with_verdict_seals(
+// Pooled variant of `append_mode_a_proof_ledger_with_verdict_seals`: routes
+// temporary `MachineKey` and `zero_offsets` buffers through `page_pool`.
+public machine append_mode_a_proof_ledger_with_verdict_seals_pooled(
     prefix_written: u64,
     compiler_identity: @[u8; 32],
     verdict: @|checked_verdict|::CheckedProgramVerdict,
@@ -952,7 +992,8 @@ public machine append_mode_a_proof_ledger_with_verdict_seals(
     matched_seal_index: @[u32],
     external_seals: @[PublishedExternalSeal],
     external_seal_payloads: @[u8],
-    output: @mutable [u8]
+    output: @mutable [u8],
+    page_pool: @mutable |page_run_pool|::PageRunPool
 ) -> ModeALedgerAppendResult
     reaches |virtual_memory|::OsPageMemory
 {
@@ -977,7 +1018,8 @@ public machine append_mode_a_proof_ledger_with_verdict_seals(
                         matched_seal_index,
                         external_seals,
                         external_seal_payloads,
-                        output
+                        output,
+                        page_pool
                     )
             }
         }
@@ -994,7 +1036,8 @@ public machine append_mode_a_proof_ledger_with_verdict_seals(
         matched_seal_index: @[u32],
         external_seals: @[PublishedExternalSeal],
         external_seal_payloads: @[u8],
-        output: @mutable [u8]
+        output: @mutable [u8],
+        page_pool: @mutable |page_run_pool|::PageRunPool
     ) -> ModeALedgerAppendResult
         requires machine_keys.length > 0u64
             && machine_keys.length <= 4294967295u64
@@ -1005,7 +1048,7 @@ public machine append_mode_a_proof_ledger_with_verdict_seals(
     {
         let fail: ModeALedgerAppendResult = ModeALedgerAppendResult { ok: false, written: 0u64 };
         let machine_count: u64 = machine_keys.length;
-        let outcome: ModeALedgerAppendResult = match |dynamic_buffer|::allocate_zeroed::<|codec_ledger|::MachineKey>(machine_count) {
+        let outcome: ModeALedgerAppendResult = match |page_run_pool|::acquire_dynamic_buffer_zeroed::<|codec_ledger|::MachineKey>(page_pool, machine_count) {
             |dynamic_buffer|::CreateOutcome::<|codec_ledger|::MachineKey>::Failed -> fail,
             |dynamic_buffer|::CreateOutcome::<|codec_ledger|::MachineKey>::Ok { buffer as keys_in } -> {
                 mutable codec_keys: |dynamic_buffer|::DynamicBuffer<|codec_ledger|::MachineKey> = move keys_in;
@@ -1023,9 +1066,10 @@ public machine append_mode_a_proof_ledger_with_verdict_seals(
                     matched_seal_index,
                     external_seals,
                     external_seal_payloads,
-                    output
+                    output,
+                    page_pool
                 );
-                |dynamic_buffer|::release::<|codec_ledger|::MachineKey>(move codec_keys);
+                |page_run_pool|::recycle_dynamic_buffer::<|codec_ledger|::MachineKey>(page_pool, move codec_keys);
                 res
             }
         };
@@ -1066,7 +1110,8 @@ public machine append_mode_a_proof_ledger_with_verdict_seals(
         matched_seal_index: @[u32],
         external_seals: @[PublishedExternalSeal],
         external_seal_payloads: @[u8],
-        output: @mutable [u8]
+        output: @mutable [u8],
+        page_pool: @mutable |page_run_pool|::PageRunPool
     ) -> ModeALedgerAppendResult
         requires machine_count > 0u64
             && machine_count <= machine_keys.length
@@ -1077,7 +1122,7 @@ public machine append_mode_a_proof_ledger_with_verdict_seals(
         reaches |virtual_memory|::OsPageMemory
     {
         let fail: ModeALedgerAppendResult = ModeALedgerAppendResult { ok: false, written: 0u64 };
-        let outcome: ModeALedgerAppendResult = match |dynamic_buffer|::allocate_zeroed::<u32>(machine_count + 1u64) {
+        let outcome: ModeALedgerAppendResult = match |page_run_pool|::acquire_dynamic_buffer_zeroed::<u32>(page_pool, machine_count + 1u64) {
             |dynamic_buffer|::CreateOutcome::<u32>::Failed -> fail,
             |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as offsets_in } -> {
                 mutable zero_offsets: |dynamic_buffer|::DynamicBuffer<u32> = move offsets_in;
@@ -1096,12 +1141,42 @@ public machine append_mode_a_proof_ledger_with_verdict_seals(
                     external_seal_payloads,
                     output
                 );
-                |dynamic_buffer|::release::<u32>(move zero_offsets);
+                |page_run_pool|::recycle_dynamic_buffer::<u32>(page_pool, move zero_offsets);
                 res
             }
         };
         outcome
     }
+}
+
+public machine append_mode_a_proof_ledger_with_verdict_seals(
+    prefix_written: u64,
+    compiler_identity: @[u8; 32],
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    machine_keys: @[PublishedMachineKey],
+    reused_mask: @[u8],
+    matched_seal_index: @[u32],
+    external_seals: @[PublishedExternalSeal],
+    external_seal_payloads: @[u8],
+    output: @mutable [u8]
+) -> ModeALedgerAppendResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable zero_pool: |page_run_pool|::PageRunPool = |page_run_pool|::create(0u64);
+    let outcome: ModeALedgerAppendResult = append_mode_a_proof_ledger_with_verdict_seals_pooled(
+        prefix_written,
+        compiler_identity,
+        verdict,
+        machine_keys,
+        reused_mask,
+        matched_seal_index,
+        external_seals,
+        external_seal_payloads,
+        output,
+        @mutable zero_pool
+    );
+    |page_run_pool|::release(move zero_pool);
+    outcome
 }
 
 machine append_verdict_seals_for_machine(

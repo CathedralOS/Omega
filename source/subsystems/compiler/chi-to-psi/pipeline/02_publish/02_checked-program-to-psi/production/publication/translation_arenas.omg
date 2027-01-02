@@ -12,7 +12,35 @@ use production/root_bindings.omg as roots;
 use production/storage_types.omg as storage;
 use production/values/field_projection.omg as projection;
 use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/page_run_pool.omg;
 use {system}/virtual_memory/virtual_memory.omg;
+
+public const STAGE07_PAGE_RUN_POOL_MAX_BYTES: u64 = 4194304u64;
+public const STAGE07_HIGH_WATER_TRIM_BYTES: u64 = 65536u64;
+
+machine trim_arena_buffer_high_water<T [copy]>(
+    slot: @mutable |dynamic_buffer|::DynamicBuffer<T>
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    let cap: u64 = |dynamic_buffer|::capacity::<T>(@$slot);
+    let stride: u64 = size_of::<T>();
+    let exceeds: bool8 = cap > 0u64 && stride > 0u64 && cap > STAGE07_HIGH_WATER_TRIM_BYTES / stride;
+    let trimmed: u64 = match exceeds {
+        false -> 0u64,
+        true ->
+            match |dynamic_buffer|::allocate::<T>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> 0u64,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as empty } -> {
+                    let old: |dynamic_buffer|::DynamicBuffer<T> = move $slot;
+                    $slot = move empty;
+                    |dynamic_buffer|::release::<T>(move old);
+                    1u64
+                }
+            }
+    };
+    trimmed
+}
 
 public data Stage07TranslationArenas [linear] {
     layout: |boolean_edges|::Layout;
@@ -33,6 +61,7 @@ public data Stage07TranslationArenas [linear] {
     local_types: |dynamic_buffer|::DynamicBuffer<u16>;
     pending: |roots|::PendingTables;
     block: BlockScratch;
+    page_pool: |page_run_pool|::PageRunPool;
 }
 
 public data CallSite [copy] {
@@ -119,11 +148,12 @@ public data TranslationArenasCreateOutcome {
 // One static provider can be selected per emitted boundary. The staged
 // boundary owns the selection across reseals. Only the active rows and their
 // provenance edges need writable storage during an encoding.
-public machine encode_providers(
+public machine encode_providers_pooled(
     input: @mutable |codec|::CanonicalPublishInput,
     scratch: @mutable |codec|::CanonicalPublishScratch,
     output: @mutable [u8],
-    source: bool8
+    source: bool8,
+    pool: @mutable |page_run_pool|::PageRunPool
 ) -> |codec|::CanonicalPublishResult
     reaches |virtual_memory|::OsPageMemory
 {
@@ -137,15 +167,15 @@ public machine encode_providers(
                 false -> |codec|::publish_canonical_psiart_v4(input, scratch, output)
             },
         _ ->
-            match |dynamic_buffer|::allocate_zeroed::<|candidates|::Row>(count) {
+            match |page_run_pool|::acquire_dynamic_buffer_zeroed::<|candidates|::Row>(pool, count) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     input.exhausted = true;
                     |codec|::CanonicalPublishResult { .. }
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as rows_owned } -> {
-                    match |dynamic_buffer|::allocate_zeroed::<|candidates|::Edge>(count) {
+                    match |page_run_pool|::acquire_dynamic_buffer_zeroed::<|candidates|::Edge>(pool, count) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
-                            |dynamic_buffer|::release::<|candidates|::Row>(move rows_owned);
+                            |page_run_pool|::recycle_dynamic_buffer::<|candidates|::Row>(pool, move rows_owned);
                             input.exhausted = true;
                             |codec|::CanonicalPublishResult { .. }
                         },
@@ -162,8 +192,8 @@ public machine encode_providers(
                                         false -> |codec|::publish_canonical_with_candidates(input, scratch, selected, providers, output)
                                     }
                             };
-                            |dynamic_buffer|::release::<|candidates|::Edge>(move edges);
-                            |dynamic_buffer|::release::<|candidates|::Row>(move rows);
+                            |page_run_pool|::recycle_dynamic_buffer::<|candidates|::Edge>(pool, move edges);
+                            |page_run_pool|::recycle_dynamic_buffer::<|candidates|::Row>(pool, move rows);
                             encoded
                         }
                     }
@@ -200,6 +230,20 @@ public machine encode_providers(
     }
 }
 
+public machine encode_providers(
+    input: @mutable |codec|::CanonicalPublishInput,
+    scratch: @mutable |codec|::CanonicalPublishScratch,
+    output: @mutable [u8],
+    source: bool8
+) -> |codec|::CanonicalPublishResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable zero_pool: |page_run_pool|::PageRunPool = |page_run_pool|::create(0u64);
+    let outcome: |codec|::CanonicalPublishResult = encode_providers_pooled(input, scratch, output, source, @mutable zero_pool);
+    |page_run_pool|::release(move zero_pool);
+    outcome
+}
+
 // The translation arenas have been released by the time provider publication
 // starts. Only large selection sets need a separate boundary map.
 public data BoundaryMap [linear] {
@@ -211,15 +255,37 @@ public data BoundaryMapOutcome {
     case Failed;
 }
 
+public machine create_boundary_map_pooled(
+    count: u64,
+    pool: @mutable |page_run_pool|::PageRunPool
+) -> BoundaryMapOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: BoundaryMapOutcome = match |page_run_pool|::acquire_dynamic_buffer_zeroed::<u32>(pool, count) {
+        |dynamic_buffer|::CreateOutcome::<u32>::Failed -> BoundaryMapOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer } -> BoundaryMapOutcome::Ok { mapping: BoundaryMap { ids: move buffer } }
+    };
+    outcome
+}
+
+public machine release_boundary_map_pooled(
+    mapping: BoundaryMap,
+    pool: @mutable |page_run_pool|::PageRunPool
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { ids } = move mapping;
+    |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move ids);
+}
+
 public machine create_boundary_map(
     count: u64
 ) -> BoundaryMapOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: BoundaryMapOutcome = match |dynamic_buffer|::allocate_zeroed::<u32>(count) {
-        |dynamic_buffer|::CreateOutcome::<u32>::Failed -> BoundaryMapOutcome::Failed,
-        |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer } -> BoundaryMapOutcome::Ok { mapping: BoundaryMap { ids: move buffer } }
-    };
+    mutable zero_pool: |page_run_pool|::PageRunPool = |page_run_pool|::create(0u64);
+    let outcome: BoundaryMapOutcome = create_boundary_map_pooled(count, @mutable zero_pool);
+    |page_run_pool|::release(move zero_pool);
     outcome
 }
 
@@ -760,7 +826,8 @@ public machine create(
                                         local_val: move local_val,
                                         local_types: move local_types,
                                         pending: move pending,
-                                        block: move block
+                                        block: move block,
+                                        page_pool: |page_run_pool|::create(STAGE07_PAGE_RUN_POOL_MAX_BYTES)
                                     }
                                 }
                         }
@@ -768,6 +835,41 @@ public machine create(
         };
         outcome
     }
+}
+
+public machine drain_pages(
+    arenas: @mutable Stage07TranslationArenas
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |page_run_pool|::drain(@mutable arenas.page_pool);
+}
+
+public machine pool_stats(
+    arenas: @Stage07TranslationArenas
+) -> |page_run_pool|::PoolStats {
+    |page_run_pool|::stats(@arenas.page_pool)
+}
+
+// Releases per-machine scratch exceeding 64 KiB between machines while
+// preserving wave-wide tables (`value_places`, `needs_value`, `val_remap`,
+// `val_types`, `block.calls`, `ownership.places`, `ownership.types`).
+public machine trim_per_machine_high_water(
+    arenas: @mutable Stage07TranslationArenas
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    trim_arena_buffer_high_water::<|projection|::Place>(@mutable arenas.local_places) +| trim_arena_buffer_high_water::<u64>(@mutable arenas.local_val) +| trim_arena_buffer_high_water::<u16>(@mutable arenas.local_types) +| |boolean_edges|::trim_high_water(@mutable arenas.layout) +| |cleanup|::trim_machine_high_water(@mutable arenas.ownership) +| |callbacks|::trim_callable_scratch_high_water(@mutable arenas.callbacks.callable_scratch)
+}
+
+// Releases wave-scoped scratch exceeding 64 KiB at wave boundaries before
+// reserving the next wave's capacities.
+public machine trim_wave_high_water(
+    arenas: @mutable Stage07TranslationArenas
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    trim_arena_buffer_high_water::<|projection|::Place>(@mutable arenas.value_places) +| trim_arena_buffer_high_water::<bool8>(@mutable arenas.needs_value) +| trim_arena_buffer_high_water::<u64>(@mutable arenas.val_remap) +| trim_arena_buffer_high_water::<u16>(@mutable arenas.val_types) +| trim_arena_buffer_high_water::<u8>(@mutable arenas.block.projections) +| trim_arena_buffer_high_water::<bool8>(@mutable arenas.block.changed_homes) +| |cleanup|::trim_wave_high_water(@mutable arenas.ownership)
 }
 
 public machine release(
@@ -791,8 +893,10 @@ public machine release(
         local_types,
         pending,
         block,
+        page_pool,
         ..
     } = move arenas;
+    |page_run_pool|::release(move page_pool);
     let { changed_homes, projections, block_byte_values, calls, .. } = move block;
     |dynamic_buffer|::release::<CallSite>(move calls);
     |dynamic_buffer|::release::<bool8>(move changed_homes);
@@ -1213,6 +1317,7 @@ public machine begin_wave(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
+    _ = trim_wave_high_water(arenas);
     |dynamic_buffer|::clear::<|projection|::Place>(@mutable arenas.value_places);
     |dynamic_buffer|::clear::<bool8>(@mutable arenas.needs_value);
     |dynamic_buffer|::clear::<u64>(@mutable arenas.val_remap);

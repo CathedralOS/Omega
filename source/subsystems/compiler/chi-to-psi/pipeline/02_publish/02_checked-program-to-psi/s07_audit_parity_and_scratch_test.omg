@@ -17,6 +17,8 @@
 //    multi-call isolation + fail-closed invalid type).
 
 use extended_opcodes_test.omg as fixture;
+use ledger_dynamic.omg as ledger_dyn;
+use proof_ledger_publication.omg as ledger_pub;
 use production/publication/staging_test.omg as staging;
 use production/machines/callbacks.omg;
 use production/machines/callable_values.omg;
@@ -40,6 +42,7 @@ use {lowered_program_names}/lowered_program_ir.omg as lowered;
 use {lowered_program_names}/lowered_types.omg as types;
 use {checked_program}/checked_program_verdict.omg as checked;
 use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/page_run_pool.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 public trait S07AuditParityAndScratchTests {
@@ -729,4 +732,99 @@ public machine scratch_reuse_and_bitset_twins()
     |callbacks|::release_callable_scratch(move scratch);
     |publisher|::release_arena(move arena);
     |lowered|::lowered_program_release(move program);
+}
+
+// 5. Positive and fail-closed negative twins for Stage 07 `PageRunPool` reuse/drain
+// and >64 KiB high-water scratch trim across `Stage07TranslationArenas` and
+// `DynamicLedgerWorkspace`.
+machine roundtrip_boundary_map_pooled(
+    pool: @mutable |page_run_pool|::PageRunPool
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match |arenas_mod|::create_boundary_map_pooled(64u64, pool) {
+        |arenas_mod|::BoundaryMapOutcome::Failed -> false,
+        |arenas_mod|::BoundaryMapOutcome::Ok { mapping as owned } -> {
+            mutable map: |arenas_mod|::BoundaryMap = move owned;
+            |arenas_mod|::release_boundary_map_pooled(move map, pool);
+            true
+        }
+    };
+    outcome
+}
+
+public machine stage07_page_pool_and_high_water_trim_twins()
+    satisfies S07AuditParityAndScratchTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // Part A: `Stage07TranslationArenas` per-machine trim preserves wave-wide tables,
+    // `begin_wave` trims wave-wide >64 KiB spikes, and `page_pool` reuses + drains runs.
+    mutable arenas: |arenas_mod|::Stage07TranslationArenas = |fixture|::make_arenas();
+    let grew_local: bool8 = |dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable arenas.local_val, 16384u64);
+    let grew_wave: bool8 = |dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable arenas.val_remap, 16384u64);
+    let grew_small: bool8 = |dynamic_buffer|::resize_zeroed_in_place::<u16>(@mutable arenas.local_types, 1024u64);
+    let machine_trimmed: u64 = |arenas_mod|::trim_per_machine_high_water(@mutable arenas);
+    let machine_trim_ok: bool8 = grew_local && grew_wave && grew_small && machine_trimmed >= 1u64 && |dynamic_buffer|::capacity::<u64>(@arenas.local_val) == 0u64
+        && |dynamic_buffer|::capacity::<u16>(@arenas.local_types) >= 1024u64 && |dynamic_buffer|::capacity::<u64>(@arenas.val_remap) >= 16384u64;
+
+    let wave_ok: bool8 = |arenas_mod|::begin_wave(@mutable arenas, 16u64);
+    let wave_trim_ok: bool8 = wave_ok && arenas.val_remap.length == 16u64 && |dynamic_buffer|::capacity::<u64>(@arenas.val_remap) < 16384u64;
+
+    // BoundaryMap pooled reuse across two cycles hits `arenas.page_pool`.
+    let bmap_first: bool8 = roundtrip_boundary_map_pooled(@mutable arenas.page_pool);
+    let bmap_second: bool8 = roundtrip_boundary_map_pooled(@mutable arenas.page_pool);
+    let arena_st_warm: |page_run_pool|::PoolStats = |arenas_mod|::pool_stats(@arenas);
+    let arena_pool_ok: bool8 = bmap_first && bmap_second && arena_st_warm.recycled >= 2u64 && arena_st_warm.hits >= 1u64 && arena_st_warm.pooled_bytes <= |arenas_mod|::STAGE07_PAGE_RUN_POOL_MAX_BYTES;
+    |arenas_mod|::drain_pages(@mutable arenas);
+    let arena_st_drained: |page_run_pool|::PoolStats = |arenas_mod|::pool_stats(@arenas);
+    let arena_drain_ok: bool8 = arena_st_drained.pooled_bytes == 0u64 && arena_st_drained.pooled_runs == 0u64;
+
+    // Negative twin: pooled Mode A proof ledger append refuses invalid prefix cleanly.
+    mutable zero_id: [u8; 32];
+    let empty_keys: [|ledger_pub|::PublishedMachineKey; 0] = [];
+    let empty_mask: [u8; 0] = [];
+    let empty_match: [u32; 0] = [];
+    let empty_seals: [|ledger_pub|::PublishedExternalSeal; 0] = [];
+    let empty_payloads: [u8; 0] = [];
+    mutable small_out: [u8; 64];
+    let bad_append: |ledger_pub|::ModeALedgerAppendResult = |ledger_pub|::append_mode_a_proof_ledger_with_reuse_pooled(
+        0u64,
+        @zero_id,
+        @empty_keys[..],
+        @empty_mask[..],
+        @empty_match[..],
+        @empty_seals[..],
+        @empty_payloads[..],
+        @mutable small_out[..],
+        @mutable arenas.page_pool
+    );
+    let ledger_refusal_ok: bool8 = !bad_append.ok && bad_append.written == 0u64;
+    |arenas_mod|::release(move arenas);
+    |fixture|::check(machine_trim_ok && wave_trim_ok && arena_pool_ok && arena_drain_ok && ledger_refusal_ok);
+}
+
+// 6. Positive twin for `DynamicLedgerWorkspace` >64 KiB high-water trim and 4 MiB page pool.
+public machine stage07_ledger_workspace_pool_and_trim_twins()
+    satisfies S07AuditParityAndScratchTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let ledger_ok: bool8 = match |ledger_dyn|::dynamic_ledger_workspace_new() {
+        |ledger_dyn|::DynamicLedgerWorkspaceOutcome::Failed -> false,
+        |ledger_dyn|::DynamicLedgerWorkspaceOutcome::Ok { workspace as owned } -> {
+            mutable ledger_ws: |ledger_dyn|::DynamicLedgerWorkspace = move owned;
+            let grew_rows: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable ledger_ws.rows, 131072u64);
+            let grew_stream: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable ledger_ws.stream, 4096u64);
+            let ledger_trimmed: u64 = |ledger_dyn|::dynamic_ledger_workspace_trim_high_water(@mutable ledger_ws);
+            let ledger_trim_ok: bool8 = grew_rows && grew_stream && ledger_trimmed >= 1u64 && |dynamic_buffer|::capacity::<u8>(@ledger_ws.rows) == 0u64
+                && |dynamic_buffer|::capacity::<u8>(@ledger_ws.stream) >= 4096u64;
+            |ledger_dyn|::dynamic_ledger_workspace_drain_pages(@mutable ledger_ws);
+            let ledger_st: |page_run_pool|::PoolStats = |ledger_dyn|::dynamic_ledger_workspace_pool_stats(@ledger_ws);
+            let ledger_pool_ok: bool8 = ledger_st.pooled_bytes == 0u64 && ledger_st.pooled_runs == 0u64 && ledger_st.max_pooled_bytes == |ledger_dyn|::LEDGER_PAGE_RUN_POOL_MAX_BYTES;
+            |ledger_dyn|::dynamic_ledger_workspace_release(move ledger_ws);
+            ledger_trim_ok && ledger_pool_ok
+        }
+    };
+    |fixture|::check(ledger_ok);
 }

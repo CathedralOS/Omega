@@ -25,6 +25,7 @@ use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {native_stage03_frame_protocol}/frame_protocol.omg as frame_proto;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/page_run_pool.omg;
 
 const VEC_POOL_CAPACITY: u64 = 32u64;
 const CLASS_UNSEEN: u8 = 0u8;
@@ -413,8 +414,9 @@ data Vec128ScratchOutcome {
     case Failed;
 }
 
-machine release_vec_scratch(
-    scratch: Vec128Scratch
+machine release_vec_scratch_pooled(
+    scratch: Vec128Scratch,
+    pool: @mutable |page_run_pool|::PageRunPool
 )
     reaches |vm|::OsPageMemory
 {
@@ -426,16 +428,17 @@ machine release_vec_scratch(
         dom_slot,
         dom_spill
     } = move scratch;
-    |dynamic_buffer|::release::<u32>(move dom_spill);
-    |dynamic_buffer|::release::<u8>(move dom_slot);
-    |dynamic_buffer|::release::<bool8>(move dom_crossing);
-    |dynamic_buffer|::release::<u32>(move dom_to_vreg);
-    |dynamic_buffer|::release::<u32>(move vreg_to_dom);
-    |dynamic_buffer|::release::<u8>(move vreg_class);
+    |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move dom_spill);
+    |page_run_pool|::recycle_dynamic_buffer::<u8>(pool, move dom_slot);
+    |page_run_pool|::recycle_dynamic_buffer::<bool8>(pool, move dom_crossing);
+    |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move dom_to_vreg);
+    |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move vreg_to_dom);
+    |page_run_pool|::recycle_dynamic_buffer::<u8>(pool, move vreg_class);
 }
 
-machine alloc_vec_scratch(
-    vreg_limit: u64
+machine alloc_vec_scratch_pooled(
+    vreg_limit: u64,
+    pool: @mutable |page_run_pool|::PageRunPool
 ) -> Vec128ScratchOutcome
     reaches |vm|::OsPageMemory
 {
@@ -443,22 +446,22 @@ machine alloc_vec_scratch(
         true -> 1u64,
         false -> vreg_limit
     };
-    let outcome: Vec128ScratchOutcome = match |dynamic_buffer|::allocate_zeroed::<u8>(cap) {
+    let outcome: Vec128ScratchOutcome = match |page_run_pool|::acquire_dynamic_buffer_zeroed::<u8>(pool, cap) {
         |dynamic_buffer|::CreateOutcome::Failed -> Vec128ScratchOutcome::Failed,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as vc } ->
-            match |dynamic_buffer|::allocate_zeroed::<u32>(cap) {
+            match |page_run_pool|::acquire_dynamic_buffer_zeroed::<u32>(pool, cap) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
-                    |dynamic_buffer|::release::<u8>(move vc);
+                    |page_run_pool|::recycle_dynamic_buffer::<u8>(pool, move vc);
                     Vec128ScratchOutcome::Failed
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as v2d } ->
-                    match |dynamic_buffer|::allocate_zeroed::<u32>(cap) {
+                    match |page_run_pool|::acquire_dynamic_buffer_zeroed::<u32>(pool, cap) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
-                            |dynamic_buffer|::release::<u32>(move v2d);
-                            |dynamic_buffer|::release::<u8>(move vc);
+                            |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move v2d);
+                            |page_run_pool|::recycle_dynamic_buffer::<u8>(pool, move vc);
                             Vec128ScratchOutcome::Failed
                         },
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as d2v } -> alloc_vec_scratch_tail(cap, move vc, move v2d, move d2v)
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as d2v } -> alloc_vec_scratch_tail(cap, pool, move vc, move v2d, move d2v)
                     }
             }
     };
@@ -466,36 +469,37 @@ machine alloc_vec_scratch(
 
     machine alloc_vec_scratch_tail(
         cap: u64,
+        pool: @mutable |page_run_pool|::PageRunPool,
         vc: |dynamic_buffer|::DynamicBuffer<u8>,
         v2d: |dynamic_buffer|::DynamicBuffer<u32>,
         d2v: |dynamic_buffer|::DynamicBuffer<u32>
     ) -> Vec128ScratchOutcome
         reaches |vm|::OsPageMemory
     {
-        let outcome: Vec128ScratchOutcome = match |dynamic_buffer|::allocate_zeroed::<bool8>(cap) {
+        let outcome: Vec128ScratchOutcome = match |page_run_pool|::acquire_dynamic_buffer_zeroed::<bool8>(pool, cap) {
             |dynamic_buffer|::CreateOutcome::Failed -> {
-                |dynamic_buffer|::release::<u32>(move d2v);
-                |dynamic_buffer|::release::<u32>(move v2d);
-                |dynamic_buffer|::release::<u8>(move vc);
+                |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move d2v);
+                |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move v2d);
+                |page_run_pool|::recycle_dynamic_buffer::<u8>(pool, move vc);
                 Vec128ScratchOutcome::Failed
             },
             |dynamic_buffer|::CreateOutcome::Ok { buffer as cross } ->
-                match |dynamic_buffer|::allocate_zeroed::<u8>(cap) {
+                match |page_run_pool|::acquire_dynamic_buffer_zeroed::<u8>(pool, cap) {
                     |dynamic_buffer|::CreateOutcome::Failed -> {
-                        |dynamic_buffer|::release::<bool8>(move cross);
-                        |dynamic_buffer|::release::<u32>(move d2v);
-                        |dynamic_buffer|::release::<u32>(move v2d);
-                        |dynamic_buffer|::release::<u8>(move vc);
+                        |page_run_pool|::recycle_dynamic_buffer::<bool8>(pool, move cross);
+                        |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move d2v);
+                        |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move v2d);
+                        |page_run_pool|::recycle_dynamic_buffer::<u8>(pool, move vc);
                         Vec128ScratchOutcome::Failed
                     },
                     |dynamic_buffer|::CreateOutcome::Ok { buffer as slot } ->
-                        match |dynamic_buffer|::allocate_zeroed::<u32>(cap) {
+                        match |page_run_pool|::acquire_dynamic_buffer_zeroed::<u32>(pool, cap) {
                             |dynamic_buffer|::CreateOutcome::Failed -> {
-                                |dynamic_buffer|::release::<u8>(move slot);
-                                |dynamic_buffer|::release::<bool8>(move cross);
-                                |dynamic_buffer|::release::<u32>(move d2v);
-                                |dynamic_buffer|::release::<u32>(move v2d);
-                                |dynamic_buffer|::release::<u8>(move vc);
+                                |page_run_pool|::recycle_dynamic_buffer::<u8>(pool, move slot);
+                                |page_run_pool|::recycle_dynamic_buffer::<bool8>(pool, move cross);
+                                |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move d2v);
+                                |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move v2d);
+                                |page_run_pool|::recycle_dynamic_buffer::<u8>(pool, move vc);
                                 Vec128ScratchOutcome::Failed
                             },
                             |dynamic_buffer|::CreateOutcome::Ok { buffer as spill } ->
@@ -530,24 +534,26 @@ data Vec128FlowOutcome {
     case Failed;
 }
 
-machine release_flow_bufs(
-    bufs: Vec128FlowBufs
+machine release_flow_bufs_pooled(
+    bufs: Vec128FlowBufs,
+    pool: @mutable |page_run_pool|::PageRunPool
 )
     reaches |vm|::OsPageMemory
 {
     let Vec128FlowBufs { block_use, block_def, live_in, live_out, cur_live, conflicts } = move bufs;
-    |dynamic_buffer|::release::<u64>(move conflicts);
-    |dynamic_buffer|::release::<u64>(move cur_live);
-    |dynamic_buffer|::release::<u64>(move live_out);
-    |dynamic_buffer|::release::<u64>(move live_in);
-    |dynamic_buffer|::release::<u64>(move block_def);
-    |dynamic_buffer|::release::<u64>(move block_use);
+    |page_run_pool|::recycle_dynamic_buffer::<u64>(pool, move conflicts);
+    |page_run_pool|::recycle_dynamic_buffer::<u64>(pool, move cur_live);
+    |page_run_pool|::recycle_dynamic_buffer::<u64>(pool, move live_out);
+    |page_run_pool|::recycle_dynamic_buffer::<u64>(pool, move live_in);
+    |page_run_pool|::recycle_dynamic_buffer::<u64>(pool, move block_def);
+    |page_run_pool|::recycle_dynamic_buffer::<u64>(pool, move block_use);
 }
 
-machine alloc_flow_bufs(
+machine alloc_flow_bufs_pooled(
     block_count: u64,
     vec_count: u64,
-    words: u64
+    words: u64,
+    pool: @mutable |page_run_pool|::PageRunPool
 ) -> Vec128FlowOutcome
     reaches |vm|::OsPageMemory
 {
@@ -556,22 +562,22 @@ machine alloc_flow_bufs(
     let outcome: Vec128FlowOutcome = match bw == 0u64 || cw == 0u64 || words == 0u64 {
         true -> Vec128FlowOutcome::Failed,
         false ->
-            match |dynamic_buffer|::allocate_zeroed::<u64>(bw) {
+            match |page_run_pool|::acquire_dynamic_buffer_zeroed::<u64>(pool, bw) {
                 |dynamic_buffer|::CreateOutcome::Failed -> Vec128FlowOutcome::Failed,
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as bu } ->
-                    match |dynamic_buffer|::allocate_zeroed::<u64>(bw) {
+                    match |page_run_pool|::acquire_dynamic_buffer_zeroed::<u64>(pool, bw) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
-                            |dynamic_buffer|::release::<u64>(move bu);
+                            |page_run_pool|::recycle_dynamic_buffer::<u64>(pool, move bu);
                             Vec128FlowOutcome::Failed
                         },
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as bd } ->
-                            match |dynamic_buffer|::allocate_zeroed::<u64>(bw) {
+                            match |page_run_pool|::acquire_dynamic_buffer_zeroed::<u64>(pool, bw) {
                                 |dynamic_buffer|::CreateOutcome::Failed -> {
-                                    |dynamic_buffer|::release::<u64>(move bd);
-                                    |dynamic_buffer|::release::<u64>(move bu);
+                                    |page_run_pool|::recycle_dynamic_buffer::<u64>(pool, move bd);
+                                    |page_run_pool|::recycle_dynamic_buffer::<u64>(pool, move bu);
                                     Vec128FlowOutcome::Failed
                                 },
-                                |dynamic_buffer|::CreateOutcome::Ok { buffer as li } -> alloc_flow_tail(bw, words, cw, move bu, move bd, move li)
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as li } -> alloc_flow_tail(bw, words, cw, pool, move bu, move bd, move li)
                             }
                     }
             }
@@ -582,36 +588,37 @@ machine alloc_flow_bufs(
         bw: u64,
         words: u64,
         cw: u64,
+        pool: @mutable |page_run_pool|::PageRunPool,
         bu: |dynamic_buffer|::DynamicBuffer<u64>,
         bd: |dynamic_buffer|::DynamicBuffer<u64>,
         li: |dynamic_buffer|::DynamicBuffer<u64>
     ) -> Vec128FlowOutcome
         reaches |vm|::OsPageMemory
     {
-        let outcome: Vec128FlowOutcome = match |dynamic_buffer|::allocate_zeroed::<u64>(bw) {
+        let outcome: Vec128FlowOutcome = match |page_run_pool|::acquire_dynamic_buffer_zeroed::<u64>(pool, bw) {
             |dynamic_buffer|::CreateOutcome::Failed -> {
-                |dynamic_buffer|::release::<u64>(move li);
-                |dynamic_buffer|::release::<u64>(move bd);
-                |dynamic_buffer|::release::<u64>(move bu);
+                |page_run_pool|::recycle_dynamic_buffer::<u64>(pool, move li);
+                |page_run_pool|::recycle_dynamic_buffer::<u64>(pool, move bd);
+                |page_run_pool|::recycle_dynamic_buffer::<u64>(pool, move bu);
                 Vec128FlowOutcome::Failed
             },
             |dynamic_buffer|::CreateOutcome::Ok { buffer as lo } ->
-                match |dynamic_buffer|::allocate_zeroed::<u64>(words) {
+                match |page_run_pool|::acquire_dynamic_buffer_zeroed::<u64>(pool, words) {
                     |dynamic_buffer|::CreateOutcome::Failed -> {
-                        |dynamic_buffer|::release::<u64>(move lo);
-                        |dynamic_buffer|::release::<u64>(move li);
-                        |dynamic_buffer|::release::<u64>(move bd);
-                        |dynamic_buffer|::release::<u64>(move bu);
+                        |page_run_pool|::recycle_dynamic_buffer::<u64>(pool, move lo);
+                        |page_run_pool|::recycle_dynamic_buffer::<u64>(pool, move li);
+                        |page_run_pool|::recycle_dynamic_buffer::<u64>(pool, move bd);
+                        |page_run_pool|::recycle_dynamic_buffer::<u64>(pool, move bu);
                         Vec128FlowOutcome::Failed
                     },
                     |dynamic_buffer|::CreateOutcome::Ok { buffer as cl } ->
-                        match |dynamic_buffer|::allocate_zeroed::<u64>(cw) {
+                        match |page_run_pool|::acquire_dynamic_buffer_zeroed::<u64>(pool, cw) {
                             |dynamic_buffer|::CreateOutcome::Failed -> {
-                                |dynamic_buffer|::release::<u64>(move cl);
-                                |dynamic_buffer|::release::<u64>(move lo);
-                                |dynamic_buffer|::release::<u64>(move li);
-                                |dynamic_buffer|::release::<u64>(move bd);
-                                |dynamic_buffer|::release::<u64>(move bu);
+                                |page_run_pool|::recycle_dynamic_buffer::<u64>(pool, move cl);
+                                |page_run_pool|::recycle_dynamic_buffer::<u64>(pool, move lo);
+                                |page_run_pool|::recycle_dynamic_buffer::<u64>(pool, move li);
+                                |page_run_pool|::recycle_dynamic_buffer::<u64>(pool, move bd);
+                                |page_run_pool|::recycle_dynamic_buffer::<u64>(pool, move bu);
                                 Vec128FlowOutcome::Failed
                             },
                             |dynamic_buffer|::CreateOutcome::Ok { buffer as cf } ->
@@ -1763,10 +1770,10 @@ machine commit_vec_homes(
     outcome
 }
 
-// Entry point called by `allocate_pipeline.omg` for every function in the general allocator.
-// Validates instruction shapes/classes fail-closed; if the function has no `VEC128` ops,
-// returns immediately with zero heap allocations.
-public machine allocate_vec128_for_function(
+// Pooled entry point called by `allocate_pipeline.omg` for every function in
+// the general allocator. Acquires/recycles all 12 per-function scratch buffers
+// through `page_pool` to eliminate per-function OS `mmap`/`munmap` churn.
+public machine allocate_vec128_for_function_pooled(
     program: @|selected_ir|::SelectedInstructionProgram,
     abi: u8,
     function: @|selected_ir|::SelectedFunctionEntry,
@@ -1777,7 +1784,8 @@ public machine allocate_vec128_for_function(
     vreg_limit: u64,
     b_defined: @mutable [bool8],
     b_assigned_preg: @mutable [u8],
-    b_assigned_spill: @mutable [u32]
+    b_assigned_spill: @mutable [u32],
+    page_pool: @mutable |page_run_pool|::PageRunPool
 ) -> Vec128AllocationResult
     reaches |vm|::OsPageMemory
 {
@@ -1795,7 +1803,7 @@ public machine allocate_vec128_for_function(
                     match !pool.valid {
                         true -> fail_vec128(|bound_ir|::ALLOC_REFUSAL_UNSUPPORTED_ABI, bstart),
                         false ->
-                            match alloc_vec_scratch(vreg_limit) {
+                            match alloc_vec_scratch_pooled(vreg_limit, page_pool) {
                                 Vec128ScratchOutcome::Failed -> fail_vec128(|bound_ir|::ALLOC_REFUSAL_CAPACITY, bstart),
                                 Vec128ScratchOutcome::Ok { scratch as raw_sc } -> {
                                     mutable sc: Vec128Scratch = move raw_sc;
@@ -1812,9 +1820,10 @@ public machine allocate_vec128_for_function(
                                         @mutable sc,
                                         b_defined,
                                         b_assigned_preg,
-                                        b_assigned_spill
+                                        b_assigned_spill,
+                                        page_pool
                                     );
-                                    release_vec_scratch(move sc);
+                                    release_vec_scratch_pooled(move sc, page_pool);
                                     res
                                 }
                             }
@@ -1838,7 +1847,8 @@ public machine allocate_vec128_for_function(
         sc: @mutable Vec128Scratch,
         b_defined: @mutable [bool8],
         b_assigned_preg: @mutable [u8],
-        b_assigned_spill: @mutable [u32]
+        b_assigned_spill: @mutable [u32],
+        page_pool: @mutable |page_run_pool|::PageRunPool
     ) -> Vec128AllocationResult
         requires bstart <= selected_blocks.length && bcount <= selected_blocks.length - bstart && selected_terminators.length == selected_blocks.length
         reaches |vm|::OsPageMemory
@@ -1869,7 +1879,7 @@ public machine allocate_vec128_for_function(
             vec_count == 0u64 -> empty_vec128_result(),
             _ -> {
                 let words: u64 = (vec_count +| 63u64) >> 6u64;
-                match alloc_flow_bufs(bcount, vec_count, words) {
+                match alloc_flow_bufs_pooled(bcount, vec_count, words, page_pool) {
                     Vec128FlowOutcome::Failed -> fail_vec128(|bound_ir|::ALLOC_REFUSAL_CAPACITY, bstart),
                     Vec128FlowOutcome::Ok { bufs as raw_flow } -> {
                         mutable flow: Vec128FlowBufs = move raw_flow;
@@ -1936,7 +1946,7 @@ public machine allocate_vec128_for_function(
                                 }
                             }
                         };
-                        release_flow_bufs(move flow);
+                        release_flow_bufs_pooled(move flow, page_pool);
                         res
                     }
                 }
@@ -1944,6 +1954,43 @@ public machine allocate_vec128_for_function(
         };
         outcome
     }
+}
+
+// Entry point called by direct/unpooled callers. Validates instruction
+// shapes/classes fail-closed; if the function has no `VEC128` ops, returns
+// immediately with zero heap allocations.
+public machine allocate_vec128_for_function(
+    program: @|selected_ir|::SelectedInstructionProgram,
+    abi: u8,
+    function: @|selected_ir|::SelectedFunctionEntry,
+    selected_blocks: @[|selected_ir|::SelectedBlockEntry],
+    selected_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    selected_terminators: @[|selected_ir|::SelectedTerminatorEntry],
+    selected_arg_vregs: @[u64],
+    vreg_limit: u64,
+    b_defined: @mutable [bool8],
+    b_assigned_preg: @mutable [u8],
+    b_assigned_spill: @mutable [u32]
+) -> Vec128AllocationResult
+    reaches |vm|::OsPageMemory
+{
+    mutable zero_pool: |page_run_pool|::PageRunPool = |page_run_pool|::create(0u64);
+    let outcome: Vec128AllocationResult = allocate_vec128_for_function_pooled(
+        program,
+        abi,
+        function,
+        selected_blocks,
+        selected_instructions,
+        selected_terminators,
+        selected_arg_vregs,
+        vreg_limit,
+        b_defined,
+        b_assigned_preg,
+        b_assigned_spill,
+        @mutable zero_pool
+    );
+    |page_run_pool|::release(move zero_pool);
+    outcome
 }
 
 // ============================================================================

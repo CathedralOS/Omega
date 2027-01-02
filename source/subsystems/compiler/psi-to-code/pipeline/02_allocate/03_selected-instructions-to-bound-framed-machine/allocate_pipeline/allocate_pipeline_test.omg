@@ -1,3 +1,5 @@
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/page_run_pool.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 // Positive and negative twin tests for Stage 03 `allocate_native_pipeline`
 // (`SelectedInstructionProgram` -> `BoundFramedMachineProgram`) across
@@ -2807,4 +2809,184 @@ public machine test_allocate_enforces_secret_data_oblivious_twins(
     bufs.selected.target_arch = |selected_instruction_program|::SEL_ARCH_ALPHA;
     let alpha_status: u32 = allocate_program(bufs, |frame_protocol|::ABI_ALPHA);
     |allocate_pipeline_test_support|::require_true(alpha_status == 309u32 && !bufs.bound.admitted);
+}
+
+public machine test_alloc_buffers_page_pool_and_high_water_trim_twins(
+    bufs: @mutable AllocateTestBuffers
+)
+    satisfies AllocatePipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // Negative twin: zero solver capacities fail closed.
+    let zero_rejected: bool8 = match |hosted_storage|::alloc_buffers_with_solver_capacities(0u64, 1u64) {
+        |hosted_storage|::AllocBuffersOutcome::Failed -> true,
+        |hosted_storage|::AllocBuffersOutcome::Ok { buffers as unexpected } -> {
+            |hosted_storage|::release_alloc_buffers(move unexpected);
+            false
+        }
+    };
+    |allocate_pipeline_test_support|::require_true(zero_rejected);
+
+    mutable alloc_bufs: |hosted_storage|::AllocBuffers = match |hosted_storage|::alloc_buffers_new() {
+        |hosted_storage|::AllocBuffersOutcome::Failed -> {
+            crash Trap;
+        },
+        |hosted_storage|::AllocBuffersOutcome::Ok { buffers } -> move buffers
+    };
+    mutable vstate: |allocate_pipeline|::VregAllocationState;
+
+    // Positive twin 1: repeated VEC128 allocation reuses `AllocBuffers.calls.page_pool`
+    // (`hits > 0`, `recycled > 0`, bounded <= 4 MiB) and drains back to 0 bytes.
+    bufs.selected = |selected_instruction_program|::SelectedInstructionProgram {
+        admitted: true,
+        target_arch: |selected_instruction_program|::SEL_ARCH_X86_64,
+        entry_machine_id: 1u64,
+        function_count: 1u64,
+        block_count: 1u64,
+        instruction_count: 4u64,
+        vreg_count: 4u64,
+        ..
+    };
+    bufs.si_functions[0u64] = |allocate_pipeline_test_support|::selected_function(1u64, 1u64, 0u64, 0u64, 1u64);
+    bufs.si_blocks[0u64] = |allocate_pipeline_test_support|::selected_block(1u64, 0u64, 4u64);
+    bufs.si_instructions[0u64] = |selected_instruction_program|::SelectedInstructionEntry {
+        opcode: |selected_instruction_program|::SEL_OP_MOV_IMM64,
+        register_class: |selected_instruction_program|::SEL_REG_CLASS_VEC128,
+        destination_vreg: 1u16,
+        immediate_value: 11u64,
+        ..
+    };
+    bufs.si_instructions[1u64] = |selected_instruction_program|::SelectedInstructionEntry {
+        opcode: |selected_instruction_program|::SEL_OP_MOV_IMM64,
+        register_class: |selected_instruction_program|::SEL_REG_CLASS_VEC128,
+        destination_vreg: 2u16,
+        immediate_value: 22u64,
+        ..
+    };
+    bufs.si_instructions[2u64] = |selected_instruction_program|::SelectedInstructionEntry {
+        opcode: |selected_instruction_program|::SEL_OP_PACKED_INTEGER_BINARY,
+        register_class: |selected_instruction_program|::SEL_REG_CLASS_VEC128,
+        destination_vreg: 3u16,
+        source_left_vreg: 1u16,
+        source_right_vreg: 2u16,
+        ..
+    };
+    bufs.si_instructions[3u64] = |allocate_pipeline_test_support|::mov_imm64(4u16, 0u64);
+    bufs.si_terminators[0u64] = |allocate_pipeline_test_support|::return_value_terminator(4u64);
+
+    let first_status: u32 = |hosted_storage|::allocate_with_buffers(
+        1u64,
+        @bufs.carriers[..],
+        @bufs.selected,
+        @bufs.si_functions[..],
+        @bufs.si_blocks[..],
+        @bufs.si_instructions[..],
+        @bufs.si_terminators[..],
+        @bufs.si_trapping[..],
+        @bufs.si_arg_vregs[..],
+        @bufs.si_arg_param_bits[..],
+        |frame_protocol|::ABI_SYSV_AMD64,
+        @mutable bufs.bound,
+        @mutable bufs.bf_functions[..],
+        @mutable bufs.bf_parameter_moves[..],
+        @mutable bufs.bf_blocks[..],
+        @mutable bufs.bf_instructions[..],
+        @mutable bufs.bf_terminators[..],
+        @mutable bufs.bf_trapping[..],
+        @mutable bufs.bf_arg_rows[..],
+        @mutable vstate,
+        @mutable alloc_bufs
+    );
+    let second_status: u32 = |hosted_storage|::allocate_with_buffers(
+        1u64,
+        @bufs.carriers[..],
+        @bufs.selected,
+        @bufs.si_functions[..],
+        @bufs.si_blocks[..],
+        @bufs.si_instructions[..],
+        @bufs.si_terminators[..],
+        @bufs.si_trapping[..],
+        @bufs.si_arg_vregs[..],
+        @bufs.si_arg_param_bits[..],
+        |frame_protocol|::ABI_SYSV_AMD64,
+        @mutable bufs.bound,
+        @mutable bufs.bf_functions[..],
+        @mutable bufs.bf_parameter_moves[..],
+        @mutable bufs.bf_blocks[..],
+        @mutable bufs.bf_instructions[..],
+        @mutable bufs.bf_terminators[..],
+        @mutable bufs.bf_trapping[..],
+        @mutable bufs.bf_arg_rows[..],
+        @mutable vstate,
+        @mutable alloc_bufs
+    );
+    let st_warm: |page_run_pool|::PoolStats = |hosted_storage|::alloc_buffers_pool_stats(@alloc_bufs);
+    let pool_reused: bool8 = first_status == |bound_framed_machine_program|::ALLOC_OK && second_status == |bound_framed_machine_program|::ALLOC_OK
+        && st_warm.recycled > 0u64 && st_warm.hits > 0u64 && st_warm.pooled_bytes <= |hosted_storage|::ALLOC_PAGE_RUN_POOL_MAX_BYTES;
+    |hosted_storage|::alloc_buffers_drain_pages(@mutable alloc_bufs);
+    let st_drained: |page_run_pool|::PoolStats = |hosted_storage|::alloc_buffers_pool_stats(@alloc_bufs);
+    let pool_drained: bool8 = st_drained.pooled_bytes == 0u64 && st_drained.pooled_runs == 0u64;
+
+    // Positive twin 2: >64 KiB spike trims to 0 capacity while <=64 KiB stays warm,
+    // resetting `maps_initialized`, and subsequent allocation still succeeds cleanly.
+    let grew_spike: bool8 = |dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable alloc_bufs.registers.domain_of, 16384u64);
+    let grew_small: bool8 = |dynamic_buffer|::resize_zeroed_in_place::<u8>(@mutable alloc_bufs.registers.assigned_preg, 4096u64);
+    alloc_bufs.maps_initialized = true;
+    let trimmed_count: u64 = |hosted_storage|::alloc_buffers_trim_high_water(@mutable alloc_bufs);
+    let trim_ok: bool8 = grew_spike && grew_small && trimmed_count >= 1u64 && |dynamic_buffer|::capacity::<u64>(@alloc_bufs.registers.domain_of) == 0u64
+        && |dynamic_buffer|::capacity::<u8>(@alloc_bufs.registers.assigned_preg) >= 4096u64 && !alloc_bufs.maps_initialized;
+
+    let third_status: u32 = |hosted_storage|::allocate_with_buffers(
+        1u64,
+        @bufs.carriers[..],
+        @bufs.selected,
+        @bufs.si_functions[..],
+        @bufs.si_blocks[..],
+        @bufs.si_instructions[..],
+        @bufs.si_terminators[..],
+        @bufs.si_trapping[..],
+        @bufs.si_arg_vregs[..],
+        @bufs.si_arg_param_bits[..],
+        |frame_protocol|::ABI_SYSV_AMD64,
+        @mutable bufs.bound,
+        @mutable bufs.bf_functions[..],
+        @mutable bufs.bf_parameter_moves[..],
+        @mutable bufs.bf_blocks[..],
+        @mutable bufs.bf_instructions[..],
+        @mutable bufs.bf_terminators[..],
+        @mutable bufs.bf_trapping[..],
+        @mutable bufs.bf_arg_rows[..],
+        @mutable vstate,
+        @mutable alloc_bufs
+    );
+
+    // Negative twin: un-admitted program fails closed even with warm pooled buffers.
+    bufs.selected.admitted = false;
+    let bad_status: u32 = |hosted_storage|::allocate_with_buffers(
+        1u64,
+        @bufs.carriers[..],
+        @bufs.selected,
+        @bufs.si_functions[..],
+        @bufs.si_blocks[..],
+        @bufs.si_instructions[..],
+        @bufs.si_terminators[..],
+        @bufs.si_trapping[..],
+        @bufs.si_arg_vregs[..],
+        @bufs.si_arg_param_bits[..],
+        |frame_protocol|::ABI_SYSV_AMD64,
+        @mutable bufs.bound,
+        @mutable bufs.bf_functions[..],
+        @mutable bufs.bf_parameter_moves[..],
+        @mutable bufs.bf_blocks[..],
+        @mutable bufs.bf_instructions[..],
+        @mutable bufs.bf_terminators[..],
+        @mutable bufs.bf_trapping[..],
+        @mutable bufs.bf_arg_rows[..],
+        @mutable vstate,
+        @mutable alloc_bufs
+    );
+    |hosted_storage|::release_alloc_buffers(move alloc_bufs);
+    |allocate_pipeline_test_support|::require_true(pool_reused && pool_drained && trim_ok && third_status == |bound_framed_machine_program|::ALLOC_OK
+        && bad_status != |bound_framed_machine_program|::ALLOC_OK && !bufs.bound.admitted);
 }

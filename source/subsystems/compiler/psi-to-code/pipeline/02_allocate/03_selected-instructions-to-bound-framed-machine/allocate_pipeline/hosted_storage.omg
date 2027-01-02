@@ -7,12 +7,49 @@ use {native_selected_instructions}/selected_instruction_program.omg as selected_
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {home_assignment}/solver/exact_home_solver.omg as exact;
 use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/page_run_pool.omg;
 use {native_stage03_frame_protocol}/frame_protocol.omg as frame_proto;
 use {backend_calling_conventions}/plans/call_plan_evaluation.omg as call_plan;
 use {backend_calling_conventions}/plans/plan_identity.omg as placement;
 use {backend_calling_conventions}/vocabulary.omg as convention;
 use {compiler_foundation}/language-core/machine/native_arch.omg as arch;
 use {system}/virtual_memory/virtual_memory.omg;
+
+public const ALLOC_PAGE_RUN_POOL_MAX_BYTES: u64 = 4194304u64;
+public const ALLOC_HIGH_WATER_TRIM_BYTES: u64 = 65536u64;
+
+machine trim_buffer_high_water<T [copy]>(
+    slot: @mutable |dynamic_buffer|::DynamicBuffer<T>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let cap: u64 = |dynamic_buffer|::capacity::<T>(@$slot);
+    let stride: u64 = size_of::<T>();
+    let exceeds: bool8 = cap > 0u64 && stride > 0u64 && cap > ALLOC_HIGH_WATER_TRIM_BYTES / stride;
+    let trimmed: bool8 = match exceeds {
+        false -> false,
+        true ->
+            match |dynamic_buffer|::allocate::<T>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as empty } -> {
+                    let old: |dynamic_buffer|::DynamicBuffer<T> = move $slot;
+                    $slot = move empty;
+                    |dynamic_buffer|::release::<T>(move old);
+                    true
+                }
+            }
+    };
+    trimmed
+}
+
+machine trim_count(
+    trimmed: bool8
+) -> u64 {
+    transition trimmed {
+        true -> 1u64,
+        false -> 0u64
+    }
+}
 
 public data RegisterMaps [linear] {
     domain_of: |dynamic_buffer|::DynamicBuffer<u64>;
@@ -686,6 +723,7 @@ public data CallTables [linear] {
     incoming: |dynamic_buffer|::DynamicBuffer<|bound_ir|::ScalarInput>;
     outgoing: |dynamic_buffer|::DynamicBuffer<|bound_ir|::ScalarInput>;
     bits: |dynamic_buffer|::DynamicBuffer<u16>;
+    page_pool: |page_run_pool|::PageRunPool;
 }
 
 public data CallTablesOutcome {
@@ -698,7 +736,8 @@ public machine release_call_tables(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let CallTables { plan, incoming, outgoing, bits } = move buffers;
+    let CallTables { plan, incoming, outgoing, bits, page_pool } = move buffers;
+    |page_run_pool|::release(move page_pool);
     release_input_plan(move plan);
     |dynamic_buffer|::release::<|bound_ir|::ScalarInput>(move incoming);
     |dynamic_buffer|::release::<|bound_ir|::ScalarInput>(move outgoing);
@@ -738,7 +777,8 @@ public machine alloc_call_tables(
                                             plan: move plan,
                                             incoming: move incoming,
                                             outgoing: move outgoing,
-                                            bits: move bits
+                                            bits: move bits,
+                                            page_pool: |page_run_pool|::create(ALLOC_PAGE_RUN_POOL_MAX_BYTES)
                                         }
                                     }
                             }
@@ -900,6 +940,45 @@ public machine alloc_buffers_new(
     reaches |virtual_memory|::OsPageMemory
 {
     alloc_buffers_with_solver_capacities(1u64, 1u64)
+}
+
+public machine alloc_buffers_drain_pages(
+    buffers: @mutable AllocBuffers
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |page_run_pool|::drain(@mutable buffers.calls.page_pool);
+}
+
+public machine alloc_buffers_pool_stats(
+    buffers: @AllocBuffers
+) -> |page_run_pool|::PoolStats {
+    |page_run_pool|::stats(@buffers.calls.page_pool)
+}
+
+// Releases any backing page run exceeding `ALLOC_HIGH_WATER_TRIM_BYTES` (64 KiB)
+// so a single unusually large function never pins multi-MiB scratch across the
+// remaining compilation strip. Buffers at or below 64 KiB stay warm with zero syscalls.
+public machine alloc_buffers_trim_high_water(
+    buffers: @mutable AllocBuffers
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    let reg_trimmed: u64 = trim_count(trim_buffer_high_water::<u64>(@mutable buffers.registers.domain_of)) +| trim_count(trim_buffer_high_water::<u64>(@mutable buffers.registers.vregs)) +| trim_count(trim_buffer_high_water::<bool8>(@mutable buffers.registers.defined)) +| trim_count(trim_buffer_high_water::<u8>(@mutable buffers.registers.assigned_preg)) +| trim_count(trim_buffer_high_water::<u32>(@mutable buffers.registers.assigned_spill));
+    let dom_trimmed: u64 = trim_count(trim_buffer_high_water::<u64>(@mutable buffers.domains.domain_masks)) +| trim_count(trim_buffer_high_water::<u64>(@mutable buffers.domains.copy_peer)) +| trim_count(trim_buffer_high_water::<|exact|::SolverEdge>(@mutable buffers.domains.copies)) +| trim_count(trim_buffer_high_water::<u64>(@mutable buffers.domains.homes)) +| trim_count(trim_buffer_high_water::<|exact|::SolverEdge>(@mutable buffers.domains.edges));
+    let live_trimmed: u64 = trim_count(trim_buffer_high_water::<u64>(@mutable buffers.live.occupants)) +| trim_count(trim_buffer_high_water::<u64>(@mutable buffers.live.blocked)) +| trim_count(trim_buffer_high_water::<u64>(@mutable buffers.live.conflicts)) +| trim_count(trim_buffer_high_water::<u64>(@mutable buffers.live.crossing)) +| trim_count(trim_buffer_high_water::<u64>(@mutable buffers.live.parameters));
+    let flow_trimmed: u64 = trim_count(trim_buffer_high_water::<u32>(@mutable buffers.flow.offsets)) +| trim_count(trim_buffer_high_water::<u32>(@mutable buffers.flow.targets)) +| trim_count(trim_buffer_high_water::<u32>(@mutable buffers.flow.sub_offsets)) +| trim_count(trim_buffer_high_water::<u64>(@mutable buffers.flow.uses)) +| trim_count(trim_buffer_high_water::<u64>(@mutable buffers.flow.kills)) +| trim_count(trim_buffer_high_water::<u64>(@mutable buffers.flow.entries)) +| trim_count(trim_buffer_high_water::<u64>(@mutable buffers.flow.exits));
+    let pred_trimmed: u64 = trim_count(trim_buffer_high_water::<u32>(@mutable buffers.predecessors.predecessors)) +| trim_count(trim_buffer_high_water::<u32>(@mutable buffers.predecessors.cursors)) +| trim_count(trim_buffer_high_water::<u32>(@mutable buffers.predecessors.sources)) +| trim_count(trim_buffer_high_water::<bool8>(@mutable buffers.predecessors.pending)) +| trim_count(trim_buffer_high_water::<u32>(@mutable buffers.predecessors.stack));
+    let place_trimmed: u64 = trim_count(trim_buffer_high_water::<|recolor|::RecolorDomain>(@mutable buffers.placement.placement_domains)) +| trim_count(trim_buffer_high_water::<u32>(@mutable buffers.placement.placement_neighbors)) +| trim_count(trim_buffer_high_water::<|recolor|::WeightedAffinity>(@mutable buffers.placement.placement_affinities)) +| trim_count(trim_buffer_high_water::<u64>(@mutable buffers.placement.placement_aliases)) +| trim_count(trim_buffer_high_water::<u16>(@mutable buffers.placement.placement_homes)) +| trim_count(trim_buffer_high_water::<u16>(@mutable buffers.edits.placement_colors)) +| trim_count(trim_buffer_high_water::<u64>(@mutable buffers.edits.placement_change_domain)) +| trim_count(trim_buffer_high_water::<u16>(@mutable buffers.edits.placement_change_old_view)) +| trim_count(trim_buffer_high_water::<u64>(@mutable buffers.edits.placement_membership_epoch));
+    let call_trimmed: u64 = trim_count(trim_buffer_high_water::<|convention|::ValueShape>(@mutable buffers.calls.plan.shapes)) +| trim_count(trim_buffer_high_water::<|placement|::PlacementRef>(@mutable buffers.calls.plan.parameters)) +| trim_count(trim_buffer_high_water::<|convention|::ValueLocation>(@mutable buffers.calls.plan.locations)) +| trim_count(trim_buffer_high_water::<|call_plan|::ByteInterval>(@mutable buffers.calls.plan.ranges)) +| trim_count(trim_buffer_high_water::<|call_plan|::ByteInterval>(@mutable buffers.calls.plan.stack)) +| trim_count(trim_buffer_high_water::<|bound_ir|::ScalarInput>(@mutable buffers.calls.incoming)) +| trim_count(trim_buffer_high_water::<|bound_ir|::ScalarInput>(@mutable buffers.calls.outgoing)) +| trim_count(trim_buffer_high_water::<u16>(@mutable buffers.calls.bits));
+    let core_trimmed: u64 = reg_trimmed +| dom_trimmed +| live_trimmed +| flow_trimmed +| pred_trimmed +| place_trimmed;
+    match core_trimmed > 0u64 {
+        true -> {
+            buffers.maps_initialized = false;
+        },
+        false -> {}
+    };
+    core_trimmed +| call_trimmed
 }
 
 // Sparse IDs index the register maps. The conflict matrix only needs
@@ -1259,6 +1338,7 @@ public machine allocate_with_buffers_mode(
                 ipra_enabled
             )
     };
+    _ = alloc_buffers_trim_high_water(bufs);
     outcome
 }
 
@@ -1366,5 +1446,6 @@ public machine allocate_streamed_function_with_buffers(
                 wave_entry
             )
     };
+    _ = alloc_buffers_trim_high_water(bufs);
     outcome
 }

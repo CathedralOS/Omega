@@ -25,6 +25,32 @@ public data InheritedLocals [copy] {
 // Only blocks that add a projection need a new row.
 // `ParameterState.consumed` tracks up to 64 owned parameters in one `u64` bitmask.
 const CONSUMED_MASK_BITS: u64 = 64u64;
+const CLEANUP_HIGH_WATER_TRIM_BYTES: u64 = 65536u64;
+
+machine trim_cleanup_buffer_high_water<T [copy]>(
+    slot: @mutable |dynamic_buffer|::DynamicBuffer<T>
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    let cap: u64 = |dynamic_buffer|::capacity::<T>(@$slot);
+    let stride: u64 = size_of::<T>();
+    let exceeds: bool8 = cap > 0u64 && stride > 0u64 && cap > CLEANUP_HIGH_WATER_TRIM_BYTES / stride;
+    let trimmed: u64 = match exceeds {
+        false -> 0u64,
+        true ->
+            match |dynamic_buffer|::allocate::<T>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> 0u64,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as empty } -> {
+                    let old: |dynamic_buffer|::DynamicBuffer<T> = move $slot;
+                    $slot = move empty;
+                    |dynamic_buffer|::release::<T>(move old);
+                    1u64
+                }
+            }
+    };
+    trimmed
+}
+
 // Canonical cleanup action wire tags matching `structural_place_wire.omg`.
 public const TAG_CLEANUP_DISCARD_ROOT: u8 = 1u8;
 public const TAG_CLEANUP_DISCARD_RESIDUAL: u8 = 2u8;
@@ -211,6 +237,25 @@ public machine release(
     |dynamic_buffer|::release::<PlaceUse>(move places);
     |dynamic_buffer|::release::<BlockState>(move blocks);
     |dynamic_buffer|::release::<u32>(move entries);
+}
+
+// Releases machine-local cleanup buffers exceeding 64 KiB between machines.
+// Preserves wave-wide `places` and `types`.
+public machine trim_machine_high_water(
+    flow: @mutable ParameterFlow
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    trim_cleanup_buffer_high_water::<u32>(@mutable flow.entries) +| trim_cleanup_buffer_high_water::<BlockState>(@mutable flow.blocks) +| trim_cleanup_buffer_high_water::<IncomingEdge>(@mutable flow.edge_links) +| trim_cleanup_buffer_high_water::<ProjectedMoveNode>(@mutable flow.projected_moves)
+}
+
+// Releases wave-wide cleanup buffers exceeding 64 KiB at wave boundaries.
+public machine trim_wave_high_water(
+    flow: @mutable ParameterFlow
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    trim_cleanup_buffer_high_water::<PlaceUse>(@mutable flow.places) +| trim_cleanup_buffer_high_water::<RetireNode>(@mutable flow.types)
 }
 
 public data BlockRoots [copy] {

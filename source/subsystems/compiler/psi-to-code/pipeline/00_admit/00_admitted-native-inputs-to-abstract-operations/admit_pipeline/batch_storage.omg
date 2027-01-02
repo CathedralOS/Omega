@@ -3,6 +3,7 @@
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use {native_optimization_unit}/graph/proof_and_graph.omg as proof;
 use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/page_run_pool.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use admit_pipeline.omg as admission;
 
@@ -137,6 +138,32 @@ public data BatchBuffersOutcome {
     case Failed;
 }
 
+public machine release_batch_pooled(
+    buffers: BatchBuffers,
+    pool: @mutable |page_run_pool|::PageRunPool
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let BatchBuffers {
+        functions,
+        blocks,
+        terminators,
+        operations,
+        arguments,
+        bindings,
+        facts,
+        scalar_type_bytes
+    } = move buffers;
+    |page_run_pool|::recycle_dynamic_buffer::<|abstract_ir|::AbstractFunctionEntry>(pool, move functions);
+    |page_run_pool|::recycle_dynamic_buffer::<|abstract_ir|::AbstractBlockEntry>(pool, move blocks);
+    |page_run_pool|::recycle_dynamic_buffer::<|abstract_ir|::AbstractTerminatorEntry>(pool, move terminators);
+    |page_run_pool|::recycle_dynamic_buffer::<|abstract_ir|::AbstractOperationEntry>(pool, move operations);
+    |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move arguments);
+    |page_run_pool|::recycle_dynamic_buffer::<|abstract_ir|::ScalarBinding>(pool, move bindings);
+    |page_run_pool|::recycle_dynamic_buffer::<|proof|::AcceptedObligationFactRecord>(pool, move facts);
+    |page_run_pool|::recycle_dynamic_buffer::<u8>(pool, move scalar_type_bytes);
+}
+
 public machine release_batch(
     buffers: BatchBuffers
 )
@@ -162,74 +189,102 @@ public machine release_batch(
     |dynamic_buffer|::release::<u8>(move scalar_type_bytes);
 }
 
-public machine alloc_batch(
-    plan: |abstract_ir|::BatchShape
+public machine alloc_batch_pooled(
+    plan: |abstract_ir|::BatchShape,
+    pool: @mutable |page_run_pool|::PageRunPool
 ) -> BatchBuffersOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: BatchBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<|abstract_ir|::AbstractFunctionEntry>(plan.functions) {
+    let outcome: BatchBuffersOutcome = match |page_run_pool|::acquire_dynamic_buffer_zeroed::<|abstract_ir|::AbstractFunctionEntry>(pool, plan.functions) {
         |dynamic_buffer|::CreateOutcome::Failed -> BatchBuffersOutcome::Failed,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as functions } ->
-            match |dynamic_buffer|::allocate_zeroed::<|abstract_ir|::AbstractBlockEntry>(plan.blocks) {
+            match |page_run_pool|::acquire_dynamic_buffer_zeroed::<|abstract_ir|::AbstractBlockEntry>(pool, plan.blocks) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
-                    |dynamic_buffer|::release::<|abstract_ir|::AbstractFunctionEntry>(move functions);
+                    |page_run_pool|::recycle_dynamic_buffer::<|abstract_ir|::AbstractFunctionEntry>(pool, move functions);
                     BatchBuffersOutcome::Failed
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as blocks } ->
-                    match |dynamic_buffer|::allocate_zeroed::<|abstract_ir|::AbstractTerminatorEntry>(plan.blocks) {
+                    match |page_run_pool|::acquire_dynamic_buffer_zeroed::<|abstract_ir|::AbstractTerminatorEntry>(pool, plan.blocks) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
-                            |dynamic_buffer|::release::<|abstract_ir|::AbstractFunctionEntry>(move functions);
-                            |dynamic_buffer|::release::<|abstract_ir|::AbstractBlockEntry>(move blocks);
+                            |page_run_pool|::recycle_dynamic_buffer::<|abstract_ir|::AbstractFunctionEntry>(pool, move functions);
+                            |page_run_pool|::recycle_dynamic_buffer::<|abstract_ir|::AbstractBlockEntry>(pool, move blocks);
                             BatchBuffersOutcome::Failed
                         },
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as terminators } ->
-                            match |dynamic_buffer|::allocate_zeroed::<|abstract_ir|::AbstractOperationEntry>(plan.operations) {
+                            match |page_run_pool|::acquire_dynamic_buffer_zeroed::<|abstract_ir|::AbstractOperationEntry>(pool, plan.operations) {
                                 |dynamic_buffer|::CreateOutcome::Failed -> {
-                                    |dynamic_buffer|::release::<|abstract_ir|::AbstractFunctionEntry>(move functions);
-                                    |dynamic_buffer|::release::<|abstract_ir|::AbstractBlockEntry>(move blocks);
-                                    |dynamic_buffer|::release::<|abstract_ir|::AbstractTerminatorEntry>(move terminators);
+                                    |page_run_pool|::recycle_dynamic_buffer::<|abstract_ir|::AbstractFunctionEntry>(pool, move functions);
+                                    |page_run_pool|::recycle_dynamic_buffer::<|abstract_ir|::AbstractBlockEntry>(pool, move blocks);
+                                    |page_run_pool|::recycle_dynamic_buffer::<|abstract_ir|::AbstractTerminatorEntry>(pool, move terminators);
                                     BatchBuffersOutcome::Failed
                                 },
                                 |dynamic_buffer|::CreateOutcome::Ok { buffer as operations } ->
-                                    match |dynamic_buffer|::allocate_zeroed::<u32>(plan.arguments) {
+                                    match |page_run_pool|::acquire_dynamic_buffer_zeroed::<u32>(pool, plan.arguments) {
                                         |dynamic_buffer|::CreateOutcome::Failed -> {
-                                            |dynamic_buffer|::release::<|abstract_ir|::AbstractFunctionEntry>(move functions);
-                                            |dynamic_buffer|::release::<|abstract_ir|::AbstractBlockEntry>(move blocks);
-                                            |dynamic_buffer|::release::<|abstract_ir|::AbstractTerminatorEntry>(move terminators);
-                                            |dynamic_buffer|::release::<|abstract_ir|::AbstractOperationEntry>(move operations);
+                                            |page_run_pool|::recycle_dynamic_buffer::<|abstract_ir|::AbstractFunctionEntry>(pool, move functions);
+                                            |page_run_pool|::recycle_dynamic_buffer::<|abstract_ir|::AbstractBlockEntry>(pool, move blocks);
+                                            |page_run_pool|::recycle_dynamic_buffer::<|abstract_ir|::AbstractTerminatorEntry>(pool, move terminators);
+                                            |page_run_pool|::recycle_dynamic_buffer::<|abstract_ir|::AbstractOperationEntry>(pool, move operations);
                                             BatchBuffersOutcome::Failed
                                         },
                                         |dynamic_buffer|::CreateOutcome::Ok { buffer as arguments } ->
-                                            match |dynamic_buffer|::allocate_zeroed::<|abstract_ir|::ScalarBinding>(plan.bindings) {
+                                            match |page_run_pool|::acquire_dynamic_buffer_zeroed::<|abstract_ir|::ScalarBinding>(pool, plan.bindings) {
                                                 |dynamic_buffer|::CreateOutcome::Failed -> {
-                                                    |dynamic_buffer|::release::<|abstract_ir|::AbstractFunctionEntry>(move functions);
-                                                    |dynamic_buffer|::release::<|abstract_ir|::AbstractBlockEntry>(move blocks);
-                                                    |dynamic_buffer|::release::<|abstract_ir|::AbstractTerminatorEntry>(move terminators);
-                                                    |dynamic_buffer|::release::<|abstract_ir|::AbstractOperationEntry>(move operations);
-                                                    |dynamic_buffer|::release::<u32>(move arguments);
+                                                    |page_run_pool|::recycle_dynamic_buffer::<|abstract_ir|::AbstractFunctionEntry>(pool, move functions);
+                                                    |page_run_pool|::recycle_dynamic_buffer::<|abstract_ir|::AbstractBlockEntry>(pool, move blocks);
+                                                    |page_run_pool|::recycle_dynamic_buffer::<|abstract_ir|::AbstractTerminatorEntry>(pool, move terminators);
+                                                    |page_run_pool|::recycle_dynamic_buffer::<|abstract_ir|::AbstractOperationEntry>(pool, move operations);
+                                                    |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move arguments);
                                                     BatchBuffersOutcome::Failed
                                                 },
                                                 |dynamic_buffer|::CreateOutcome::Ok { buffer as bindings } ->
-                                                    match |dynamic_buffer|::allocate_zeroed::<|proof|::AcceptedObligationFactRecord>(plan.operations) {
+                                                    match |page_run_pool|::acquire_dynamic_buffer_zeroed::<|proof|::AcceptedObligationFactRecord>(
+                                                            pool,
+                                                            plan.operations
+                                                        ) {
                                                         |dynamic_buffer|::CreateOutcome::Failed -> {
-                                                            |dynamic_buffer|::release::<|abstract_ir|::AbstractFunctionEntry>(move functions);
-                                                            |dynamic_buffer|::release::<|abstract_ir|::AbstractBlockEntry>(move blocks);
-                                                            |dynamic_buffer|::release::<|abstract_ir|::AbstractTerminatorEntry>(move terminators);
-                                                            |dynamic_buffer|::release::<|abstract_ir|::AbstractOperationEntry>(move operations);
-                                                            |dynamic_buffer|::release::<u32>(move arguments);
-                                                            |dynamic_buffer|::release::<|abstract_ir|::ScalarBinding>(move bindings);
+                                                            |page_run_pool|::recycle_dynamic_buffer::<|abstract_ir|::AbstractFunctionEntry>(
+                                                                pool,
+                                                                move functions
+                                                            );
+                                                            |page_run_pool|::recycle_dynamic_buffer::<|abstract_ir|::AbstractBlockEntry>(pool, move blocks);
+                                                            |page_run_pool|::recycle_dynamic_buffer::<|abstract_ir|::AbstractTerminatorEntry>(
+                                                                pool,
+                                                                move terminators
+                                                            );
+                                                            |page_run_pool|::recycle_dynamic_buffer::<|abstract_ir|::AbstractOperationEntry>(
+                                                                pool,
+                                                                move operations
+                                                            );
+                                                            |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move arguments);
+                                                            |page_run_pool|::recycle_dynamic_buffer::<|abstract_ir|::ScalarBinding>(pool, move bindings);
                                                             BatchBuffersOutcome::Failed
                                                         },
                                                         |dynamic_buffer|::CreateOutcome::Ok { buffer as facts } ->
-                                                            match |dynamic_buffer|::allocate_zeroed::<u8>(plan.types) {
+                                                            match |page_run_pool|::acquire_dynamic_buffer_zeroed::<u8>(pool, plan.types) {
                                                                 |dynamic_buffer|::CreateOutcome::Failed -> {
-                                                                    |dynamic_buffer|::release::<|abstract_ir|::AbstractFunctionEntry>(move functions);
-                                                                    |dynamic_buffer|::release::<|abstract_ir|::AbstractBlockEntry>(move blocks);
-                                                                    |dynamic_buffer|::release::<|abstract_ir|::AbstractTerminatorEntry>(move terminators);
-                                                                    |dynamic_buffer|::release::<|abstract_ir|::AbstractOperationEntry>(move operations);
-                                                                    |dynamic_buffer|::release::<u32>(move arguments);
-                                                                    |dynamic_buffer|::release::<|abstract_ir|::ScalarBinding>(move bindings);
-                                                                    |dynamic_buffer|::release::<|proof|::AcceptedObligationFactRecord>(move facts);
+                                                                    |page_run_pool|::recycle_dynamic_buffer::<|abstract_ir|::AbstractFunctionEntry>(
+                                                                        pool,
+                                                                        move functions
+                                                                    );
+                                                                    |page_run_pool|::recycle_dynamic_buffer::<|abstract_ir|::AbstractBlockEntry>(
+                                                                        pool,
+                                                                        move blocks
+                                                                    );
+                                                                    |page_run_pool|::recycle_dynamic_buffer::<|abstract_ir|::AbstractTerminatorEntry>(
+                                                                        pool,
+                                                                        move terminators
+                                                                    );
+                                                                    |page_run_pool|::recycle_dynamic_buffer::<|abstract_ir|::AbstractOperationEntry>(
+                                                                        pool,
+                                                                        move operations
+                                                                    );
+                                                                    |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move arguments);
+                                                                    |page_run_pool|::recycle_dynamic_buffer::<|abstract_ir|::ScalarBinding>(pool, move bindings);
+                                                                    |page_run_pool|::recycle_dynamic_buffer::<|proof|::AcceptedObligationFactRecord>(
+                                                                        pool,
+                                                                        move facts
+                                                                    );
                                                                     BatchBuffersOutcome::Failed
                                                                 },
                                                                 |dynamic_buffer|::CreateOutcome::Ok { buffer as scalar_type_bytes } ->
@@ -253,5 +308,16 @@ public machine alloc_batch(
                     }
             }
     };
+    outcome
+}
+
+public machine alloc_batch(
+    plan: |abstract_ir|::BatchShape
+) -> BatchBuffersOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable zero_pool: |page_run_pool|::PageRunPool = |page_run_pool|::create(0u64);
+    let outcome: BatchBuffersOutcome = alloc_batch_pooled(plan, @mutable zero_pool);
+    |page_run_pool|::release(move zero_pool);
     outcome
 }
