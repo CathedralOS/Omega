@@ -4,6 +4,7 @@
 // - End-to-end zero-PCC hosted emission via `emit_into_mapped_slice` and fail-closed
 //   profile rejection for non-hosted profiles.
 
+use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
@@ -14,12 +15,14 @@ use {native_machine_forms}/entry.omg as publication;
 use {native_machine_forms}/literals.omg;
 use {native_machine_forms}/opcodes.omg as machine_forms;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
+use {backend_runtime_abi}/hosted_imports.omg as runtime_imports;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use hosted_emit_pipeline.omg as emitter;
 use lowering/frames.omg;
 use {image_pe}/unwind/unwind.omg as pe_unwind;
 use {native_image_elf}/static_executable.omg as elf;
 use image/text_buffer.omg as text;
+use image/patches.omg;
 use image/hosted_image.omg;
 use image/container.omg;
 use x86/x86_instructions.omg as x86;
@@ -727,7 +730,7 @@ public machine test_linux_versioned_calls_and_bad_metadata()
     require_ok(!|emitter|::imports_match_profile(@table, @entries[..], names, "", profile, 0));
 }
 
-public machine test_x86_64_literal_address_pool_and_arm64_refusal()
+public machine test_literal_address_pool_x86_64_and_arm64_twins()
     satisfies HostedEmitPipelineTests::run
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
@@ -823,9 +826,9 @@ public machine test_x86_64_literal_address_pool_and_arm64_refusal()
     let target_end: u64 = target_off + 13u64;
     require_ok(|target_profile_mod|::bytes_eq(@text_bytes[target_off..target_end], "hello_literal"));
 
-    // Negative twin: AArch64 refuses OP_LITERAL_ADDRESS cleanly (fail closed).
+    // Positive twin: AArch64 Linux ELF emits `ADR X0, #delta` + 3 NOPs pointing to `"hello_literal"`.
     bound.target_arch = |bound_ir|::BOUND_ARCH_AARCH64;
-    let a64_refused: |emitter|::EmittedNativeImage = |emitter|::emit_into_mapped_slice(
+    let a64_elf: |emitter|::EmittedNativeImage = |emitter|::emit_into_mapped_slice(
         literals,
         @mutable text_bytes[..],
         @bound,
@@ -862,7 +865,202 @@ public machine test_x86_64_literal_address_pool_and_arm64_refusal()
         @mutable container_scratch[..],
         @mutable image_output[..]
     );
-    require_ok(!a64_refused.admitted && a64_refused.status == |emitter|::EMIT_REFUSAL_UNSUPPORTED_OP);
+    require_ok(a64_elf.admitted && a64_elf.status == |emitter|::EMIT_OK && a64_elf.text_byte_length > literals.length);
+    let a64_word0: u32 = read_le_u32(@text_bytes[..], 0u64);
+    let a64_word1: u32 = read_le_u32(@text_bytes[..], 4u64);
+    let a64_word2: u32 = read_le_u32(@text_bytes[..], 8u64);
+    let a64_word3: u32 = read_le_u32(@text_bytes[..], 12u64);
+    require_ok((a64_word0 & 0x9f00001fu32) == 0x10000000u32 && a64_word1 == 0xd503201fu32 && a64_word2 == 0xd503201fu32 && a64_word3 == 0xd503201fu32);
+    let a64_imm_low: u64 = ((a64_word0 >> 29u32) & 3u32) as u64;
+    let a64_imm_high: u64 = ((a64_word0 >> 5u32) & 524287u32) as u64;
+    let a64_target_off: u64 = (a64_imm_high << 2u64) | a64_imm_low;
+    require_ok(a64_target_off <= a64_elf.text_byte_length && 13u64 <= a64_elf.text_byte_length - a64_target_off && a64_target_off <= 4083u64);
+    require_ok(|target_profile_mod|::bytes_eq(@text_bytes[a64_target_off..a64_target_off + 13u64], "hello_literal"));
+
+    // Positive twin: AArch64 macOS Mach-O emits signed executable with `OP_LITERAL_ADDRESS`.
+    bound.external_imports.darwin = |runtime_imports|::darwin_runtime();
+    let a64_macho: |emitter|::EmittedNativeImage = |emitter|::emit_into_mapped_slice(
+        literals,
+        @mutable text_bytes[..],
+        @bound,
+        @no_imports[..],
+        @no_bytes[..],
+        @no_bytes[..],
+        @functions[..],
+        @no_moves[..],
+        @blocks[..],
+        @instructions[..],
+        @terminators[..],
+        @no_trapping[..],
+        @no_args[..],
+        |target_profile_mod|::PROFILE_MACOS_ARM64,
+        all_opts,
+        @mutable scratch,
+        @mutable phys_fns[..],
+        @mutable fn_offsets[..],
+        @mutable slot_calls[..],
+        @mutable call_patch_offsets[..],
+        @mutable calls[..],
+        @mutable nodes[..],
+        @mutable stack[..],
+        @mutable path[..],
+        @mutable contributors[..],
+        @mutable block_ids[..],
+        @mutable block_offsets[..],
+        @mutable patch_text_offsets[..],
+        @mutable patch_target_blocks[..],
+        @mutable patch_kinds[..],
+        @mutable patch_cond_codes[..],
+        @mutable flags_dead_cache[..],
+        @mutable sig_scratch[..],
+        @mutable container_scratch[..],
+        @mutable image_output[..]
+    );
+    require_ok(a64_macho.admitted && a64_macho.status == |emitter|::EMIT_OK && a64_macho.image_byte_length > 16384u64);
+
+    // Negative twin: invalid AArch64 destination register (31) and unaligned cursor fail closed.
+    let bad_instructions: [|bound_ir|::BoundInstructionEntry; 1] = [|bound_ir|::BoundInstructionEntry { opcode: |machine_forms|::OP_LITERAL_ADDRESS, register_class: |machine_forms|::REG_CLASS_GPR64, destination_preg: 31u8, literal: |literals|::Span { start: 5u32, length: 13u32 },.. }];
+    let bad_reg_emit: |emitter|::EmittedNativeImage = |emitter|::emit_into_mapped_slice(
+        literals,
+        @mutable text_bytes[..],
+        @bound,
+        @no_imports[..],
+        @no_bytes[..],
+        @no_bytes[..],
+        @functions[..],
+        @no_moves[..],
+        @blocks[..],
+        @bad_instructions[..],
+        @terminators[..],
+        @no_trapping[..],
+        @no_args[..],
+        |target_profile_mod|::PROFILE_LINUX_ARM64,
+        all_opts,
+        @mutable scratch,
+        @mutable phys_fns[..],
+        @mutable fn_offsets[..],
+        @mutable slot_calls[..],
+        @mutable call_patch_offsets[..],
+        @mutable calls[..],
+        @mutable nodes[..],
+        @mutable stack[..],
+        @mutable path[..],
+        @mutable contributors[..],
+        @mutable block_ids[..],
+        @mutable block_offsets[..],
+        @mutable patch_text_offsets[..],
+        @mutable patch_target_blocks[..],
+        @mutable patch_kinds[..],
+        @mutable patch_cond_codes[..],
+        @mutable flags_dead_cache[..],
+        @mutable sig_scratch[..],
+        @mutable container_scratch[..],
+        @mutable image_output[..]
+    );
+    require_ok(!bad_reg_emit.admitted && bad_reg_emit.status == |emitter|::EMIT_REFUSAL_INVALID_PREG);
+    let unaligned_cursor: |text|::EncodeCursor = |arm64|::encode_aarch64_literal_address(
+        @mutable text_bytes[..],
+        0u8,
+        0u64,
+        |text|::EncodeCursor {
+            status: |emitter|::EMIT_OK,
+            site: 0u64,
+            text_len: 2u64,
+            encoded_count: 0u64
+        }
+    );
+    require_ok(unaligned_cursor.status == |emitter|::EMIT_REFUSAL_CODE_ENCODING);
+
+    // Positive + negative twins for AArch64 far literal pool (>= 1 MiB) and corrupted placeholders.
+    let far_alloc_size: u64 = 1052672u64;
+    let far_code_length: u64 = 1048592u64;
+    mutable far_ok: bool8 = false;
+    mutable corrupt_a64_rejected: bool8 = false;
+    mutable corrupt_x86_rejected: bool8 = false;
+    match |dynamic_buffer|::allocate_zeroed::<u8>(far_alloc_size) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {},
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_far_text } -> {
+            mutable far_text_buffer: |dynamic_buffer|::DynamicBuffer<u8> = move raw_far_text;
+            let far_slice: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable far_text_buffer);
+            let enc_x0: |text|::EncodeCursor = |arm64|::encode_aarch64_literal_address(
+                far_slice,
+                0u8,
+                0u64,
+                |text|::EncodeCursor {
+                    status: |emitter|::EMIT_OK,
+                    site: 0u64,
+                    text_len: 0u64,
+                    encoded_count: 0u64
+                }
+            );
+            let enc_x16: |text|::EncodeCursor = |arm64|::encode_aarch64_literal_address(
+                far_slice,
+                16u8,
+                1u64,
+                |text|::EncodeCursor {
+                    status: |emitter|::EMIT_OK,
+                    site: 0u64,
+                    text_len: 16u64,
+                    encoded_count: 1u64
+                }
+            );
+            let far_patches: [|patches|::LiteralAddressPatch; 2] = [
+                |patches|::LiteralAddressPatch { patch_offset: 0u32, literal_start: 5u32 },
+                |patches|::LiteralAddressPatch { patch_offset: 16u32, literal_start: 5u32 }
+            ];
+            let patched_len: u64 = |patches|::append_and_patch_literal_pool(far_slice, far_code_length, literals, @far_patches[..]);
+            let expected_delta_x0: u64 = far_code_length + 5u64;
+            let expected_delta_x16: u64 = far_code_length + 5u64 - 16u64;
+            let x0_w0: u32 = read_le_u32(@far_slice[..], 0u64);
+            let x0_w1: u32 = read_le_u32(@far_slice[..], 4u64);
+            let x0_w2: u32 = read_le_u32(@far_slice[..], 8u64);
+            let x0_w3: u32 = read_le_u32(@far_slice[..], 12u64);
+            let x16_w0: u32 = read_le_u32(@far_slice[..], 16u64);
+            let x16_w1: u32 = read_le_u32(@far_slice[..], 20u64);
+            let x16_w2: u32 = read_le_u32(@far_slice[..], 24u64);
+            let x16_w3: u32 = read_le_u32(@far_slice[..], 28u64);
+            let x0_good: bool8 = x0_w0 == 0x10000000u32 && x0_w1 == (0xd2800000u32 | (((expected_delta_x0 & 65535u64) as u32) << 5u32) | 16u32)
+                && x0_w2 == (0xf2a00000u32 | ((((expected_delta_x0 >> 16u64) & 65535u64) as u32) << 5u32) | 16u32) && x0_w3 == (0x8b000000u32 | (16u32 << 16u32));
+            let x16_good: bool8 = x16_w0 == (0x10000000u32 | 16u32) && x16_w1 == (0xd2800000u32 | (((expected_delta_x16 & 65535u64) as u32) << 5u32) | 17u32)
+                && x16_w2 == (0xf2a00000u32 | ((((expected_delta_x16 >> 16u64) & 65535u64) as u32) << 5u32) | 17u32) && x16_w3 == (0x8b000000u32 | (17u32 << 16u32) | (16u32 << 5u32) | 16u32);
+            far_ok = enc_x0.status == |emitter|::EMIT_OK && enc_x16.status == |emitter|::EMIT_OK && patched_len == far_code_length + literals.length + 1u64
+                && x0_good && x16_good;
+
+            // Negative twin: corrupted AArch64 placeholder (missing NOP in word 1) fails closed.
+            let enc_bad: |text|::EncodeCursor = |arm64|::encode_aarch64_literal_address(
+                far_slice,
+                2u8,
+                2u64,
+                |text|::EncodeCursor {
+                    status: |emitter|::EMIT_OK,
+                    site: 0u64,
+                    text_len: 64u64,
+                    encoded_count: 0u64
+                }
+            );
+            far_slice[68u64] = 0u8;
+            let bad_a64_patch: [|patches|::LiteralAddressPatch; 1] = [|patches|::LiteralAddressPatch { patch_offset: 64u32, literal_start: 0u32 }];
+            corrupt_a64_rejected = enc_bad.status == |emitter|::EMIT_OK && |patches|::append_and_patch_literal_pool(
+                far_slice,
+                128u64,
+                literals,
+                @bad_a64_patch[..]
+            ) == |text|::INVALID_OFFSET;
+
+            // Negative twin: corrupted x86-64 placeholder (zero disp32 without 0x8d LEA opcode) fails closed.
+            far_slice[100u64] = 0x90u8;
+            far_slice[101u64] = 0x90u8;
+            far_slice[102u64] = 0x90u8;
+            far_slice[103u64] = 0u8;
+            far_slice[104u64] = 0u8;
+            far_slice[105u64] = 0u8;
+            far_slice[106u64] = 0u8;
+            let bad_x86_patch: [|patches|::LiteralAddressPatch; 1] = [|patches|::LiteralAddressPatch { patch_offset: 103u32, literal_start: 0u32 }];
+            corrupt_x86_rejected = |patches|::append_and_patch_literal_pool(far_slice, 128u64, literals, @bad_x86_patch[..]) == |text|::INVALID_OFFSET;
+            |dynamic_buffer|::release::<u8>(move far_text_buffer);
+        }
+    };
+    require_ok(far_ok && corrupt_a64_rejected && corrupt_x86_rejected);
 }
 
 public machine test_packed_round_operand_order()
@@ -950,4 +1148,285 @@ public machine test_dynamic_elf_call_site_relocation_twins()
         |imports_and_thunks|::SlotCallSite { text_offset: 0u32, import_index: 0u32 }
     ];
     require_ok(!|container|::validate_elf_dynamic_call_sites_for_text(|target_profile_mod|::ARCH_X86_64, @valid_x86_text[..], @overlapping_sites[..]));
+}
+
+machine fill_arm64_probe_prologue(
+    steps: @mutable [|pe_unwind|::FrameProtocolStep],
+    step_index: u64,
+    step_limit: u64
+)
+    requires step_index <= step_limit && step_limit <= steps.length && step_limit < 2048u64
+    terminates by step_limit - step_index
+{
+    match step_index >= step_limit {
+        true -> {},
+        false -> {
+            let instruction_end: u32 = ((step_index + 1u64) * 4u64) as u32;
+            let is_probe_load: bool8 = (step_index & 1u64) == 1u64;
+            steps[step_index] = match is_probe_load {
+                true ->
+                    |pe_unwind|::FrameProtocolStep {
+                        end_offset: instruction_end,
+                        effect_kind: |pe_unwind|::EFFECT_UNCHANGED,
+                        bytes_or_offset: 0u32,
+                        reg_class: |pe_unwind|::REG_OTHER,
+                        reg_num: 0u8,
+                        reg2_class: |pe_unwind|::REG_OTHER,
+                        reg2_num: 0u8
+                    },
+                false ->
+                    |pe_unwind|::FrameProtocolStep {
+                        end_offset: instruction_end,
+                        effect_kind: |pe_unwind|::EFFECT_ADJUST_STACK,
+                        bytes_or_offset: 4096u32,
+                        reg_class: |pe_unwind|::REG_OTHER,
+                        reg_num: 0u8,
+                        reg2_class: |pe_unwind|::REG_OTHER,
+                        reg2_num: 0u8
+                    }
+            };
+            fill_arm64_probe_prologue(steps, step_index + 1u64, step_limit)
+        }
+    };
+}
+
+public machine test_pe_unwind_arm64_large_probe_split_and_unsorted_spans_twins()
+    satisfies HostedEmitPipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // Positive twin 1: ARM64 large-probe prologue (720 instructions = 360 * (sub sp, #4096 + ldr))
+    // exceeds 1020 unwind code bytes and splits cleanly into multiple `.pdata` / `.xdata` fragments
+    // with `ARM64_END_C` phantom prologues and rebased epilogue scope offsets.
+    let probe_step_count: u64 = 720u64;
+    mutable probe_steps: [|pe_unwind|::FrameProtocolStep; 722];
+    fill_arm64_probe_prologue(@mutable probe_steps[..], 0u64, probe_step_count);
+    probe_steps[probe_step_count] = |pe_unwind|::FrameProtocolStep {
+        end_offset: ((probe_step_count + 1u64) * 4u64) as u32,
+        effect_kind: |pe_unwind|::EFFECT_REGISTER_PAIR,
+        bytes_or_offset: 0u32,
+        reg_class: |pe_unwind|::REG_ARM64_X,
+        reg_num: 29u8,
+        reg2_class: |pe_unwind|::REG_ARM64_X,
+        reg2_num: 30u8
+    };
+    probe_steps[probe_step_count + 1u64] = |pe_unwind|::FrameProtocolStep {
+        end_offset: ((probe_step_count + 2u64) * 4u64) as u32,
+        effect_kind: |pe_unwind|::EFFECT_REGISTER_PAIR,
+        bytes_or_offset: 16u32,
+        reg_class: |pe_unwind|::REG_ARM64_X,
+        reg_num: 19u8,
+        reg2_class: |pe_unwind|::REG_ARM64_X,
+        reg2_num: 20u8
+    };
+    let arm64_epilogue: [|pe_unwind|::FrameProtocolStep; 3] = [
+        |pe_unwind|::FrameProtocolStep {
+            end_offset: 4u32,
+            effect_kind: |pe_unwind|::EFFECT_REGISTER_PAIR,
+            bytes_or_offset: 16u32,
+            reg_class: |pe_unwind|::REG_ARM64_X,
+            reg_num: 19u8,
+            reg2_class: |pe_unwind|::REG_ARM64_X,
+            reg2_num: 20u8
+        },
+        |pe_unwind|::FrameProtocolStep {
+            end_offset: 8u32,
+            effect_kind: |pe_unwind|::EFFECT_REGISTER_PAIR,
+            bytes_or_offset: 0u32,
+            reg_class: |pe_unwind|::REG_ARM64_X,
+            reg_num: 29u8,
+            reg2_class: |pe_unwind|::REG_ARM64_X,
+            reg2_num: 30u8
+        },
+        |pe_unwind|::FrameProtocolStep {
+            end_offset: 12u32,
+            effect_kind: |pe_unwind|::EFFECT_ADJUST_STACK,
+            bytes_or_offset: 1474560u32,
+            reg_class: |pe_unwind|::REG_OTHER,
+            reg_num: 0u8,
+            reg2_class: |pe_unwind|::REG_OTHER,
+            reg2_num: 0u8
+        }
+    ];
+    let arm64_epilogue_offsets: [u32; 1] = [3000u32];
+    let large_probe_span: [|pe_unwind|::PeFunctionUnwindSpan; 1] = [|pe_unwind|::PeFunctionUnwindSpan { begin_text_offset: 0u32, end_text_offset: 3040u32, prologue_start: 0u64, prologue_len: 722u64, epilogue_start: 0u64, epilogue_len: 3u64, epilogue_offsets_start: 0u64, epilogue_offsets_len: 1u64 }];
+    mutable pdata_rows: [|pe_unwind|::PePdataRow; 730];
+    mutable split_ok: bool8 = false;
+    mutable split_row_count_ok: bool8 = false;
+    mutable split_end_c_ok: bool8 = false;
+    mutable split_epilogue_rebased_ok: bool8 = false;
+    match |dynamic_buffer|::allocate_zeroed::<u8>(65536u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {},
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_unwind_buf } -> {
+            mutable unwind_buf: |dynamic_buffer|::DynamicBuffer<u8> = move raw_unwind_buf;
+            let out_slice: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable unwind_buf);
+            let built_split: |pe_unwind|::PeUnwindTablesResult = |pe_unwind|::build_pe_unwind_tables(
+                true,
+                0x1000u32,
+                0x2000u32,
+                4096u64,
+                @large_probe_span[..],
+                @probe_steps[..],
+                @arm64_epilogue[..],
+                @arm64_epilogue_offsets[..],
+                @mutable pdata_rows[..],
+                out_slice
+            );
+            split_ok = built_split.ok && built_split.directory_size >= 24u64 && (built_split.directory_size & 7u64) == 0u64;
+            let row_count: u64 = built_split.directory_size >> 3u64;
+            split_row_count_ok = row_count >= 3u64 && row_count <= 730u64;
+            match split_ok && split_row_count_ok {
+                false -> {},
+                true -> {
+                    // Continuation fragment #1 (row index 1) starts with `ARM64_END_C` (0xe5) right after its header word.
+                    let cont_unwind_off: u64 = (pdata_rows[1u64].unwind -% 0x2000u32) as u64;
+                    match cont_unwind_off <= out_slice.length - 8u64 {
+                        false -> {},
+                        true -> {
+                            let cont_hdr: u32 = read_le_u32(@out_slice[..], cont_unwind_off);
+                            let cont_code_start: u64 = match ((cont_hdr >> 22u32) & 1023u32) == 0u32 {
+                                true -> cont_unwind_off + 8u64,
+                                false -> cont_unwind_off + 4u64
+                            };
+                            split_end_c_ok = cont_code_start < out_slice.length && out_slice[cont_code_start] == |pe_unwind|::ARM64_END_C;
+                        }
+                    };
+                    // Final fragment covers `[final_begin, 0x1000 + 3040)` with rebased epilogue scope `(3000 - (final_begin - 0x1000)) >> 2`.
+                    let final_row: |pe_unwind|::PePdataRow = pdata_rows[row_count - 1u64];
+                    let final_unwind_off: u64 = (final_row.unwind -% 0x2000u32) as u64;
+                    match final_row.begin > 0x1000u32 && final_row.end == 0x1000u32 + 3040u32 && final_unwind_off <= out_slice.length - 12u64 {
+                        false -> {},
+                        true -> {
+                            let final_hdr: u32 = read_le_u32(@out_slice[..], final_unwind_off);
+                            let scope_off: u64 = match ((final_hdr >> 22u32) & 1023u32) == 0u32 {
+                                true -> final_unwind_off + 8u64,
+                                false -> final_unwind_off + 4u64
+                            };
+                            let scope_word: u32 = read_le_u32(@out_slice[..], scope_off);
+                            let expected_rebased_words: u32 = (3000u32 -% (final_row.begin -% 0x1000u32)) >> 2u32;
+                            split_epilogue_rebased_ok = (scope_word & 262143u32) == expected_rebased_words;
+                        }
+                    };
+                }
+            };
+            |dynamic_buffer|::release::<u8>(move unwind_buf);
+        }
+    };
+    require_ok(split_ok && split_row_count_ok && split_end_c_ok && split_epilogue_rebased_ok);
+
+    // Positive twin 2: Unsorted non-overlapping PE x64 spans sort into ascending `.pdata` rows.
+    let x64_steps: [|pe_unwind|::FrameProtocolStep; 2] = [
+        |pe_unwind|::FrameProtocolStep {
+            end_offset: 4u32,
+            effect_kind: |pe_unwind|::EFFECT_ADJUST_STACK,
+            bytes_or_offset: 32u32,
+            reg_class: |pe_unwind|::REG_OTHER,
+            reg_num: 0u8,
+            reg2_class: |pe_unwind|::REG_OTHER,
+            reg2_num: 0u8
+        },
+        |pe_unwind|::FrameProtocolStep {
+            end_offset: 4u32,
+            effect_kind: |pe_unwind|::EFFECT_ADJUST_STACK,
+            bytes_or_offset: 48u32,
+            reg_class: |pe_unwind|::REG_OTHER,
+            reg_num: 0u8,
+            reg2_class: |pe_unwind|::REG_OTHER,
+            reg2_num: 0u8
+        }
+    ];
+    let no_epi: [|pe_unwind|::FrameProtocolStep; 0] = [];
+    let no_epi_off: [u32; 0] = [];
+    let unsorted_x64_spans: [|pe_unwind|::PeFunctionUnwindSpan; 2] = [
+        |pe_unwind|::PeFunctionUnwindSpan {
+            begin_text_offset: 64u32,
+            end_text_offset: 96u32,
+            prologue_start: 1u64,
+            prologue_len: 1u64,
+            epilogue_start: 0u64,
+            epilogue_len: 0u64,
+            epilogue_offsets_start: 0u64,
+            epilogue_offsets_len: 0u64
+        },
+        |pe_unwind|::PeFunctionUnwindSpan {
+            begin_text_offset: 0u32,
+            end_text_offset: 32u32,
+            prologue_start: 0u64,
+            prologue_len: 1u64,
+            epilogue_start: 0u64,
+            epilogue_len: 0u64,
+            epilogue_offsets_start: 0u64,
+            epilogue_offsets_len: 0u64
+        }
+    ];
+    mutable small_pdata: [|pe_unwind|::PePdataRow; 8];
+    mutable small_out: [u8; 512];
+    let sorted_x64: |pe_unwind|::PeUnwindTablesResult = |pe_unwind|::build_pe_unwind_tables(
+        false,
+        0x1000u32,
+        0x2000u32,
+        256u64,
+        @unsorted_x64_spans[..],
+        @x64_steps[..],
+        @no_epi[..],
+        @no_epi_off[..],
+        @mutable small_pdata[..],
+        @mutable small_out[..]
+    );
+    require_ok(sorted_x64.ok && sorted_x64.directory_size == 24u64);
+    require_ok(small_pdata[0u64].begin == 0x1000u32 && small_pdata[0u64].end == 0x1020u32);
+    require_ok(small_pdata[1u64].begin == 0x1040u32 && small_pdata[1u64].end == 0x1060u32);
+
+    // Negative twin 1: Overlapping unsorted PE spans fail closed.
+    let overlapping_spans: [|pe_unwind|::PeFunctionUnwindSpan; 2] = [
+        |pe_unwind|::PeFunctionUnwindSpan {
+            begin_text_offset: 24u32,
+            end_text_offset: 64u32,
+            prologue_start: 1u64,
+            prologue_len: 1u64,
+            epilogue_start: 0u64,
+            epilogue_len: 0u64,
+            epilogue_offsets_start: 0u64,
+            epilogue_offsets_len: 0u64
+        },
+        |pe_unwind|::PeFunctionUnwindSpan {
+            begin_text_offset: 0u32,
+            end_text_offset: 32u32,
+            prologue_start: 0u64,
+            prologue_len: 1u64,
+            epilogue_start: 0u64,
+            epilogue_len: 0u64,
+            epilogue_offsets_start: 0u64,
+            epilogue_offsets_len: 0u64
+        }
+    ];
+    let overlap_rejected: |pe_unwind|::PeUnwindTablesResult = |pe_unwind|::build_pe_unwind_tables(
+        false,
+        0x1000u32,
+        0x2000u32,
+        256u64,
+        @overlapping_spans[..],
+        @x64_steps[..],
+        @no_epi[..],
+        @no_epi_off[..],
+        @mutable small_pdata[..],
+        @mutable small_out[..]
+    );
+    require_ok(!overlap_rejected.ok);
+
+    // Negative twin 2: ARM64 split prologue with zero room after prologue (`end_offset == func_length`) fails closed.
+    let no_room_span: [|pe_unwind|::PeFunctionUnwindSpan; 1] = [|pe_unwind|::PeFunctionUnwindSpan { begin_text_offset: 0u32, end_text_offset: ((probe_step_count + 2u64) * 4u64) as u32, prologue_start: 0u64, prologue_len: 722u64, epilogue_start: 0u64, epilogue_len: 0u64, epilogue_offsets_start: 0u64, epilogue_offsets_len: 0u64 }];
+    let no_room_rejected: |pe_unwind|::PeUnwindTablesResult = |pe_unwind|::build_pe_unwind_tables(
+        true,
+        0x1000u32,
+        0x2000u32,
+        4096u64,
+        @no_room_span[..],
+        @probe_steps[..],
+        @no_epi[..],
+        @no_epi_off[..],
+        @mutable pdata_rows[..],
+        @mutable small_out[..]
+    );
+    require_ok(!no_room_rejected.ok);
 }

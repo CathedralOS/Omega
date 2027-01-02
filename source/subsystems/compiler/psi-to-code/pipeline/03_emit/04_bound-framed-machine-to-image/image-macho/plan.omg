@@ -177,7 +177,7 @@ public machine plan_macho_container(
     let code_signature_offset: u64 = |code_signature|::align_up(strtab_offset + inp.strtab_size, 16u64);
     let linkedit_vmaddr: u64 = match has_data_segment {
         true -> data_address + data_vm_size,
-        false -> MACHO_EXECUTABLE_BASE + bind_offset
+        false -> MACHO_EXECUTABLE_BASE + rebase_offset
     };
     let linkedit_offset: u64 = rebase_offset;
     let isa_valid: bool8 = inp.isa == |misa|::MACHO_ISA_AARCH64 || inp.isa == |misa|::MACHO_ISA_X86_64;

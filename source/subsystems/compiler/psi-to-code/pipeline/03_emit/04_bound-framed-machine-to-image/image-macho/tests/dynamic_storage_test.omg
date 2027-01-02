@@ -65,3 +65,22 @@ public machine test_dylib_bss_alignment_larger_than_page()
     let layout: |plan|::MachOImagePlan = |plan|::plan_macho_container(input);
     check(layout.ok && layout.bss_address == 0x100010000u64 && layout.linkedit_vmaddr > layout.bss_address);
 }
+
+public machine test_no_data_linkedit_vmaddr_matches_rebase_offset()
+    satisfies MachOStorageTests::run
+    crashes? Trap
+{
+    let input: |plan|::MachOPlanInputs = |plan|::MachOPlanInputs {
+        text_len: 64u64,
+        isa: |isa|::MACHO_ISA_AARCH64,
+        bss_alignment: 16u64,
+        symtab_size: 32u64,
+        strtab_size: 16u64,
+        code_signature_identifier_len: 8u64,
+        ..
+    };
+    let layout: |plan|::MachOImagePlan = |plan|::plan_macho_container(input);
+    check(layout.ok && !layout.has_data_segment);
+    check(layout.linkedit_offset == layout.rebase_offset);
+    check(layout.rebase_offset <= |plan|::MACHO_EXECUTABLE_BASE && layout.linkedit_vmaddr == |plan|::MACHO_EXECUTABLE_BASE + layout.rebase_offset);
+}

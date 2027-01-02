@@ -1016,10 +1016,12 @@ machine emit_pe_no_imports_with_unwind(
     requires text_length <= text_store.length && container_scratch.length >= 8192u64
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: |pipeline|::EmittedNativeImage = match prologue_steps.length > 18446744073709551615u64 - unwind_functions.length {
+    let max_pdata_count: u64 = 18446744073709551615u64;
+    let pdata_overflow: bool8 = unwind_functions.length > max_pdata_count / 2u64 || prologue_steps.length > max_pdata_count - (unwind_functions.length * 2u64);
+    let outcome: |pipeline|::EmittedNativeImage = match pdata_overflow {
         true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, unwind_functions.length, selected_profile),
         false -> {
-            let pdata_capacity: u64 = unwind_functions.length + prologue_steps.length;
+            let pdata_capacity: u64 = unwind_functions.length * 2u64 + prologue_steps.length;
             match |dynamic_buffer|::allocate_zeroed::<|pe_unwind|::PePdataRow>(pdata_capacity) {
                 |dynamic_buffer|::CreateOutcome::Failed -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, pdata_capacity, selected_profile),
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_pdata } -> {
@@ -1185,10 +1187,12 @@ machine emit_pe_imports_with_unwind(
         && container_scratch.length >= 8192u64
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: |pipeline|::EmittedNativeImage = match prologue_steps.length > 18446744073709551615u64 - unwind_functions.length {
+    let max_pdata_count: u64 = 18446744073709551615u64;
+    let pdata_overflow: bool8 = unwind_functions.length > max_pdata_count / 2u64 || prologue_steps.length > max_pdata_count - (unwind_functions.length * 2u64);
+    let outcome: |pipeline|::EmittedNativeImage = match pdata_overflow {
         true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, unwind_functions.length, selected_profile),
         false -> {
-            let pdata_capacity: u64 = unwind_functions.length + prologue_steps.length;
+            let pdata_capacity: u64 = unwind_functions.length * 2u64 + prologue_steps.length;
             match allocate_pe_imports(import_count) {
                 PeImportScratchOutcome::Failed -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, import_count, selected_profile),
                 PeImportScratchOutcome::Ok { storage } -> {
@@ -1975,15 +1979,20 @@ public machine emit_container_with_unwind(
                             ),
                         false -> LocalSymtabCounts { nlist_len: 0u64, strtab_len: 0u64, nsyms: 0u64 }
                     };
-                    let symtab_slice: @[u8] = match symbol_counts.nlist_len <= symbol_nlist_capacity && symbol_counts.nlist_len <= container_scratch.length
-                            && symbol_counts.nlist_len <= |macho_sig|::CODE_LIMIT_U32 {
+                    let symbol_ok: bool8 = symbol_counts.nsyms > 0u64 && symbol_counts.nlist_len <= symbol_nlist_capacity && symbol_counts.nlist_len <= container_scratch.length
+                        && symbol_counts.nlist_len <= |macho_sig|::CODE_LIMIT_U32 && symbol_counts.strtab_len <= symbol_strtab_capacity && symbol_counts.strtab_len <= container_scratch.length
+                        && symbol_nlist_capacity <= container_scratch.length - symbol_counts.strtab_len && symbol_counts.strtab_len <= |macho_sig|::CODE_LIMIT_U32;
+                    let symtab_slice: @[u8] = match symbol_ok {
                         true -> @container_scratch[0u64..symbol_counts.nlist_len],
                         false -> empty_slice
                     };
-                    let strtab_slice: @[u8] = match symbol_counts.strtab_len <= symbol_strtab_capacity && symbol_counts.strtab_len <= container_scratch.length
-                            && symbol_nlist_capacity <= container_scratch.length - symbol_counts.strtab_len && symbol_counts.strtab_len <= |macho_sig|::CODE_LIMIT_U32 {
+                    let strtab_slice: @[u8] = match symbol_ok {
                         true -> @container_scratch[symbol_nlist_capacity..symbol_nlist_capacity + symbol_counts.strtab_len],
                         false -> empty_slice
+                    };
+                    let symbol_count_output: u64 = match symbol_ok {
+                        true -> symbol_counts.nsyms,
+                        false -> 0u64
                     };
                     let emitted: |macho_emit|::MachoEmitResult = |macho_emit|::emit_macho_executable_image_for_platform(
                         imports.darwin,
@@ -2002,7 +2011,7 @@ public machine emit_container_with_unwind(
                         @dylib_list[..],
                         symtab_slice,
                         strtab_slice,
-                        symbol_counts.nsyms,
+                        symbol_count_output,
                         signature_identifier,
                         macho_arch,
                         macho_platform,

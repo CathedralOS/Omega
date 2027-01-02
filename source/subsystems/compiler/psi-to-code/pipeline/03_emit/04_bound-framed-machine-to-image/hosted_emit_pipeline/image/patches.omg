@@ -430,7 +430,8 @@ public machine apply_call_patches(
 // Appends the immutable literal byte pool (16-byte aligned, with a trailing NUL
 // sentinel so zero-length slices at `literal_bytes.length` address mapped memory)
 // at the end of `.text` and resolves all x86-64 RIP-relative `lea reg, [rip + disp32]`
-// literal-address sites. When no literal patches exist, leaves `.text` untouched.
+// and AArch64 PC-relative (`ADR` / 4-word `ADR + MOVZ + MOVK + ADD`) literal-address
+// sites. When no literal patches exist, leaves `.text` untouched.
 public machine append_and_patch_literal_pool(
     text_store: @mutable [u8],
     code_length: u64,
@@ -467,6 +468,15 @@ public machine append_and_patch_literal_pool(
         }
     };
     outcome
+
+    machine read_u32_le(
+        bytes: @[u8],
+        offset: u64
+    ) -> u32
+        requires offset <= bytes.length && 4u64 <= bytes.length - offset
+    {
+        (bytes[offset] as u32) | ((bytes[offset + 1u64] as u32) << 8u32) | ((bytes[offset + 2u64] as u32) << 16u32) | ((bytes[offset + 3u64] as u32) << 24u32)
+    }
 
     machine zero_pad(
         destination: @mutable [u8],
@@ -527,18 +537,80 @@ public machine append_and_patch_literal_pool(
                     code_length < 4u64 || patch_off > code_length - 4u64 || lit_start > literal_length -> false,
                     _ -> {
                         let target: u64 = pool_start + lit_start;
-                        let next_rip: u64 = patch_off + 4u64;
-                        let fits: bool8 = match target >= next_rip {
-                            true -> target -next_rip <= 2147483647u64,
-                            false -> next_rip - target <= 2147483648u64
+                        let placeholder_word: u32 = read_u32_le(@text_store[..], patch_off);
+                        let patched_site: bool8 = match {
+                            // x86-64 `lea reg, [rip + disp32]`: REX (patch_off - 3), 0x8d (patch_off - 2), ModRM (patch_off - 1), zero disp32.
+                            placeholder_word == 0u32 && patch_off >= 3u64 && text_store[patch_off - 2u64] == 0x8du8 -> {
+                                let next_rip: u64 = patch_off + 4u64;
+                                let fits: bool8 = match target >= next_rip {
+                                    true -> target -next_rip <= 2147483647u64,
+                                    false -> next_rip - target <= 2147483648u64
+                                };
+                                match !fits {
+                                    true -> false,
+                                    false -> {
+                                        let disp32: u32 = ((target -% next_rip) & 4294967295u64) as u32;
+                                        |byte_obs|::store_u32_le(text_store, patch_off, disp32);
+                                        true
+                                    }
+                                }
+                            },
+                            // AArch64 4-word placeholder: `ADR Xd, #0` (`0x10000000 | rd`) followed by three `NOP` words (`0xd503201f`).
+                            (placeholder_word & 0xffffffe0u32) == 0x10000000u32 -> {
+                                let destination_register: u32 = placeholder_word & 31u32;
+                                match {
+                                    (patch_off & 3u64) != 0u64 || code_length < 16u64 || patch_off > code_length - 16u64 || destination_register > 30u32 || target < patch_off ->
+                                        false,
+                                    _ -> {
+                                        let word1: u32 = read_u32_le(@text_store[..], patch_off + 4u64);
+                                        let word2: u32 = read_u32_le(@text_store[..], patch_off + 8u64);
+                                        let word3: u32 = read_u32_le(@text_store[..], patch_off + 12u64);
+                                        let delta: u64 = target -patch_off;
+                                        match word1 != 0xd503201fu32 || word2 != 0xd503201fu32 || word3 != 0xd503201fu32 || delta > 4294967295u64 {
+                                            true -> false,
+                                            false -> {
+                                                match delta < 1048576u64 {
+                                                    true -> {
+                                                        // Fast `< 1 MiB` PC-relative `ADR Xd, #delta`; trailing three words remain `NOP`.
+                                                        let immediate_low: u32 = (delta & 3u64) as u32;
+                                                        let immediate_high: u32 = ((delta >> 2u64) & 524287u64) as u32;
+                                                        let adr_word: u32 = 0x10000000u32 | (immediate_low << 29u32) | (immediate_high << 5u32) | destination_register;
+                                                        |byte_obs|::store_u32_le(text_store, patch_off, adr_word);
+                                                        true
+                                                    },
+                                                    false -> {
+                                                        // Far `1 MiB..4 GiB` PC-relative materialization invariant to page alignment:
+                                                        //   ADR  Xd, #0
+                                                        //   MOVZ Xscratch, #delta_lo16
+                                                        //   MOVK Xscratch, #delta_hi16, LSL #16
+                                                        //   ADD  Xd, Xd, Xscratch
+                                                        let scratch_register: u32 = match destination_register == 16u32 {
+                                                            true -> 17u32,
+                                                            false -> 16u32
+                                                        };
+                                                        let delta_low16: u32 = (delta & 65535u64) as u32;
+                                                        let delta_high16: u32 = ((delta >> 16u64) & 65535u64) as u32;
+                                                        let adr_zero: u32 = 0x10000000u32 | destination_register;
+                                                        let movz_low: u32 = 0xd2800000u32 | (delta_low16 << 5u32) | scratch_register;
+                                                        let movk_high: u32 = 0xf2a00000u32 | (delta_high16 << 5u32) | scratch_register;
+                                                        let add_offset: u32 = 0x8b000000u32 | (scratch_register << 16u32) | (destination_register << 5u32) | destination_register;
+                                                        |byte_obs|::store_u32_le(text_store, patch_off, adr_zero);
+                                                        |byte_obs|::store_u32_le(text_store, patch_off + 4u64, movz_low);
+                                                        |byte_obs|::store_u32_le(text_store, patch_off + 8u64, movk_high);
+                                                        |byte_obs|::store_u32_le(text_store, patch_off + 12u64, add_offset);
+                                                        true
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            _ -> false
                         };
-                        match !fits {
+                        match !patched_site {
                             true -> false,
-                            false -> {
-                                let disp32: u32 = ((target -% next_rip) & 4294967295u64) as u32;
-                                |byte_obs|::store_u32_le(text_store, patch_off, disp32);
-                                patch_literals(text_store, code_length, pool_start, literal_length, patches, index + 1u64)
-                            }
+                            false -> patch_literals(text_store, code_length, pool_start, literal_length, patches, index + 1u64)
                         }
                     }
                 }
