@@ -209,6 +209,36 @@ machine record_query(
     outcome
 }
 
+const INLINE_LAYOUT_FIELDS: u64 = 64u64;
+
+machine count_record_fields(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    owner: u32,
+    child: u32,
+    count: u64,
+    remaining: u64
+) -> u64
+    terminates by remaining
+{
+    let child_id: u64 = child as u64;
+    let outcome: u64 = match {
+        child_id == 0 -> count,
+        remaining == 0 || child_id > resolved.symbol_count as u64 || child_id > resolved.symbol_kind.length -> 0,
+        |resolved_syntax_side_table|::symbol_parent_get(resolved, child_id - 1) != owner || |resolved_syntax_side_table|::symbol_kind_get(resolved, child_id - 1) == |resolved_syntax_side_table|::KIND_VARIANT ->
+            0,
+        _ -> {
+            let next: u32 = |resolved_syntax_side_table|::next_sibling_symbol(resolved, child);
+            let next_count: u64 = match |resolved_syntax_side_table|::symbol_kind_get(resolved, child_id - 1) == |resolved_syntax_side_table|::KIND_FIELD
+                    && !|resolved_syntax_side_table|::erased_field_get(resolved, child_id - 1) {
+                true -> count +| 1u64,
+                false -> count
+            };
+            count_record_fields(resolved, owner, next, next_count, remaining - 1u64)
+        }
+    };
+    outcome
+}
+
 machine pack_record_query(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
@@ -219,31 +249,91 @@ machine pack_record_query(
 ) -> |prepared_syntax_side_table|::ConstValue
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: |prepared_syntax_side_table|::ConstValue = match |dynamic_buffer|::allocate_zeroed::<|geom|::StorageGeometry>(|trees|::DATA_MEMBER_CAPACITY) {
-        |dynamic_buffer|::CreateOutcome::Failed -> |prepared_syntax_side_table|::const_none(),
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as fields_init } -> {
-            match |dynamic_buffer|::allocate_zeroed::<u64>(|trees|::DATA_MEMBER_CAPACITY) {
-                |dynamic_buffer|::CreateOutcome::Failed -> {
-                    |dynamic_buffer|::release::<|geom|::StorageGeometry>(move fields_init);
-                    |prepared_syntax_side_table|::const_none()
-                },
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as offsets_init } -> {
-                    mutable fields: |dynamic_buffer|::DynamicBuffer<|geom|::StorageGeometry> = move fields_init;
-                    mutable offsets: |dynamic_buffer|::DynamicBuffer<u64> = move offsets_init;
-                    let result: |prepared_syntax_side_table|::ConstValue = run_pack_record_buffers(
-                        tables,
-                        resolved,
-                        typed,
-                        prepared,
-                        owner,
-                        alignment,
-                        @mutable fields,
-                        @mutable offsets
-                    );
-                    |dynamic_buffer|::release::<u64>(move offsets);
-                    |dynamic_buffer|::release::<|geom|::StorageGeometry>(move fields);
-                    result
+    let field_count: u64 = count_record_fields(
+        resolved,
+        owner,
+        |resolved_syntax_side_table|::first_child_symbol(resolved, owner),
+        0u64,
+        resolved.symbol_count as u64
+    );
+    let outcome: |prepared_syntax_side_table|::ConstValue = match {
+        field_count == 0u64 -> |prepared_syntax_side_table|::const_none(),
+        field_count <= INLINE_LAYOUT_FIELDS -> {
+            mutable fields_inline: [|geom|::StorageGeometry; INLINE_LAYOUT_FIELDS];
+            mutable offsets_inline: [u64; INLINE_LAYOUT_FIELDS];
+            run_pack_record_slices(
+                tables,
+                resolved,
+                typed,
+                prepared,
+                owner,
+                alignment,
+                @mutable fields_inline[..field_count],
+                @mutable offsets_inline[..field_count]
+            )
+        },
+        _ ->
+            match |dynamic_buffer|::allocate_zeroed::<|geom|::StorageGeometry>(|trees|::DATA_MEMBER_CAPACITY) {
+                |dynamic_buffer|::CreateOutcome::Failed -> |prepared_syntax_side_table|::const_none(),
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as fields_init } -> {
+                    match |dynamic_buffer|::allocate_zeroed::<u64>(|trees|::DATA_MEMBER_CAPACITY) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<|geom|::StorageGeometry>(move fields_init);
+                            |prepared_syntax_side_table|::const_none()
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as offsets_init } -> {
+                            mutable fields: |dynamic_buffer|::DynamicBuffer<|geom|::StorageGeometry> = move fields_init;
+                            mutable offsets: |dynamic_buffer|::DynamicBuffer<u64> = move offsets_init;
+                            let result: |prepared_syntax_side_table|::ConstValue = run_pack_record_buffers(
+                                tables,
+                                resolved,
+                                typed,
+                                prepared,
+                                owner,
+                                alignment,
+                                @mutable fields,
+                                @mutable offsets
+                            );
+                            |dynamic_buffer|::release::<u64>(move offsets);
+                            |dynamic_buffer|::release::<|geom|::StorageGeometry>(move fields);
+                            result
+                        }
+                    }
                 }
+            }
+    };
+    outcome
+}
+
+machine run_pack_record_slices(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    owner: u32,
+    alignment: bool8,
+    fields_view: @mutable [|geom|::StorageGeometry],
+    offsets_view: @mutable [u64]
+) -> |prepared_syntax_side_table|::ConstValue {
+    let count: u64 = collect_fields(
+        tables,
+        resolved,
+        typed,
+        prepared,
+        owner,
+        |resolved_syntax_side_table|::first_child_symbol(resolved, owner),
+        fields_view,
+        0,
+        resolved.symbol_count as u64
+    );
+    let outcome: |prepared_syntax_side_table|::ConstValue = match count == 0 || count > fields_view.length {
+        true -> |prepared_syntax_side_table|::const_none(),
+        false -> {
+            let packed: |pack|::PackResult = |pack|::conventional_record_geometry(@fields_view[..count], offsets_view);
+            match {
+                packed.error != |geom|::AGG_ERR_NONE -> |prepared_syntax_side_table|::const_none(),
+                alignment -> |prepared_syntax_side_table|::const_uint(packed.geometry.byte_alignment),
+                _ -> |prepared_syntax_side_table|::const_uint(packed.geometry.byte_size)
             }
         }
     };
@@ -261,30 +351,8 @@ machine run_pack_record_buffers(
     offsets: @mutable |dynamic_buffer|::DynamicBuffer<u64>
 ) -> |prepared_syntax_side_table|::ConstValue {
     let fields_view: @mutable [|geom|::StorageGeometry] = |dynamic_buffer|::as_mut_slice::<|geom|::StorageGeometry>(fields);
-    let count: u64 = collect_fields(
-        tables,
-        resolved,
-        typed,
-        prepared,
-        owner,
-        |resolved_syntax_side_table|::first_child_symbol(resolved, owner),
-        fields_view,
-        0,
-        resolved.symbol_count as u64
-    );
-    let outcome: |prepared_syntax_side_table|::ConstValue = match count == 0 || count > fields_view.length {
-        true -> |prepared_syntax_side_table|::const_none(),
-        false -> {
-            let offsets_view: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(offsets);
-            let packed: |pack|::PackResult = |pack|::conventional_record_geometry(@fields_view[..count], offsets_view);
-            match {
-                packed.error != |geom|::AGG_ERR_NONE -> |prepared_syntax_side_table|::const_none(),
-                alignment -> |prepared_syntax_side_table|::const_uint(packed.geometry.byte_alignment),
-                _ -> |prepared_syntax_side_table|::const_uint(packed.geometry.byte_size)
-            }
-        }
-    };
-    outcome
+    let offsets_view: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(offsets);
+    run_pack_record_slices(tables, resolved, typed, prepared, owner, alignment, fields_view, offsets_view)
 }
 
 // Resolution appends children in declaration order. The symbols and their

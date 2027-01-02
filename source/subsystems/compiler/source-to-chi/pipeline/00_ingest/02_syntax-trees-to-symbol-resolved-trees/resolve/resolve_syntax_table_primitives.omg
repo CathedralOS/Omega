@@ -210,6 +210,36 @@ public machine work_stack_release(
     |dynamic_buffer|::release::<WorkItem>(move items);
 }
 
+public const RESOLVE_WORK_RETAINED_BYTES: u64 = 65536u64;
+
+machine reset_and_shrink_work_buf<Item [copy]>(
+    slot: @mutable |dynamic_buffer|::DynamicBuffer<Item>,
+    spilled: @mutable bool8
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    match $spilled {
+        false -> {},
+        true -> {
+            |dynamic_buffer|::clear::<Item>(slot);
+            let cap: u64 = |dynamic_buffer|::capacity::<Item>(@$slot);
+            match cap *| size_of::<Item>() > RESOLVE_WORK_RETAINED_BYTES {
+                false -> {},
+                true ->
+                    match |dynamic_buffer|::allocate::<Item>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {},
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as empty } -> {
+                            let outlier: |dynamic_buffer|::DynamicBuffer<Item> = move $slot;
+                            $slot = move empty;
+                            |dynamic_buffer|::release::<Item>(move outlier);
+                            $spilled = false;
+                        }
+                    }
+            };
+        }
+    };
+}
+
 public machine work_stack_clear(
     stack: @mutable WorkStack
 )
@@ -221,6 +251,24 @@ public machine work_stack_clear(
     stack.lexicographic = false;
     stack.len = 0u64;
     stack.machine_len = 0u64;
+}
+
+public machine work_stack_backing_bytes(
+    stack: @WorkStack
+) -> u64
+    reaches none
+{
+    (|dynamic_buffer|::capacity::<WorkItem>(@stack.items) *| size_of::<WorkItem>()) +| (|dynamic_buffer|::capacity::<MachineWorkItem>(@stack.machine_items) *| size_of::<MachineWorkItem>())
+}
+
+public machine work_stack_reset_and_shrink(
+    stack: @mutable WorkStack
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    work_stack_clear(stack);
+    reset_and_shrink_work_buf::<WorkItem>(@mutable stack.items, @mutable stack.items_spilled);
+    reset_and_shrink_work_buf::<MachineWorkItem>(@mutable stack.machine_items, @mutable stack.machine_items_spilled);
 }
 
 public machine work_stack_items_slice<'view>(
@@ -1596,12 +1644,15 @@ public machine request_implementation(
 // resolution while sibling nested machines remain queued on `machine_items`.
 public machine reset_work_stack(
     stack: @mutable WorkStack
-) {
+)
+    reaches |virtual_memory|::OsPageMemory
+{
     stack.in_contract = false;
     stack.postcondition_owner = 0u32;
     stack.deferred_guarantee = false;
     stack.lexicographic = false;
     stack.len = 0u64;
+    reset_and_shrink_work_buf::<WorkItem>(@mutable stack.items, @mutable stack.items_spilled);
 }
 
 // Translate alias validation into a resolver refusal. Direct applications

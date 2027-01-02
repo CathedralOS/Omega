@@ -86,6 +86,29 @@ public machine pending_release(
     |dynamic_buffer|::release::<|spans|::PageHandle>(move subjects);
 }
 
+public const TRANSITION_PENDING_RETAINED_BYTES: u64 = 65536u64;
+
+machine reset_and_shrink_transition_buf<Item [copy]>(
+    slot: @mutable |dynamic_buffer|::DynamicBuffer<Item>
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<Item>(slot);
+    let cap: u64 = |dynamic_buffer|::capacity::<Item>(@$slot);
+    match cap *| size_of::<Item>() > TRANSITION_PENDING_RETAINED_BYTES {
+        false -> {},
+        true ->
+            match |dynamic_buffer|::allocate::<Item>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {},
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as empty } -> {
+                    let outlier: |dynamic_buffer|::DynamicBuffer<Item> = move $slot;
+                    $slot = move empty;
+                    |dynamic_buffer|::release::<Item>(move outlier);
+                }
+            }
+    };
+}
+
 public machine pending_clear(
     pending: @mutable Pending
 )
@@ -95,6 +118,25 @@ public machine pending_clear(
     pending.arm_row.count = 0u64;
     pending.arm_row.bound = 0u64;
     pending.arm_row.duplicate = |tokens|::TokenSpan { .. };
+}
+
+public machine pending_backing_bytes(
+    pending: @Pending
+) -> u64
+    reaches none
+{
+    (|dynamic_buffer|::capacity::<|spans|::PageHandle>(@pending.subjects) *| size_of::<|spans|::PageHandle>()) +| (|dynamic_buffer|::capacity::<|flow|::DispatchPattern>(@pending.arm_row.fields) *| size_of::<|flow|::DispatchPattern>()) +| (|dynamic_buffer|::capacity::<|rows|::BindingSubjectEntry>(@pending.arm_row.bindings) *| size_of::<|rows|::BindingSubjectEntry>())
+}
+
+public machine pending_reset_and_shrink(
+    pending: @mutable Pending
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    pending_clear(pending);
+    reset_and_shrink_transition_buf::<|spans|::PageHandle>(@mutable pending.subjects);
+    reset_and_shrink_transition_buf::<|flow|::DispatchPattern>(@mutable pending.arm_row.fields);
+    reset_and_shrink_transition_buf::<|rows|::BindingSubjectEntry>(@mutable pending.arm_row.bindings);
 }
 
 public data Dispatch [copy] {

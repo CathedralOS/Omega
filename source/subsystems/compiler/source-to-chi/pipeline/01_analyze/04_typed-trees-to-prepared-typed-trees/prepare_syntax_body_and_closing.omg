@@ -1,5 +1,6 @@
 // Machine body preparation, deferred open calls, and application/machine/callback closing.
 use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
@@ -1710,6 +1711,84 @@ data ConstEvalEntry [copy] {
 // dynamic buffers, zero recursion depth/width caps), guaranteeing nested
 // aggregate children are materialized in `prepared.aggregate_operands` before
 // their parent.
+const INLINE_CONST_EVAL_CAPACITY: u64 = 32u64;
+
+data InlineConstEvalBuf<T [copy]> [linear] {
+    inline_items: [T; INLINE_CONST_EVAL_CAPACITY];
+    overflow: |dynamic_buffer|::DynamicBuffer<T>;
+    spilled: bool8;
+}
+
+machine eval_buf_slice<'view, T [copy]>(
+    buf: @'view InlineConstEvalBuf<T>
+) -> @'view [T]
+    ensures (buf.spilled && result.length == buf.overflow.length) || (!buf.spilled && result.length == INLINE_CONST_EVAL_CAPACITY)
+    reaches none
+{
+    transition buf.spilled {
+        true -> |dynamic_buffer|::as_slice::<T>(@buf.overflow),
+        false -> @buf.inline_items[..]
+    }
+}
+
+machine eval_buf_store<T [copy]>(
+    buf: @mutable InlineConstEvalBuf<T>,
+    index: u64,
+    item: T
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match buf.spilled {
+        true ->
+            match index < 4294967295u64 && |dynamic_buffer|::ensure_len_zeroed_in_place::<T>(@mutable buf.overflow, index + 1u64) {
+                false -> false,
+                true -> {
+                    let rows: @mutable [T] = |dynamic_buffer|::as_mut_slice::<T>(@mutable buf.overflow);
+                    rows[index] = item;
+                    true
+                }
+            },
+        false ->
+            match index < INLINE_CONST_EVAL_CAPACITY {
+                true -> {
+                    buf.inline_items[index] = item;
+                    true
+                },
+                false ->
+                    match index < 4294967295u64 && |dynamic_buffer|::ensure_len_zeroed_in_place::<T>(@mutable buf.overflow, index + 1u64) {
+                        false -> false,
+                        true -> {
+                            let rows: @mutable [T] = |dynamic_buffer|::as_mut_slice::<T>(@mutable buf.overflow);
+                            copy_eval_prefix::<T>(@buf.inline_items[..], rows, INLINE_CONST_EVAL_CAPACITY, 0u64);
+                            rows[index] = item;
+                            buf.spilled = true;
+                            true
+                        }
+                    }
+            }
+    };
+    outcome
+
+    machine copy_eval_prefix<Item [copy]>(
+        src: @[Item],
+        dst: @mutable [Item],
+        limit: u64,
+        cursor: u64
+    )
+        requires cursor <= limit && limit <= src.length && limit <= dst.length
+        reaches none
+        terminates by limit - cursor
+    {
+        match cursor < limit {
+            false -> {},
+            true -> {
+                dst[cursor] = src[cursor];
+                copy_eval_prefix::<Item>(src, dst, limit, cursor + 1u64)
+            }
+        };
+    }
+}
+
 machine eval_open_const(
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
@@ -1724,28 +1803,38 @@ machine eval_open_const(
     let outcome: |prepared_syntax_side_table|::ConstValue = match depth == 0u64 || node_id == 0u32 || !|prepared_syntax_side_table|::is_ok(prepared) {
         true -> |prepared_syntax_side_table|::const_none(),
         false ->
-            match |dynamic_buffer|::allocate::<ConstEvalFrame>(16u64) {
+            match |dynamic_buffer|::allocate::<ConstEvalFrame>(0u64) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_CAPACITY, 0u64, 0u64, caller);
                     |prepared_syntax_side_table|::const_none()
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as work_buffer } -> {
-                    mutable work: |dynamic_buffer|::DynamicBuffer<ConstEvalFrame> = move work_buffer;
-                    match |dynamic_buffer|::allocate::<ConstEvalEntry>(16u64) {
+                    match |dynamic_buffer|::allocate::<ConstEvalEntry>(0u64) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
-                            |dynamic_buffer|::release::<ConstEvalFrame>(move work);
+                            |dynamic_buffer|::release::<ConstEvalFrame>(move work_buffer);
                             |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_CAPACITY, 0u64, 0u64, caller);
                             |prepared_syntax_side_table|::const_none()
                         },
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as results_buffer } -> {
-                            mutable results: |dynamic_buffer|::DynamicBuffer<ConstEvalEntry> = move results_buffer;
+                            mutable work: InlineConstEvalBuf<ConstEvalFrame> = InlineConstEvalBuf::<ConstEvalFrame> {
+                                inline_items: zero_value::<[ConstEvalFrame; INLINE_CONST_EVAL_CAPACITY]>(),
+                                overflow: move work_buffer,
+                                spilled: false
+                            };
+                            mutable results: InlineConstEvalBuf<ConstEvalEntry> = InlineConstEvalBuf::<ConstEvalEntry> {
+                                inline_items: zero_value::<[ConstEvalEntry; INLINE_CONST_EVAL_CAPACITY]>(),
+                                overflow: move results_buffer,
+                                spilled: false
+                            };
                             let pushed_root: bool8 = push_eval_frame(@mutable work, 0u64, ConstEvalFrame { phase: EVAL_CONST_EXPAND, node_id: node_id,.. });
                             let evaluated: |prepared_syntax_side_table|::ConstValue = match pushed_root {
                                 false -> |prepared_syntax_side_table|::const_none(),
                                 true -> step_eval(resolved, typed, cursor, caller, @mutable work, 1u64, @mutable results, 0u64, 1000000000u64, prepared)
                             };
-                            |dynamic_buffer|::release::<ConstEvalEntry>(move results);
-                            |dynamic_buffer|::release::<ConstEvalFrame>(move work);
+                            let { inline_items as _, overflow as res_overflow, spilled as _ } = move results;
+                            let { inline_items as _, overflow as work_overflow, spilled as _ } = move work;
+                            |dynamic_buffer|::release::<ConstEvalEntry>(move res_overflow);
+                            |dynamic_buffer|::release::<ConstEvalFrame>(move work_overflow);
                             evaluated
                         }
                     }
@@ -1755,42 +1844,26 @@ machine eval_open_const(
     outcome
 
     machine push_eval_frame(
-        work: @mutable |dynamic_buffer|::DynamicBuffer<ConstEvalFrame>,
+        work: @mutable InlineConstEvalBuf<ConstEvalFrame>,
         work_len: u64,
         frame: ConstEvalFrame
     ) -> bool8 {
-        let outcome: bool8 = match work_len < 4294967295u64 && |dynamic_buffer|::ensure_len_zeroed_in_place::<ConstEvalFrame>(work, work_len + 1u64) {
-            false -> false,
-            true -> {
-                let rows: @mutable [ConstEvalFrame] = |dynamic_buffer|::as_mut_slice::<ConstEvalFrame>(work);
-                rows[work_len] = frame;
-                true
-            }
-        };
-        outcome
+        eval_buf_store::<ConstEvalFrame>(work, work_len, frame)
     }
 
     machine push_eval_entry(
-        results: @mutable |dynamic_buffer|::DynamicBuffer<ConstEvalEntry>,
+        results: @mutable InlineConstEvalBuf<ConstEvalEntry>,
         results_len: u64,
         entry: ConstEvalEntry
     ) -> bool8 {
-        let outcome: bool8 = match results_len < 4294967295u64 && |dynamic_buffer|::ensure_len_zeroed_in_place::<ConstEvalEntry>(results, results_len + 1u64) {
-            false -> false,
-            true -> {
-                let rows: @mutable [ConstEvalEntry] = |dynamic_buffer|::as_mut_slice::<ConstEvalEntry>(results);
-                rows[results_len] = entry;
-                true
-            }
-        };
-        outcome
+        eval_buf_store::<ConstEvalEntry>(results, results_len, entry)
     }
 
     machine push_children_rev(
         prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
         first_child: u64,
         remaining: u64,
-        work: @mutable |dynamic_buffer|::DynamicBuffer<ConstEvalFrame>,
+        work: @mutable InlineConstEvalBuf<ConstEvalFrame>,
         work_len: u64
     ) -> bool8
         terminates by remaining
@@ -1887,9 +1960,9 @@ machine eval_open_const(
         typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
         cursor: u64,
         caller: u32,
-        work: @mutable |dynamic_buffer|::DynamicBuffer<ConstEvalFrame>,
+        work: @mutable InlineConstEvalBuf<ConstEvalFrame>,
         work_len: u64,
-        results: @mutable |dynamic_buffer|::DynamicBuffer<ConstEvalEntry>,
+        results: @mutable InlineConstEvalBuf<ConstEvalEntry>,
         results_len: u64,
         fuel: u64,
         prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
@@ -1897,19 +1970,27 @@ machine eval_open_const(
         requires cursor < |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT
         terminates by fuel
     {
+        let work_cap: u64 = match work.spilled {
+            true -> work.overflow.length,
+            false -> INLINE_CONST_EVAL_CAPACITY
+        };
+        let res_cap: u64 = match results.spilled {
+            true -> results.overflow.length,
+            false -> INLINE_CONST_EVAL_CAPACITY
+        };
         let outcome: |prepared_syntax_side_table|::ConstValue = match {
             !|prepared_syntax_side_table|::is_ok(prepared) || fuel == 0u64 -> |prepared_syntax_side_table|::const_none(),
             work_len == 0u64 -> {
-                let res_slice: @[ConstEvalEntry] = |dynamic_buffer|::as_slice::<ConstEvalEntry>(results);
+                let res_slice: @[ConstEvalEntry] = eval_buf_slice::<ConstEvalEntry>(@$results);
                 match results_len == 1u64 && res_slice.length >= 1u64 {
                     true -> res_slice[0u64].value,
                     false -> |prepared_syntax_side_table|::const_none()
                 }
             },
-            work_len > work.length -> |prepared_syntax_side_table|::const_none(),
+            work_len > work_cap -> |prepared_syntax_side_table|::const_none(),
             _ -> {
                 let popped_len: u64 = work_len - 1u64;
-                let frames: @[ConstEvalFrame] = |dynamic_buffer|::as_slice::<ConstEvalFrame>(work);
+                let frames: @[ConstEvalFrame] = eval_buf_slice::<ConstEvalFrame>(@$work);
                 let frame: ConstEvalFrame = frames[popped_len];
                 let node: |prepared_syntax_side_table|::OpenConstNode = |prepared_syntax_side_table|::open_const_nodes_get(prepared, frame.node_id);
                 match {
@@ -2039,10 +2120,10 @@ machine eval_open_const(
                             _ -> |prepared_syntax_side_table|::const_none()
                         },
                     frame.phase == EVAL_CONST_FINISH_UNARY ->
-                        match results_len >= 1u64 && results_len <= results.length {
+                        match results_len >= 1u64 && results_len <= res_cap {
                             false -> |prepared_syntax_side_table|::const_none(),
                             true -> {
-                                let result_entries: @[ConstEvalEntry] = |dynamic_buffer|::as_slice::<ConstEvalEntry>(results);
+                                let result_entries: @[ConstEvalEntry] = eval_buf_slice::<ConstEvalEntry>(@$results);
                                 let operand: |prepared_syntax_side_table|::ConstValue = result_entries[results_len - 1u64].value;
                                 let computed: |prepared_syntax_side_table|::ConstValue = match {
                                     operand.kind == |prepared_syntax_side_table|::CONST_NONE -> |prepared_syntax_side_table|::const_none(),
@@ -2104,10 +2185,10 @@ machine eval_open_const(
                             }
                         },
                     frame.phase == EVAL_CONST_FINISH_BINARY ->
-                        match results_len >= 2u64 && results_len <= results.length {
+                        match results_len >= 2u64 && results_len <= res_cap {
                             false -> |prepared_syntax_side_table|::const_none(),
                             true -> {
-                                let res_slice: @[ConstEvalEntry] = |dynamic_buffer|::as_slice::<ConstEvalEntry>(results);
+                                let res_slice: @[ConstEvalEntry] = eval_buf_slice::<ConstEvalEntry>(@$results);
                                 let left_val: |prepared_syntax_side_table|::ConstValue = res_slice[results_len - 2u64].value;
                                 let right_val: |prepared_syntax_side_table|::ConstValue = res_slice[results_len - 1u64].value;
                                 let decoded: |prepare_syntax_const_and_calls|::DecodedBinaryOperator = |prepare_syntax_const_and_calls|::decode_binary_operator(node.operator);
@@ -2150,10 +2231,10 @@ machine eval_open_const(
                             }
                         },
                     frame.phase == EVAL_CONST_FINISH_INDEX ->
-                        match results_len >= 2u64 && results_len <= results.length {
+                        match results_len >= 2u64 && results_len <= res_cap {
                             false -> |prepared_syntax_side_table|::const_none(),
                             true -> {
-                                let res_slice: @[ConstEvalEntry] = |dynamic_buffer|::as_slice::<ConstEvalEntry>(results);
+                                let res_slice: @[ConstEvalEntry] = eval_buf_slice::<ConstEvalEntry>(@$results);
                                 let computed: |prepared_syntax_side_table|::ConstValue = |prepared_syntax_side_table|::array_element(
                                     prepared,
                                     res_slice[results_len - 2u64].value,
@@ -2174,10 +2255,10 @@ machine eval_open_const(
                             }
                         },
                     frame.phase == EVAL_CONST_FINISH_FIELD ->
-                        match results_len >= 1u64 && results_len <= results.length {
+                        match results_len >= 1u64 && results_len <= res_cap {
                             false -> |prepared_syntax_side_table|::const_none(),
                             true -> {
-                                let result_entries: @[ConstEvalEntry] = |dynamic_buffer|::as_slice::<ConstEvalEntry>(results);
+                                let result_entries: @[ConstEvalEntry] = eval_buf_slice::<ConstEvalEntry>(@$results);
                                 let record_val: |prepared_syntax_side_table|::ConstValue = result_entries[results_len - 1u64].value;
                                 let computed: |prepared_syntax_side_table|::ConstValue = |prepared_syntax_side_table|::const_field(
                                     prepared,
@@ -2204,7 +2285,7 @@ machine eval_open_const(
                             true -> 0u32,
                             false -> node.symbol
                         };
-                        match count <= results_len && results_len <= results.length {
+                        match count <= results_len && results_len <= res_cap {
                             false -> |prepared_syntax_side_table|::const_none(),
                             true -> {
                                 let first_src: u64 = results_len - count;
@@ -2225,7 +2306,7 @@ machine eval_open_const(
                                     },
                                     false -> {
                                         clear_aggregate_range(prepared, first_dest, count, 0u64);
-                                        let res_slice: @[ConstEvalEntry] = |dynamic_buffer|::as_slice::<ConstEvalEntry>(results);
+                                        let res_slice: @[ConstEvalEntry] = eval_buf_slice::<ConstEvalEntry>(@$results);
                                         let written: bool8 = write_aggregate_entries(prepared, first_dest, record_owner, res_slice, first_src, count, 0u64);
                                         match written {
                                             false -> |prepared_syntax_side_table|::const_none(),

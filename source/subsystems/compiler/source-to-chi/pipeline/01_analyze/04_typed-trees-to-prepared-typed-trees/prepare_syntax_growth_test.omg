@@ -1377,3 +1377,117 @@ public machine test_c5_type_alias_copyable_and_layout_twins()
         }
     };
 }
+
+// Memory-retention and soundness twins for Stage 04 SpecializationDepthWorklist inline fast path + >64 KiB shrink.
+public machine test_spec_worklist_inline_spill_shrink_and_depth_limit_twins()
+    satisfies Stage04GrowthTests::run
+    crashes? Trap
+{
+    match |prepared_syntax_side_table|::prepared_syntax_side_table_create() {
+        |prepared_syntax_side_table|::PreparedCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |prepared_syntax_side_table|::PreparedCreateOutcome::Ok { prepared as prepared_raw } -> {
+            match |prep|::spec_worklist_create(16u64) {
+                |prep|::SpecWorklistCreateOutcome::Failed -> {
+                    |prepared_syntax_side_table|::prepared_syntax_side_table_release(move prepared_raw);
+                    crash Trap;
+                },
+                |prep|::SpecWorklistCreateOutcome::Ok { worklist as wl_raw } -> {
+                    mutable prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable = move prepared_raw;
+                    mutable wl: |prep|::SpecializationDepthWorklist = move wl_raw;
+                    |prep|::init_prepared_side_table(@mutable prepared);
+
+                    // 1. Fresh worklist and <=32 pushes allocate ZERO OS backing bytes.
+                    require_ok(|prep|::spec_worklist_backing_bytes(@wl) == 0u64);
+                    push_seq(@mutable wl, 1u32, 33u32);
+                    require_ok(wl.inline_len == |prep|::SPEC_WORKLIST_INLINE_CAPACITY);
+                    require_ok(|prep|::spec_worklist_backing_bytes(@wl) == 0u64);
+
+                    // 2. Pushing past 32 spills cleanly and preserves exact LIFO order across overflow + inline.
+                    push_seq(@mutable wl, 33u32, 41u32);
+                    require_ok(|prep|::spec_worklist_backing_bytes(@wl) > 0u64);
+                    pop_verify_descending(@mutable wl, @mutable prepared, 40u32);
+                    require_ok(|prep|::spec_worklist_pop(@mutable wl, @mutable prepared) in |prep|::SpecWorklistPopOutcome::Empty);
+
+                    // 3. Fail-closed negative twin: exceeding max_depth refuses with PREP_REFUSAL_SPECIALIZATION_DEPTH_LIMIT.
+                    wl.child_depth = 10u32;
+                    require_ok(|prep|::spec_worklist_push(@mutable wl, 999u32));
+                    match |prep|::spec_worklist_pop_with_limit(@mutable wl, 5u32, @mutable prepared) {
+                        |prep|::SpecWorklistPopOutcome::DepthLimitExceeded { spec_id } -> {
+                            require_ok(spec_id == 999u32);
+                        },
+                        _ -> {
+                            crash Trap;
+                        }
+                    };
+                    require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |prepared_syntax_side_table|::PREP_REFUSAL_SPECIALIZATION_DEPTH_LIMIT);
+
+                    // 4. Retention twin: >64 KiB outlier backings shrink back to 0 bytes and resume inline mode.
+                    require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable wl.pending, 20000u64));
+                    require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable wl.depths, 20000u64));
+                    require_ok(|prep|::spec_worklist_backing_bytes(@wl) > |prep|::SPEC_WORKLIST_RETAINED_BYTES);
+                    |prep|::spec_worklist_reset_and_shrink(@mutable wl);
+                    require_ok(|prep|::spec_worklist_backing_bytes(@wl) == 0u64 && wl.inline_len == 0u64 && wl.child_depth == 1u32);
+
+                    |prep|::init_prepared_side_table(@mutable prepared);
+                    require_ok(|prep|::spec_worklist_push(@mutable wl, 77u32));
+                    require_ok(|prep|::spec_worklist_backing_bytes(@wl) == 0u64);
+                    match |prep|::spec_worklist_pop(@mutable wl, @mutable prepared) {
+                        |prep|::SpecWorklistPopOutcome::Ready { spec_id, depth } -> {
+                            require_ok(spec_id == 77u32 && depth == 1u32);
+                        },
+                        _ -> {
+                            crash Trap;
+                        }
+                    };
+
+                    |prep|::spec_worklist_release(move wl);
+                    |prepared_syntax_side_table|::prepared_syntax_side_table_release(move prepared);
+                }
+            };
+        }
+    };
+
+    machine push_seq(
+        wl: @mutable |prep|::SpecializationDepthWorklist,
+        current: u32,
+        limit: u32
+    )
+        requires current <= limit
+        terminates by limit - current
+        crashes? Trap
+    {
+        match current < limit {
+            false -> {},
+            true -> {
+                require_ok(|prep|::spec_worklist_push(wl, current));
+                push_seq(wl, current + 1u32, limit)
+            }
+        };
+    }
+
+    machine pop_verify_descending(
+        wl: @mutable |prep|::SpecializationDepthWorklist,
+        prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        expected: u32
+    )
+        terminates by expected
+        crashes? Trap
+    {
+        match expected == 0u32 {
+            true -> {},
+            false -> {
+                match |prep|::spec_worklist_pop(wl, prepared) {
+                    |prep|::SpecWorklistPopOutcome::Ready { spec_id,.. } -> {
+                        require_ok(spec_id == expected);
+                    },
+                    _ -> {
+                        crash Trap;
+                    }
+                };
+                pop_verify_descending(wl, prepared, expected - 1u32)
+            }
+        };
+    }
+}

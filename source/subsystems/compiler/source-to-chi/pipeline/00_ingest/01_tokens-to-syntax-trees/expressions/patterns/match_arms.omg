@@ -65,12 +65,44 @@ public machine pending_release(
     |dynamic_buffer|::release::<|bindings|::BoundFieldDescriptor>(move bindings);
 }
 
+public const MATCH_ARMS_RETAINED_BYTES: u64 = 65536u64;
+
 public machine pending_clear(
     pending: @mutable Pending
 )
     reaches none
 {
     pending.bound = 0u64;
+}
+
+public machine pending_backing_bytes(
+    pending: @Pending
+) -> u64
+    reaches none
+{
+    |dynamic_buffer|::capacity::<|bindings|::BoundFieldDescriptor>(@pending.bindings) *| size_of::<|bindings|::BoundFieldDescriptor>()
+}
+
+public machine pending_reset_and_shrink(
+    pending: @mutable Pending
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    pending.bound = 0u64;
+    |dynamic_buffer|::clear::<|bindings|::BoundFieldDescriptor>(@mutable pending.bindings);
+    let cap: u64 = |dynamic_buffer|::capacity::<|bindings|::BoundFieldDescriptor>(@pending.bindings);
+    match cap *| size_of::<|bindings|::BoundFieldDescriptor>() > MATCH_ARMS_RETAINED_BYTES {
+        false -> {},
+        true ->
+            match |dynamic_buffer|::allocate::<|bindings|::BoundFieldDescriptor>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {},
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as empty } -> {
+                    let outlier: |dynamic_buffer|::DynamicBuffer<|bindings|::BoundFieldDescriptor> = move pending.bindings;
+                    pending.bindings = move empty;
+                    |dynamic_buffer|::release::<|bindings|::BoundFieldDescriptor>(move outlier);
+                }
+            }
+    };
 }
 
 public machine bind_subject(

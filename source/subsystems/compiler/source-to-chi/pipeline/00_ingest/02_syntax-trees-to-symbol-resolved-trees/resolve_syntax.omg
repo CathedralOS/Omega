@@ -121,6 +121,22 @@ public machine work_stack_release(
     |primitives|::work_stack_release(move stack);
 }
 
+public machine work_stack_backing_bytes(
+    stack: @WorkStack
+) -> u64
+    reaches none
+{
+    |primitives|::work_stack_backing_bytes(stack)
+}
+
+public machine work_stack_reset_and_shrink(
+    stack: @mutable WorkStack
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |primitives|::work_stack_reset_and_shrink(stack);
+}
+
 public machine is_ok(
     resolved: @ResolvedSyntaxSideTable
 ) -> bool8 {
@@ -4821,6 +4837,7 @@ machine resolve_body_after_header_with_stack(
             stack.machine_len = 0u64;
         }
     };
+    |primitives|::work_stack_reset_and_shrink(stack);
 
     machine push_nested_to_work_stack(
         tables: @|trees|::SyntaxTreeTables,

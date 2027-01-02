@@ -92,7 +92,9 @@ public machine prepare(
             |prep|::record_refusal(prepared, |prep|::PREP_REFUSAL_CAPACITY, span.start as u64, span.end as u64, 0);
         },
         |dynamic_buffer|::CreateOutcome::Ok { buffer as frames_initial } -> {
+            mutable inline_frames: [Frame; 32];
             mutable frames: |dynamic_buffer|::DynamicBuffer<Frame> = move frames_initial;
+            mutable spilled: bool8 = false;
             mutable depth: u64 = 0u64;
             mutable current: |relocation|::PageHandle = root;
             mutable value: |bignum|::BigRational = |bignum|::br_invalid();
@@ -102,7 +104,9 @@ public machine prepare(
                 root,
                 floating,
                 explicit_cast || floating,
+                @mutable inline_frames[..],
                 @mutable frames,
+                @mutable spilled,
                 @mutable depth,
                 @mutable current,
                 @mutable value,
@@ -179,7 +183,9 @@ machine evaluate_dynamic(
     root: |relocation|::PageHandle,
     floating: bool8,
     allow_fraction: bool8,
+    inline_frames: @mutable [Frame],
     frames: @mutable |dynamic_buffer|::DynamicBuffer<Frame>,
+    spilled: @mutable bool8,
     depth: @mutable u64,
     current: @mutable |relocation|::PageHandle,
     value: @mutable |bignum|::BigRational,
@@ -193,11 +199,15 @@ machine evaluate_dynamic(
         fuel == 0 -> |prep|::PREP_REFUSAL_INVALID_HANDLE,
         _ -> {
             let error: u8 = match value.valid == 0 {
-                true -> enter_dynamic(tables, typed, root, floating, frames, depth, current, value),
-                false -> resume_slice(allow_fraction, |dynamic_buffer|::as_mut_slice::<Frame>(frames), depth, current, value)
+                true -> enter_dynamic(tables, typed, root, floating, inline_frames, frames, spilled, depth, current, value),
+                false ->
+                    match $spilled {
+                        true -> resume_slice(allow_fraction, |dynamic_buffer|::as_mut_slice::<Frame>(frames), depth, current, value),
+                        false -> resume_slice(allow_fraction, inline_frames, depth, current, value)
+                    }
             };
             match error == |prep|::PREP_REFUSAL_NONE {
-                true -> evaluate_dynamic(tables, typed, root, floating, allow_fraction, frames, depth, current, value, fuel - 1),
+                true -> evaluate_dynamic(tables, typed, root, floating, allow_fraction, inline_frames, frames, spilled, depth, current, value, fuel - 1),
                 false -> error
             }
         }
@@ -205,12 +215,75 @@ machine evaluate_dynamic(
     outcome
 }
 
+machine copy_inline_frames(
+    src: @[Frame],
+    dst: @mutable [Frame],
+    count: u64,
+    cursor: u64
+)
+    requires cursor <= count && count <= src.length && count <= dst.length
+    reaches none
+    terminates by count - cursor
+{
+    match cursor < count {
+        false -> {},
+        true -> {
+            dst[cursor] = src[cursor];
+            copy_inline_frames(src, dst, count, cursor + 1u64)
+        }
+    };
+}
+
+machine store_frame_at(
+    inline_frames: @mutable [Frame],
+    frames_buf: @mutable |dynamic_buffer|::DynamicBuffer<Frame>,
+    spilled: @mutable bool8,
+    depth: u64,
+    frame: Frame
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let ok: bool8 = match $spilled {
+        true ->
+            match depth < 18446744073709551615u64 && |dynamic_buffer|::ensure_len_zeroed_in_place::<Frame>(frames_buf, depth + 1u64) {
+                false -> false,
+                true -> {
+                    let frames: @mutable [Frame] = |dynamic_buffer|::as_mut_slice::<Frame>(frames_buf);
+                    frames[depth] = frame;
+                    true
+                }
+            },
+        false ->
+            match depth < inline_frames.length {
+                true -> {
+                    inline_frames[depth] = frame;
+                    true
+                },
+                false ->
+                    match depth < 18446744073709551615u64 && |dynamic_buffer|::ensure_len_zeroed_in_place::<Frame>(frames_buf, depth + 1u64) {
+                        false -> false,
+                        true -> {
+                            let frames: @mutable [Frame] = |dynamic_buffer|::as_mut_slice::<Frame>(frames_buf);
+                            let copy_count: u64 = inline_frames.length;
+                            copy_inline_frames(@$inline_frames, frames, copy_count, 0u64);
+                            frames[depth] = frame;
+                            $spilled = true;
+                            true
+                        }
+                    }
+            }
+    };
+    ok
+}
+
 machine enter_dynamic(
     tables: @|trees|::SyntaxTreeTables,
     typed: @|types|::TypedSyntaxSideTable,
     root: |relocation|::PageHandle,
     floating: bool8,
+    inline_frames: @mutable [Frame],
     frames_buf: @mutable |dynamic_buffer|::DynamicBuffer<Frame>,
+    spilled: @mutable bool8,
     depth_ref: @mutable u64,
     current_ref: @mutable |relocation|::PageHandle,
     value_ref: @mutable |bignum|::BigRational
@@ -263,16 +336,9 @@ machine enter_dynamic(
                         |types|::call_targets_get(typed, index - 1) != 0 -> |prep|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET,
                         expression.policy != |numeric|::ARITH_EXACT -> |prep|::PREP_REFUSAL_NON_CONST_EXPR,
                         depth == 18446744073709551615u64 -> |prep|::PREP_REFUSAL_CAPACITY,
-                        !|dynamic_buffer|::ensure_len_zeroed_in_place::<Frame>(frames_buf, depth + 1u64) -> |prep|::PREP_REFUSAL_CAPACITY,
+                        !store_frame_at(inline_frames, frames_buf, spilled, depth, Frame { site: current, operator: expression.operator, negation: expression.negation, right: expression.right,.. }) ->
+                            |prep|::PREP_REFUSAL_CAPACITY,
                         _ -> {
-                            let frames: @mutable [Frame] = |dynamic_buffer|::as_mut_slice::<Frame>(frames_buf);
-                            frames[depth] = Frame {
-                                site: current,
-                                operator: expression.operator,
-                                negation: expression.negation,
-                                right: expression.right,
-                                ..
-                            };
                             $depth_ref = depth + 1;
                             $current_ref = expression.left;
                             |prep|::PREP_REFUSAL_NONE

@@ -687,6 +687,29 @@ public machine pending_release(
     |dynamic_buffer|::release::<|values|::StaticMachineArgument>(move items);
 }
 
+public const STATIC_CALLS_RETAINED_BYTES: u64 = 65536u64;
+
+machine reset_and_shrink_static_buf<Item [copy]>(
+    slot: @mutable |dynamic_buffer|::DynamicBuffer<Item>
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<Item>(slot);
+    let cap: u64 = |dynamic_buffer|::capacity::<Item>(@$slot);
+    match cap *| size_of::<Item>() > STATIC_CALLS_RETAINED_BYTES {
+        false -> {},
+        true ->
+            match |dynamic_buffer|::allocate::<Item>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {},
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as empty } -> {
+                    let outlier: |dynamic_buffer|::DynamicBuffer<Item> = move $slot;
+                    $slot = move empty;
+                    |dynamic_buffer|::release::<Item>(move outlier);
+                }
+            }
+    };
+}
+
 public machine pending_clear(
     pending: @mutable Pending
 )
@@ -694,6 +717,26 @@ public machine pending_clear(
 {
     pending.count = 0u64;
     pending.depth = 0u64;
+}
+
+public machine pending_backing_bytes(
+    pending: @Pending
+) -> u64
+    reaches none
+{
+    (|dynamic_buffer|::capacity::<|values|::StaticMachineArgument>(@pending.items) *| size_of::<|values|::StaticMachineArgument>()) +| (|dynamic_buffer|::capacity::<u32>(@pending.ends) *| size_of::<u32>()) +| (|dynamic_buffer|::capacity::<ArgumentList>(@pending.parents) *| size_of::<ArgumentList>())
+}
+
+public machine pending_reset_and_shrink(
+    pending: @mutable Pending
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    pending.count = 0u64;
+    pending.depth = 0u64;
+    reset_and_shrink_static_buf::<|values|::StaticMachineArgument>(@mutable pending.items);
+    reset_and_shrink_static_buf::<u32>(@mutable pending.ends);
+    reset_and_shrink_static_buf::<ArgumentList>(@mutable pending.parents);
 }
 
 machine ensure_pending_item_slot(

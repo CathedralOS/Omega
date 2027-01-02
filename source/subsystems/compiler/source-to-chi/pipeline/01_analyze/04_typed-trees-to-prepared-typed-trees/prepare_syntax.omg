@@ -1,4 +1,5 @@
 use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 // Stage 04 additive zero-copy preparation pass over `SyntaxTreeTables` +
 // `ResolvedSyntaxSideTable` + `TypedSyntaxSideTable`.
 //
@@ -1366,8 +1367,13 @@ public machine prepare_machine_body(
 }
 
 public const MAX_SPECIALIZATION_DEPTH: u32 = 16384u32;
+public const SPEC_WORKLIST_INLINE_CAPACITY: u64 = 32u64;
+public const SPEC_WORKLIST_RETAINED_BYTES: u64 = 65536u64;
 
 public data SpecializationDepthWorklist [linear] {
+    inline_pending: [u32; SPEC_WORKLIST_INLINE_CAPACITY];
+    inline_depths: [u32; SPEC_WORKLIST_INLINE_CAPACITY];
+    inline_len: u64;
     pending: |dynamic_buffer|::DynamicBuffer<u32>;
     depths: |dynamic_buffer|::DynamicBuffer<u32>;
     child_depth: u32;
@@ -1387,14 +1393,14 @@ public data SpecWorklistPopOutcome [copy] {
 public machine spec_worklist_create(
     initial_capacity: u64
 ) -> SpecWorklistCreateOutcome {
-    let cap: u64 = match initial_capacity == 0u64 {
-        true -> 16u64,
-        false -> initial_capacity
+    let spill_cap: u64 = match initial_capacity > SPEC_WORKLIST_INLINE_CAPACITY {
+        true -> initial_capacity - SPEC_WORKLIST_INLINE_CAPACITY,
+        false -> 0u64
     };
-    let outcome: SpecWorklistCreateOutcome = match |dynamic_buffer|::allocate::<u32>(cap) {
+    let outcome: SpecWorklistCreateOutcome = match |dynamic_buffer|::allocate::<u32>(spill_cap) {
         |dynamic_buffer|::CreateOutcome::<u32>::Failed -> SpecWorklistCreateOutcome::Failed,
         |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as pend_buf } ->
-            match |dynamic_buffer|::allocate::<u32>(cap) {
+            match |dynamic_buffer|::allocate::<u32>(spill_cap) {
                 |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
                     |dynamic_buffer|::release::<u32>(move pend_buf);
                     SpecWorklistCreateOutcome::Failed
@@ -1402,6 +1408,15 @@ public machine spec_worklist_create(
                 |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as depth_buf } ->
                     SpecWorklistCreateOutcome::Ok {
                         worklist: SpecializationDepthWorklist {
+                            inline_pending: [
+                                0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32,
+                                0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32
+                            ],
+                            inline_depths: [
+                                0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32,
+                                0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32
+                            ],
+                            inline_len: 0u64,
                             pending: move pend_buf,
                             depths: move depth_buf,
                             child_depth: 1u32
@@ -1415,21 +1430,81 @@ public machine spec_worklist_create(
 public machine spec_worklist_release(
     worklist: SpecializationDepthWorklist
 ) {
-    let SpecializationDepthWorklist { pending, depths, child_depth as _ } = move worklist;
+    let SpecializationDepthWorklist {
+        inline_pending as _,
+        inline_depths as _,
+        inline_len as _,
+        pending,
+        depths,
+        child_depth as _
+    } = move worklist;
     |dynamic_buffer|::release::<u32>(move pending);
     |dynamic_buffer|::release::<u32>(move depths);
+}
+
+public machine spec_worklist_backing_bytes(
+    worklist: @SpecializationDepthWorklist
+) -> u64
+    reaches none
+{
+    (|dynamic_buffer|::capacity::<u32>(@worklist.pending) *| size_of::<u32>()) +| (|dynamic_buffer|::capacity::<u32>(@worklist.depths) *| size_of::<u32>())
+}
+
+machine reset_and_shrink_spec_buf(
+    slot: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<u32>(slot);
+    let cap: u64 = |dynamic_buffer|::capacity::<u32>(@$slot);
+    match cap *| size_of::<u32>() > SPEC_WORKLIST_RETAINED_BYTES {
+        false -> {},
+        true ->
+            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {},
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as empty } -> {
+                    let outlier: |dynamic_buffer|::DynamicBuffer<u32> = move $slot;
+                    $slot = move empty;
+                    |dynamic_buffer|::release::<u32>(move outlier);
+                }
+            }
+    };
+}
+
+public machine spec_worklist_reset_and_shrink(
+    worklist: @mutable SpecializationDepthWorklist
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    worklist.inline_len = 0u64;
+    worklist.child_depth = 1u32;
+    reset_and_shrink_spec_buf(@mutable worklist.pending);
+    reset_and_shrink_spec_buf(@mutable worklist.depths);
 }
 
 public machine spec_worklist_push(
     worklist: @mutable SpecializationDepthWorklist,
     spec_id: u32
 ) -> bool8 {
-    let ok_p: bool8 = |dynamic_buffer|::push_in_place::<u32>(@mutable worklist.pending, spec_id);
-    let ok_d: bool8 = match ok_p {
-        true -> |dynamic_buffer|::push_in_place::<u32>(@mutable worklist.depths, worklist.child_depth),
-        false -> false
+    let plen: u64 = |dynamic_buffer|::len::<u32>(@worklist.pending);
+    let outcome: bool8 = match plen == 0u64 && worklist.inline_len < SPEC_WORKLIST_INLINE_CAPACITY {
+        true -> {
+            let slot: u64 = worklist.inline_len;
+            worklist.inline_pending[slot] = spec_id;
+            worklist.inline_depths[slot] = worklist.child_depth;
+            worklist.inline_len = slot + 1u64;
+            true
+        },
+        false -> {
+            let ok_p: bool8 = |dynamic_buffer|::push_in_place::<u32>(@mutable worklist.pending, spec_id);
+            let ok_d: bool8 = match ok_p {
+                true -> |dynamic_buffer|::push_in_place::<u32>(@mutable worklist.depths, worklist.child_depth),
+                false -> false
+            };
+            ok_p && ok_d
+        }
     };
-    ok_p && ok_d
+    outcome
 }
 
 public machine spec_worklist_pop_with_limit(
@@ -1439,9 +1514,8 @@ public machine spec_worklist_pop_with_limit(
 ) -> SpecWorklistPopOutcome {
     let plen: u64 = |dynamic_buffer|::len::<u32>(@worklist.pending);
     let dlen: u64 = |dynamic_buffer|::len::<u32>(@worklist.depths);
-    let outcome: SpecWorklistPopOutcome = match plen == 0u64 || dlen == 0u64 {
-        true -> SpecWorklistPopOutcome::Empty,
-        false -> {
+    let outcome: SpecWorklistPopOutcome = match {
+        plen > 0u64 && dlen > 0u64 -> {
             let p_idx: u64 = plen - 1u64;
             let d_idx: u64 = dlen - 1u64;
             let spec_id: u32 = |dynamic_buffer|::as_slice::<u32>(@worklist.pending)[p_idx];
@@ -1464,7 +1538,30 @@ public machine spec_worklist_pop_with_limit(
                     SpecWorklistPopOutcome::Ready { spec_id: spec_id, depth: depth }
                 }
             }
-        }
+        },
+        worklist.inline_len > 0u64 && worklist.inline_len <= SPEC_WORKLIST_INLINE_CAPACITY -> {
+            let idx: u64 = worklist.inline_len - 1u64;
+            let spec_id: u32 = worklist.inline_pending[idx];
+            let depth: u32 = worklist.inline_depths[idx];
+            worklist.inline_len = idx;
+            match depth > max_depth {
+                true -> {
+                    |prepared_syntax_side_table|::record_refusal(
+                        prepared,
+                        |prepared_syntax_side_table|::PREP_REFUSAL_SPECIALIZATION_DEPTH_LIMIT,
+                        0u64,
+                        0u64,
+                        spec_id
+                    );
+                    SpecWorklistPopOutcome::DepthLimitExceeded { spec_id: spec_id }
+                },
+                false -> {
+                    worklist.child_depth = depth +| 1u32;
+                    SpecWorklistPopOutcome::Ready { spec_id: spec_id, depth: depth }
+                }
+            }
+        },
+        _ -> SpecWorklistPopOutcome::Empty
     };
     outcome
 }

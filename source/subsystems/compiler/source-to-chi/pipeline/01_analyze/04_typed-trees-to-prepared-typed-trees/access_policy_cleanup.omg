@@ -222,14 +222,160 @@ machine slice_contains_u32(
     }
 }
 
+const INLINE_CLEANUP_CONSUMERS: u64 = 32u64;
+
+data CleanupU32List [linear] {
+    inline_items: [u32; INLINE_CLEANUP_CONSUMERS];
+    overflow: |dynamic_buffer|::DynamicBuffer<u32>;
+    spilled: bool8;
+    count: u64;
+}
+
+machine cleanup_list_slice<'view>(
+    list: @'view CleanupU32List
+) -> @'view [u32]
+    reaches none
+{
+    transition list.spilled {
+        true -> |dynamic_buffer|::as_slice::<u32>(@list.overflow),
+        false -> @list.inline_items[..]
+    }
+}
+
+machine intersect_cleanup_lists(
+    effective: @mutable CleanupU32List,
+    scratch: @CleanupU32List
+) -> bool8
+    reaches none
+{
+    let eff_count: u64 = effective.count;
+    let scr_count: u64 = scratch.count;
+    let ok: bool8 = match effective.spilled {
+        true ->
+            match scratch.spilled {
+                true -> {
+                    let eff_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable effective.overflow);
+                    let scr_ref: @[u32] = |dynamic_buffer|::as_slice::<u32>(@scratch.overflow);
+                    match eff_count <= eff_mut.length && scr_count <= scr_ref.length {
+                        true -> {
+                            let next_count: u64 = intersect_effective_with_scratch(eff_mut, eff_count, scr_ref, scr_count, 0u64, 0u64);
+                            effective.count = next_count;
+                            true
+                        },
+                        false -> false
+                    }
+                },
+                false -> {
+                    let eff_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable effective.overflow);
+                    let scr_ref: @[u32] = @scratch.inline_items[..];
+                    match eff_count <= eff_mut.length && scr_count <= scr_ref.length {
+                        true -> {
+                            let next_count: u64 = intersect_effective_with_scratch(eff_mut, eff_count, scr_ref, scr_count, 0u64, 0u64);
+                            effective.count = next_count;
+                            true
+                        },
+                        false -> false
+                    }
+                }
+            },
+        false ->
+            match scratch.spilled {
+                true -> {
+                    let eff_mut: @mutable [u32] = @mutable effective.inline_items[..];
+                    let scr_ref: @[u32] = |dynamic_buffer|::as_slice::<u32>(@scratch.overflow);
+                    match eff_count <= eff_mut.length && scr_count <= scr_ref.length {
+                        true -> {
+                            let next_count: u64 = intersect_effective_with_scratch(eff_mut, eff_count, scr_ref, scr_count, 0u64, 0u64);
+                            effective.count = next_count;
+                            true
+                        },
+                        false -> false
+                    }
+                },
+                false -> {
+                    let eff_mut: @mutable [u32] = @mutable effective.inline_items[..];
+                    let scr_ref: @[u32] = @scratch.inline_items[..];
+                    match eff_count <= eff_mut.length && scr_count <= scr_ref.length {
+                        true -> {
+                            let next_count: u64 = intersect_effective_with_scratch(eff_mut, eff_count, scr_ref, scr_count, 0u64, 0u64);
+                            effective.count = next_count;
+                            true
+                        },
+                        false -> false
+                    }
+                }
+            }
+    };
+    ok
+}
+
+machine cleanup_list_push(
+    list: @mutable CleanupU32List,
+    value: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let pos: u64 = list.count;
+    let outcome: bool8 = match list.spilled {
+        true ->
+            match pos < 4294967295u64 && |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable list.overflow, pos + 1u64) {
+                false -> false,
+                true -> {
+                    let dst: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable list.overflow);
+                    dst[pos] = value;
+                    list.count = pos + 1u64;
+                    true
+                }
+            },
+        false ->
+            match pos < INLINE_CLEANUP_CONSUMERS {
+                true -> {
+                    list.inline_items[pos] = value;
+                    list.count = pos + 1u64;
+                    true
+                },
+                false ->
+                    match pos < 4294967295u64 && |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable list.overflow, pos + 1u64) {
+                        false -> false,
+                        true -> {
+                            let dst: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable list.overflow);
+                            copy_u32_prefix(@list.inline_items[..], dst, INLINE_CLEANUP_CONSUMERS, 0u64);
+                            dst[pos] = value;
+                            list.spilled = true;
+                            list.count = pos + 1u64;
+                            true
+                        }
+                    }
+            }
+    };
+    outcome
+
+    machine copy_u32_prefix(
+        src: @[u32],
+        dst: @mutable [u32],
+        limit: u64,
+        cursor: u64
+    )
+        requires cursor <= limit && limit <= src.length && limit <= dst.length
+        reaches none
+        terminates by limit - cursor
+    {
+        match cursor < limit {
+            false -> {},
+            true -> {
+                dst[cursor] = src[cursor];
+                copy_u32_prefix(src, dst, limit, cursor + 1u64)
+            }
+        };
+    }
+}
+
 data PlanCleanupState [linear] {
     has_consumer_rules: bool8;
     auto_cleanup_sym: u32;
     malformed: bool8;
-    effective: |dynamic_buffer|::DynamicBuffer<u32>;
-    effective_count: u64;
-    scratch: |dynamic_buffer|::DynamicBuffer<u32>;
-    scratch_count: u64;
+    effective: CleanupU32List;
+    scratch: CleanupU32List;
 }
 
 machine collect_array_callables(
@@ -238,8 +384,7 @@ machine collect_array_callables(
     scope_sym: u32,
     elements: |relocation|::PageHandleSpan,
     offset: u32,
-    out_buf: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
-    out_count: @mutable u64
+    out_list: @mutable CleanupU32List
 ) -> bool8
     requires offset <= elements.count
     terminates by elements.count - offset
@@ -257,24 +402,15 @@ machine collect_array_callables(
                     match target == |resolved_syntax_side_table|::SYMBOL_NONE {
                         true -> false,
                         false -> {
-                            let existing_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(out_buf);
-                            let count_now: u64 = $out_count;
+                            let existing_slice: @[u32] = cleanup_list_slice(@$out_list);
+                            let count_now: u64 = out_list.count;
                             let already: bool8 = count_now <= existing_slice.length && slice_contains_u32(existing_slice, count_now, target, 0u64);
                             let added: bool8 = match already {
                                 true -> true,
-                                false ->
-                                    match count_now < 4294967295u64 && |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(out_buf, count_now + 1u64) {
-                                        false -> false,
-                                        true -> {
-                                            let mutable_slice: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(out_buf);
-                                            mutable_slice[count_now] = target;
-                                            $out_count = count_now + 1u64;
-                                            true
-                                        }
-                                    }
+                                false -> cleanup_list_push(out_list, target)
                             };
                             match added {
-                                true -> collect_array_callables(tables, resolved, scope_sym, elements, offset + 1u32, out_buf, out_count),
+                                true -> collect_array_callables(tables, resolved, scope_sym, elements, offset + 1u32, out_list),
                                 false -> false
                             }
                         }
@@ -317,27 +453,21 @@ machine copy_scratch_to_effective(
     state: @mutable PlanCleanupState,
     index: u64
 ) -> bool8
-    requires index <= state.scratch_count
-    terminates by state.scratch_count - index
+    requires index <= state.scratch.count
+    terminates by state.scratch.count - index
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: bool8 = match index == state.scratch_count {
+    let outcome: bool8 = match index == state.scratch.count {
         true -> true,
         false -> {
-            let src: @[u32] = |dynamic_buffer|::as_slice::<u32>(@state.scratch);
+            let src: @[u32] = cleanup_list_slice(@state.scratch);
             match index >= src.length {
                 true -> false,
                 false -> {
                     let sym: u32 = src[index];
-                    let pos: u64 = state.effective_count;
-                    match pos < 4294967295u64 && |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable state.effective, pos + 1u64) {
+                    match cleanup_list_push(@mutable state.effective, sym) {
                         false -> false,
-                        true -> {
-                            let dst: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable state.effective);
-                            dst[pos] = sym;
-                            state.effective_count = pos + 1u64;
-                            copy_scratch_to_effective(state, index + 1u64)
-                        }
+                        true -> copy_scratch_to_effective(state, index + 1u64)
                     }
                 }
             }
@@ -399,15 +529,14 @@ machine inspect_call_expression(
                                                                 true ->
                                                                     match |exprs|::expr_nodes_get(@tables.expressions, list_slot) {
                                                                         |exprs|::ExpressionNode::ArrayLiteral { elements } -> {
-                                                                            state.scratch_count = 0u64;
+                                                                            state.scratch.count = 0u64;
                                                                             match collect_array_callables(
                                                                                     tables,
                                                                                     resolved,
                                                                                     scope_sym,
                                                                                     elements,
                                                                                     0u32,
-                                                                                    @mutable state.scratch,
-                                                                                    @mutable state.scratch_count
+                                                                                    @mutable state.scratch
                                                                                 ) {
                                                                                 false -> {
                                                                                     state.malformed = true;
@@ -416,7 +545,7 @@ machine inspect_call_expression(
                                                                                     match !state.has_consumer_rules {
                                                                                         true -> {
                                                                                             state.has_consumer_rules = true;
-                                                                                            state.effective_count = 0u64;
+                                                                                            state.effective.count = 0u64;
                                                                                             match !copy_scratch_to_effective(state, 0u64) {
                                                                                                 true -> {
                                                                                                     state.malformed = true;
@@ -425,21 +554,11 @@ machine inspect_call_expression(
                                                                                             };
                                                                                         },
                                                                                         false -> {
-                                                                                            let eff_count: u64 = state.effective_count;
-                                                                                            let scr_count: u64 = state.scratch_count;
-                                                                                            let eff_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable state.effective);
-                                                                                            let scr_ref: @[u32] = |dynamic_buffer|::as_slice::<u32>(@state.scratch);
-                                                                                            match eff_count <= eff_mut.length && scr_count <= scr_ref.length {
-                                                                                                true -> {
-                                                                                                    state.effective_count = intersect_effective_with_scratch(
-                                                                                                        eff_mut,
-                                                                                                        eff_count,
-                                                                                                        scr_ref,
-                                                                                                        scr_count,
-                                                                                                        0u64,
-                                                                                                        0u64
-                                                                                                    );
-                                                                                                },
+                                                                                            match intersect_cleanup_lists(
+                                                                                                    @mutable state.effective,
+                                                                                                    @state.scratch
+                                                                                                ) {
+                                                                                                true -> {},
                                                                                                 false -> {
                                                                                                     state.malformed = true;
                                                                                                 }
@@ -588,18 +707,27 @@ public machine record_access_policy_cleanup(
                         has_consumer_rules: false,
                         auto_cleanup_sym: 0u32,
                         malformed: false,
-                        effective: move eff,
-                        effective_count: 0u64,
-                        scratch: move scr,
-                        scratch_count: 0u64
+                        effective: CleanupU32List {
+                            inline_items: zero_value::<[u32; INLINE_CLEANUP_CONSUMERS]>(),
+                            overflow: move eff,
+                            spilled: false,
+                            count: 0u64
+                        },
+                        scratch: CleanupU32List {
+                            inline_items: zero_value::<[u32; INLINE_CLEANUP_CONSUMERS]>(),
+                            overflow: move scr,
+                            spilled: false,
+                            count: 0u64
+                        }
                     };
                     walk_plan_statements(tables, resolved, scope_sym, statements, 0u32, @mutable state);
-                    let eff_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@state.effective);
-                    let auto_authorized: bool8 = state.auto_cleanup_sym == 0u32 || (state.has_consumer_rules && state.effective_count <= eff_slice.length
-                        && slice_contains_u32(eff_slice, state.effective_count, state.auto_cleanup_sym, 0u64));
+                    let eff_slice: @[u32] = cleanup_list_slice(@state.effective);
+                    let eff_count: u64 = state.effective.count;
+                    let auto_authorized: bool8 = state.auto_cleanup_sym == 0u32 || (state.has_consumer_rules && eff_count <= eff_slice.length
+                        && slice_contains_u32(eff_slice, eff_count, state.auto_cleanup_sym, 0u64));
                     let consumer_start: u64 = prepared.policy_cleanups.consumer_count;
-                    let flushed: bool8 = !state.malformed && auto_authorized && consumer_start <= 4294967295u64 && state.effective_count <= 4294967295u64
-                        && state.effective_count <= eff_slice.length && flush_consumers_to_prepared(eff_slice, state.effective_count, 0u64, prepared);
+                    let flushed: bool8 = !state.malformed && auto_authorized && consumer_start <= 4294967295u64 && eff_count <= 4294967295u64
+                        && eff_count <= eff_slice.length && flush_consumers_to_prepared(eff_slice, eff_count, 0u64, prepared);
                     let summary: |prepared_syntax_side_table|::AccessPolicyCleanupSummary = match flushed {
                         true ->
                             |prepared_syntax_side_table|::AccessPolicyCleanupSummary {
@@ -607,7 +735,7 @@ public machine record_access_policy_cleanup(
                                 has_consumer_rules: state.has_consumer_rules,
                                 auto_cleanup_sym: state.auto_cleanup_sym,
                                 consumer_start: consumer_start as u32,
-                                consumer_count: state.effective_count as u32,
+                                consumer_count: eff_count as u32,
                                 malformed: false
                             },
                         false ->
@@ -621,7 +749,19 @@ public machine record_access_policy_cleanup(
                             }
                     };
                     _ = |prepared_syntax_side_table|::record_policy_cleanup_summary(prepared, summary);
-                    let { effective as eff_rel, scratch as scr_rel, .. } = move state;
+                    let { effective as eff_list, scratch as scr_list, .. } = move state;
+                    let {
+                        inline_items as _,
+                        overflow as scr_rel,
+                        spilled as _,
+                        count as _
+                    } = move scr_list;
+                    let {
+                        inline_items as _,
+                        overflow as eff_rel,
+                        spilled as _,
+                        count as _
+                    } = move eff_list;
                     |dynamic_buffer|::release::<u32>(move scr_rel);
                     |dynamic_buffer|::release::<u32>(move eff_rel);
                 }

@@ -544,6 +544,29 @@ public machine expression_stack_release(
     |generic|::pending_release(move static_lists);
 }
 
+public const EXPRESSION_STACK_RETAINED_BYTES: u64 = 65536u64;
+
+machine reset_and_shrink_expr_buf<Item [copy]>(
+    slot: @mutable |dynamic_buffer|::DynamicBuffer<Item>
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<Item>(slot);
+    let cap: u64 = |dynamic_buffer|::capacity::<Item>(@$slot);
+    match cap *| size_of::<Item>() > EXPRESSION_STACK_RETAINED_BYTES {
+        false -> {},
+        true ->
+            match |dynamic_buffer|::allocate::<Item>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {},
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as empty } -> {
+                    let outlier: |dynamic_buffer|::DynamicBuffer<Item> = move $slot;
+                    $slot = move empty;
+                    |dynamic_buffer|::release::<Item>(move outlier);
+                }
+            }
+    };
+}
+
 public machine expression_stack_clear(
     stack: @mutable ExpressionStack
 )
@@ -555,6 +578,36 @@ public machine expression_stack_clear(
     stack.base = 0u64;
     stack.lists.pending_count = 0u64;
     stack.lists.page_used = 0u32;
+}
+
+public machine expression_stack_backing_bytes(
+    stack: @ExpressionStack
+) -> u64
+    reaches none
+{
+    |generic|::pending_backing_bytes(@stack.static_lists) +| |arms|::pending_backing_bytes(@stack.matches) +| |named_fields|::pending_backing_bytes(@stack.match_fields) +| (|dynamic_buffer|::capacity::<u32>(@stack.starts) *| size_of::<u32>()) +| (|dynamic_buffer|::capacity::<Frame>(@stack.frames) *| size_of::<Frame>()) +| (|dynamic_buffer|::capacity::<|arms|::Frame>(@stack.match_frames) *| size_of::<|arms|::Frame>()) +| (|dynamic_buffer|::capacity::<|values|::TableDestructurePattern>(@stack.match_decompositions) *| size_of::<|values|::TableDestructurePattern>()) +| (|dynamic_buffer|::capacity::<|named_fields|::TestField>(@stack.field_value_frames) *| size_of::<|named_fields|::TestField>()) +| (|dynamic_buffer|::capacity::<CallFrame>(@stack.call_frames) *| size_of::<CallFrame>()) +| (|dynamic_buffer|::capacity::<|constructors|::StructLiteralFrame>(@stack.struct_frames) *| size_of::<|constructors|::StructLiteralFrame>()) +| (|dynamic_buffer|::capacity::<PrefixFrame>(@stack.prefix_frames) *| size_of::<PrefixFrame>()) +| (|dynamic_buffer|::capacity::<|relocation|::PageHandle>(@stack.pending) *| size_of::<|relocation|::PageHandle>())
+}
+
+public machine expression_stack_reset_and_shrink(
+    stack: @mutable ExpressionStack
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |generic|::pending_reset_and_shrink(@mutable stack.static_lists);
+    |arms|::pending_reset_and_shrink(@mutable stack.matches);
+    |named_fields|::pending_reset_and_shrink(@mutable stack.match_fields);
+    stack.base = 0u64;
+    stack.lists.pending_count = 0u64;
+    stack.lists.page_used = 0u32;
+    reset_and_shrink_expr_buf::<u32>(@mutable stack.starts);
+    reset_and_shrink_expr_buf::<Frame>(@mutable stack.frames);
+    reset_and_shrink_expr_buf::<|arms|::Frame>(@mutable stack.match_frames);
+    reset_and_shrink_expr_buf::<|values|::TableDestructurePattern>(@mutable stack.match_decompositions);
+    reset_and_shrink_expr_buf::<|named_fields|::TestField>(@mutable stack.field_value_frames);
+    reset_and_shrink_expr_buf::<CallFrame>(@mutable stack.call_frames);
+    reset_and_shrink_expr_buf::<|constructors|::StructLiteralFrame>(@mutable stack.struct_frames);
+    reset_and_shrink_expr_buf::<PrefixFrame>(@mutable stack.prefix_frames);
+    reset_and_shrink_expr_buf::<|relocation|::PageHandle>(@mutable stack.pending);
 }
 
 public machine ensure_start_slot(

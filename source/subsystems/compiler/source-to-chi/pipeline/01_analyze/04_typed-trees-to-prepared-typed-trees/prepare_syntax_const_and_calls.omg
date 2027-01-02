@@ -1,4 +1,5 @@
 use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 // Worklist stepping, constant arithmetic evaluation, applied operands, and call type-arg extraction.
 
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
@@ -1313,6 +1314,84 @@ data ConstCompileFrame [copy] {
 // worklist (grow-only dynamic buffers, zero recursion depth/width caps) so
 // `close_applications` can evaluate it across files without re-reading AST pages.
 // Fails closed returning `0u32`.
+const INLINE_CONST_COMPILE_CAPACITY: u64 = 32u64;
+
+data InlineConstCompileBuf<T [copy]> [linear] {
+    inline_items: [T; INLINE_CONST_COMPILE_CAPACITY];
+    overflow: |dynamic_buffer|::DynamicBuffer<T>;
+    spilled: bool8;
+}
+
+machine compile_buf_slice<'view, T [copy]>(
+    buf: @'view InlineConstCompileBuf<T>
+) -> @'view [T]
+    ensures (buf.spilled && result.length == buf.overflow.length) || (!buf.spilled && result.length == INLINE_CONST_COMPILE_CAPACITY)
+    reaches none
+{
+    transition buf.spilled {
+        true -> |dynamic_buffer|::as_slice::<T>(@buf.overflow),
+        false -> @buf.inline_items[..]
+    }
+}
+
+machine compile_buf_store<T [copy]>(
+    buf: @mutable InlineConstCompileBuf<T>,
+    index: u64,
+    item: T
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match buf.spilled {
+        true ->
+            match index < 4294967295u64 && |dynamic_buffer|::ensure_len_zeroed_in_place::<T>(@mutable buf.overflow, index + 1u64) {
+                false -> false,
+                true -> {
+                    let rows: @mutable [T] = |dynamic_buffer|::as_mut_slice::<T>(@mutable buf.overflow);
+                    rows[index] = item;
+                    true
+                }
+            },
+        false ->
+            match index < INLINE_CONST_COMPILE_CAPACITY {
+                true -> {
+                    buf.inline_items[index] = item;
+                    true
+                },
+                false ->
+                    match index < 4294967295u64 && |dynamic_buffer|::ensure_len_zeroed_in_place::<T>(@mutable buf.overflow, index + 1u64) {
+                        false -> false,
+                        true -> {
+                            let rows: @mutable [T] = |dynamic_buffer|::as_mut_slice::<T>(@mutable buf.overflow);
+                            copy_compile_prefix::<T>(@buf.inline_items[..], rows, INLINE_CONST_COMPILE_CAPACITY, 0u64);
+                            rows[index] = item;
+                            buf.spilled = true;
+                            true
+                        }
+                    }
+            }
+    };
+    outcome
+
+    machine copy_compile_prefix<Item [copy]>(
+        src: @[Item],
+        dst: @mutable [Item],
+        limit: u64,
+        cursor: u64
+    )
+        requires cursor <= limit && limit <= src.length && limit <= dst.length
+        reaches none
+        terminates by limit - cursor
+    {
+        match cursor < limit {
+            false -> {},
+            true -> {
+                dst[cursor] = src[cursor];
+                copy_compile_prefix::<Item>(src, dst, limit, cursor + 1u64)
+            }
+        };
+    }
+}
+
 public machine compile_open_const_expr(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
@@ -1325,28 +1404,38 @@ public machine compile_open_const_expr(
     let outcome: u32 = match depth == 0u64 || handle.arena_index == 0u32 || !|prepared_syntax_side_table|::is_ok(prepared) {
         true -> 0u32,
         false ->
-            match |dynamic_buffer|::allocate::<ConstCompileFrame>(16u64) {
+            match |dynamic_buffer|::allocate::<ConstCompileFrame>(0u64) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_CAPACITY, 0u64, 0u64, 0u32);
                     0u32
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as work_buffer } -> {
-                    mutable work: |dynamic_buffer|::DynamicBuffer<ConstCompileFrame> = move work_buffer;
-                    match |dynamic_buffer|::allocate::<|prepared_syntax_side_table|::OpenConstChild>(16u64) {
+                    match |dynamic_buffer|::allocate::<|prepared_syntax_side_table|::OpenConstChild>(0u64) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
-                            |dynamic_buffer|::release::<ConstCompileFrame>(move work);
+                            |dynamic_buffer|::release::<ConstCompileFrame>(move work_buffer);
                             |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_CAPACITY, 0u64, 0u64, 0u32);
                             0u32
                         },
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as results_buffer } -> {
-                            mutable results: |dynamic_buffer|::DynamicBuffer<|prepared_syntax_side_table|::OpenConstChild> = move results_buffer;
+                            mutable work: InlineConstCompileBuf<ConstCompileFrame> = InlineConstCompileBuf::<ConstCompileFrame> {
+                                inline_items: zero_value::<[ConstCompileFrame; INLINE_CONST_COMPILE_CAPACITY]>(),
+                                overflow: move work_buffer,
+                                spilled: false
+                            };
+                            mutable results: InlineConstCompileBuf<|prepared_syntax_side_table|::OpenConstChild> = InlineConstCompileBuf::<|prepared_syntax_side_table|::OpenConstChild> {
+                                inline_items: zero_value::<[|prepared_syntax_side_table|::OpenConstChild; INLINE_CONST_COMPILE_CAPACITY]>(),
+                                overflow: move results_buffer,
+                                spilled: false
+                            };
                             let pushed_root: bool8 = push_frame(@mutable work, 0u64, ConstCompileFrame { phase: COMPILE_CONST_EXPAND, handle: handle,.. });
                             let root_node: u32 = match pushed_root {
                                 false -> 0u32,
                                 true -> step_compile(tables, resolved, typed, caller, @mutable work, 1u64, @mutable results, 0u64, 1000000000u64, prepared)
                             };
-                            |dynamic_buffer|::release::<|prepared_syntax_side_table|::OpenConstChild>(move results);
-                            |dynamic_buffer|::release::<ConstCompileFrame>(move work);
+                            let { inline_items as _, overflow as res_overflow, spilled as _ } = move results;
+                            let { inline_items as _, overflow as work_overflow, spilled as _ } = move work;
+                            |dynamic_buffer|::release::<|prepared_syntax_side_table|::OpenConstChild>(move res_overflow);
+                            |dynamic_buffer|::release::<ConstCompileFrame>(move work_overflow);
                             root_node
                         }
                     }
@@ -1356,45 +1445,26 @@ public machine compile_open_const_expr(
     outcome
 
     machine push_frame(
-        work: @mutable |dynamic_buffer|::DynamicBuffer<ConstCompileFrame>,
+        work: @mutable InlineConstCompileBuf<ConstCompileFrame>,
         work_len: u64,
         frame: ConstCompileFrame
     ) -> bool8 {
-        let outcome: bool8 = match work_len < 4294967295u64 && |dynamic_buffer|::ensure_len_zeroed_in_place::<ConstCompileFrame>(work, work_len + 1u64) {
-            false -> false,
-            true -> {
-                let rows: @mutable [ConstCompileFrame] = |dynamic_buffer|::as_mut_slice::<ConstCompileFrame>(work);
-                rows[work_len] = frame;
-                true
-            }
-        };
-        outcome
+        compile_buf_store::<ConstCompileFrame>(work, work_len, frame)
     }
 
     machine push_result(
-        results: @mutable |dynamic_buffer|::DynamicBuffer<|prepared_syntax_side_table|::OpenConstChild>,
+        results: @mutable InlineConstCompileBuf<|prepared_syntax_side_table|::OpenConstChild>,
         results_len: u64,
         entry: |prepared_syntax_side_table|::OpenConstChild
     ) -> bool8 {
-        let outcome: bool8 = match results_len < 4294967295u64 && |dynamic_buffer|::ensure_len_zeroed_in_place::<|prepared_syntax_side_table|::OpenConstChild>(
-                results,
-                results_len + 1u64
-            ) {
-            false -> false,
-            true -> {
-                let rows: @mutable [|prepared_syntax_side_table|::OpenConstChild] = |dynamic_buffer|::as_mut_slice::<|prepared_syntax_side_table|::OpenConstChild>(results);
-                rows[results_len] = entry;
-                true
-            }
-        };
-        outcome
+        compile_buf_store::<|prepared_syntax_side_table|::OpenConstChild>(results, results_len, entry)
     }
 
     machine push_array_handles_rev(
         tables: @|trees|::SyntaxTreeTables,
         base: u64,
         remaining: u64,
-        work: @mutable |dynamic_buffer|::DynamicBuffer<ConstCompileFrame>,
+        work: @mutable InlineConstCompileBuf<ConstCompileFrame>,
         work_len: u64
     ) -> bool8
         terminates by remaining
@@ -1439,7 +1509,7 @@ public machine compile_open_const_expr(
         base: u64,
         count: u64,
         remaining: u64,
-        work: @mutable |dynamic_buffer|::DynamicBuffer<ConstCompileFrame>,
+        work: @mutable InlineConstCompileBuf<ConstCompileFrame>,
         work_len: u64
     ) -> bool8
         terminates by remaining
@@ -1517,28 +1587,36 @@ public machine compile_open_const_expr(
         resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
         caller: u32,
-        work: @mutable |dynamic_buffer|::DynamicBuffer<ConstCompileFrame>,
+        work: @mutable InlineConstCompileBuf<ConstCompileFrame>,
         work_len: u64,
-        results: @mutable |dynamic_buffer|::DynamicBuffer<|prepared_syntax_side_table|::OpenConstChild>,
+        results: @mutable InlineConstCompileBuf<|prepared_syntax_side_table|::OpenConstChild>,
         results_len: u64,
         fuel: u64,
         prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
     ) -> u32
         terminates by fuel
     {
+        let work_cap: u64 = match work.spilled {
+            true -> work.overflow.length,
+            false -> INLINE_CONST_COMPILE_CAPACITY
+        };
+        let res_cap: u64 = match results.spilled {
+            true -> results.overflow.length,
+            false -> INLINE_CONST_COMPILE_CAPACITY
+        };
         let outcome: u32 = match {
             !|prepared_syntax_side_table|::is_ok(prepared) || fuel == 0u64 -> 0u32,
             work_len == 0u64 -> {
-                let result_slice: @[|prepared_syntax_side_table|::OpenConstChild] = |dynamic_buffer|::as_slice::<|prepared_syntax_side_table|::OpenConstChild>(results);
+                let result_slice: @[|prepared_syntax_side_table|::OpenConstChild] = compile_buf_slice::<|prepared_syntax_side_table|::OpenConstChild>(@$results);
                 match results_len == 1u64 && result_slice.length >= 1u64 {
                     true -> result_slice[0u64].node,
                     false -> 0u32
                 }
             },
-            work_len > work.length -> 0u32,
+            work_len > work_cap -> 0u32,
             _ -> {
                 let popped_len: u64 = work_len - 1u64;
-                let frames: @[ConstCompileFrame] = |dynamic_buffer|::as_slice::<ConstCompileFrame>(work);
+                let frames: @[ConstCompileFrame] = compile_buf_slice::<ConstCompileFrame>(@$work);
                 let frame: ConstCompileFrame = frames[popped_len];
                 match {
                     frame.phase == COMPILE_CONST_EXPAND -> {
@@ -2045,10 +2123,10 @@ public machine compile_open_const_expr(
                         }
                     },
                     frame.phase == COMPILE_CONST_FINISH_UNARY ->
-                        match results_len >= 1u64 && results_len <= results.length {
+                        match results_len >= 1u64 && results_len <= res_cap {
                             false -> 0u32,
                             true -> {
-                                let children: @[|prepared_syntax_side_table|::OpenConstChild] = |dynamic_buffer|::as_slice::<|prepared_syntax_side_table|::OpenConstChild>(results);
+                                let children: @[|prepared_syntax_side_table|::OpenConstChild] = compile_buf_slice::<|prepared_syntax_side_table|::OpenConstChild>(@$results);
                                 let operand_node: u32 = children[results_len - 1u64].node;
                                 let node_id: u32 = |prepared_syntax_side_table|::append_open_const_node(
                                     prepared,
@@ -2075,10 +2153,10 @@ public machine compile_open_const_expr(
                             }
                         },
                     frame.phase == COMPILE_CONST_FINISH_BINARY ->
-                        match results_len >= 2u64 && results_len <= results.length {
+                        match results_len >= 2u64 && results_len <= res_cap {
                             false -> 0u32,
                             true -> {
-                                let res_slice: @[|prepared_syntax_side_table|::OpenConstChild] = |dynamic_buffer|::as_slice::<|prepared_syntax_side_table|::OpenConstChild>(results);
+                                let res_slice: @[|prepared_syntax_side_table|::OpenConstChild] = compile_buf_slice::<|prepared_syntax_side_table|::OpenConstChild>(@$results);
                                 let left_node: u32 = res_slice[results_len - 2u64].node;
                                 let right_node: u32 = res_slice[results_len - 1u64].node;
                                 let node_id: u32 = |prepared_syntax_side_table|::append_open_const_node(
@@ -2109,10 +2187,10 @@ public machine compile_open_const_expr(
                             }
                         },
                     frame.phase == COMPILE_CONST_FINISH_INDEX ->
-                        match results_len >= 2u64 && results_len <= results.length {
+                        match results_len >= 2u64 && results_len <= res_cap {
                             false -> 0u32,
                             true -> {
-                                let res_slice: @[|prepared_syntax_side_table|::OpenConstChild] = |dynamic_buffer|::as_slice::<|prepared_syntax_side_table|::OpenConstChild>(results);
+                                let res_slice: @[|prepared_syntax_side_table|::OpenConstChild] = compile_buf_slice::<|prepared_syntax_side_table|::OpenConstChild>(@$results);
                                 let collection_node: u32 = res_slice[results_len - 2u64].node;
                                 let index_node: u32 = res_slice[results_len - 1u64].node;
                                 let node_id: u32 = |prepared_syntax_side_table|::append_open_const_node(
@@ -2140,10 +2218,10 @@ public machine compile_open_const_expr(
                             }
                         },
                     frame.phase == COMPILE_CONST_FINISH_FIELD ->
-                        match results_len >= 1u64 && results_len <= results.length {
+                        match results_len >= 1u64 && results_len <= res_cap {
                             false -> 0u32,
                             true -> {
-                                let children: @[|prepared_syntax_side_table|::OpenConstChild] = |dynamic_buffer|::as_slice::<|prepared_syntax_side_table|::OpenConstChild>(results);
+                                let children: @[|prepared_syntax_side_table|::OpenConstChild] = compile_buf_slice::<|prepared_syntax_side_table|::OpenConstChild>(@$results);
                                 let receiver_node: u32 = children[results_len - 1u64].node;
                                 let node_id: u32 = |prepared_syntax_side_table|::append_open_const_node(
                                     prepared,
@@ -2171,7 +2249,7 @@ public machine compile_open_const_expr(
                         },
                     frame.phase == COMPILE_CONST_FINISH_ARRAY || frame.phase == COMPILE_CONST_FINISH_RECORD -> {
                         let count: u64 = frame.count as u64;
-                        match count <= results_len && results_len <= results.length {
+                        match count <= results_len && results_len <= res_cap {
                             false -> 0u32,
                             true -> {
                                 let first_src: u64 = results_len - count;
@@ -2182,7 +2260,7 @@ public machine compile_open_const_expr(
                                 match reservation.ok {
                                     false -> 0u32,
                                     true -> {
-                                        let res_slice: @[|prepared_syntax_side_table|::OpenConstChild] = |dynamic_buffer|::as_slice::<|prepared_syntax_side_table|::OpenConstChild>(results);
+                                        let res_slice: @[|prepared_syntax_side_table|::OpenConstChild] = compile_buf_slice::<|prepared_syntax_side_table|::OpenConstChild>(@$results);
                                         copy_compiled_children(prepared, reservation.first as u64, res_slice, first_src, count, 0u64);
                                         let node_kind: u8 = match frame.phase == COMPILE_CONST_FINISH_ARRAY {
                                             true -> |prepared_syntax_side_table|::OPEN_CONST_ARRAY,

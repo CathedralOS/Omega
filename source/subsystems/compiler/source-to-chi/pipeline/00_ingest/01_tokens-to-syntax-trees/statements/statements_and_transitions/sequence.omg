@@ -358,6 +358,8 @@ public machine sequence_stack_release(
     |blocks|::pending_release(move pending);
 }
 
+public const SEQUENCE_STACK_RETAINED_BYTES: u64 = 65536u64;
+
 public machine sequence_stack_clear(
     stack: @mutable SequenceStack
 )
@@ -367,6 +369,41 @@ public machine sequence_stack_clear(
     stack.depth = 0u64;
     stack.published = 0u32;
     stack.requires_result = false;
+}
+
+public machine sequence_stack_backing_bytes(
+    stack: @SequenceStack
+) -> u64
+    reaches none
+{
+    |blocks|::pending_backing_bytes(@stack.pending) +| |references|::stack_backing_bytes(@stack.parser) +| |references|::stack_backing_bytes(@stack.local_parser) +| (|dynamic_buffer|::capacity::<Block>(@stack.blocks) *| size_of::<Block>())
+}
+
+public machine sequence_stack_reset_and_shrink(
+    stack: @mutable SequenceStack
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |blocks|::pending_reset_and_shrink(@mutable stack.pending);
+    |references|::stack_reset_and_shrink(@mutable stack.parser);
+    |references|::stack_reset_and_shrink(@mutable stack.local_parser);
+    stack.depth = 0u64;
+    stack.published = 0u32;
+    stack.requires_result = false;
+    |dynamic_buffer|::clear::<Block>(@mutable stack.blocks);
+    let cap: u64 = |dynamic_buffer|::capacity::<Block>(@stack.blocks);
+    match cap *| size_of::<Block>() > SEQUENCE_STACK_RETAINED_BYTES {
+        false -> {},
+        true ->
+            match |dynamic_buffer|::allocate::<Block>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {},
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as empty } -> {
+                    let outlier: |dynamic_buffer|::DynamicBuffer<Block> = move stack.blocks;
+                    stack.blocks = move empty;
+                    |dynamic_buffer|::release::<Block>(move outlier);
+                }
+            }
+    };
 }
 
 machine ensure_block_slot(
@@ -2312,32 +2349,16 @@ machine expression_statement(
                         |dispatch|::StatementTail::Assign -> set_need(stack, rest, handle, Assignment::Direct),
                         |dispatch|::StatementTail::Semicolon -> expression_or_call(stream, rest, table, stack, handle, cursor, false),
                         |dispatch|::StatementTail::Compound { infix } -> {
-                            match |dynamic_buffer|::allocate::<|compound|::Frame>(0u64) {
-                                |dynamic_buffer|::CreateOutcome::Failed -> set_incomplete(stack),
-                                |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
-                                    mutable copy_stack: |dynamic_buffer|::DynamicBuffer<|compound|::Frame> = move buffer;
-                                    match |dynamic_buffer|::ensure_len_zeroed_in_place::<|compound|::Frame>(@mutable copy_stack, 128u64) {
-                                        false -> {
-                                            |dynamic_buffer|::release::<|compound|::Frame>(move copy_stack);
-                                            set_incomplete(stack)
-                                        },
-                                        true -> {
-                                            let scratch: @mutable [|compound|::Frame] = |dynamic_buffer|::as_mut_slice::<|compound|::Frame>(@mutable copy_stack);
-                                            let copied: |compound|::CopyResult = |compound|::copy_target_with_scratch(
-                                                @mutable table.expressions,
-                                                handle,
-                                                scratch
-                                            );
-                                            |dynamic_buffer|::release::<|compound|::Frame>(move copy_stack);
-                                            match copied {
-                                                |compound|::CopyResult::Full -> set_incomplete(stack),
-                                                |compound|::CopyResult::NotPlace -> set_refused(stack, Issue::InvalidCompoundTarget, rest),
-                                                |compound|::CopyResult::Copied { read } ->
-                                                    set_need(stack, rest, handle, Assignment::Compound { left: read, infix: infix })
-                                            }
-                                        }
-                                    }
-                                }
+                            mutable copy_scratch: [|compound|::Frame; 128];
+                            let copied: |compound|::CopyResult = |compound|::copy_target_with_scratch(
+                                @mutable table.expressions,
+                                handle,
+                                @mutable copy_scratch[..]
+                            );
+                            match copied {
+                                |compound|::CopyResult::Full -> set_incomplete(stack),
+                                |compound|::CopyResult::NotPlace -> set_refused(stack, Issue::InvalidCompoundTarget, rest),
+                                |compound|::CopyResult::Copied { read } -> set_need(stack, rest, handle, Assignment::Compound { left: read, infix: infix })
                             }
                         }
                     }

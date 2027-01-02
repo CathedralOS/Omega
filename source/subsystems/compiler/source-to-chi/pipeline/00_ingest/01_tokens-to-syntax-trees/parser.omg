@@ -539,6 +539,26 @@ public machine parse_scratch_create(
     outcome
 }
 
+public const PARSE_SCRATCH_RETAINED_BYTES: u64 = 65536u64;
+
+public machine parse_scratch_backing_bytes(
+    scratch: @ParseScratch
+) -> u64
+    reaches none
+{
+    |qualifiers|::pending_backing_bytes(@scratch.pending) +| |body|::sequence_stack_backing_bytes(@scratch.seq_stack) +| |machine_items|::stack_backing_bytes(@scratch.mitem_stack)
+}
+
+public machine parse_scratch_reset_and_shrink(
+    scratch: @mutable ParseScratch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |qualifiers|::pending_reset_and_shrink(@mutable scratch.pending);
+    |body|::sequence_stack_reset_and_shrink(@mutable scratch.seq_stack);
+    |machine_items|::stack_reset_and_shrink(@mutable scratch.mitem_stack);
+}
+
 public machine parse_scratch_release(
     scratch: ParseScratch
 )
@@ -671,6 +691,7 @@ machine parse_into_reusing_at_offset(
                     clear(roots);
                 }
             };
+            parse_scratch_reset_and_shrink(scratch);
             result
         },
         false -> ParseResult::Incomplete

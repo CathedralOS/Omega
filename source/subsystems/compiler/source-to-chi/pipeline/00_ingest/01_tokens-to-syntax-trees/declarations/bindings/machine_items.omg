@@ -258,6 +258,8 @@ public machine stack_create(
     outcome
 }
 
+public const MACHINE_ITEMS_RETAINED_BYTES: u64 = 65536u64;
+
 public machine stack_release(
     stack: Stack
 )
@@ -265,6 +267,35 @@ public machine stack_release(
 {
     let { frames } = move stack;
     |dynamic_buffer|::release::<Frame>(move frames);
+}
+
+public machine stack_backing_bytes(
+    stack: @Stack
+) -> u64
+    reaches none
+{
+    |dynamic_buffer|::capacity::<Frame>(@stack.frames) *| size_of::<Frame>()
+}
+
+public machine stack_reset_and_shrink(
+    stack: @mutable Stack
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<Frame>(@mutable stack.frames);
+    let cap: u64 = |dynamic_buffer|::capacity::<Frame>(@stack.frames);
+    match cap *| size_of::<Frame>() > MACHINE_ITEMS_RETAINED_BYTES {
+        false -> {},
+        true ->
+            match |dynamic_buffer|::allocate::<Frame>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {},
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as empty } -> {
+                    let outlier: |dynamic_buffer|::DynamicBuffer<Frame> = move stack.frames;
+                    stack.frames = move empty;
+                    |dynamic_buffer|::release::<Frame>(move outlier);
+                }
+            }
+    };
 }
 
 machine ensure_frame_slot(
