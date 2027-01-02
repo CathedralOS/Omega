@@ -1,0 +1,92 @@
+use {system}/virtual_memory/virtual_memory.omg;
+use worker.omg as shared;
+use {system}/thread/thread.omg;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
+
+public boundary trait PosixStripEntry {
+    machine run(
+        context: @mutable |shared|::StripWorkerSlot<'_>
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+        terminates?
+        crashes? Trap;
+}
+
+public boundary trait WindowsStripEntry {
+    machine run(
+        context: @mutable |shared|::StripWorkerSlot<'_>
+    ) -> u32
+        reaches |virtual_memory|::OsPageMemory
+        terminates?
+        crashes? Trap;
+}
+
+public boundary trait StripRegistration {
+    machine posix<const Entry: PosixStripEntry::run>(
+        handle: @mutable u64,
+        attributes: u64,
+        native callback routine from Entry,
+        context: @mutable |shared|::StripWorkerSlot<'_>
+    ) -> i32
+        reaches |core_wait|::WaitWake;
+
+    machine windows<const Entry: WindowsStripEntry::run>(
+        security: u64,
+        stack_size: u64,
+        native callback routine from Entry,
+        context: @mutable |shared|::StripWorkerSlot<'_>,
+        flags: u32,
+        id: @mutable u32
+    ) -> u64
+        reaches |core_wait|::WaitWake;
+}
+
+public PosixStrip satisfies PosixStripEntry {
+    machine run(
+        context: @mutable |shared|::StripWorkerSlot<'_>
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+        terminates?
+        crashes? Trap
+    {
+        |shared|::run_strip_worker(context);
+        0u64
+    }
+}
+
+public WindowsStrip satisfies WindowsStripEntry {
+    machine run(
+        context: @mutable |shared|::StripWorkerSlot<'_>
+    ) -> u32
+        reaches |virtual_memory|::OsPageMemory
+        terminates?
+        crashes? Trap
+    {
+        |shared|::run_strip_worker(context);
+        0u32
+    }
+}
+
+public StripStart satisfies |thread|::ExclusiveStart<|shared|::StripWorkerSlot<'_>> {
+    machine posix(
+        handle: @mutable u64,
+        attributes: u64,
+        context: @mutable |shared|::StripWorkerSlot<'_>
+    ) -> i32
+        reaches |core_wait|::WaitWake
+    {
+        StripRegistration::posix::<PosixStrip::run>(handle, attributes, context)
+    }
+
+    machine windows(
+        security: u64,
+        stack_size: u64,
+        context: @mutable |shared|::StripWorkerSlot<'_>,
+        flags: u32,
+        id: @mutable u32
+    ) -> u64
+        reaches |core_wait|::WaitWake
+    {
+        StripRegistration::windows::<WindowsStrip::run>(security, stack_size, context, flags, id)
+    }
+}

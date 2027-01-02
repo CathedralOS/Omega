@@ -1,0 +1,509 @@
+use {system}/thread/thread.omg;
+use {source_admission}/custody.omg;
+use {symbol_table}/source_selection.omg as sources;
+use {compiler_source_to_chi}/driver/source_batch/stages/parse_source_batch.omg as batch;
+use {compiler_source_to_chi}/driver/source_batch/stages/resolve_source_batch.omg as resolver;
+use {compiler_source_to_chi}/driver/source_batch/support/packed_syntax.omg as packed;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg as memory;
+use {strip_pool}/strip_pool.omg as pool;
+use {omega}/language/core/concurrency/wait_wake.omg as wait;
+use worker.omg;
+use start.omg;
+
+// Hosted multi-core driver for Stages 00-02 (lex / parse / Stage 02 import
+// binding). Mirrors `wave_team`: strip 0 runs inline on the caller thread,
+// strips 1..3 run on OS threads with private reusable scratch, and deterministic
+// file-order merge preserves bit-for-bit parity with serial execution.
+public data Team [linear] {
+    first: |worker|::Worker;
+    second: |worker|::Worker;
+    third: |worker|::Worker;
+    fourth: |worker|::Worker;
+}
+
+public data Allocation {
+    case Failed;
+    case Ready(team: Team);
+}
+
+public machine create(
+) -> Allocation
+    reaches |memory|::OsPageMemory
+{
+    let result: Allocation = match |worker|::create() {
+        |worker|::Allocation::Failed -> Allocation::Failed,
+        |worker|::Allocation::Ready { worker as first } ->
+            match |worker|::create() {
+                |worker|::Allocation::Failed -> {
+                    |worker|::release(move first);
+                    Allocation::Failed
+                },
+                |worker|::Allocation::Ready { worker as second } ->
+                    match |worker|::create() {
+                        |worker|::Allocation::Failed -> {
+                            |worker|::release(move second);
+                            |worker|::release(move first);
+                            Allocation::Failed
+                        },
+                        |worker|::Allocation::Ready { worker as third } ->
+                            match |worker|::create() {
+                                |worker|::Allocation::Failed -> {
+                                    |worker|::release(move third);
+                                    |worker|::release(move second);
+                                    |worker|::release(move first);
+                                    Allocation::Failed
+                                },
+                                |worker|::Allocation::Ready { worker as fourth } ->
+                                    Allocation::Ready {
+                                        team: Team {
+                                            first: move first,
+                                            second: move second,
+                                            third: move third,
+                                            fourth: move fourth
+                                        }
+                                    }
+                            }
+                    }
+            }
+    };
+    move result
+}
+
+public machine release(
+    team: Team
+)
+    reaches |memory|::OsPageMemory
+{
+    let { first, second, third, fourth } = move team;
+    |worker|::release(move first);
+    |worker|::release(move second);
+    |worker|::release(move third);
+    |worker|::release(move fourth);
+}
+
+// Deterministic file-order merge of 4 parsed strip blocks into `destination`.
+// Matches serial `parse_range_detailed` error precedence and page layout.
+public machine reduce_parse_strips(
+    team: @Team,
+    destination: @mutable |batch|::ParsedSource,
+    first_file: u64,
+    strip0_result: |batch|::StripParseOutcome,
+    strip1_result: |batch|::StripParseOutcome,
+    strip2_result: |batch|::StripParseOutcome,
+    strip3_result: |batch|::StripParseOutcome,
+    strip_count: u64,
+    invalid_source_id: @mutable u64
+) -> |batch|::BatchResult
+    reaches |memory|::OsPageMemory
+{
+    let initial: |batch|::StripParseOutcome = |batch|::empty_strip_parse_outcome(first_file);
+    let after0: |batch|::StripParseOutcome = |batch|::merge_parsed_strip_block(destination, @team.first.strip_block, initial, strip0_result, true);
+    let after1: |batch|::StripParseOutcome = match strip_count >= 2u64 {
+        true -> |batch|::merge_parsed_strip_block(destination, @team.second.strip_block, after0, strip1_result, true),
+        false -> after0
+    };
+    let after2: |batch|::StripParseOutcome = match strip_count >= 3u64 {
+        true -> |batch|::merge_parsed_strip_block(destination, @team.third.strip_block, after1, strip2_result, true),
+        false -> after1
+    };
+    let combined: |batch|::StripParseOutcome = match strip_count >= 4u64 {
+        true -> |batch|::merge_parsed_strip_block(destination, @team.fourth.strip_block, after2, strip3_result, true),
+        false -> after2
+    };
+    match combined.result {
+        |batch|::BatchResult::InvalidSource -> {
+            $invalid_source_id = combined.invalid_source_id;
+        },
+        _ -> {}
+    };
+    combined.result
+}
+
+// Parse `files[first_file..end_file]` across up to `requested_workers` (clamped
+// to `1..=min(4, count)`), merging completed strips in exact ascending file
+// order into `destination`.
+public machine parse_range_with_workers(
+    team: @mutable Team,
+    files: @[|custody|::SourceFile],
+    bytes: @[u8],
+    first_file: u64,
+    end_file: u64,
+    requested_workers: u64,
+    destination: @mutable |batch|::ParsedSource,
+    invalid_source_id: @mutable u64
+) -> |batch|::BatchResult
+    blocks?
+    terminates?
+    reaches |memory|::OsPageMemory + |wait|::WaitWake
+    crashes? Trap
+{
+    let outcome: |batch|::BatchResult = match first_file == 0u64 || first_file > end_file || end_file > files.length {
+        true -> {
+            $invalid_source_id = first_file;
+            |batch|::BatchResult::InvalidSource
+        },
+        false ->
+            match first_file == end_file {
+                true -> |batch|::BatchResult::Complete { count: 0u64 },
+                false -> {
+                    let count: u64 = end_file - first_file;
+                    let capped_request: u64 = match requested_workers > 4u64 {
+                        true -> 4u64,
+                        false -> requested_workers
+                    };
+                    let workers: u64 = |pool|::clamp_workers(capped_request, count);
+                    mutable starts: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+                    mutable counts: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+                    |pool|::fill_ranges(@mutable starts, @mutable counts, workers, count / workers, count % workers, 0u64, 0u64);
+                    match workers == 1u64 {
+                        true -> {
+                            mutable no_outcomes: [|batch|::FileParseOutcome; 0];
+                            let single: |batch|::StripParseOutcome = |batch|::parse_range_strip(
+                                files,
+                                bytes,
+                                first_file,
+                                end_file,
+                                @mutable team.first.parsed,
+                                @mutable team.first.parse_scratch,
+                                @mutable team.first.strip_block,
+                                @mutable no_outcomes[..]
+                            );
+                            let empty_other: |batch|::StripParseOutcome = |batch|::empty_strip_parse_outcome(end_file);
+                            reduce_parse_strips(@$team, destination, first_file, single, empty_other, empty_other, empty_other, 1u64, invalid_source_id)
+                        },
+                        false -> {
+                            let empty_view: |packed|::View = |packed|::view(@$destination);
+                            mutable handles: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+                            mutable slot1: |worker|::StripWorkerSlot<'_> = |worker|::StripWorkerSlot {
+                                job_kind: |worker|::JOB_PARSE_RANGE,
+                                files: files,
+                                bytes: bytes,
+                                additional: empty_view,
+                                worker: @mutable team.second,
+                                first: first_file +| starts[1],
+                                limit: first_file +| starts[1] +| counts[1],
+                                parse_result: |batch|::empty_strip_parse_outcome(first_file +| starts[1]),
+                                bind_result: empty_bind_outcome(0u64)
+                            };
+                            handles[1] = |thread|::ThreadStart::spawn_exclusive::<|worker|::StripWorkerSlot<'_>, |start|::StripStart>(@mutable slot1);
+                            mutable slot2: |worker|::StripWorkerSlot<'_> = |worker|::StripWorkerSlot {
+                                job_kind: |worker|::JOB_PARSE_RANGE,
+                                files: files,
+                                bytes: bytes,
+                                additional: empty_view,
+                                worker: @mutable team.third,
+                                first: first_file +| starts[2],
+                                limit: first_file +| starts[2] +| counts[2],
+                                parse_result: |batch|::empty_strip_parse_outcome(first_file +| starts[2]),
+                                bind_result: empty_bind_outcome(0u64)
+                            };
+                            match workers >= 3u64 {
+                                true -> {
+                                    handles[2] = |thread|::ThreadStart::spawn_exclusive::<|worker|::StripWorkerSlot<'_>, |start|::StripStart>(@mutable slot2);
+                                },
+                                false -> {}
+                            };
+                            mutable slot3: |worker|::StripWorkerSlot<'_> = |worker|::StripWorkerSlot {
+                                job_kind: |worker|::JOB_PARSE_RANGE,
+                                files: files,
+                                bytes: bytes,
+                                additional: empty_view,
+                                worker: @mutable team.fourth,
+                                first: first_file +| starts[3],
+                                limit: first_file +| starts[3] +| counts[3],
+                                parse_result: |batch|::empty_strip_parse_outcome(first_file +| starts[3]),
+                                bind_result: empty_bind_outcome(0u64)
+                            };
+                            match workers >= 4u64 {
+                                true -> {
+                                    handles[3] = |thread|::ThreadStart::spawn_exclusive::<|worker|::StripWorkerSlot<'_>, |start|::StripStart>(@mutable slot3);
+                                },
+                                false -> {}
+                            };
+                            mutable no_outcomes: [|batch|::FileParseOutcome; 0];
+                            let strip0: |batch|::StripParseOutcome = |batch|::parse_range_strip(
+                                files,
+                                bytes,
+                                first_file +| starts[0],
+                                first_file +| starts[0] +| counts[0],
+                                @mutable team.first.parsed,
+                                @mutable team.first.parse_scratch,
+                                @mutable team.first.strip_block,
+                                @mutable no_outcomes[..]
+                            );
+                            let expected_joins: u64 = workers - 1u64;
+                            let joined: u64 = blocks? |pool|::join_workers(@handles, 1u64, 0u64);
+                            let strip1: |batch|::StripParseOutcome = slot1.parse_result;
+                            let strip2: |batch|::StripParseOutcome = slot2.parse_result;
+                            let strip3: |batch|::StripParseOutcome = slot3.parse_result;
+                            match joined == expected_joins {
+                                false -> {
+                                    $invalid_source_id = first_file;
+                                    |batch|::BatchResult::PageCapacity
+                                },
+                                true -> reduce_parse_strips(@$team, destination, first_file, strip0, strip1, strip2, strip3, workers, invalid_source_id)
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+// Convenience wrapper that allocates a temporary 4-worker team when `end - first >= 4`
+// and runs the single-strip path otherwise.
+public machine parse_range_parallel(
+    files: @[|custody|::SourceFile],
+    bytes: @[u8],
+    first_file: u64,
+    end_file: u64,
+    destination: @mutable |batch|::ParsedSource,
+    invalid_source_id: @mutable u64
+) -> |batch|::BatchResult
+    blocks?
+    terminates?
+    reaches |memory|::OsPageMemory + |wait|::WaitWake
+    crashes? Trap
+{
+    let outcome: |batch|::BatchResult = match create() {
+        Allocation::Failed -> |batch|::BatchResult::PageCapacity,
+        Allocation::Ready { team as allocated } -> {
+            mutable team: Team = move allocated;
+            let result: |batch|::BatchResult = blocks? parse_range_with_workers(
+                @mutable team,
+                files,
+                bytes,
+                first_file,
+                end_file,
+                4u64,
+                destination,
+                invalid_source_id
+            );
+            release(move team);
+            result
+        }
+    };
+    outcome
+}
+
+machine empty_bind_outcome(
+    first_page: u64
+) -> |resolver|::StripImportBindOutcome {
+    |resolver|::StripImportBindOutcome {
+        first_page: first_page,
+        end_page: first_page,
+        written: 0u64,
+        failed_page: 0u64,
+        result: |resolver|::ImportBindResult::Complete { count: 0u64 }
+    }
+}
+
+machine copy_import_bindings(
+    destination: @mutable [|sources|::SourceImportBinding],
+    dst_offset: u64,
+    source: @[|sources|::SourceImportBinding],
+    count: u64,
+    index: u64
+)
+    requires index <= count && count <= source.length
+    requires dst_offset <= destination.length && count <= destination.length - dst_offset
+    terminates by count - index
+{
+    match index == count {
+        true -> {},
+        false -> {
+            destination[dst_offset + index] = source[index];
+            copy_import_bindings(destination, dst_offset, source, count, index + 1u64)
+        }
+    };
+}
+
+machine absorb_bind_strip(
+    destination: @mutable [|sources|::SourceImportBinding],
+    prior: |resolver|::StripImportBindOutcome,
+    strip: |resolver|::StripImportBindOutcome,
+    strip_bindings: @[|sources|::SourceImportBinding]
+) -> |resolver|::StripImportBindOutcome {
+    let combined: |resolver|::StripImportBindOutcome = |resolver|::combine_strip_import_outcomes(prior, strip);
+    let outcome: |resolver|::StripImportBindOutcome = match !(prior.result in |resolver|::ImportBindResult::Complete) {
+        true -> combined,
+        false ->
+            match strip.written > strip_bindings.length || prior.written > destination.length || strip.written > destination.length - prior.written {
+                true ->
+                    |resolver|::StripImportBindOutcome {
+                        first_page: prior.first_page,
+                        end_page: strip.end_page,
+                        written: prior.written,
+                        failed_page: strip.first_page,
+                        result: |resolver|::ImportBindResult::Capacity
+                    },
+                false -> {
+                    copy_import_bindings(destination, prior.written, strip_bindings, strip.written, 0u64);
+                    combined
+                }
+            }
+    };
+    outcome
+}
+
+// Deterministic page-order reduction of 4 Stage 02 import-binding strips.
+public machine reduce_bind_strips(
+    team: @Team,
+    destination: @mutable [|sources|::SourceImportBinding],
+    first_page: u64,
+    strip0: |resolver|::StripImportBindOutcome,
+    strip1: |resolver|::StripImportBindOutcome,
+    strip2: |resolver|::StripImportBindOutcome,
+    strip3: |resolver|::StripImportBindOutcome,
+    strip_count: u64
+) -> |resolver|::StripImportBindOutcome {
+    let initial: |resolver|::StripImportBindOutcome = empty_bind_outcome(first_page);
+    let after0: |resolver|::StripImportBindOutcome = absorb_bind_strip(
+        destination,
+        initial,
+        strip0,
+        |dynamic_buffer|::as_slice::<|sources|::SourceImportBinding>(@team.first.imports)
+    );
+    let after1: |resolver|::StripImportBindOutcome = match strip_count >= 2u64 {
+        true -> absorb_bind_strip(destination, after0, strip1, |dynamic_buffer|::as_slice::<|sources|::SourceImportBinding>(@team.second.imports)),
+        false -> after0
+    };
+    let after2: |resolver|::StripImportBindOutcome = match strip_count >= 3u64 {
+        true -> absorb_bind_strip(destination, after1, strip2, |dynamic_buffer|::as_slice::<|sources|::SourceImportBinding>(@team.third.imports)),
+        false -> after1
+    };
+    let final_outcome: |resolver|::StripImportBindOutcome = match strip_count >= 4u64 {
+        true -> absorb_bind_strip(destination, after2, strip3, |dynamic_buffer|::as_slice::<|sources|::SourceImportBinding>(@team.fourth.imports)),
+        false -> after2
+    };
+    final_outcome
+}
+
+// Bind Stage 02 imports for `additional[first_page..end_page]` across up to
+// `requested_workers` (clamped to `1..=min(4, count)`), writing deterministic
+// page-ordered bindings into `destination`.
+public machine bind_imports_with_workers(
+    team: @mutable Team,
+    bytes: @[u8],
+    additional: |packed|::View,
+    first_page: u64,
+    end_page: u64,
+    requested_workers: u64,
+    destination: @mutable [|sources|::SourceImportBinding]
+) -> |resolver|::StripImportBindOutcome
+    blocks?
+    terminates?
+    reaches |memory|::OsPageMemory + |wait|::WaitWake
+    crashes? Trap
+{
+    let outcome: |resolver|::StripImportBindOutcome = match first_page > end_page || end_page > additional.len {
+        true ->
+            |resolver|::StripImportBindOutcome {
+                first_page: first_page,
+                end_page: end_page,
+                written: 0u64,
+                failed_page: first_page,
+                result: |resolver|::ImportBindResult::Unmatched { import_ordinal: 0u64 }
+            },
+        false ->
+            match first_page == end_page {
+                true -> empty_bind_outcome(first_page),
+                false -> {
+                    let count: u64 = end_page - first_page;
+                    let capped_request: u64 = match requested_workers > 4u64 {
+                        true -> 4u64,
+                        false -> requested_workers
+                    };
+                    let workers: u64 = |pool|::clamp_workers(capped_request, count);
+                    mutable starts: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+                    mutable counts: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+                    |pool|::fill_ranges(@mutable starts, @mutable counts, workers, count / workers, count % workers, 0u64, 0u64);
+                    match workers == 1u64 {
+                        true -> |resolver|::bind_parsed_imports_strip(bytes, additional, first_page, end_page, destination),
+                        false -> {
+                            let no_files: [|custody|::SourceFile; 0] = [];
+                            mutable handles: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+                            mutable slot1: |worker|::StripWorkerSlot<'_> = |worker|::StripWorkerSlot {
+                                job_kind: |worker|::JOB_BIND_IMPORTS,
+                                files: @no_files[..],
+                                bytes: bytes,
+                                additional: additional,
+                                worker: @mutable team.second,
+                                first: first_page +| starts[1],
+                                limit: first_page +| starts[1] +| counts[1],
+                                parse_result: |batch|::empty_strip_parse_outcome(0u64),
+                                bind_result: empty_bind_outcome(first_page +| starts[1])
+                            };
+                            handles[1] = |thread|::ThreadStart::spawn_exclusive::<|worker|::StripWorkerSlot<'_>, |start|::StripStart>(@mutable slot1);
+                            mutable slot2: |worker|::StripWorkerSlot<'_> = |worker|::StripWorkerSlot {
+                                job_kind: |worker|::JOB_BIND_IMPORTS,
+                                files: @no_files[..],
+                                bytes: bytes,
+                                additional: additional,
+                                worker: @mutable team.third,
+                                first: first_page +| starts[2],
+                                limit: first_page +| starts[2] +| counts[2],
+                                parse_result: |batch|::empty_strip_parse_outcome(0u64),
+                                bind_result: empty_bind_outcome(first_page +| starts[2])
+                            };
+                            match workers >= 3u64 {
+                                true -> {
+                                    handles[2] = |thread|::ThreadStart::spawn_exclusive::<|worker|::StripWorkerSlot<'_>, |start|::StripStart>(@mutable slot2);
+                                },
+                                false -> {}
+                            };
+                            mutable slot3: |worker|::StripWorkerSlot<'_> = |worker|::StripWorkerSlot {
+                                job_kind: |worker|::JOB_BIND_IMPORTS,
+                                files: @no_files[..],
+                                bytes: bytes,
+                                additional: additional,
+                                worker: @mutable team.fourth,
+                                first: first_page +| starts[3],
+                                limit: first_page +| starts[3] +| counts[3],
+                                parse_result: |batch|::empty_strip_parse_outcome(0u64),
+                                bind_result: empty_bind_outcome(first_page +| starts[3])
+                            };
+                            match workers >= 4u64 {
+                                true -> {
+                                    handles[3] = |thread|::ThreadStart::spawn_exclusive::<|worker|::StripWorkerSlot<'_>, |start|::StripStart>(@mutable slot3);
+                                },
+                                false -> {}
+                            };
+                            mutable slot0: |worker|::StripWorkerSlot<'_> = |worker|::StripWorkerSlot {
+                                job_kind: |worker|::JOB_BIND_IMPORTS,
+                                files: @no_files[..],
+                                bytes: bytes,
+                                additional: additional,
+                                worker: @mutable team.first,
+                                first: first_page +| starts[0],
+                                limit: first_page +| starts[0] +| counts[0],
+                                parse_result: |batch|::empty_strip_parse_outcome(0u64),
+                                bind_result: empty_bind_outcome(first_page +| starts[0])
+                            };
+                            |worker|::run_strip_worker(@mutable slot0);
+                            let expected_joins: u64 = workers - 1u64;
+                            let joined: u64 = blocks? |pool|::join_workers(@handles, 1u64, 0u64);
+                            let strip0: |resolver|::StripImportBindOutcome = slot0.bind_result;
+                            let strip1: |resolver|::StripImportBindOutcome = slot1.bind_result;
+                            let strip2: |resolver|::StripImportBindOutcome = slot2.bind_result;
+                            let strip3: |resolver|::StripImportBindOutcome = slot3.bind_result;
+                            match joined == expected_joins {
+                                false ->
+                                    |resolver|::StripImportBindOutcome {
+                                        first_page: first_page,
+                                        end_page: end_page,
+                                        written: 0u64,
+                                        failed_page: first_page,
+                                        result: |resolver|::ImportBindResult::Capacity
+                                    },
+                                true -> reduce_bind_strips(@$team, destination, first_page, strip0, strip1, strip2, strip3, workers)
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}

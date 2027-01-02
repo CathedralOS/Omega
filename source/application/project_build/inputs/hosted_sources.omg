@@ -9,6 +9,8 @@ use arguments/build_inputs.omg as capture;
 use project_build/planning/local_build_imports.omg as local;
 use project_build/queries/bundled_view.omg as bundled;
 use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
+use {parse_team}/parse_team.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {compiler_source_to_chi}/driver/source_batch/stages/parse_source_batch.omg as batch;
@@ -115,6 +117,41 @@ public machine retain<'stage, 'library>(
     blocks? retain_with_supply_unbound(source, parsed, logical_path, prefix, inventory, workspace, slabs, origin, |shared|::ExtraSupply::None)
 }
 
+public machine retain_parallel<'stage, 'library>(
+    source: @[u8],
+    parsed: @|syntax|::ParsedText,
+    logical_path: @[u8],
+    prefix: @[u8],
+    inventory: @|capture|::Inventory,
+    workspace: @mutable |shared|::Workspace,
+    slabs: @mutable |hosted_pages|::PageStorage,
+    origin: Origin<'stage, 'library>
+) -> |batch|::BatchResult
+    reaches |core_wait|::WaitWake + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let outcome: |batch|::BatchResult = match source_origin(origin) in |shared|::Origin::Build {
+        true -> blocks? retain_build(source, parsed, logical_path, prefix, inventory, workspace, slabs, origin),
+        false ->
+            blocks? retain_product_parallel(
+                source,
+                parsed,
+                logical_path,
+                prefix,
+                inventory,
+                workspace,
+                slabs,
+                origin,
+                |shared|::ExtraSupply::None,
+                Supply::Local
+            )
+    };
+    outcome
+}
+
 public machine retain_build_with_prelude<'stage, 'library>(
     source: @[u8],
     parsed: @|syntax|::ParsedText,
@@ -190,6 +227,105 @@ public machine retain_with_extra<'stage, 'library>(
         origin,
         |shared|::ExtraSupply::Present { extras: extras }
     )
+}
+
+public machine retain_with_packages_parallel<'stage, 'library>(
+    source: @[u8],
+    parsed: @|syntax|::ParsedText,
+    logical_path: @[u8],
+    prefix: @[u8],
+    inventory: @|capture|::Inventory,
+    workspace: @mutable |shared|::Workspace,
+    packages_bufs: @mutable |packages|::ClosureBuffers,
+    slabs: @mutable |hosted_pages|::PageStorage,
+    origin: Origin<'stage, 'library>
+) -> |batch|::BatchResult
+    reaches |core_wait|::WaitWake + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    blocks? retain_with_supply_parallel(source, parsed, logical_path, prefix, inventory, workspace, packages_bufs, slabs, origin, |shared|::ExtraSupply::None)
+}
+
+public machine retain_with_extra_parallel<'stage, 'library>(
+    source: @[u8],
+    parsed: @|syntax|::ParsedText,
+    logical_path: @[u8],
+    prefix: @[u8],
+    inventory: @|capture|::Inventory,
+    workspace: @mutable |shared|::Workspace,
+    packages_bufs: @mutable |packages|::ClosureBuffers,
+    slabs: @mutable |hosted_pages|::PageStorage,
+    origin: Origin<'stage, 'library>,
+    extras: @|shared|::ExtraMembers
+) -> |batch|::BatchResult
+    reaches |core_wait|::WaitWake + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    blocks? retain_with_supply_parallel(
+        source,
+        parsed,
+        logical_path,
+        prefix,
+        inventory,
+        workspace,
+        packages_bufs,
+        slabs,
+        origin,
+        |shared|::ExtraSupply::Present { extras: extras }
+    )
+}
+
+machine retain_with_supply_parallel<'stage, 'library, 'extras>(
+    source: @[u8],
+    parsed: @|syntax|::ParsedText,
+    logical_path: @[u8],
+    prefix: @[u8],
+    inventory: @|capture|::Inventory,
+    workspace: @mutable |shared|::Workspace,
+    package_buffers: @mutable |packages|::ClosureBuffers,
+    slabs: @mutable |hosted_pages|::PageStorage,
+    origin: Origin<'stage, 'library>,
+    extras: |shared|::ExtraSupply<'extras>
+) -> |batch|::BatchResult
+    reaches |core_wait|::WaitWake + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let outcome: |batch|::BatchResult = match {
+        source_origin(origin) in |shared|::Origin::Build -> blocks? retain_build(source, parsed, logical_path, prefix, inventory, workspace, slabs, origin),
+        !has_packages(origin) ->
+            blocks? retain_product_parallel(source, parsed, logical_path, prefix, inventory, workspace, slabs, origin, extras, Supply::Local),
+        _ -> {
+            let ready: bool8 = blocks? begin_product(source, logical_path, workspace, slabs, origin);
+            match {
+                !ready -> invalid_entry(workspace, slabs, |shared|::BatchCause::Entry),
+                !|services|::reserve_dynamic(@mutable workspace.packages, package_buffers, @mutable slabs.scratch.sources.requests) ->
+                    invalid_entry(workspace, slabs, |shared|::BatchCause::Packages),
+                _ ->
+                    blocks? collect_product_parallel(
+                        source,
+                        parsed,
+                        logical_path,
+                        prefix,
+                        inventory,
+                        workspace,
+                        slabs,
+                        origin,
+                        extras,
+                        Supply::Registered { buffers: package_buffers }
+                    )
+            }
+        }
+    };
+    outcome
 }
 
 machine retain_with_supply_unbound<'stage, 'library, 'extras>(
@@ -667,6 +803,314 @@ machine capture_wave(
             );
             match {
                 !(captured in |batch|::BatchResult::Complete) -> captured,
+                _ ->
+                    |shared|::scan_wave(
+                        capture.graph,
+                        workspace,
+                        @mutable slabs.additional,
+                        @mutable slabs.scratch,
+                        |hosted_pages|::slice_bytes(@slabs.product_pool),
+                        first,
+                        end
+                    )
+            }
+        }
+    };
+    outcome
+}
+
+machine retain_product_parallel<'stage, 'library, 'extras>(
+    source: @[u8],
+    parsed: @|syntax|::ParsedText,
+    logical_path: @[u8],
+    prefix: @[u8],
+    inventory: @|capture|::Inventory,
+    workspace: @mutable |shared|::Workspace,
+    slabs: @mutable |hosted_pages|::PageStorage,
+    origin: Origin<'stage, 'library>,
+    extras: |shared|::ExtraSupply<'extras>,
+    supply: Supply
+) -> |batch|::BatchResult
+    reaches |core_wait|::WaitWake + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let outcome: |batch|::BatchResult = match blocks? begin_product(source, logical_path, workspace, slabs, origin) {
+        false -> invalid_entry(workspace, slabs, |shared|::BatchCause::Entry),
+        true -> blocks? collect_product_parallel(source, parsed, logical_path, prefix, inventory, workspace, slabs, origin, extras, supply)
+    };
+    outcome
+}
+
+machine collect_product_parallel<'stage, 'library, 'extras>(
+    source: @[u8],
+    parsed: @|syntax|::ParsedText,
+    logical_path: @[u8],
+    prefix: @[u8],
+    inventory: @|capture|::Inventory,
+    workspace: @mutable |shared|::Workspace,
+    slabs: @mutable |hosted_pages|::PageStorage,
+    origin: Origin<'stage, 'library>,
+    extras: |shared|::ExtraSupply<'extras>,
+    supply: Supply
+) -> |batch|::BatchResult
+    reaches |core_wait|::WaitWake + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let selected: bool8 = match extras {
+        |shared|::ExtraSupply::None -> true,
+        |shared|::ExtraSupply::Present { extras as providers } ->
+            |shared|::reserve_providers(@mutable slabs.scratch.sources, providers, has_packages(origin), 0)
+    };
+    let empty: [|graph|::PackageKeyDigest; 0] = [];
+    let no_edges: [|graph|::PackageDependencyEdge; 0] = [];
+    let outcome: |batch|::BatchResult = match {
+        !selected -> invalid_entry(workspace, slabs, |shared|::BatchCause::PrivateRoots),
+        _ ->
+            match supply {
+                Supply::Local ->
+                    blocks? discover_product_parallel(
+                        source,
+                        parsed,
+                        logical_path,
+                        prefix,
+                        inventory,
+                        workspace,
+                        slabs,
+                        origin,
+                        supply,
+                        |shared|::ImportGraph {
+                            scope: |authored|::Scope::Standalone,
+                            packages: @empty[..],
+                            edges: @no_edges[..],
+                            aliases: ""
+                        }
+                    ),
+                Supply::Registered { buffers } -> {
+                    let keys: @[|graph|::PackageKeyDigest] = |packages|::packages_slice(buffers);
+                    let edges: @[|graph|::PackageDependencyEdge] = |packages|::edges_slice(buffers);
+                    let aliases: @[u8] = |packages|::aliases_slice(buffers);
+                    let count: u64 = workspace.packages.count;
+                    let length: u64 = workspace.packages.length;
+                    let used: u64 = workspace.packages.used;
+                    match {
+                        !|packages|::readable(@workspace.packages, buffers) || count > keys.length || length > edges.length || used > aliases.length ->
+                            invalid_entry(workspace, slabs, |shared|::BatchCause::Packages),
+                        _ ->
+                            blocks? discover_product_parallel(
+                                source,
+                                parsed,
+                                logical_path,
+                                prefix,
+                                inventory,
+                                workspace,
+                                slabs,
+                                origin,
+                                supply,
+                                |shared|::ImportGraph {
+                                    scope: |authored|::Scope::Product { root: workspace.packages.root },
+                                    packages: @keys[..count],
+                                    edges: @edges[..length],
+                                    aliases: @aliases[..used]
+                                }
+                            )
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+machine discover_product_parallel<'stage, 'library>(
+    source: @[u8],
+    parsed: @|syntax|::ParsedText,
+    logical_path: @[u8],
+    prefix: @[u8],
+    inventory: @|capture|::Inventory,
+    workspace: @mutable |shared|::Workspace,
+    slabs: @mutable |hosted_pages|::PageStorage,
+    origin: Origin<'stage, 'library>,
+    supply: Supply,
+    graph: |shared|::ImportGraph
+) -> |batch|::BatchResult
+    reaches |core_wait|::WaitWake + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let capture: ProductCapture = ProductCapture { origin: origin, supply: supply, graph: graph };
+    let private_count: u64 = slabs.scratch.sources.requests.header.local_count;
+    let outcome: |batch|::BatchResult = match !|shared|::scan_imports(source, parsed, 0, 1, graph, @mutable slabs.scratch.sources.requests, 0) {
+        true -> invalid_entry(workspace, slabs, |shared|::BatchCause::Imports),
+        false -> blocks? discover_parallel(prefix, inventory, workspace, slabs, @capture, logical_path, private_count, 0)
+    };
+    outcome
+}
+
+machine discover_parallel(
+    prefix: @[u8],
+    inventory: @|capture|::Inventory,
+    workspace: @mutable |shared|::Workspace,
+    slabs: @mutable |hosted_pages|::PageStorage,
+    capture: @ProductCapture,
+    logical_path: @[u8],
+    private_count: u64,
+    cursor: u64
+) -> |batch|::BatchResult
+    reaches |core_wait|::WaitWake + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let header: |authored|::EntryImportsHeader = slabs.scratch.sources.requests.header;
+    let limit: u64 = header.local_count;
+    let outcome: |batch|::BatchResult = match {
+        cursor > limit -> invalid_entry(workspace, slabs, |shared|::BatchCause::Incomplete),
+        cursor == limit ->
+            |shared|::finish_product(
+                source_origin(capture.origin),
+                logical_path,
+                private_count,
+                capture.graph.packages,
+                workspace,
+                @mutable slabs.additional,
+                @mutable slabs.scratch,
+                @mutable slabs.product_pool
+            ),
+        _ -> {
+            let wave: |batch|::BatchResult = blocks? capture_wave_parallel(prefix, inventory, workspace, slabs, capture, cursor, limit);
+            match wave {
+                |batch|::BatchResult::Complete { .. } ->
+                    blocks? discover_parallel(prefix, inventory, workspace, slabs, capture, logical_path, private_count, limit),
+                |batch|::BatchResult::InvalidSource -> wave,
+                |batch|::BatchResult::Refused { .. } -> wave,
+                |batch|::BatchResult::PageCapacity -> wave
+            }
+        }
+    };
+    outcome
+}
+
+machine parse_wave_parallel(
+    workspace: @mutable |shared|::Workspace,
+    additional: @mutable |batch|::ParsedSource,
+    files: @[|custody|::SourceFile],
+    header: |authored|::EntryImportsHeader,
+    pool: @[u8],
+    first: u64,
+    end: u64,
+    used: u64
+) -> |batch|::BatchResult
+    reaches |core_wait|::WaitWake + |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+{
+    let outcome: |batch|::BatchResult = match {
+        first == 0 || first > end || end > files.length || used > pool.length ->
+            |shared|::batch_failure(workspace, |shared|::BatchCause::Incomplete, first, |custody|::TextSpan { .. }, false, header),
+        first == end -> |batch|::BatchResult::Complete { count: 0 },
+        _ -> {
+            mutable invalid: u64 = first;
+            let result: |batch|::BatchResult = blocks? |parse_team|::parse_range_parallel(
+                @files[..end],
+                @pool[..used],
+                first,
+                end,
+                additional,
+                @mutable invalid
+            );
+            match result {
+                |batch|::BatchResult::InvalidSource -> {
+                    let path: |custody|::TextSpan = match invalid < files.length {
+                        true -> files[invalid].path,
+                        false -> |custody|::TextSpan { .. }
+                    };
+                    |shared|::batch_failure(workspace, |shared|::BatchCause::Page, invalid, path, false, header)
+                },
+                |batch|::BatchResult::Complete { count } ->
+                    match count == end - 1 {
+                        true -> |batch|::BatchResult::Complete { count: end - first },
+                        false -> |shared|::batch_failure(workspace, |shared|::BatchCause::Incomplete, first, |custody|::TextSpan { .. }, false, header)
+                    },
+                |batch|::BatchResult::Refused { .. } -> result,
+                |batch|::BatchResult::PageCapacity -> result
+            }
+        }
+    };
+    outcome
+}
+
+machine capture_wave_parallel(
+    prefix: @[u8],
+    inventory: @|capture|::Inventory,
+    workspace: @mutable |shared|::Workspace,
+    slabs: @mutable |hosted_pages|::PageStorage,
+    capture: @ProductCapture,
+    cursor: u64,
+    limit: u64
+) -> |batch|::BatchResult
+    reaches |core_wait|::WaitWake + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let first: u64 = cursor +| 1;
+    let end: u64 = limit +| 1;
+    let outcome: |batch|::BatchResult = match {
+        !|dynamic_buffer|::ensure_len_zeroed_in_place::<|custody|::SourceFile>(@mutable slabs.scratch.sources.files, end) || !|dynamic_buffer|::ensure_len_zeroed_in_place::<bool8>(@mutable slabs.scratch.sources.executable, limit) ->
+            |batch|::BatchResult::PageCapacity,
+        _ -> {
+            let captured: |batch|::BatchResult = blocks? read_product(
+                capture,
+                inventory,
+                prefix,
+                workspace,
+                @mutable slabs.product_pool,
+                @slabs.scratch.sources.requests,
+                |dynamic_buffer|::as_mut_slice::<|custody|::SourceFile>(@mutable slabs.scratch.sources.files),
+                |dynamic_buffer|::as_mut_slice::<bool8>(@mutable slabs.scratch.sources.executable),
+                cursor
+            );
+            match {
+                !(captured in |batch|::BatchResult::Complete) -> captured,
+                end > first && end - first >= 4u64 -> {
+                    let pool_view: @[u8] = |hosted_pages|::slice_bytes(@slabs.product_pool);
+                    let parsed: |batch|::BatchResult = blocks? parse_wave_parallel(
+                        workspace,
+                        @mutable slabs.additional,
+                        |dynamic_buffer|::as_slice::<|custody|::SourceFile>(@slabs.scratch.sources.files),
+                        slabs.scratch.sources.requests.header,
+                        pool_view,
+                        first,
+                        end,
+                        workspace.captured.used
+                    );
+                    match parsed {
+                        |batch|::BatchResult::Complete { .. } ->
+                            |shared|::scan_product_pages(
+                                capture.graph,
+                                workspace,
+                                @mutable slabs.scratch.sources,
+                                @slabs.additional,
+                                @mutable slabs.scratch.parsed,
+                                pool_view,
+                                first,
+                                end
+                            ),
+                        |batch|::BatchResult::InvalidSource -> parsed,
+                        |batch|::BatchResult::Refused { .. } -> parsed,
+                        |batch|::BatchResult::PageCapacity -> parsed
+                    }
+                },
                 _ ->
                     |shared|::scan_wave(
                         capture.graph,

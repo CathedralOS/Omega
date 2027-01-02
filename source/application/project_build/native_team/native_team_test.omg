@@ -1,0 +1,1272 @@
+use {system}/virtual_memory/pages.omg as vm_pages;
+use {system}/virtual_memory/virtual_memory.omg as memory;
+use {omega}/language/core/collections/slice.omg as slice_operations;
+use {compiler_foundation}/optimization-selections/catalog.omg;
+use {compiler_foundation}/optimization-selections/selections.omg;
+use {function_identity}/function_identity.omg;
+use {native_machine_forms}/entry.omg as publication;
+use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+use {native_optimization_unit}/graph/proof_and_graph.omg as proof;
+use {backend_target}/target_profile.omg as target_profile_mod;
+use {canonical_native_pipeline}/canonical_native_pipeline.omg as pipeline;
+use {canonical_native_pipeline}/components.omg;
+use {strip_pool}/strip_pool.omg as pool;
+use worker.omg;
+use native_team.omg as team_driver;
+
+// Hosted `native_team` determinism, reverse-completion parity, serial parity,
+// and fail-closed negative twin tests (`--compare-tests` Psi + native).
+const TEST_FN_CAP: u64 = 16u64;
+const TEST_BLK_CAP: u64 = 32u64;
+const TEST_OP_CAP: u64 = 128u64;
+const TEST_ARG_CAP: u64 = 64u64;
+const TEST_EV_CAP: u64 = 32u64;
+const TEST_IMG_CAP: u64 = 131072u64;
+const TEST_PCC_CAP: u64 = 32768u64;
+
+public data NativeTeamTestBufs {
+    input_program: |abstract_ir|::AdmittedNativeInputProgram;
+    pipeline_workspace: |pipeline|::CanonicalNativeWorkspace;
+    ad_types: [u8; 256];
+    ad_bindings: [|abstract_ir|::ScalarBinding; TEST_OP_CAP];
+    ad_args: [u32; TEST_ARG_CAP];
+    ad_ev_idx: [u32; TEST_OP_CAP];
+    ad_ev_rows: [|abstract_ir|::IntegerEvidence; TEST_EV_CAP];
+    ad_fns: [|abstract_ir|::AdmittedFunctionInput; TEST_FN_CAP];
+    ad_blks: [|abstract_ir|::AdmittedBlockInput; TEST_BLK_CAP];
+    ad_ops: [|abstract_ir|::AdmittedOpInput; TEST_OP_CAP];
+    image_1: [u8; TEST_IMG_CAP];
+    image_4: [u8; TEST_IMG_CAP];
+    image_serial: [u8; TEST_IMG_CAP];
+    pcc_text_1: [u8; TEST_PCC_CAP];
+    pcc_text_4: [u8; TEST_PCC_CAP];
+    pcc_witness_1: [u8; TEST_PCC_CAP];
+    pcc_witness_4: [u8; TEST_PCC_CAP];
+}
+
+public data NativeTeamTestFn = machine(bufs: @mutable NativeTeamTestBufs) reaches |memory|::OsPageMemory crashes? Trap;
+
+public machine with_native_team_test_bufs<const Test: NativeTeamTestFn>()
+    reaches |memory|::OsPageMemory
+    crashes? Trap
+{
+    match |vm_pages|::allocate_zeroed::<NativeTeamTestBufs>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> {
+            crash Trap;
+        },
+        |vm_pages|::ZeroedAllocation::Ready { storage as raw_bufs } -> {
+            mutable bufs_page: |vm_pages|::PageBuffer<NativeTeamTestBufs> = move raw_bufs;
+            let bufs_slice: @mutable [NativeTeamTestBufs] = |vm_pages|::as_mut_slice::<NativeTeamTestBufs>(@mutable bufs_page);
+            match bufs_slice.length >= 1u64 {
+                true -> {
+                    Test(@mutable bufs_slice[0u64]);
+                    |vm_pages|::release_plain::<NativeTeamTestBufs>(move bufs_page);
+                },
+                false -> {
+                    |vm_pages|::release_plain::<NativeTeamTestBufs>(move bufs_page);
+                    crash Trap;
+                }
+            }
+        }
+    };
+}
+
+public trait NativeTeamTests {
+    machine run(
+        bufs: @mutable NativeTeamTestBufs
+    )
+        reaches |memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine strip_opt_selections(
+) -> |selections|::OptimizationSelections {
+    let mask_no_inline: u128 = |catalog|::OPT_ALL_MASK ^ |catalog|::opt_bit(|catalog|::OPT_SELECTED_ACYCLIC_CALL_INLINING);
+    let mask_no_ipra: u128 = mask_no_inline ^ |catalog|::opt_bit(|catalog|::OPT_INTERPROCEDURAL_REGISTER_ALLOCATION);
+    |selections|::OptimizationSelections { mask: mask_no_ipra }
+}
+
+machine clear_evidence_indices(
+    indices: @mutable [u32],
+    position: u64
+)
+    requires position <= indices.length
+    terminates by indices.length - position
+{
+    match position < indices.length {
+        true -> {
+            indices[position] = 0u32;
+            clear_evidence_indices(indices, position + 1u64)
+        },
+        false -> {}
+    };
+}
+
+machine seed_eight_function_program(
+    bufs: @mutable NativeTeamTestBufs,
+    target_arch: u8,
+    selected_profile: u8,
+    unsorted_ids: bool8
+)
+    crashes? Trap
+{
+    mutable fp: [u8; 32];
+    fp[0u64] = 0x71u8;
+    fp[15u64] = 0x3du8;
+    fp[31u64] = 0x8eu8;
+    mutable bundle_fp: [u8; 32];
+    bundle_fp[0u64] = 0x2au8;
+    bundle_fp[31u64] = 0xd5u8;
+
+    let terminal_id: |function_identity|::TerminalPsiIdentity = |function_identity|::TerminalPsiIdentity { vocabulary_marker: 4u16, program_fingerprint: fp };
+    let published_entry: |publication|::PublishedEntry = |publication|::PublishedEntry { terminal: terminal_id, target_profile: selected_profile, .. };
+
+    bufs.input_program = |abstract_ir|::AdmittedNativeInputProgram {
+        target_arch: target_arch,
+        entry_machine_id: 10u64,
+        entry: |abstract_ir|::EntryInput::Published { entry: published_entry },
+        function_count: 8u64,
+        block_count: 12u64,
+        operation_count: 32u64,
+        ..
+    };
+
+    bufs.ad_types[0u64] = |abstract_ir|::SCALAR_TYPE_U64;
+    bufs.input_program.scalar_types.count = 1u64;
+
+    bufs.ad_bindings[0u64] = |abstract_ir|::ScalarBinding {
+        argument: 1u32,
+        parameter: 4u32,
+        scalar_type: |abstract_ir|::SCALAR_TYPE_U64
+    };
+    bufs.ad_bindings[1u64] = |abstract_ir|::ScalarBinding {
+        argument: 1u32,
+        parameter: 7u32,
+        scalar_type: |abstract_ir|::SCALAR_TYPE_U64
+    };
+    bufs.ad_bindings[2u64] = |abstract_ir|::ScalarBinding {
+        argument: 1u32,
+        parameter: 4u32,
+        scalar_type: |abstract_ir|::SCALAR_TYPE_U64
+    };
+    bufs.ad_bindings[3u64] = |abstract_ir|::ScalarBinding {
+        argument: 1u32,
+        parameter: 7u32,
+        scalar_type: |abstract_ir|::SCALAR_TYPE_U64
+    };
+    bufs.input_program.bindings.count = 4u64;
+
+    bufs.ad_args[0u64] = 1u32;
+    bufs.ad_args[1u64] = 3u32;
+    bufs.ad_args[2u64] = 1u32;
+    bufs.ad_args[3u64] = 2u32;
+    bufs.input_program.arguments.count = 4u64;
+    clear_evidence_indices(@mutable bufs.ad_ev_idx[..], 0u64);
+
+    // fn 10: block 0 (id 1), ops 0..5 -> calls 20 and 50
+    bufs.ad_blks[0u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 1u64,
+        operations_start: 0u32,
+        operations_len: 5u32,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        terminator_value_id: 5u32,
+        terminator_return_kind: 1u8,
+        ..
+    };
+    bufs.ad_ops[0u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        psi_machine: 10u64,
+        psi_operation: 1u64,
+        result_value_id: 1u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: 11u64,
+        ..
+    };
+    bufs.ad_ops[1u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
+        psi_machine: 10u64,
+        psi_operation: 2u64,
+        result_value_id: 2u64,
+        call_target_id: 20u64,
+        arguments: |abstract_ir|::CallArgumentSpan { start: 0u32, count: 1u32 },
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    bufs.ad_ops[2u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        psi_machine: 10u64,
+        psi_operation: 3u64,
+        result_value_id: 3u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: 7u64,
+        ..
+    };
+    bufs.ad_ops[3u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
+        psi_machine: 10u64,
+        psi_operation: 4u64,
+        result_value_id: 4u64,
+        call_target_id: 50u64,
+        arguments: |abstract_ir|::CallArgumentSpan { start: 1u32, count: 1u32 },
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    bufs.ad_ops[4u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_ADD,
+        psi_machine: 10u64,
+        psi_operation: 5u64,
+        obligation: 101u64,
+        result_value_id: 5u64,
+        left_value_id: 2u64,
+        right_value_id: 4u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        overflow_policy: 1u8,
+        ..
+    };
+
+    // fn 20: block 1 (id 2), ops 5..9 -> calls 30 and 40
+    bufs.ad_blks[1u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 2u64,
+        operations_start: 5u32,
+        operations_len: 4u32,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        terminator_value_id: 5u32,
+        terminator_return_kind: 1u8,
+        ..
+    };
+    bufs.ad_ops[5u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
+        psi_machine: 20u64,
+        psi_operation: 1u64,
+        result_value_id: 2u64,
+        call_target_id: 30u64,
+        arguments: |abstract_ir|::CallArgumentSpan { start: 2u32, count: 1u32 },
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    bufs.ad_ops[6u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
+        psi_machine: 20u64,
+        psi_operation: 2u64,
+        result_value_id: 3u64,
+        call_target_id: 40u64,
+        arguments: |abstract_ir|::CallArgumentSpan { start: 3u32, count: 1u32 },
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    bufs.ad_ops[7u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        psi_machine: 20u64,
+        psi_operation: 3u64,
+        result_value_id: 4u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: 3u64,
+        ..
+    };
+    bufs.ad_ops[8u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_ADD,
+        psi_machine: 20u64,
+        psi_operation: 4u64,
+        result_value_id: 5u64,
+        left_value_id: 3u64,
+        right_value_id: 4u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        overflow_policy: 0u8,
+        ..
+    };
+
+    // fn 30: 3-block branching CFG (blocks 2..5, ops 9..15)
+    bufs.ad_blks[2u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 3u64,
+        operations_start: 9u32,
+        operations_len: 2u32,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_BRANCH,
+        terminator_value_id: 3u32,
+        terminator_return_kind: 0u8,
+        true_target_block: 4u64,
+        false_target_block: 5u64,
+        scalar_edges: |abstract_ir|::ScalarSuccessors {
+            taken: |abstract_ir|::ScalarEdge { start: 0u32, count: 1u32 },
+            other: |abstract_ir|::ScalarEdge { start: 1u32, count: 1u32 }
+        },
+        ..
+    };
+    bufs.ad_ops[9u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        psi_machine: 30u64,
+        psi_operation: 1u64,
+        result_value_id: 2u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: 50u64,
+        ..
+    };
+    bufs.ad_ops[10u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_COMPARE,
+        psi_machine: 30u64,
+        psi_operation: 2u64,
+        result_value_id: 3u64,
+        left_value_id: 1u64,
+        right_value_id: 2u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        comparison: |abstract_ir|::ScalarComparison {
+            predicate: |abstract_ir|::COMPARE_LESS_THAN,
+            left_type: |abstract_ir|::SCALAR_TYPE_U64,
+            right_type: |abstract_ir|::SCALAR_TYPE_U64
+        },
+        ..
+    };
+    bufs.ad_blks[3u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 4u64,
+        scalar_param_count: 1u64,
+        operations_start: 11u32,
+        operations_len: 2u32,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        terminator_value_id: 6u32,
+        terminator_return_kind: 1u8,
+        ..
+    };
+    bufs.ad_ops[11u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        psi_machine: 30u64,
+        psi_operation: 3u64,
+        result_value_id: 5u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: 13u64,
+        ..
+    };
+    bufs.ad_ops[12u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_ADD,
+        psi_machine: 30u64,
+        psi_operation: 4u64,
+        result_value_id: 6u64,
+        left_value_id: 4u64,
+        right_value_id: 5u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        overflow_policy: 0u8,
+        ..
+    };
+    bufs.ad_blks[4u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 5u64,
+        scalar_param_count: 1u64,
+        operations_start: 13u32,
+        operations_len: 2u32,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        terminator_value_id: 9u32,
+        terminator_return_kind: 1u8,
+        ..
+    };
+    bufs.ad_ops[13u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        psi_machine: 30u64,
+        psi_operation: 5u64,
+        result_value_id: 8u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: 29u64,
+        ..
+    };
+    bufs.ad_ops[14u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_ADD,
+        psi_machine: 30u64,
+        psi_operation: 6u64,
+        result_value_id: 9u64,
+        left_value_id: 7u64,
+        right_value_id: 8u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        overflow_policy: 0u8,
+        ..
+    };
+
+    // fn 40: block 5 (id 6), ops 15..19
+    bufs.ad_blks[5u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 6u64,
+        operations_start: 15u32,
+        operations_len: 4u32,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        terminator_value_id: 5u32,
+        terminator_return_kind: 1u8,
+        ..
+    };
+    bufs.ad_ops[15u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        psi_machine: 40u64,
+        psi_operation: 1u64,
+        result_value_id: 2u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: 15u64,
+        ..
+    };
+    bufs.ad_ops[16u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_BIT_XOR,
+        psi_machine: 40u64,
+        psi_operation: 2u64,
+        result_value_id: 3u64,
+        left_value_id: 1u64,
+        right_value_id: 2u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    bufs.ad_ops[17u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        psi_machine: 40u64,
+        psi_operation: 3u64,
+        result_value_id: 4u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: 1u64,
+        ..
+    };
+    bufs.ad_ops[18u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_ADD,
+        psi_machine: 40u64,
+        psi_operation: 4u64,
+        obligation: 104u64,
+        result_value_id: 5u64,
+        left_value_id: 3u64,
+        right_value_id: 4u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        overflow_policy: 1u8,
+        ..
+    };
+
+    // fn 50: block 6 (id 7), ops 19..23 -> calls 60 and 70
+    bufs.ad_blks[6u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 7u64,
+        operations_start: 19u32,
+        operations_len: 4u32,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        terminator_value_id: 5u32,
+        terminator_return_kind: 1u8,
+        ..
+    };
+    bufs.ad_ops[19u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
+        psi_machine: 50u64,
+        psi_operation: 1u64,
+        result_value_id: 2u64,
+        call_target_id: 60u64,
+        arguments: |abstract_ir|::CallArgumentSpan { start: 2u32, count: 1u32 },
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    bufs.ad_ops[20u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
+        psi_machine: 50u64,
+        psi_operation: 2u64,
+        result_value_id: 3u64,
+        call_target_id: 70u64,
+        arguments: |abstract_ir|::CallArgumentSpan { start: 3u32, count: 1u32 },
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    bufs.ad_ops[21u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        psi_machine: 50u64,
+        psi_operation: 3u64,
+        result_value_id: 4u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: 2u64,
+        ..
+    };
+    bufs.ad_ops[22u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_ADD,
+        psi_machine: 50u64,
+        psi_operation: 4u64,
+        result_value_id: 5u64,
+        left_value_id: 3u64,
+        right_value_id: 4u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        overflow_policy: 0u8,
+        ..
+    };
+
+    // fn 60: block 7 (id 8), ops 23..26 -> (p1 + p1) + 5
+    bufs.ad_blks[7u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 8u64,
+        operations_start: 23u32,
+        operations_len: 3u32,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        terminator_value_id: 4u32,
+        terminator_return_kind: 1u8,
+        ..
+    };
+    bufs.ad_ops[23u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_ADD,
+        psi_machine: 60u64,
+        psi_operation: 1u64,
+        result_value_id: 2u64,
+        left_value_id: 1u64,
+        right_value_id: 1u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        overflow_policy: 0u8,
+        ..
+    };
+    bufs.ad_ops[24u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        psi_machine: 60u64,
+        psi_operation: 2u64,
+        result_value_id: 3u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: 5u64,
+        ..
+    };
+    bufs.ad_ops[25u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_ADD,
+        psi_machine: 60u64,
+        psi_operation: 3u64,
+        result_value_id: 4u64,
+        left_value_id: 2u64,
+        right_value_id: 3u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        overflow_policy: 0u8,
+        ..
+    };
+
+    // fn 70: block 8 (id 9), ops 26..29 -> calls 80 + 9
+    bufs.ad_blks[8u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 9u64,
+        operations_start: 26u32,
+        operations_len: 3u32,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        terminator_value_id: 4u32,
+        terminator_return_kind: 1u8,
+        ..
+    };
+    bufs.ad_ops[26u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
+        psi_machine: 70u64,
+        psi_operation: 1u64,
+        result_value_id: 2u64,
+        call_target_id: 80u64,
+        arguments: |abstract_ir|::CallArgumentSpan { start: 2u32, count: 1u32 },
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    bufs.ad_ops[27u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        psi_machine: 70u64,
+        psi_operation: 2u64,
+        result_value_id: 3u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: 9u64,
+        ..
+    };
+    bufs.ad_ops[28u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_ADD,
+        psi_machine: 70u64,
+        psi_operation: 3u64,
+        obligation: 107u64,
+        result_value_id: 4u64,
+        left_value_id: 2u64,
+        right_value_id: 3u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        overflow_policy: 1u8,
+        ..
+    };
+
+    // fn 80: 3-block branching CFG (blocks 9..12, ops 29..32)
+    bufs.ad_blks[9u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 10u64,
+        operations_start: 29u32,
+        operations_len: 2u32,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_BRANCH,
+        terminator_value_id: 3u32,
+        terminator_return_kind: 0u8,
+        true_target_block: 11u64,
+        false_target_block: 12u64,
+        scalar_edges: |abstract_ir|::ScalarSuccessors {
+            taken: |abstract_ir|::ScalarEdge { start: 2u32, count: 1u32 },
+            other: |abstract_ir|::ScalarEdge { start: 3u32, count: 1u32 }
+        },
+        ..
+    };
+    bufs.ad_ops[29u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        psi_machine: 80u64,
+        psi_operation: 1u64,
+        result_value_id: 2u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: 100u64,
+        ..
+    };
+    bufs.ad_ops[30u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_COMPARE,
+        psi_machine: 80u64,
+        psi_operation: 2u64,
+        result_value_id: 3u64,
+        left_value_id: 1u64,
+        right_value_id: 2u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        comparison: |abstract_ir|::ScalarComparison {
+            predicate: |abstract_ir|::COMPARE_LESS_THAN,
+            left_type: |abstract_ir|::SCALAR_TYPE_U64,
+            right_type: |abstract_ir|::SCALAR_TYPE_U64
+        },
+        ..
+    };
+    bufs.ad_blks[10u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 11u64,
+        scalar_param_count: 1u64,
+        operations_start: 31u32,
+        operations_len: 1u32,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        terminator_value_id: 5u32,
+        terminator_return_kind: 1u8,
+        ..
+    };
+    bufs.ad_ops[31u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_ADD,
+        psi_machine: 80u64,
+        psi_operation: 3u64,
+        result_value_id: 5u64,
+        left_value_id: 4u64,
+        right_value_id: 4u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        overflow_policy: 0u8,
+        ..
+    };
+    bufs.ad_blks[11u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 12u64,
+        scalar_param_count: 1u64,
+        operations_start: 31u32,
+        operations_len: 0u32,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        terminator_value_id: 7u32,
+        terminator_return_kind: 1u8,
+        ..
+    };
+
+    let fact_10: |proof|::AcceptedObligationFactRecord = |proof|::checked_integer_fact(terminal_id, bundle_fp, 10u64, 5u64, 101u64);
+    let fact_40: |proof|::AcceptedObligationFactRecord = |proof|::checked_integer_fact(terminal_id, bundle_fp, 40u64, 4u64, 104u64);
+    let fact_70: |proof|::AcceptedObligationFactRecord = |proof|::checked_integer_fact(terminal_id, bundle_fp, 70u64, 3u64, 107u64);
+    require_ok(|abstract_ir|::set_integer_evidence(
+        @mutable bufs.input_program,
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        4u64,
+        |abstract_ir|::IntegerEvidence { proof_bundle_fp: bundle_fp, identity: fact_10.identity }
+    ));
+    require_ok(|abstract_ir|::set_integer_evidence(
+        @mutable bufs.input_program,
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        18u64,
+        |abstract_ir|::IntegerEvidence { proof_bundle_fp: bundle_fp, identity: fact_40.identity }
+    ));
+    require_ok(|abstract_ir|::set_integer_evidence(
+        @mutable bufs.input_program,
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        28u64,
+        |abstract_ir|::IntegerEvidence { proof_bundle_fp: bundle_fp, identity: fact_70.identity }
+    ));
+
+    let fn10: |abstract_ir|::AdmittedFunctionInput = |abstract_ir|::AdmittedFunctionInput {
+        machine_id: 10u64,
+        entry_block_id: 1u64,
+        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+        parameter_types: |abstract_ir|::scalar_type_span(0u32, 0u32),
+        result_kind: 1u8,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        blocks_start: 0u64,
+        blocks_len: 1u64,
+        ..
+    };
+    let fn20: |abstract_ir|::AdmittedFunctionInput = |abstract_ir|::AdmittedFunctionInput {
+        machine_id: 20u64,
+        entry_block_id: 2u64,
+        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+        parameter_types: |abstract_ir|::scalar_type_span(0u32, 1u32),
+        result_kind: 1u8,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        blocks_start: 1u64,
+        blocks_len: 1u64,
+        ..
+    };
+    let fn30: |abstract_ir|::AdmittedFunctionInput = |abstract_ir|::AdmittedFunctionInput {
+        machine_id: 30u64,
+        entry_block_id: 3u64,
+        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+        parameter_types: |abstract_ir|::scalar_type_span(0u32, 1u32),
+        result_kind: 1u8,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        blocks_start: 2u64,
+        blocks_len: 3u64,
+        ..
+    };
+    let fn40: |abstract_ir|::AdmittedFunctionInput = |abstract_ir|::AdmittedFunctionInput {
+        machine_id: 40u64,
+        entry_block_id: 6u64,
+        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+        parameter_types: |abstract_ir|::scalar_type_span(0u32, 1u32),
+        result_kind: 1u8,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        blocks_start: 5u64,
+        blocks_len: 1u64,
+        ..
+    };
+    let fn50: |abstract_ir|::AdmittedFunctionInput = |abstract_ir|::AdmittedFunctionInput {
+        machine_id: 50u64,
+        entry_block_id: 7u64,
+        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+        parameter_types: |abstract_ir|::scalar_type_span(0u32, 1u32),
+        result_kind: 1u8,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        blocks_start: 6u64,
+        blocks_len: 1u64,
+        ..
+    };
+    let fn60: |abstract_ir|::AdmittedFunctionInput = |abstract_ir|::AdmittedFunctionInput {
+        machine_id: 60u64,
+        entry_block_id: 8u64,
+        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+        parameter_types: |abstract_ir|::scalar_type_span(0u32, 1u32),
+        result_kind: 1u8,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        blocks_start: 7u64,
+        blocks_len: 1u64,
+        ..
+    };
+    let fn70: |abstract_ir|::AdmittedFunctionInput = |abstract_ir|::AdmittedFunctionInput {
+        machine_id: 70u64,
+        entry_block_id: 9u64,
+        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+        parameter_types: |abstract_ir|::scalar_type_span(0u32, 1u32),
+        result_kind: 1u8,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        blocks_start: 8u64,
+        blocks_len: 1u64,
+        ..
+    };
+    let fn80: |abstract_ir|::AdmittedFunctionInput = |abstract_ir|::AdmittedFunctionInput {
+        machine_id: 80u64,
+        entry_block_id: 10u64,
+        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+        parameter_types: |abstract_ir|::scalar_type_span(0u32, 1u32),
+        result_kind: 1u8,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        blocks_start: 9u64,
+        blocks_len: 3u64,
+        ..
+    };
+
+    match unsorted_ids {
+        false -> {
+            bufs.ad_fns[0u64] = fn10;
+            bufs.ad_fns[1u64] = fn20;
+            bufs.ad_fns[2u64] = fn30;
+            bufs.ad_fns[3u64] = fn40;
+            bufs.ad_fns[4u64] = fn50;
+            bufs.ad_fns[5u64] = fn60;
+            bufs.ad_fns[6u64] = fn70;
+            bufs.ad_fns[7u64] = fn80;
+        },
+        true -> {
+            bufs.ad_fns[0u64] = fn80;
+            bufs.ad_fns[1u64] = fn30;
+            bufs.ad_fns[2u64] = fn60;
+            bufs.ad_fns[3u64] = fn10;
+            bufs.ad_fns[4u64] = fn50;
+            bufs.ad_fns[5u64] = fn20;
+            bufs.ad_fns[6u64] = fn70;
+            bufs.ad_fns[7u64] = fn40;
+        }
+    };
+}
+
+// Runs `native_team` workers (1 strip or 4 strips in reverse completion order
+// `3 -> 2 -> 1 -> 0`) through `worker::run_strip_worker` and merges through
+// `team_driver::reduce_native_strips` -> `finalize_native_strip_merge`.
+machine run_team_strips(
+    bufs: @mutable NativeTeamTestBufs,
+    selected_profile: u8,
+    strip_count: u64,
+    write_slot_1: bool8
+) -> |pipeline|::CanonicalNativeResult
+    reaches |memory|::OsPageMemory
+    crashes? Trap
+{
+    let empty_literals: [u8; 0] = [];
+    let empty_imports: [|publication|::ExternalImportEntry; 0] = [];
+    let empty_names: [u8; 0] = [];
+    let empty_params: [u8; 0] = [];
+    let selections: |selections|::OptimizationSelections = strip_opt_selections();
+
+    let plan_outcome: |pipeline|::NativeStripPlanOutcome = |pipeline|::prepare_native_strip_plan(
+        @bufs.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        selected_profile,
+        selections
+    );
+    let plan: |pipeline|::NativeStripPlan = match move plan_outcome {
+        |pipeline|::NativeStripPlanOutcome::Failed { .. } -> {
+            crash Trap;
+        },
+        |pipeline|::NativeStripPlanOutcome::Ready { plan as ready_plan } -> move ready_plan
+    };
+    let fn_count: u64 = |pipeline|::strip_plan_function_count(@plan);
+    require_ok(fn_count > 0u64);
+    let workers: u64 = |pool|::clamp_workers(strip_count, fn_count);
+    mutable starts: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable counts: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    |pool|::fill_ranges(@mutable starts, @mutable counts, workers, fn_count / workers, fn_count % workers, 0u64, 0u64);
+
+    let team_outcome: |team_driver|::TeamAllocation = |team_driver|::create_team(@plan, counts[0]);
+    mutable team: |team_driver|::Team = match move team_outcome {
+        |team_driver|::TeamAllocation::Failed -> {
+            |pipeline|::release_native_strip_plan(move plan);
+            crash Trap;
+        },
+        |team_driver|::TeamAllocation::Ready { team as ready_team } -> move ready_team
+    };
+
+    // Execute strips in reverse completion order (`3 -> 2 -> 1 -> 0`) to prove
+    // merge determinism is independent of thread scheduling order.
+    mutable res3: |pipeline|::NativeStripResult = |worker|::empty_strip_result();
+    match workers >= 4u64 {
+        true -> {
+            mutable slot3: |worker|::StripWorkerSlot<'_> = |worker|::StripWorkerSlot {
+                plan: @plan,
+                literal_bytes: @empty_literals[..],
+                input: @bufs.input_program,
+                import_entries: @empty_imports[..],
+                import_names: @empty_names[..],
+                import_params: @empty_params[..],
+                admitted_types: @bufs.ad_types[..],
+                admitted_bindings: @bufs.ad_bindings[..],
+                admitted_arguments: @bufs.ad_args[..],
+                admitted_evidence_index: @bufs.ad_ev_idx[..],
+                admitted_evidence_rows: @bufs.ad_ev_rows[..],
+                admitted_functions: @bufs.ad_fns[..],
+                admitted_blocks: @bufs.ad_blks[..],
+                admitted_operations: @bufs.ad_ops[..],
+                worker: @mutable team.fourth,
+                first_fn: starts[3],
+                end_fn: starts[3] +| counts[3],
+                result: |worker|::empty_strip_result()
+            };
+            |worker|::run_strip_worker(@mutable slot3);
+            res3 = slot3.result;
+        },
+        false -> {}
+    };
+    mutable res2: |pipeline|::NativeStripResult = |worker|::empty_strip_result();
+    match workers >= 3u64 {
+        true -> {
+            mutable slot2: |worker|::StripWorkerSlot<'_> = |worker|::StripWorkerSlot {
+                plan: @plan,
+                literal_bytes: @empty_literals[..],
+                input: @bufs.input_program,
+                import_entries: @empty_imports[..],
+                import_names: @empty_names[..],
+                import_params: @empty_params[..],
+                admitted_types: @bufs.ad_types[..],
+                admitted_bindings: @bufs.ad_bindings[..],
+                admitted_arguments: @bufs.ad_args[..],
+                admitted_evidence_index: @bufs.ad_ev_idx[..],
+                admitted_evidence_rows: @bufs.ad_ev_rows[..],
+                admitted_functions: @bufs.ad_fns[..],
+                admitted_blocks: @bufs.ad_blks[..],
+                admitted_operations: @bufs.ad_ops[..],
+                worker: @mutable team.third,
+                first_fn: starts[2],
+                end_fn: starts[2] +| counts[2],
+                result: |worker|::empty_strip_result()
+            };
+            |worker|::run_strip_worker(@mutable slot2);
+            res2 = slot2.result;
+        },
+        false -> {}
+    };
+    mutable res1: |pipeline|::NativeStripResult = |worker|::empty_strip_result();
+    match workers >= 2u64 {
+        true -> {
+            mutable slot1: |worker|::StripWorkerSlot<'_> = |worker|::StripWorkerSlot {
+                plan: @plan,
+                literal_bytes: @empty_literals[..],
+                input: @bufs.input_program,
+                import_entries: @empty_imports[..],
+                import_names: @empty_names[..],
+                import_params: @empty_params[..],
+                admitted_types: @bufs.ad_types[..],
+                admitted_bindings: @bufs.ad_bindings[..],
+                admitted_arguments: @bufs.ad_args[..],
+                admitted_evidence_index: @bufs.ad_ev_idx[..],
+                admitted_evidence_rows: @bufs.ad_ev_rows[..],
+                admitted_functions: @bufs.ad_fns[..],
+                admitted_blocks: @bufs.ad_blks[..],
+                admitted_operations: @bufs.ad_ops[..],
+                worker: @mutable team.second,
+                first_fn: starts[1],
+                end_fn: starts[1] +| counts[1],
+                result: |worker|::empty_strip_result()
+            };
+            |worker|::run_strip_worker(@mutable slot1);
+            res1 = slot1.result;
+        },
+        false -> {}
+    };
+    mutable slot0: |worker|::StripWorkerSlot<'_> = |worker|::StripWorkerSlot {
+        plan: @plan,
+        literal_bytes: @empty_literals[..],
+        input: @bufs.input_program,
+        import_entries: @empty_imports[..],
+        import_names: @empty_names[..],
+        import_params: @empty_params[..],
+        admitted_types: @bufs.ad_types[..],
+        admitted_bindings: @bufs.ad_bindings[..],
+        admitted_arguments: @bufs.ad_args[..],
+        admitted_evidence_index: @bufs.ad_ev_idx[..],
+        admitted_evidence_rows: @bufs.ad_ev_rows[..],
+        admitted_functions: @bufs.ad_fns[..],
+        admitted_blocks: @bufs.ad_blks[..],
+        admitted_operations: @bufs.ad_ops[..],
+        worker: @mutable team.first,
+        first_fn: starts[0],
+        end_fn: starts[0] +| counts[0],
+        result: |worker|::empty_strip_result()
+    };
+    |worker|::run_strip_worker(@mutable slot0);
+    let res0: |pipeline|::NativeStripResult = slot0.result;
+
+    let merger_outcome: |pipeline|::NativeStripMergerOutcome = |pipeline|::create_native_strip_merger(@plan);
+    mutable merger: |pipeline|::NativeStripMerger = match move merger_outcome {
+        |pipeline|::NativeStripMergerOutcome::Failed { .. } -> {
+            |team_driver|::release_team(move team);
+            |pipeline|::release_native_strip_plan(move plan);
+            crash Trap;
+        },
+        |pipeline|::NativeStripMergerOutcome::Ready { merger as ready_merger } -> move ready_merger
+    };
+
+    let absorbed: |pipeline|::NativeStripAbsorbOutcome = |team_driver|::reduce_native_strips(
+        @mutable merger,
+        @plan,
+        @team,
+        counts[0],
+        res0,
+        counts[1],
+        res1,
+        counts[2],
+        res2,
+        counts[3],
+        res3,
+        workers
+    );
+    require_ok(absorbed.ok && absorbed.merged_functions == fn_count);
+    |team_driver|::release_team(move team);
+
+    let finalized: |pipeline|::CanonicalNativeResult = match write_slot_1 {
+        true ->
+            |pipeline|::finalize_native_strip_merge(
+                move merger,
+                @plan,
+                @empty_literals[..],
+                @bufs.input_program,
+                @empty_imports[..],
+                @empty_names[..],
+                @empty_params[..],
+                @bufs.ad_bindings[..],
+                @bufs.ad_fns[..],
+                @bufs.ad_blks[..],
+                @bufs.ad_ops[..],
+                @mutable bufs.pipeline_workspace,
+                @mutable bufs.image_1[..],
+                @mutable bufs.pcc_text_1[..],
+                @mutable bufs.pcc_witness_1[..]
+            ),
+        false ->
+            |pipeline|::finalize_native_strip_merge(
+                move merger,
+                @plan,
+                @empty_literals[..],
+                @bufs.input_program,
+                @empty_imports[..],
+                @empty_names[..],
+                @empty_params[..],
+                @bufs.ad_bindings[..],
+                @bufs.ad_fns[..],
+                @bufs.ad_blks[..],
+                @bufs.ad_ops[..],
+                @mutable bufs.pipeline_workspace,
+                @mutable bufs.image_4[..],
+                @mutable bufs.pcc_text_4[..],
+                @mutable bufs.pcc_witness_4[..]
+            )
+    };
+    |pipeline|::release_native_strip_plan(move plan);
+    finalized
+}
+
+machine verify_1_vs_4_strip_parity_for_profile(
+    bufs: @mutable NativeTeamTestBufs,
+    target_arch: u8,
+    selected_profile: u8
+)
+    reaches |memory|::OsPageMemory
+    crashes? Trap
+{
+    seed_eight_function_program(bufs, target_arch, selected_profile, true);
+    let res1: |pipeline|::CanonicalNativeResult = run_team_strips(bufs, selected_profile, 1u64, true);
+    let res4: |pipeline|::CanonicalNativeResult = run_team_strips(bufs, selected_profile, 4u64, false);
+    require_ok(res1.admitted && res4.admitted);
+    require_ok(res1.image_byte_length > 0u64 && res1.image_byte_length == res4.image_byte_length && res1.image_byte_length <= TEST_IMG_CAP);
+    require_ok(res1.pcc_text_byte_length > 0u64 && res1.pcc_text_byte_length == res4.pcc_text_byte_length && res1.pcc_text_byte_length <= TEST_PCC_CAP);
+    require_ok(res1.pcc_witness_byte_length > 0u64 && res1.pcc_witness_byte_length == res4.pcc_witness_byte_length && res1.pcc_witness_byte_length <= TEST_PCC_CAP);
+    require_ok(|slice_operations|::bytes_equal(@bufs.image_1[..res1.image_byte_length], @bufs.image_4[..res4.image_byte_length]));
+    require_ok(|slice_operations|::bytes_equal(@bufs.pcc_text_1[..res1.pcc_text_byte_length], @bufs.pcc_text_4[..res4.pcc_text_byte_length]));
+    require_ok(|slice_operations|::bytes_equal(@bufs.pcc_witness_1[..res1.pcc_witness_byte_length], @bufs.pcc_witness_4[..res4.pcc_witness_byte_length]));
+    require_ok(|pipeline|::verify_native_executable(res1, @bufs.pcc_text_1[..res1.pcc_text_byte_length], @bufs.image_1[..]));
+    require_ok(|pipeline|::verify_native_executable(res4, @bufs.pcc_text_4[..res4.pcc_text_byte_length], @bufs.image_4[..]));
+}
+
+machine verify_serial_parity_linux_x64(
+    bufs: @mutable NativeTeamTestBufs
+)
+    reaches |memory|::OsPageMemory
+    crashes? Trap
+{
+    let empty_literals: [u8; 0] = [];
+    seed_eight_function_program(bufs, |abstract_ir|::TARGET_ARCH_X86_64, |target_profile_mod|::PROFILE_LINUX_X64, false);
+
+    let serial_res: |pipeline|::CanonicalNativeResult = |pipeline|::compile_product(
+        |components|::Request::Executable { identifier: "" },
+        @empty_literals[..],
+        @mutable bufs.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        strip_opt_selections(),
+        @mutable bufs.pipeline_workspace,
+        @mutable bufs.image_serial[..]
+    );
+    let strip4_res: |pipeline|::CanonicalNativeResult = run_team_strips(bufs, |target_profile_mod|::PROFILE_LINUX_X64, 4u64, false);
+    require_ok(serial_res.admitted && strip4_res.admitted);
+    require_ok(serial_res.image_byte_length > 0u64 && serial_res.image_byte_length == strip4_res.image_byte_length && serial_res.image_byte_length <= TEST_IMG_CAP);
+    require_ok(|slice_operations|::bytes_equal(@bufs.image_serial[..serial_res.image_byte_length], @bufs.image_4[..strip4_res.image_byte_length]));
+}
+
+// Negative twin: failed strip in `reduce_native_strips` fails closed with the
+// earliest failing strip's diagnostic, and unsupported profiles fail closed.
+machine verify_fail_closed_negatives(
+    bufs: @mutable NativeTeamTestBufs
+)
+    reaches |memory|::OsPageMemory
+    crashes? Trap
+{
+    seed_eight_function_program(bufs, |abstract_ir|::TARGET_ARCH_X86_64, |target_profile_mod|::PROFILE_LINUX_X64, true);
+
+    // 1. Unsupported Wasm profile refused fail-closed.
+    let wasm_plan: |pipeline|::NativeStripPlanOutcome = |pipeline|::prepare_native_strip_plan(
+        @bufs.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        |target_profile_mod|::PROFILE_WASM32_WASI_P2,
+        strip_opt_selections()
+    );
+    match move wasm_plan {
+        |pipeline|::NativeStripPlanOutcome::Failed { .. } -> {},
+        |pipeline|::NativeStripPlanOutcome::Ready { plan as unexpected } -> {
+            |pipeline|::release_native_strip_plan(move unexpected);
+            crash Trap;
+        }
+    };
+
+    // 2. Failed strip 1 beats failed strip 3 deterministically in `reduce_native_strips`.
+    let plan_outcome: |pipeline|::NativeStripPlanOutcome = |pipeline|::prepare_native_strip_plan(
+        @bufs.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        strip_opt_selections()
+    );
+    let plan: |pipeline|::NativeStripPlan = match move plan_outcome {
+        |pipeline|::NativeStripPlanOutcome::Failed { .. } -> {
+            crash Trap;
+        },
+        |pipeline|::NativeStripPlanOutcome::Ready { plan as ready_plan } -> move ready_plan
+    };
+    let team_outcome: |team_driver|::TeamAllocation = |team_driver|::create_team(@plan, 2u64);
+    mutable team: |team_driver|::Team = match move team_outcome {
+        |team_driver|::TeamAllocation::Failed -> {
+            |pipeline|::release_native_strip_plan(move plan);
+            crash Trap;
+        },
+        |team_driver|::TeamAllocation::Ready { team as ready_team } -> move ready_team
+    };
+    let empty_literals: [u8; 0] = [];
+    let empty_imports: [|publication|::ExternalImportEntry; 0] = [];
+    let empty_names: [u8; 0] = [];
+    let empty_params: [u8; 0] = [];
+    mutable slot0: |worker|::StripWorkerSlot<'_> = |worker|::StripWorkerSlot {
+        plan: @plan,
+        literal_bytes: @empty_literals[..],
+        input: @bufs.input_program,
+        import_entries: @empty_imports[..],
+        import_names: @empty_names[..],
+        import_params: @empty_params[..],
+        admitted_types: @bufs.ad_types[..],
+        admitted_bindings: @bufs.ad_bindings[..],
+        admitted_arguments: @bufs.ad_args[..],
+        admitted_evidence_index: @bufs.ad_ev_idx[..],
+        admitted_evidence_rows: @bufs.ad_ev_rows[..],
+        admitted_functions: @bufs.ad_fns[..],
+        admitted_blocks: @bufs.ad_blks[..],
+        admitted_operations: @bufs.ad_ops[..],
+        worker: @mutable team.first,
+        first_fn: 0u64,
+        end_fn: 2u64,
+        result: |worker|::empty_strip_result()
+    };
+    |worker|::run_strip_worker(@mutable slot0);
+    let res0: |pipeline|::NativeStripResult = slot0.result;
+
+    let fail_strip1: |pipeline|::NativeStripResult = |pipeline|::NativeStripResult {
+        ok: false,
+        failed_stage: |pipeline|::STAGE_SELECT,
+        status_code: 777u32,
+        refusal_site: 2u64,
+        compiled_functions: 0u64,
+        totals: |pipeline|::NativeStripTotals { .. }
+    };
+    let fail_strip3: |pipeline|::NativeStripResult = |pipeline|::NativeStripResult {
+        ok: false,
+        failed_stage: |pipeline|::STAGE_EMIT,
+        status_code: 999u32,
+        refusal_site: 6u64,
+        compiled_functions: 0u64,
+        totals: |pipeline|::NativeStripTotals { .. }
+    };
+
+    let merger_outcome: |pipeline|::NativeStripMergerOutcome = |pipeline|::create_native_strip_merger(@plan);
+    mutable merger: |pipeline|::NativeStripMerger = match move merger_outcome {
+        |pipeline|::NativeStripMergerOutcome::Failed { .. } -> {
+            |team_driver|::release_team(move team);
+            |pipeline|::release_native_strip_plan(move plan);
+            crash Trap;
+        },
+        |pipeline|::NativeStripMergerOutcome::Ready { merger as ready_merger } -> move ready_merger
+    };
+    let absorbed: |pipeline|::NativeStripAbsorbOutcome = |team_driver|::reduce_native_strips(
+        @mutable merger,
+        @plan,
+        @team,
+        2u64,
+        res0,
+        2u64,
+        fail_strip1,
+        2u64,
+        fail_strip3,
+        2u64,
+        fail_strip3,
+        4u64
+    );
+    require_ok(!absorbed.ok && absorbed.failed_stage == |pipeline|::STAGE_SELECT && absorbed.status_code == 777u32 && absorbed.refusal_site == 2u64);
+    |pipeline|::release_native_strip_merger(move merger);
+    |team_driver|::release_team(move team);
+    |pipeline|::release_native_strip_plan(move plan);
+}
+
+machine test_native_team_1_vs_4_strip_and_serial_parity(
+    bufs: @mutable NativeTeamTestBufs
+)
+    satisfies NativeTeamTests::run
+    reaches |memory|::OsPageMemory
+    crashes? Trap
+{
+    verify_1_vs_4_strip_parity_for_profile(bufs, |abstract_ir|::TARGET_ARCH_X86_64, |target_profile_mod|::PROFILE_LINUX_X64);
+    verify_1_vs_4_strip_parity_for_profile(bufs, |abstract_ir|::TARGET_ARCH_X86_64, |target_profile_mod|::PROFILE_WINDOWS_X64);
+    verify_1_vs_4_strip_parity_for_profile(bufs, |abstract_ir|::TARGET_ARCH_AARCH64, |target_profile_mod|::PROFILE_MACOS_ARM64);
+    verify_serial_parity_linux_x64(bufs);
+}
+
+machine test_native_team_fail_closed_negatives(
+    bufs: @mutable NativeTeamTestBufs
+)
+    satisfies NativeTeamTests::run
+    reaches |memory|::OsPageMemory
+    crashes? Trap
+{
+    verify_fail_closed_negatives(bufs);
+}

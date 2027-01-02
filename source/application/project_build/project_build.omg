@@ -1725,13 +1725,13 @@ machine resolve_product<'stage, 'library, 'children, 'build>(
     extras: @mutable |build_sources|::ExtraMembers,
     remaining: u64
 ) -> |plan_core|::ProductResolution
-    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    reaches |core_wait|::WaitWake + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort
 {
-    let captured: |batch|::BatchResult = blocks? |hosted_sources|::retain_with_extra(
+    let captured: |batch|::BatchResult = blocks? |hosted_sources|::retain_with_extra_parallel(
         source,
         parsed,
         logical_path,
@@ -1793,13 +1793,13 @@ machine resolve_product_unbound_fast<'stage, 'library>(
     parsed: @|syntax|::ParsedText,
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable
 ) -> |plan_core|::ProductResolution
-    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    reaches |core_wait|::WaitWake + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort
 {
-    let captured: |batch|::BatchResult = blocks? |hosted_sources|::retain(source, parsed, logical_path, prefix, inventory, inputs, slabs, origin);
+    let captured: |batch|::BatchResult = blocks? |hosted_sources|::retain_parallel(source, parsed, logical_path, prefix, inventory, inputs, slabs, origin);
     let outcome: |plan_core|::ProductResolution = match |plan_core|::resolve_unbound_product_no_children(
             captured,
             @parsed.roots,
@@ -1828,13 +1828,13 @@ machine resolve_product_with_packages_fast<'stage, 'library>(
     parsed: @|syntax|::ParsedText,
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable
 ) -> |plan_core|::ProductResolution
-    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    reaches |core_wait|::WaitWake + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort
 {
-    let captured: |batch|::BatchResult = blocks? |hosted_sources|::retain_with_packages(
+    let captured: |batch|::BatchResult = blocks? |hosted_sources|::retain_with_packages_parallel(
         source,
         parsed,
         logical_path,
@@ -1871,7 +1871,7 @@ machine lower_product_unbound<'stage, 'library>(
     slabs: @mutable |page_slabs|::PageStorage,
     workspace: @mutable |frontend|::Stage06Workspace
 ) -> |plan_core|::SourceCheck
-    reaches |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    reaches |core_wait|::WaitWake + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -1911,7 +1911,7 @@ machine lower_product<'stage, 'library, 'children, 'build>(
     slabs: @mutable |page_slabs|::PageStorage,
     workspace: @mutable |frontend|::Stage06Workspace
 ) -> |plan_core|::SourceCheck
-    reaches |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    reaches |core_wait|::WaitWake + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -7847,7 +7847,7 @@ machine lower_bound_member<'stage, 'library>(
     bound_pool: @[u8],
     product_checked: @mutable |frontend|::Stage06Workspace
 ) -> |plan_core|::SourceCheck
-    reaches |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory
+    reaches |core_wait|::WaitWake + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -11317,7 +11317,7 @@ machine emit_source(
     omit_proof_certificates: bool8,
     bound_pool: @[u8]
 ) -> bool8
-    reaches |filesystem_authority|::DirectoryEnumeration + |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory
+    reaches |core_wait|::WaitWake + |filesystem_authority|::DirectoryEnumeration + |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -11378,7 +11378,7 @@ machine emit_source_with_emission(
     omit_proof_certificates: bool8,
     bound_pool: @[u8]
 ) -> bool8
-    reaches |filesystem_authority|::DirectoryEnumeration + |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory
+    reaches |core_wait|::WaitWake + |filesystem_authority|::DirectoryEnumeration + |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -11520,7 +11520,7 @@ public machine compile_saved(
     manifest: [u8; 32],
     request: |compile|::ProjectBuildRequest
 ) -> bool8
-    reaches |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory
+    reaches |core_wait|::WaitWake + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -11607,7 +11607,7 @@ machine emit_native_source(
     bound_pool: @[u8],
     size: u64
 ) -> bool8
-    reaches |filesystem_authority|::DirectoryEnumeration + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory
+    reaches |core_wait|::WaitWake + |filesystem_authority|::DirectoryEnumeration + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -11628,7 +11628,7 @@ machine emit_native_source(
                 true -> |output|::native_leaf(directory),
                 false -> identifier
             };
-            let product: |executable|::Outcome = |executable|::finish_staged_application(
+            let product: |executable|::Outcome = blocks? |executable|::finish_staged_application_parallel(
                 identity,
                 staged,
                 slot,
@@ -11706,12 +11706,13 @@ machine emit_saved_attempt(
     identity_slots: @mutable [|semantic|::IdentitySlot],
     image: @mutable [u8]
 ) -> |executable|::Outcome
-    reaches |virtual_memory|::OsPageMemory
+    reaches |core_wait|::WaitWake + |virtual_memory|::OsPageMemory
+    blocks?
     terminates?
     crashes? Trap
 {
     transition artifact.length > 0 {
-        true -> |executable|::emit_saved_with_slots(artifact, project.portable.manifest, directory.target, identity_slots, emission, image),
+        true -> blocks? |executable|::emit_saved_with_slots_parallel(artifact, project.portable.manifest, directory.target, identity_slots, emission, image),
         false -> |executable|::Outcome::PublicationFailed
     }
 }
@@ -11726,7 +11727,7 @@ machine emit_native_saved(
     request: |compile|::ProjectBuildRequest,
     size: u64
 ) -> bool8
-    reaches |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory
+    reaches |core_wait|::WaitWake + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -11743,7 +11744,7 @@ machine emit_native_saved(
                 true -> |validators|::effective_capture_mask(validator_req),
                 false -> |executable|::VALIDATOR_MASK_NONE
             };
-            let product: |executable|::Outcome = emit_saved_attempt(
+            let product: |executable|::Outcome = blocks? emit_saved_attempt(
                 project,
                 emission,
                 directory,

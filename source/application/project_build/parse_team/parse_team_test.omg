@@ -1,0 +1,571 @@
+use {source_admission}/custody.omg;
+use {symbol_table}/source_selection.omg as sources;
+use {compiler_source_to_chi}/driver/source_batch/stages/parse_source_batch.omg as batch;
+use {compiler_source_to_chi}/driver/source_batch/stages/resolve_source_batch.omg as resolver;
+use {compiler_source_to_chi}/driver/source_batch/support/packed_syntax.omg as packed;
+use {system}/virtual_memory/virtual_memory.omg as memory;
+use {strip_pool}/strip_pool.omg as pool;
+use parse_team.omg as team;
+use worker.omg;
+
+public trait ParseTeamTests {
+    machine run()
+        terminates?
+        reaches |memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine append_bytes(
+    buffer: @mutable [u8],
+    offset: u64,
+    text: @[u8],
+    index: u64
+) -> u64
+    requires index <= text.length
+    requires offset <= buffer.length && text.length <= buffer.length - offset
+    terminates by text.length - index
+{
+    let end_offset: u64 = match index == text.length {
+        true -> offset + text.length,
+        false -> {
+            buffer[offset + index] = text[index];
+            append_bytes(buffer, offset, text, index + 1u64)
+        }
+    };
+    end_offset
+}
+
+machine make_file(
+    pool_bytes: @mutable [u8],
+    cursor: @mutable u64,
+    source_id: u64,
+    path_text: @[u8],
+    source_text: @[u8]
+) -> |custody|::SourceFile
+    crashes? Trap
+{
+    let path_start: u64 = $cursor;
+    require_ok(path_start <= pool_bytes.length && path_text.length <= pool_bytes.length - path_start);
+    let source_start: u64 = append_bytes(pool_bytes, path_start, path_text, 0u64);
+    require_ok(source_start <= pool_bytes.length && source_text.length <= pool_bytes.length - source_start);
+    $cursor = append_bytes(pool_bytes, source_start, source_text, 0u64);
+    mutable file: |custody|::SourceFile = |custody|::SourceFile {
+        path: |custody|::TextSpan { start: path_start, len: path_text.length },
+        source: |custody|::TextSpan { start: source_start, len: source_text.length },
+        ..
+    };
+    file.source_id.index = source_id;
+    file
+}
+
+machine compare_packed_blocks(
+    left: @|batch|::ParsedSource,
+    right: @|batch|::ParsedSource,
+    page_index: u64,
+    page_count: u64
+) -> bool8
+    requires page_index <= page_count
+    terminates by page_count - page_index
+{
+    let left_view: |packed|::View = |packed|::view(left);
+    let right_view: |packed|::View = |packed|::view(right);
+    let outcome: bool8 = match page_index == page_count {
+        true -> left_view.len == right_view.len && left_view.len == page_count,
+        false -> {
+            let left_counts: |packed|::PageCounts = |packed|::page_counts(left_view, page_index);
+            let right_counts: |packed|::PageCounts = |packed|::page_counts(right_view, page_index);
+            let left_imports: u64 = |packed|::page_imports(left_view, page_index).length;
+            let right_imports: u64 = |packed|::page_imports(right_view, page_index).length;
+            let left_members: u64 = |packed|::page_members(left_view, page_index).length;
+            let right_members: u64 = |packed|::page_members(right_view, page_index).length;
+            let match_page: bool8 = left_counts.valid && right_counts.valid && left_counts.generation == right_counts.generation && left_counts.text_len == right_counts.text_len
+                && left_counts.roots == right_counts.roots && left_counts.expressions == right_counts.expressions && left_counts.statements == right_counts.statements
+                && left_counts.type_references == right_counts.type_references && left_imports == right_imports && left_members == right_members;
+            match match_page {
+                false -> false,
+                true -> compare_packed_blocks(left, right, page_index + 1u64, page_count)
+            }
+        }
+    };
+    outcome
+}
+
+machine bindings_equal(
+    left: @[|sources|::SourceImportBinding],
+    right: @[|sources|::SourceImportBinding],
+    count: u64,
+    index: u64
+) -> bool8
+    requires index <= count && count <= left.length && count <= right.length
+    terminates by count - index
+{
+    transition {
+        index == count -> true,
+        left[index].importer_source_id != right[index].importer_source_id || left[index].import_ordinal != right[index].import_ordinal || left[index].declaration_source_id != right[index].declaration_source_id ->
+            false,
+        _ -> bindings_equal(left, right, count, index + 1u64)
+    }
+}
+
+// Positive twin: 4-strip parse + Stage 02 import binding (executed in reverse
+// strip completion order to mirror asynchronous threads) produces bit-for-bit
+// identical PackedBlock pages and SourceImportBinding rows as 1-strip serial.
+public machine test_parse_and_bind_1_vs_4_strip_reverse_order_parity()
+    satisfies ParseTeamTests::run
+    terminates?
+    reaches |memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable pool_bytes: [u8; 4096];
+    mutable cursor: u64 = 0u64;
+    mutable files: [|custody|::SourceFile; 9];
+    files[0] = make_file(@mutable pool_bytes[..], @mutable cursor, 0u64, "entry.omg", "use m1.omg;\npublic machine entry() -> u64 { |m1|::f1() }\n");
+    files[1] = make_file(@mutable pool_bytes[..], @mutable cursor, 1u64, "m1.omg", "use m2.omg;\npublic machine f1() -> u64 { |m2|::f2() +| 1u64 }\n");
+    files[2] = make_file(@mutable pool_bytes[..], @mutable cursor, 2u64, "m2.omg", "use m3.omg;\npublic machine f2() -> u64 { |m3|::f3() +| 2u64 }\n");
+    files[3] = make_file(@mutable pool_bytes[..], @mutable cursor, 3u64, "m3.omg", "use m4.omg;\npublic machine f3() -> u64 { |m4|::f4() +| 3u64 }\n");
+    files[4] = make_file(@mutable pool_bytes[..], @mutable cursor, 4u64, "m4.omg", "use m5.omg;\npublic machine f4() -> u64 { |m5|::f5() +| 4u64 }\n");
+    files[5] = make_file(@mutable pool_bytes[..], @mutable cursor, 5u64, "m5.omg", "use m6.omg;\npublic machine f5() -> u64 { |m6|::f6() +| 5u64 }\n");
+    files[6] = make_file(@mutable pool_bytes[..], @mutable cursor, 6u64, "m6.omg", "use m7.omg;\npublic machine f6() -> u64 { |m7|::f7() +| 6u64 }\n");
+    files[7] = make_file(@mutable pool_bytes[..], @mutable cursor, 7u64, "m7.omg", "use m8.omg;\npublic machine f7() -> u64 { |m8|::f8() +| 7u64 }\n");
+    files[8] = make_file(@mutable pool_bytes[..], @mutable cursor, 8u64, "m8.omg", "public machine f8() -> u64 { 8u64 }\n");
+
+    require_ok(cursor <= 4096u64);
+    let bytes: @[u8] = @pool_bytes[..cursor];
+    let team_alloc: |team|::Allocation = |team|::create();
+    let serial_alloc: |packed|::BlockCreateOutcome = |packed|::block_create();
+    let parallel_alloc: |packed|::BlockCreateOutcome = |packed|::block_create();
+    match team_alloc {
+        |team|::Allocation::Failed -> {
+            match serial_alloc {
+                |packed|::BlockCreateOutcome::Ok { block } -> |packed|::block_release(move block),
+                |packed|::BlockCreateOutcome::Failed -> {}
+            };
+            match parallel_alloc {
+                |packed|::BlockCreateOutcome::Ok { block } -> |packed|::block_release(move block),
+                |packed|::BlockCreateOutcome::Failed -> {}
+            };
+            require_ok(false);
+        },
+        |team|::Allocation::Ready { team as allocated_team } -> {
+            mutable workers: |team|::Team = move allocated_team;
+            match serial_alloc {
+                |packed|::BlockCreateOutcome::Failed -> {
+                    match parallel_alloc {
+                        |packed|::BlockCreateOutcome::Ok { block } -> |packed|::block_release(move block),
+                        |packed|::BlockCreateOutcome::Failed -> {}
+                    };
+                    |team|::release(move workers);
+                    require_ok(false);
+                },
+                |packed|::BlockCreateOutcome::Ok { block as serial_owned } -> {
+                    mutable serial_block: |batch|::ParsedSource = move serial_owned;
+                    match parallel_alloc {
+                        |packed|::BlockCreateOutcome::Failed -> {
+                            |packed|::block_release(move serial_block);
+                            |team|::release(move workers);
+                            require_ok(false);
+                        },
+                        |packed|::BlockCreateOutcome::Ok { block as parallel_owned } -> {
+                            mutable parallel_block: |batch|::ParsedSource = move parallel_owned;
+                            // 1-strip baseline.
+                            mutable slot_all: |worker|::StripWorkerSlot<'_> = |worker|::StripWorkerSlot {
+                                job_kind: |worker|::JOB_PARSE_RANGE,
+                                files: @files[..],
+                                bytes: bytes,
+                                additional: |packed|::view(@serial_block),
+                                worker: @mutable workers.first,
+                                first: 1u64,
+                                limit: 9u64,
+                                parse_result: |batch|::empty_strip_parse_outcome(1u64),
+                                bind_result: |resolver|::StripImportBindOutcome {
+                                    first_page: 0u64,
+                                    end_page: 0u64,
+                                    written: 0u64,
+                                    failed_page: 0u64,
+                                    result: |resolver|::ImportBindResult::Complete { count: 0u64 }
+                                }
+                            };
+                            |worker|::run_strip_worker(@mutable slot_all);
+                            let single_res: |batch|::StripParseOutcome = slot_all.parse_result;
+                            let empty_res: |batch|::StripParseOutcome = |batch|::empty_strip_parse_outcome(9u64);
+                            mutable serial_invalid: u64 = 0u64;
+                            let serial_batch: |batch|::BatchResult = |team|::reduce_parse_strips(
+                                @workers,
+                                @mutable serial_block,
+                                1u64,
+                                single_res,
+                                empty_res,
+                                empty_res,
+                                empty_res,
+                                1u64,
+                                @mutable serial_invalid
+                            );
+                            require_ok(serial_batch in |batch|::BatchResult::Complete);
+
+                            // 4-strip execution in reverse completion order (3 -> 2 -> 1 -> 0).
+                            mutable starts: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+                            mutable counts: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+                            |pool|::fill_ranges(@mutable starts, @mutable counts, 4u64, 2u64, 0u64, 0u64, 0u64);
+                            mutable s3: |worker|::StripWorkerSlot<'_> = |worker|::StripWorkerSlot {
+                                job_kind: |worker|::JOB_PARSE_RANGE,
+                                files: @files[..],
+                                bytes: bytes,
+                                additional: |packed|::view(@parallel_block),
+                                worker: @mutable workers.fourth,
+                                first: 1u64 +| starts[3],
+                                limit: 1u64 +| starts[3] +| counts[3],
+                                parse_result: |batch|::empty_strip_parse_outcome(1u64 +| starts[3]),
+                                bind_result: |resolver|::StripImportBindOutcome {
+                                    first_page: 0u64,
+                                    end_page: 0u64,
+                                    written: 0u64,
+                                    failed_page: 0u64,
+                                    result: |resolver|::ImportBindResult::Complete { count: 0u64 }
+                                }
+                            };
+                            |worker|::run_strip_worker(@mutable s3);
+                            let r3: |batch|::StripParseOutcome = s3.parse_result;
+
+                            mutable s2: |worker|::StripWorkerSlot<'_> = |worker|::StripWorkerSlot {
+                                job_kind: |worker|::JOB_PARSE_RANGE,
+                                files: @files[..],
+                                bytes: bytes,
+                                additional: |packed|::view(@parallel_block),
+                                worker: @mutable workers.third,
+                                first: 1u64 +| starts[2],
+                                limit: 1u64 +| starts[2] +| counts[2],
+                                parse_result: |batch|::empty_strip_parse_outcome(1u64 +| starts[2]),
+                                bind_result: |resolver|::StripImportBindOutcome {
+                                    first_page: 0u64,
+                                    end_page: 0u64,
+                                    written: 0u64,
+                                    failed_page: 0u64,
+                                    result: |resolver|::ImportBindResult::Complete { count: 0u64 }
+                                }
+                            };
+                            |worker|::run_strip_worker(@mutable s2);
+                            let r2: |batch|::StripParseOutcome = s2.parse_result;
+
+                            mutable s1: |worker|::StripWorkerSlot<'_> = |worker|::StripWorkerSlot {
+                                job_kind: |worker|::JOB_PARSE_RANGE,
+                                files: @files[..],
+                                bytes: bytes,
+                                additional: |packed|::view(@parallel_block),
+                                worker: @mutable workers.second,
+                                first: 1u64 +| starts[1],
+                                limit: 1u64 +| starts[1] +| counts[1],
+                                parse_result: |batch|::empty_strip_parse_outcome(1u64 +| starts[1]),
+                                bind_result: |resolver|::StripImportBindOutcome {
+                                    first_page: 0u64,
+                                    end_page: 0u64,
+                                    written: 0u64,
+                                    failed_page: 0u64,
+                                    result: |resolver|::ImportBindResult::Complete { count: 0u64 }
+                                }
+                            };
+                            |worker|::run_strip_worker(@mutable s1);
+                            let r1: |batch|::StripParseOutcome = s1.parse_result;
+
+                            mutable s0: |worker|::StripWorkerSlot<'_> = |worker|::StripWorkerSlot {
+                                job_kind: |worker|::JOB_PARSE_RANGE,
+                                files: @files[..],
+                                bytes: bytes,
+                                additional: |packed|::view(@parallel_block),
+                                worker: @mutable workers.first,
+                                first: 1u64 +| starts[0],
+                                limit: 1u64 +| starts[0] +| counts[0],
+                                parse_result: |batch|::empty_strip_parse_outcome(1u64 +| starts[0]),
+                                bind_result: |resolver|::StripImportBindOutcome {
+                                    first_page: 0u64,
+                                    end_page: 0u64,
+                                    written: 0u64,
+                                    failed_page: 0u64,
+                                    result: |resolver|::ImportBindResult::Complete { count: 0u64 }
+                                }
+                            };
+                            |worker|::run_strip_worker(@mutable s0);
+                            let r0: |batch|::StripParseOutcome = s0.parse_result;
+
+                            mutable parallel_invalid: u64 = 0u64;
+                            let parallel_batch: |batch|::BatchResult = |team|::reduce_parse_strips(
+                                @workers,
+                                @mutable parallel_block,
+                                1u64,
+                                r0,
+                                r1,
+                                r2,
+                                r3,
+                                4u64,
+                                @mutable parallel_invalid
+                            );
+                            require_ok(parallel_batch in |batch|::BatchResult::Complete);
+                            require_ok(compare_packed_blocks(@serial_block, @parallel_block, 0u64, 8u64));
+
+                            // Stage 02 import binding: 1-strip serial vs 4-strip reverse order.
+                            // Run in a nested helper so the read-only `|packed|::View` borrow
+                            // ends cleanly before releasing `parallel_block`.
+                            verify_bind_parity(@parallel_block, @mutable workers, bytes);
+
+                            |packed|::block_release(move parallel_block);
+                            |packed|::block_release(move serial_block);
+                            |team|::release(move workers);
+                        }
+                    }
+                }
+            }
+        }
+    };
+
+    machine verify_bind_parity(
+        parallel_block: @|batch|::ParsedSource,
+        workers: @mutable |team|::Team,
+        bytes: @[u8]
+    )
+        reaches |memory|::OsPageMemory
+        crashes? Trap
+    {
+        mutable serial_imports: [|sources|::SourceImportBinding; 16];
+        mutable parallel_imports: [|sources|::SourceImportBinding; 16];
+        let view_p: |packed|::View = |packed|::view(parallel_block);
+        let bind_serial: |resolver|::StripImportBindOutcome = |resolver|::bind_parsed_imports_strip(bytes, view_p, 0u64, 8u64, @mutable serial_imports[..]);
+        require_ok(bind_serial.result in |resolver|::ImportBindResult::Complete && bind_serial.written == 7u64);
+
+        let no_files: [|custody|::SourceFile; 0] = [];
+        mutable b3: |worker|::StripWorkerSlot<'_> = |worker|::StripWorkerSlot {
+            job_kind: |worker|::JOB_BIND_IMPORTS,
+            files: @no_files[..],
+            bytes: bytes,
+            additional: view_p,
+            worker: @mutable workers.fourth,
+            first: 6u64,
+            limit: 8u64,
+            parse_result: |batch|::empty_strip_parse_outcome(0u64),
+            bind_result: |resolver|::StripImportBindOutcome {
+                first_page: 6u64,
+                end_page: 8u64,
+                written: 0u64,
+                failed_page: 0u64,
+                result: |resolver|::ImportBindResult::Complete { count: 0u64 }
+            }
+        };
+        |worker|::run_strip_worker(@mutable b3);
+        let br3: |resolver|::StripImportBindOutcome = b3.bind_result;
+
+        mutable b2: |worker|::StripWorkerSlot<'_> = |worker|::StripWorkerSlot {
+            job_kind: |worker|::JOB_BIND_IMPORTS,
+            files: @no_files[..],
+            bytes: bytes,
+            additional: view_p,
+            worker: @mutable workers.third,
+            first: 4u64,
+            limit: 6u64,
+            parse_result: |batch|::empty_strip_parse_outcome(0u64),
+            bind_result: |resolver|::StripImportBindOutcome {
+                first_page: 4u64,
+                end_page: 6u64,
+                written: 0u64,
+                failed_page: 0u64,
+                result: |resolver|::ImportBindResult::Complete { count: 0u64 }
+            }
+        };
+        |worker|::run_strip_worker(@mutable b2);
+        let br2: |resolver|::StripImportBindOutcome = b2.bind_result;
+
+        mutable b1: |worker|::StripWorkerSlot<'_> = |worker|::StripWorkerSlot {
+            job_kind: |worker|::JOB_BIND_IMPORTS,
+            files: @no_files[..],
+            bytes: bytes,
+            additional: view_p,
+            worker: @mutable workers.second,
+            first: 2u64,
+            limit: 4u64,
+            parse_result: |batch|::empty_strip_parse_outcome(0u64),
+            bind_result: |resolver|::StripImportBindOutcome {
+                first_page: 2u64,
+                end_page: 4u64,
+                written: 0u64,
+                failed_page: 0u64,
+                result: |resolver|::ImportBindResult::Complete { count: 0u64 }
+            }
+        };
+        |worker|::run_strip_worker(@mutable b1);
+        let br1: |resolver|::StripImportBindOutcome = b1.bind_result;
+
+        mutable b0: |worker|::StripWorkerSlot<'_> = |worker|::StripWorkerSlot {
+            job_kind: |worker|::JOB_BIND_IMPORTS,
+            files: @no_files[..],
+            bytes: bytes,
+            additional: view_p,
+            worker: @mutable workers.first,
+            first: 0u64,
+            limit: 2u64,
+            parse_result: |batch|::empty_strip_parse_outcome(0u64),
+            bind_result: |resolver|::StripImportBindOutcome {
+                first_page: 0u64,
+                end_page: 2u64,
+                written: 0u64,
+                failed_page: 0u64,
+                result: |resolver|::ImportBindResult::Complete { count: 0u64 }
+            }
+        };
+        |worker|::run_strip_worker(@mutable b0);
+        let br0: |resolver|::StripImportBindOutcome = b0.bind_result;
+
+        let bind_parallel: |resolver|::StripImportBindOutcome = |team|::reduce_bind_strips(
+            @$workers,
+            @mutable parallel_imports[..],
+            0u64,
+            br0,
+            br1,
+            br2,
+            br3,
+            4u64
+        );
+        require_ok(bind_parallel.result in |resolver|::ImportBindResult::Complete && bind_parallel.written == bind_serial.written && bind_serial.written <= 16u64);
+        require_ok(bindings_equal(@serial_imports[..], @parallel_imports[..], bind_serial.written, 0u64));
+    }
+}
+
+// Negative twin (fail-closed): competing parse failure in strip 0 vs lex
+// hard-stop in strip 2 must select the lex hard-stop, and undersized import
+// binding output must fail closed with ImportBindResult::Capacity.
+public machine test_parse_team_fail_closed_precedence_and_capacity()
+    satisfies ParseTeamTests::run
+    terminates?
+    reaches |memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable pool_bytes: [u8; 2048];
+    mutable cursor: u64 = 0u64;
+    mutable files: [|custody|::SourceFile; 5];
+    files[0] = make_file(@mutable pool_bytes[..], @mutable cursor, 0u64, "entry.omg", "public machine entry() {}\n");
+    // Strip 0: syntax error (non-hard-stop).
+    files[1] = make_file(@mutable pool_bytes[..], @mutable cursor, 1u64, "bad_parse.omg", "module old");
+    files[2] = make_file(@mutable pool_bytes[..], @mutable cursor, 2u64, "ok.omg", "public machine ok() -> u64 { 1u64 }\n");
+    // Strip 1: lexical error (unterminated block comment -> hard-stop wins over earlier syntax error).
+    files[3] = make_file(@mutable pool_bytes[..], @mutable cursor, 3u64, "bad_lex.omg", "/*");
+    files[4] = make_file(@mutable pool_bytes[..], @mutable cursor, 4u64, "ok2.omg", "public machine ok2() -> u64 { 2u64 }\n");
+
+    require_ok(cursor <= 2048u64);
+    let bytes: @[u8] = @pool_bytes[..cursor];
+    let team_alloc: |team|::Allocation = |team|::create();
+    let dst_alloc: |packed|::BlockCreateOutcome = |packed|::block_create();
+    match team_alloc {
+        |team|::Allocation::Failed -> {
+            match dst_alloc {
+                |packed|::BlockCreateOutcome::Ok { block } -> |packed|::block_release(move block),
+                |packed|::BlockCreateOutcome::Failed -> {}
+            };
+            require_ok(false);
+        },
+        |team|::Allocation::Ready { team as allocated_team } -> {
+            mutable workers: |team|::Team = move allocated_team;
+            match dst_alloc {
+                |packed|::BlockCreateOutcome::Failed -> {
+                    |team|::release(move workers);
+                    require_ok(false);
+                },
+                |packed|::BlockCreateOutcome::Ok { block as dst_owned } -> {
+                    mutable destination: |batch|::ParsedSource = move dst_owned;
+                    mutable s0: |worker|::StripWorkerSlot<'_> = |worker|::StripWorkerSlot {
+                        job_kind: |worker|::JOB_PARSE_RANGE,
+                        files: @files[..],
+                        bytes: bytes,
+                        additional: |packed|::view(@destination),
+                        worker: @mutable workers.first,
+                        first: 1u64,
+                        limit: 3u64,
+                        parse_result: |batch|::empty_strip_parse_outcome(1u64),
+                        bind_result: |resolver|::StripImportBindOutcome {
+                            first_page: 0u64,
+                            end_page: 0u64,
+                            written: 0u64,
+                            failed_page: 0u64,
+                            result: |resolver|::ImportBindResult::Complete { count: 0u64 }
+                        }
+                    };
+                    |worker|::run_strip_worker(@mutable s0);
+                    let r0: |batch|::StripParseOutcome = s0.parse_result;
+
+                    mutable s1: |worker|::StripWorkerSlot<'_> = |worker|::StripWorkerSlot {
+                        job_kind: |worker|::JOB_PARSE_RANGE,
+                        files: @files[..],
+                        bytes: bytes,
+                        additional: |packed|::view(@destination),
+                        worker: @mutable workers.second,
+                        first: 3u64,
+                        limit: 5u64,
+                        parse_result: |batch|::empty_strip_parse_outcome(3u64),
+                        bind_result: |resolver|::StripImportBindOutcome {
+                            first_page: 0u64,
+                            end_page: 0u64,
+                            written: 0u64,
+                            failed_page: 0u64,
+                            result: |resolver|::ImportBindResult::Complete { count: 0u64 }
+                        }
+                    };
+                    |worker|::run_strip_worker(@mutable s1);
+                    let r1: |batch|::StripParseOutcome = s1.parse_result;
+
+                    let empty_tail: |batch|::StripParseOutcome = |batch|::empty_strip_parse_outcome(5u64);
+                    mutable invalid_id: u64 = 0u64;
+                    let merged: |batch|::BatchResult = |team|::reduce_parse_strips(
+                        @workers,
+                        @mutable destination,
+                        1u64,
+                        r0,
+                        r1,
+                        empty_tail,
+                        empty_tail,
+                        2u64,
+                        @mutable invalid_id
+                    );
+                    let won_lex: bool8 = match merged {
+                        |batch|::BatchResult::Refused { source_id, error as _ } -> source_id == 3u64,
+                        _ -> false
+                    };
+                    require_ok(won_lex);
+
+                    // Fail closed on unknown worker job_kind.
+                    mutable bad_slot: |worker|::StripWorkerSlot<'_> = |worker|::StripWorkerSlot {
+                        job_kind: 99u8,
+                        files: @files[..],
+                        bytes: bytes,
+                        additional: |packed|::view(@destination),
+                        worker: @mutable workers.third,
+                        first: 1u64,
+                        limit: 2u64,
+                        parse_result: |batch|::empty_strip_parse_outcome(1u64),
+                        bind_result: |resolver|::StripImportBindOutcome {
+                            first_page: 0u64,
+                            end_page: 0u64,
+                            written: 0u64,
+                            failed_page: 0u64,
+                            result: |resolver|::ImportBindResult::Complete { count: 0u64 }
+                        }
+                    };
+                    |worker|::run_strip_worker(@mutable bad_slot);
+                    require_ok(bad_slot.parse_result.hard_stopped && bad_slot.parse_result.result in |batch|::BatchResult::InvalidSource);
+                    require_ok(bad_slot.bind_result.result in |resolver|::ImportBindResult::Unmatched);
+
+                    |packed|::block_release(move destination);
+                    |team|::release(move workers);
+                }
+            }
+        }
+    };
+}

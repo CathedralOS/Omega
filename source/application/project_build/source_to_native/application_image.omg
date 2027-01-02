@@ -1,5 +1,8 @@
 use {compiler_facade}/compile_request.omg as facade;
 use {omega}/language/core/collections/slice.omg;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
+use {native_team}/native_team.omg;
+use {canonical_native_pipeline}/canonical_native_pipeline.omg as native_pipeline;
 use {compiler_foundation}/optimization-selections/selections.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg as canonical;
 use {psi_artifact_codec}/envelope.omg;
@@ -421,6 +424,80 @@ public machine finish_staged_application(
                                     },
                                 true ->
                                     emit_published_prefix(
+                                        artifact_buf,
+                                        sealed.written,
+                                        staged.entry_machine_id,
+                                        sealed.fingerprint,
+                                        slot.owner,
+                                        identifier,
+                                        workspace.optimizations,
+                                        @imports,
+                                        workspace,
+                                        image
+                                    )
+                            };
+                            |native|::release_imports(move imports);
+                            emitted_outcome
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+public machine finish_staged_application_parallel(
+    identifier: @[u8],
+    staged: |frontend|::ApplicationPublication,
+    slot: |targets|::EntrySlotInfo,
+    portable: bool8,
+    checked: @|frontend|::Stage06Workspace,
+    installed_policy: @mutable |entry_candidates|::InstalledProjection,
+    workspace: @mutable Workspace,
+    artifact_buf: @mutable [u8],
+    image: @mutable [u8]
+) -> Outcome
+    reaches |core_wait|::WaitWake + |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+{
+    let outcome: Outcome = match {
+        !staged.ok || staged.entry_machine_id == 0 -> Outcome::PublicationFailed,
+        portable -> finish_staged_application(identifier, staged, slot, true, checked, installed_policy, workspace, artifact_buf, image),
+        image.length == 0 -> Outcome::ImageBufferTooSmall,
+        _ -> {
+            let ws_storage: @mutable [WorkspaceStorage] = |vm_pages|::as_mut_slice::<WorkspaceStorage>(@mutable workspace.storage);
+            let sealed: |canonical|::CanonicalPublishResult = |installed|::publish_staged(
+                slot,
+                staged.entry_machine_id,
+                @mutable ws_storage[0].policy_sources,
+                installed_policy,
+                @mutable workspace.publication.publication,
+                artifact_buf
+            );
+            workspace.sealed = sealed;
+            match !sealed.ok {
+                true -> Outcome::PublicationFailed,
+                false ->
+                    match |native|::allocate_imports() {
+                        |native|::ExternalImportsOutcome::Failed -> Outcome::PublicationFailed,
+                        |native|::ExternalImportsOutcome::Ok { imports as raw_imports } -> {
+                            mutable imports: |native|::ExternalImports = move raw_imports;
+                            let populated: bool8 = |publication_api|::populate_external_imports(
+                                slot.owner,
+                                @workspace.publication.publication,
+                                @mutable imports
+                            );
+                            let emitted_outcome: Outcome = match populated {
+                                false ->
+                                    Outcome::EmissionFailed {
+                                        stage: |native|::BRIDGE_STAGE_DECODE,
+                                        code: |native|::BRIDGE_ERR_UNSUPPORTED_SHAPE,
+                                        site: 0u64
+                                    },
+                                true ->
+                                    blocks? emit_published_prefix_parallel(
                                         artifact_buf,
                                         sealed.written,
                                         staged.entry_machine_id,
@@ -969,6 +1046,43 @@ public machine emit_saved_with_slots(
                 ids.length == 0 || catalog.machine_count != 0 ->
                     emit_artifact(@artifact[..catalog.length], @origin, target, "", optimizations, @empty_imports, workspace, image),
                 _ -> emit_with_slots(artifact, @origin, target, "", optimizations, @empty_imports, ids, workspace, image)
+            };
+            |native|::release_imports(move empty_imports);
+            emitted
+        }
+    };
+    outcome
+}
+
+public machine emit_saved_with_slots_parallel(
+    artifact: @[u8],
+    manifest: [u8; 32],
+    target: u8,
+    ids: @mutable [|prefix|::IdentitySlot],
+    workspace: @mutable Workspace,
+    image: @mutable [u8]
+) -> Outcome
+    reaches |core_wait|::WaitWake + |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+{
+    let outcome: Outcome = match |native|::allocate_imports() {
+        |native|::ExternalImportsOutcome::Failed -> Outcome::PublicationFailed,
+        |native|::ExternalImportsOutcome::Ok { imports as empty_imports } -> {
+            let catalog: |portable_ledger|::CatalogInput = |portable_ledger|::catalog_input(artifact, |closed|::default_load_limits());
+            let origin: |facade|::Admission = |facade|::prepare(
+                |facade|::CompileRequest::Native {
+                    program: |facade|::Program::Psi { manifest: manifest, machine_count: catalog.machine_count }
+                },
+                target,
+                catalog.limits
+            );
+            let optimizations: |native|::OptimizationSelections = |selections|::opt_selections_default_enabled();
+            let emitted: Outcome = match {
+                catalog.length == 0 || catalog.length > artifact.length -> Outcome::PublicationFailed,
+                ids.length == 0 || catalog.machine_count != 0 ->
+                    blocks? emit_artifact_parallel(@artifact[..catalog.length], @origin, target, "", optimizations, @empty_imports, workspace, image),
+                _ -> blocks? emit_with_slots_parallel(artifact, @origin, target, "", optimizations, @empty_imports, ids, workspace, image)
             };
             |native|::release_imports(move empty_imports);
             emitted
@@ -1739,6 +1853,435 @@ public machine emit_published_image(
         }
     };
     outcome
+}
+
+machine target_supports_parallel_strips(
+    target: u8
+) -> bool8 {
+    target == |targets|::PROFILE_LINUX_X64 || target == |targets|::PROFILE_MACOS_X64 || target == |targets|::PROFILE_WINDOWS_X64 || target == |targets|::PROFILE_LINUX_ARM64
+        || target == |targets|::PROFILE_MACOS_ARM64 || target == |targets|::PROFILE_WINDOWS_ARM64
+}
+
+machine emission_from_native_result(
+    result: |native_pipeline|::CanonicalNativeResult
+) -> |native|::Emission {
+    |native|::Emission {
+        admitted: result.admitted,
+        failed_stage: result.failed_stage,
+        status_code: result.status_code,
+        refusal_site: result.refusal_site,
+        entry_machine_id: result.entry_machine_id,
+        machine_count: result.machine_count,
+        abstract_operation_count: result.abstract_operation_count,
+        selected_instruction_count: result.selected_instruction_count,
+        allocated_vreg_count: result.allocated_vreg_count,
+        encoded_instruction_count: result.encoded_instruction_count,
+        target_profile: result.target_profile,
+        object_format: result.object_format,
+        architecture: result.architecture,
+        text_byte_length: result.text_byte_length,
+        image_byte_length: result.image_byte_length,
+        wit_byte_length: result.wit_byte_length,
+        program_fingerprint: result.program_fingerprint,
+        stage_validators: |native|::StageValidatorVerdicts {
+            available: result.stage_validators.available,
+            object_binding_ok: result.stage_validators.object_binding_ok,
+            root_target_op_ok: result.stage_validators.root_target_op_ok,
+            root_fixed_frame_ok: result.stage_validators.root_fixed_frame_ok,
+            root_fact_transport_ok: result.stage_validators.root_fact_transport_ok
+        }
+    }
+}
+
+machine decode_and_emit_with_storage_parallel(
+    artifact: @[u8],
+    origin: @|facade|::Admission,
+    imports: @|native|::ExternalImports,
+    target: u8,
+    selection: |native|::Image,
+    optimizations: |native|::OptimizationSelections,
+    retain_stage_inputs: bool8,
+    validator_mask: u8,
+    identity_slots: @mutable [|prefix|::IdentitySlot],
+    vbufs: @mutable VerifiedBlockBuffers,
+    ibufs: @mutable AppInspectionBuffers,
+    sbufs: @mutable ScalarVerifyBuffers,
+    storage: @mutable WorkspaceStorage,
+    image: @mutable [u8],
+    rows: u64
+) -> Outcome
+    reaches |core_wait|::WaitWake + |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+{
+    storage.stage_validator_verdicts = |native|::StageValidatorVerdicts { .. };
+    let selected_outcome: Outcome = match admit_for_emit_with_grow(
+            artifact,
+            origin,
+            imports,
+            target,
+            identity_slots,
+            vbufs,
+            ibufs,
+            sbufs,
+            @mutable storage.verification,
+            rows
+        ) {
+        Admission::Refused { outcome } -> outcome,
+        Admission::RetryCapacity { outcome } -> outcome,
+        Admission::Ready { entry, fingerprint } -> {
+            let can_parallelize: bool8 = target_supports_parallel_strips(target) && !retain_stage_inputs && validator_mask == |native|::VALIDATOR_MASK_NONE
+                && storage.verification.inspection.summary.count >= 4u64;
+            let emitted: |native|::Emission = match selection {
+                |native|::Image::Executable { identifier } ->
+                    match can_parallelize {
+                        true ->
+                            emission_from_native_result(blocks? |native_team|::compile_verified_psi_parallel(
+                                identifier,
+                                target,
+                                optimizations,
+                                4u64,
+                                imports,
+                                @mutable storage.verification.inspection.summary,
+                                |dynamic_buffer|::as_slice::<|retained|::Place>(@ibufs.retained.rl_places),
+                                |dynamic_buffer|::as_slice::<|retained|::Field>(@ibufs.retained.rl_fields),
+                                |dynamic_buffer|::as_slice::<u64>(@ibufs.retained.rl_keys),
+                                |dynamic_buffer|::as_slice::<|retained|::DomainRow>(@ibufs.retained.rl_domains),
+                                |dynamic_buffer|::as_slice::<|conditions|::Comparison>(@ibufs.retained.rl_clauses),
+                                |dynamic_buffer|::as_slice::<|scalar_inspection|::MachineSummary>(@vbufs.machines),
+                                |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable sbufs.parameters),
+                                |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarOperation>(@mutable sbufs.operations),
+                                |dynamic_buffer|::as_mut_slice::<u64>(@mutable sbufs.arguments),
+                                |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarBlock>(@mutable vbufs.block_rows),
+                                |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable vbufs.block_parameters),
+                                |dynamic_buffer|::as_slice::<u8>(@vbufs.block_literals),
+                                |dynamic_buffer|::as_slice::<|inputs|::Input>(@vbufs.record_rows),
+                                |dynamic_buffer|::as_slice::<[u64; 4]>(@vbufs.proof_rows),
+                                |dynamic_buffer|::as_mut_slice::<|scalar_body|::RuntimeIndex>(@mutable vbufs.runtime_index_rows),
+                                |dynamic_buffer|::as_slice::<|inputs|::RecordResult>(@vbufs.record_result_rows),
+                                @mutable storage.backend_workspace,
+                                image
+                            )),
+                        false ->
+                            |native|::compile_program(
+                                imports,
+                                target,
+                                selection,
+                                entry,
+                                optimizations,
+                                @mutable storage.verification.inspection.summary,
+                                |dynamic_buffer|::as_slice::<|retained|::Place>(@ibufs.retained.rl_places),
+                                |dynamic_buffer|::as_slice::<|retained|::Field>(@ibufs.retained.rl_fields),
+                                |dynamic_buffer|::as_slice::<u64>(@ibufs.retained.rl_keys),
+                                |dynamic_buffer|::as_slice::<|retained|::DomainRow>(@ibufs.retained.rl_domains),
+                                |dynamic_buffer|::as_slice::<|conditions|::Comparison>(@ibufs.retained.rl_clauses),
+                                |dynamic_buffer|::as_slice::<|scalar_inspection|::MachineSummary>(@vbufs.machines),
+                                |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable sbufs.parameters),
+                                |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarOperation>(@mutable sbufs.operations),
+                                |dynamic_buffer|::as_mut_slice::<u64>(@mutable sbufs.arguments),
+                                |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarBlock>(@mutable vbufs.block_rows),
+                                |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable vbufs.block_parameters),
+                                |dynamic_buffer|::as_slice::<u8>(@vbufs.block_literals),
+                                |dynamic_buffer|::as_slice::<|inputs|::Input>(@vbufs.record_rows),
+                                |dynamic_buffer|::as_slice::<[u64; 4]>(@vbufs.proof_rows),
+                                |dynamic_buffer|::as_mut_slice::<|scalar_body|::RuntimeIndex>(@mutable vbufs.runtime_index_rows),
+                                |dynamic_buffer|::as_slice::<|inputs|::RecordResult>(@vbufs.record_result_rows),
+                                @mutable storage.backend_workspace,
+                                @mutable storage.wasm_workspace,
+                                image,
+                                retain_stage_inputs,
+                                validator_mask
+                            )
+                    },
+                _ ->
+                    |native|::compile_program(
+                        imports,
+                        target,
+                        selection,
+                        entry,
+                        optimizations,
+                        @mutable storage.verification.inspection.summary,
+                        |dynamic_buffer|::as_slice::<|retained|::Place>(@ibufs.retained.rl_places),
+                        |dynamic_buffer|::as_slice::<|retained|::Field>(@ibufs.retained.rl_fields),
+                        |dynamic_buffer|::as_slice::<u64>(@ibufs.retained.rl_keys),
+                        |dynamic_buffer|::as_slice::<|retained|::DomainRow>(@ibufs.retained.rl_domains),
+                        |dynamic_buffer|::as_slice::<|conditions|::Comparison>(@ibufs.retained.rl_clauses),
+                        |dynamic_buffer|::as_slice::<|scalar_inspection|::MachineSummary>(@vbufs.machines),
+                        |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable sbufs.parameters),
+                        |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarOperation>(@mutable sbufs.operations),
+                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable sbufs.arguments),
+                        |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarBlock>(@mutable vbufs.block_rows),
+                        |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable vbufs.block_parameters),
+                        |dynamic_buffer|::as_slice::<u8>(@vbufs.block_literals),
+                        |dynamic_buffer|::as_slice::<|inputs|::Input>(@vbufs.record_rows),
+                        |dynamic_buffer|::as_slice::<[u64; 4]>(@vbufs.proof_rows),
+                        |dynamic_buffer|::as_mut_slice::<|scalar_body|::RuntimeIndex>(@mutable vbufs.runtime_index_rows),
+                        |dynamic_buffer|::as_slice::<|inputs|::RecordResult>(@vbufs.record_result_rows),
+                        @mutable storage.backend_workspace,
+                        @mutable storage.wasm_workspace,
+                        image,
+                        retain_stage_inputs,
+                        validator_mask
+                    )
+            };
+            storage.stage_validator_verdicts = emitted.stage_validators;
+            native_outcome(emitted, target, entry, fingerprint, image.length)
+        }
+    };
+    selected_outcome
+}
+
+machine decode_and_emit_with_grow_parallel(
+    artifact: @[u8],
+    origin: @|facade|::Admission,
+    imports: @|native|::ExternalImports,
+    target: u8,
+    identifier: @[u8],
+    optimizations: |native|::OptimizationSelections,
+    identity_slots: @mutable [|prefix|::IdentitySlot],
+    vbufs: @mutable VerifiedBlockBuffers,
+    ibufs: @mutable AppInspectionBuffers,
+    sbufs: @mutable ScalarVerifyBuffers,
+    workspace: @mutable Workspace,
+    image: @mutable [u8],
+    rows: u64
+) -> Outcome
+    reaches |core_wait|::WaitWake + |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+{
+    let retain_stage_inputs: bool8 = workspace.retain_stage_inputs;
+    let validator_mask: u8 = workspace.stage_validator_mask;
+    let selected: |native|::Image = match $origin {
+        |facade|::Admission::InspectPublished { .. } -> |publication_api|::image(@workspace.publication.publication, identifier),
+        |facade|::Admission::VerifyNative { .. } -> |native|::Image::Executable { identifier: identifier },
+        |facade|::Admission::FullModule { .. } -> |native|::Image::Refused,
+        |facade|::Admission::Refused -> |native|::Image::Refused
+    };
+    let ws_emit: @mutable [WorkspaceStorage] = |vm_pages|::as_mut_slice::<WorkspaceStorage>(@mutable workspace.storage);
+    blocks? decode_and_emit_with_storage_parallel(
+        artifact,
+        origin,
+        imports,
+        target,
+        selected,
+        optimizations,
+        retain_stage_inputs,
+        validator_mask,
+        identity_slots,
+        vbufs,
+        ibufs,
+        sbufs,
+        @mutable ws_emit[0],
+        image,
+        rows
+    )
+}
+
+machine emit_with_slots_with_ibufs_parallel(
+    artifact: @[u8],
+    origin: @|facade|::Admission,
+    target: u8,
+    identifier: @[u8],
+    optimizations: |native|::OptimizationSelections,
+    imports: @|native|::ExternalImports,
+    identity_slots: @mutable [|prefix|::IdentitySlot],
+    vbufs: @mutable VerifiedBlockBuffers,
+    ibufs: @mutable AppInspectionBuffers,
+    workspace: @mutable Workspace,
+    image: @mutable [u8]
+) -> Outcome
+    reaches |core_wait|::WaitWake + |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+{
+    let rows: u64 = initial_rows(artifact.length);
+    let scalar_rows: u64 = nonempty(artifact.length / 20u64);
+    let selected_outcome: Outcome = match alloc_scalar_verify_buffers(scalar_rows, scalar_rows, nonempty(artifact.length / 8u64)) {
+        ScalarVerifyBuffersOutcome::Failed -> Outcome::PublicationFailed,
+        ScalarVerifyBuffersOutcome::Ok { bufs as ready_sbufs } -> {
+            mutable sbufs: ScalarVerifyBuffers = move ready_sbufs;
+            let outcome: Outcome = blocks? decode_and_emit_with_grow_parallel(
+                artifact,
+                origin,
+                imports,
+                target,
+                identifier,
+                optimizations,
+                identity_slots,
+                vbufs,
+                ibufs,
+                @mutable sbufs,
+                workspace,
+                image,
+                rows
+            );
+            release_scalar_verify_buffers(move sbufs);
+            outcome
+        }
+    };
+    selected_outcome
+}
+
+machine emit_with_slots_with_vbufs_parallel(
+    artifact: @[u8],
+    origin: @|facade|::Admission,
+    target: u8,
+    identifier: @[u8],
+    optimizations: |native|::OptimizationSelections,
+    imports: @|native|::ExternalImports,
+    identity_slots: @mutable [|prefix|::IdentitySlot],
+    vbufs: @mutable VerifiedBlockBuffers,
+    workspace: @mutable Workspace,
+    image: @mutable [u8]
+) -> Outcome
+    reaches |core_wait|::WaitWake + |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+{
+    let selected_outcome: Outcome = match alloc_app_inspection_buffers(artifact.length, identity_slots.length) {
+        AppInspectionBuffersOutcome::Failed -> Outcome::PublicationFailed,
+        AppInspectionBuffersOutcome::Ok { bufs as ready_ibufs } -> {
+            mutable ibufs: AppInspectionBuffers = move ready_ibufs;
+            let outcome: Outcome = blocks? emit_with_slots_with_ibufs_parallel(
+                artifact,
+                origin,
+                target,
+                identifier,
+                optimizations,
+                imports,
+                identity_slots,
+                vbufs,
+                @mutable ibufs,
+                workspace,
+                image
+            );
+            release_app_inspection_buffers(move ibufs);
+            outcome
+        }
+    };
+    selected_outcome
+}
+
+machine emit_with_slots_parallel(
+    artifact: @[u8],
+    origin: @|facade|::Admission,
+    target: u8,
+    identifier: @[u8],
+    optimizations: |native|::OptimizationSelections,
+    imports: @|native|::ExternalImports,
+    identity_slots: @mutable [|prefix|::IdentitySlot],
+    workspace: @mutable Workspace,
+    image: @mutable [u8]
+) -> Outcome
+    reaches |core_wait|::WaitWake + |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+{
+    let selected_outcome: Outcome = match alloc_verified_block_buffers(artifact.length) {
+        VerifiedBlockBuffersOutcome::Failed -> Outcome::PublicationFailed,
+        VerifiedBlockBuffersOutcome::Ok { bufs as ready_bufs } -> {
+            mutable vbufs: VerifiedBlockBuffers = move ready_bufs;
+            let outcome: Outcome = blocks? emit_with_slots_with_vbufs_parallel(
+                artifact,
+                origin,
+                target,
+                identifier,
+                optimizations,
+                imports,
+                identity_slots,
+                @mutable vbufs,
+                workspace,
+                image
+            );
+            release_verified_block_buffers(move vbufs);
+            outcome
+        }
+    };
+    selected_outcome
+}
+
+machine emit_artifact_parallel(
+    artifact: @[u8],
+    origin: @|facade|::Admission,
+    target: u8,
+    identifier: @[u8],
+    optimizations: |native|::OptimizationSelections,
+    imports: @|native|::ExternalImports,
+    workspace: @mutable Workspace,
+    image: @mutable [u8]
+) -> Outcome
+    reaches |core_wait|::WaitWake + |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+{
+    let identity_slot_capacity: u64 = sized_identity_slots(artifact);
+    let selected_outcome: Outcome = match identity_slot_capacity <= 256u64 {
+        true -> {
+            mutable stack_identity_slots: [|prefix|::IdentitySlot; 256];
+            blocks? emit_with_slots_parallel(
+                artifact,
+                origin,
+                target,
+                identifier,
+                optimizations,
+                imports,
+                @mutable stack_identity_slots[..identity_slot_capacity],
+                workspace,
+                image
+            )
+        },
+        false ->
+            match |dynamic_buffer|::allocate_zeroed::<|prefix|::IdentitySlot>(identity_slot_capacity) {
+                |dynamic_buffer|::CreateOutcome::Failed -> Outcome::PublicationFailed,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as allocated_identity_slots } -> {
+                    mutable identity_slot_buffer: |dynamic_buffer|::DynamicBuffer<|prefix|::IdentitySlot> = move allocated_identity_slots;
+                    let outcome: Outcome = blocks? emit_with_slots_parallel(
+                        artifact,
+                        origin,
+                        target,
+                        identifier,
+                        optimizations,
+                        imports,
+                        |dynamic_buffer|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable identity_slot_buffer),
+                        workspace,
+                        image
+                    );
+                    |dynamic_buffer|::release::<|prefix|::IdentitySlot>(move identity_slot_buffer);
+                    outcome
+                }
+            }
+    };
+    selected_outcome
+}
+
+machine emit_published_prefix_parallel(
+    artifact_buffer: @[u8],
+    artifact_length: u64,
+    entry: u64,
+    fingerprint: [u8; 32],
+    target: u8,
+    identifier: @[u8],
+    optimizations: |native|::OptimizationSelections,
+    imports: @|native|::ExternalImports,
+    workspace: @mutable Workspace,
+    image: @mutable [u8]
+) -> Outcome
+    reaches |core_wait|::WaitWake + |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+{
+    let origin: |facade|::Admission = |facade|::prepare(
+        |facade|::CompileRequest::Native {
+            program: |facade|::Program::Published { entry: entry, fingerprint: fingerprint }
+        },
+        target,
+        |closed|::default_load_limits()
+    );
+    transition artifact_length > 0 && artifact_length <= artifact_buffer.length {
+        true -> blocks? emit_artifact_parallel(@artifact_buffer[..artifact_length], @origin, target, identifier, optimizations, imports, workspace, image),
+        false -> Outcome::PublicationFailed
+    }
 }
 
 machine emit_published_prefix(
