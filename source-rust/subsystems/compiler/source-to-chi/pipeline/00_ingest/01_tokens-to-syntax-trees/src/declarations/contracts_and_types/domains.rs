@@ -277,8 +277,7 @@ fn domain_requires_terminator(input: Input<'_, '_>, after_separator: bool) -> bo
     !after_separator && starts_domain_successor(input, word)
 }
 
-// Machine introductions start with public, boundary or machine, all of
-// which already end the predicate without scanning further modifiers.
+// Machine introductions start with public, boundary, machine or `asm machine`.
 fn starts_domain_successor(input: Input<'_, '_>, word: Option<&str>) -> bool {
     matches!(
         word,
@@ -296,7 +295,8 @@ fn starts_domain_successor(input: Input<'_, '_>, word: Option<&str>) -> bool {
                 | "module"
                 | "package"
         )
-    ) || crate::declarations::items::named_implementation_prefix(input)
+    ) || (word == Some("asm") && input.at_identifier_then_keyword(tokens::KeywordKind::Machine))
+        || crate::declarations::items::named_implementation_prefix(input)
 }
 
 fn parse_domain_alias<'tokens, 'source>(

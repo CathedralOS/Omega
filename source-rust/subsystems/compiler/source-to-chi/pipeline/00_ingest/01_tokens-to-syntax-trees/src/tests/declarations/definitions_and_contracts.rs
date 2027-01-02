@@ -1881,6 +1881,10 @@ fn declaration_lookahead_rewinds_private_rows_and_preserves_source_custody() {
         ("public domain [u8; (1 + 2)]::Bytes requires true;", true),
         ("operator + add(left: ) -> i32;", false),
         ("domain [u8; ]::Bytes;", false),
+        ("asm machine nothing() verbatim { nop; }", true),
+        ("public asm machine nothing() verbatim { nop; }", true),
+        ("asm < 5;", false),
+        ("asm satisfies Marker {}", true),
     ] {
         let tokens = Lexer::new(source).tokenize().expect("lookahead tokens");
 

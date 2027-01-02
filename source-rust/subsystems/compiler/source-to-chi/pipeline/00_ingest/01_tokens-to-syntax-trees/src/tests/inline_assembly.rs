@@ -331,3 +331,73 @@ fn rejects_invalid_and_duplicate_verbatim_clauses() {
         assert!(error.message.contains(expected), "{source}: {error:?}");
     }
 }
+
+#[test]
+fn domain_declaration_does_not_consume_following_asm_machine_prefix() {
+    use crate::Item;
+
+    for (source, domain_first) in [
+        (
+            "domain u64::Small requires self < 10;\nasm machine nothing() verbatim { nop; }\n",
+            true,
+        ),
+        (
+            "asm machine nothing() verbatim { nop; }\ndomain u64::Small requires self < 10;\n",
+            false,
+        ),
+        (
+            "domain u64::Small requires self < 10;\npublic asm machine nothing() verbatim { nop; }\n",
+            true,
+        ),
+    ] {
+        let tree = parse_source(source);
+        let items: Vec<_> = tree.root_items().collect();
+        assert_eq!(items.len(), 2, "{source}");
+        let (domain_item, machine_item) = if domain_first {
+            (items[0], items[1])
+        } else {
+            (items[1], items[0])
+        };
+        let Item::Domain(domain) = domain_item else {
+            panic!("expected domain item in {source}");
+        };
+        assert_eq!(domain.facts.count(), 1, "{source}");
+        let Item::Machine(machine) = machine_item else {
+            panic!("expected asm machine item in {source}");
+        };
+        assert!(machine.assembly_verbatim, "{source}");
+        let state = entry_state(&tree, machine);
+        assert!(state.assembly_verbatim, "{source}");
+        let [statement] = tree.items.statements(state.statements) else {
+            panic!("expected one assembly body in {source}");
+        };
+        let StatementNode::AuthoredAssembly(body) = tree.statements.statement(*statement) else {
+            panic!("expected authored assembly body in {source}");
+        };
+        assert!(
+            tree.statements.authored_assembly(*body).verbatim,
+            "{source}"
+        );
+    }
+
+    // Real domain continuation facts starting with `asm` still parse as facts.
+    let continuation =
+        parse_source("domain u64::Small requires self < 10; asm < 5;\nmachine keep() {}\n");
+    let continuation_items: Vec<_> = continuation.root_items().collect();
+    assert_eq!(continuation_items.len(), 2);
+    let Item::Domain(domain) = continuation_items[0] else {
+        panic!("expected domain item");
+    };
+    assert_eq!(domain.facts.count(), 2);
+    assert!(matches!(continuation_items[1], Item::Machine(_)));
+
+    // An ordinary machine following a domain still rejects `verbatim`.
+    let error =
+        parse_error("domain u64::Small requires self < 10;\nmachine nothing() verbatim { }\n");
+    assert!(
+        error
+            .message
+            .contains("`verbatim` is valid only on `asm machine` declarations"),
+        "{error:?}"
+    );
+}

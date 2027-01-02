@@ -1,0 +1,50 @@
+use domain_and_import_rules.omg as rules;
+use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/keywords.omg;
+use {psi_tokens}/punctuation.omg;
+
+public trait DomainAndImportRulesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_asm_machine_terminates_domain_requires_without_capturing_asm_operand()
+    satisfies DomainAndImportRulesTests::run
+    crashes? Trap
+{
+    let asm_machine: [u8; 2] = [
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE
+    ];
+    let asm_comparison: [u8; 2] = [
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS
+    ];
+    let ordinary_machine: [u8; 1] = [|tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE];
+
+    require_true(|rules|::domain_requires_terminator(@asm_machine[..], "asm", false, false));
+    require_true(!|rules|::domain_requires_terminator(@asm_machine[..], "asm", true, false));
+    require_true(|rules|::classify_domain_access_policy(@asm_machine[..], "asm", true, false) in |rules|::DomainAccess::NextDeclaration);
+
+    require_true(!|rules|::domain_requires_terminator(@asm_comparison[..], "asm", false, false));
+    require_true(|rules|::classify_domain_access_policy(@asm_comparison[..], "asm", true, false) in |rules|::DomainAccess::ExpectedSemicolon);
+
+    require_true(|rules|::domain_requires_terminator(@asm_comparison[..], "asm", false, true));
+    require_true(|rules|::classify_domain_access_policy(@asm_comparison[..], "asm", true, true) in |rules|::DomainAccess::NextDeclaration);
+
+    require_true(|rules|::domain_requires_terminator(@ordinary_machine[..], "machine", false, false));
+    require_true(|rules|::classify_domain_access_policy(@ordinary_machine[..], "machine", true, false) in |rules|::DomainAccess::NextDeclaration);
+}

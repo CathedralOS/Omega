@@ -18,6 +18,7 @@ public data DomainAccess [copy] {
 // Machine modifiers already start a declaration in their own right.
 machine starts_domain_successor(
     code: u8,
+    next_code: u8,
     word: @[u8],
     named_implementation: bool8
 ) -> bool8 {
@@ -30,6 +31,7 @@ machine starts_domain_successor(
         named_implementation -> true,
         _ -> {
             match word.length {
+                3u64 -> |keywords|::lexeme_equals(word, "asm") && next_code == |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE,
                 5u64 -> |keywords|::lexeme_equals(word, "trait") || |keywords|::lexeme_equals(word, "const"),
                 6u64 -> |keywords|::lexeme_equals(word, "domain") || |keywords|::lexeme_equals(word, "export") || |keywords|::lexeme_equals(word, "module"),
                 7u64 -> |keywords|::lexeme_equals(word, "package"),
@@ -51,10 +53,11 @@ public machine domain_requires_terminator(
 ) -> bool8 {
     let head: u64 = |tokens|::next_semantic(kinds, 0u64);
     let code: u8 = |tokens|::code_at(kinds, head);
+    let next_code: u8 = |tokens|::code_at(kinds, |tokens|::following(kinds, head));
     let outcome: bool8 = match {
         head == kinds.length || code == |delimiters|::LEFT_BRACE -> true,
         code == |tokens|::KIND_IDENTIFIER && is_domain_clause(word) -> true,
-        _ -> !after_separator && starts_domain_successor(code, word, named_implementation)
+        _ -> !after_separator && starts_domain_successor(code, next_code, word, named_implementation)
     };
     outcome
 }
@@ -73,13 +76,14 @@ public machine classify_domain_access_policy(
 ) -> DomainAccess {
     let head: u64 = |tokens|::next_semantic(kinds, 0u64);
     let code: u8 = |tokens|::code_at(kinds, head);
+    let next_code: u8 = |tokens|::code_at(kinds, |tokens|::following(kinds, head));
     let identifier: bool8 = code == |tokens|::KIND_IDENTIFIER;
     let outcome: DomainAccess = match {
         code == SEMICOLON -> DomainAccess::Semicolon,
         code == |delimiters|::LEFT_BRACE -> DomainAccess::BodyBlock,
         identifier && |keywords|::lexeme_equals(word, "access") -> DomainAccess::Policy,
         identifier && |keywords|::lexeme_equals(word, "satisfies") -> DomainAccess::LateSatisfies,
-        requires_consumed && (head == kinds.length || starts_domain_successor(code, word, named_implementation)) -> DomainAccess::NextDeclaration,
+        requires_consumed && (head == kinds.length || starts_domain_successor(code, next_code, word, named_implementation)) -> DomainAccess::NextDeclaration,
         _ -> DomainAccess::ExpectedSemicolon
     };
     outcome
