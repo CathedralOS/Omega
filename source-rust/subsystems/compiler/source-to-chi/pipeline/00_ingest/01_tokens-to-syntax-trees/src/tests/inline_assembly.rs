@@ -331,3 +331,51 @@ fn rejects_invalid_and_duplicate_verbatim_clauses() {
         assert!(error.message.contains(expected), "{source}: {error:?}");
     }
 }
+
+#[test]
+fn domain_declaration_stops_before_following_asm_machine() {
+    use syntax_trees::item::Item;
+
+    for source in [
+        "domain u64::Small requires self < 10;\nasm machine nothing() verbatim { nop; }",
+        "domain u64::Small requires self < 10;\npublic asm machine nothing() verbatim { nop; }",
+        "domain u64::Small requires self < 10;\nasm machine nothing() { nop; }",
+    ] {
+        let tree = parse_source(source);
+        let items: Vec<_> = tree.root_items().collect();
+        assert_eq!(items.len(), 2, "{source}");
+        let Item::Domain(domain) = &items[0] else {
+            panic!("expected leading domain item: {source}");
+        };
+        assert_eq!(
+            tree.items.proof_facts(domain.facts).len(),
+            1,
+            "domain must not swallow the `asm` prefix of the following machine: {source}"
+        );
+        let Item::Machine(machine) = &items[1] else {
+            panic!("expected following asm machine item: {source}");
+        };
+        assert_eq!(machine.name.as_str(&tree), "nothing", "{source}");
+        let state = entry_state(&tree, machine);
+        let [statement] = tree.items.statements(state.statements) else {
+            panic!("expected one assembly body statement: {source}");
+        };
+        assert!(
+            matches!(
+                tree.statements.statement(*statement),
+                StatementNode::AuthoredAssembly(_)
+            ),
+            "expected authored assembly body: {source}"
+        );
+    }
+
+    // `asm` followed by an operator (not `machine`) still continues the domain fact list.
+    let continuing =
+        parse_source("domain u64::Small requires self < 10; asm == 1;\nmachine keep() {}");
+    let items: Vec<_> = continuing.root_items().collect();
+    assert_eq!(items.len(), 2);
+    let Item::Domain(domain) = &items[0] else {
+        panic!("expected leading domain item");
+    };
+    assert_eq!(continuing.items.proof_facts(domain.facts).len(), 2);
+}
