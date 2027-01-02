@@ -1,14 +1,48 @@
-// Port of `source-rust/subsystems/compiler/psi/semantics/src/storage/synchronization/linear/flow_body.rs`.
-// Implements core synchronization primitive summaries, CFG worklist traversal,
-// state joins, channel occupancy tracking, task spawns, callbacks, cleanups,
-// and inter-procedural call site propagation over caller-owned slices.
+// Core synchronization primitive summaries, inter-procedural call-site mapping,
+// boundary effect propagation, and direct primitive occupancy/wait updates over
+// caller-owned flat slices.
 
 use {sync_model}/token_wait.omg;
 use flow_classification.omg;
 use flow_state.omg;
 
+data SiteOutputCursor [copy] {
+    machine_id: u64;
+    operation_id: u64;
+    site_start: u64;
+}
+
+data CallSiteContext [copy] {
+    caller_machine_id: u64;
+    caller_operation_id: u64;
+    caller_inputs: u64;
+    task_offset: u64;
+    caller_live_length: u64;
+    pool_length: u64;
+    site_start: u64;
+}
+
+machine summary_meta_basic(
+    status: u8,
+    input_count: u64,
+    site_start: u64,
+    site_length: u64
+) -> |flow_state|::FlowSummaryMeta {
+    |flow_state|::FlowSummaryMeta {
+        status: status,
+        input_count: input_count,
+        site_start: site_start,
+        site_len: site_length,
+        has_handlers: false,
+        has_returned_origin: false,
+        returned_origin: |flow_state|::unknown_path(),
+        has_returned_task_pool: false,
+        returned_task_pool: |flow_state|::unknown_path()
+    }
+}
+
 // Builds the primitive summary for a bundled `concurrency/synchronization.omg`
-// core operation (`flow_body.rs:25-70`).
+// core operation.
 public machine build_core_op_summary(
     mach: |flow_state|::FlowMachineRow,
     places: @[|flow_state|::FlowPlaceRow],
@@ -42,17 +76,7 @@ public machine build_core_op_summary(
     let outcome: |flow_state|::FlowSummaryMeta = match $out_site_used < out_sites.length {
         false -> {
             $status = |flow_state|::FLOW_STATUS_CAPACITY_EXHAUSTED;
-            |flow_state|::FlowSummaryMeta {
-                status: |flow_state|::FLOW_STATUS_CAPACITY_EXHAUSTED,
-                input_count: mach.param_len,
-                site_start: 0u64,
-                site_len: 0u64,
-                has_handlers: false,
-                has_returned_origin: false,
-                returned_origin: |flow_state|::unknown_path(),
-                has_returned_task_pool: false,
-                returned_task_pool: |flow_state|::unknown_path()
-            }
+            summary_meta_basic(|flow_state|::FLOW_STATUS_CAPACITY_EXHAUSTED, mach.param_len, 0u64, 0u64)
         },
         true -> {
             let start: u64 = $out_site_used;
@@ -67,32 +91,22 @@ public machine build_core_op_summary(
                 spawned: false
             };
             $out_site_used = start + 1u64;
-            |flow_state|::FlowSummaryMeta {
-                status: |flow_state|::FLOW_STATUS_OK,
-                input_count: mach.param_len,
-                site_start: start,
-                site_len: 1u64,
-                has_handlers: false,
-                has_returned_origin: false,
-                returned_origin: |flow_state|::unknown_path(),
-                has_returned_task_pool: false,
-                returned_task_pool: |flow_state|::unknown_path()
-            }
+            summary_meta_basic(|flow_state|::FLOW_STATUS_OK, mach.param_len, start, 1u64)
         }
     };
     outcome
 
     machine params_tail_carry_token(
-        mach: |flow_state|::FlowMachineRow,
+        machine_row: |flow_state|::FlowMachineRow,
         places: @[|flow_state|::FlowPlaceRow],
         type_rows: @[|flow_classification|::FlowTypeRow],
         carries_table: @[bool8]
     ) -> bool8 {
-        let outcome: bool8 = match mach.param_len > 1u64 && mach.param_start < places.length && mach.param_len <= places.length - mach.param_start {
+        let outcome: bool8 = match machine_row.param_len > 1u64 && machine_row.param_start < places.length && machine_row.param_len <= places.length - machine_row.param_start {
             false -> false,
             true -> {
-                let tail_start: u64 = mach.param_start + 1u64;
-                let tail_end: u64 = mach.param_start + mach.param_len;
+                let tail_start: u64 = machine_row.param_start + 1u64;
+                let tail_end: u64 = machine_row.param_start + machine_row.param_len;
                 match tail_start <= tail_end && tail_end <= places.length {
                     true -> scan_tail(places, type_rows, carries_table, tail_start, tail_end),
                     false -> false
@@ -273,29 +287,137 @@ public machine emit_snapshot_site(
     |flow_state|::push_site_dedup(out_sites, site_start, site_length, candidate, @out_live[..], projections, status);
 }
 
+machine emit_simple_site(
+    cursor: SiteOutputCursor,
+    action: u8,
+    live: @[|flow_state|::FlowLiveToken],
+    live_length: u64,
+    out_live: @mutable [|flow_state|::FlowLiveToken],
+    out_live_used: @mutable u64,
+    out_sites: @mutable [|flow_state|::FlowSite],
+    site_length: @mutable u64,
+    projections: @[|token_wait|::Projection],
+    status: @mutable u8
+) {
+    emit_snapshot_site(
+        cursor.machine_id,
+        cursor.operation_id,
+        action,
+        |token_wait|::TARGET_ROLE_ANY,
+        |flow_state|::unknown_path(),
+        live,
+        live_length,
+        false,
+        out_live,
+        out_live_used,
+        out_sites,
+        cursor.site_start,
+        site_length,
+        projections,
+        status
+    );
+}
+
+machine emit_wait_site(
+    cursor: SiteOutputCursor,
+    wait_role: u64,
+    wait_target: |token_wait|::PlacePath,
+    live: @[|flow_state|::FlowLiveToken],
+    live_length: u64,
+    out_live: @mutable [|flow_state|::FlowLiveToken],
+    out_live_used: @mutable u64,
+    out_sites: @mutable [|flow_state|::FlowSite],
+    site_length: @mutable u64,
+    projections: @[|token_wait|::Projection],
+    status: @mutable u8
+) {
+    emit_snapshot_site(
+        cursor.machine_id,
+        cursor.operation_id,
+        |flow_state|::ACTION_WAIT,
+        wait_role,
+        wait_target,
+        live,
+        live_length,
+        false,
+        out_live,
+        out_live_used,
+        out_sites,
+        cursor.site_start,
+        site_length,
+        projections,
+        status
+    );
+}
+
+machine unmapped_call_action(
+    machines: @[|flow_state|::FlowMachineRow],
+    slot: u64
+) -> u8 {
+    let outcome: u8 = match slot < machines.length {
+        false -> |flow_state|::ACTION_UNKNOWN,
+        true ->
+            match machines[slot].termination_guaranteed || machines[slot].has_ranked_scc {
+                true -> |flow_state|::ACTION_RANKED,
+                false -> |flow_state|::ACTION_BACK_EDGE
+            }
+    };
+    outcome
+}
+
+machine append_spawn_task_tokens(
+    temp_live: @mutable [|flow_state|::FlowLiveToken],
+    temp_length: @mutable u64,
+    completion_root: |token_wait|::PlacePath,
+    pool_root: |token_wait|::PlacePath,
+    projections: @[|token_wait|::Projection],
+    status: @mutable u8
+) {
+    |flow_state|::append_live_unique(
+        temp_live,
+        0u64,
+        temp_length,
+        temp_live.length,
+        |flow_state|::FlowLiveToken {
+            place_id: 0u64,
+            kind: |token_wait|::TASK_COMPLETION,
+            resource: completion_root
+        },
+        projections,
+        status
+    );
+    |flow_state|::append_live_unique(
+        temp_live,
+        0u64,
+        temp_length,
+        temp_live.length,
+        |flow_state|::FlowLiveToken {
+            place_id: 0u64,
+            kind: |token_wait|::WORKER_CAPACITY,
+            resource: pool_root
+        },
+        projections,
+        status
+    );
+}
+
 machine copy_summary_sites_mapped(
     callee_summary: |flow_state|::FlowSummaryMeta,
     imported: bool8,
     separate_activation: bool8,
     is_spawn: bool8,
-    caller_machine_id: u64,
-    caller_op_id: u64,
-    caller_inputs: u64,
-    task_offset: u64,
+    context: CallSiteContext,
     actuals: @[|token_wait|::PlacePath],
     task_completion_root: |token_wait|::PlacePath,
     task_pool_root: |token_wait|::PlacePath,
     caller_live: @[|flow_state|::FlowLiveToken],
-    caller_live_len: u64,
     task_pools: @[|flow_state|::FlowTaskPoolEntry],
-    pool_length: u64,
     proj_pool: @mutable [|token_wait|::Projection],
     proj_used: @mutable u64,
     out_live: @mutable [|flow_state|::FlowLiveToken],
     out_live_used: @mutable u64,
     temp_live: @mutable [|flow_state|::FlowLiveToken],
     out_sites: @mutable [|flow_state|::FlowSite],
-    site_start: u64,
     site_length: @mutable u64,
     status: @mutable u8,
     site_count: u64,
@@ -316,7 +438,7 @@ machine copy_summary_sites_mapped(
                     let mapped_target: |token_wait|::PlacePath = match source_site.action == |flow_state|::ACTION_WAIT || source_site.action == |flow_state|::ACTION_CALLBACK {
                         false -> source_site.wait_target,
                         true -> {
-                            let sub: |token_wait|::PlacePath = |flow_state|::substitute_flow_path(
+                            let substituted: |token_wait|::PlacePath = |flow_state|::substitute_flow_path(
                                 proj_pool,
                                 proj_used,
                                 callee_summary.input_count,
@@ -326,12 +448,20 @@ machine copy_summary_sites_mapped(
                                 status
                             );
                             match source_site.wait_role == |token_wait|::TARGET_ROLE_WORKER_CAPACITY {
-                                true -> resolve_capacity_target(task_pools, pool_length, caller_inputs, task_offset, sub, @proj_pool[..]),
-                                false -> sub
+                                true ->
+                                    resolve_capacity_target(
+                                        task_pools,
+                                        context.pool_length,
+                                        context.caller_inputs,
+                                        context.task_offset,
+                                        substituted,
+                                        @proj_pool[..]
+                                    ),
+                                false -> substituted
                             }
                         }
                     };
-                    mutable temp_len: u64 = 0u64;
+                    mutable temp_length: u64 = 0u64;
                     map_live_tokens(
                         out_live,
                         source_site.live_start,
@@ -342,41 +472,14 @@ machine copy_summary_sites_mapped(
                         proj_pool,
                         proj_used,
                         temp_live,
-                        @mutable temp_len,
+                        @mutable temp_length,
                         status,
                         0u64
                     );
                     match is_spawn {
                         true ->
                             match !source_site.spawned {
-                                true -> {
-                                    |flow_state|::append_live_unique(
-                                        temp_live,
-                                        0u64,
-                                        @mutable temp_len,
-                                        temp_live.length,
-                                        |flow_state|::FlowLiveToken {
-                                            place_id: 0u64,
-                                            kind: |token_wait|::TASK_COMPLETION,
-                                            resource: task_completion_root
-                                        },
-                                        @proj_pool[..],
-                                        status
-                                    );
-                                    |flow_state|::append_live_unique(
-                                        temp_live,
-                                        0u64,
-                                        @mutable temp_len,
-                                        temp_live.length,
-                                        |flow_state|::FlowLiveToken {
-                                            place_id: 0u64,
-                                            kind: |token_wait|::WORKER_CAPACITY,
-                                            resource: task_pool_root
-                                        },
-                                        @proj_pool[..],
-                                        status
-                                    );
-                                },
+                                true -> append_spawn_task_tokens(temp_live, @mutable temp_length, task_completion_root, task_pool_root, @proj_pool[..], status),
                                 false -> {}
                             },
                         false -> {
@@ -384,8 +487,17 @@ machine copy_summary_sites_mapped(
                             let merge_caller: bool8 = !source_site.spawned && !(separate_activation && source_site.action == |flow_state|::ACTION_INTERNAL_PARK);
                             match merge_caller {
                                 true ->
-                                    match caller_live_len <= caller_live.length {
-                                        true -> merge_caller_live(caller_live, caller_live_len, temp_live, @mutable temp_len, @proj_pool[..], status, 0u64),
+                                    match context.caller_live_length <= caller_live.length {
+                                        true ->
+                                            merge_caller_live(
+                                                caller_live,
+                                                context.caller_live_length,
+                                                temp_live,
+                                                @mutable temp_length,
+                                                @proj_pool[..],
+                                                status,
+                                                0u64
+                                            ),
                                         false -> {
                                             $status = |flow_state|::FLOW_STATUS_CAPACITY_EXHAUSTED;
                                         }
@@ -395,27 +507,26 @@ machine copy_summary_sites_mapped(
                         }
                     };
                     let site_machine: u64 = match imported {
-                        true -> caller_machine_id,
+                        true -> context.caller_machine_id,
                         false -> source_site.machine_id
                     };
-                    let site_op: u64 = match imported {
-                        true -> caller_op_id,
+                    let site_operation: u64 = match imported {
+                        true -> context.caller_operation_id,
                         false -> source_site.operation_id
                     };
-                    let site_spawned: bool8 = is_spawn || source_site.spawned;
                     emit_snapshot_site(
                         site_machine,
-                        site_op,
+                        site_operation,
                         source_site.action,
                         source_site.wait_role,
                         mapped_target,
                         @temp_live[..],
-                        temp_len,
-                        site_spawned,
+                        temp_length,
+                        is_spawn || source_site.spawned,
                         out_live,
                         out_live_used,
                         out_sites,
-                        site_start,
+                        context.site_start,
                         site_length,
                         @proj_pool[..],
                         status
@@ -425,24 +536,18 @@ machine copy_summary_sites_mapped(
                         imported,
                         separate_activation,
                         is_spawn,
-                        caller_machine_id,
-                        caller_op_id,
-                        caller_inputs,
-                        task_offset,
+                        context,
                         actuals,
                         task_completion_root,
                         task_pool_root,
                         caller_live,
-                        caller_live_len,
                         task_pools,
-                        pool_length,
                         proj_pool,
                         proj_used,
                         out_live,
                         out_live_used,
                         temp_live,
                         out_sites,
-                        site_start,
                         site_length,
                         status,
                         site_count,
@@ -455,29 +560,29 @@ machine copy_summary_sites_mapped(
     machine map_live_tokens(
         out_live: @[|flow_state|::FlowLiveToken],
         src_start: u64,
-        src_len: u64,
+        src_length: u64,
         summary_inputs: u64,
         actuals: @[|token_wait|::PlacePath],
         imported: bool8,
         proj_pool: @mutable [|token_wait|::Projection],
         proj_used: @mutable u64,
         temp_live: @mutable [|flow_state|::FlowLiveToken],
-        temp_len: @mutable u64,
+        temp_length: @mutable u64,
         status: @mutable u8,
-        idx: u64
+        index: u64
     )
-        requires idx <= src_len
-        terminates by src_len - idx
+        requires index <= src_length
+        terminates by src_length - index
     {
-        match idx >= src_len || $status != |flow_state|::FLOW_STATUS_OK {
+        match index >= src_length || $status != |flow_state|::FLOW_STATUS_OK {
             true -> {},
             false ->
-                match src_start <= out_live.length && idx < out_live.length - src_start {
+                match src_start <= out_live.length && index < out_live.length - src_start {
                     false -> {
                         $status = |flow_state|::FLOW_STATUS_CAPACITY_EXHAUSTED;
                     },
                     true -> {
-                        let flow_live_token: |flow_state|::FlowLiveToken = out_live[src_start + idx];
+                        let flow_live_token: |flow_state|::FlowLiveToken = out_live[src_start + index];
                         let mapped_result: |token_wait|::PlacePath = |flow_state|::substitute_flow_path(
                             proj_pool,
                             proj_used,
@@ -490,7 +595,7 @@ machine copy_summary_sites_mapped(
                         |flow_state|::append_live_unique(
                             temp_live,
                             0u64,
-                            temp_len,
+                            temp_length,
                             temp_live.length,
                             |flow_state|::FlowLiveToken {
                                 place_id: flow_live_token.place_id,
@@ -503,16 +608,16 @@ machine copy_summary_sites_mapped(
                         map_live_tokens(
                             out_live,
                             src_start,
-                            src_len,
+                            src_length,
                             summary_inputs,
                             actuals,
                             imported,
                             proj_pool,
                             proj_used,
                             temp_live,
-                            temp_len,
+                            temp_length,
                             status,
-                            idx + 1u64
+                            index + 1u64
                         )
                     }
                 }
@@ -521,21 +626,21 @@ machine copy_summary_sites_mapped(
 
     machine merge_caller_live(
         caller_live: @[|flow_state|::FlowLiveToken],
-        caller_live_len: u64,
+        caller_live_length: u64,
         temp_live: @mutable [|flow_state|::FlowLiveToken],
-        temp_len: @mutable u64,
+        temp_length: @mutable u64,
         projections: @[|token_wait|::Projection],
         status: @mutable u8,
-        idx: u64
+        index: u64
     )
-        requires caller_live_len <= caller_live.length && idx <= caller_live_len
-        terminates by caller_live_len - idx
+        requires caller_live_length <= caller_live.length && index <= caller_live_length
+        terminates by caller_live_length - index
     {
-        match idx >= caller_live_len || $status != |flow_state|::FLOW_STATUS_OK {
+        match index >= caller_live_length || $status != |flow_state|::FLOW_STATUS_OK {
             true -> {},
             false -> {
-                |flow_state|::append_live_unique(temp_live, 0u64, temp_len, temp_live.length, caller_live[idx], projections, status);
-                merge_caller_live(caller_live, caller_live_len, temp_live, temp_len, projections, status, idx + 1u64)
+                |flow_state|::append_live_unique(temp_live, 0u64, temp_length, temp_live.length, caller_live[index], projections, status);
+                merge_caller_live(caller_live, caller_live_length, temp_live, temp_length, projections, status, index + 1u64)
             }
         };
     }
@@ -570,36 +675,39 @@ public machine emit_machine_call(
     let slot: u64 = |flow_state|::find_machine_slot(machines, callee_machine_id, 0u64);
     match slot < machines.length && slot < summaries.length && slot < has_summary.length && has_summary[slot] {
         true -> {
-            let callee_sum: |flow_state|::FlowSummaryMeta = summaries[slot];
+            let callee_summary: |flow_state|::FlowSummaryMeta = summaries[slot];
+            let context: CallSiteContext = CallSiteContext {
+                caller_machine_id: caller_machine_id,
+                caller_operation_id: caller_op_id,
+                caller_inputs: caller_inputs,
+                task_offset: task_offset,
+                caller_live_length: caller_live_length,
+                pool_length: pool_length,
+                site_start: site_start
+            };
             copy_summary_sites_mapped(
-                callee_sum,
+                callee_summary,
                 false,
                 separate_activation,
                 false,
-                caller_machine_id,
-                caller_op_id,
-                caller_inputs,
-                task_offset,
+                context,
                 actuals,
                 |flow_state|::unknown_path(),
                 |flow_state|::unknown_path(),
                 caller_live,
-                caller_live_length,
                 task_pools,
-                pool_length,
                 proj_pool,
                 proj_used,
                 out_live,
                 out_live_used,
                 temp_live,
                 out_sites,
-                site_start,
                 site_length,
                 status,
-                callee_sum.site_len,
+                callee_summary.site_len,
                 0u64
             );
-            match callee_sum.has_handlers {
+            match callee_summary.has_handlers {
                 true -> {
                     $has_handlers = true;
                 },
@@ -607,27 +715,19 @@ public machine emit_machine_call(
             };
         },
         false -> {
-            let action: u8 = match slot < machines.length {
-                false -> |flow_state|::ACTION_UNKNOWN,
-                true ->
-                    match machines[slot].termination_guaranteed || machines[slot].has_ranked_scc {
-                        true -> |flow_state|::ACTION_RANKED,
-                        false -> |flow_state|::ACTION_BACK_EDGE
-                    }
+            let cursor: SiteOutputCursor = SiteOutputCursor {
+                machine_id: caller_machine_id,
+                operation_id: caller_op_id,
+                site_start: site_start
             };
-            emit_snapshot_site(
-                caller_machine_id,
-                caller_op_id,
-                action,
-                |token_wait|::TARGET_ROLE_ANY,
-                |flow_state|::unknown_path(),
+            emit_simple_site(
+                cursor,
+                unmapped_call_action(machines, slot),
                 caller_live,
                 caller_live_length,
-                false,
                 out_live,
                 out_live_used,
                 out_sites,
-                site_start,
                 site_length,
                 @proj_pool[..],
                 status
@@ -666,36 +766,39 @@ public machine emit_spawn_task(
     let slot: u64 = |flow_state|::find_machine_slot(machines, worker_machine_id, 0u64);
     match slot < machines.length && slot < summaries.length && slot < has_summary.length && has_summary[slot] {
         true -> {
-            let worker_sum: |flow_state|::FlowSummaryMeta = summaries[slot];
+            let worker_summary: |flow_state|::FlowSummaryMeta = summaries[slot];
+            let context: CallSiteContext = CallSiteContext {
+                caller_machine_id: caller_machine_id,
+                caller_operation_id: caller_op_id,
+                caller_inputs: caller_inputs,
+                task_offset: task_offset,
+                caller_live_length: caller_live_length,
+                pool_length: pool_length,
+                site_start: site_start
+            };
             copy_summary_sites_mapped(
-                worker_sum,
+                worker_summary,
                 false,
                 true,
                 true,
-                caller_machine_id,
-                caller_op_id,
-                caller_inputs,
-                task_offset,
+                context,
                 worker_actuals,
                 completion_root,
                 pool_root,
                 caller_live,
-                caller_live_length,
                 task_pools,
-                pool_length,
                 proj_pool,
                 proj_used,
                 out_live,
                 out_live_used,
                 temp_live,
                 out_sites,
-                site_start,
                 site_length,
                 status,
-                worker_sum.site_len,
+                worker_summary.site_len,
                 0u64
             );
-            match worker_sum.has_handlers {
+            match worker_summary.has_handlers {
                 true -> {
                     $has_handlers = true;
                 },
@@ -703,45 +806,12 @@ public machine emit_spawn_task(
             };
         },
         false -> {
-            let action: u8 = match slot < machines.length {
-                false -> |flow_state|::ACTION_UNKNOWN,
-                true ->
-                    match machines[slot].termination_guaranteed || machines[slot].has_ranked_scc {
-                        true -> |flow_state|::ACTION_RANKED,
-                        false -> |flow_state|::ACTION_BACK_EDGE
-                    }
-            };
             mutable task_length: u64 = 0u64;
-            |flow_state|::append_live_unique(
-                temp_live,
-                0u64,
-                @mutable task_length,
-                temp_live.length,
-                |flow_state|::FlowLiveToken {
-                    place_id: 0u64,
-                    kind: |token_wait|::TASK_COMPLETION,
-                    resource: completion_root
-                },
-                @proj_pool[..],
-                status
-            );
-            |flow_state|::append_live_unique(
-                temp_live,
-                0u64,
-                @mutable task_length,
-                temp_live.length,
-                |flow_state|::FlowLiveToken {
-                    place_id: 0u64,
-                    kind: |token_wait|::WORKER_CAPACITY,
-                    resource: pool_root
-                },
-                @proj_pool[..],
-                status
-            );
+            append_spawn_task_tokens(temp_live, @mutable task_length, completion_root, pool_root, @proj_pool[..], status);
             emit_snapshot_site(
                 caller_machine_id,
                 caller_op_id,
-                action,
+                unmapped_call_action(machines, slot),
                 |token_wait|::TARGET_ROLE_ANY,
                 |flow_state|::unknown_path(),
                 @temp_live[..],
@@ -790,32 +860,41 @@ public machine emit_boundary_call(
     has_handlers: @mutable bool8,
     status: @mutable u8
 ) {
-    let b_slot: u64 = |flow_state|::find_boundary_slot(boundaries, boundary_id, 0u64);
-    match b_slot >= boundaries.length {
+    let cursor: SiteOutputCursor = SiteOutputCursor {
+        machine_id: caller_machine_id,
+        operation_id: caller_op_id,
+        site_start: site_start
+    };
+    let context: CallSiteContext = CallSiteContext {
+        caller_machine_id: caller_machine_id,
+        caller_operation_id: caller_op_id,
+        caller_inputs: caller_inputs,
+        task_offset: task_offset,
+        caller_live_length: caller_live_len,
+        pool_length: pool_len,
+        site_start: site_start
+    };
+    let boundary_slot: u64 = |flow_state|::find_boundary_slot(boundaries, boundary_id, 0u64);
+    match boundary_slot >= boundaries.length {
         true ->
-            emit_snapshot_site(
-                caller_machine_id,
-                caller_op_id,
+            emit_simple_site(
+                cursor,
                 |flow_state|::ACTION_MISSING_IMPORT,
-                |token_wait|::TARGET_ROLE_ANY,
-                |flow_state|::unknown_path(),
                 caller_live,
                 caller_live_len,
-                false,
                 out_live,
                 out_live_used,
                 out_sites,
-                site_start,
                 site_len,
                 @proj_pool[..],
                 status
             ),
         false -> {
-            let b: |flow_state|::FlowBoundaryRow = boundaries[b_slot];
+            let boundary: |flow_state|::FlowBoundaryRow = boundaries[boundary_slot];
             match {
-                b.resolve_kind == |flow_state|::RESOLVE_LOCAL ->
+                boundary.resolve_kind == |flow_state|::RESOLVE_LOCAL ->
                     emit_machine_call(
-                        b.resolved_machine_id,
+                        boundary.resolved_machine_id,
                         machines,
                         summaries,
                         has_summary,
@@ -840,75 +919,59 @@ public machine emit_boundary_call(
                         has_handlers,
                         status
                     ),
-                b.resolve_kind == |flow_state|::RESOLVE_UNRESOLVED_IMPORT ->
-                    emit_snapshot_site(
-                        caller_machine_id,
-                        caller_op_id,
+                boundary.resolve_kind == |flow_state|::RESOLVE_UNRESOLVED_IMPORT ->
+                    emit_simple_site(
+                        cursor,
                         |flow_state|::ACTION_MISSING_IMPORT,
-                        |token_wait|::TARGET_ROLE_ANY,
-                        |flow_state|::unknown_path(),
                         caller_live,
                         caller_live_len,
-                        false,
                         out_live,
                         out_live_used,
                         out_sites,
-                        site_start,
                         site_len,
                         @proj_pool[..],
                         status
                     ),
-                b.resolve_kind == |flow_state|::RESOLVE_IMPORTED ->
-                    match b.imported_summary_idx < imported_summaries.length {
+                boundary.resolve_kind == |flow_state|::RESOLVE_IMPORTED ->
+                    match boundary.imported_summary_idx < imported_summaries.length {
                         false ->
-                            emit_snapshot_site(
-                                caller_machine_id,
-                                caller_op_id,
+                            emit_simple_site(
+                                cursor,
                                 |flow_state|::ACTION_MISSING_IMPORT,
-                                |token_wait|::TARGET_ROLE_ANY,
-                                |flow_state|::unknown_path(),
                                 caller_live,
                                 caller_live_len,
-                                false,
                                 out_live,
                                 out_live_used,
                                 out_sites,
-                                site_start,
                                 site_len,
                                 @proj_pool[..],
                                 status
                             ),
                         true -> {
-                            let imp: |flow_state|::FlowSummaryMeta = imported_summaries[b.imported_summary_idx];
+                            let imported_summary: |flow_state|::FlowSummaryMeta = imported_summaries[boundary.imported_summary_idx];
                             copy_summary_sites_mapped(
-                                imp,
+                                imported_summary,
                                 true,
                                 false,
                                 false,
-                                caller_machine_id,
-                                caller_op_id,
-                                caller_inputs,
-                                task_offset,
+                                context,
                                 actuals,
                                 |flow_state|::unknown_path(),
                                 |flow_state|::unknown_path(),
                                 caller_live,
-                                caller_live_len,
                                 task_pools,
-                                pool_len,
                                 proj_pool,
                                 proj_used,
                                 out_live,
                                 out_live_used,
                                 temp_live,
                                 out_sites,
-                                site_start,
                                 site_len,
                                 status,
-                                imp.site_len,
+                                imported_summary.site_len,
                                 0u64
                             );
-                            match imp.has_handlers {
+                            match imported_summary.has_handlers {
                                 true -> {
                                     $has_handlers = true;
                                 },
@@ -918,7 +981,9 @@ public machine emit_boundary_call(
                     },
                 _ ->
                     emit_pending_boundary_effects(
-                        b,
+                        boundary,
+                        cursor,
+                        context,
                         boundary_params,
                         pending_bodies,
                         type_rows,
@@ -926,22 +991,15 @@ public machine emit_boundary_call(
                         machines,
                         summaries,
                         has_summary,
-                        caller_machine_id,
-                        caller_op_id,
-                        caller_inputs,
-                        task_offset,
                         actuals,
                         caller_live,
-                        caller_live_len,
                         task_pools,
-                        pool_len,
                         proj_pool,
                         proj_used,
                         out_live,
                         out_live_used,
                         temp_live,
                         out_sites,
-                        site_start,
                         site_len,
                         has_handlers,
                         status
@@ -951,7 +1009,9 @@ public machine emit_boundary_call(
     };
 
     machine emit_pending_boundary_effects(
-        b: |flow_state|::FlowBoundaryRow,
+        boundary: |flow_state|::FlowBoundaryRow,
+        cursor: SiteOutputCursor,
+        context: CallSiteContext,
         boundary_params: @[u64],
         pending_bodies: @[u64],
         type_rows: @[|flow_classification|::FlowTypeRow],
@@ -959,184 +1019,138 @@ public machine emit_boundary_call(
         machines: @[|flow_state|::FlowMachineRow],
         summaries: @[|flow_state|::FlowSummaryMeta],
         has_summary: @[bool8],
-        caller_machine_id: u64,
-        caller_op_id: u64,
-        caller_inputs: u64,
-        task_offset: u64,
         actuals: @[|token_wait|::PlacePath],
         caller_live: @[|flow_state|::FlowLiveToken],
-        caller_live_len: u64,
         task_pools: @[|flow_state|::FlowTaskPoolEntry],
-        pool_len: u64,
         proj_pool: @mutable [|token_wait|::Projection],
         proj_used: @mutable u64,
         out_live: @mutable [|flow_state|::FlowLiveToken],
         out_live_used: @mutable u64,
         temp_live: @mutable [|flow_state|::FlowLiveToken],
         out_sites: @mutable [|flow_state|::FlowSite],
-        site_start: u64,
-        site_len: @mutable u64,
+        site_length: @mutable u64,
         has_handlers: @mutable bool8,
         status: @mutable u8
     ) {
-        match b.has_trap_crash {
+        match boundary.has_trap_crash {
             true ->
-                emit_snapshot_site(
-                    caller_machine_id,
-                    caller_op_id,
+                emit_simple_site(
+                    cursor,
                     |flow_state|::ACTION_CRASH,
-                    |token_wait|::TARGET_ROLE_ANY,
-                    |flow_state|::unknown_path(),
                     caller_live,
-                    caller_live_len,
-                    false,
+                    context.caller_live_length,
                     out_live,
                     out_live_used,
                     out_sites,
-                    site_start,
-                    site_len,
+                    site_length,
                     @proj_pool[..],
                     status
                 ),
             false -> {}
         };
-        match b.may_block {
+        match boundary.may_block {
             true -> {
-                let blk_action: u8 = match b.reaches_wait_wake {
+                let block_action: u8 = match boundary.reaches_wait_wake {
                     true -> |flow_state|::ACTION_INTERNAL_WAIT_WAKE,
                     false -> |flow_state|::ACTION_BLOCK
                 };
-                emit_snapshot_site(
-                    caller_machine_id,
-                    caller_op_id,
-                    blk_action,
-                    |token_wait|::TARGET_ROLE_ANY,
-                    |flow_state|::unknown_path(),
+                emit_simple_site(
+                    cursor,
+                    block_action,
                     caller_live,
-                    caller_live_len,
-                    false,
+                    context.caller_live_length,
                     out_live,
                     out_live_used,
                     out_sites,
-                    site_start,
-                    site_len,
+                    site_length,
                     @proj_pool[..],
                     status
                 );
             },
             false -> {}
         };
-        match b.is_internal_park {
-            true ->
-                emit_snapshot_site(
-                    caller_machine_id,
-                    caller_op_id,
+        match {
+            boundary.is_internal_park ->
+                emit_simple_site(
+                    cursor,
                     |flow_state|::ACTION_INTERNAL_PARK,
-                    |token_wait|::TARGET_ROLE_ANY,
-                    |flow_state|::unknown_path(),
                     caller_live,
-                    caller_live_len,
-                    false,
+                    context.caller_live_length,
                     out_live,
                     out_live_used,
                     out_sites,
-                    site_start,
-                    site_len,
+                    site_length,
                     @proj_pool[..],
                     status
                 ),
-            false ->
-                match b.may_suspend {
-                    true ->
-                        emit_snapshot_site(
-                            caller_machine_id,
-                            caller_op_id,
-                            |flow_state|::ACTION_SUSPEND,
-                            |token_wait|::TARGET_ROLE_ANY,
-                            |flow_state|::unknown_path(),
-                            caller_live,
-                            caller_live_len,
-                            false,
-                            out_live,
-                            out_live_used,
-                            out_sites,
-                            site_start,
-                            site_len,
-                            @proj_pool[..],
-                            status
-                        ),
-                    false -> {}
-                }
+            boundary.may_suspend ->
+                emit_simple_site(
+                    cursor,
+                    |flow_state|::ACTION_SUSPEND,
+                    caller_live,
+                    context.caller_live_length,
+                    out_live,
+                    out_live_used,
+                    out_sites,
+                    site_length,
+                    @proj_pool[..],
+                    status
+                ),
+            _ -> {}
         };
-        match b.pending_body_len > 0u64 {
+        match boundary.pending_body_len > 0u64 {
             true ->
                 emit_pending_bodies(
-                    b,
+                    boundary,
+                    context,
                     pending_bodies,
                     machines,
                     summaries,
                     has_summary,
-                    caller_machine_id,
-                    caller_op_id,
-                    caller_inputs,
-                    task_offset,
                     actuals,
                     caller_live,
-                    caller_live_len,
                     task_pools,
-                    pool_len,
                     proj_pool,
                     proj_used,
                     out_live,
                     out_live_used,
                     temp_live,
                     out_sites,
-                    site_start,
-                    site_len,
+                    site_length,
                     has_handlers,
                     status,
                     0u64
                 ),
             false -> {
-                let leaks_foreign: bool8 = b.resolve_kind == |flow_state|::RESOLVE_NONE && b.task_boundary_kind == |flow_classification|::TASK_BOUNDARY_NONE
-                    && boundary_leaks_foreign_token(b, boundary_params, type_rows, carries_table);
+                let leaks_foreign: bool8 = boundary.resolve_kind == |flow_state|::RESOLVE_NONE && boundary.task_boundary_kind == |flow_classification|::TASK_BOUNDARY_NONE
+                    && boundary_leaks_foreign_token(boundary, boundary_params, type_rows, carries_table);
                 match leaks_foreign {
                     true ->
-                        emit_snapshot_site(
-                            caller_machine_id,
-                            caller_op_id,
+                        emit_simple_site(
+                            cursor,
                             |flow_state|::ACTION_FOREIGN,
-                            |token_wait|::TARGET_ROLE_ANY,
-                            |flow_state|::unknown_path(),
                             caller_live,
-                            caller_live_len,
-                            false,
+                            context.caller_live_length,
                             out_live,
                             out_live_used,
                             out_sites,
-                            site_start,
-                            site_len,
+                            site_length,
                             @proj_pool[..],
                             status
                         ),
                     false -> {}
                 };
-                match b.has_sync_entries && caller_live_len > 0u64 {
+                match boundary.has_sync_entries && context.caller_live_length > 0u64 {
                     true ->
-                        emit_snapshot_site(
-                            caller_machine_id,
-                            caller_op_id,
+                        emit_simple_site(
+                            cursor,
                             |flow_state|::ACTION_UNKNOWN,
-                            |token_wait|::TARGET_ROLE_ANY,
-                            |flow_state|::unknown_path(),
                             caller_live,
-                            caller_live_len,
-                            false,
+                            context.caller_live_length,
                             out_live,
                             out_live_used,
                             out_sites,
-                            site_start,
-                            site_len,
+                            site_length,
                             @proj_pool[..],
                             status
                         ),
@@ -1147,92 +1161,80 @@ public machine emit_boundary_call(
     }
 
     machine emit_pending_bodies(
-        b: |flow_state|::FlowBoundaryRow,
+        boundary: |flow_state|::FlowBoundaryRow,
+        context: CallSiteContext,
         pending_bodies: @[u64],
         machines: @[|flow_state|::FlowMachineRow],
         summaries: @[|flow_state|::FlowSummaryMeta],
         has_summary: @[bool8],
-        caller_machine_id: u64,
-        caller_op_id: u64,
-        caller_inputs: u64,
-        task_offset: u64,
         actuals: @[|token_wait|::PlacePath],
         caller_live: @[|flow_state|::FlowLiveToken],
-        caller_live_len: u64,
         task_pools: @[|flow_state|::FlowTaskPoolEntry],
-        pool_len: u64,
         proj_pool: @mutable [|token_wait|::Projection],
         proj_used: @mutable u64,
         out_live: @mutable [|flow_state|::FlowLiveToken],
         out_live_used: @mutable u64,
         temp_live: @mutable [|flow_state|::FlowLiveToken],
         out_sites: @mutable [|flow_state|::FlowSite],
-        site_start: u64,
-        site_len: @mutable u64,
+        site_length: @mutable u64,
         has_handlers: @mutable bool8,
         status: @mutable u8,
         offset: u64
     )
-        requires offset <= b.pending_body_len
-        terminates by b.pending_body_len - offset
+        requires offset <= boundary.pending_body_len
+        terminates by boundary.pending_body_len - offset
     {
-        match offset >= b.pending_body_len || $status != |flow_state|::FLOW_STATUS_OK {
+        match offset >= boundary.pending_body_len || $status != |flow_state|::FLOW_STATUS_OK {
             true -> {},
             false ->
-                match b.pending_body_start <= pending_bodies.length && offset < pending_bodies.length - b.pending_body_start {
+                match boundary.pending_body_start <= pending_bodies.length && offset < pending_bodies.length - boundary.pending_body_start {
                     false -> {
                         $status = |flow_state|::FLOW_STATUS_INVALID_CFG;
                     },
                     true -> {
                         emit_machine_call(
-                            pending_bodies[b.pending_body_start + offset],
+                            pending_bodies[boundary.pending_body_start + offset],
                             machines,
                             summaries,
                             has_summary,
-                            b.is_step_worker,
-                            caller_machine_id,
-                            caller_op_id,
-                            caller_inputs,
-                            task_offset,
+                            boundary.is_step_worker,
+                            context.caller_machine_id,
+                            context.caller_operation_id,
+                            context.caller_inputs,
+                            context.task_offset,
                             actuals,
                             caller_live,
-                            caller_live_len,
+                            context.caller_live_length,
                             task_pools,
-                            pool_len,
+                            context.pool_length,
                             proj_pool,
                             proj_used,
                             out_live,
                             out_live_used,
                             temp_live,
                             out_sites,
-                            site_start,
-                            site_len,
+                            context.site_start,
+                            site_length,
                             has_handlers,
                             status
                         );
                         emit_pending_bodies(
-                            b,
+                            boundary,
+                            context,
                             pending_bodies,
                             machines,
                             summaries,
                             has_summary,
-                            caller_machine_id,
-                            caller_op_id,
-                            caller_inputs,
-                            task_offset,
                             actuals,
                             caller_live,
-                            caller_live_len,
                             task_pools,
-                            pool_len,
                             proj_pool,
                             proj_used,
                             out_live,
                             out_live_used,
                             temp_live,
                             out_sites,
-                            site_start,
-                            site_len,
+                            site_length,
                             has_handlers,
                             status,
                             offset + 1u64
@@ -1243,18 +1245,27 @@ public machine emit_boundary_call(
     }
 
     machine boundary_leaks_foreign_token(
-        b: |flow_state|::FlowBoundaryRow,
+        boundary: |flow_state|::FlowBoundaryRow,
         boundary_params: @[u64],
         type_rows: @[|flow_classification|::FlowTypeRow],
         carries_table: @[bool8]
     ) -> bool8 {
-        transition b.param_start <= boundary_params.length && b.param_len <= boundary_params.length - b.param_start {
+        let outcome: bool8 = match boundary.param_start <= boundary_params.length && boundary.param_len <= boundary_params.length - boundary.param_start {
             false -> false,
-            true -> scan_bparams(b.is_provider, boundary_params, type_rows, carries_table, b.param_start, b.param_start + b.param_len)
-        }
+            true ->
+                scan_boundary_params(
+                    boundary.is_provider,
+                    boundary_params,
+                    type_rows,
+                    carries_table,
+                    boundary.param_start,
+                    boundary.param_start + boundary.param_len
+                )
+        };
+        outcome
     }
 
-    machine scan_bparams(
+    machine scan_boundary_params(
         is_provider: bool8,
         boundary_params: @[u64],
         type_rows: @[|flow_classification|::FlowTypeRow],
@@ -1272,7 +1283,7 @@ public machine emit_boundary_call(
                 let is_mask_on_provider: bool8 = is_provider && |flow_classification|::owner_for_type(type_rows, type_id) == |flow_classification|::OWNER_INTERRUPT_MASK_GUARD;
                 match |flow_classification|::carries_token_lookup(type_rows, carries_table, type_id) && !is_mask_on_provider {
                     true -> true,
-                    false -> scan_bparams(is_provider, boundary_params, type_rows, carries_table, cursor + 1u64, limit)
+                    false -> scan_boundary_params(is_provider, boundary_params, type_rows, carries_table, cursor + 1u64, limit)
                 }
             }
         };
@@ -1286,10 +1297,10 @@ public machine promote_waits_to_callbacks(
     start: u64,
     end_index: u64
 ) {
-    transition start <= end_index && end_index <= out_sites.length {
+    match start <= end_index && end_index <= out_sites.length {
         false -> {},
         true -> scan(out_sites, start, end_index)
-    }
+    };
 
     machine scan(
         out_sites: @mutable [|flow_state|::FlowSite],
@@ -1314,8 +1325,8 @@ public machine promote_waits_to_callbacks(
     }
 }
 
-// Applies `core_operation` wait/occupancy semantics when calling a bundled primitive
-// directly inside a machine body (`flow_body.rs:182-324`).
+// Applies `core_op` wait and channel occupancy semantics when calling a bundled
+// primitive directly inside a machine body.
 public machine apply_core_op_call(
     core_op: u8,
     payload_carries: bool8,
@@ -1334,220 +1345,54 @@ public machine apply_core_op_call(
     site_length: @mutable u64,
     status: @mutable u8
 ) {
+    let cursor: SiteOutputCursor = SiteOutputCursor {
+        machine_id: machine_id,
+        operation_id: operation_id,
+        site_start: site_start
+    };
+    match payload_carries && (core_op == |flow_classification|::CORE_OP_SEND || core_op == |flow_classification|::CORE_OP_TRY_SEND || core_op == |flow_classification|::CORE_OP_FULFILL) {
+        true -> emit_simple_site(cursor, |flow_state|::ACTION_STORE, live, live_length, out_live, out_live_used, out_sites, site_length, proj_pool, status),
+        false -> {}
+    };
     match {
         core_op == |flow_classification|::CORE_OP_CHANNEL ->
             |flow_state|::bind_occupancy(occupancy, occ_length, first_actual, |flow_state|::OCC_KNOWN_EMPTY, proj_pool, status),
-        core_op == |flow_classification|::CORE_OP_SEND -> {
-            match payload_carries {
-                true ->
-                    emit_snapshot_site(
-                        machine_id,
-                        operation_id,
-                        |flow_state|::ACTION_STORE,
-                        |token_wait|::TARGET_ROLE_ANY,
-                        |flow_state|::unknown_path(),
-                        live,
-                        live_length,
-                        false,
-                        out_live,
-                        out_live_used,
-                        out_sites,
-                        site_start,
-                        site_length,
-                        proj_pool,
-                        status
-                    ),
-                false -> {}
+        core_op == |flow_classification|::CORE_OP_SEND || core_op == |flow_classification|::CORE_OP_RECEIVE -> {
+            let is_send: bool8 = core_op == |flow_classification|::CORE_OP_SEND;
+            let expected_occupancy: u8 = match is_send {
+                true -> |flow_state|::OCC_KNOWN_EMPTY,
+                false -> |flow_state|::OCC_KNOWN_FULL
             };
-            match |flow_state|::get_occupancy(@occupancy[..], $occ_length, first_actual, proj_pool) == |flow_state|::OCC_KNOWN_EMPTY {
+            let next_occupancy: u8 = match is_send {
+                true -> |flow_state|::OCC_KNOWN_FULL,
+                false -> |flow_state|::OCC_KNOWN_EMPTY
+            };
+            let wait_role: u64 = match is_send {
+                true -> |token_wait|::TARGET_ROLE_CHANNEL_RECEIVER,
+                false -> |token_wait|::TARGET_ROLE_CHANNEL_SENDER
+            };
+            match |flow_state|::get_occupancy(@occupancy[..], $occ_length, first_actual, proj_pool) == expected_occupancy {
                 true -> {
-                    emit_snapshot_site(
-                        machine_id,
-                        operation_id,
-                        |flow_state|::ACTION_BLOCK,
-                        |token_wait|::TARGET_ROLE_ANY,
-                        |flow_state|::unknown_path(),
-                        live,
-                        live_length,
-                        false,
-                        out_live,
-                        out_live_used,
-                        out_sites,
-                        site_start,
-                        site_length,
-                        proj_pool,
-                        status
-                    );
-                    |flow_state|::bind_occupancy(occupancy, occ_length, first_actual, |flow_state|::OCC_KNOWN_FULL, proj_pool, status);
+                    emit_simple_site(cursor, |flow_state|::ACTION_BLOCK, live, live_length, out_live, out_live_used, out_sites, site_length, proj_pool, status);
+                    |flow_state|::bind_occupancy(occupancy, occ_length, first_actual, next_occupancy, proj_pool, status);
                 },
                 false -> {
-                    emit_snapshot_site(
-                        machine_id,
-                        operation_id,
-                        |flow_state|::ACTION_WAIT,
-                        |token_wait|::TARGET_ROLE_CHANNEL_RECEIVER,
-                        first_actual,
-                        live,
-                        live_length,
-                        false,
-                        out_live,
-                        out_live_used,
-                        out_sites,
-                        site_start,
-                        site_length,
-                        proj_pool,
-                        status
-                    );
+                    emit_wait_site(cursor, wait_role, first_actual, live, live_length, out_live, out_live_used, out_sites, site_length, proj_pool, status);
                     |flow_state|::degrade_occupancy_for(occupancy, $occ_length, first_actual);
                 }
             };
         },
-        core_op == |flow_classification|::CORE_OP_RECEIVE ->
-            match |flow_state|::get_occupancy(@occupancy[..], $occ_length, first_actual, proj_pool) == |flow_state|::OCC_KNOWN_FULL {
-                true -> {
-                    emit_snapshot_site(
-                        machine_id,
-                        operation_id,
-                        |flow_state|::ACTION_BLOCK,
-                        |token_wait|::TARGET_ROLE_ANY,
-                        |flow_state|::unknown_path(),
-                        live,
-                        live_length,
-                        false,
-                        out_live,
-                        out_live_used,
-                        out_sites,
-                        site_start,
-                        site_length,
-                        proj_pool,
-                        status
-                    );
-                    |flow_state|::bind_occupancy(occupancy, occ_length, first_actual, |flow_state|::OCC_KNOWN_EMPTY, proj_pool, status);
-                },
-                false -> {
-                    emit_snapshot_site(
-                        machine_id,
-                        operation_id,
-                        |flow_state|::ACTION_WAIT,
-                        |token_wait|::TARGET_ROLE_CHANNEL_SENDER,
-                        first_actual,
-                        live,
-                        live_length,
-                        false,
-                        out_live,
-                        out_live_used,
-                        out_sites,
-                        site_start,
-                        site_length,
-                        proj_pool,
-                        status
-                    );
-                    |flow_state|::degrade_occupancy_for(occupancy, $occ_length, first_actual);
-                }
-            },
-        core_op == |flow_classification|::CORE_OP_TRY_SEND -> {
-            match payload_carries {
-                true ->
-                    emit_snapshot_site(
-                        machine_id,
-                        operation_id,
-                        |flow_state|::ACTION_STORE,
-                        |token_wait|::TARGET_ROLE_ANY,
-                        |flow_state|::unknown_path(),
-                        live,
-                        live_length,
-                        false,
-                        out_live,
-                        out_live_used,
-                        out_sites,
-                        site_start,
-                        site_length,
-                        proj_pool,
-                        status
-                    ),
-                false -> {}
-            };
-            |flow_state|::degrade_occupancy_for(occupancy, $occ_length, first_actual);
-        },
-        core_op == |flow_classification|::CORE_OP_TRY_RECEIVE || core_op == |flow_classification|::CORE_OP_CLOSE || core_op == |flow_classification|::CORE_OP_CLOSE_RECEIVER ->
+        core_op == |flow_classification|::CORE_OP_TRY_SEND || core_op == |flow_classification|::CORE_OP_TRY_RECEIVE || core_op == |flow_classification|::CORE_OP_CLOSE || core_op == |flow_classification|::CORE_OP_CLOSE_RECEIVER ->
             |flow_state|::degrade_occupancy_for(occupancy, $occ_length, first_actual),
-        core_op == |flow_classification|::CORE_OP_ACQUIRE ->
-            emit_snapshot_site(
-                machine_id,
-                operation_id,
-                |flow_state|::ACTION_WAIT,
-                |token_wait|::TARGET_ROLE_LOCK,
-                first_actual,
-                live,
-                live_length,
-                false,
-                out_live,
-                out_live_used,
-                out_sites,
-                site_start,
-                site_length,
-                proj_pool,
-                status
-            ),
-        core_op == |flow_classification|::CORE_OP_ACQUIRE_PERMIT ->
-            emit_snapshot_site(
-                machine_id,
-                operation_id,
-                |flow_state|::ACTION_WAIT,
-                |token_wait|::TARGET_ROLE_PERMIT,
-                first_actual,
-                live,
-                live_length,
-                false,
-                out_live,
-                out_live_used,
-                out_sites,
-                site_start,
-                site_length,
-                proj_pool,
-                status
-            ),
-        core_op == |flow_classification|::CORE_OP_WAIT ->
-            emit_snapshot_site(
-                machine_id,
-                operation_id,
-                |flow_state|::ACTION_WAIT,
-                |token_wait|::TARGET_ROLE_OBLIGATION,
-                first_actual,
-                live,
-                live_length,
-                false,
-                out_live,
-                out_live_used,
-                out_sites,
-                site_start,
-                site_length,
-                proj_pool,
-                status
-            ),
-        core_op == |flow_classification|::CORE_OP_FULFILL ->
-            match payload_carries {
-                true ->
-                    emit_snapshot_site(
-                        machine_id,
-                        operation_id,
-                        |flow_state|::ACTION_STORE,
-                        |token_wait|::TARGET_ROLE_ANY,
-                        |flow_state|::unknown_path(),
-                        live,
-                        live_length,
-                        false,
-                        out_live,
-                        out_live_used,
-                        out_sites,
-                        site_start,
-                        site_length,
-                        proj_pool,
-                        status
-                    ),
-                false -> {}
-            },
-        core_op == |flow_classification|::CORE_OP_NONE || core_op == |flow_classification|::CORE_OP_RELEASE || core_op == |flow_classification|::CORE_OP_RELEASE_PERMIT || core_op == |flow_classification|::CORE_OP_ONESHOT || core_op == |flow_classification|::CORE_OP_CHANNEL -> {},
+        core_op == |flow_classification|::CORE_OP_ACQUIRE || core_op == |flow_classification|::CORE_OP_ACQUIRE_PERMIT || core_op == |flow_classification|::CORE_OP_WAIT -> {
+            let wait_role: u64 = match {
+                core_op == |flow_classification|::CORE_OP_ACQUIRE -> |token_wait|::TARGET_ROLE_LOCK,
+                core_op == |flow_classification|::CORE_OP_ACQUIRE_PERMIT -> |token_wait|::TARGET_ROLE_PERMIT,
+                _ -> |token_wait|::TARGET_ROLE_OBLIGATION
+            };
+            emit_wait_site(cursor, wait_role, first_actual, live, live_length, out_live, out_live_used, out_sites, site_length, proj_pool, status);
+        },
+        core_op == |flow_classification|::CORE_OP_FULFILL || core_op == |flow_classification|::CORE_OP_NONE || core_op == |flow_classification|::CORE_OP_RELEASE || core_op == |flow_classification|::CORE_OP_RELEASE_PERMIT || core_op == |flow_classification|::CORE_OP_ONESHOT -> {},
         _ -> {
             $status = |flow_state|::FLOW_STATUS_INVALID_CFG;
         }

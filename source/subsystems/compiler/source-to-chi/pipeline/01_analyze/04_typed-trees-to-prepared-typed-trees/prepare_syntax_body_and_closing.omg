@@ -1013,91 +1013,112 @@ machine select_method(
     outcome
 }
 
-machine close_conformance_method(
-    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+data WideClosedArguments [linear] {
+    columns: |static_args|::WideArguments;
+    const_values: |dynamic_buffer|::DynamicBuffer<|prepared_syntax_side_table|::ConstValue>;
+}
+
+data WideClosedAllocation {
+    case Failed;
+    case Ready(buffers: WideClosedArguments);
+}
+
+machine allocate_wide_closed_arguments(
+    count: u64,
     symbol: u32,
-    conformance_spec: u32,
     prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
-) -> |prepared_syntax_side_table|::CallTarget {
-    let target: u64 = symbol as u64;
-    let conf_slot: u64 = (conformance_spec as u64) -| 1u64;
-    let outcome: |prepared_syntax_side_table|::CallTarget = match {
-        target == 0u64 || target > |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT || target >(resolved.symbol_count as u64) ->
-            |prepared_syntax_side_table|::CallTarget::Missing,
-        conformance_spec == |prepared_syntax_side_table|::SPEC_NONE || conf_slot >= (prepared.specs.count as u64) || conf_slot >= prepared.specs.arg_count.length ->
-            |prepared_syntax_side_table|::CallTarget::Missing,
-        _ -> {
-            let conf_start: u64 = |prepared_syntax_side_table|::spec_arg_start_get(@prepared.specs, conf_slot) as u64;
-            let conf_count: u64 = |prepared_syntax_side_table|::spec_arg_count_get(@prepared.specs, conf_slot) as u64;
-            let enclosing: u64 = |prepared_syntax_side_table|::get_sym_enclosing_generic_param_count(prepared, symbol) as u64;
-            match conf_count == 0u64 || conf_count != enclosing || conf_start > prepared.specs.type_args.length || conf_count > prepared.specs.type_args.length - conf_start
-                    || conf_start + conf_count >(prepared.specs.type_args_count as u64) {
-                true -> |prepared_syntax_side_table|::CallTarget::Missing,
-                false ->
-                    match conf_count <= |static_args|::INLINE_ARGUMENTS {
-                        true -> {
-                            mutable closed_local: [u32; 16] = zero_value::<[u32; 16]>();
-                            mutable structures_local: [u32; 16] = zero_value::<[u32; 16]>();
-                            mutable const_values_local: [|prepared_syntax_side_table|::ConstValue; 16] = zero_value::<[|prepared_syntax_side_table|::ConstValue; 16]>();
-                            register_from_conformance(
-                                resolved,
-                                symbol,
-                                target,
-                                conf_start,
-                                conf_count,
-                                @mutable closed_local[..],
-                                @mutable structures_local[..],
-                                @mutable const_values_local[..],
-                                prepared
-                            )
-                        },
-                        false ->
-                            match |static_args|::allocate_arguments(conf_count) {
-                                |static_args|::WideAllocation::Failed -> {
-                                    |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_CAPACITY, 0, 0, symbol);
-                                    |prepared_syntax_side_table|::CallTarget::Missing
-                                },
-                                |static_args|::WideAllocation::Ready { columns } -> {
-                                    mutable wide: |static_args|::WideArguments = move columns;
-                                    match |dynamic_buffer|::allocate_zeroed::<|prepared_syntax_side_table|::ConstValue>(conf_count) {
-                                        |dynamic_buffer|::CreateOutcome::Failed -> {
-                                            |static_args|::release_arguments(move wide);
-                                            |prepared_syntax_side_table|::record_refusal(
-                                                prepared,
-                                                |prepared_syntax_side_table|::PREP_REFUSAL_CAPACITY,
-                                                0,
-                                                0,
-                                                symbol
-                                            );
-                                            |prepared_syntax_side_table|::CallTarget::Missing
-                                        },
-                                        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
-                                            mutable wide_consts: |dynamic_buffer|::DynamicBuffer<|prepared_syntax_side_table|::ConstValue> = move buffer;
-                                            let completed: |prepared_syntax_side_table|::CallTarget = register_from_conformance(
-                                                resolved,
-                                                symbol,
-                                                target,
-                                                conf_start,
-                                                conf_count,
-                                                |dynamic_buffer|::as_mut_slice::<u32>(@mutable wide.symbols),
-                                                |dynamic_buffer|::as_mut_slice::<u32>(@mutable wide.structures),
-                                                |dynamic_buffer|::as_mut_slice::<|prepared_syntax_side_table|::ConstValue>(@mutable wide_consts),
-                                                prepared
-                                            );
-                                            |dynamic_buffer|::release::<|prepared_syntax_side_table|::ConstValue>(move wide_consts);
-                                            |static_args|::release_arguments(move wide);
-                                            completed
-                                        }
-                                    }
-                                }
-                            }
+) -> WideClosedAllocation {
+    let outcome: WideClosedAllocation = match |static_args|::allocate_arguments(count) {
+        |static_args|::WideAllocation::Failed -> {
+            |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_CAPACITY, 0, 0, symbol);
+            WideClosedAllocation::Failed
+        },
+        |static_args|::WideAllocation::Ready { columns } -> {
+            mutable wide: |static_args|::WideArguments = move columns;
+            match |dynamic_buffer|::allocate_zeroed::<|prepared_syntax_side_table|::ConstValue>(count) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |static_args|::release_arguments(move wide);
+                    |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_CAPACITY, 0, 0, symbol);
+                    WideClosedAllocation::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer } ->
+                    WideClosedAllocation::Ready {
+                        buffers: WideClosedArguments { columns: move wide, const_values: move buffer }
                     }
             }
         }
     };
     outcome
+}
 
-    machine copy_conf_args(
+machine release_wide_closed_arguments(
+    buffers: WideClosedArguments
+) {
+    let { columns, const_values } = move buffers;
+    |dynamic_buffer|::release::<|prepared_syntax_side_table|::ConstValue>(move const_values);
+    |static_args|::release_arguments(move columns);
+}
+
+machine register_spec_slice_from_existing_args(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    symbol: u32,
+    provider: u32,
+    is_nested: bool8,
+    target: u64,
+    arg_start: u64,
+    arg_count: u64,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
+) -> |prepared_syntax_side_table|::CallTarget
+    requires target > 0u64
+        && target <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
+        && arg_start <= prepared.specs.type_args.length
+        && arg_count <= prepared.specs.type_args.length - arg_start
+{
+    let outcome: |prepared_syntax_side_table|::CallTarget = match arg_count <= |static_args|::INLINE_ARGUMENTS {
+        true -> {
+            mutable closed_local: [u32; 16] = zero_value::<[u32; 16]>();
+            mutable structures_local: [u32; 16] = zero_value::<[u32; 16]>();
+            mutable const_values_local: [|prepared_syntax_side_table|::ConstValue; 16] = zero_value::<[|prepared_syntax_side_table|::ConstValue; 16]>();
+            register_with_buffers(
+                resolved,
+                symbol,
+                provider,
+                is_nested,
+                target,
+                arg_start,
+                arg_count,
+                @mutable closed_local[..],
+                @mutable structures_local[..],
+                @mutable const_values_local[..],
+                prepared
+            )
+        },
+        false ->
+            match allocate_wide_closed_arguments(arg_count, symbol, prepared) {
+                WideClosedAllocation::Failed -> |prepared_syntax_side_table|::CallTarget::Missing,
+                WideClosedAllocation::Ready { buffers } -> {
+                    mutable wide: WideClosedArguments = move buffers;
+                    let completed: |prepared_syntax_side_table|::CallTarget = register_with_buffers(
+                        resolved,
+                        symbol,
+                        provider,
+                        is_nested,
+                        target,
+                        arg_start,
+                        arg_count,
+                        |dynamic_buffer|::as_mut_slice::<u32>(@mutable wide.columns.symbols),
+                        |dynamic_buffer|::as_mut_slice::<u32>(@mutable wide.columns.structures),
+                        |dynamic_buffer|::as_mut_slice::<|prepared_syntax_side_table|::ConstValue>(@mutable wide.const_values),
+                        prepared
+                    );
+                    release_wide_closed_arguments(move wide);
+                    completed
+                }
+            }
+    };
+    outcome
+
+    machine copy_spec_args(
         specs: @|prepared_syntax_side_table|::SpecializationTable,
         start: u64,
         index: u64,
@@ -1119,17 +1140,19 @@ machine close_conformance_method(
                 closed[index] = |prepared_syntax_side_table|::spec_type_args_get(specs, slot);
                 structures[index] = |prepared_syntax_side_table|::spec_structured_types_get(specs, slot);
                 const_values[index] = |prepared_syntax_side_table|::argument_const_value(specs, slot);
-                copy_conf_args(specs, start, index + 1u64, closed, structures, const_values)
+                copy_spec_args(specs, start, index + 1u64, closed, structures, const_values)
             }
         };
     }
 
-    machine register_from_conformance(
+    machine register_with_buffers(
         resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         symbol: u32,
+        provider: u32,
+        is_nested: bool8,
         target: u64,
-        conf_start: u64,
-        conf_count: u64,
+        arg_start: u64,
+        arg_count: u64,
         closed: @mutable [u32],
         structures: @mutable [u32],
         const_values: @mutable [|prepared_syntax_side_table|::ConstValue],
@@ -1137,40 +1160,40 @@ machine close_conformance_method(
     ) -> |prepared_syntax_side_table|::CallTarget
         requires target > 0u64
             && target <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
-            && conf_start <= prepared.specs.type_args.length
-            && conf_count <= prepared.specs.type_args.length - conf_start
+            && arg_start <= prepared.specs.type_args.length
+            && arg_count <= prepared.specs.type_args.length - arg_start
     {
-        let outcome: |prepared_syntax_side_table|::CallTarget = match conf_count <= closed.length && conf_count <= structures.length && conf_count <= const_values.length {
+        let outcome: |prepared_syntax_side_table|::CallTarget = match arg_count <= closed.length && arg_count <= structures.length && arg_count <= const_values.length {
             false -> {
                 |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_CAPACITY, 0, 0, symbol);
                 |prepared_syntax_side_table|::CallTarget::Missing
             },
             true -> {
                 let declaration_index: u32 = |resolved_syntax_side_table|::symbol_decl_index_get(resolved, target -1u64);
-                copy_conf_args(
+                copy_spec_args(
                     @prepared.specs,
-                    conf_start,
+                    arg_start,
                     0u64,
-                    @mutable closed[..conf_count],
-                    @mutable structures[..conf_count],
-                    @mutable const_values[..conf_count]
+                    @mutable closed[..arg_count],
+                    @mutable structures[..arg_count],
+                    @mutable const_values[..arg_count]
                 );
                 let key: u64 = |prepare_syntax_templates_and_layouts|::application_hash_const_values(
                     prepared,
                     symbol,
-                    @closed[..conf_count],
-                    @structures[..conf_count],
-                    @const_values[..conf_count]
+                    @closed[..arg_count],
+                    @structures[..arg_count],
+                    @const_values[..arg_count]
                 );
                 let spec: u32 = |prepared_syntax_side_table|::register_specialization_const_values(
                     prepared,
-                    |prepared_syntax_side_table|::MachineTemplate { symbol: symbol, provider: 0u32 },
+                    |prepared_syntax_side_table|::MachineTemplate { symbol: symbol, provider: provider },
                     declaration_index,
-                    false,
+                    is_nested,
                     key,
-                    @closed[..conf_count],
-                    @structures[..conf_count],
-                    @const_values[..conf_count]
+                    @closed[..arg_count],
+                    @structures[..arg_count],
+                    @const_values[..arg_count]
                 );
                 match spec != |prepared_syntax_side_table|::SPEC_NONE {
                     true -> |prepared_syntax_side_table|::CallTarget::Machine { spec: spec },
@@ -1180,6 +1203,33 @@ machine close_conformance_method(
         };
         outcome
     }
+}
+
+machine close_conformance_method(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    symbol: u32,
+    conformance_spec: u32,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
+) -> |prepared_syntax_side_table|::CallTarget {
+    let target: u64 = symbol as u64;
+    let conformance_slot: u64 = (conformance_spec as u64) -| 1u64;
+    let outcome: |prepared_syntax_side_table|::CallTarget = match {
+        target == 0u64 || target > |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT || target >(resolved.symbol_count as u64) ->
+            |prepared_syntax_side_table|::CallTarget::Missing,
+        conformance_spec == |prepared_syntax_side_table|::SPEC_NONE || conformance_slot >= (prepared.specs.count as u64) || conformance_slot >= prepared.specs.arg_count.length ->
+            |prepared_syntax_side_table|::CallTarget::Missing,
+        _ -> {
+            let conformance_arg_start: u64 = |prepared_syntax_side_table|::spec_arg_start_get(@prepared.specs, conformance_slot) as u64;
+            let conformance_arg_count: u64 = |prepared_syntax_side_table|::spec_arg_count_get(@prepared.specs, conformance_slot) as u64;
+            let enclosing: u64 = |prepared_syntax_side_table|::get_sym_enclosing_generic_param_count(prepared, symbol) as u64;
+            match conformance_arg_count == 0u64 || conformance_arg_count != enclosing || conformance_arg_start > prepared.specs.type_args.length
+                    || conformance_arg_count > prepared.specs.type_args.length - conformance_arg_start || conformance_arg_start + conformance_arg_count >(prepared.specs.type_args_count as u64) {
+                true -> |prepared_syntax_side_table|::CallTarget::Missing,
+                false -> register_spec_slice_from_existing_args(resolved, symbol, 0u32, false, target, conformance_arg_start, conformance_arg_count, prepared)
+            }
+        }
+    };
+    outcome
 }
 
 machine close_machine(
@@ -1222,66 +1272,17 @@ machine close_machine(
                     && parent_start + parent_count <= (prepared.specs.type_args_count as u64) {
                 false -> |prepared_syntax_side_table|::CallTarget::Missing,
                 true -> {
-                    match parent_count <= |static_args|::INLINE_ARGUMENTS {
-                        true -> {
-                            mutable closed_local: [u32; 16] = zero_value::<[u32; 16]>();
-                            mutable structures_local: [u32; 16] = zero_value::<[u32; 16]>();
-                            mutable const_values_local: [|prepared_syntax_side_table|::ConstValue; 16] = zero_value::<[|prepared_syntax_side_table|::ConstValue; 16]>();
-                            close_parent_arguments(
-                                resolved,
-                                symbol,
-                                provider,
-                                prepared,
-                                target,
-                                parent_start,
-                                parent_count,
-                                @mutable closed_local[..],
-                                @mutable structures_local[..],
-                                @mutable const_values_local[..]
-                            )
-                        },
-                        false ->
-                            match |static_args|::allocate_arguments(parent_count) {
-                                |static_args|::WideAllocation::Failed -> {
-                                    |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_CAPACITY, 0, 0, symbol);
-                                    |prepared_syntax_side_table|::CallTarget::Missing
-                                },
-                                |static_args|::WideAllocation::Ready { columns } -> {
-                                    mutable wide: |static_args|::WideArguments = move columns;
-                                    match |dynamic_buffer|::allocate_zeroed::<|prepared_syntax_side_table|::ConstValue>(parent_count) {
-                                        |dynamic_buffer|::CreateOutcome::Failed -> {
-                                            |static_args|::release_arguments(move wide);
-                                            |prepared_syntax_side_table|::record_refusal(
-                                                prepared,
-                                                |prepared_syntax_side_table|::PREP_REFUSAL_CAPACITY,
-                                                0,
-                                                0,
-                                                symbol
-                                            );
-                                            |prepared_syntax_side_table|::CallTarget::Missing
-                                        },
-                                        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
-                                            mutable wide_consts: |dynamic_buffer|::DynamicBuffer<|prepared_syntax_side_table|::ConstValue> = move buffer;
-                                            let completed: |prepared_syntax_side_table|::CallTarget = close_parent_arguments(
-                                                resolved,
-                                                symbol,
-                                                provider,
-                                                prepared,
-                                                target,
-                                                parent_start,
-                                                parent_count,
-                                                |dynamic_buffer|::as_mut_slice::<u32>(@mutable wide.symbols),
-                                                |dynamic_buffer|::as_mut_slice::<u32>(@mutable wide.structures),
-                                                |dynamic_buffer|::as_mut_slice::<|prepared_syntax_side_table|::ConstValue>(@mutable wide_consts)
-                                            );
-                                            |dynamic_buffer|::release::<|prepared_syntax_side_table|::ConstValue>(move wide_consts);
-                                            |static_args|::release_arguments(move wide);
-                                            completed
-                                        }
-                                    }
-                                }
-                            }
-                    }
+                    let target_is_nested: bool8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, target -1) == |resolved_syntax_side_table|::KIND_STATE;
+                    register_spec_slice_from_existing_args(
+                        resolved,
+                        symbol,
+                        provider,
+                        target_is_nested && provider == 0,
+                        target,
+                        parent_start,
+                        parent_count,
+                        prepared
+                    )
                 }
             }
         },
@@ -1312,41 +1313,27 @@ machine close_machine(
                     )
                 },
                 false ->
-                    match |static_args|::allocate_arguments(count) {
-                        |static_args|::WideAllocation::Failed -> {
-                            |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_CAPACITY, 0, 0, symbol);
-                            |prepared_syntax_side_table|::CallTarget::Missing
-                        },
-                        |static_args|::WideAllocation::Ready { columns } -> {
-                            mutable wide: |static_args|::WideArguments = move columns;
-                            match |dynamic_buffer|::allocate_zeroed::<|prepared_syntax_side_table|::ConstValue>(count) {
-                                |dynamic_buffer|::CreateOutcome::Failed -> {
-                                    |static_args|::release_arguments(move wide);
-                                    |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_CAPACITY, 0, 0, symbol);
-                                    |prepared_syntax_side_table|::CallTarget::Missing
-                                },
-                                |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
-                                    mutable wide_consts: |dynamic_buffer|::DynamicBuffer<|prepared_syntax_side_table|::ConstValue> = move buffer;
-                                    let completed: |prepared_syntax_side_table|::CallTarget = close_own_arguments(
-                                        resolved,
-                                        typed,
-                                        cursor,
-                                        caller,
-                                        symbol,
-                                        provider,
-                                        first,
-                                        count,
-                                        prepared,
-                                        target,
-                                        |dynamic_buffer|::as_mut_slice::<u32>(@mutable wide.symbols),
-                                        |dynamic_buffer|::as_mut_slice::<u32>(@mutable wide.structures),
-                                        |dynamic_buffer|::as_mut_slice::<|prepared_syntax_side_table|::ConstValue>(@mutable wide_consts)
-                                    );
-                                    |dynamic_buffer|::release::<|prepared_syntax_side_table|::ConstValue>(move wide_consts);
-                                    |static_args|::release_arguments(move wide);
-                                    completed
-                                }
-                            }
+                    match allocate_wide_closed_arguments(count, symbol, prepared) {
+                        WideClosedAllocation::Failed -> |prepared_syntax_side_table|::CallTarget::Missing,
+                        WideClosedAllocation::Ready { buffers } -> {
+                            mutable wide: WideClosedArguments = move buffers;
+                            let completed: |prepared_syntax_side_table|::CallTarget = close_own_arguments(
+                                resolved,
+                                typed,
+                                cursor,
+                                caller,
+                                symbol,
+                                provider,
+                                first,
+                                count,
+                                prepared,
+                                target,
+                                |dynamic_buffer|::as_mut_slice::<u32>(@mutable wide.columns.symbols),
+                                |dynamic_buffer|::as_mut_slice::<u32>(@mutable wide.columns.structures),
+                                |dynamic_buffer|::as_mut_slice::<|prepared_syntax_side_table|::ConstValue>(@mutable wide.const_values)
+                            );
+                            release_wide_closed_arguments(move wide);
+                            completed
                         }
                     }
             }
@@ -1396,32 +1383,6 @@ machine close_machine(
             }
         };
         outcome
-    }
-
-    machine copy_parent_args(
-        specs: @|prepared_syntax_side_table|::SpecializationTable,
-        start: u64,
-        index: u64,
-        closed: @mutable [u32],
-        structures: @mutable [u32],
-        const_values: @mutable [|prepared_syntax_side_table|::ConstValue]
-    )
-        requires structures.length == closed.length
-            && const_values.length == closed.length
-            && index <= closed.length
-            && start <= specs.type_args.length
-            && closed.length <= specs.type_args.length - start
-        terminates by closed.length - index
-    {
-        match index < closed.length {
-            false -> {},
-            true -> {
-                closed[index] = |prepared_syntax_side_table|::spec_type_args_get(specs, start + index);
-                structures[index] = |prepared_syntax_side_table|::spec_structured_types_get(specs, start + index);
-                const_values[index] = |prepared_syntax_side_table|::argument_const_value(specs, start + index);
-                copy_parent_args(specs, start, index + 1, closed, structures, const_values)
-            }
-        };
     }
 
     machine replace(
@@ -1520,66 +1481,6 @@ machine close_machine(
                         replace(resolved, typed, prepared, caller, target_symbol, first, cursor, index + 1, closed, structures, const_values)
                     }
                 }
-            }
-        };
-        outcome
-    }
-
-    machine close_parent_arguments(
-        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
-        symbol: u32,
-        provider: u32,
-        prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
-        target: u64,
-        parent_start: u64,
-        parent_count: u64,
-        closed: @mutable [u32],
-        structures: @mutable [u32],
-        const_values: @mutable [|prepared_syntax_side_table|::ConstValue]
-    ) -> |prepared_syntax_side_table|::CallTarget
-        requires target > 0
-            && target <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
-            && parent_start <= prepared.specs.type_args.length
-            && parent_count <= prepared.specs.type_args.length - parent_start
-    {
-        let outcome: |prepared_syntax_side_table|::CallTarget = match parent_count <= closed.length && parent_count <= structures.length && parent_count <= const_values.length {
-            false -> {
-                |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_CAPACITY, 0, 0, symbol);
-                |prepared_syntax_side_table|::CallTarget::Missing
-            },
-            true -> {
-                let declaration_index: u32 = |resolved_syntax_side_table|::symbol_decl_index_get(resolved, target -1);
-                let target_is_nested: bool8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, target -1) == |resolved_syntax_side_table|::KIND_STATE;
-                copy_parent_args(
-                    @prepared.specs,
-                    parent_start,
-                    0,
-                    @mutable closed[..parent_count],
-                    @mutable structures[..parent_count],
-                    @mutable const_values[..parent_count]
-                );
-                let key: u64 = |prepare_syntax_templates_and_layouts|::application_hash_const_values(
-                    prepared,
-                    symbol,
-                    @closed[..parent_count],
-                    @structures[..parent_count],
-                    @const_values[..parent_count]
-                );
-                let spec: u32 = |prepared_syntax_side_table|::register_specialization_const_values(
-                    prepared,
-                    |prepared_syntax_side_table|::MachineTemplate { symbol: symbol, provider: provider },
-                    declaration_index,
-                    target_is_nested && provider == 0,
-                    key,
-                    @closed[..parent_count],
-                    @structures[..parent_count],
-                    @const_values[..parent_count]
-                );
-                let answer: |prepared_syntax_side_table|::CallTarget = match spec != |prepared_syntax_side_table|::SPEC_NONE {
-                    true -> |prepared_syntax_side_table|::CallTarget::Machine { spec: spec },
-                    false -> |prepared_syntax_side_table|::CallTarget::Missing
-                };
-                answer
             }
         };
         outcome
@@ -1859,6 +1760,41 @@ machine eval_open_const(
         eval_buf_store::<ConstEvalEntry>(results, results_len, entry)
     }
 
+    machine push_finish_frame(
+        work: @mutable InlineConstEvalBuf<ConstEvalFrame>,
+        write_index: u64,
+        finish_phase: u8,
+        frame: ConstEvalFrame
+    ) -> bool8 {
+        push_eval_frame(
+            work,
+            write_index,
+            ConstEvalFrame {
+                phase: finish_phase,
+                node_id: frame.node_id,
+                field_symbol: frame.field_symbol,
+                field_offset: frame.field_offset
+            }
+        )
+    }
+
+    machine finish_const_eval_value(
+        results: @mutable InlineConstEvalBuf<ConstEvalEntry>,
+        write_index: u64,
+        frame: ConstEvalFrame,
+        computed: |prepared_syntax_side_table|::ConstValue
+    ) -> bool8 {
+        computed.kind != |prepared_syntax_side_table|::CONST_NONE && push_eval_entry(
+            results,
+            write_index,
+            ConstEvalEntry {
+                value: computed,
+                field_symbol: frame.field_symbol,
+                field_offset: frame.field_offset
+            }
+        )
+    }
+
     machine push_children_rev(
         prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
         first_child: u64,
@@ -1894,25 +1830,25 @@ machine eval_open_const(
 
     machine write_aggregate_entries(
         prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
-        first_dest: u64,
+        first_destination: u64,
         record_owner: u32,
         entries: @[ConstEvalEntry],
-        first_src: u64,
+        first_source: u64,
         count: u64,
         offset: u64
     ) -> bool8
-        requires offset <= count && first_src <= entries.length && count <= entries.length - first_src
+        requires offset <= count && first_source <= entries.length && count <= entries.length - first_source
         terminates by count - offset
     {
         let outcome: bool8 = match offset < count {
             false -> true,
             true -> {
-                let entry: ConstEvalEntry = entries[first_src + offset];
+                let entry: ConstEvalEntry = entries[first_source + offset];
                 let target_offset: u64 = match record_owner == 0u32 {
                     true -> offset,
                     false -> entry.field_offset as u64
                 };
-                let target_slot: u64 = first_dest +| target_offset;
+                let target_slot: u64 = first_destination +| target_offset;
                 let existing: |prepared_syntax_side_table|::AggregateOperand = |prepared_syntax_side_table|::aggregate_operands_get(prepared, target_slot);
                 match entry.value.kind == |prepared_syntax_side_table|::CONST_NONE || target_offset >= count || target_slot >= prepared.aggregate_operands.length
                         || (record_owner != 0u32 && (entry.field_symbol == 0u32 || existing.value.kind != |prepared_syntax_side_table|::CONST_NONE)) {
@@ -1929,7 +1865,7 @@ machine eval_open_const(
                                 value: entry.value
                             }
                         );
-                        write_aggregate_entries(prepared, first_dest, record_owner, entries, first_src, count, offset + 1u64)
+                        write_aggregate_entries(prepared, first_destination, record_owner, entries, first_source, count, offset + 1u64)
                     }
                 }
             }
@@ -1939,7 +1875,7 @@ machine eval_open_const(
 
     machine clear_aggregate_range(
         prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
-        first_dest: u64,
+        first_destination: u64,
         count: u64,
         offset: u64
     )
@@ -1949,8 +1885,12 @@ machine eval_open_const(
         match offset < count {
             false -> {},
             true -> {
-                |prepared_syntax_side_table|::aggregate_operands_set(prepared, first_dest +| offset, |prepared_syntax_side_table|::AggregateOperand { .. });
-                clear_aggregate_range(prepared, first_dest, count, offset + 1u64)
+                |prepared_syntax_side_table|::aggregate_operands_set(
+                    prepared,
+                    first_destination +| offset,
+                    |prepared_syntax_side_table|::AggregateOperand { .. }
+                );
+                clear_aggregate_range(prepared, first_destination, count, offset + 1u64)
             }
         };
     }
@@ -1970,24 +1910,24 @@ machine eval_open_const(
         requires cursor < |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT
         terminates by fuel
     {
-        let work_cap: u64 = match work.spilled {
+        let work_capacity: u64 = match work.spilled {
             true -> work.overflow.length,
             false -> INLINE_CONST_EVAL_CAPACITY
         };
-        let res_cap: u64 = match results.spilled {
+        let results_capacity: u64 = match results.spilled {
             true -> results.overflow.length,
             false -> INLINE_CONST_EVAL_CAPACITY
         };
         let outcome: |prepared_syntax_side_table|::ConstValue = match {
             !|prepared_syntax_side_table|::is_ok(prepared) || fuel == 0u64 -> |prepared_syntax_side_table|::const_none(),
             work_len == 0u64 -> {
-                let res_slice: @[ConstEvalEntry] = eval_buf_slice::<ConstEvalEntry>(@$results);
-                match results_len == 1u64 && res_slice.length >= 1u64 {
-                    true -> res_slice[0u64].value,
+                let result_entries: @[ConstEvalEntry] = eval_buf_slice::<ConstEvalEntry>(@$results);
+                match results_len == 1u64 && result_entries.length >= 1u64 {
+                    true -> result_entries[0u64].value,
                     false -> |prepared_syntax_side_table|::const_none()
                 }
             },
-            work_len > work_cap -> |prepared_syntax_side_table|::const_none(),
+            work_len > work_capacity -> |prepared_syntax_side_table|::const_none(),
             _ -> {
                 let popped_len: u64 = work_len - 1u64;
                 let frames: @[ConstEvalFrame] = eval_buf_slice::<ConstEvalFrame>(@$work);
@@ -1997,89 +1937,51 @@ machine eval_open_const(
                     frame.phase == EVAL_CONST_EXPAND ->
                         match {
                             node.kind == |prepared_syntax_side_table|::OPEN_CONST_LITERAL ->
-                                match node.literal.kind != |prepared_syntax_side_table|::CONST_NONE && push_eval_entry(
-                                        results,
-                                        results_len,
-                                        ConstEvalEntry {
-                                            value: node.literal,
-                                            field_symbol: frame.field_symbol,
-                                            field_offset: frame.field_offset
-                                        }
-                                    ) {
+                                match finish_const_eval_value(results, results_len, frame, node.literal) {
                                     true -> step_eval(resolved, typed, cursor, caller, work, popped_len, results, results_len +| 1u64, fuel - 1u64, prepared),
                                     false -> |prepared_syntax_side_table|::const_none()
                                 },
                             node.kind == |prepared_syntax_side_table|::OPEN_CONST_BINDER -> {
                                 let bound: ClosedArgument = close_type(resolved, @prepared.specs, cursor, caller, node.symbol);
                                 let bound_val: |prepared_syntax_side_table|::ConstValue = closed_argument_const_value(typed, prepared, bound);
-                                match bound_val.kind != |prepared_syntax_side_table|::CONST_NONE && push_eval_entry(
-                                        results,
-                                        results_len,
-                                        ConstEvalEntry {
-                                            value: bound_val,
-                                            field_symbol: frame.field_symbol,
-                                            field_offset: frame.field_offset
-                                        }
-                                    ) {
+                                match finish_const_eval_value(results, results_len, frame, bound_val) {
                                     true -> step_eval(resolved, typed, cursor, caller, work, popped_len, results, results_len +| 1u64, fuel - 1u64, prepared),
                                     false -> |prepared_syntax_side_table|::const_none()
                                 }
                             },
                             node.kind == |prepared_syntax_side_table|::OPEN_CONST_UNARY ->
-                                match push_eval_frame(
+                                match push_finish_frame(work, popped_len, EVAL_CONST_FINISH_UNARY, frame) && push_eval_frame(
                                         work,
-                                        popped_len,
-                                        ConstEvalFrame {
-                                            phase: EVAL_CONST_FINISH_UNARY,
-                                            node_id: frame.node_id,
-                                            field_symbol: frame.field_symbol,
-                                            field_offset: frame.field_offset
-                                        }
-                                    ) && push_eval_frame(work, popped_len +| 1u64, ConstEvalFrame { phase: EVAL_CONST_EXPAND, node_id: node.left,.. }) {
+                                        popped_len +| 1u64,
+                                        ConstEvalFrame { phase: EVAL_CONST_EXPAND, node_id: node.left, .. }
+                                    ) {
                                     true -> step_eval(resolved, typed, cursor, caller, work, popped_len +| 2u64, results, results_len, fuel - 1u64, prepared),
                                     false -> |prepared_syntax_side_table|::const_none()
                                 },
                             node.kind == |prepared_syntax_side_table|::OPEN_CONST_BINARY ->
-                                match push_eval_frame(
+                                match push_finish_frame(work, popped_len, EVAL_CONST_FINISH_BINARY, frame) && push_eval_frame(
                                         work,
-                                        popped_len,
-                                        ConstEvalFrame {
-                                            phase: EVAL_CONST_FINISH_BINARY,
-                                            node_id: frame.node_id,
-                                            field_symbol: frame.field_symbol,
-                                            field_offset: frame.field_offset
-                                        }
-                                    ) && push_eval_frame(work, popped_len +| 1u64, ConstEvalFrame { phase: EVAL_CONST_EXPAND, node_id: node.right,.. })
-                                        && push_eval_frame(work, popped_len +| 2u64, ConstEvalFrame { phase: EVAL_CONST_EXPAND, node_id: node.left,.. }) {
+                                        popped_len +| 1u64,
+                                        ConstEvalFrame { phase: EVAL_CONST_EXPAND, node_id: node.right, .. }
+                                    ) && push_eval_frame(work, popped_len +| 2u64, ConstEvalFrame { phase: EVAL_CONST_EXPAND, node_id: node.left,.. }) {
                                     true -> step_eval(resolved, typed, cursor, caller, work, popped_len +| 3u64, results, results_len, fuel - 1u64, prepared),
                                     false -> |prepared_syntax_side_table|::const_none()
                                 },
                             node.kind == |prepared_syntax_side_table|::OPEN_CONST_INDEX ->
-                                match push_eval_frame(
+                                match push_finish_frame(work, popped_len, EVAL_CONST_FINISH_INDEX, frame) && push_eval_frame(
                                         work,
-                                        popped_len,
-                                        ConstEvalFrame {
-                                            phase: EVAL_CONST_FINISH_INDEX,
-                                            node_id: frame.node_id,
-                                            field_symbol: frame.field_symbol,
-                                            field_offset: frame.field_offset
-                                        }
-                                    ) && push_eval_frame(work, popped_len +| 1u64, ConstEvalFrame { phase: EVAL_CONST_EXPAND, node_id: node.right,.. })
-                                        && push_eval_frame(work, popped_len +| 2u64, ConstEvalFrame { phase: EVAL_CONST_EXPAND, node_id: node.left,.. }) {
+                                        popped_len +| 1u64,
+                                        ConstEvalFrame { phase: EVAL_CONST_EXPAND, node_id: node.right, .. }
+                                    ) && push_eval_frame(work, popped_len +| 2u64, ConstEvalFrame { phase: EVAL_CONST_EXPAND, node_id: node.left,.. }) {
                                     true -> step_eval(resolved, typed, cursor, caller, work, popped_len +| 3u64, results, results_len, fuel - 1u64, prepared),
                                     false -> |prepared_syntax_side_table|::const_none()
                                 },
                             node.kind == |prepared_syntax_side_table|::OPEN_CONST_FIELD ->
-                                match push_eval_frame(
+                                match push_finish_frame(work, popped_len, EVAL_CONST_FINISH_FIELD, frame) && push_eval_frame(
                                         work,
-                                        popped_len,
-                                        ConstEvalFrame {
-                                            phase: EVAL_CONST_FINISH_FIELD,
-                                            node_id: frame.node_id,
-                                            field_symbol: frame.field_symbol,
-                                            field_offset: frame.field_offset
-                                        }
-                                    ) && push_eval_frame(work, popped_len +| 1u64, ConstEvalFrame { phase: EVAL_CONST_EXPAND, node_id: node.left,.. }) {
+                                        popped_len +| 1u64,
+                                        ConstEvalFrame { phase: EVAL_CONST_EXPAND, node_id: node.left, .. }
+                                    ) {
                                     true -> step_eval(resolved, typed, cursor, caller, work, popped_len +| 2u64, results, results_len, fuel - 1u64, prepared),
                                     false -> |prepared_syntax_side_table|::const_none()
                                 },
@@ -2091,16 +1993,13 @@ machine eval_open_const(
                                     false -> EVAL_CONST_FINISH_RECORD
                                 };
                                 match first_child <= (prepared.open_const_child_count as u64) && count <= (prepared.open_const_child_count as u64) - first_child
-                                        && push_eval_frame(
+                                        && push_finish_frame(work, popped_len, finish_phase, frame) && push_children_rev(
+                                        prepared,
+                                        first_child,
+                                        count,
                                         work,
-                                        popped_len,
-                                        ConstEvalFrame {
-                                            phase: finish_phase,
-                                            node_id: frame.node_id,
-                                            field_symbol: frame.field_symbol,
-                                            field_offset: frame.field_offset
-                                        }
-                                    ) && push_children_rev(prepared, first_child, count, work, popped_len +| 1u64) {
+                                        popped_len +| 1u64
+                                    ) {
                                     true ->
                                         step_eval(
                                             resolved,
@@ -2120,7 +2019,7 @@ machine eval_open_const(
                             _ -> |prepared_syntax_side_table|::const_none()
                         },
                     frame.phase == EVAL_CONST_FINISH_UNARY ->
-                        match results_len >= 1u64 && results_len <= res_cap {
+                        match results_len >= 1u64 && results_len <= results_capacity {
                             false -> |prepared_syntax_side_table|::const_none(),
                             true -> {
                                 let result_entries: @[ConstEvalEntry] = eval_buf_slice::<ConstEvalEntry>(@$results);
@@ -2170,27 +2069,19 @@ machine eval_open_const(
                                         },
                                     _ -> |prepared_syntax_side_table|::const_none()
                                 };
-                                match computed.kind != |prepared_syntax_side_table|::CONST_NONE && push_eval_entry(
-                                        results,
-                                        results_len - 1u64,
-                                        ConstEvalEntry {
-                                            value: computed,
-                                            field_symbol: frame.field_symbol,
-                                            field_offset: frame.field_offset
-                                        }
-                                    ) {
+                                match finish_const_eval_value(results, results_len - 1u64, frame, computed) {
                                     true -> step_eval(resolved, typed, cursor, caller, work, popped_len, results, results_len, fuel - 1u64, prepared),
                                     false -> |prepared_syntax_side_table|::const_none()
                                 }
                             }
                         },
                     frame.phase == EVAL_CONST_FINISH_BINARY ->
-                        match results_len >= 2u64 && results_len <= res_cap {
+                        match results_len >= 2u64 && results_len <= results_capacity {
                             false -> |prepared_syntax_side_table|::const_none(),
                             true -> {
-                                let res_slice: @[ConstEvalEntry] = eval_buf_slice::<ConstEvalEntry>(@$results);
-                                let left_val: |prepared_syntax_side_table|::ConstValue = res_slice[results_len - 2u64].value;
-                                let right_val: |prepared_syntax_side_table|::ConstValue = res_slice[results_len - 1u64].value;
+                                let result_entries: @[ConstEvalEntry] = eval_buf_slice::<ConstEvalEntry>(@$results);
+                                let left_val: |prepared_syntax_side_table|::ConstValue = result_entries[results_len - 2u64].value;
+                                let right_val: |prepared_syntax_side_table|::ConstValue = result_entries[results_len - 1u64].value;
                                 let decoded: |prepare_syntax_const_and_calls|::DecodedBinaryOperator = |prepare_syntax_const_and_calls|::decode_binary_operator(node.operator);
                                 let computed: |prepared_syntax_side_table|::ConstValue = match decoded.valid {
                                     false -> |prepared_syntax_side_table|::const_none(),
@@ -2216,46 +2107,30 @@ machine eval_open_const(
                                         }
                                     }
                                 };
-                                match computed.kind != |prepared_syntax_side_table|::CONST_NONE && push_eval_entry(
-                                        results,
-                                        results_len - 2u64,
-                                        ConstEvalEntry {
-                                            value: computed,
-                                            field_symbol: frame.field_symbol,
-                                            field_offset: frame.field_offset
-                                        }
-                                    ) {
+                                match finish_const_eval_value(results, results_len - 2u64, frame, computed) {
                                     true -> step_eval(resolved, typed, cursor, caller, work, popped_len, results, results_len - 1u64, fuel - 1u64, prepared),
                                     false -> |prepared_syntax_side_table|::const_none()
                                 }
                             }
                         },
                     frame.phase == EVAL_CONST_FINISH_INDEX ->
-                        match results_len >= 2u64 && results_len <= res_cap {
+                        match results_len >= 2u64 && results_len <= results_capacity {
                             false -> |prepared_syntax_side_table|::const_none(),
                             true -> {
-                                let res_slice: @[ConstEvalEntry] = eval_buf_slice::<ConstEvalEntry>(@$results);
+                                let result_entries: @[ConstEvalEntry] = eval_buf_slice::<ConstEvalEntry>(@$results);
                                 let computed: |prepared_syntax_side_table|::ConstValue = |prepared_syntax_side_table|::array_element(
                                     prepared,
-                                    res_slice[results_len - 2u64].value,
-                                    res_slice[results_len - 1u64].value
+                                    result_entries[results_len - 2u64].value,
+                                    result_entries[results_len - 1u64].value
                                 );
-                                match computed.kind != |prepared_syntax_side_table|::CONST_NONE && push_eval_entry(
-                                        results,
-                                        results_len - 2u64,
-                                        ConstEvalEntry {
-                                            value: computed,
-                                            field_symbol: frame.field_symbol,
-                                            field_offset: frame.field_offset
-                                        }
-                                    ) {
+                                match finish_const_eval_value(results, results_len - 2u64, frame, computed) {
                                     true -> step_eval(resolved, typed, cursor, caller, work, popped_len, results, results_len - 1u64, fuel - 1u64, prepared),
                                     false -> |prepared_syntax_side_table|::const_none()
                                 }
                             }
                         },
                     frame.phase == EVAL_CONST_FINISH_FIELD ->
-                        match results_len >= 1u64 && results_len <= res_cap {
+                        match results_len >= 1u64 && results_len <= results_capacity {
                             false -> |prepared_syntax_side_table|::const_none(),
                             true -> {
                                 let result_entries: @[ConstEvalEntry] = eval_buf_slice::<ConstEvalEntry>(@$results);
@@ -2265,15 +2140,7 @@ machine eval_open_const(
                                     record_val,
                                     node.symbol
                                 );
-                                match computed.kind != |prepared_syntax_side_table|::CONST_NONE && push_eval_entry(
-                                        results,
-                                        results_len - 1u64,
-                                        ConstEvalEntry {
-                                            value: computed,
-                                            field_symbol: frame.field_symbol,
-                                            field_offset: frame.field_offset
-                                        }
-                                    ) {
+                                match finish_const_eval_value(results, results_len - 1u64, frame, computed) {
                                     true -> step_eval(resolved, typed, cursor, caller, work, popped_len, results, results_len, fuel - 1u64, prepared),
                                     false -> |prepared_syntax_side_table|::const_none()
                                 }
@@ -2285,14 +2152,14 @@ machine eval_open_const(
                             true -> 0u32,
                             false -> node.symbol
                         };
-                        match count <= results_len && results_len <= res_cap {
+                        match count <= results_len && results_len <= results_capacity {
                             false -> |prepared_syntax_side_table|::const_none(),
                             true -> {
-                                let first_src: u64 = results_len - count;
-                                let first_dest: u64 = prepared.aggregate_operand_count;
-                                match first_dest > 18446744073709551615u64 - count || !|prepared_syntax_side_table|::ensure_aggregate_operands_len(
+                                let first_source: u64 = results_len - count;
+                                let first_destination: u64 = prepared.aggregate_operand_count;
+                                match first_destination > 18446744073709551615u64 - count || !|prepared_syntax_side_table|::ensure_aggregate_operands_len(
                                         prepared,
-                                        first_dest + count
+                                        first_destination + count
                                     ) {
                                     true -> {
                                         |prepared_syntax_side_table|::record_refusal(
@@ -2305,29 +2172,29 @@ machine eval_open_const(
                                         |prepared_syntax_side_table|::const_none()
                                     },
                                     false -> {
-                                        clear_aggregate_range(prepared, first_dest, count, 0u64);
-                                        let res_slice: @[ConstEvalEntry] = eval_buf_slice::<ConstEvalEntry>(@$results);
-                                        let written: bool8 = write_aggregate_entries(prepared, first_dest, record_owner, res_slice, first_src, count, 0u64);
+                                        clear_aggregate_range(prepared, first_destination, count, 0u64);
+                                        let result_entries: @[ConstEvalEntry] = eval_buf_slice::<ConstEvalEntry>(@$results);
+                                        let written: bool8 = write_aggregate_entries(
+                                            prepared,
+                                            first_destination,
+                                            record_owner,
+                                            result_entries,
+                                            first_source,
+                                            count,
+                                            0u64
+                                        );
                                         match written {
                                             false -> |prepared_syntax_side_table|::const_none(),
                                             true -> {
-                                                prepared.aggregate_operand_count = first_dest + count;
+                                                prepared.aggregate_operand_count = first_destination + count;
                                                 let agg_val: |prepared_syntax_side_table|::ConstValue = |prepared_syntax_side_table|::const_row(
                                                     0u32,
                                                     0u32,
                                                     record_owner,
-                                                    first_dest,
+                                                    first_destination,
                                                     node.child_count
                                                 );
-                                                match push_eval_entry(
-                                                        results,
-                                                        first_src,
-                                                        ConstEvalEntry {
-                                                            value: agg_val,
-                                                            field_symbol: frame.field_symbol,
-                                                            field_offset: frame.field_offset
-                                                        }
-                                                    ) {
+                                                match finish_const_eval_value(results, first_source, frame, agg_val) {
                                                     true ->
                                                         step_eval(
                                                             resolved,
@@ -2337,7 +2204,7 @@ machine eval_open_const(
                                                             work,
                                                             popped_len,
                                                             results,
-                                                            first_src +| 1u64,
+                                                            first_source +| 1u64,
                                                             fuel - 1u64,
                                                             prepared
                                                         ),
@@ -2386,6 +2253,35 @@ machine verify_closed_conformance_arguments(
     transition own_count <= 4294967295u64 {
         true -> check_params(resolved, typed, prepared, target_symbol, enclosing_count, own_count, 0u64, closed, structures, const_values),
         false -> false
+    }
+
+    machine resolved_trait_arg_from_closed(
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        closed_arg: ClosedArgument
+    ) -> ResolvedTraitArgument {
+        let resolved_const: |prepared_syntax_side_table|::ConstValue = closed_argument_const_value(typed, prepared, closed_arg);
+        let outcome: ResolvedTraitArgument = match resolved_const.kind != |prepared_syntax_side_table|::CONST_NONE {
+            true -> ResolvedTraitArgument {
+                    has_const: true,
+                    const_value: resolved_const,
+                    type_id: |typed_syntax_side_table|::TYPE_NONE
+                },
+            false -> {
+                let resolved_ty: u32 = match {
+                    closed_arg.structure != |typed_syntax_side_table|::TYPE_NONE -> closed_arg.structure,
+                    closed_arg.symbol > 0u32 && (closed_arg.symbol as u64) <= typed.sym_types.length ->
+                        |typed_syntax_side_table|::sym_types_get(typed, (closed_arg.symbol as u64) - 1u64),
+                    _ -> |typed_syntax_side_table|::TYPE_NONE
+                };
+                ResolvedTraitArgument {
+                    has_const: false,
+                    const_value: |prepared_syntax_side_table|::const_none(),
+                    type_id: resolved_ty
+                }
+            }
+        };
+        outcome
     }
 
     machine resolve_callee_trait_arg(
@@ -2450,35 +2346,16 @@ machine verify_closed_conformance_arguments(
                                     const_value: |prepared_syntax_side_table|::const_none(),
                                     type_id: |typed_syntax_side_table|::TYPE_NONE
                                 },
-                            true -> {
-                                let closed_arg: ClosedArgument = ClosedArgument {
-                                    symbol: closed[arg_slot],
-                                    structure: structures[arg_slot],
-                                    const_value: const_values[arg_slot]
-                                };
-                                let resolved_const: |prepared_syntax_side_table|::ConstValue = closed_argument_const_value(typed, prepared, closed_arg);
-                                match resolved_const.kind != |prepared_syntax_side_table|::CONST_NONE {
-                                    true ->
-                                        ResolvedTraitArgument {
-                                            has_const: true,
-                                            const_value: resolved_const,
-                                            type_id: |typed_syntax_side_table|::TYPE_NONE
-                                        },
-                                    false -> {
-                                        let resolved_ty: u32 = match {
-                                            closed_arg.structure != |typed_syntax_side_table|::TYPE_NONE -> closed_arg.structure,
-                                            closed_arg.symbol > 0u32 && (closed_arg.symbol as u64) <= typed.sym_types.length ->
-                                                |typed_syntax_side_table|::sym_types_get(typed, (closed_arg.symbol as u64) - 1u64),
-                                            _ -> |typed_syntax_side_table|::TYPE_NONE
-                                        };
-                                        ResolvedTraitArgument {
-                                            has_const: false,
-                                            const_value: |prepared_syntax_side_table|::const_none(),
-                                            type_id: resolved_ty
-                                        }
+                            true ->
+                                resolved_trait_arg_from_closed(
+                                    typed,
+                                    prepared,
+                                    ClosedArgument {
+                                        symbol: closed[arg_slot],
+                                        structure: structures[arg_slot],
+                                        const_value: const_values[arg_slot]
                                     }
-                                }
-                            }
+                                )
                         }
                     }
                 }
@@ -2496,8 +2373,8 @@ machine verify_closed_conformance_arguments(
         resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
         prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
-        conf_symbol: u32,
-        conf_spec: u32,
+        conformance_symbol: u32,
+        conformance_spec: u32,
         trait_arg_type: u32
     ) -> ResolvedTraitArgument {
         let kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, trait_arg_type);
@@ -2518,38 +2395,17 @@ machine verify_closed_conformance_arguments(
                 },
             kind == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM -> {
                 let binder: u32 = |typed_syntax_side_table|::type_data_a(@typed.pool, trait_arg_type);
-                let conf_cursor: u64 = (conf_spec as u64) -| 1u64;
-                match conf_spec != |prepared_syntax_side_table|::SPEC_NONE && conf_cursor < |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT && conf_cursor < (prepared.specs.count as u64) {
+                let conformance_cursor: u64 = (conformance_spec as u64) -| 1u64;
+                match conformance_spec != |prepared_syntax_side_table|::SPEC_NONE && conformance_cursor < |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT
+                        && conformance_cursor < (prepared.specs.count as u64) {
                     false ->
                         ResolvedTraitArgument {
                             has_const: false,
                             const_value: |prepared_syntax_side_table|::const_none(),
                             type_id: |typed_syntax_side_table|::TYPE_NONE
                         },
-                    true -> {
-                        let closed_arg: ClosedArgument = close_type(resolved, @prepared.specs, conf_cursor, conf_symbol, binder);
-                        let resolved_const: |prepared_syntax_side_table|::ConstValue = closed_argument_const_value(typed, prepared, closed_arg);
-                        match resolved_const.kind != |prepared_syntax_side_table|::CONST_NONE {
-                            true -> ResolvedTraitArgument {
-                                    has_const: true,
-                                    const_value: resolved_const,
-                                    type_id: |typed_syntax_side_table|::TYPE_NONE
-                                },
-                            false -> {
-                                let resolved_ty: u32 = match {
-                                    closed_arg.structure != |typed_syntax_side_table|::TYPE_NONE -> closed_arg.structure,
-                                    closed_arg.symbol > 0u32 && (closed_arg.symbol as u64) <= typed.sym_types.length ->
-                                        |typed_syntax_side_table|::sym_types_get(typed, (closed_arg.symbol as u64) - 1u64),
-                                    _ -> |typed_syntax_side_table|::TYPE_NONE
-                                };
-                                ResolvedTraitArgument {
-                                    has_const: false,
-                                    const_value: |prepared_syntax_side_table|::const_none(),
-                                    type_id: resolved_ty
-                                }
-                            }
-                        }
-                    }
+                    true ->
+                        resolved_trait_arg_from_closed(typed, prepared, close_type(resolved, @prepared.specs, conformance_cursor, conformance_symbol, binder))
                 }
             },
             _ -> ResolvedTraitArgument {
@@ -2805,40 +2661,26 @@ public machine close_callback(
                     )
                 },
                 false ->
-                    match |static_args|::allocate_arguments(count) {
-                        |static_args|::WideAllocation::Failed -> {
-                            |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_CAPACITY, 0, 0, template);
-                            0u32
-                        },
-                        |static_args|::WideAllocation::Ready { columns } -> {
-                            mutable wide: |static_args|::WideArguments = move columns;
-                            match |dynamic_buffer|::allocate_zeroed::<|prepared_syntax_side_table|::ConstValue>(count) {
-                                |dynamic_buffer|::CreateOutcome::Failed -> {
-                                    |static_args|::release_arguments(move wide);
-                                    |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_CAPACITY, 0, 0, template);
-                                    0u32
-                                },
-                                |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
-                                    mutable wide_consts: |dynamic_buffer|::DynamicBuffer<|prepared_syntax_side_table|::ConstValue> = move buffer;
-                                    let completed: u32 = capture_callback_arguments(
-                                        resolved,
-                                        typed,
-                                        prepared,
-                                        cursor,
-                                        caller,
-                                        template,
-                                        base,
-                                        count,
-                                        owner,
-                                        |dynamic_buffer|::as_mut_slice::<u32>(@mutable wide.symbols),
-                                        |dynamic_buffer|::as_mut_slice::<u32>(@mutable wide.structures),
-                                        |dynamic_buffer|::as_mut_slice::<|prepared_syntax_side_table|::ConstValue>(@mutable wide_consts)
-                                    );
-                                    |dynamic_buffer|::release::<|prepared_syntax_side_table|::ConstValue>(move wide_consts);
-                                    |static_args|::release_arguments(move wide);
-                                    completed
-                                }
-                            }
+                    match allocate_wide_closed_arguments(count, template, prepared) {
+                        WideClosedAllocation::Failed -> 0u32,
+                        WideClosedAllocation::Ready { buffers } -> {
+                            mutable wide: WideClosedArguments = move buffers;
+                            let completed: u32 = capture_callback_arguments(
+                                resolved,
+                                typed,
+                                prepared,
+                                cursor,
+                                caller,
+                                template,
+                                base,
+                                count,
+                                owner,
+                                |dynamic_buffer|::as_mut_slice::<u32>(@mutable wide.columns.symbols),
+                                |dynamic_buffer|::as_mut_slice::<u32>(@mutable wide.columns.structures),
+                                |dynamic_buffer|::as_mut_slice::<|prepared_syntax_side_table|::ConstValue>(@mutable wide.const_values)
+                            );
+                            release_wide_closed_arguments(move wide);
+                            completed
                         }
                     }
             }
@@ -3306,6 +3148,15 @@ data OwnerDepScan [copy] {
     any_marked: bool8;
     any_composite: bool8;
 }
+data SpecCloseStep [copy] {
+    ok: bool8;
+    next_epoch: u32;
+    next_previous_owner: u32;
+    next_base_limit: u64;
+    next_marked: bool8;
+    next_composite: bool8;
+    next_previous_epoch: u32;
+}
 
 public machine close_specialized_types(
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
@@ -3442,6 +3293,96 @@ public machine close_specialized_types(
         };
     }
 
+    machine close_one_spec_step(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+        specs: @|prepared_syntax_side_table|::SpecializationTable,
+        cursor: u64,
+        bit_buffer: @mutable |dynamic_buffer|::DynamicBuffer<DependencyWord>,
+        epoch: u32,
+        prev_owner: u32,
+        prev_base_limit: u64,
+        prev_marked: bool8,
+        prev_has_deps: bool8,
+        prev_epoch: u32
+    ) -> SpecCloseStep
+        requires cursor < |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT
+    {
+        let owner: u32 = spec_owner_symbol(resolved, specs, cursor);
+        // Earlier specializations can append new types. Grow before borrowing either view.
+        let base_limit: u64 = typed.pool.count as u64;
+        let word_limit: u64 = (base_limit + 63u64) / 64u64;
+        let outcome: SpecCloseStep = match |dynamic_buffer|::ensure_len_zeroed_in_place::<DependencyWord>(bit_buffer, word_limit) {
+            false -> {
+                refuse_scratch(typed);
+                SpecCloseStep { ok: false, .. }
+            },
+            true -> {
+                let bits: @mutable [DependencyWord] = |dynamic_buffer|::as_mut_slice::<DependencyWord>(bit_buffer);
+                let reuse_previous: bool8 = owner != |resolved_syntax_side_table|::SYMBOL_NONE && owner == prev_owner && prev_epoch != 0u32 && prev_base_limit <= base_limit;
+                let active_epoch: u32 = match reuse_previous {
+                    true -> prev_epoch,
+                    false -> epoch
+                };
+                let next_epoch: u32 = match reuse_previous {
+                    true -> epoch,
+                    false ->
+                        match epoch == 4294967295u32 {
+                            true -> {
+                                clear_epochs(bits, 0u64);
+                                1u32
+                            },
+                            false -> epoch + 1u32
+                        }
+                };
+                let scan_start: u64 = match reuse_previous {
+                    true -> prev_base_limit,
+                    false -> 0u64
+                };
+                let init_marked: bool8 = match reuse_previous {
+                    true -> prev_marked,
+                    false -> false
+                };
+                let init_composite: bool8 = match reuse_previous {
+                    true -> prev_has_deps,
+                    false -> false
+                };
+                let scan: OwnerDepScan = match owner != |resolved_syntax_side_table|::SYMBOL_NONE {
+                    true -> mark_owner_deps_epoched(resolved, @typed.pool, owner, scan_start, base_limit, bits, active_epoch, init_marked, init_composite),
+                    false -> OwnerDepScan { any_marked: false, any_composite: false }
+                };
+                match scan.any_composite {
+                    true -> {
+                        let receiver: u32 = caller_type(resolved, specs, cursor, 0u32, 0u32, typed);
+                        match receiver != |typed_syntax_side_table|::TYPE_NONE {
+                            true -> instantiate_marked(resolved, typed, receiver, 0u64, word_limit, base_limit, bits, active_epoch),
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                let next_previous_owner: u32 = match owner != |resolved_syntax_side_table|::SYMBOL_NONE && next_epoch != 1u32 {
+                    true -> owner,
+                    false -> |resolved_syntax_side_table|::SYMBOL_NONE
+                };
+                let next_previous_epoch: u32 = match next_previous_owner != |resolved_syntax_side_table|::SYMBOL_NONE {
+                    true -> active_epoch,
+                    false -> 0u32
+                };
+                SpecCloseStep {
+                    ok: true,
+                    next_epoch: next_epoch,
+                    next_previous_owner: next_previous_owner,
+                    next_base_limit: base_limit,
+                    next_marked: scan.any_marked,
+                    next_composite: scan.any_composite,
+                    next_previous_epoch: next_previous_epoch
+                }
+            }
+        };
+        outcome
+    }
+
     machine close_specs_grouped(
         resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
@@ -3484,75 +3425,22 @@ public machine close_specialized_types(
                             prev_epoch
                         ),
                     false -> {
-                        let owner: u32 = spec_owner_symbol(resolved, specs, cursor);
-                        let base_limit: u64 = typed.pool.count as u64;
-                        let word_limit: u64 = (base_limit + 63u64) / 64u64;
-                        match |dynamic_buffer|::ensure_len_zeroed_in_place::<DependencyWord>(bit_buffer, word_limit) {
-                            false -> refuse_scratch(typed),
-                            true -> {
-                                let bits: @mutable [DependencyWord] = |dynamic_buffer|::as_mut_slice::<DependencyWord>(bit_buffer);
-                                let reuse_previous: bool8 = owner != |resolved_syntax_side_table|::SYMBOL_NONE && owner == prev_owner && prev_epoch != 0u32
-                                    && prev_base_limit <= base_limit;
-                                let active_epoch: u32 = match reuse_previous {
-                                    true -> prev_epoch,
-                                    false -> epoch
-                                };
-                                let next_epoch: u32 = match reuse_previous {
-                                    true -> epoch,
-                                    false ->
-                                        match epoch == 4294967295u32 {
-                                            true -> {
-                                                clear_epochs(bits, 0u64);
-                                                1u32
-                                            },
-                                            false -> epoch + 1u32
-                                        }
-                                };
-                                let scan_start: u64 = match reuse_previous {
-                                    true -> prev_base_limit,
-                                    false -> 0u64
-                                };
-                                let init_marked: bool8 = match reuse_previous {
-                                    true -> prev_marked,
-                                    false -> false
-                                };
-                                let init_composite: bool8 = match reuse_previous {
-                                    true -> prev_has_deps,
-                                    false -> false
-                                };
-                                let scan: OwnerDepScan = match owner != |resolved_syntax_side_table|::SYMBOL_NONE {
-                                    true ->
-                                        mark_owner_deps_epoched(
-                                            resolved,
-                                            @typed.pool,
-                                            owner,
-                                            scan_start,
-                                            base_limit,
-                                            bits,
-                                            active_epoch,
-                                            init_marked,
-                                            init_composite
-                                        ),
-                                    false -> OwnerDepScan { any_marked: false, any_composite: false }
-                                };
-                                match scan.any_composite {
-                                    true -> {
-                                        let receiver: u32 = caller_type(resolved, specs, cursor, 0u32, 0u32, typed);
-                                        match receiver != |typed_syntax_side_table|::TYPE_NONE {
-                                            true -> instantiate_marked(resolved, typed, receiver, 0u64, word_limit, base_limit, bits, active_epoch),
-                                            false -> {}
-                                        };
-                                    },
-                                    false -> {}
-                                };
-                                let next_previous_owner: u32 = match owner != |resolved_syntax_side_table|::SYMBOL_NONE && next_epoch != 1u32 {
-                                    true -> owner,
-                                    false -> |resolved_syntax_side_table|::SYMBOL_NONE
-                                };
-                                let next_previous_epoch: u32 = match next_previous_owner != |resolved_syntax_side_table|::SYMBOL_NONE {
-                                    true -> active_epoch,
-                                    false -> 0u32
-                                };
+                        let step: SpecCloseStep = close_one_spec_step(
+                            resolved,
+                            typed,
+                            specs,
+                            cursor,
+                            bit_buffer,
+                            epoch,
+                            prev_owner,
+                            prev_base_limit,
+                            prev_marked,
+                            prev_has_deps,
+                            prev_epoch
+                        );
+                        match step.ok {
+                            false -> {},
+                            true ->
                                 close_specs_grouped(
                                     resolved,
                                     typed,
@@ -3562,15 +3450,14 @@ public machine close_specialized_types(
                                     grouped_limit,
                                     spec_limit,
                                     bit_buffer,
-                                    next_epoch,
-                                    next_previous_owner,
-                                    base_limit,
-                                    scan.any_marked,
-                                    scan.any_composite,
-                                    next_previous_epoch
+                                    step.next_epoch,
+                                    step.next_previous_owner,
+                                    step.next_base_limit,
+                                    step.next_marked,
+                                    step.next_composite,
+                                    step.next_previous_epoch
                                 )
-                            }
-                        }
+                        };
                     }
                 }
             }
@@ -4096,81 +3983,22 @@ public machine close_specialized_types(
                             prev_epoch
                         ),
                     true -> {
-                        let spec_template: u32 = |prepared_syntax_side_table|::spec_template_sym_get(specs, cursor);
-                        let generic_owner: u32 = |static_args|::enclosing_generic_owner(resolved, spec_template);
-                        let owner: u32 = match generic_owner != |resolved_syntax_side_table|::SYMBOL_NONE {
-                            true -> generic_owner,
-                            false -> spec_template
-                        };
-                        // Earlier specializations can append new types. Grow before borrowing either view.
-                        let base_limit: u64 = typed.pool.count as u64;
-                        let word_limit: u64 = (base_limit + 63u64) / 64u64;
-                        match |dynamic_buffer|::ensure_len_zeroed_in_place::<DependencyWord>(bit_buffer, word_limit) {
-                            false -> refuse_scratch(typed),
-                            true -> {
-                                let bits: @mutable [DependencyWord] = |dynamic_buffer|::as_mut_slice::<DependencyWord>(bit_buffer);
-                                let reuse_previous: bool8 = owner != |resolved_syntax_side_table|::SYMBOL_NONE && owner == prev_owner && prev_epoch != 0u32
-                                    && prev_base_limit <= base_limit;
-                                let active_epoch: u32 = match reuse_previous {
-                                    true -> prev_epoch,
-                                    false -> epoch
-                                };
-                                let next_epoch: u32 = match reuse_previous {
-                                    true -> epoch,
-                                    false ->
-                                        match epoch == 4294967295u32 {
-                                            true -> {
-                                                clear_epochs(bits, 0u64);
-                                                1u32
-                                            },
-                                            false -> epoch + 1u32
-                                        }
-                                };
-                                let scan_start: u64 = match reuse_previous {
-                                    true -> prev_base_limit,
-                                    false -> 0u64
-                                };
-                                let init_marked: bool8 = match reuse_previous {
-                                    true -> prev_marked,
-                                    false -> false
-                                };
-                                let init_composite: bool8 = match reuse_previous {
-                                    true -> prev_has_deps,
-                                    false -> false
-                                };
-                                let scan: OwnerDepScan = match owner != |resolved_syntax_side_table|::SYMBOL_NONE {
-                                    true ->
-                                        mark_owner_deps_epoched(
-                                            resolved,
-                                            @typed.pool,
-                                            owner,
-                                            scan_start,
-                                            base_limit,
-                                            bits,
-                                            active_epoch,
-                                            init_marked,
-                                            init_composite
-                                        ),
-                                    false -> OwnerDepScan { any_marked: false, any_composite: false }
-                                };
-                                match scan.any_composite {
-                                    true -> {
-                                        let receiver: u32 = caller_type(resolved, specs, cursor, 0u32, 0u32, typed);
-                                        match receiver != |typed_syntax_side_table|::TYPE_NONE {
-                                            true -> instantiate_marked(resolved, typed, receiver, 0u64, word_limit, base_limit, bits, active_epoch),
-                                            false -> {}
-                                        };
-                                    },
-                                    false -> {}
-                                };
-                                let next_previous_owner: u32 = match owner != |resolved_syntax_side_table|::SYMBOL_NONE && next_epoch != 1u32 {
-                                    true -> owner,
-                                    false -> |resolved_syntax_side_table|::SYMBOL_NONE
-                                };
-                                let next_previous_epoch: u32 = match next_previous_owner != |resolved_syntax_side_table|::SYMBOL_NONE {
-                                    true -> active_epoch,
-                                    false -> 0u32
-                                };
+                        let step: SpecCloseStep = close_one_spec_step(
+                            resolved,
+                            typed,
+                            specs,
+                            cursor,
+                            bit_buffer,
+                            epoch,
+                            prev_owner,
+                            prev_base_limit,
+                            prev_marked,
+                            prev_has_deps,
+                            prev_epoch
+                        );
+                        match step.ok {
+                            false -> {},
+                            true ->
                                 close_specs(
                                     resolved,
                                     typed,
@@ -4178,15 +4006,14 @@ public machine close_specialized_types(
                                     cursor + 1u64,
                                     limit,
                                     bit_buffer,
-                                    next_epoch,
-                                    next_previous_owner,
-                                    base_limit,
-                                    scan.any_marked,
-                                    scan.any_composite,
-                                    next_previous_epoch
+                                    step.next_epoch,
+                                    step.next_previous_owner,
+                                    step.next_base_limit,
+                                    step.next_marked,
+                                    step.next_composite,
+                                    step.next_previous_epoch
                                 )
-                            }
-                        }
+                        };
                     }
                 }
             }
