@@ -210,6 +210,7 @@ pub(super) fn is_direct_quotient_law(context: &SideTableContext<'_>, machine: &M
                     return true;
                 }
             } else if requires_pass2_carrier(context, sym)
+                || is_non_recursive_variant_data(context, sym)
                 || (has_non_recursive_variant_formal
                     && (is_recursive(context, sym)
                         || nested_record_carrier(context, sym, &mut Vec::new()).is_some()))

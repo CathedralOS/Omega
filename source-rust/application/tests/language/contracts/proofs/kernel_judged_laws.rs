@@ -1566,3 +1566,88 @@ public machine list_betti_append(left: PieceList, right: PieceList)
     );
     assert!(!accepted && report.contains("cannot prove"), "{report}");
 }
+
+#[test]
+fn unit_enum_identity_laws_and_refusal() {
+    const VALID: &str = "\
+use {omega}/language/core/proof/foundation.omg as proof;
+
+public data Rem4 {
+    case R0;
+    case R1;
+    case R2;
+    case R3;
+}
+
+public machine rem4_succ(value: Rem4) -> Rem4 {
+    let outcome: Rem4 = match value {
+        Rem4::R0 -> Rem4::R1,
+        Rem4::R1 -> Rem4::R2,
+        Rem4::R2 -> Rem4::R3,
+        Rem4::R3 -> Rem4::R0
+    };
+    outcome
+}
+
+public machine rem4_add(left: Rem4, right: Rem4) -> Rem4 {
+    let outcome: Rem4 = match left {
+        Rem4::R0 -> right,
+        Rem4::R1 -> rem4_succ(right),
+        Rem4::R2 -> rem4_succ(rem4_succ(right)),
+        Rem4::R3 -> rem4_succ(rem4_succ(rem4_succ(right)))
+    };
+    outcome
+}
+
+machine rem4_succ_four(value: Rem4)
+    ensures |proof|::Identity::<Rem4>(rem4_succ(rem4_succ(rem4_succ(rem4_succ(value)))), value)
+{
+    transition value {
+        Rem4::R0 -> case_zero(),
+        Rem4::R1 -> case_one(),
+        Rem4::R2 -> case_two(),
+        Rem4::R3 -> case_three()
+    }
+
+    machine case_zero() {}
+    machine case_one() {}
+    machine case_two() {}
+    machine case_three() {}
+}
+
+public machine rem4_add_succ_left(left: Rem4, right: Rem4)
+    ensures |proof|::Identity::<Rem4>(rem4_add(rem4_succ(left), right), rem4_succ(rem4_add(left, right)))
+{
+    transition left {
+        Rem4::R0 -> case_zero(),
+        Rem4::R1 -> case_one(),
+        Rem4::R2 -> case_two(),
+        Rem4::R3 -> case_three(right)
+    }
+
+    machine case_zero() {}
+    machine case_one() {}
+    machine case_two() {}
+
+    machine case_three(right: Rem4) {
+        rem4_succ_four(right);
+    }
+}
+";
+    let (accepted, report) = project::check(
+        "unit_enum_identity_laws_valid",
+        &[("main.omg", VALID)],
+        &["--check", "--verify", "main.omg"],
+    );
+    assert!(accepted, "{report}");
+
+    // Fail-closed: omitting the `rem4_succ_four(right)` citation in `case_three`
+    // must be refused by Stage 06.
+    let missing_cite = VALID.replace("        rem4_succ_four(right);\n", "");
+    let (accepted, report) = project::check(
+        "unit_enum_identity_laws_missing_cite",
+        &[("main.omg", &missing_cite)],
+        &["--check", "--verify", "main.omg"],
+    );
+    assert!(!accepted && report.contains("cannot prove"), "{report}");
+}
