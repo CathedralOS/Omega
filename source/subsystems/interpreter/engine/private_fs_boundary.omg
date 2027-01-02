@@ -7,6 +7,7 @@
 // return exact negated Linux errno values straight from `private_filesystem.omg`.
 
 use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/page_run_pool.omg as page_pool;
 use {system}/virtual_memory/virtual_memory.omg;
 use {interpreter_host_filesystem}/private_filesystem.omg;
 use boundaries.omg as bounds;
@@ -63,7 +64,7 @@ machine with_one_path_exec(
         false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 111u8 }),
         true -> {
             let path_length: u64 = interpreter.out_len;
-            match |dynamic_buffer|::allocate::<u8>(path_length) {
+            match |page_pool|::acquire_dynamic_buffer_zeroed::<u8>(@mutable interpreter.scratch_pool, path_length) {
                 |dynamic_buffer|::CreateOutcome::Failed ->
                     |file|::store_fs_result(interpreter, has_scalar_result, scalar_result_id, scalar_result_type, 0i64 - |private_filesystem|::ENOSPC),
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as init_buf } -> {
@@ -73,7 +74,7 @@ machine with_one_path_exec(
                         false -> 0i64 - |private_filesystem|::EINVAL,
                         true -> dispatch_one_path(interpreter, filesystem, host_kind, scalar_count, structural_count, @path_buffer, path_length)
                     };
-                    |dynamic_buffer|::release::<u8>(move path_buffer);
+                    |page_pool|::recycle_dynamic_buffer::<u8>(@mutable interpreter.scratch_pool, move path_buffer);
                     |file|::store_fs_result(interpreter, has_scalar_result, scalar_result_id, scalar_result_type, result)
                 }
             }
@@ -206,7 +207,7 @@ machine exec_path_into_output(
         false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 113u8 }),
         true -> {
             let path_length: u64 = interpreter.out_len;
-            match |dynamic_buffer|::allocate::<u8>(path_length) {
+            match |page_pool|::acquire_dynamic_buffer_zeroed::<u8>(@mutable interpreter.scratch_pool, path_length) {
                 |dynamic_buffer|::CreateOutcome::Failed ->
                     |file|::store_fs_result(interpreter, has_scalar_result, scalar_result_id, scalar_result_type, 0i64 - |private_filesystem|::ENOSPC),
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as init_buf } -> {
@@ -217,7 +218,7 @@ machine exec_path_into_output(
                         false -> 0i64 - |private_filesystem|::EINVAL,
                         true -> run_path_into_out_buf(interpreter, filesystem, host_kind, scalar_count, @path_buffer, path_length, capacity)
                     };
-                    |dynamic_buffer|::release::<u8>(move path_buffer);
+                    |page_pool|::recycle_dynamic_buffer::<u8>(@mutable interpreter.scratch_pool, move path_buffer);
                     finish_buffer_write(interpreter, output_place, output_id, has_scalar_result, scalar_result_id, scalar_result_type, result)
                 }
             }
@@ -341,7 +342,7 @@ machine exec_two_path_op(
         false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 114u8 }),
         true -> {
             let first_length: u64 = interpreter.out_len;
-            match |dynamic_buffer|::allocate::<u8>(first_length) {
+            match |page_pool|::acquire_dynamic_buffer_zeroed::<u8>(@mutable interpreter.scratch_pool, first_length) {
                 |dynamic_buffer|::CreateOutcome::Failed ->
                     |file|::store_fs_result(interpreter, has_scalar_result, scalar_result_id, scalar_result_type, 0i64 - |private_filesystem|::ENOSPC),
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as init_first } -> {
@@ -352,7 +353,7 @@ machine exec_two_path_op(
                         false -> 0i64 - |private_filesystem|::EINVAL,
                         true -> run_two_path_op(interpreter, filesystem, host_kind, scalar_count, @first_buffer, first_length, interpreter.out_len)
                     };
-                    |dynamic_buffer|::release::<u8>(move first_buffer);
+                    |page_pool|::recycle_dynamic_buffer::<u8>(@mutable interpreter.scratch_pool, move first_buffer);
                     |file|::store_fs_result(interpreter, has_scalar_result, scalar_result_id, scalar_result_type, result)
                 }
             }

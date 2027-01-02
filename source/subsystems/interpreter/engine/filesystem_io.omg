@@ -6,6 +6,7 @@
 // Win32 error-code mapping.
 use {omega}/language/core/collections/slice.omg as slice_operations;
 use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/page_run_pool.omg as page_pool;
 use {system}/virtual_memory/virtual_memory.omg;
 use {interpreter_host_filesystem}/private_filesystem.omg;
 use {interpreter_host_filesystem}/posix/private_posix.omg;
@@ -1564,22 +1565,16 @@ public machine exec_pending_darwin_private_fs(
             pending.scalar_count != expected_scalars || pending.structural_count != 1u64 || !writable ->
                 |engine|::yield_op(|engine|::RunEvent::Malformed { code: 115u8 }),
             _ ->
-                match |dynamic_buffer|::allocate::<u8>(capacity) {
+                match |page_pool|::acquire_dynamic_buffer_zeroed::<u8>(@mutable vm.scratch_pool, capacity) {
                     |dynamic_buffer|::CreateOutcome::Failed -> finish_darwin_status(vm, pending, 0i64 - |private_filesystem|::ENOSPC),
                     |dynamic_buffer|::CreateOutcome::Ok { buffer as init_buf } -> {
                         mutable read_buf: |dynamic_buffer|::DynamicBuffer<u8> = move init_buf;
-                        let ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable read_buf, capacity);
                         let fd: i32 = scalar_i32(vm, 0u64);
                         let offset: i64 = scalar_i64(vm, 1u64);
-                        let status: i64 = match ready {
-                            false -> 0i64 - |private_filesystem|::ENOSPC,
-                            true -> {
-                                let dst: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable read_buf);
-                                match is_pread {
-                                    true -> |private_filesystem|::pread64(filesystem, fd, @mutable dst[..capacity], offset),
-                                    false -> |private_filesystem|::read(filesystem, fd, @mutable dst[..capacity])
-                                }
-                            }
+                        let dst: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable read_buf);
+                        let status: i64 = match is_pread {
+                            true -> |private_filesystem|::pread64(filesystem, fd, @mutable dst[..capacity], offset),
+                            false -> |private_filesystem|::read(filesystem, fd, @mutable dst[..capacity])
                         };
                         let write_ok: bool8 = match status > 0i64 {
                             false -> true,
@@ -1589,7 +1584,7 @@ public machine exec_pending_darwin_private_fs(
                                 count <= src.length && write_slice_to_place(vm, out_place, out_id, @src[..count])
                             }
                         };
-                        |dynamic_buffer|::release::<u8>(move read_buf);
+                        |page_pool|::recycle_dynamic_buffer::<u8>(@mutable vm.scratch_pool, move read_buf);
                         match write_ok {
                             false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 115u8 }),
                             true -> finish_darwin_status(vm, pending, status)
@@ -2088,24 +2083,13 @@ public machine exec_pending_darwin_private_fs(
             pending.scalar_count != 1u64 || pending.structural_count != 2u64 || !writable || !validate_i64_cell_slot(vm, pos_place) ->
                 |engine|::yield_op(|engine|::RunEvent::Malformed { code: 115u8 }),
             _ ->
-                match |dynamic_buffer|::allocate::<u8>(capacity) {
+                match |page_pool|::acquire_dynamic_buffer_zeroed::<u8>(@mutable vm.scratch_pool, capacity) {
                     |dynamic_buffer|::CreateOutcome::Failed -> finish_darwin_status(vm, pending, 0i64 - |private_filesystem|::ENOSPC),
                     |dynamic_buffer|::CreateOutcome::Ok { buffer as init_buf } -> {
                         mutable dir_buf: |dynamic_buffer|::DynamicBuffer<u8> = move init_buf;
-                        let ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable dir_buf, capacity);
                         let fd: i32 = scalar_i32(vm, 0u64);
-                        let dir_res: |private_filesystem|::DirentriesOutcome = match ready {
-                            false ->
-                                |private_filesystem|::DirentriesOutcome {
-                                    errno: 0i64 - |private_filesystem|::ENOSPC,
-                                    bytes_written: 0u64,
-                                    next_position: 0i64
-                                },
-                            true -> {
-                                let dst: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable dir_buf);
-                                |private_filesystem|::getdirentries64(filesystem, fd, @mutable dst[..capacity])
-                            }
-                        };
+                        let dst: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable dir_buf);
+                        let dir_res: |private_filesystem|::DirentriesOutcome = |private_filesystem|::getdirentries64(filesystem, fd, @mutable dst[..capacity]);
                         let outcome_inner: |engine|::OpOutcome = match dir_res.errno < 0i64 {
                             true -> finish_darwin_status(vm, pending, dir_res.errno),
                             false -> {
@@ -2122,7 +2106,7 @@ public machine exec_pending_darwin_private_fs(
                                 }
                             }
                         };
-                        |dynamic_buffer|::release::<u8>(move dir_buf);
+                        |page_pool|::recycle_dynamic_buffer::<u8>(@mutable vm.scratch_pool, move dir_buf);
                         outcome_inner
                     }
                 }
@@ -2568,18 +2552,12 @@ public machine exec_pending_windows_private_fs(
                     true -> finish_win32_bool(vm, pending, false, WIN32_ERROR_INVALID_HANDLE)
                 },
             _ ->
-                match |dynamic_buffer|::allocate::<u8>(max_len) {
+                match |page_pool|::acquire_dynamic_buffer_zeroed::<u8>(@mutable vm.scratch_pool, max_len) {
                     |dynamic_buffer|::CreateOutcome::Failed -> finish_win32_bool(vm, pending, false, WIN32_ERROR_DISK_FULL),
                     |dynamic_buffer|::CreateOutcome::Ok { buffer as init_buf } -> {
                         mutable read_buf: |dynamic_buffer|::DynamicBuffer<u8> = move init_buf;
-                        let ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable read_buf, max_len);
-                        let status: i64 = match ready {
-                            false -> 0i64 - |private_filesystem|::ENOSPC,
-                            true -> {
-                                let dst: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable read_buf);
-                                |private_filesystem|::read(filesystem, fd, @mutable dst[..max_len])
-                            }
-                        };
+                        let dst: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable read_buf);
+                        let status: i64 = |private_filesystem|::read(filesystem, fd, @mutable dst[..max_len]);
                         let outcome_inner: |engine|::OpOutcome = match status < 0i64 {
                             true ->
                                 match write_u32_cell_slot(vm, count_place, 0u32) {
@@ -2596,7 +2574,7 @@ public machine exec_pending_windows_private_fs(
                                 }
                             }
                         };
-                        |dynamic_buffer|::release::<u8>(move read_buf);
+                        |page_pool|::recycle_dynamic_buffer::<u8>(@mutable vm.scratch_pool, move read_buf);
                         outcome_inner
                     }
                 }

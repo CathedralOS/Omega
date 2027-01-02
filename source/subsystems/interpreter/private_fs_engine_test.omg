@@ -109,6 +109,7 @@ machine write_op_scalar(
     _ = |wire|::write_id(writer, buffer, value_id);
     _ = |places|::encode_scalar_type_wire(writer, buffer, scalar_type);
     _ = |wire|::write_u64(writer, buffer, 0u64);
+    _ = |wire|::write_u8(writer, buffer, 0u8);
 }
 
 machine write_trailer(

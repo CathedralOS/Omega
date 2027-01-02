@@ -6,6 +6,7 @@ use {omega}/language/core/collections/byte_observation.omg;
 // Linux's default 8 MiB stack limit.
 
 use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/page_run_pool.omg as page_pool;
 use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg;
 use {compiler_foundation}/language-core/machine/cpu_features.omg;
@@ -1421,6 +1422,7 @@ public data InterpreterState [linear] {
 
     work: |meter|::WorkMeter;
     next_root_id: u64;
+    scratch_pool: |page_pool|::PageRunPool;
 }
 
 public data CreateStateOutcome {
@@ -1517,6 +1519,7 @@ public machine create_interpreter_state(
                             guest_arg_bytes: opt_empty::<u8>(),
                             guest_arg_spans: opt_empty::<GuestArgSpan>(),
                             linux_cmdline_fds: opt_empty::<LinuxCmdlineFd>(),
+                            scratch_pool: |page_pool|::create_default(),
                             ..
                         }
                     }
@@ -1595,8 +1598,10 @@ public machine release_interpreter_state(
         guest_arg_bytes,
         guest_arg_spans,
         linux_cmdline_fds,
+        scratch_pool,
         ..
     } = move vm;
+    |page_pool|::release(move scratch_pool);
     opt_release::<LinuxCmdlineFd>(move linux_cmdline_fds);
     opt_release::<GuestArgSpan>(move guest_arg_spans);
     opt_release::<u8>(move guest_arg_bytes);
@@ -11864,4 +11869,172 @@ public machine entry_wide_int(
             }
     };
     outcome
+}
+
+// Per-run RSS trim ceiling for reusable interpreter scratch buffers: runs
+// exceeding 64 KiB are recycled through `vm.scratch_pool` (and drained back
+// to the OS above 256 KiB pooled) so one outlier run cannot pin megabytes.
+public const INTERPRETER_SCRATCH_TRIM_THRESHOLD_BYTES: u64 = 65536u64;
+const INTERPRETER_SCRATCH_POOL_DRAIN_BYTES: u64 = 262144u64;
+
+public machine opt_capacity_bytes<T [copy]>(
+    slot: @OptionalBuffer<T>
+) -> u64
+    reaches none
+{
+    let outcome: u64 = match @slot.inner {
+        OptionalBufferInner::Empty -> 0u64,
+        OptionalBufferInner::Live { buffer } -> |dynamic_buffer|::capacity::<T>(buffer) *| size_of::<T>()
+    };
+    outcome
+}
+
+public machine trim_opt_buffer_if_oversized<T [copy]>(
+    pool: @mutable |page_pool|::PageRunPool,
+    slot: @mutable OptionalBuffer<T>
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let oversized: bool8 = opt_capacity_bytes::<T>(@$slot) > INTERPRETER_SCRATCH_TRIM_THRESHOLD_BYTES;
+    match oversized {
+        false -> {},
+        true -> {
+            let old: OptionalBuffer<T> = swap_opt::<T>(slot, opt_empty::<T>());
+            let { empty as _, inner } = move old;
+            match move inner {
+                OptionalBufferInner::Empty -> {},
+                OptionalBufferInner::Live { buffer } -> |page_pool|::recycle_dynamic_buffer::<T>(pool, move buffer)
+            };
+        }
+    };
+}
+
+machine swap_dynamic_buffer<T [copy]>(
+    slot: @mutable |dynamic_buffer|::DynamicBuffer<T>,
+    replacement: |dynamic_buffer|::DynamicBuffer<T>
+) -> |dynamic_buffer|::DynamicBuffer<T>
+    reaches none
+{
+    let previous: |dynamic_buffer|::DynamicBuffer<T> = move $slot;
+    $slot = move replacement;
+    move previous
+}
+
+public machine trim_dynamic_buffer_if_oversized<T [copy]>(
+    pool: @mutable |page_pool|::PageRunPool,
+    slot: @mutable |dynamic_buffer|::DynamicBuffer<T>
+)
+    reaches |virtual_memory|::OsPageMemory
+    ensures slot.length <= slot.high_water, slot.high_water <= slot.run.count
+{
+    let cap_bytes: u64 = |dynamic_buffer|::capacity::<T>(@$slot) *| size_of::<T>();
+    match cap_bytes <= INTERPRETER_SCRATCH_TRIM_THRESHOLD_BYTES {
+        true -> {},
+        false ->
+            match |dynamic_buffer|::allocate_zeroed::<T>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {},
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as replacement } -> {
+                    let old_buf: |dynamic_buffer|::DynamicBuffer<T> = swap_dynamic_buffer::<T>(slot, move replacement);
+                    |page_pool|::recycle_dynamic_buffer::<T>(pool, move old_buf);
+                }
+            }
+    };
+}
+
+public machine scratch_pool_stats(
+    vm: @InterpreterState
+) -> |page_pool|::PoolStats
+    reaches none
+{
+    |page_pool|::stats(@vm.scratch_pool)
+}
+
+// Reclaims strictly execution-time-only >64 KiB buffers once a root run
+// finishes, leaving result-bearing storage (`entry_result`, `scalars`,
+// `places`, `cells`, `cases`, `byte_fields`, `byte_arena`, `out_buf`,
+// `field_meta`, `array_shapes`, `frames`, `vm_backing_bytes`) intact.
+public machine trim_interpreter_execution_scratch_if_oversized(
+    vm: @mutable InterpreterState
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    match opt_capacity_bytes::<FrameDirPair>(@vm.top_frame_dir) > INTERPRETER_SCRATCH_TRIM_THRESHOLD_BYTES {
+        true -> {
+            trim_opt_buffer_if_oversized::<FrameDirPair>(@mutable vm.scratch_pool, @mutable vm.top_frame_dir);
+            vm.next_frame_dir_epoch = 0u32;
+        },
+        false -> {}
+    };
+    trim_opt_buffer_if_oversized::<MachineBlockSpan>(@mutable vm.scratch_pool, @mutable vm.machine_blocks);
+    trim_opt_buffer_if_oversized::<IndexedBlock>(@mutable vm.scratch_pool, @mutable vm.blocks);
+    trim_opt_buffer_if_oversized::<IndexedOp>(@mutable vm.scratch_pool, @mutable vm.indexed_ops);
+    trim_opt_buffer_if_oversized::<FastOp>(@mutable vm.scratch_pool, @mutable vm.fast_ops);
+    trim_opt_buffer_if_oversized::<LiteralPlaceEntry>(@mutable vm.scratch_pool, @mutable vm.literal_entries);
+    trim_opt_buffer_if_oversized::<ZeroShape>(@mutable vm.scratch_pool, @mutable vm.zero_shapes);
+    trim_opt_buffer_if_oversized::<u32>(@mutable vm.scratch_pool, @mutable vm.struct_row_slots);
+    trim_opt_buffer_if_oversized::<bool8>(@mutable vm.scratch_pool, @mutable vm.store_operands);
+    trim_opt_buffer_if_oversized::<ScalarSecrecy>(@mutable vm.scratch_pool, @mutable vm.argument_secrecy);
+    trim_opt_buffer_if_oversized::<ScalarSecrecy>(@mutable vm.scratch_pool, @mutable vm.cleanup_secrecy);
+    trim_opt_buffer_if_oversized::<|scalar_values|::ScalarVal>(@mutable vm.scratch_pool, @mutable vm.tmp_scalars);
+    trim_opt_buffer_if_oversized::<PlaceBinding>(@mutable vm.scratch_pool, @mutable vm.tmp_places);
+    trim_opt_buffer_if_oversized::<ArgumentQualifications>(@mutable vm.scratch_pool, @mutable vm.tmp_place_quals);
+    trim_opt_buffer_if_oversized::<u64>(@mutable vm.scratch_pool, @mutable vm.tmp_ids);
+    trim_opt_buffer_if_oversized::<|scalar_values|::ScalarVal>(@mutable vm.scratch_pool, @mutable vm.cleanup_scalars);
+    trim_opt_buffer_if_oversized::<PlaceBinding>(@mutable vm.scratch_pool, @mutable vm.cleanup_places);
+    trim_opt_buffer_if_oversized::<ArgumentQualifications>(@mutable vm.scratch_pool, @mutable vm.cleanup_place_quals);
+    trim_opt_buffer_if_oversized::<TrackedPathEntry>(@mutable vm.scratch_pool, @mutable vm.tracked_paths);
+    trim_opt_buffer_if_oversized::<u64>(@mutable vm.scratch_pool, @mutable vm.backing_roots);
+    vm.all_machines_indexed = false;
+    vm.block_total = 0u64;
+    vm.indexed_op_total = 0u64;
+    vm.literal_entry_count = 0u64;
+    vm.struct_row_indexed_count = 0u64;
+    vm.cleanup_scalar_top = 0u64;
+    vm.cleanup_place_top = 0u64;
+    vm.tracked_path_count = 0u64;
+    vm.released_count = 0u64;
+    vm.decomposed_count = 0u64;
+    match |page_pool|::stats(@vm.scratch_pool).pooled_bytes > INTERPRETER_SCRATCH_POOL_DRAIN_BYTES {
+        true -> |page_pool|::drain(@mutable vm.scratch_pool),
+        false -> {}
+    };
+}
+
+// Reclaims any >64 KiB run scratch/arena allocations between runs via
+// `vm.scratch_pool` and drains the pool when retained bytes exceed 256 KiB.
+// Preserves launch-configured host buffers (`host_adapters`, `stdin_buf`,
+// `guest_arg_*`, `owned_provider_candidates`, `external_grants`, `scalar_apps`).
+public machine trim_interpreter_scratch_if_oversized(
+    vm: @mutable InterpreterState
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    trim_interpreter_execution_scratch_if_oversized(vm);
+    trim_opt_buffer_if_oversized::<u64>(@mutable vm.scratch_pool, @mutable vm.provider_machines);
+    trim_opt_buffer_if_oversized::<FieldMeta>(@mutable vm.scratch_pool, @mutable vm.field_meta);
+    trim_opt_buffer_if_oversized::<u32>(@mutable vm.scratch_pool, @mutable vm.field_id_slots);
+    trim_opt_buffer_if_oversized::<u32>(@mutable vm.scratch_pool, @mutable vm.field_target_slots);
+    trim_opt_buffer_if_oversized::<ArrayShape>(@mutable vm.scratch_pool, @mutable vm.array_shapes);
+    trim_opt_buffer_if_oversized::<u32>(@mutable vm.scratch_pool, @mutable vm.array_slots);
+    trim_opt_buffer_if_oversized::<ScalarSlot>(@mutable vm.scratch_pool, @mutable vm.scalars);
+    trim_opt_buffer_if_oversized::<|wide_values|::WideIntVal>(@mutable vm.scratch_pool, @mutable vm.wide_ints);
+    trim_opt_buffer_if_oversized::<PlaceSlot>(@mutable vm.scratch_pool, @mutable vm.places);
+    trim_opt_buffer_if_oversized::<PlaceQualificationSpans>(@mutable vm.scratch_pool, @mutable vm.place_quals);
+    trim_opt_buffer_if_oversized::<u32>(@mutable vm.scratch_pool, @mutable vm.cell_slots);
+    trim_opt_buffer_if_oversized::<CaseCell>(@mutable vm.scratch_pool, @mutable vm.cases);
+    trim_opt_buffer_if_oversized::<u32>(@mutable vm.scratch_pool, @mutable vm.case_slots);
+    trim_opt_buffer_if_oversized::<u32>(@mutable vm.scratch_pool, @mutable vm.byte_field_slots);
+    trim_opt_buffer_if_oversized::<RootAllSpans>(@mutable vm.scratch_pool, @mutable vm.root_bounds);
+    trim_opt_buffer_if_oversized::<u8>(@mutable vm.scratch_pool, @mutable vm.out_buf);
+    trim_opt_buffer_if_oversized::<ScalarSecrecy>(@mutable vm.scratch_pool, @mutable vm.scalar_secrecy);
+    trim_opt_buffer_if_oversized::<u64>(@mutable vm.scratch_pool, @mutable vm.retained_scoped_roots);
+    trim_opt_buffer_if_oversized::<u8>(@mutable vm.scratch_pool, @mutable vm.vm_backing_bytes);
+    trim_dynamic_buffer_if_oversized::<u8>(@mutable vm.scratch_pool, @mutable vm.byte_arena);
+    trim_dynamic_buffer_if_oversized::<LeafCell>(@mutable vm.scratch_pool, @mutable vm.cells);
+    trim_dynamic_buffer_if_oversized::<ByteFieldCell>(@mutable vm.scratch_pool, @mutable vm.byte_fields);
+    trim_dynamic_buffer_if_oversized::<CallFrame>(@mutable vm.scratch_pool, @mutable vm.frames);
+    match |page_pool|::stats(@vm.scratch_pool).pooled_bytes > INTERPRETER_SCRATCH_POOL_DRAIN_BYTES {
+        true -> |page_pool|::drain(@mutable vm.scratch_pool),
+        false -> {}
+    };
 }

@@ -157,13 +157,17 @@ machine shift_backing_spans_right_loop(
     reaches none
     terminates by cursor - position
 {
-    match cursor == position {
-        true -> {},
-        false -> {
+    let has_prev: bool8 = cursor > position;
+    match has_prev {
+        false -> {},
+        true -> {
             spans[cursor] = spans[cursor - 1u64];
-            shift_backing_spans_right_loop(spans, position, cursor - 1u64)
         }
     };
+    transition has_prev {
+        true -> shift_backing_spans_right_loop(spans, position, cursor - 1u64),
+        false -> {}
+    }
 }
 
 machine find_allocation_position_loop(
@@ -531,13 +535,17 @@ machine fill_backing_bytes_loop(
     reaches none
     terminates by length - cursor
 {
-    match cursor == length {
-        true -> {},
-        false -> {
+    let has_next: bool8 = cursor < length;
+    match has_next {
+        false -> {},
+        true -> {
             backing[offset + cursor] = fill_byte;
-            fill_backing_bytes_loop(backing, offset, length, fill_byte, cursor + 1u64)
         }
     };
+    transition has_next {
+        true -> fill_backing_bytes_loop(backing, offset, length, fill_byte, cursor + 1u64),
+        false -> {}
+    }
 }
 
 machine copy_backing_to_place_step(
@@ -797,6 +805,15 @@ machine exec_virtual_memory_or_alloc(
                                     }
                                 }
                             }
+                    }
+                },
+                |bounds|::HOST_BOUNDARY_VM_DARWIN_MADVISE -> {
+                    let arg0: |scalar_values|::ScalarVal = scalar_at(interpreter, 0u64);
+                    let arg1: |scalar_values|::ScalarVal = scalar_at(interpreter, 1u64);
+                    let arg2: |scalar_values|::ScalarVal = scalar_at(interpreter, 2u64);
+                    match scalar_count != 3u64 || structural_count != 0u64 || !is_u64_arg(arg0) || !is_u64_arg(arg1) || !is_i32_arg(arg2) {
+                        true -> malformed,
+                        false -> store_signed_result(interpreter, has_scalar_result, scalar_result_id, scalar_result_type, 32u16, -1i64)
                     }
                 },
                 |bounds|::HOST_BOUNDARY_VM_WINDOWS_VIRTUAL_ALLOC -> {

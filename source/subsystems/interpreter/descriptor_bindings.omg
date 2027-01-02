@@ -48,6 +48,7 @@ public data Binding [copy] {
     case ProgramLaunch(kind: u8);
     case Network(kind: u8);
     case MappedFilesystem(kind: u8);
+    case VirtualMemory(kind: u8);
 }
 
 machine span_bytes(
@@ -302,6 +303,220 @@ machine validate_windows_crt_setmode(
     }
 }
 
+// Strict OS virtual-memory foreign-call admission matching
+// `source-rust/subsystems/interpreter/host/src/execution/host_imports/storage/virtual_memory.rs`
+// plus Darwin `_madvise` (`darwin/arm64/virtual_memory_io.omg`).
+machine all_scalar_order_loop(
+    bytes: @[u8],
+    reader: @mutable |wire|::WireReader,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0u64 {
+        true -> true,
+        false -> {
+            let tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+            match tag.status == |codec|::CODEC_OK && tag.value == 0u8 {
+                false -> false,
+                true -> all_scalar_order_loop(bytes, reader, remaining - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine validate_vm_scalar_signature(
+    bytes: @[u8],
+    row: @|calling|::BoundaryMachineRow,
+    host_kind: u8
+) -> Binding {
+    mutable order: |wire|::WireReader = |wire|::WireReader { offset: row.parameter_order_start };
+    mutable scalars: |wire|::WireReader = |wire|::WireReader { offset: row.scalar_parameters_start };
+    mutable output: |wire|::WireReader = |wire|::WireReader { offset: row.result_start };
+    let expected_count: u64 = match host_kind {
+        |bounds|::HOST_BOUNDARY_VM_LINUX_MMAP -> 6u64,
+        |bounds|::HOST_BOUNDARY_VM_DARWIN_MMAP -> 6u64,
+        |bounds|::HOST_BOUNDARY_VM_WINDOWS_VIRTUAL_ALLOC -> 4u64,
+        |bounds|::HOST_BOUNDARY_VM_LINUX_MADVISE -> 3u64,
+        |bounds|::HOST_BOUNDARY_VM_DARWIN_MADVISE -> 3u64,
+        |bounds|::HOST_BOUNDARY_VM_WINDOWS_VIRTUAL_FREE -> 3u64,
+        |bounds|::HOST_BOUNDARY_VM_LINUX_MUNMAP -> 2u64,
+        |bounds|::HOST_BOUNDARY_VM_DARWIN_MUNMAP -> 2u64,
+        _ -> 0u64
+    };
+    let order_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable order, bytes, 1u64);
+    let scalar_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable scalars, bytes, 2u64);
+    let result_tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable output, bytes);
+    let header_ok: bool8 = expected_count > 0u64 && row.result_lifetime_count == 0u64 && row.parameter_count == expected_count && row.scalar_parameter_count == expected_count
+        && row.structural_parameter_count == 0u64 && row.result_tag == |tags|::CALL_RESULT_SCALAR && order_count.status == |codec|::CODEC_OK && order_count.value == expected_count
+        && scalar_count.status == |codec|::CODEC_OK && scalar_count.value == expected_count && result_tag.status == |codec|::CODEC_OK && result_tag.value == |tags|::CALL_RESULT_SCALAR
+        && all_scalar_order_loop(bytes, @mutable order, expected_count);
+    let types_ok: bool8 = match !header_ok {
+        true -> false,
+        false ->
+            match host_kind {
+                |bounds|::HOST_BOUNDARY_VM_LINUX_MMAP ->
+                    integer(|places|::decode_scalar_type_wire(@mutable scalars, bytes), |places|::INT_WIRE_UNSIGNED, 64u16) && integer(
+                        |places|::decode_scalar_type_wire(@mutable scalars, bytes),
+                        |places|::INT_WIRE_UNSIGNED,
+                        64u16
+                    ) && integer(|places|::decode_scalar_type_wire(@mutable scalars, bytes), |places|::INT_WIRE_UNSIGNED, 64u16) && integer(
+                        |places|::decode_scalar_type_wire(@mutable scalars, bytes),
+                        |places|::INT_WIRE_UNSIGNED,
+                        64u16
+                    ) && integer(|places|::decode_scalar_type_wire(@mutable scalars, bytes), |places|::INT_WIRE_SIGNED, 64u16) && integer(
+                        |places|::decode_scalar_type_wire(@mutable scalars, bytes),
+                        |places|::INT_WIRE_UNSIGNED,
+                        64u16
+                    ) && integer(|places|::decode_scalar_type_wire(@mutable output, bytes), |places|::INT_WIRE_SIGNED, 64u16),
+                |bounds|::HOST_BOUNDARY_VM_LINUX_MUNMAP ->
+                    integer(|places|::decode_scalar_type_wire(@mutable scalars, bytes), |places|::INT_WIRE_UNSIGNED, 64u16) && integer(
+                        |places|::decode_scalar_type_wire(@mutable scalars, bytes),
+                        |places|::INT_WIRE_UNSIGNED,
+                        64u16
+                    ) && integer(|places|::decode_scalar_type_wire(@mutable output, bytes), |places|::INT_WIRE_SIGNED, 64u16),
+                |bounds|::HOST_BOUNDARY_VM_LINUX_MADVISE ->
+                    integer(|places|::decode_scalar_type_wire(@mutable scalars, bytes), |places|::INT_WIRE_UNSIGNED, 64u16) && integer(
+                        |places|::decode_scalar_type_wire(@mutable scalars, bytes),
+                        |places|::INT_WIRE_UNSIGNED,
+                        64u16
+                    ) && integer(|places|::decode_scalar_type_wire(@mutable scalars, bytes), |places|::INT_WIRE_SIGNED, 32u16) && integer(
+                        |places|::decode_scalar_type_wire(@mutable output, bytes),
+                        |places|::INT_WIRE_SIGNED,
+                        64u16
+                    ),
+                |bounds|::HOST_BOUNDARY_VM_DARWIN_MMAP ->
+                    integer(|places|::decode_scalar_type_wire(@mutable scalars, bytes), |places|::INT_WIRE_UNSIGNED, 64u16) && integer(
+                        |places|::decode_scalar_type_wire(@mutable scalars, bytes),
+                        |places|::INT_WIRE_UNSIGNED,
+                        64u16
+                    ) && integer(|places|::decode_scalar_type_wire(@mutable scalars, bytes), |places|::INT_WIRE_SIGNED, 32u16) && integer(
+                        |places|::decode_scalar_type_wire(@mutable scalars, bytes),
+                        |places|::INT_WIRE_SIGNED,
+                        32u16
+                    ) && integer(|places|::decode_scalar_type_wire(@mutable scalars, bytes), |places|::INT_WIRE_SIGNED, 32u16) && integer(
+                        |places|::decode_scalar_type_wire(@mutable scalars, bytes),
+                        |places|::INT_WIRE_SIGNED,
+                        64u16
+                    ) && integer(|places|::decode_scalar_type_wire(@mutable output, bytes), |places|::INT_WIRE_UNSIGNED, 64u16),
+                |bounds|::HOST_BOUNDARY_VM_DARWIN_MUNMAP ->
+                    integer(|places|::decode_scalar_type_wire(@mutable scalars, bytes), |places|::INT_WIRE_UNSIGNED, 64u16) && integer(
+                        |places|::decode_scalar_type_wire(@mutable scalars, bytes),
+                        |places|::INT_WIRE_UNSIGNED,
+                        64u16
+                    ) && integer(|places|::decode_scalar_type_wire(@mutable output, bytes), |places|::INT_WIRE_SIGNED, 32u16),
+                |bounds|::HOST_BOUNDARY_VM_DARWIN_MADVISE ->
+                    integer(|places|::decode_scalar_type_wire(@mutable scalars, bytes), |places|::INT_WIRE_UNSIGNED, 64u16) && integer(
+                        |places|::decode_scalar_type_wire(@mutable scalars, bytes),
+                        |places|::INT_WIRE_UNSIGNED,
+                        64u16
+                    ) && integer(|places|::decode_scalar_type_wire(@mutable scalars, bytes), |places|::INT_WIRE_SIGNED, 32u16) && integer(
+                        |places|::decode_scalar_type_wire(@mutable output, bytes),
+                        |places|::INT_WIRE_SIGNED,
+                        32u16
+                    ),
+                |bounds|::HOST_BOUNDARY_VM_WINDOWS_VIRTUAL_ALLOC ->
+                    integer(|places|::decode_scalar_type_wire(@mutable scalars, bytes), |places|::INT_WIRE_UNSIGNED, 64u16) && integer(
+                        |places|::decode_scalar_type_wire(@mutable scalars, bytes),
+                        |places|::INT_WIRE_UNSIGNED,
+                        64u16
+                    ) && integer(|places|::decode_scalar_type_wire(@mutable scalars, bytes), |places|::INT_WIRE_UNSIGNED, 32u16) && integer(
+                        |places|::decode_scalar_type_wire(@mutable scalars, bytes),
+                        |places|::INT_WIRE_UNSIGNED,
+                        32u16
+                    ) && integer(|places|::decode_scalar_type_wire(@mutable output, bytes), |places|::INT_WIRE_UNSIGNED, 64u16),
+                |bounds|::HOST_BOUNDARY_VM_WINDOWS_VIRTUAL_FREE ->
+                    integer(|places|::decode_scalar_type_wire(@mutable scalars, bytes), |places|::INT_WIRE_UNSIGNED, 64u16) && integer(
+                        |places|::decode_scalar_type_wire(@mutable scalars, bytes),
+                        |places|::INT_WIRE_UNSIGNED,
+                        64u16
+                    ) && integer(|places|::decode_scalar_type_wire(@mutable scalars, bytes), |places|::INT_WIRE_UNSIGNED, 32u16) && integer(
+                        |places|::decode_scalar_type_wire(@mutable output, bytes),
+                        |places|::INT_WIRE_SIGNED,
+                        32u16
+                    ),
+                _ -> false
+            }
+    };
+    transition types_ok {
+        true -> Binding::VirtualMemory { kind: host_kind },
+        false -> Binding::Refused
+    }
+}
+
+machine bind_virtual_memory_syscall(
+    bytes: @[u8],
+    row: @|calling|::BoundaryMachineRow,
+    target: u8,
+    number: u64
+) -> Binding {
+    let matched_kind: u8 = match target {
+        |products|::PROFILE_LINUX_X64 ->
+            match number {
+                9u64 -> |bounds|::HOST_BOUNDARY_VM_LINUX_MMAP,
+                11u64 -> |bounds|::HOST_BOUNDARY_VM_LINUX_MUNMAP,
+                28u64 -> |bounds|::HOST_BOUNDARY_VM_LINUX_MADVISE,
+                _ -> |bounds|::HOST_BOUNDARY_NONE
+            },
+        |products|::PROFILE_LINUX_ARM64 ->
+            match number {
+                222u64 -> |bounds|::HOST_BOUNDARY_VM_LINUX_MMAP,
+                215u64 -> |bounds|::HOST_BOUNDARY_VM_LINUX_MUNMAP,
+                233u64 -> |bounds|::HOST_BOUNDARY_VM_LINUX_MADVISE,
+                _ -> |bounds|::HOST_BOUNDARY_NONE
+            },
+        _ -> |bounds|::HOST_BOUNDARY_NONE
+    };
+    transition matched_kind == |bounds|::HOST_BOUNDARY_NONE {
+        true -> Binding::Missing,
+        false -> validate_vm_scalar_signature(bytes, row, matched_kind)
+    }
+}
+
+machine bind_virtual_memory_import(
+    bytes: @[u8],
+    row: @|calling|::BoundaryMachineRow,
+    target: u8,
+    storage: @[u8],
+    raw: |native|::Locator
+) -> Binding {
+    let is_windows: bool8 = target == |products|::PROFILE_WINDOWS_X64 || target == |products|::PROFILE_WINDOWS_ARM64;
+    let is_macos: bool8 = target == |products|::PROFILE_MACOS_ARM64 || target == |products|::PROFILE_MACOS_X64;
+    let outcome: Binding = match raw {
+        |native|::Locator::PeByName { library, symbol } -> {
+            let kernel32: [u8; 12] = "kernel32.dll";
+            let s_alloc: [u8; 12] = "VirtualAlloc";
+            let s_free: [u8; 11] = "VirtualFree";
+            let lib_bytes: @[u8] = span_bytes(storage, library);
+            let sym_bytes: @[u8] = span_bytes(storage, symbol);
+            match {
+                !is_windows || !bytes_equal(lib_bytes, @kernel32[..]) -> Binding::Missing,
+                bytes_equal(sym_bytes, @s_alloc[..]) -> validate_vm_scalar_signature(bytes, row, |bounds|::HOST_BOUNDARY_VM_WINDOWS_VIRTUAL_ALLOC),
+                bytes_equal(sym_bytes, @s_free[..]) -> validate_vm_scalar_signature(bytes, row, |bounds|::HOST_BOUNDARY_VM_WINDOWS_VIRTUAL_FREE),
+                _ -> Binding::Missing
+            }
+        },
+        |native|::Locator::MachODylibSymbol { install_name, symbol } -> {
+            let libsystem: [u8; 26] = "/usr/lib/libSystem.B.dylib";
+            let s_mmap: [u8; 5] = "_mmap";
+            let s_munmap: [u8; 7] = "_munmap";
+            let s_madvise: [u8; 8] = "_madvise";
+            let lib_bytes: @[u8] = span_bytes(storage, install_name);
+            let sym_bytes: @[u8] = span_bytes(storage, symbol);
+            match {
+                !is_macos || !bytes_equal(lib_bytes, @libsystem[..]) -> Binding::Missing,
+                bytes_equal(sym_bytes, @s_mmap[..]) -> validate_vm_scalar_signature(bytes, row, |bounds|::HOST_BOUNDARY_VM_DARWIN_MMAP),
+                bytes_equal(sym_bytes, @s_munmap[..]) -> validate_vm_scalar_signature(bytes, row, |bounds|::HOST_BOUNDARY_VM_DARWIN_MUNMAP),
+                bytes_equal(sym_bytes, @s_madvise[..]) -> validate_vm_scalar_signature(bytes, row, |bounds|::HOST_BOUNDARY_VM_DARWIN_MADVISE),
+                _ -> Binding::Missing
+            }
+        },
+        _ -> Binding::Missing
+    };
+    outcome
+}
+
 // Saved programs resolve the callable and service against the approved
 // installation. Source publication already assigned each concrete boundary
 // its own ID. Both must satisfy the very same physical ABI.
@@ -335,7 +550,13 @@ machine from_plan(
                     let selected: |clock|::ClockSelectionResult = |clock|::select_clock_syscall(platform, number as u64);
                     match selected.implementation == |clock|::CLOCK_IMPL_POLL || selected.implementation == |clock|::CLOCK_IMPL_READ_TIMESPEC {
                         true -> clock_signature(semantic, types, row, selected),
-                        false -> system_call(semantic, types, row, target, number as i64)
+                        false -> {
+                            let vm_bound: Binding = bind_virtual_memory_syscall(semantic, row, target, number as u64);
+                            match !(vm_bound in Binding::Missing) {
+                                true -> vm_bound,
+                                false -> system_call(semantic, types, row, target, number as i64)
+                            }
+                        }
                     }
                 },
                 |plans|::Resolution::Import { locator,.. } -> {
@@ -349,17 +570,23 @@ machine from_plan(
                                 fs_bound.refused -> Binding::Refused,
                                 row.result_lifetime_count != 0 -> Binding::Refused,
                                 _ -> {
-                                    mutable encoder: |digest|::DomainDigestEncoder;
-                                    match |abi|::descriptor_mode_import_by_digest(@mutable encoder, target, locator.identity_digest) {
-                                        true -> validate_windows_crt_setmode(semantic, row),
-                                        false ->
-                                            validate(
-                                                semantic,
-                                                types,
-                                                row,
-                                                |abi|::descriptor_import_by_digest(@mutable encoder, target, locator.identity_digest),
-                                                false
-                                            )
+                                    let vm_import: Binding = bind_virtual_memory_import(semantic, row, target, storage, raw);
+                                    match !(vm_import in Binding::Missing) {
+                                        true -> vm_import,
+                                        false -> {
+                                            mutable encoder: |digest|::DomainDigestEncoder;
+                                            match |abi|::descriptor_mode_import_by_digest(@mutable encoder, target, locator.identity_digest) {
+                                                true -> validate_windows_crt_setmode(semantic, row),
+                                                false ->
+                                                    validate(
+                                                        semantic,
+                                                        types,
+                                                        row,
+                                                        |abi|::descriptor_import_by_digest(@mutable encoder, target, locator.identity_digest),
+                                                        false
+                                                    )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -940,7 +1167,8 @@ machine install_slot(
         Binding::Process { kind } -> files_only || |storage|::install_host_boundary_slot(interpreter, id, kind, true),
         Binding::ProgramLaunch { kind } -> files_only || |storage|::install_host_boundary_slot(interpreter, id, kind, true),
         Binding::Network { kind } -> files_only || |storage|::install_host_boundary_slot(interpreter, id, kind, true),
-        Binding::MappedFilesystem { kind } -> files_only || |storage|::install_host_boundary_slot(interpreter, id, kind, true)
+        Binding::MappedFilesystem { kind } -> files_only || |storage|::install_host_boundary_slot(interpreter, id, kind, true),
+        Binding::VirtualMemory { kind } -> files_only || |storage|::install_host_boundary_slot(interpreter, id, kind, true)
     };
     outcome
 }

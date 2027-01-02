@@ -5437,3 +5437,68 @@ public machine test_p1_t16_reclassify_fixed_array_twins(
     expect_true(run_reclassify_storage_case(bufs, 9u8) in |engine|::RunEvent::Malformed);
     expect_true(run_reclassify_storage_case(bufs, 10u8) in |engine|::RunEvent::Malformed);
 }
+
+// Positive + fail-closed negative twins for Darwin `_madvise`
+// (`HOST_BOUNDARY_VM_DARWIN_MADVISE`) matching `darwin/arm64/virtual_memory_io.omg`.
+public machine test_darwin_madvise_boundary_twins(
+    bufs: @mutable |fixtures|::EngineTestBufs
+)
+    satisfies SpecComplianceTests::run
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    register_boundary_row(bufs, 0u64, 830u64);
+
+    // Positive twin: Darwin madvise(0u64, 4096u64, 4i32) -> -1i32
+    let blocks_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    write_block_header_plain(@mutable writer, @mutable bufs.semantic[..], 10u64, 4u32);
+    write_int_const(@mutable writer, @mutable bufs.semantic[..], 101u64, 1u64, u64_type(), 0u64, 0u64, 0u64);
+    write_int_const(@mutable writer, @mutable bufs.semantic[..], 102u64, 2u64, u64_type(), 0u64, 4096u64, 0u64);
+    write_int_const(@mutable writer, @mutable bufs.semantic[..], 103u64, 3u64, i32_type(), 0u64, 4u64, 0u64);
+    write_op_scalar_qual(@mutable writer, @mutable bufs.semantic[..], 104u64, 4u64, i32_type(), 0u64);
+    let madv_args: [u64; 3] = [1u64, 2u64, 3u64];
+    let no_places: [u64; 0] = [];
+    let no_access: [u8; 0] = [];
+    write_boundary_call_op(@mutable writer, @mutable bufs.semantic[..], 830u64, @madv_args[..], @no_places[..], @no_access[..]);
+    write_return_scalar(@mutable writer, @mutable bufs.semantic[..], 991u64, 4u64);
+    register_machine_row(bufs, 0u64, 1u64, 10u64, empty_offset, 0u64, empty_offset, 0u64, blocks_offset, writer.offset);
+
+    |storage|::clear_host_boundary_slots(@mutable bufs.vm);
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 830u64, |bounds|::HOST_BOUNDARY_VM_DARWIN_MADVISE, true));
+    let summary_pos: |module_inspection|::ModuleSummary = make_summary(1u64, 1u64, 0u64);
+    let len_pos: u64 = writer.offset;
+    init_semantic_checked(bufs, len_pos, @summary_pos);
+    expect_true(step_semantic_checked(bufs, len_pos, @summary_pos) in |engine|::RunEvent::CompleteNonUnit);
+    expect_true(
+        match bufs.vm.entry_result {
+            |storage|::EntryResult::Scalar { value } ->
+                value.tag == |scalar_values|::VAL_INT && value.width_bits == 32u16 && value.lo == 18446744073709551615u64,
+            _ -> false
+        }
+    );
+
+    // Negative twin: wrong arity (2 args instead of 3) fails closed with `Malformed`.
+    writer.offset = 0u64;
+    let empty_neg: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    let neg_blocks: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    write_block_header_plain(@mutable writer, @mutable bufs.semantic[..], 10u64, 3u32);
+    write_int_const(@mutable writer, @mutable bufs.semantic[..], 101u64, 1u64, u64_type(), 0u64, 0u64, 0u64);
+    write_int_const(@mutable writer, @mutable bufs.semantic[..], 102u64, 2u64, u64_type(), 0u64, 4096u64, 0u64);
+    write_op_scalar_qual(@mutable writer, @mutable bufs.semantic[..], 104u64, 4u64, i32_type(), 0u64);
+    let bad_args: [u64; 2] = [1u64, 2u64];
+    write_boundary_call_op(@mutable writer, @mutable bufs.semantic[..], 830u64, @bad_args[..], @no_places[..], @no_access[..]);
+    write_return_scalar(@mutable writer, @mutable bufs.semantic[..], 991u64, 4u64);
+    register_machine_row(bufs, 0u64, 1u64, 10u64, empty_neg, 0u64, empty_neg, 0u64, neg_blocks, writer.offset);
+
+    |storage|::clear_host_boundary_slots(@mutable bufs.vm);
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 830u64, |bounds|::HOST_BOUNDARY_VM_DARWIN_MADVISE, true));
+    let len_neg: u64 = writer.offset;
+    init_semantic_checked(bufs, len_neg, @summary_pos);
+    expect_true(step_semantic_checked(bufs, len_neg, @summary_pos) in |engine|::RunEvent::Malformed);
+}

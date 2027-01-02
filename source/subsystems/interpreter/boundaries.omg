@@ -97,6 +97,7 @@ public const HOST_BOUNDARY_MAPPED_FS_OPEN: u8 = 72u8;
 public const HOST_BOUNDARY_MAPPED_FS_MAP: u8 = 73u8;
 public const HOST_BOUNDARY_MAPPED_FS_UNMAP: u8 = 74u8;
 public const HOST_BOUNDARY_MAPPED_FS_SYNC: u8 = 75u8;
+public const HOST_BOUNDARY_VM_DARWIN_MADVISE: u8 = 76u8;
 
 public machine is_filesystem_host_kind(
     host_kind: u8
@@ -111,7 +112,7 @@ public machine is_virtual_memory_host_kind(
 ) -> bool8
     reaches none
 {
-    host_kind >= HOST_BOUNDARY_VM_LINUX_MMAP && host_kind <= HOST_BOUNDARY_ALLOC_MEMSET
+    (host_kind >= HOST_BOUNDARY_VM_LINUX_MMAP && host_kind <= HOST_BOUNDARY_ALLOC_MEMSET) || host_kind == HOST_BOUNDARY_VM_DARWIN_MADVISE
 }
 
 public machine is_process_arguments_host_kind(
