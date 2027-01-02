@@ -9879,8 +9879,6 @@ public machine check_machine_symbolic(
                                                 dfs_res,
                                                 prepared,
                                                 prover_pool,
-                                                verify_scratch,
-                                                discharge_scratch,
                                                 symbolic_scratch,
                                                 semantic_facts,
                                                 discharged_rows,
@@ -10027,8 +10025,6 @@ public machine check_machine_symbolic(
         dfs_res: BlockDischargeStats,
         prepared: @mutable |prep|::MachinePreparedScratch,
         prover_pool: @mutable |prover|::ProverScratchPool,
-        verify_scratch: @mutable |verify|::BatchVerifyScratch,
-        discharge_scratch: @mutable |goals|::DischargeScratch,
         symbolic_scratch: @mutable |sym_scratch|::SymbolicCheckScratch,
         semantic_facts: @mutable |sem_facts|::MachineSemanticFactsBuffer,
         discharged_rows: @mutable |dynamic_buffer|::DynamicBuffer<|sem_facts|::DischargedObligationRecord>,
@@ -10306,7 +10302,7 @@ public machine check_machine_symbolic(
                                                     scan_res.direct_unsafe_atoms,
                                                     scan_res.direct_unsafe_atoms
                                                 );
-                                                // 5f. Extract semantic facts + project Bucket C hints BEFORE releasing Tier-2 scratch!
+                                                // 5f. Extract semantic facts + project Bucket C hints. The session releases Tier-2 scratch on return.
                                                 let facts_ok: bool8 = match !policy.collect_semantic_facts {
                                                     true -> true,
                                                     false ->
@@ -10333,14 +10329,6 @@ public machine check_machine_symbolic(
                                                     verdict,
                                                     hints_slice,
                                                     hints_slice.length
-                                                );
-                                                // 5g. Immediate Tier-2 scratch reset & high-water trim!
-                                                |prep|::release_accepted_machine_scratch(
-                                                    prepared,
-                                                    prover_pool,
-                                                    verify_scratch,
-                                                    discharge_scratch,
-                                                    symbolic_scratch
                                                 );
                                                 match !summary_ok || !facts_ok || !hints_projected {
                                                     true -> {

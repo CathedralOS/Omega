@@ -4258,10 +4258,12 @@ public machine discharge_scratch_release(
     verified_goal_table_release(move verified_goals);
 }
 
+// Clears every proof cache keyed by proposition or term handles. A rewound work
+// arena issues those handles again, so nothing keyed by them may survive.
 public machine discharge_scratch_clear(
     scratch: @mutable DischargeScratch
 )
-    reaches none
+    reaches |virtual_memory|::OsPageMemory
 {
     verified_goal_table_clear(@mutable scratch.verified_goals);
     flat_oracle_clear(@mutable scratch.flat_oracle);
@@ -4273,7 +4275,8 @@ public machine discharge_scratch_clear(
     |dynamic_buffer|::clear::<u32>(@mutable scratch.scalar_props);
     |dynamic_buffer|::clear::<u32>(@mutable scratch.extra_axioms);
     scratch.guided_ce_refutations = 0u64;
-    |splitting|::clear_query(@mutable scratch.search_scratch);
+    |splitting|::trim_search_scratch(@mutable scratch.search_scratch);
+    |prover|::prover_pool_reset_and_trim(@mutable scratch.escalation_pool);
 }
 
 machine load_hyps_into_prover(

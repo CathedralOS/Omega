@@ -1109,6 +1109,27 @@ public machine commit_wave_symbolic(
     outcome
 }
 
+// Ends one machine's proof scope, whether it was accepted or refused. Rewinding
+// the work arena issues its proposition and term handles again, so the goal
+// caches keyed by them are always cleared in the same step. Otherwise the next
+// machine could match a different goal proved earlier under the same handle.
+// On failure the arena no longer holds the wave body and checking must stop.
+public machine end_machine_proof_scope(
+    program: @|lp_ir|::LoweredProgram,
+    session: @mutable SymbolicDischargeSession
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |prep|::release_machine_scratch(
+        @mutable session.prepared,
+        @mutable session.prover_pool,
+        @mutable session.verify_scratch,
+        @mutable session.discharge_scratch,
+        @mutable session.symbolic_scratch
+    );
+    |arena_work|::rewind_work_arena(@mutable session.work_arena, @program.wave_tables.body_props)
+}
+
 public data StripCheckOutcome [copy] {
     summary: WaveCheckOutcome;
     blocks: u32;
@@ -1175,7 +1196,7 @@ public machine check_strip_symbolic(
                     }
                 },
             false -> {
-                let m_out: |mach|::MachineCheckOutcome = |mach|::check_machine_symbolic(
+                mutable m_out: |mach|::MachineCheckOutcome = |mach|::check_machine_symbolic(
                     program,
                     cursor,
                     policy,
@@ -1196,6 +1217,16 @@ public machine check_strip_symbolic(
                     @session.result_loan_cache,
                     verdict
                 );
+                let scope_ended: bool8 = end_machine_proof_scope(program, session);
+                match m_out.ok && !scope_ended {
+                    true -> {
+                        |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, m_out.machine_id, 0u32, 0u32, 0u32);
+                        m_out.ok = false;
+                        m_out.status = |mach|::MACHINE_CHECK_ERR_ALLOC;
+                        m_out.refusal_kind = |cverdict|::CHECK_REFUSAL_CAPACITY;
+                    },
+                    false -> {}
+                };
                 match results.length != 0u64 {
                     true -> {
                         results[cursor - wave_start] = m_out;
@@ -2846,7 +2877,8 @@ public machine diagnose_bodies_symbolic(
                     verdict
                 );
                 rows[slot] = verdict.refusal;
-                match verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_CAPACITY || |cverdict|::has_sparse_overflow(@$verdict) {
+                let scope_ended: bool8 = end_machine_proof_scope(program, session);
+                match !scope_ended || verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_CAPACITY || |cverdict|::has_sparse_overflow(@$verdict) {
                     true -> false,
                     false -> {
                         verdict.refusal = |cverdict|::CheckRefusal { .. };

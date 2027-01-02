@@ -61,4 +61,5 @@ machine build(
     _ = builder.tests.group::<|machine_tests|::ViewCapacityTests::run>();
     _ = builder.tests.group::<|machine_tests|::WaveBoundsTests::run>();
     _ = builder.tests.group::<|machine_tests|::SnapshotReturnTests::run>();
+    _ = builder.tests.group::<|machine_tests|::ProofScopeTests::run>();
 }

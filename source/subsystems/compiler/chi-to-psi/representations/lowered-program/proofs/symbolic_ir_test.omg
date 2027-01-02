@@ -1482,3 +1482,108 @@ public machine test_symbolic_catalog_projections_and_math_signature_twins()
     };
     require_true(all_ok);
 }
+
+// Two value terms and two relations per step, each new to the arena.
+machine intern_value_relations(
+    arena: @mutable |sa|::SymbolicPropArena,
+    first_value: u32,
+    remaining: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    terminates by remaining
+{
+    match remaining == 0u32 {
+        true -> {},
+        false -> {
+            let left: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, first_value +| (remaining *| 2u32), 1u32);
+            let right: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, first_value +| (remaining *| 2u32) +| 1u32, 1u32);
+            let relation: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_THAN, left, right);
+            let reversed: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_THAN, right, left);
+            let members: [u32; 2] = [relation, reversed];
+            let wide_words: [u64; 2] = [remaining as u64, 7u64];
+            let literal: u32 = |sa|::symbolic_arena_intern_math_literal_wide(arena, false, @wide_words[..]);
+            require_true(relation != |sa|::SYMBOLIC_NONE && literal != |sa|::SYMBOLIC_NONE);
+            require_true(|sa|::symbolic_arena_intern_conjunction(arena, @members[..]) != |sa|::SYMBOLIC_NONE);
+            intern_value_relations(arena, first_value, remaining - 1u32)
+        }
+    };
+}
+
+machine intern_rewind_body(
+    arena: @mutable |sa|::SymbolicPropArena
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let scalar_type: u32 = |sa|::symbolic_arena_intern_scalar_type(
+        arena,
+        |sa|::ScalarTypeRow {
+            kind: 1u8,
+            int_carrier: 0u8,
+            int_sign: 0u8,
+            float_format: 0u8,
+            int_bits: 64u16,
+            callable_contract_id: 0u64
+        }
+    );
+    require_true(scalar_type == 1u32);
+    intern_value_relations(arena, 1000u32, 5u32);
+}
+
+// Rewinding restores the body exactly: its terms keep their handles, later terms
+// are forgotten, and their handles are issued again. The dropped rows are enough
+// to grow every index, so the surviving hash chains were rebuilt in between.
+public machine test_arena_rewind_restores_body()
+    satisfies SymbolicIrTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as created_body } ->
+            match |sa|::symbolic_arena_create() {
+                |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move created_body);
+                    crash Trap;
+                },
+                |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as created } -> {
+                    mutable body: |sa|::SymbolicPropArena = move created_body;
+                    mutable arena: |sa|::SymbolicPropArena = move created;
+                    intern_rewind_body(@mutable body);
+                    intern_rewind_body(@mutable arena);
+                    let prop_count: u64 = |sa|::symbolic_arena_prop_len(@body);
+                    let scalar_count: u64 = |sa|::symbolic_arena_scalar_len(@body);
+                    let math_count: u64 = |sa|::symbolic_arena_math_len(@body);
+                    let buckets: u64 = arena.scalars.scalar_index.buckets.length;
+
+                    intern_value_relations(@mutable arena, 5000u32, 400u32);
+                    require_true(arena.scalars.scalar_index.buckets.length > buckets);
+                    require_true(|sa|::symbolic_arena_rewind(@mutable arena, @body));
+                    require_true(|sa|::symbolic_arena_prop_len(@arena) == prop_count && |sa|::symbolic_arena_scalar_len(@arena) == scalar_count);
+                    require_true(|sa|::symbolic_arena_math_len(@arena) == math_count && arena.props.members.length == body.props.members.length);
+                    require_true(arena.scalars.wide_limbs.length == body.scalars.wide_limbs.length);
+
+                    // Every body term is still found, so interning it again adds nothing.
+                    intern_rewind_body(@mutable arena);
+                    require_true(|sa|::symbolic_arena_prop_len(@arena) == prop_count && |sa|::symbolic_arena_scalar_len(@arena) == scalar_count);
+                    require_true(|sa|::symbolic_arena_math_len(@arena) == math_count);
+
+                    // A dropped term is new again and takes the first free handle.
+                    let reissued: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 5002u32, 1u32);
+                    require_true((reissued as u64) == scalar_count +| 1u64);
+
+                    // An arena shorter than the body is refused and left empty.
+                    require_true(|sa|::symbolic_arena_rewind(@mutable arena, @body));
+                    intern_value_relations(@mutable body, 9000u32, 1u32);
+                    require_true(!|sa|::symbolic_arena_rewind(@mutable arena, @body));
+                    require_true(|sa|::symbolic_arena_prop_len(@arena) == 0u64);
+
+                    |sa|::symbolic_arena_release(move arena);
+                    |sa|::symbolic_arena_release(move body);
+                }
+            }
+    };
+}

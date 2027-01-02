@@ -3766,9 +3766,9 @@ public machine prepare_machine_structure(
 // Immediate Per-Machine Tier-2 Reset & High-Water Trim
 // ============================================================================
 
-// Immediately clears and high-water trims all per-machine Tier-2 scratch arenas
-// upon machine acceptance so resident memory stays bounded across 279 waves.
-public machine release_accepted_machine_scratch(
+// Clears and high-water trims all per-machine Tier-2 scratch arenas once a
+// machine is accepted or refused, so neither its memory nor its proofs outlive it.
+public machine release_machine_scratch(
     prepared: @mutable MachinePreparedScratch,
     prover_pool: @mutable |prover|::ProverScratchPool,
     verify_scratch: @mutable |verify|::BatchVerifyScratch,
