@@ -667,6 +667,18 @@ public machine record_application_request(
     slice[0].fingerprint = fingerprint;
 }
 
+public machine published_exports<'view>(
+    arena: @'view CanonicalPublishArena
+) -> @'view [|build_bindings|::Export] {
+    |dynamic_buffer|::as_slice::<|build_bindings|::Export>(@arena.scratch.metadata.exports)
+}
+
+public machine published_export_names<'view>(
+    arena: @'view CanonicalPublishArena
+) -> @'view [u8] {
+    |dynamic_buffer|::as_slice::<u8>(@arena.scratch.metadata.records.pool)
+}
+
 public machine published_bindings<'view>(
     arena: @'view CanonicalPublishArena
 ) -> @'view [|build_bindings|::Published] {

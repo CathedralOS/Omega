@@ -3276,6 +3276,25 @@ public machine canonical_psiart_workspace_release(
     |stage07_canonical|::release_arena(move workspace);
 }
 
+public machine has_exports(
+    workspace: @CanonicalPsiartWorkspace
+) -> bool8 {
+    let rows: @[|build_bindings|::Export] = published_exports(workspace);
+    rows.length != 0
+}
+
+public machine published_exports<'view>(
+    workspace: @'view CanonicalPsiartWorkspace
+) -> @'view [|build_bindings|::Export] {
+    |stage07_canonical|::published_exports(workspace)
+}
+
+public machine published_export_names<'view>(
+    workspace: @'view CanonicalPsiartWorkspace
+) -> @'view [u8] {
+    |stage07_canonical|::published_export_names(workspace)
+}
+
 public machine ensure_scratch_input_for_program(
     workspace: @mutable CanonicalPsiartWorkspace,
     program: @|lowered_program|::LoweredProgram

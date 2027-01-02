@@ -38,9 +38,15 @@ public machine valid_export_ranges(
     ensures !result
         || (row.declaration.start < row.declaration.end && row.declaration.end <= size && row.target.start < row.target.end && row.target.end <= size && row.symbol.start < row.symbol.end && row.symbol.end <= size && row.section.start <= row.section.end && row.section.end <= size && row.initializer.start <= row.initializer.end && row.initializer.end <= size)
 {
-    row.target.start < row.target.end && row.target.end <= size && row.declaration.start < row.declaration.end && row.declaration.end <= size
-        && row.symbol.start < row.symbol.end && row.symbol.end <= size && row.version.start <= row.version.end && row.version.end <= size && row.section.start <= row.section.end
-        && row.section.end <= size && row.initializer.start <= row.initializer.end && row.initializer.end <= size
+    transition {
+        row.declaration.start >= row.declaration.end || row.declaration.end > size -> false,
+        row.target.start >= row.target.end || row.target.end > size -> false,
+        row.symbol.start >= row.symbol.end || row.symbol.end > size -> false,
+        row.version.start > row.version.end || row.version.end > size -> false,
+        row.section.start > row.section.end || row.section.end > size -> false,
+        row.initializer.start <= row.initializer.end && row.initializer.end <= size -> true,
+        _ -> false
+    }
 }
 
 // The publisher has already resolved a concrete boundary application.
