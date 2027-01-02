@@ -3964,27 +3964,22 @@ public machine close_specialized_types(
         requires cursor <= limit && limit <= |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT
         terminates by limit - cursor
     {
-        match cursor >= limit {
-            true -> {},
-            false -> {
+        let step: SpecCloseStep = match cursor >= limit {
+            true -> SpecCloseStep { ok: false, .. },
+            false ->
                 match |prepared_syntax_side_table|::spec_arg_count_get(specs, cursor) > 0u32 {
                     false ->
-                        close_specs(
-                            resolved,
-                            typed,
-                            specs,
-                            cursor + 1u64,
-                            limit,
-                            bit_buffer,
-                            epoch,
-                            prev_owner,
-                            prev_base_limit,
-                            prev_marked,
-                            prev_has_deps,
-                            prev_epoch
-                        ),
-                    true -> {
-                        let step: SpecCloseStep = close_one_spec_step(
+                        SpecCloseStep {
+                            ok: true,
+                            next_epoch: epoch,
+                            next_previous_owner: prev_owner,
+                            next_base_limit: prev_base_limit,
+                            next_marked: prev_marked,
+                            next_composite: prev_has_deps,
+                            next_previous_epoch: prev_epoch
+                        },
+                    true ->
+                        close_one_spec_step(
                             resolved,
                             typed,
                             specs,
@@ -3996,29 +3991,27 @@ public machine close_specialized_types(
                             prev_marked,
                             prev_has_deps,
                             prev_epoch
-                        );
-                        match step.ok {
-                            false -> {},
-                            true ->
-                                close_specs(
-                                    resolved,
-                                    typed,
-                                    specs,
-                                    cursor + 1u64,
-                                    limit,
-                                    bit_buffer,
-                                    step.next_epoch,
-                                    step.next_previous_owner,
-                                    step.next_base_limit,
-                                    step.next_marked,
-                                    step.next_composite,
-                                    step.next_previous_epoch
-                                )
-                        };
-                    }
+                        )
                 }
-            }
         };
+        transition cursor < limit && step.ok {
+            false -> {},
+            true ->
+                close_specs(
+                    resolved,
+                    typed,
+                    specs,
+                    cursor + 1u64,
+                    limit,
+                    bit_buffer,
+                    step.next_epoch,
+                    step.next_previous_owner,
+                    step.next_base_limit,
+                    step.next_marked,
+                    step.next_composite,
+                    step.next_previous_epoch
+                )
+        }
     }
 
     machine retain_field(
