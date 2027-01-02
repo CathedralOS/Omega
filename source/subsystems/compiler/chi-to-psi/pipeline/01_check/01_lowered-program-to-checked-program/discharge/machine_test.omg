@@ -10612,3 +10612,311 @@ machine test_wide_ratio_multiplication()
         run_single_wave_expect(@$program, admitted, refusal);
     }
 }
+
+public trait ProofScopeTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+// One machine taking `parameter: u64` and crashing under the declared route
+// `parameter <= bound`. Stage 06 derives that goal in the work arena, without
+// premises: u64's maximum proves it and any smaller bound must be refused.
+// `overflows` adds an unproved addition, which refuses the machine only after
+// its crash goal was proved.
+machine append_bounded_crash_machine(
+    program: @mutable |lp_ir|::LoweredProgram,
+    bound: i128,
+    overflows: bool8
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let machine_id: u32 = program.machine_count +| 1u32;
+    let symbol: u32 = 700u32 +| machine_id;
+    let local: u32 = |lp_ir|::append_local(program, symbol, |lp_ty|::TYPE_U64, true, false);
+    let block_id: u32 = |lp_ir|::append_block(program);
+    |lp_ir|::begin_block_insts(program, block_id);
+    let parameter: u32 = |lp_ir|::append_inst(program, block_id, |lp_ir|::OP_PARAM, |lp_ty|::TYPE_U64, local, 0u32, 0u64);
+    let value_start: u32 = |prep|::u64_to_u32_clamped(program.wave_tables.values.length);
+    assert_coord(|sym_tables|::wave_tables_push_value(@mutable program.wave_tables, test_param_value_row(0u64)) != 0u32);
+    let obligation_start: u32 = |prep|::u64_to_u32_clamped(program.wave_tables.obligations.rows.length);
+    let last_operation: u32 = match overflows {
+        true -> |lp_ir|::append_inst(program, block_id, |lp_ir|::OP_ADD, |lp_ty|::TYPE_U64, parameter, parameter, 0u64),
+        false -> parameter
+    };
+    assert_coord(|lp_obl|::obligation_table_push(
+        @mutable program.wave_tables.obligations,
+        |lp_obl|::ObligationRow {
+            kind: |lp_obl|::OBL_CRASH_COVERAGE,
+            primary_id: block_id as u64,
+            secondary_id: |lp_ir|::CRASH_TRAP as u64,
+            aux_tag: 0u8,
+            aux_id: symbol as u64,
+            created_at: |lp_obl|::ProgramPoint {
+                kind: |lp_obl|::PT_AFTER_OPERATION,
+                primary_id: last_operation as u64,
+                action_ordinal: 0u32
+            }
+        }
+    ) != 0u32);
+    match overflows {
+        true -> {
+            let scalar_type: u32 = intern_u64_sty(@mutable program.wave_tables.body_props);
+            let integer_type: u32 = intern_u64_ity(@mutable program.wave_tables.body_props);
+            let unproved: u32 = intern_lt_const(@mutable program.wave_tables.body_props, scalar_type, integer_type, parameter, 100u64);
+            assert_coord(push_storage_safety_obligation(@mutable program.wave_tables, last_operation, parameter, unproved) != 0u32);
+        },
+        false -> {}
+    };
+    |lp_ir|::set_block_terminator(program, block_id, |lp_ir|::TERM_CRASH, |lp_ir|::CRASH_TRAP, 0u32, 0u32, 0u32);
+    _ = |lp_ir|::append_machine(
+        program,
+        |lp_ir|::LoweredMachine {
+            sym_id: symbol,
+            spec_id: symbol,
+            return_type: |lp_ty|::TYPE_UNIT,
+            local_start: local -| 1u32,
+            local_count: 1u32,
+            param_start: machine_id -| 1u32,
+            param_count: 1u32,
+            block_start: block_id -| 1u32,
+            block_count: 1u32,
+            entry_block: block_id,
+            ..
+        }
+    );
+    let route: u64 = program.crash_route_count;
+    assert_coord(|lp_ir|::append_crash_route(
+        program,
+        |lp_ir|::LoweredCrashRoute {
+            machine_id: machine_id,
+            cause: |lp_ir|::CRASH_TRAP,
+            unconditional: false,
+            guaranteed: false
+        },
+        symbol
+    ));
+    assert_coord(|lp_ir|::set_crash_conditions_at(
+        program,
+        route,
+        |lp_ir|::CrashCondition::Compare {
+            parameter: parameter,
+            operator: |lp_ir|::CRASH_COMPARE_LE,
+            literal: bound
+        }
+    ));
+    assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+        @mutable program.symbolic_catalog.machine_spans,
+        |prep|::empty_machine_contract_span(machine_id)
+    ));
+    let obligation_len: u32 = |prep|::u64_to_u32_clamped(program.wave_tables.obligations.rows.length) -| obligation_start;
+    assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineWaveSpan>(
+        @mutable program.wave_tables.machine_spans,
+        |sym_tables|::MachineWaveSpan {
+            machine_id: machine_id,
+            value_start: value_start,
+            value_len: 1u32,
+            obligation_start: obligation_start,
+            obligation_len: obligation_len,
+            ..
+        }
+    ));
+    program.wave_start = 0u32;
+    program.wave_end = program.machine_count;
+}
+
+machine append_provable_machines(
+    program: @mutable |lp_ir|::LoweredProgram,
+    remaining: u64
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> {},
+        false -> {
+            append_bounded_crash_machine(program, 18446744073709551615i128, false);
+            append_provable_machines(program, remaining - 1u64)
+        }
+    };
+}
+
+// A scan continues after a refused machine. The first machine proves its crash
+// goal without premises, which caches it by proposition handle alone. The second
+// machine's false goal is then issued the same handle and must still be refused.
+public machine test_rewound_handles_never_reuse_a_proof()
+    satisfies ProofScopeTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // Control: without the overflow the first machine's goal really is proved.
+    run_scan(false, |cverdict|::CHECK_REFUSAL_NONE);
+    run_scan(true, |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
+
+    machine run_scan(
+        first_overflows: bool8,
+        first_refusal: u8
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        match |lp_ir|::lowered_program_create() {
+            |lp_ir|::LoweredProgramCreateOutcome::Failed -> assert_coord(false),
+            |lp_ir|::LoweredProgramCreateOutcome::Ok { program as created } ->
+                match |disc|::symbolic_discharge_session_create() {
+                    |disc|::SymbolicDischargeSessionCreateOutcome::Failed -> {
+                        |lp_ir|::lowered_program_release(move created);
+                        assert_coord(false);
+                    },
+                    |disc|::SymbolicDischargeSessionCreateOutcome::Ok { session as opened } -> {
+                        mutable program: |lp_ir|::LoweredProgram = move created;
+                        mutable session: |disc|::SymbolicDischargeSession = move opened;
+                        |lp_ir|::init_lowered_program(@mutable program);
+                        append_bounded_crash_machine(@mutable program, 18446744073709551615i128, first_overflows);
+                        append_bounded_crash_machine(@mutable program, 5i128, false);
+                        mutable rows: [|cverdict|::CheckRefusal; 2] = [
+                            |cverdict|::CheckRefusal { .. },
+                            |cverdict|::CheckRefusal { .. }
+                        ];
+                        // Without the trail, every goal goes through the proof cache.
+                        mutable policy: |mach|::MachineCheckPolicy = |mach|::machine_check_policy_default();
+                        policy.floor_only = true;
+                        let complete: bool8 = |disc|::diagnose_bodies_symbolic(@program, @mutable session, 4u64, policy, @mutable rows[..]);
+                        assert_coord(complete);
+                        assert_coord(rows[0u64].kind == first_refusal);
+                        assert_coord(rows[1u64].kind == |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH);
+                        |disc|::symbolic_discharge_session_release(move session);
+                        |lp_ir|::lowered_program_release(move program);
+                    }
+                }
+        };
+    }
+}
+
+// Cached proofs, direct and premise-free, end with the scope that issued their
+// handle, and the next scope issues that handle to a different goal.
+public machine test_proof_scope_clears_goals_with_handles()
+    satisfies ProofScopeTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |lp_ir|::lowered_program_create() {
+        |lp_ir|::LoweredProgramCreateOutcome::Failed -> assert_coord(false),
+        |lp_ir|::LoweredProgramCreateOutcome::Ok { program } ->
+            match |disc|::symbolic_discharge_session_create() {
+                |disc|::SymbolicDischargeSessionCreateOutcome::Failed -> {
+                    |lp_ir|::lowered_program_release(move program);
+                    assert_coord(false);
+                },
+                |disc|::SymbolicDischargeSessionCreateOutcome::Ok { session as opened } -> {
+                    mutable session: |disc|::SymbolicDischargeSession = move opened;
+                    let point: |lp_obl|::ProgramPoint = |lp_obl|::ProgramPoint {
+                        kind: |lp_obl|::PT_BLOCK_ENTRY,
+                        primary_id: 1u64,
+                        action_ordinal: 0u32
+                    };
+                    let proved: u32 = |sa|::symbolic_arena_intern_truth(@mutable session.work_arena);
+                    assert_coord(|goals|::verified_goal_table_insert(@mutable session.discharge_scratch.verified_goals, point, proved, true, 1u32));
+                    assert_coord(|goals|::verified_goal_table_contains_empty(@session.discharge_scratch.verified_goals, proved));
+
+                    assert_coord(|disc|::end_machine_proof_scope(@program, @mutable session));
+                    let unproved: u32 = |sa|::symbolic_arena_intern_falsehood(@mutable session.work_arena);
+                    assert_coord(unproved == proved);
+                    assert_coord(!|goals|::verified_goal_table_contains_empty(@session.discharge_scratch.verified_goals, unproved));
+                    assert_coord(!|goals|::verified_goal_table_lookup_direct(@session.discharge_scratch.verified_goals, point, unproved).found);
+
+                    |disc|::symbolic_discharge_session_release(move session);
+                    |lp_ir|::lowered_program_release(move program);
+                }
+            }
+    };
+}
+
+// Every checked machine interns its own terms. None may outlive it, and a
+// session that checks many machines keeps the backing of one that checks a single
+// machine, even after an outlier grows a column to 32 MiB.
+public machine test_work_arena_is_bounded_across_machines()
+    satisfies ProofScopeTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let single: u64 = backing_after_wave(1u64);
+    let repeated: u64 = backing_after_wave(24u64);
+    assert_coord(single > 0u64 && repeated == single);
+
+    machine backing_after_wave(
+        machine_count: u64
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        let backing: u64 = match |lp_ir|::lowered_program_create() {
+            |lp_ir|::LoweredProgramCreateOutcome::Failed -> 0u64,
+            |lp_ir|::LoweredProgramCreateOutcome::Ok { program as created } ->
+                match |cverdict|::verdict_create() {
+                    |cverdict|::VerdictCreateOutcome::Failed -> {
+                        |lp_ir|::lowered_program_release(move created);
+                        0u64
+                    },
+                    |cverdict|::VerdictCreateOutcome::Ok { verdict as opened_verdict } ->
+                        match |disc|::symbolic_discharge_session_create() {
+                            |disc|::SymbolicDischargeSessionCreateOutcome::Failed -> {
+                                |cverdict|::verdict_release(move opened_verdict);
+                                |lp_ir|::lowered_program_release(move created);
+                                0u64
+                            },
+                            |disc|::SymbolicDischargeSessionCreateOutcome::Ok { session as opened } -> {
+                                mutable program: |lp_ir|::LoweredProgram = move created;
+                                mutable verdict: |cverdict|::CheckedProgramVerdict = move opened_verdict;
+                                mutable session: |disc|::SymbolicDischargeSession = move opened;
+                                |lp_ir|::init_lowered_program(@mutable program);
+                                append_provable_machines(@mutable program, machine_count);
+                                let checked: |disc|::WaveCheckOutcome = |disc|::check_wave_symbolic(
+                                    @program,
+                                    @mutable session,
+                                    4u64,
+                                    0u64,
+                                    machine_count,
+                                    |mach|::machine_check_policy_default(),
+                                    @mutable verdict
+                                );
+                                assert_coord(checked.ok && checked.machines_checked == machine_count);
+                                assert_holds_body(@program, @session);
+                                let warm: u64 = |sa|::symbolic_arena_backing_bytes(@session.work_arena);
+
+                                // An outlier's backing is returned, not kept for the session.
+                                assert_coord(|dynamic_buffer|::ensure_capacity_in_place::<|sa|::ScalarTermNode>(
+                                    @mutable session.work_arena.scalars.scalar_nodes,
+                                    2097152u64
+                                ));
+                                assert_coord(|sa|::symbolic_arena_backing_bytes(@session.work_arena) >= 33554432u64);
+                                assert_coord(|disc|::end_machine_proof_scope(@program, @mutable session));
+                                assert_holds_body(@program, @session);
+                                assert_coord(|sa|::symbolic_arena_backing_bytes(@session.work_arena) <= warm);
+
+                                |disc|::symbolic_discharge_session_release(move session);
+                                |cverdict|::verdict_release(move verdict);
+                                |lp_ir|::lowered_program_release(move program);
+                                warm
+                            }
+                        }
+                }
+        };
+        backing
+    }
+
+    machine assert_holds_body(
+        program: @|lp_ir|::LoweredProgram,
+        session: @|disc|::SymbolicDischargeSession
+    )
+        reaches none
+        crashes? Trap
+    {
+        let body: @|sa|::SymbolicPropArena = @program.wave_tables.body_props;
+        assert_coord(|sa|::symbolic_arena_prop_len(@session.work_arena) == |sa|::symbolic_arena_prop_len(body));
+        assert_coord(|sa|::symbolic_arena_scalar_len(@session.work_arena) == |sa|::symbolic_arena_scalar_len(body));
+        assert_coord(|sa|::symbolic_arena_math_len(@session.work_arena) == |sa|::symbolic_arena_math_len(body));
+    }
+}

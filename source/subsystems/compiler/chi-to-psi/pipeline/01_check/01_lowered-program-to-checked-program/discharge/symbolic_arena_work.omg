@@ -116,6 +116,59 @@ public machine copy_symbolic_arena(
     cold_ok
 }
 
+// Work-arena backing kept warm between machines, beyond twice the body's own.
+public const WORK_ARENA_RETAINED_BYTES: u64 = 16777216u64;
+
+// Returns `work_arena` to the wave body it was copied from. An arena that an
+// outlier machine grew past the retained size is replaced by a fresh copy.
+// Only `end_machine_proof_scope` may call this, because dropped handles are
+// issued again and proof caches are keyed by them.
+public machine rewind_work_arena(
+    work_arena: @mutable |sa|::SymbolicPropArena,
+    body: @|sa|::SymbolicPropArena
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let retained_bytes: u64 = (|sa|::symbolic_arena_backing_bytes(body) *| 2u64) +| WORK_ARENA_RETAINED_BYTES;
+    let replaced: bool8 = match |sa|::symbolic_arena_backing_bytes(@$work_arena) > retained_bytes {
+        false -> false,
+        true -> replace_with_body(work_arena, body)
+    };
+    let outcome: bool8 = match replaced {
+        true -> true,
+        // Without memory for a fresh copy, keep the large backing.
+        false -> |sa|::symbolic_arena_rewind(work_arena, body)
+    };
+    outcome
+
+    machine replace_with_body(
+        work_arena: @mutable |sa|::SymbolicPropArena,
+        body: @|sa|::SymbolicPropArena
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: bool8 = match |sa|::symbolic_arena_create() {
+            |sa|::SymbolicPropArenaCreateOutcome::Failed -> false,
+            |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as created } -> {
+                mutable fresh: |sa|::SymbolicPropArena = move created;
+                match copy_symbolic_arena(@mutable fresh, body) {
+                    false -> {
+                        |sa|::symbolic_arena_release(move fresh);
+                        false
+                    },
+                    true -> {
+                        let outlier: |sa|::SymbolicPropArena = move $work_arena;
+                        $work_arena = move fresh;
+                        |sa|::symbolic_arena_release(move outlier);
+                        true
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Cross-arena catalog -> work_arena proposition/term transplant
 // ---------------------------------------------------------------------------

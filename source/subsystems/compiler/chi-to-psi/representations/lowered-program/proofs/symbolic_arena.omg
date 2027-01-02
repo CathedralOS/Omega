@@ -873,6 +873,147 @@ public machine symbolic_arena_reset(
     arena.body_shared = false;
 }
 
+// Drops the newest index entries down to `keep`. Each bucket heads its newest
+// entry and `previous` holds the head it displaced, so unlinking newest first
+// restores every chain, including after the bucket table has grown.
+machine rewind_index(
+    index: @mutable |pa|::ArenaIndex,
+    keep: u64
+) -> bool8
+    reaches none
+{
+    let entry_count: u64 = index.len;
+    let buckets: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable index.buckets);
+    let previous: @[u32] = |dynamic_buffer|::as_slice::<u32>(@index.previous);
+    let hashes: @[u64] = |dynamic_buffer|::as_slice::<u64>(@index.hashes);
+    let unlinked: bool8 = match keep <= entry_count && entry_count <= previous.length && entry_count <= hashes.length {
+        true -> unlink_newest(buckets, previous, hashes, keep, entry_count),
+        false -> false
+    };
+    match unlinked {
+        true -> {
+            index.len = keep;
+            |dynamic_buffer|::truncate::<u32>(@mutable index.previous, keep);
+            |dynamic_buffer|::truncate::<u64>(@mutable index.hashes, keep);
+        },
+        false -> {}
+    };
+    unlinked
+
+    machine unlink_newest(
+        buckets: @mutable [u32],
+        previous: @[u32],
+        hashes: @[u64],
+        keep: u64,
+        remaining: u64
+    ) -> bool8
+        requires keep <= remaining && remaining <= previous.length && remaining <= hashes.length
+        reaches none
+        terminates by remaining - keep
+    {
+        let outcome: bool8 = match remaining == keep {
+            true -> true,
+            false -> {
+                let entry_index: u64 = remaining - 1u64;
+                let bucket: u64 = hashes[entry_index] & (buckets.length -| 1u64);
+                match bucket < buckets.length {
+                    false -> false,
+                    true -> {
+                        buckets[bucket] = previous[entry_index];
+                        unlink_newest(buckets, previous, hashes, keep, entry_index)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Drops every row interned after `body` was copied into `arena`. Interning only
+// appends, so the remaining prefix is `body` and its handles stay valid. Dropped
+// handles are issued again: callers must first clear every cache keyed by them.
+// On failure the arena is empty and the caller must refuse.
+public machine symbolic_arena_rewind(
+    arena: @mutable SymbolicPropArena,
+    body: @SymbolicPropArena
+) -> bool8
+    reaches none
+{
+    let extends_body: bool8 = body.props.prop_nodes.length <= arena.props.prop_nodes.length && body.props.prop_inputs.length <= arena.props.prop_inputs.length
+        && body.props.members.length <= arena.props.members.length && body.props.input_values.length <= arena.props.input_values.length && body.props.input_case_subjects.length <= arena.props.input_case_subjects.length
+        && body.scalars.scalar_nodes.length <= arena.scalars.scalar_nodes.length && body.scalars.scalar_cold.length <= arena.scalars.scalar_cold.length
+        && body.scalars.scalar_types.length <= arena.scalars.scalar_types.length && body.scalars.int_types.length <= arena.scalars.int_types.length
+        && body.scalars.int_type_pairs.length <= arena.scalars.int_type_pairs.length && body.scalars.wide_integers.length <= arena.scalars.wide_integers.length
+        && body.scalars.wide_limbs.length <= arena.scalars.wide_limbs.length && body.scalars.float_literals.length <= arena.scalars.float_literals.length
+        && body.scalars.read_steps.length <= arena.scalars.read_steps.length && body.scalars.path_segments.length <= arena.scalars.path_segments.length
+        && body.scalars.cold_children.length <= arena.scalars.cold_children.length && body.maths.math_nodes.length <= arena.maths.math_nodes.length
+        && body.cold.identities.length <= arena.cold.identities.length && body.cold.identity_operands.length <= arena.cold.identity_operands.length
+        && body.cold.identity_children.length <= arena.cold.identity_children.length && body.cold.subjects.length <= arena.cold.subjects.length
+        && body.cold.float_fields.length <= arena.cold.float_fields.length && body.cold.contents.length <= arena.cold.contents.length && body.cold.conversions.length <= arena.cold.conversions.length
+        && body.cold.float_int_exacts.length <= arena.cold.float_int_exacts.length && body.cold.universals.length <= arena.cold.universals.length;
+    let rewound: bool8 = extends_body && rewind_index(@mutable arena.props.prop_index, body.props.prop_index.len) && rewind_index(
+        @mutable arena.scalars.scalar_index,
+        body.scalars.scalar_index.len
+    ) && rewind_index(@mutable arena.maths.math_index, body.maths.math_index.len);
+    match rewound {
+        true -> {
+            |dynamic_buffer|::truncate::<PropositionNode>(@mutable arena.props.prop_nodes, body.props.prop_nodes.length);
+            |dynamic_buffer|::truncate::<PropInputMeta>(@mutable arena.props.prop_inputs, body.props.prop_inputs.length);
+            |dynamic_buffer|::truncate::<u32>(@mutable arena.props.members, body.props.members.length);
+            |dynamic_buffer|::truncate::<u32>(@mutable arena.props.input_values, body.props.input_values.length);
+            |dynamic_buffer|::truncate::<u32>(@mutable arena.props.input_case_subjects, body.props.input_case_subjects.length);
+            |dynamic_buffer|::truncate::<ScalarTermNode>(@mutable arena.scalars.scalar_nodes, body.scalars.scalar_nodes.length);
+            |dynamic_buffer|::truncate::<ScalarColdRow>(@mutable arena.scalars.scalar_cold, body.scalars.scalar_cold.length);
+            |dynamic_buffer|::truncate::<ScalarTypeRow>(@mutable arena.scalars.scalar_types, body.scalars.scalar_types.length);
+            |dynamic_buffer|::truncate::<IntTypeRow>(@mutable arena.scalars.int_types, body.scalars.int_types.length);
+            |dynamic_buffer|::truncate::<IntTypePairRow>(@mutable arena.scalars.int_type_pairs, body.scalars.int_type_pairs.length);
+            |dynamic_buffer|::truncate::<WideIntRow>(@mutable arena.scalars.wide_integers, body.scalars.wide_integers.length);
+            |dynamic_buffer|::truncate::<u64>(@mutable arena.scalars.wide_limbs, body.scalars.wide_limbs.length);
+            |dynamic_buffer|::truncate::<FloatLitRow>(@mutable arena.scalars.float_literals, body.scalars.float_literals.length);
+            |dynamic_buffer|::truncate::<ReadStepRow>(@mutable arena.scalars.read_steps, body.scalars.read_steps.length);
+            |dynamic_buffer|::truncate::<PathSegmentRow>(@mutable arena.scalars.path_segments, body.scalars.path_segments.length);
+            |dynamic_buffer|::truncate::<u32>(@mutable arena.scalars.cold_children, body.scalars.cold_children.length);
+            |dynamic_buffer|::truncate::<MathTermNode>(@mutable arena.maths.math_nodes, body.maths.math_nodes.length);
+            |dynamic_buffer|::truncate::<IdentityRow>(@mutable arena.cold.identities, body.cold.identities.length);
+            |dynamic_buffer|::truncate::<IdentityOperandRow>(@mutable arena.cold.identity_operands, body.cold.identity_operands.length);
+            |dynamic_buffer|::truncate::<u32>(@mutable arena.cold.identity_children, body.cold.identity_children.length);
+            |dynamic_buffer|::truncate::<CaseSubjectRow>(@mutable arena.cold.subjects, body.cold.subjects.length);
+            |dynamic_buffer|::truncate::<FloatFieldRow>(@mutable arena.cold.float_fields, body.cold.float_fields.length);
+            |dynamic_buffer|::truncate::<ContentConservationRow>(@mutable arena.cold.contents, body.cold.contents.length);
+            |dynamic_buffer|::truncate::<FloatConversionRow>(@mutable arena.cold.conversions, body.cold.conversions.length);
+            |dynamic_buffer|::truncate::<FloatIntExactRow>(@mutable arena.cold.float_int_exacts, body.cold.float_int_exacts.length);
+            |dynamic_buffer|::truncate::<UniversalRow>(@mutable arena.cold.universals, body.cold.universals.length);
+        },
+        false -> symbolic_arena_reset(arena)
+    };
+    rewound
+}
+
+machine column_backing_bytes<Item [copy]>(
+    column: @|dynamic_buffer|::DynamicBuffer<Item>
+) -> u64
+    reaches none
+{
+    |dynamic_buffer|::capacity::<Item>(column) *| size_of::<Item>()
+}
+
+machine index_backing_bytes(
+    index: @|pa|::ArenaIndex
+) -> u64
+    reaches none
+{
+    column_backing_bytes::<u32>(@index.buckets) +| column_backing_bytes::<u32>(@index.previous) +| column_backing_bytes::<u64>(@index.hashes)
+}
+
+// Bytes reserved by every column and index, whether or not rows use them.
+public machine symbolic_arena_backing_bytes(
+    arena: @SymbolicPropArena
+) -> u64
+    reaches none
+{
+    column_backing_bytes::<PropositionNode>(@arena.props.prop_nodes) +| column_backing_bytes::<PropInputMeta>(@arena.props.prop_inputs) +| column_backing_bytes::<u32>(@arena.props.members) +| column_backing_bytes::<u32>(@arena.props.input_values) +| column_backing_bytes::<u32>(@arena.props.input_case_subjects) +| column_backing_bytes::<ScalarTermNode>(@arena.scalars.scalar_nodes) +| column_backing_bytes::<ScalarColdRow>(@arena.scalars.scalar_cold) +| column_backing_bytes::<ScalarTypeRow>(@arena.scalars.scalar_types) +| column_backing_bytes::<IntTypeRow>(@arena.scalars.int_types) +| column_backing_bytes::<IntTypePairRow>(@arena.scalars.int_type_pairs) +| column_backing_bytes::<WideIntRow>(@arena.scalars.wide_integers) +| column_backing_bytes::<u64>(@arena.scalars.wide_limbs) +| column_backing_bytes::<FloatLitRow>(@arena.scalars.float_literals) +| column_backing_bytes::<ReadStepRow>(@arena.scalars.read_steps) +| column_backing_bytes::<PathSegmentRow>(@arena.scalars.path_segments) +| column_backing_bytes::<u32>(@arena.scalars.cold_children) +| column_backing_bytes::<MathTermNode>(@arena.maths.math_nodes) +| column_backing_bytes::<IdentityRow>(@arena.cold.identities) +| column_backing_bytes::<IdentityOperandRow>(@arena.cold.identity_operands) +| column_backing_bytes::<u32>(@arena.cold.identity_children) +| column_backing_bytes::<CaseSubjectRow>(@arena.cold.subjects) +| column_backing_bytes::<FloatFieldRow>(@arena.cold.float_fields) +| column_backing_bytes::<ContentConservationRow>(@arena.cold.contents) +| column_backing_bytes::<FloatConversionRow>(@arena.cold.conversions) +| column_backing_bytes::<FloatIntExactRow>(@arena.cold.float_int_exacts) +| column_backing_bytes::<UniversalRow>(@arena.cold.universals) +| index_backing_bytes(@arena.props.prop_index) +| index_backing_bytes(@arena.scalars.scalar_index) +| index_backing_bytes(@arena.maths.math_index)
+}
+
 public machine symbolic_arena_share_body(
     arena: @mutable SymbolicPropArena
 ) -> bool8
