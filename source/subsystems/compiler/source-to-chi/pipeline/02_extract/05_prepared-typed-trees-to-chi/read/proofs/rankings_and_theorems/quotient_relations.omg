@@ -578,3 +578,26 @@ public machine admit_quotient_representative_theorem(
     };
     outcome
 }
+
+public data NestedProofStepSkipInput [copy] {
+    has_indexed_records: bool8;
+    is_indexed_theorem: bool8;
+    skipped_proof_data: bool8;
+    has_law_carrier: bool8;
+    handled_by_quotient_induct: bool8;
+    is_imported_proof_machine: bool8;
+    is_mathematical_proof_only_machine: bool8;
+}
+
+// Mirrors `declarations.rs` `proof_steps` collection: nested proof-step
+// machines owned by theorems, structural laws, Pass-2 quotient laws
+// (`handles_quotient_law`), imported proof machines, or proof-only machines
+// are checked inside their enclosing law and skipped from runtime lowering.
+public machine should_skip_nested_proof_steps(
+    input: NestedProofStepSkipInput
+) -> bool8 {
+    let indexed_step: bool8 = input.has_indexed_records && input.is_indexed_theorem;
+    let proof_data_step: bool8 = input.skipped_proof_data && (input.has_law_carrier || input.handled_by_quotient_induct || input.is_imported_proof_machine
+        || input.is_mathematical_proof_only_machine);
+    indexed_step || proof_data_step
+}
