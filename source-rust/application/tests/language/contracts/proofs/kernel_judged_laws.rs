@@ -1651,3 +1651,115 @@ public machine rem4_add_succ_left(left: Rem4, right: Rem4)
     );
     assert!(!accepted && report.contains("cannot prove"), "{report}");
 }
+
+#[test]
+fn nat_to_unit_enum_identity_law_and_refusal() {
+    const VALID: &str = "\
+use {omega}/language/core/math/nat.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
+
+public data Rem4 [copy] {
+    case R0;
+    case R1;
+    case R2;
+    case R3;
+}
+
+public machine rem4_succ(value: Rem4) -> Rem4 {
+    let outcome: Rem4 = match value {
+        Rem4::R0 -> Rem4::R1,
+        Rem4::R1 -> Rem4::R2,
+        Rem4::R2 -> Rem4::R3,
+        Rem4::R3 -> Rem4::R0
+    };
+    outcome
+}
+
+public machine rem4_add(left: Rem4, right: Rem4) -> Rem4 {
+    let outcome: Rem4 = match left {
+        Rem4::R0 -> right,
+        Rem4::R1 -> rem4_succ(right),
+        Rem4::R2 -> rem4_succ(rem4_succ(right)),
+        Rem4::R3 -> rem4_succ(rem4_succ(rem4_succ(right)))
+    };
+    outcome
+}
+
+public machine nat_mod4(count: |nat|::Nat) -> Rem4
+    terminates by count
+{
+    let outcome: Rem4 = match count {
+        |nat|::Nat::Zero -> Rem4::R0,
+        |nat|::Nat::Succ { prev } -> rem4_succ(nat_mod4(prev))
+    };
+    outcome
+}
+
+machine rem4_succ_four(value: Rem4)
+    ensures |proof|::Identity::<Rem4>(rem4_succ(rem4_succ(rem4_succ(rem4_succ(value)))), value)
+{
+    transition value {
+        Rem4::R0 -> case_zero(),
+        Rem4::R1 -> case_one(),
+        Rem4::R2 -> case_two(),
+        Rem4::R3 -> case_three()
+    }
+
+    machine case_zero() {}
+    machine case_one() {}
+    machine case_two() {}
+    machine case_three() {}
+}
+
+machine rem4_add_succ_left(left: Rem4, right: Rem4)
+    ensures |proof|::Identity::<Rem4>(rem4_add(rem4_succ(left), right), rem4_succ(rem4_add(left, right)))
+{
+    transition left {
+        Rem4::R0 -> case_zero(),
+        Rem4::R1 -> case_one(),
+        Rem4::R2 -> case_two(),
+        Rem4::R3 -> case_three(right)
+    }
+
+    machine case_zero() {}
+    machine case_one() {}
+    machine case_two() {}
+
+    machine case_three(right: Rem4) {
+        rem4_succ_four(right);
+    }
+}
+
+public machine nat_mod4_add_hom(left: |nat|::Nat, right: |nat|::Nat)
+    terminates by left
+    ensures |proof|::Identity::<Rem4>(nat_mod4(|nat|::add(left, right)), rem4_add(nat_mod4(left), nat_mod4(right)))
+{
+    transition left {
+        |nat|::Nat::Zero -> case_zero(),
+        |nat|::Nat::Succ { prev } -> case_succ(prev, right)
+    }
+
+    machine case_zero() {}
+
+    machine case_succ(prev: |nat|::Nat, right: |nat|::Nat) {
+        nat_mod4_add_hom(prev, right);
+        rem4_add_succ_left(nat_mod4(prev), nat_mod4(right));
+    }
+}
+";
+    let (accepted, report) = project::check(
+        "nat_to_unit_enum_identity_law_valid",
+        &[("main.omg", VALID)],
+        &["--check", "--verify", "main.omg"],
+    );
+    assert!(accepted, "{report}");
+
+    // Fail-closed: omitting the inductive hypothesis must be refused by Stage 06.
+    let missing_ih = VALID.replace("        nat_mod4_add_hom(prev, right);\n", "");
+    let (accepted, report) = project::check(
+        "nat_to_unit_enum_identity_law_missing_ih",
+        &[("main.omg", &missing_ih)],
+        &["--check", "--verify", "main.omg"],
+    );
+    assert!(!accepted && report.contains("cannot prove"), "{report}");
+}

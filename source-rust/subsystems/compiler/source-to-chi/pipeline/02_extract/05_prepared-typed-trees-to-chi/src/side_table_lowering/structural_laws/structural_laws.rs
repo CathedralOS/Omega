@@ -926,7 +926,8 @@ pub(super) fn law_carrier(context: &SideTableContext<'_>, machine: &Machine) -> 
             {
                 return !is_recursive(context, row.1.raw());
             }
-            if has_non_data_field(context, sym)
+            if (has_non_data_field(context, sym)
+                || quotient_induct::is_non_recursive_variant_data(context, sym))
                 && !is_stored_integer_quotient_carrier(context, sym)
                 && !pointwise::handles(context, &facts)
             {
