@@ -478,3 +478,68 @@ fn compact_stream_matches_oracle_at_every_chunk_density() {
         "if iffy 99 0u8 -> <= // end\n".repeat(128)
     ));
 }
+
+#[test]
+fn chained_float_and_exponent_fixups_match_scalar_across_chunk_boundaries() {
+    let mut scratch_simd = TokenScratch::default();
+    let mut scratch_bitmask = NonTriviaBitmaskScratch::default();
+    let mut scratch_scalar = TokenScratch::default();
+
+    let mut check = |source: &str, context: &str| {
+        let scalar = lex_unit_scalar_oracle(source, &mut scratch_scalar)
+            .expect("scalar oracle must lex source");
+        let simd = lex_unit_reusing(source, &mut scratch_simd).expect("SIMD lexer must lex source");
+        assert_eq!(
+            simd, scalar,
+            "SIMD vs scalar mismatch on {context}: {source:?}"
+        );
+        let mut bitmask = index_unit_non_trivia_bitmask_reusing(source, &mut scratch_bitmask)
+            .expect("bitmask index must lex source");
+        assert_bitmask_matches_scalar(&mut bitmask, &scalar, context);
+        bitmask.recycle(&mut scratch_bitmask);
+        simd.recycle(&mut scratch_simd);
+        scalar.recycle(&mut scratch_scalar);
+    };
+
+    // Exact issue #31180 reproducer across lengths 63, 64, 65, and padded > 64.
+    let base = "machine f() { x = 1.5.2.3.4; }";
+    for total_len in [base.len(), 63, 64, 65, base.len() + 60, 128, 129] {
+        let padded = format!("{base}{}", " ".repeat(total_len.saturating_sub(base.len())));
+        check(&padded, &format!("reproducer len={total_len}"));
+    }
+
+    // Shift decimal points, chained floats, exponents, ranges, and member access
+    // across every byte alignment around the 64-byte chunk boundary (including tail chunk).
+    let cases = [
+        "1.5.2.3.4;",
+        "1.5.2;",
+        "1.5.;",
+        "1e+2.5;",
+        "1e+2e+3;",
+        "1.5e-2.3e+4;",
+        "0x1e+2;",
+        "0x1.5;",
+        "1.5;",
+        ".5;",
+        "1.;",
+        "1.5e+2;",
+        "1..2;",
+        "1..=2;",
+        "1.abs();",
+        "1.5.abs();",
+    ];
+    for case in cases {
+        for leading_spaces in 48..=72 {
+            let unpadded = format!("{}{case}", " ".repeat(leading_spaces));
+            check(
+                &unpadded,
+                &format!("tail-boundary case={case} lead={leading_spaces}"),
+            );
+            let padded = format!("{unpadded}{}", " ".repeat(70));
+            check(
+                &padded,
+                &format!("full-chunk case={case} lead={leading_spaces}"),
+            );
+        }
+    }
+}

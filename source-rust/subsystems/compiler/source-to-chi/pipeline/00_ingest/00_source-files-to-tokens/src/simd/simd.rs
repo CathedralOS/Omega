@@ -493,6 +493,17 @@ pub(crate) fn write_reserved_mask_slot(mask_storage: &mut Vec<u64>, mask_index: 
     }
 }
 
+/// Reads a previously written `mask_storage[mask_index]` from reserved storage before
+/// [`set_initialized_mask_count`].
+#[inline(always)]
+#[allow(clippy::ptr_arg)]
+pub(crate) fn read_reserved_mask_slot(mask_storage: &Vec<u64>, mask_index: usize) -> u64 {
+    debug_assert!(mask_index < mask_storage.capacity());
+    // SAFETY: Caller reserved `chunk_count` capacity and wrote slot `mask_index`
+    // via `write_reserved_mask_slot` before reading it.
+    unsafe { *mask_storage.as_ptr().add(mask_index) }
+}
+
 /// Finalizes the length of a `Vec<u64>` populated via [`write_reserved_mask_slot`].
 #[inline(always)]
 pub(crate) fn set_initialized_mask_count(mask_storage: &mut Vec<u64>, mask_count: usize) {
