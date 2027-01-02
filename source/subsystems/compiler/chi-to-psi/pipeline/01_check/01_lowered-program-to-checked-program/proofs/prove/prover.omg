@@ -13,11 +13,14 @@ use {stage06_proof_ordering}/comparison.omg as cmp;
 use {stage06_proof_ordering}/premise_index.omg as postings;
 use {stage06_proof_ordering}/order.omg as ord;
 use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/page_run_pool.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use dominator_trail.omg as trail;
 use trail_batch.omg as tb;
 
 // Exact `#30362` retained-capacity high-water trim budgets (non-`MAX_` budget names).
+public const PROVER_PAGE_POOL_CAP_BYTES: u64 = 4194304u64;
+public const PROVER_RETAINED_BYTES: u64 = 65536u64;
 public const PROVER_SCRATCH_POOL_SLOTS: u64 = 2u64;
 public const PROVER_RETAINED_EXACT_TRIM: u64 = 16384u64;
 public const PROVER_RETAINED_MAP_SLOT_TRIM: u64 = 512u64;
@@ -71,6 +74,7 @@ public data ProverOutcome [copy] {
 }
 
 public data ProverScratchPool [linear] {
+    page_pool: |page_run_pool|::PageRunPool;
     trail_state: |trail|::DominatorTrailState;
     batch: |tb|::TrailBatch;
     cmp_scratch: |cmp|::ComparisonScratch;
@@ -187,20 +191,21 @@ machine u64_to_u32_clamped(
     outcome
 }
 
-machine dirty_exact_table_grow(
+machine dirty_exact_table_grow_pooled(
     table: @mutable DirtyExactTable,
-    target_slots: u64
+    target_slots: u64,
+    page_pool: @mutable |page_run_pool|::PageRunPool
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    // Rehash existing occupied entries into a fresh buffer of size `target_slots` (power of 2).
-    let outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<ExactHashSlot>(target_slots) {
+    // Rehash existing occupied entries into a pooled buffer of size `target_slots` (power of 2).
+    let outcome: bool8 = match |page_run_pool|::acquire_dynamic_buffer_zeroed::<ExactHashSlot>(page_pool, target_slots) {
         |dynamic_buffer|::CreateOutcome::Failed -> false,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as new_slots_init } -> {
             mutable new_slots: |dynamic_buffer|::DynamicBuffer<ExactHashSlot> = move new_slots_init;
             match |dynamic_buffer|::allocate::<u32>(0u64) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
-                    |dynamic_buffer|::release::<ExactHashSlot>(move new_slots);
+                    |page_run_pool|::recycle_dynamic_buffer::<ExactHashSlot>(page_pool, move new_slots);
                     false
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as new_dirty_init } -> {
@@ -212,8 +217,8 @@ machine dirty_exact_table_grow(
                     };
                     match !rehashed {
                         true -> {
-                            |dynamic_buffer|::release::<u32>(move new_dirty);
-                            |dynamic_buffer|::release::<ExactHashSlot>(move new_slots);
+                            |page_run_pool|::recycle_dynamic_buffer::<u32>(page_pool, move new_dirty);
+                            |page_run_pool|::recycle_dynamic_buffer::<ExactHashSlot>(page_pool, move new_slots);
                             false
                         },
                         false -> {
@@ -221,8 +226,8 @@ machine dirty_exact_table_grow(
                             let old_dirty: |dynamic_buffer|::DynamicBuffer<u32> = move table.dirty;
                             table.slots = move new_slots;
                             table.dirty = move new_dirty;
-                            |dynamic_buffer|::release::<ExactHashSlot>(move old_slots);
-                            |dynamic_buffer|::release::<u32>(move old_dirty);
+                            |page_run_pool|::recycle_dynamic_buffer::<ExactHashSlot>(page_pool, move old_slots);
+                            |page_run_pool|::recycle_dynamic_buffer::<u32>(page_pool, move old_dirty);
                             true
                         }
                     }
@@ -299,10 +304,11 @@ machine dirty_exact_table_grow(
     }
 }
 
-public machine dirty_exact_table_insert(
+public machine dirty_exact_table_insert_pooled(
     table: @mutable DirtyExactTable,
     prop_id: u32,
-    row_id: u32
+    row_id: u32,
+    page_pool: @mutable |page_run_pool|::PageRunPool
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
@@ -318,7 +324,7 @@ public machine dirty_exact_table_insert(
                         true -> DIRTY_INITIAL_SLOTS,
                         false -> cur_len *| 2u64
                     };
-                    dirty_exact_table_grow(table, next_size)
+                    dirty_exact_table_grow_pooled(table, next_size, page_pool)
                 }
             };
             match !ready {
@@ -373,6 +379,19 @@ public machine dirty_exact_table_insert(
         };
         outcome
     }
+}
+
+public machine dirty_exact_table_insert(
+    table: @mutable DirtyExactTable,
+    prop_id: u32,
+    row_id: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable local_pool: |page_run_pool|::PageRunPool = |page_run_pool|::create(0u64);
+    let ok: bool8 = dirty_exact_table_insert_pooled(table, prop_id, row_id, @mutable local_pool);
+    |page_run_pool|::release(move local_pool);
+    ok
 }
 
 public machine dirty_exact_table_lookup(
@@ -470,6 +489,7 @@ public machine prover_pool_create(
                                                 |dynamic_buffer|::CreateOutcome::Ok { buffer as escalation_work } ->
                                                     ProverScratchPoolCreateOutcome::Ok {
                                                         pool: ProverScratchPool {
+                                                            page_pool: |page_run_pool|::create(PROVER_PAGE_POOL_CAP_BYTES),
                                                             trail_state: move trail_state,
                                                             batch: move batch,
                                                             cmp_scratch: move cmp_scratch,
@@ -498,6 +518,7 @@ public machine prover_pool_release(
     reaches |virtual_memory|::OsPageMemory
 {
     let {
+        page_pool,
         trail_state,
         batch,
         cmp_scratch,
@@ -516,6 +537,15 @@ public machine prover_pool_release(
     |cmp|::comparison_scratch_release(move cmp_scratch);
     |tb|::trail_batch_release(move batch);
     |trail|::trail_release(move trail_state);
+    |page_run_pool|::release(move page_pool);
+}
+
+public machine prover_pool_drain_pages(
+    pool: @mutable ProverScratchPool
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |page_run_pool|::drain(@mutable pool.page_pool);
 }
 
 machine trim_buffer_if_over<T [copy]>(
@@ -525,7 +555,7 @@ machine trim_buffer_if_over<T [copy]>(
     reaches |virtual_memory|::OsPageMemory
 {
     let cap: u64 = |dynamic_buffer|::capacity::<T>(@$buf);
-    let outcome: bool8 = match cap > cap_limit {
+    let outcome: bool8 = match cap > cap_limit || cap *| size_of::<T>() > PROVER_RETAINED_BYTES {
         false -> {
             |dynamic_buffer|::clear::<T>(buf);
             false
@@ -553,9 +583,9 @@ public machine prover_pool_reset_and_trim(
     reaches |virtual_memory|::OsPageMemory
 {
     // Exact `#30362` high-water trim policy: keep warm allocations up to trim thresholds,
-    // release oversized buffers from pathological machines so RSS never stays pinned across 279 waves.
+    // release oversized (>64 KiB) buffers from pathological machines so RSS never stays pinned across 279 waves.
     let exact_cap: u64 = |dynamic_buffer|::capacity::<ExactHashSlot>(@pool.exact_table.slots);
-    match exact_cap > PROVER_RETAINED_EXACT_TRIM {
+    match exact_cap > PROVER_RETAINED_EXACT_TRIM || exact_cap *| size_of::<ExactHashSlot>() > PROVER_RETAINED_BYTES {
         true ->
             match dirty_exact_table_create() {
                 DirtyExactTableCreateOutcome::Failed -> dirty_exact_table_clear(@mutable pool.exact_table),
@@ -577,13 +607,14 @@ public machine prover_pool_reset_and_trim(
     let t4: bool8 = trim_buffer_if_over::<u8>(@mutable pool.cmp_scratch.visited_bits, PROVER_RETAINED_MAP_SLOT_TRIM);
     let t5: bool8 = trim_buffer_if_over::<|ord|::EvalFrame>(@mutable pool.cmp_scratch.order_scratch.eval_frames, PROVER_RETAINED_VEC_TRIM);
     let t6: bool8 = trim_buffer_if_over::<|ord|::ExactInterval>(@mutable pool.cmp_scratch.order_scratch.eval_values, PROVER_RETAINED_VEC_TRIM);
-    match trimmed_links || t1 || t2 || t3 || t4 || t5 || t6 {
+    let t7: bool8 = |trail|::trail_trim_high_water(@mutable pool.trail_state);
+    let t8: bool8 = |tb|::trail_batch_trim_high_water(@mutable pool.batch);
+    match trimmed_links || t1 || t2 || t3 || t4 || t5 || t6 || t7 || t8 {
         true -> {
             pool.trim_count = pool.trim_count +| 1u64;
         },
         false -> {}
     };
-    |tb|::trail_batch_clear(@mutable pool.batch);
 }
 
 public machine prover_begin_machine(
@@ -635,7 +666,7 @@ public machine prover_assume_row(
         |ord|::OrderFactRow { prop_id: prop_id, source_id: row_id, is_axiom: is_axiom }
     );
     let ok_batch: bool8 = ok_fact && |tb|::trail_batch_record_assumed(@mutable pool.batch, row_id, prop_id, is_axiom);
-    let ok_exact: bool8 = ok_batch && dirty_exact_table_insert(@mutable pool.exact_table, prop_id, row_id);
+    let ok_exact: bool8 = ok_batch && dirty_exact_table_insert_pooled(@mutable pool.exact_table, prop_id, row_id, @mutable pool.page_pool);
     |trail|::trail_assume_row(@mutable pool.trail_state, arena, row_id, prop_id, is_axiom);
     ok_exact && !pool.trail_state.overflowed
 }

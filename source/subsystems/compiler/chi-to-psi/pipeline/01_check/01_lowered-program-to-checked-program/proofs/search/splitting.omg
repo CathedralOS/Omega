@@ -2,6 +2,7 @@
 // and prove_prepared. The Cell entry point above InlineValueBits keeps
 // discharge/verification.omg callable until the Stage 06 facade switches.
 use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/page_run_pool.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use {lowered_program_names}/proofs/symbolic_arena.omg as arena;
 use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as kinds;
@@ -975,7 +976,10 @@ public data SplitFrame [copy] {
     was_exhausted: bool8;
 }
 
+public const SEARCH_PAGE_POOL_CAP_BYTES: u64 = 4194304u64;
+
 public data SearchScratch [linear] {
+    page_pool: |page_run_pool|::PageRunPool;
     stack: |db|::DynamicBuffer<SplitFrame>;
     active: |db|::DynamicBuffer<u32>;
     proofs: |db|::DynamicBuffer<ProofStep>;
@@ -1000,6 +1004,7 @@ public machine create_search_scratch(
     crashes? Trap
 {
     SearchScratch {
+        page_pool: |page_run_pool|::create(SEARCH_PAGE_POOL_CAP_BYTES),
         stack: |facts|::empty::<SplitFrame>(),
         active: |facts|::empty::<u32>(),
         proofs: |facts|::empty::<ProofStep>(),
@@ -1025,6 +1030,7 @@ public machine release_search_scratch(
     reaches |vm|::OsPageMemory
 {
     let {
+        page_pool,
         stack,
         active,
         proofs,
@@ -1053,6 +1059,7 @@ public machine release_search_scratch(
     |db|::release::<u32>(move units);
     |db|::release::<u32>(move non_units);
     |db|::release::<u32>(move unit_changes);
+    |page_run_pool|::release(move page_pool);
 }
 
 public machine clear_query(
@@ -1096,6 +1103,7 @@ public machine trim_search_scratch(
     |tables|::trim_checking_scratch(@mutable storage.checking);
     |graph|::trim_order_scratch(@mutable storage.orders);
     trim_subject_scratch(@mutable storage.subjects);
+    |page_run_pool|::drain(@mutable storage.page_pool);
 }
 
 machine assumption_count(
@@ -3153,6 +3161,7 @@ public machine try_create_search_scratch(
                                     } = move q2;
                                     SearchScratchCreateOutcome::Ok {
                                         scratch: SearchScratch {
+                                            page_pool: |page_run_pool|::create(SEARCH_PAGE_POOL_CAP_BYTES),
                                             stack: move stack,
                                             active: move active,
                                             proofs: move proofs,

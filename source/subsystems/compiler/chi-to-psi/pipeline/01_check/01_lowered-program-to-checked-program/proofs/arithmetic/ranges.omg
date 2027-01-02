@@ -1,4 +1,5 @@
 use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/page_run_pool.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 // Stage 06 arithmetic range propagation: endpoint-chain operand routing,
 // bitwise literal prefix bounds, exact remainder/quotient bounds, and
@@ -830,73 +831,79 @@ machine mrz_fact_indices_contain(
     }
 }
 
-machine mrz_create_collect_state(
+machine mrz_create_collect_state_pooled(
+    page_pool: @mutable |page_run_pool|::PageRunPool,
+    need_divisibility: bool8
 ) -> MrzCollectCreate
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: MrzCollectCreate = match |dynamic_buffer|::allocate_zeroed::<MrzVarKey>(0u64) {
+    let div_cap: u64 = match need_divisibility {
+        true -> 16u64,
+        false -> 0u64
+    };
+    let outcome: MrzCollectCreate = match |page_run_pool|::acquire_dynamic_buffer::<MrzVarKey>(page_pool, 16u64) {
         |dynamic_buffer|::CreateOutcome::Failed -> MrzCollectCreate::Failed,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as worklist } ->
-            match |dynamic_buffer|::allocate_zeroed::<MrzVarKey>(0u64) {
+            match |page_run_pool|::acquire_dynamic_buffer::<MrzVarKey>(page_pool, 16u64) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
-                    |dynamic_buffer|::release::<MrzVarKey>(move worklist);
+                    |page_run_pool|::recycle_dynamic_buffer::<MrzVarKey>(page_pool, move worklist);
                     MrzCollectCreate::Failed
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as processed } ->
-                    match |dynamic_buffer|::allocate_zeroed::<MrzVarKey>(0u64) {
+                    match |page_run_pool|::acquire_dynamic_buffer::<MrzVarKey>(page_pool, div_cap) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
-                            |dynamic_buffer|::release::<MrzVarKey>(move processed);
-                            |dynamic_buffer|::release::<MrzVarKey>(move worklist);
+                            |page_run_pool|::recycle_dynamic_buffer::<MrzVarKey>(page_pool, move processed);
+                            |page_run_pool|::recycle_dynamic_buffer::<MrzVarKey>(page_pool, move worklist);
                             MrzCollectCreate::Failed
                         },
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as divisible_vars } ->
-                            match |dynamic_buffer|::allocate_zeroed::<MrzSelectedDef>(0u64) {
+                            match |page_run_pool|::acquire_dynamic_buffer::<MrzSelectedDef>(page_pool, 16u64) {
                                 |dynamic_buffer|::CreateOutcome::Failed -> {
-                                    |dynamic_buffer|::release::<MrzVarKey>(move divisible_vars);
-                                    |dynamic_buffer|::release::<MrzVarKey>(move processed);
-                                    |dynamic_buffer|::release::<MrzVarKey>(move worklist);
+                                    |page_run_pool|::recycle_dynamic_buffer::<MrzVarKey>(page_pool, move divisible_vars);
+                                    |page_run_pool|::recycle_dynamic_buffer::<MrzVarKey>(page_pool, move processed);
+                                    |page_run_pool|::recycle_dynamic_buffer::<MrzVarKey>(page_pool, move worklist);
                                     MrzCollectCreate::Failed
                                 },
                                 |dynamic_buffer|::CreateOutcome::Ok { buffer as selected_defs } ->
-                                    match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+                                    match |page_run_pool|::acquire_dynamic_buffer::<u64>(page_pool, div_cap) {
                                         |dynamic_buffer|::CreateOutcome::Failed -> {
-                                            |dynamic_buffer|::release::<MrzSelectedDef>(move selected_defs);
-                                            |dynamic_buffer|::release::<MrzVarKey>(move divisible_vars);
-                                            |dynamic_buffer|::release::<MrzVarKey>(move processed);
-                                            |dynamic_buffer|::release::<MrzVarKey>(move worklist);
+                                            |page_run_pool|::recycle_dynamic_buffer::<MrzSelectedDef>(page_pool, move selected_defs);
+                                            |page_run_pool|::recycle_dynamic_buffer::<MrzVarKey>(page_pool, move divisible_vars);
+                                            |page_run_pool|::recycle_dynamic_buffer::<MrzVarKey>(page_pool, move processed);
+                                            |page_run_pool|::recycle_dynamic_buffer::<MrzVarKey>(page_pool, move worklist);
                                             MrzCollectCreate::Failed
                                         },
                                         |dynamic_buffer|::CreateOutcome::Ok { buffer as premise_fact_indices } ->
-                                            match |dynamic_buffer|::allocate_zeroed::<bool8>(0u64) {
+                                            match |page_run_pool|::acquire_dynamic_buffer::<bool8>(page_pool, 16u64) {
                                                 |dynamic_buffer|::CreateOutcome::Failed -> {
-                                                    |dynamic_buffer|::release::<u64>(move premise_fact_indices);
-                                                    |dynamic_buffer|::release::<MrzSelectedDef>(move selected_defs);
-                                                    |dynamic_buffer|::release::<MrzVarKey>(move divisible_vars);
-                                                    |dynamic_buffer|::release::<MrzVarKey>(move processed);
-                                                    |dynamic_buffer|::release::<MrzVarKey>(move worklist);
+                                                    |page_run_pool|::recycle_dynamic_buffer::<u64>(page_pool, move premise_fact_indices);
+                                                    |page_run_pool|::recycle_dynamic_buffer::<MrzSelectedDef>(page_pool, move selected_defs);
+                                                    |page_run_pool|::recycle_dynamic_buffer::<MrzVarKey>(page_pool, move divisible_vars);
+                                                    |page_run_pool|::recycle_dynamic_buffer::<MrzVarKey>(page_pool, move processed);
+                                                    |page_run_pool|::recycle_dynamic_buffer::<MrzVarKey>(page_pool, move worklist);
                                                     MrzCollectCreate::Failed
                                                 },
                                                 |dynamic_buffer|::CreateOutcome::Ok { buffer as walk_is_scalar } ->
-                                                    match |dynamic_buffer|::allocate_zeroed::<u32>(0u64) {
+                                                    match |page_run_pool|::acquire_dynamic_buffer::<u32>(page_pool, 16u64) {
                                                         |dynamic_buffer|::CreateOutcome::Failed -> {
-                                                            |dynamic_buffer|::release::<bool8>(move walk_is_scalar);
-                                                            |dynamic_buffer|::release::<u64>(move premise_fact_indices);
-                                                            |dynamic_buffer|::release::<MrzSelectedDef>(move selected_defs);
-                                                            |dynamic_buffer|::release::<MrzVarKey>(move divisible_vars);
-                                                            |dynamic_buffer|::release::<MrzVarKey>(move processed);
-                                                            |dynamic_buffer|::release::<MrzVarKey>(move worklist);
+                                                            |page_run_pool|::recycle_dynamic_buffer::<bool8>(page_pool, move walk_is_scalar);
+                                                            |page_run_pool|::recycle_dynamic_buffer::<u64>(page_pool, move premise_fact_indices);
+                                                            |page_run_pool|::recycle_dynamic_buffer::<MrzSelectedDef>(page_pool, move selected_defs);
+                                                            |page_run_pool|::recycle_dynamic_buffer::<MrzVarKey>(page_pool, move divisible_vars);
+                                                            |page_run_pool|::recycle_dynamic_buffer::<MrzVarKey>(page_pool, move processed);
+                                                            |page_run_pool|::recycle_dynamic_buffer::<MrzVarKey>(page_pool, move worklist);
                                                             MrzCollectCreate::Failed
                                                         },
                                                         |dynamic_buffer|::CreateOutcome::Ok { buffer as walk_index } ->
-                                                            match |dynamic_buffer|::allocate_zeroed::<MrzVarKey>(0u64) {
+                                                            match |page_run_pool|::acquire_dynamic_buffer::<MrzVarKey>(page_pool, 16u64) {
                                                                 |dynamic_buffer|::CreateOutcome::Failed -> {
-                                                                    |dynamic_buffer|::release::<u32>(move walk_index);
-                                                                    |dynamic_buffer|::release::<bool8>(move walk_is_scalar);
-                                                                    |dynamic_buffer|::release::<u64>(move premise_fact_indices);
-                                                                    |dynamic_buffer|::release::<MrzSelectedDef>(move selected_defs);
-                                                                    |dynamic_buffer|::release::<MrzVarKey>(move divisible_vars);
-                                                                    |dynamic_buffer|::release::<MrzVarKey>(move processed);
-                                                                    |dynamic_buffer|::release::<MrzVarKey>(move worklist);
+                                                                    |page_run_pool|::recycle_dynamic_buffer::<u32>(page_pool, move walk_index);
+                                                                    |page_run_pool|::recycle_dynamic_buffer::<bool8>(page_pool, move walk_is_scalar);
+                                                                    |page_run_pool|::recycle_dynamic_buffer::<u64>(page_pool, move premise_fact_indices);
+                                                                    |page_run_pool|::recycle_dynamic_buffer::<MrzSelectedDef>(page_pool, move selected_defs);
+                                                                    |page_run_pool|::recycle_dynamic_buffer::<MrzVarKey>(page_pool, move divisible_vars);
+                                                                    |page_run_pool|::recycle_dynamic_buffer::<MrzVarKey>(page_pool, move processed);
+                                                                    |page_run_pool|::recycle_dynamic_buffer::<MrzVarKey>(page_pool, move worklist);
                                                                     MrzCollectCreate::Failed
                                                                 },
                                                                 |dynamic_buffer|::CreateOutcome::Ok { buffer as probe_vars } ->
@@ -924,7 +931,8 @@ machine mrz_create_collect_state(
     outcome
 }
 
-machine mrz_release_collect_state(
+machine mrz_release_collect_state_pooled(
+    page_pool: @mutable |page_run_pool|::PageRunPool,
     state: MrzCollectState
 )
     reaches |virtual_memory|::OsPageMemory
@@ -940,51 +948,52 @@ machine mrz_release_collect_state(
         probe_vars,
         allocation_failed as _
     } = move state;
-    |dynamic_buffer|::release::<MrzVarKey>(move probe_vars);
-    |dynamic_buffer|::release::<u32>(move walk_index);
-    |dynamic_buffer|::release::<bool8>(move walk_is_scalar);
-    |dynamic_buffer|::release::<u64>(move premise_fact_indices);
-    |dynamic_buffer|::release::<MrzSelectedDef>(move selected_defs);
-    |dynamic_buffer|::release::<MrzVarKey>(move divisible_vars);
-    |dynamic_buffer|::release::<MrzVarKey>(move processed);
-    |dynamic_buffer|::release::<MrzVarKey>(move worklist);
+    |page_run_pool|::recycle_dynamic_buffer::<MrzVarKey>(page_pool, move probe_vars);
+    |page_run_pool|::recycle_dynamic_buffer::<u32>(page_pool, move walk_index);
+    |page_run_pool|::recycle_dynamic_buffer::<bool8>(page_pool, move walk_is_scalar);
+    |page_run_pool|::recycle_dynamic_buffer::<u64>(page_pool, move premise_fact_indices);
+    |page_run_pool|::recycle_dynamic_buffer::<MrzSelectedDef>(page_pool, move selected_defs);
+    |page_run_pool|::recycle_dynamic_buffer::<MrzVarKey>(page_pool, move divisible_vars);
+    |page_run_pool|::recycle_dynamic_buffer::<MrzVarKey>(page_pool, move processed);
+    |page_run_pool|::recycle_dynamic_buffer::<MrzVarKey>(page_pool, move worklist);
 }
 
-machine mrz_create_poly_arena(
+machine mrz_create_poly_arena_pooled(
+    page_pool: @mutable |page_run_pool|::PageRunPool,
     def_count: u64
 ) -> MrzPolyArenaCreate
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: MrzPolyArenaCreate = match |dynamic_buffer|::allocate_zeroed::<MrzVarKey>(0u64) {
+    let outcome: MrzPolyArenaCreate = match |page_run_pool|::acquire_dynamic_buffer::<MrzVarKey>(page_pool, 16u64) {
         |dynamic_buffer|::CreateOutcome::Failed -> MrzPolyArenaCreate::Failed,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as factors } ->
-            match |dynamic_buffer|::allocate_zeroed::<MrzPolyTerm>(0u64) {
+            match |page_run_pool|::acquire_dynamic_buffer::<MrzPolyTerm>(page_pool, 16u64) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
-                    |dynamic_buffer|::release::<MrzVarKey>(move factors);
+                    |page_run_pool|::recycle_dynamic_buffer::<MrzVarKey>(page_pool, move factors);
                     MrzPolyArenaCreate::Failed
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as terms } ->
-                    match |dynamic_buffer|::allocate_zeroed::<MrzEvalFrame>(0u64) {
+                    match |page_run_pool|::acquire_dynamic_buffer::<MrzEvalFrame>(page_pool, 16u64) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
-                            |dynamic_buffer|::release::<MrzPolyTerm>(move terms);
-                            |dynamic_buffer|::release::<MrzVarKey>(move factors);
+                            |page_run_pool|::recycle_dynamic_buffer::<MrzPolyTerm>(page_pool, move terms);
+                            |page_run_pool|::recycle_dynamic_buffer::<MrzVarKey>(page_pool, move factors);
                             MrzPolyArenaCreate::Failed
                         },
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as frames } ->
-                            match |dynamic_buffer|::allocate_zeroed::<MrzPolyRef>(0u64) {
+                            match |page_run_pool|::acquire_dynamic_buffer::<MrzPolyRef>(page_pool, 16u64) {
                                 |dynamic_buffer|::CreateOutcome::Failed -> {
-                                    |dynamic_buffer|::release::<MrzEvalFrame>(move frames);
-                                    |dynamic_buffer|::release::<MrzPolyTerm>(move terms);
-                                    |dynamic_buffer|::release::<MrzVarKey>(move factors);
+                                    |page_run_pool|::recycle_dynamic_buffer::<MrzEvalFrame>(page_pool, move frames);
+                                    |page_run_pool|::recycle_dynamic_buffer::<MrzPolyTerm>(page_pool, move terms);
+                                    |page_run_pool|::recycle_dynamic_buffer::<MrzVarKey>(page_pool, move factors);
                                     MrzPolyArenaCreate::Failed
                                 },
                                 |dynamic_buffer|::CreateOutcome::Ok { buffer as frame_polys } ->
-                                    match |dynamic_buffer|::allocate_zeroed::<bool8>(def_count) {
+                                    match |page_run_pool|::acquire_dynamic_buffer_zeroed::<bool8>(page_pool, def_count) {
                                         |dynamic_buffer|::CreateOutcome::Failed -> {
-                                            |dynamic_buffer|::release::<MrzPolyRef>(move frame_polys);
-                                            |dynamic_buffer|::release::<MrzEvalFrame>(move frames);
-                                            |dynamic_buffer|::release::<MrzPolyTerm>(move terms);
-                                            |dynamic_buffer|::release::<MrzVarKey>(move factors);
+                                            |page_run_pool|::recycle_dynamic_buffer::<MrzPolyRef>(page_pool, move frame_polys);
+                                            |page_run_pool|::recycle_dynamic_buffer::<MrzEvalFrame>(page_pool, move frames);
+                                            |page_run_pool|::recycle_dynamic_buffer::<MrzPolyTerm>(page_pool, move terms);
+                                            |page_run_pool|::recycle_dynamic_buffer::<MrzVarKey>(page_pool, move factors);
                                             MrzPolyArenaCreate::Failed
                                         },
                                         |dynamic_buffer|::CreateOutcome::Ok { buffer as active_defs } ->
@@ -1006,7 +1015,8 @@ machine mrz_create_poly_arena(
     outcome
 }
 
-machine mrz_release_poly_arena(
+machine mrz_release_poly_arena_pooled(
+    page_pool: @mutable |page_run_pool|::PageRunPool,
     arena: MrzPolyArena
 )
     reaches |virtual_memory|::OsPageMemory
@@ -1019,11 +1029,11 @@ machine mrz_release_poly_arena(
         active_defs,
         allocation_failed as _
     } = move arena;
-    |dynamic_buffer|::release::<bool8>(move active_defs);
-    |dynamic_buffer|::release::<MrzPolyRef>(move frame_polys);
-    |dynamic_buffer|::release::<MrzEvalFrame>(move frames);
-    |dynamic_buffer|::release::<MrzPolyTerm>(move terms);
-    |dynamic_buffer|::release::<MrzVarKey>(move factors);
+    |page_run_pool|::recycle_dynamic_buffer::<bool8>(page_pool, move active_defs);
+    |page_run_pool|::recycle_dynamic_buffer::<MrzPolyRef>(page_pool, move frame_polys);
+    |page_run_pool|::recycle_dynamic_buffer::<MrzEvalFrame>(page_pool, move frames);
+    |page_run_pool|::recycle_dynamic_buffer::<MrzPolyTerm>(page_pool, move terms);
+    |page_run_pool|::recycle_dynamic_buffer::<MrzVarKey>(page_pool, move factors);
 }
 
 machine mrz_set_walk_slot(
@@ -3056,20 +3066,21 @@ machine mrz_refuse(
     }
 }
 
-machine mrz_verify_collected(
+machine mrz_verify_collected_pooled(
     math_terms: @[MrzMathTerm],
     scalar_terms: @[MrzScalarTerm],
     state: @MrzCollectState,
     dividend_index: u32,
     divisor_value: i64,
-    premise_fact_indices_out: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+    premise_fact_indices_out: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+    page_pool: @mutable |page_run_pool|::PageRunPool
 ) -> MathRemainderZeroProofResult
     reaches |virtual_memory|::OsPageMemory
 {
     let outcome: MathRemainderZeroProofResult = match state.allocation_failed {
         true -> mrz_refuse(MRZ_CAPACITY_EXCEEDED),
         false ->
-            match mrz_create_poly_arena(state.selected_defs.length) {
+            match mrz_create_poly_arena_pooled(page_pool, state.selected_defs.length) {
                 MrzPolyArenaCreate::Failed -> mrz_refuse(MRZ_CAPACITY_EXCEEDED),
                 MrzPolyArenaCreate::Ready { arena as created_arena } -> {
                     mutable arena: MrzPolyArena = move created_arena;
@@ -3107,7 +3118,7 @@ machine mrz_verify_collected(
                                 }
                             }
                     };
-                    mrz_release_poly_arena(move arena);
+                    mrz_release_poly_arena_pooled(page_pool, move arena);
                     result
                 }
             }
@@ -3134,14 +3145,15 @@ machine mrz_maybe_push_u64(
     outcome
 }
 
-machine mrz_prove_with_state(
+machine mrz_prove_with_state_pooled(
     math_terms: @[MrzMathTerm],
     scalar_terms: @[MrzScalarTerm],
     facts: @[MrzProposition],
     dividend_index: u32,
     resolved: MrzResolvedDivisor,
     state: @mutable MrzCollectState,
-    premise_fact_indices_out: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+    premise_fact_indices_out: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+    page_pool: @mutable |page_run_pool|::PageRunPool
 ) -> MathRemainderZeroProofResult
     reaches |virtual_memory|::OsPageMemory
 {
@@ -3171,8 +3183,51 @@ machine mrz_prove_with_state(
                         false -> raw_collect_steps
                     };
                     mrz_collect_premises_loop(math_terms, scalar_terms, facts, resolved.divisor_value, state, 0u64, collect_budget);
-                    mrz_verify_collected(math_terms, scalar_terms, state, dividend_index, resolved.divisor_value, premise_fact_indices_out)
+                    mrz_verify_collected_pooled(math_terms, scalar_terms, state, dividend_index, resolved.divisor_value, premise_fact_indices_out, page_pool)
                 }
+            }
+        }
+    };
+    outcome
+}
+
+public machine prove_math_remainder_zero_pooled(
+    math_terms: @[MrzMathTerm],
+    scalar_terms: @[MrzScalarTerm],
+    facts: @[MrzProposition],
+    goal: MrzProposition,
+    premise_fact_indices_out: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+    page_pool: @mutable |page_run_pool|::PageRunPool
+) -> MathRemainderZeroProofResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<u64>(premise_fact_indices_out);
+    let parts: MrzGoalParts = mrz_extract_goal(math_terms, goal);
+    let outcome: MathRemainderZeroProofResult = match !parts.valid {
+        true -> mrz_refuse(MRZ_CONCLUSION_MISMATCH),
+        false -> {
+            let resolved: MrzResolvedDivisor = mrz_resolve_divisor(math_terms, scalar_terms, facts, parts.divisor_index);
+            match !resolved.found {
+                true -> mrz_refuse(MRZ_DIVISOR_MISMATCH),
+                false ->
+                    match mrz_create_collect_state_pooled(page_pool, true) {
+                        MrzCollectCreate::Failed -> mrz_refuse(MRZ_CAPACITY_EXCEEDED),
+                        MrzCollectCreate::Ready { state as created_state } -> {
+                            mutable state: MrzCollectState = move created_state;
+                            let result: MathRemainderZeroProofResult = mrz_prove_with_state_pooled(
+                                math_terms,
+                                scalar_terms,
+                                facts,
+                                parts.dividend_index,
+                                resolved,
+                                @mutable state,
+                                premise_fact_indices_out,
+                                page_pool
+                            );
+                            mrz_release_collect_state_pooled(page_pool, move state);
+                            result
+                        }
+                    }
             }
         }
     };
@@ -3188,35 +3243,16 @@ public machine prove_math_remainder_zero(
 ) -> MathRemainderZeroProofResult
     reaches |virtual_memory|::OsPageMemory
 {
-    |dynamic_buffer|::clear::<u64>(premise_fact_indices_out);
-    let parts: MrzGoalParts = mrz_extract_goal(math_terms, goal);
-    let outcome: MathRemainderZeroProofResult = match !parts.valid {
-        true -> mrz_refuse(MRZ_CONCLUSION_MISMATCH),
-        false -> {
-            let resolved: MrzResolvedDivisor = mrz_resolve_divisor(math_terms, scalar_terms, facts, parts.divisor_index);
-            match !resolved.found {
-                true -> mrz_refuse(MRZ_DIVISOR_MISMATCH),
-                false ->
-                    match mrz_create_collect_state() {
-                        MrzCollectCreate::Failed -> mrz_refuse(MRZ_CAPACITY_EXCEEDED),
-                        MrzCollectCreate::Ready { state as created_state } -> {
-                            mutable state: MrzCollectState = move created_state;
-                            let result: MathRemainderZeroProofResult = mrz_prove_with_state(
-                                math_terms,
-                                scalar_terms,
-                                facts,
-                                parts.dividend_index,
-                                resolved,
-                                @mutable state,
-                                premise_fact_indices_out
-                            );
-                            mrz_release_collect_state(move state);
-                            result
-                        }
-                    }
-            }
-        }
-    };
+    mutable empty_pool: |page_run_pool|::PageRunPool = |page_run_pool|::create(0u64);
+    let outcome: MathRemainderZeroProofResult = prove_math_remainder_zero_pooled(
+        math_terms,
+        scalar_terms,
+        facts,
+        goal,
+        premise_fact_indices_out,
+        @mutable empty_pool
+    );
+    |page_run_pool|::release(move empty_pool);
     outcome
 }
 
@@ -3393,11 +3429,12 @@ machine mrz_collect_goal_term(
     checked.expandable && !checked.allocation_failed
 }
 
-public machine prove_math_polynomial_equality(
+public machine prove_math_polynomial_equality_pooled(
     math_terms: @[MrzMathTerm],
     scalar_terms: @[MrzScalarTerm],
     facts: @[MrzProposition],
-    goal: MrzProposition
+    goal: MrzProposition,
+    page_pool: @mutable |page_run_pool|::PageRunPool
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
@@ -3405,7 +3442,7 @@ public machine prove_math_polynomial_equality(
     let outcome: bool8 = match !goal_ok {
         true -> false,
         false ->
-            match mrz_create_collect_state() {
+            match mrz_create_collect_state_pooled(page_pool, false) {
                 MrzCollectCreate::Failed -> false,
                 MrzCollectCreate::Ready { state as created_state } -> {
                     mutable state: MrzCollectState = move created_state;
@@ -3427,7 +3464,7 @@ public machine prove_math_polynomial_equality(
                                     match state.allocation_failed {
                                         true -> false,
                                         false ->
-                                            match mrz_create_poly_arena(state.selected_defs.length) {
+                                            match mrz_create_poly_arena_pooled(page_pool, state.selected_defs.length) {
                                                 MrzPolyArenaCreate::Failed -> false,
                                                 MrzPolyArenaCreate::Ready { arena as created_arena } -> {
                                                     mutable arena: MrzPolyArena = move created_arena;
@@ -3447,7 +3484,7 @@ public machine prove_math_polynomial_equality(
                                                         _ ->
                                                             mrz_check_premise_poly_match(math_terms, scalar_terms, facts, defs, goal_diff, @mutable arena, 0u64)
                                                     };
-                                                    mrz_release_poly_arena(move arena);
+                                                    mrz_release_poly_arena_pooled(page_pool, move arena);
                                                     res
                                                 }
                                             }
@@ -3456,11 +3493,25 @@ public machine prove_math_polynomial_equality(
                             }
                         }
                     };
-                    mrz_release_collect_state(move state);
+                    mrz_release_collect_state_pooled(page_pool, move state);
                     proved
                 }
             }
     };
+    outcome
+}
+
+public machine prove_math_polynomial_equality(
+    math_terms: @[MrzMathTerm],
+    scalar_terms: @[MrzScalarTerm],
+    facts: @[MrzProposition],
+    goal: MrzProposition
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable empty_pool: |page_run_pool|::PageRunPool = |page_run_pool|::create(0u64);
+    let outcome: bool8 = prove_math_polynomial_equality_pooled(math_terms, scalar_terms, facts, goal, @mutable empty_pool);
+    |page_run_pool|::release(move empty_pool);
     outcome
 }
 

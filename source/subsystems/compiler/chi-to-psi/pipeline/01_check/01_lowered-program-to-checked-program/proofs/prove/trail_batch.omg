@@ -155,6 +155,54 @@ public machine trail_batch_release(
     |dynamic_buffer|::release::<TrailStepToken>(move tokens);
 }
 
+public const TRAIL_BATCH_RETAINED_BYTES: u64 = 65536u64;
+
+machine trim_trail_batch_buf<Item [copy]>(
+    slot: @mutable |dynamic_buffer|::DynamicBuffer<Item>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<Item>(slot);
+    let cap: u64 = |dynamic_buffer|::capacity::<Item>(@$slot);
+    let trimmed: bool8 = match cap *| size_of::<Item>() > TRAIL_BATCH_RETAINED_BYTES {
+        false -> false,
+        true ->
+            match |dynamic_buffer|::allocate::<Item>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as empty } -> {
+                    let outlier: |dynamic_buffer|::DynamicBuffer<Item> = move $slot;
+                    $slot = move empty;
+                    |dynamic_buffer|::release::<Item>(move outlier);
+                    true
+                }
+            }
+    };
+    trimmed
+}
+
+public machine trail_batch_backing_bytes(
+    batch: @TrailBatch
+) -> u64
+    reaches none
+{
+    (|dynamic_buffer|::capacity::<TrailStepToken>(@batch.tokens) *| size_of::<TrailStepToken>()) +| (|dynamic_buffer|::capacity::<TrailBatchItem>(@batch.items) *| size_of::<TrailBatchItem>()) +| (|dynamic_buffer|::capacity::<AssumedRowBinding>(@batch.assumed) *| size_of::<AssumedRowBinding>()) +| (|dynamic_buffer|::capacity::<u32>(@batch.derived_props) *| size_of::<u32>())
+}
+
+public machine trail_batch_trim_high_water(
+    batch: @mutable TrailBatch
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let t0: bool8 = trim_trail_batch_buf::<TrailStepToken>(@mutable batch.tokens);
+    let t1: bool8 = trim_trail_batch_buf::<TrailBatchItem>(@mutable batch.items);
+    let t2: bool8 = trim_trail_batch_buf::<AssumedRowBinding>(@mutable batch.assumed);
+    let t3: bool8 = trim_trail_batch_buf::<u32>(@mutable batch.derived_props);
+    batch.verified_count = 0u64;
+    batch.rejected_count = 0u64;
+    batch.tamper_detected = false;
+    t0 || t1 || t2 || t3
+}
+
 public machine trail_batch_clear(
     batch: @mutable TrailBatch
 )
