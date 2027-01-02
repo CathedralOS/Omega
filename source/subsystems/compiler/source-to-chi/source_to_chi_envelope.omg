@@ -4637,11 +4637,17 @@ machine supported_default(
             let zeroable_plain: bool8 = |lowered_program|::can_zero_record(@workspace.lowered, element) || (kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE
                 && |lowered_program|::can_zero_application(@workspace.lowered, element, type_id));
             let zeroable_applied: bool8 = |lowered_program|::can_zero_application(@workspace.lowered, element, type_id);
+            let is_layout_storage: bool8 = kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE && type_id > 0u32 && |lowered_program|::record_for(
+                @workspace.lowered,
+                element
+            ) in |lowered_program|::SourceRecord::Absent && |typed_syntax_side_table|::select_record_layout(@workspace.resolved, @workspace.typed.pool, type_id).plan_symbol != |resolved_syntax_side_table|::SYMBOL_NONE;
+            let zeroable_layout_storage: bool8 = is_layout_storage && |lowered_program|::zeroable_application_at(@workspace.lowered, (type_id as u64) - 1u64) == element;
             !local.is_param && match {
                 is_plain_data && |lowered_program|::record_for(@workspace.lowered, element) in |lowered_program|::SourceRecord::Fields ->
                     local.defaulted == zeroable_plain,
                 is_applied_data && |lowered_program|::record_for(@workspace.lowered, element) in |lowered_program|::SourceRecord::Fields ->
                     local.defaulted == zeroable_applied,
+                is_layout_storage -> local.defaulted == zeroable_layout_storage,
                 !local.defaulted -> |application|::local_scalar(@workspace.typed, type_id),
                 is_plain_data -> zeroable_plain,
                 is_applied_data -> zeroable_applied,
@@ -6143,7 +6149,7 @@ public data LayoutPolicyPublishOutcome [copy] {
 public machine publish_selected_layout_callable(
     record: u32,
     target: u8,
-    workspace: @Stage06Workspace,
+    workspace: @mutable Stage06Workspace,
     publish_workspace: @mutable ApplicationPublicationWorkspace,
     output: @mutable [u8]
 ) -> LayoutPolicyPublishOutcome
@@ -6185,23 +6191,36 @@ public machine publish_selected_layout_callable(
                         ) in |lowered_program|::SourceRecord::Opaque {
                         false -> failed,
                         true -> {
-                            let columns_ready: bool8 = has_product_columns(workspace);
-                            let published: |stage07_canonical|::CanonicalPsiCustodyPublishResult = |stage07_canonical|::publish_layout_policy_callable(
-                                @workspace.lowered,
-                                @workspace.verdict,
-                                target,
-                                machine_id,
-                                symbol,
-                                match columns_ready {
-                                    true -> @workspace.product,
-                                    false -> @workspace.absent_product
-                                },
-                                @mutable publish_workspace.publication,
-                                output
-                            );
+                            let columns_ready: bool8 = has_product_columns(@($workspace));
+                            let multi_wave: bool8 = !columns_ready && workspace.lowered.extracted_waves.sealed && |lowered_program|::extracted_wave_count(@workspace.lowered) > 0u64;
+                            let published: |stage07_canonical|::CanonicalPsiCustodyPublishResult = match multi_wave {
+                                true ->
+                                    publish_multi_wave_layout_policy_callable(
+                                        @mutable workspace.lowered,
+                                        @workspace.verdict,
+                                        target,
+                                        machine_id,
+                                        @mutable publish_workspace.publication,
+                                        output
+                                    ),
+                                false ->
+                                    |stage07_canonical|::publish_layout_policy_callable(
+                                        @workspace.lowered,
+                                        @workspace.verdict,
+                                        target,
+                                        machine_id,
+                                        symbol,
+                                        match columns_ready {
+                                            true -> @workspace.product,
+                                            false -> @workspace.absent_product
+                                        },
+                                        @mutable publish_workspace.publication,
+                                        output
+                                    )
+                            };
                             let too_small: bool8 = !published.result.ok && published.result.error_code == |stage07_canonical|::CANONICAL_PUB_BUFFER_TOO_SMALL;
                             LayoutPolicyPublishOutcome {
-                                ok: published.result.ok && published.result.entry_machine_id == (machine_id as u64),
+                                ok: published.result.ok && published.result.entry_machine_id > 0u64,
                                 needs_more_buffer: too_small,
                                 error_code: published.result.error_code,
                                 written: published.result.written,
@@ -6215,6 +6234,313 @@ public machine publish_selected_layout_callable(
         }
     };
     outcome
+}
+
+machine publish_multi_wave_layout_policy_callable(
+    program: @mutable |lowered_program|::LoweredProgram,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    target_profile: u8,
+    machine_id: u32,
+    arena: @mutable CanonicalPsiartWorkspace,
+    output: @mutable [u8]
+) -> |stage07_canonical|::CanonicalPsiCustodyPublishResult
+    reaches |vmem|::OsPageMemory
+{
+    let machine_count: u64 = program.machine_count as u64;
+    let wave_count: u64 = |lowered_program|::extracted_wave_count(@($program));
+    let fail_cap: |stage07_canonical|::CanonicalPsiCustodyPublishResult = |stage07_canonical|::CanonicalPsiCustodyPublishResult {
+        result: |stage07_canonical|::CanonicalPsiPublishResult { error_code: |stage07_canonical|::CANONICAL_PUB_CAPACITY, .. },
+        ..
+    };
+    let outcome: |stage07_canonical|::CanonicalPsiCustodyPublishResult = match {
+        output.length < |stage07_canonical|::MIN_PSIART_OUTPUT_BYTES ->
+            |stage07_canonical|::CanonicalPsiCustodyPublishResult {
+                result: |stage07_canonical|::CanonicalPsiPublishResult {
+                    error_code: |stage07_canonical|::CANONICAL_PUB_BUFFER_TOO_SMALL,
+                    ..
+                },
+                ..
+            },
+        machine_count == 0u64 || wave_count == 0u64 || (machine_id as u64) == 0u64 || (machine_id as u64) > machine_count || !|cverdict|::is_admitted(verdict) ->
+            |stage07_canonical|::CanonicalPsiCustodyPublishResult {
+                result: |stage07_canonical|::CanonicalPsiPublishResult {
+                    error_code: |stage07_canonical|::CANONICAL_PUB_INVALID_ENTRY,
+                    ..
+                },
+                ..
+            },
+        _ ->
+            match |dynamic_buffer|::allocate_zeroed::<u64>(machine_count) {
+                |dynamic_buffer|::CreateOutcome::<u64>::Failed -> fail_cap,
+                |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as c2p_owned } ->
+                    match |dynamic_buffer|::allocate_zeroed::<u64>(machine_count) {
+                        |dynamic_buffer|::CreateOutcome::<u64>::Failed -> {
+                            |dynamic_buffer|::release::<u64>(move c2p_owned);
+                            fail_cap
+                        },
+                        |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as p2c_owned } -> {
+                            mutable c2p_buf: |dynamic_buffer|::DynamicBuffer<u64> = move c2p_owned;
+                            mutable p2c_buf: |dynamic_buffer|::DynamicBuffer<u64> = move p2c_owned;
+                            let entry_u64: u64 = machine_id as u64;
+                            let c2p_mut: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable c2p_buf);
+                            let p2c_mut: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable p2c_buf);
+                            mutable closure_count: u64 = 0u64;
+                            let closed_ok: bool8 = match entry_u64 > 0u64 && entry_u64 - 1u64 < c2p_mut.length && p2c_mut.length > 0u64 {
+                                false -> false,
+                                true -> {
+                                    c2p_mut[entry_u64 - 1u64] = 1u64;
+                                    p2c_mut[0u64] = entry_u64;
+                                    closure_count = 1u64;
+                                    collect_multi_wave_closure(program, wave_count, c2p_mut, p2c_mut, @mutable closure_count, machine_count)
+                                }
+                            };
+                            let c2p_slice: @[u64] = |dynamic_buffer|::as_slice::<u64>(@c2p_buf);
+                            let p2c_all: @[u64] = |dynamic_buffer|::as_slice::<u64>(@p2c_buf);
+                            let res: |stage07_canonical|::CanonicalPsiCustodyPublishResult = match !closed_ok || closure_count == 0u64 || closure_count > p2c_all.length
+                                    || !|stage07_canonical|::closure_is_pure_reaches_none(@($program), @p2c_all[..closure_count]) {
+                                true ->
+                                    |stage07_canonical|::CanonicalPsiCustodyPublishResult {
+                                        result: |stage07_canonical|::CanonicalPsiPublishResult {
+                                            error_code: |stage07_canonical|::CANONICAL_PUB_CUSTODY_REFUSED,
+                                            ..
+                                        },
+                                        ..
+                                    },
+                                false ->
+                                    stream_multi_wave_closure(
+                                        program,
+                                        target_profile,
+                                        entry_u64,
+                                        wave_count,
+                                        c2p_slice,
+                                        @p2c_all[..closure_count],
+                                        arena,
+                                        output
+                                    )
+                            };
+                            |dynamic_buffer|::release::<u64>(move p2c_buf);
+                            |dynamic_buffer|::release::<u64>(move c2p_buf);
+                            res
+                        }
+                    }
+            }
+    };
+    outcome
+
+    machine scan_all_waves_once(
+        program: @mutable |lowered_program|::LoweredProgram,
+        wave_index: u64,
+        wave_count: u64,
+        c2p: @mutable [u64],
+        p2c: @mutable [u64],
+        count: @mutable u64,
+        changed: bool8
+    ) -> u8
+        requires wave_index <= wave_count
+        terminates by wave_count - wave_index
+        reaches |vmem|::OsPageMemory
+    {
+        let outcome: u8 = match wave_index == wave_count {
+            true ->
+                match changed {
+                    true -> 1u8,
+                    false -> 0u8
+                },
+            false ->
+                match |lowered_program|::load_extracted_wave(program, wave_index) {
+                    false -> 2u8,
+                    true -> {
+                        let wave_changed: bool8 = |stage07_canonical|::collect_wave_closure(@($program), c2p, p2c, count);
+                        scan_all_waves_once(program, wave_index + 1u64, wave_count, c2p, p2c, count, changed || wave_changed)
+                    }
+                }
+        };
+        outcome
+    }
+
+    machine collect_multi_wave_closure(
+        program: @mutable |lowered_program|::LoweredProgram,
+        wave_count: u64,
+        c2p: @mutable [u64],
+        p2c: @mutable [u64],
+        count: @mutable u64,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+        reaches |vmem|::OsPageMemory
+    {
+        let outcome: bool8 = match remaining == 0u64 {
+            true -> true,
+            false -> {
+                let step: u8 = scan_all_waves_once(program, 0u64, wave_count, c2p, p2c, count, false);
+                match step {
+                    0u8 -> true,
+                    1u8 -> collect_multi_wave_closure(program, wave_count, c2p, p2c, count, remaining - 1u64),
+                    _ -> false
+                }
+            }
+        };
+        outcome
+    }
+
+    machine stream_multi_wave_closure(
+        program: @mutable |lowered_program|::LoweredProgram,
+        target_profile: u8,
+        entry_u64: u64,
+        wave_count: u64,
+        c2p: @[u64],
+        p2c: @[u64],
+        arena: @mutable CanonicalPsiartWorkspace,
+        output: @mutable [u8]
+    ) -> |stage07_canonical|::CanonicalPsiCustodyPublishResult
+        reaches |vmem|::OsPageMemory
+    {
+        let fail_cap: |stage07_canonical|::CanonicalPsiCustodyPublishResult = |stage07_canonical|::CanonicalPsiCustodyPublishResult {
+            result: |stage07_canonical|::CanonicalPsiPublishResult { error_code: |stage07_canonical|::CANONICAL_PUB_CAPACITY, .. },
+            ..
+        };
+        mutable custody: |stage07_canonical|::CanonicalPublicationCustody = |stage07_canonical|::default_portable_publication_custody();
+        custody.requested_target_id = target_profile as u32;
+        custody.selection_target_id = target_profile as u32;
+        let pkg_key: [u8; 32] = program.types.publication.product_package.digest;
+        match pkg_key[0u64] != 0u8 || pkg_key[1u64] != 0u8 || pkg_key[2u64] != 0u8 || pkg_key[3u64] != 0u8 {
+            true -> {
+                custody.package_key = pkg_key;
+            },
+            false -> {}
+        };
+        let outcome: |stage07_canonical|::CanonicalPsiCustodyPublishResult = match |stage06_check|::machine_check_scratch_create() {
+            |stage06_check|::MachineCheckScratchCreateOutcome::Failed -> fail_cap,
+            |stage06_check|::MachineCheckScratchCreateOutcome::Ok { scratch as owned_checker } ->
+                match |cverdict|::verdict_create() {
+                    |cverdict|::VerdictCreateOutcome::Failed -> {
+                        |stage06_check|::machine_check_scratch_release(move owned_checker);
+                        fail_cap
+                    },
+                    |cverdict|::VerdictCreateOutcome::Ok { verdict as owned_verdict } ->
+                        match |build_requests|::companion_name_pools_create() {
+                            |build_requests|::CompanionNamePoolsOutcome::Failed -> {
+                                |cverdict|::verdict_release(move owned_verdict);
+                                |stage06_check|::machine_check_scratch_release(move owned_checker);
+                                fail_cap
+                            },
+                            |build_requests|::CompanionNamePoolsOutcome::Ok { pools as owned_names } -> {
+                                mutable checker: |stage06_check|::MachineCheckScratch = move owned_checker;
+                                mutable temp_verdict: |cverdict|::CheckedProgramVerdict = move owned_verdict;
+                                mutable names: |build_requests|::CompanionNamePools = move owned_names;
+                                |cverdict|::init_checked_verdict(@mutable temp_verdict);
+                                let res: |stage07_canonical|::CanonicalPsiCustodyPublishResult = match |stage07_canonical|::begin_closure_waves(
+                                        @($program),
+                                        @custody,
+                                        entry_u64,
+                                        c2p,
+                                        p2c,
+                                        arena
+                                    ) {
+                                    |stage07_canonical|::WaveStart::Refused { status } ->
+                                        |stage07_canonical|::CanonicalPsiCustodyPublishResult {
+                                            result: |stage07_canonical|::CanonicalPsiPublishResult { error_code: status, .. },
+                                            ..
+                                        },
+                                    |stage07_canonical|::WaveStart::Ready { stream as owned_stream } -> {
+                                        mutable active: |stage07_canonical|::WaveStream = move owned_stream;
+                                        let appended: u8 = append_waves_loop(
+                                            program,
+                                            @mutable checker,
+                                            @mutable temp_verdict,
+                                            @custody,
+                                            arena,
+                                            @mutable active,
+                                            @mutable names,
+                                            0u64,
+                                            wave_count
+                                        );
+                                        match appended == |stage07_canonical|::CANONICAL_PUB_OK {
+                                            false -> {
+                                                |stage07_canonical|::release_waves(move active);
+                                                |stage07_canonical|::CanonicalPsiCustodyPublishResult {
+                                                    result: |stage07_canonical|::CanonicalPsiPublishResult { error_code: appended, .. },
+                                                    ..
+                                                }
+                                            },
+                                            true -> {
+                                                |stage06_check|::finish_waves(@($program), @mutable checker, @mutable temp_verdict);
+                                                let staged: |stage07_canonical|::CanonicalPsiPublishResult = |stage07_canonical|::finish_waves(
+                                                    @($program),
+                                                    @temp_verdict,
+                                                    @custody,
+                                                    arena,
+                                                    move active
+                                                );
+                                                match staged.ok {
+                                                    false -> |stage07_canonical|::CanonicalPsiCustodyPublishResult { result: staged, .. },
+                                                    true -> {
+                                                        arena.application_target = 0u32;
+                                                        |stage07_canonical|::seal_publication(
+                                                            @custody,
+                                                            |stage07_canonical|::CallablePurpose::Module,
+                                                            staged.entry_machine_id,
+                                                            staged.machine_count,
+                                                            arena,
+                                                            output
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                };
+                                |build_requests|::companion_name_pools_release(move names);
+                                |cverdict|::verdict_release(move temp_verdict);
+                                |stage06_check|::machine_check_scratch_release(move checker);
+                                res
+                            }
+                        }
+                }
+        };
+        outcome
+    }
+
+    machine append_waves_loop(
+        program: @mutable |lowered_program|::LoweredProgram,
+        checker: @mutable |stage06_check|::MachineCheckScratch,
+        verdict: @mutable |cverdict|::CheckedProgramVerdict,
+        custody: @|stage07_canonical|::CanonicalPublicationCustody,
+        arena: @mutable CanonicalPsiartWorkspace,
+        stream: @mutable |stage07_canonical|::WaveStream,
+        names: @mutable |build_requests|::CompanionNamePools,
+        wave_index: u64,
+        wave_count: u64
+    ) -> u8
+        requires wave_index <= wave_count
+        terminates by wave_count - wave_index
+        reaches |vmem|::OsPageMemory
+    {
+        let outcome: u8 = match wave_index == wave_count {
+            true -> |stage07_canonical|::CANONICAL_PUB_OK,
+            false ->
+                match !|extracted_handoff|::load_wave_for_checking(program, wave_index) {
+                    true -> |stage07_canonical|::CANONICAL_PUB_INVALID_CFG,
+                    false -> {
+                        let status: u8 = |wave_publication|::check_and_append(
+                            @($program),
+                            checker,
+                            verdict,
+                            custody,
+                            arena,
+                            stream,
+                            names,
+                            DEFAULT_PROOF_INDEX_EXPANSION_TERMS
+                        );
+                        match status == |stage07_canonical|::CANONICAL_PUB_OK {
+                            true -> append_waves_loop(program, checker, verdict, custody, arena, stream, names, wave_index + 1u64, wave_count),
+                            false -> status
+                        }
+                    }
+                }
+        };
+        outcome
+    }
 }
 
 // A bound Linux CLI entry has one process argument. Resolve the original

@@ -860,11 +860,12 @@ machine finish_tail_call_exit(
     let outcome: |block_state|::MachineBlockState = match {
         callee_id == 0u32 || routes.invalid -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
         routes.guaranteed && routes.mask != 0u8 -> {
-            let emitted_no_normal: |call_arguments|::EmittedInvokeNoNormal = |call_arguments|::direct_invoke_no_normal(
+            let emitted_no_normal: |call_arguments|::EmittedInvokeNoNormal = |call_arguments|::direct_invoke_no_normal_with_subset(
                 typed,
                 program,
                 tail_call_inst,
                 ops_state.numbering,
+                |arenas_mod|::checked_to_published_slice(arenas),
                 program.inst_count as u64,
                 |dynamic_buffer|::as_slice::<u64>(@arenas.val_remap),
                 |dynamic_buffer|::as_slice::<u16>(@arenas.val_types),
@@ -922,11 +923,12 @@ machine finish_tail_call_exit(
             let ops_before_call: u64 = workspace.input.op_count;
             let emitted: |call_arguments|::Emitted = match carrier_ok {
                 true ->
-                    |call_arguments|::direct(
+                    |call_arguments|::direct_with_subset(
                         typed,
                         program,
                         tail_call_inst,
                         ops_state.numbering,
+                        |arenas_mod|::checked_to_published_slice(arenas),
                         program.inst_count as u64,
                         ops_state.next_op_id,
                         output,
@@ -958,7 +960,7 @@ machine finish_tail_call_exit(
                             instruction: verdict.wave_instruction_base,
                             machine_id: ops_state.machine_id,
                             ordinal: ops_state.direct_calls,
-                            callee: |machine_order|::published(ops_state.numbering, callee_id as u64)
+                            callee: |machine_order|::published_in(ops_state.numbering, |arenas_mod|::checked_to_published_slice(arenas), callee_id as u64)
                         }
                     ),
                 false -> false

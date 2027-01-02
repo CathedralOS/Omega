@@ -169,9 +169,9 @@ public machine describe(
                         && !record.no_code_affine_cleanup && !record.has_nominal_cleanup && record.cleanup_machine == 0 && record.field_count == 0
                         && record.case_count == 0 && record.target_type == 0 && !record.has_target_access;
                     let linear_allowed: bool8 = record.multiplicity == |tags|::MULTIPLICITY_LINEAR && (record.shape_tag == |stype|::TAG_RECORD_PACKED
-                        || record.shape_tag == |stype|::TAG_SUM || opaque_owner) && !record.has_erased_lifetimes;
+                        || record.shape_tag == |stype|::TAG_RECORD_TARGET_LAYOUT || record.shape_tag == |stype|::TAG_SUM || opaque_owner) && !record.has_erased_lifetimes;
                     let nominal_affine_allowed: bool8 = record.multiplicity == |tags|::MULTIPLICITY_AFFINE && record.has_nominal_cleanup && (record.shape_tag == |stype|::TAG_RECORD_PACKED
-                        || record.shape_tag == |stype|::TAG_SUM) && !record.has_erased_lifetimes;
+                        || record.shape_tag == |stype|::TAG_RECORD_TARGET_LAYOUT || record.shape_tag == |stype|::TAG_SUM) && !record.has_erased_lifetimes;
                     match !uninhabited && !linear_allowed && !nominal_affine_allowed && (record.multiplicity == |tags|::MULTIPLICITY_LINEAR || record.owns_linear_claim
                             || !record.descriptor_cleanup) {
                         true -> plain,

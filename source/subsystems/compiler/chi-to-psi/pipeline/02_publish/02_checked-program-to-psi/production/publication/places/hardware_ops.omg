@@ -131,6 +131,7 @@ machine lookup_typed_scalar_arg(
 machine resolve_msr_entry_target_machine(
     program: @|lowered_ir|::LoweredProgram,
     numbering: |machine_order|::Numbering,
+    checked_to_published: @[u64],
     ssa_id: u32
 ) -> u64 {
     let slot: u64 = (ssa_id as u64) -| 1u64;
@@ -144,7 +145,7 @@ machine resolve_msr_entry_target_machine(
                     let target_slot: u32 = |lowered_ir|::find_machine_by_spec(program, source_inst.arg_a);
                     match target_slot == |lowered_ir|::MACHINE_NONE {
                         true -> 0u64,
-                        false -> |machine_order|::published(numbering, target_slot as u64)
+                        false -> |machine_order|::published_in(numbering, checked_to_published, target_slot as u64)
                     }
                 }
             }
@@ -321,7 +322,8 @@ public machine emit_register_access_op(
         };
         let operand1: u64 = match {
             operand_shape == |call_ops|::SHAPE_TWO_VALUES -> lookup_typed_scalar_arg(typed, arenas, op1_ssa, expected_register_arg_type(catalog_tag, 1u8)),
-            operand_shape == |call_ops|::SHAPE_MSR_ENTRY_TARGET -> resolve_msr_entry_target_machine(program, state.numbering, op1_ssa),
+            operand_shape == |call_ops|::SHAPE_MSR_ENTRY_TARGET ->
+                resolve_msr_entry_target_machine(program, state.numbering, |arenas_mod|::checked_to_published_slice(arenas), op1_ssa),
             _ -> 0u64
         };
         let operands_ok: bool8 = match {

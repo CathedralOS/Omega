@@ -517,7 +517,15 @@ public machine check_product_verdict(
                 |frontend|::Stage06ScratchCreateOutcome::Failed -> SourceCheck::PageAllocationFailed { pages: 0u64 },
                 |frontend|::Stage06ScratchCreateOutcome::Ready { scratch as created } -> {
                     mutable checker: |frontend|::Stage06Scratch = move created;
-                    let admitted: bool8 = blocks? |proof_waves|::stage_product_waves(workspace, @mutable checker, terms);
+                    let defer_staging: bool8 = |layout_policies|::has_pending_user_layout_policies(
+                        @workspace.resolved,
+                        @workspace.typed,
+                        @workspace.prepared.record_plans
+                    );
+                    let admitted: bool8 = match defer_staging {
+                        true -> blocks? |proof_waves|::check_product_waves_only(workspace, @mutable checker, terms),
+                        false -> blocks? |proof_waves|::stage_product_waves(workspace, @mutable checker, terms)
+                    };
                     |frontend|::stage06_scratch_release(move checker);
                     match admitted && workspace.product_ready {
                         true -> |wave_storage|::release_published_bodies(@mutable workspace.lowered.extracted_waves),
@@ -528,6 +536,41 @@ public machine check_product_verdict(
                         false -> lowering_verdict(source, workspace)
                     }
                 }
+            }
+    };
+    outcome
+}
+
+// Stage `Product` Psi columns after `verify_bound_layout_policies` has
+// evaluated user `Layout<T>::plan` machines and copied `record_plans` into
+// `workspace.lowered.record_plans`. Releases extracted wave bodies on success.
+public machine stage_deferred_product_waves(
+    workspace: @mutable |frontend|::Stage06Workspace,
+    terms: u64
+) -> bool8
+    blocks?
+    terminates?
+    reaches |core_wait|::WaitWake + |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match workspace.product_ready || workspace.lowered.machine_count == 0u32 {
+        true -> true,
+        false ->
+            match !workspace.lowered.extracted_waves.sealed {
+                true -> false,
+                false ->
+                    match |frontend|::stage06_scratch_create() {
+                        |frontend|::Stage06ScratchCreateOutcome::Failed -> false,
+                        |frontend|::Stage06ScratchCreateOutcome::Ready { scratch as created } -> {
+                            mutable checker: |frontend|::Stage06Scratch = move created;
+                            let staged: bool8 = blocks? |proof_waves|::stage_product_waves(workspace, @mutable checker, terms);
+                            |frontend|::stage06_scratch_release(move checker);
+                            match staged && workspace.product_ready {
+                                true -> |wave_storage|::release_published_bodies(@mutable workspace.lowered.extracted_waves),
+                                false -> {}
+                            };
+                            staged && workspace.product_ready
+                        }
+                    }
             }
     };
     outcome

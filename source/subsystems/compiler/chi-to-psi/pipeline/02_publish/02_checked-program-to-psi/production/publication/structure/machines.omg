@@ -44,12 +44,18 @@ machine declare_program(
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
     arenas: @mutable |arenas_mod|::Stage07TranslationArenas
 ) -> u8 {
-    let count: u64 = program.machine_count as u64;
+    let subset: bool8 = |arenas_mod|::subset_active(arenas);
+    let total_machines: u64 = program.machine_count as u64;
+    let count: u64 = match subset {
+        true -> arenas.published_to_checked.length,
+        false -> total_machines
+    };
     let base: u64 = workspace.input.machine_count;
     |callbacks|::reset(@mutable arenas.callbacks, entry);
     let outcome: u8 = match {
-        count == 0 -> |publisher|::CANONICAL_PUB_EMPTY,
-        count > program.machines.length || count > arenas.callers.length || count > workspace.input.machines.length -> |publisher|::CANONICAL_PUB_CAPACITY,
+        count == 0 || total_machines == 0 -> |publisher|::CANONICAL_PUB_EMPTY,
+        total_machines > program.machines.length || count > arenas.callers.length || count > workspace.input.machines.length ->
+            |publisher|::CANONICAL_PUB_CAPACITY,
         numbering.base != base || base > workspace.input.machines.length - count -> |publisher|::CANONICAL_PUB_CAPACITY,
         !|callbacks|::bind_summaries(@program.types, program, @mutable arenas.callbacks) -> |publisher|::CANONICAL_PUB_INVALID_OPERAND,
         _ -> {
@@ -94,12 +100,14 @@ machine finish_progress(
     arenas: @|arenas_mod|::Stage07TranslationArenas
 ) -> bool8 {
     let calls: @[|arenas_mod|::CallSite] = |dynamic_buffer|::as_slice::<|arenas_mod|::CallSite>(@arenas.block.calls);
-    record_calls(program, verdict, numbering, workspace, calls, 0)
+    let checked_to_published: @[u64] = |arenas_mod|::checked_to_published_slice(arenas);
+    record_calls(program, verdict, numbering, checked_to_published, workspace, calls, 0)
 
     machine record_calls(
         program: @|lowered_ir|::LoweredProgram,
         verdict: @|checked_verdict|::CheckedProgramVerdict,
         numbering: |machine_order|::Numbering,
+        checked_to_published: @[u64],
         workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
         calls: @[|arenas_mod|::CallSite],
         index: u64
@@ -117,14 +125,15 @@ machine finish_progress(
                     direct_calls: site.ordinal,
                     ..
                 };
-                match |block_state|::record_progress(
+                match |block_state|::record_progress_with_subset(
                         @mutable workspace.input,
                         program,
                         state,
+                        checked_to_published,
                         site.callee,
                         |checked_verdict|::progress_at_global_slot(verdict, site.instruction)
                     ) {
-                    true -> record_calls(program, verdict, numbering, workspace, calls, index + 1),
+                    true -> record_calls(program, verdict, numbering, checked_to_published, workspace, calls, index + 1),
                     false -> false
                 }
             }
@@ -146,11 +155,17 @@ machine translate_wave(
     companion_names: @mutable |build_requests|::CompanionNamePools
 ) -> u8 {
     let count: u64 = program.machine_count as u64;
+    let subset: bool8 = |arenas_mod|::subset_active(arenas);
+    let published_count: u64 = match subset {
+        true -> arenas.published_to_checked.length,
+        false -> count
+    };
 
     let outcome: u8 = match {
-        count == 0 -> |publisher|::CANONICAL_PUB_EMPTY,
-        count > program.machines.length || count > arenas.callers.length || count > workspace.input.machines.length -> |publisher|::CANONICAL_PUB_CAPACITY,
-        first >= end || end > count || numbering.base +| count != workspace.input.machine_count -> |publisher|::CANONICAL_PUB_CAPACITY,
+        count == 0 || published_count == 0 -> |publisher|::CANONICAL_PUB_EMPTY,
+        count > program.machines.length || published_count > arenas.callers.length || published_count > workspace.input.machines.length ->
+            |publisher|::CANONICAL_PUB_CAPACITY,
+        first >= end || end > count || numbering.base +| published_count != workspace.input.machine_count -> |publisher|::CANONICAL_PUB_CAPACITY,
         program.inst_count as u64 > program.insts.length -> |publisher|::CANONICAL_PUB_INVALID_OPERAND,
         !|arenas_mod|::begin_wave(arenas, program.inst_count as u64) -> |publisher|::CANONICAL_PUB_CAPACITY,
         !|scalar_operations|::proved_arithmetic(program, verdict, 0) -> {
@@ -210,7 +225,15 @@ machine translate_wave(
                         true -> status,
                         false -> {
                             let callers_view: @[|call_arguments|::Caller] = |arenas_mod|::callers_slice(arenas);
-                            match bcount > workspace.boundaries.applications.length || end > callers_view.length || first > end {
+                            let caller_first: u64 = match subset {
+                                true -> 0u64,
+                                false -> first
+                            };
+                            let caller_end: u64 = match subset {
+                                true -> published_count,
+                                false -> end
+                            };
+                            match bcount > workspace.boundaries.applications.length || caller_end > callers_view.length || caller_first > caller_end {
                                 true -> |publisher|::CANONICAL_PUB_CAPACITY,
                                 false ->
                                     match |call_arguments|::bind_requirements_with_boundaries(
@@ -219,7 +242,7 @@ machine translate_wave(
                                             numbering,
                                             @workspace.boundaries.applications[..bcount],
                                             @mutable workspace.input,
-                                            @callers_view[first..end]
+                                            @callers_view[caller_first..caller_end]
                                         ) {
                                         true -> |publisher|::CANONICAL_PUB_OK,
                                         false -> |publisher|::CANONICAL_PUB_INVALID_OPERAND
@@ -276,10 +299,10 @@ machine declare_machines(
     terminates by limit - ordinal
 {
     let destination: u64 = workspace.input.machine_count;
-    let machine_slot: u64 = |machine_order|::original(numbering, destination +| 1) -| 1;
+    let machine_slot: u64 = |machine_order|::original_in(numbering, |arenas_mod|::published_to_checked_slice(arenas), destination +| 1) -| 1;
     let outcome: u8 = match {
         ordinal >= limit -> |publisher|::CANONICAL_PUB_OK,
-        machine_slot >= program.machines.length || machine_slot >= limit || ordinal >= arenas.callers.length || destination >= workspace.input.machines.length || destination != numbering.base +| ordinal ->
+        machine_slot >= program.machines.length || machine_slot >= program.machine_count as u64 || ordinal >= arenas.callers.length || destination >= workspace.input.machines.length || destination != numbering.base +| ordinal ->
             |publisher|::CANONICAL_PUB_CAPACITY,
         numbering.base != 0 && (|lowered_ir|::service_row_count(@program.reach, machine_slot) != 0 || |lowered_ir|::service_row_count(@program.entries, machine_slot) != 0) ->
             |publisher|::CANONICAL_PUB_CUSTODY_REFUSED,
@@ -569,14 +592,31 @@ machine translate_machines(
     arenas: @mutable |arenas_mod|::Stage07TranslationArenas,
     companion_names: @mutable |build_requests|::CompanionNamePools
 ) -> u8
-    requires ordinal <= limit && limit <= workspace.input.machines.length
+    requires ordinal <= limit
     terminates by limit - ordinal
 {
-    let destination: u64 = numbering.base +| ordinal;
-    let machine_slot: u64 = |machine_order|::original(numbering, destination +| 1) -| 1;
+    let subset: bool8 = |arenas_mod|::subset_active(arenas);
+    let subset_pub_id: u64 = match subset {
+        true -> |machine_order|::published_in(numbering, |arenas_mod|::checked_to_published_slice(arenas), ordinal +| 1u64),
+        false -> 0u64
+    };
+    let destination: u64 = match subset {
+        true -> subset_pub_id -| 1u64,
+        false -> numbering.base +| ordinal
+    };
+    let machine_slot: u64 = match subset {
+        true -> ordinal,
+        false -> |machine_order|::original(numbering, destination +| 1) -| 1
+    };
+    let caller_slot: u64 = match subset {
+        true -> destination,
+        false -> ordinal
+    };
     let outcome: u8 = match {
         ordinal >= limit -> |publisher|::CANONICAL_PUB_OK,
-        machine_slot >= program.machines.length || machine_slot >= program.machine_count as u64 || ordinal >= arenas.callers.length || destination >= workspace.input.machines.length ->
+        subset && subset_pub_id == 0u64 ->
+            translate_machines(resolved, typed, verdict, program, numbering, ordinal + 1u64, limit, workspace, arenas, companion_names),
+        machine_slot >= program.machines.length || machine_slot >= program.machine_count as u64 || caller_slot >= arenas.callers.length || destination >= workspace.input.machines.length ->
             |publisher|::CANONICAL_PUB_CAPACITY,
         numbering.base != 0 && (|lowered_ir|::service_row_count(@program.reach, machine_slot) != 0 || |lowered_ir|::service_row_count(@program.entries, machine_slot) != 0) ->
             |publisher|::CANONICAL_PUB_CUSTODY_REFUSED,
@@ -823,7 +863,7 @@ machine translate_machines(
                                                             workspace.input.machines[destination].contract_ensure_count = emitted_contract.ensure_count;
                                                             |arenas_mod|::set_caller(
                                                                 arenas,
-                                                                ordinal,
+                                                                caller_slot,
                                                                 |call_arguments|::Caller {
                                                                     first: initial_state.first_op,
                                                                     end: workspace.input.op_count,

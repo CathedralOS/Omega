@@ -173,9 +173,9 @@ machine validate_fixed_array(
                                         false -> |decl_tags|::ACCESS_OWNED
                                     };
                                     home && (unrestricted || |canon|::affine_record_array(array, element)) && result.qual_count == 0 && result.proj_qual_count == 0
-                                        && array.array_length == count && (element.shape_tag == |stype|::TAG_RECORD_PACKED || element.shape_tag == |stype|::TAG_SUM
-                                        || element.shape_tag == |stype|::TAG_FIXED_ARRAY || borrowed_byte_element) && !element.owns_linear_claim
-                                        && element.no_code_affine_cleanup && element.descriptor_cleanup && structural_elements(
+                                        && array.array_length == count && (element.shape_tag == |stype|::TAG_RECORD_PACKED || element.shape_tag == |stype|::TAG_RECORD_TARGET_LAYOUT
+                                        || element.shape_tag == |stype|::TAG_SUM || element.shape_tag == |stype|::TAG_FIXED_ARRAY || borrowed_byte_element)
+                                        && !element.owns_linear_claim && element.no_code_affine_cleanup && element.descriptor_cleanup && structural_elements(
                                         input,
                                         owner,
                                         first_operation_index,

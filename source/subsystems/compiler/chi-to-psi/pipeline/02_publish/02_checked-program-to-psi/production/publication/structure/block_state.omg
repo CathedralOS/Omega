@@ -43,24 +43,31 @@ machine record_progress(
     emitted_callee: u64,
     site: |checked_verdict|::ProgressCall
 ) -> bool8 {
+    let empty_map: [u64; 0] = [];
+    record_progress_with_subset(input, program, state, @empty_map[..], emitted_callee, site)
+}
+
+machine record_progress_with_subset(
+    input: @mutable |canonical_publish|::CanonicalPublishInput,
+    program: @|lowered_ir|::LoweredProgram,
+    state: MachineBlockState,
+    checked_to_published: @[u64],
+    emitted_callee: u64,
+    site: |checked_verdict|::ProgressCall
+) -> bool8 {
     let numbering: |machine_order|::Numbering = state.numbering;
     let caller: u64 = site.caller as u64;
     let callee: u64 = site.callee as u64;
     let component: u64 = site.component as u64;
+    let published_caller: u64 = |machine_order|::published_in(numbering, checked_to_published, caller);
+    let published_component: u64 = |machine_order|::published_in(numbering, checked_to_published, component);
+    let published_callee: u64 = |machine_order|::published_in(numbering, checked_to_published, callee);
     let outcome: bool8 = match {
         component == 0 -> true,
-        component > program.machine_count as u64 || caller == 0 || caller > program.machine_meta.length || |machine_order|::published(numbering, caller) != state.machine_id ->
+        component > program.machine_count as u64 || caller == 0 || caller > program.machine_meta.length || published_caller != state.machine_id -> false,
+        callee == 0 || callee > program.machine_count as u64 || published_component == 0u64 || published_callee == 0u64 || |lowered_ir|::progress_at(program, caller - 1).may_diverge ->
             false,
-        callee == 0 || callee > program.machine_count as u64 || |lowered_ir|::progress_at(program, caller - 1).may_diverge -> false,
-        _ ->
-            |canonical_publish|::record_deferred_progress(
-                input,
-                |machine_order|::published(numbering, component),
-                state.machine_id,
-                state.direct_calls,
-                emitted_callee,
-                |machine_order|::published(numbering, callee)
-            )
+        _ -> |canonical_publish|::record_deferred_progress(input, published_component, state.machine_id, state.direct_calls, emitted_callee, published_callee)
     };
     outcome
 }

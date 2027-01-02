@@ -2466,7 +2466,7 @@ public machine emit(
 ) -> EmittedContract {
     let invalid: EmittedContract = EmittedContract { .. };
     let first_ens: u64 = input.contract_ensure_count;
-    let destination: u64 = |machine_order|::published(numbering, machine_slot +| 1u64) -| 1u64;
+    let destination: u64 = |machine_order|::published_in(numbering, |arenas_mod|::checked_to_published_slice(arenas), machine_slot +| 1u64) -| 1u64;
     let span_fits_u32: bool8 = first_extension <= 4294967295u64 && block_ext_count <= 4294967295u64 && first_place <= 4294967295u64 && place_count <= 4294967295u64;
     let stage06_proved: bool8 = machine_slot < verdict.checked_machine_count as u64 && verdict.unproved_obligations == 0u64;
     let outcome: EmittedContract = match destination >= input.machines.length || !span_fits_u32 {

@@ -1362,6 +1362,18 @@ public machine verify_published_unsafe_services(
     service_owner_symbols: @[u32],
     input: @|codec|::CanonicalPublishInput
 ) -> UnsafeAdmissionStatus {
+    let empty_subset: [u64; 0] = [];
+    verify_published_unsafe_services_with_subset(resolved, proof, numbering, @empty_subset[..], service_owner_symbols, input)
+}
+
+public machine verify_published_unsafe_services_with_subset(
+    resolved: @|symbols|::Publication,
+    proof: @|verdict|::CheckedProgramVerdict,
+    numbering: |order|::Numbering,
+    published_to_checked: @[u64],
+    service_owner_symbols: @[u32],
+    input: @|codec|::CanonicalPublishInput
+) -> UnsafeAdmissionStatus {
     let machine_count: u64 = input.machine_count;
     let service_count: u64 = input.service_count;
     let basic_valid: bool8 = |verdict|::is_admitted(proof) && machine_count > 0u64 && machine_count <= input.machines.length && (proof.machine_unsafe_atoms_count as u64) >= machine_count
@@ -1375,7 +1387,7 @@ public machine verify_published_unsafe_services(
                 !catalog.valid && catalog.missing_parent_service_id != 0u64 ->
                     UnsafeAdmissionStatus::MissingPublishedUnsafeParent { service_id: catalog.missing_parent_service_id },
                 !catalog.valid -> UnsafeAdmissionStatus::ConflictingCoreUnsafeService { service_id: catalog.conflicting_service_id },
-                _ -> verify_machines_unsafe_reach(proof, numbering, @catalog, input, 0u64, machine_count)
+                _ -> verify_machines_unsafe_reach(proof, numbering, published_to_checked, @catalog, input, 0u64, machine_count)
             }
         }
     };
@@ -1585,6 +1597,7 @@ public machine verify_published_unsafe_services(
     machine verify_machines_unsafe_reach(
         proof: @|verdict|::CheckedProgramVerdict,
         numbering: |order|::Numbering,
+        published_to_checked: @[u64],
         catalog: @CoreUnsafeCatalog,
         input: @|codec|::CanonicalPublishInput,
         published_slot: u64,
@@ -1596,7 +1609,7 @@ public machine verify_published_unsafe_services(
         let outcome: UnsafeAdmissionStatus = match published_slot == machine_count {
             true -> UnsafeAdmissionStatus::Admitted,
             false -> {
-                let original_id: u64 = |order|::original(numbering, published_slot + 1u64);
+                let original_id: u64 = |order|::original_in(numbering, published_to_checked, published_slot + 1u64);
                 let original_slot: u64 = original_id -| 1u64;
                 match original_id == 0u64 || original_slot >= (proof.machine_unsafe_atoms_count as u64) {
                     true -> UnsafeAdmissionStatus::VerdictNotAdmitted,
@@ -1609,7 +1622,16 @@ public machine verify_published_unsafe_services(
                                 let missing_bits: u8 = missing_machine_atoms(catalog, input, input.machines[published_slot], transitive_bits, 0u64, 0u8);
                                 match missing_bits != 0u8 {
                                     true -> UnsafeAdmissionStatus::MissingPublishedUnsafeService { missing_atoms: missing_bits, machine_slot: published_slot },
-                                    false -> verify_machines_unsafe_reach(proof, numbering, catalog, input, published_slot + 1u64, machine_count)
+                                    false ->
+                                        verify_machines_unsafe_reach(
+                                            proof,
+                                            numbering,
+                                            published_to_checked,
+                                            catalog,
+                                            input,
+                                            published_slot + 1u64,
+                                            machine_count
+                                        )
                                 }
                             }
                         }
@@ -1675,6 +1697,37 @@ public machine admit_publication_unsafe_policy(
     service_owner_symbols: @[u32],
     input: @|codec|::CanonicalPublishInput
 ) -> UnsafeAdmissionResult {
+    let empty_subset: [u64; 0] = [];
+    admit_publication_unsafe_policy_with_subset(
+        resolved,
+        proof,
+        numbering,
+        @empty_subset[..],
+        entry_machine_slot,
+        is_build_execution,
+        companions,
+        product_enabled_atoms,
+        dependency_edge_allowed_atoms,
+        is_dependency_crossing,
+        service_owner_symbols,
+        input
+    )
+}
+
+public machine admit_publication_unsafe_policy_with_subset(
+    resolved: @|symbols|::Publication,
+    proof: @|verdict|::CheckedProgramVerdict,
+    numbering: |order|::Numbering,
+    published_to_checked: @[u64],
+    entry_machine_slot: u64,
+    is_build_execution: bool8,
+    companions: @Companions,
+    product_enabled_atoms: u8,
+    dependency_edge_allowed_atoms: u8,
+    is_dependency_crossing: bool8,
+    service_owner_symbols: @[u32],
+    input: @|codec|::CanonicalPublishInput
+) -> UnsafeAdmissionResult {
     let policy_result: UnsafeAdmissionResult = match is_build_execution {
         true -> admit_build_unsafe_execution(proof, entry_machine_slot, companions),
         false -> admit_product_unsafe_atoms(proof, entry_machine_slot, product_enabled_atoms, dependency_edge_allowed_atoms, is_dependency_crossing)
@@ -1682,7 +1735,14 @@ public machine admit_publication_unsafe_policy(
     let outcome: UnsafeAdmissionResult = match policy_result.status in UnsafeAdmissionStatus::Admitted {
         false -> policy_result,
         true -> {
-            let service_status: UnsafeAdmissionStatus = verify_published_unsafe_services(resolved, proof, numbering, service_owner_symbols, input);
+            let service_status: UnsafeAdmissionStatus = verify_published_unsafe_services_with_subset(
+                resolved,
+                proof,
+                numbering,
+                published_to_checked,
+                service_owner_symbols,
+                input
+            );
             UnsafeAdmissionResult { status: service_status, audit: policy_result.audit }
         }
     };

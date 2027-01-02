@@ -719,7 +719,7 @@ public machine emit_select_machine(
     let sig_id: u32 = |callbacks|::signature(typed, type_id);
     let target_symbol: u64 = instruction.arg_b as u64;
     let target_original: u64 = |lowered_ir|::find_machine_by_spec(program, instruction.arg_a) as u64;
-    let published_target: u64 = |machine_order|::published(state.numbering, target_original);
+    let published_target: u64 = |machine_order|::published_in(state.numbering, |arenas_mod|::checked_to_published_slice(arenas), target_original);
     let valid_ref: bool8 = instruction.op == |lowered_ir|::OP_MACHINE_VALUE && instruction.selection == 0u32 && instruction.imm_u64 == 0u64 && sig_id != 0u32
         && target_original != 0u64 && target_original <= program.machines.length && |lowered_ir|::machines_at(program, target_original - 1u64).sym_id == instruction.arg_b
         && target_symbol != 0u64 && target_symbol <= typed.sym_types.length && |typed_table|::sym_type_at(typed, target_symbol - 1u64) == sig_id
@@ -823,7 +823,7 @@ public machine emit_dynamic_indirect_call(
         true -> invalid,
         false -> {
             let contract_row: |canonical_publish|::PublishedCallableContract = workspace.input.callable_contracts[contract_id - 1u64];
-            let owner: u64 = |machine_order|::original(state.numbering, state.machine_id);
+            let owner: u64 = |machine_order|::original_in(state.numbering, |arenas_mod|::published_to_checked_slice(arenas), state.machine_id);
             let allowed_crashes: |crash_routes|::DeclaredCrashes = |crash_routes|::declared_crashes(
                 program,
                 owner,

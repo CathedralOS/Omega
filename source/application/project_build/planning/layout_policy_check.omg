@@ -18,6 +18,7 @@ use {checked_program}/checked_program_verdict.omg as verdict;
 use {compiler_foundation}/semantic-records/storage/record_layouts.omg;
 use {compiler_source_to_chi}/source_to_chi_envelope.omg as frontend;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
+use {lowered_program_names}/publication_facts.omg as pub_facts;
 use {omega}/language/core/memory/layout.omg;
 use {omega}/language/core/types/option.omg as core_option;
 use {omega_interpreter}/engine.omg as interp_engine;
@@ -147,6 +148,66 @@ machine has_pending_layout_policies_storage(
 ) -> bool8 {
     let plans_view: |record_layouts|::PlansView = |prepared_table|::record_plans_view(plans);
     has_pending_layout_policies(resolved, typed, @plans_view, target_name, type_index, remaining)
+}
+
+public machine has_pending_user_layout_policies(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    plans: @|prepared_table|::RecordPlans
+) -> bool8 {
+    |symbols|::is_ok(resolved) && |typed_table|::is_ok(typed) && has_pending_layout_policies_storage(
+        resolved,
+        typed,
+        plans,
+        0u32,
+        1u64,
+        typed.pool.count as u64
+    )
+}
+
+machine sync_publication_names(
+    source: @|symbols|::NamePool,
+    destination: @mutable |pub_facts|::NamePool
+) -> bool8
+    reaches |vmem|::OsPageMemory
+{
+    let src_count: u64 = source.count as u64;
+    let dst_count: u64 = destination.count as u64;
+    let outcome: bool8 = match {
+        dst_count > src_count -> false,
+        dst_count == src_count -> true,
+        _ -> copy_tail(source, destination, dst_count, src_count - dst_count)
+    };
+    outcome
+
+    machine copy_tail(
+        source: @|symbols|::NamePool,
+        destination: @mutable |pub_facts|::NamePool,
+        copied: u64,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+        reaches |vmem|::OsPageMemory
+    {
+        let outcome: bool8 = match remaining == 0u64 {
+            true -> true,
+            false -> {
+                let next_id: u64 = copied +| 1u64;
+                match next_id > 4294967295u64 {
+                    true -> false,
+                    false -> {
+                        let text: @[u8] = |symbols|::name_path(source, next_id as u32);
+                        let interned: u32 = |pub_facts|::intern_name(destination, text);
+                        match interned == (next_id as u32) {
+                            false -> false,
+                            true -> copy_tail(source, destination, next_id, remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
 }
 
 // Register monomorphic specializations for every user `LayoutStorage<T, Policy>`
@@ -614,7 +675,8 @@ public machine verify_bound_layout_policies(
                     false -> loop_res,
                     true -> {
                         let source_plans: |record_layouts|::PlansView = |prepared_table|::record_plans_view(@workspace.prepared.record_plans);
-                        match |lowered_ir|::record_plans_copy_from(@mutable workspace.lowered.record_plans, @source_plans) {
+                        let names_synced: bool8 = sync_publication_names(@workspace.resolved.names, @mutable workspace.lowered.types.publication.names);
+                        match names_synced && |lowered_ir|::record_plans_copy_from(@mutable workspace.lowered.record_plans, @source_plans) {
                             true -> loop_res,
                             false -> cap_err
                         }
@@ -630,7 +692,7 @@ public machine verify_bound_layout_policies(
     machine publish_growing(
         record: u32,
         target: u8,
-        workspace: @|frontend|::Stage06Workspace,
+        workspace: @mutable |frontend|::Stage06Workspace,
         pub_ws: @mutable |frontend|::ApplicationPublicationWorkspace,
         artifact_buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
         remaining_doublings: u64
@@ -1276,10 +1338,18 @@ public machine format_layout_policy_check_error(
                 _ -> "layout policy verification failed"
             };
             let p6: u64 = append_diag_bytes(reason, output, p5);
-            let p7: u64 = match outcome.validation_error != 0u8 {
+            let p6b: u64 = match outcome.status == LAYOUT_CHECK_ERR_PUBLISH_FAILED && outcome.detail_code != 0u64 {
                 false -> p6,
                 true -> {
-                    let a: u64 = append_diag_bytes(" (error=", output, p6);
+                    let a: u64 = append_diag_bytes(" (code=", output, p6);
+                    let b: u64 = append_diag_u64(outcome.detail_code, output, a);
+                    append_diag_bytes(")", output, b)
+                }
+            };
+            let p7: u64 = match outcome.validation_error != 0u8 {
+                false -> p6b,
+                true -> {
+                    let a: u64 = append_diag_bytes(" (error=", output, p6b);
                     let b: u64 = append_diag_u64(outcome.validation_error as u64, output, a);
                     append_diag_bytes(")", output, b)
                 }

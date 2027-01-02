@@ -20,6 +20,7 @@ use production/publication/structure/machines.omg;
 use production/publication/translation_arenas.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use production/machines/machine_order.omg;
+use production/machines/reachable_closure.omg;
 use production/native_selections.omg;
 use production/boundary_calls.omg;
 use production/build_requests.omg;
@@ -100,7 +101,7 @@ public machine refusal_status(
     }
 }
 
-const MIN_PSIART_OUTPUT_BYTES: u64 = 64u64;
+public const MIN_PSIART_OUTPUT_BYTES: u64 = 64u64;
 const VOCABULARY_MARKER_V4: u16 = 143u16;
 
 public data CanonicalPsiPublishResult [copy] {
@@ -1382,22 +1383,243 @@ public machine publish_layout_policy_callable(
                 },
                 false -> {}
             };
-            publish_selected_arena(
-                resolved,
-                typed,
-                program,
-                verdict,
-                @custody,
-                machine_id as u64,
-                |typed_table|::TYPE_NONE,
-                CallablePurpose::Module,
-                frozen,
-                arena,
-                output
-            )
+            match frozen {
+                OptionalPublishArena::Present { .. } ->
+                    publish_selected_arena(
+                        resolved,
+                        typed,
+                        program,
+                        verdict,
+                        @custody,
+                        machine_id as u64,
+                        |typed_table|::TYPE_NONE,
+                        CallablePurpose::Module,
+                        frozen,
+                        arena,
+                        output
+                    ),
+                OptionalPublishArena::Absent -> publish_layout_policy_closure(program, verdict, @custody, machine_id as u64, arena, output)
+            }
         }
     };
     outcome
+}
+
+machine publish_layout_policy_closure(
+    program: @|lowered_ir|::LoweredProgram,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    custody: @CanonicalPublicationCustody,
+    checked_entry: u64,
+    arena: @mutable CanonicalPublishArena,
+    output: @mutable [u8]
+) -> CanonicalPsiCustodyPublishResult
+    reaches |vmem|::OsPageMemory
+{
+    let machine_count: u64 = program.machine_count as u64;
+    let single_wave_ready: bool8 = program.wave_start == 0u32 && (program.wave_end == 0u32 || program.wave_end == program.machine_count) && (!program.summarized
+        || program.total_instructions == (program.inst_count as u64));
+    let outcome: CanonicalPsiCustodyPublishResult = match {
+        !|checked_verdict|::is_admitted(verdict) || verdict.checked_machine_count != program.machine_count || verdict.unproved_obligations != 0u64 -> {
+            arena.diagnostic_step = 18u8;
+            arena.diagnostic_code = CANONICAL_PUB_NOT_ADMITTED;
+            failed_custody_result(CANONICAL_PUB_NOT_ADMITTED, 0u64, 0u64)
+        },
+        !|lowered_ir|::is_ok(program) -> {
+            arena.diagnostic_step = 19u8;
+            arena.diagnostic_code = CANONICAL_PUB_LOWERING_REFUSED;
+            failed_custody_result(CANONICAL_PUB_LOWERING_REFUSED, 0u64, 0u64)
+        },
+        !validate_publication_custody(custody) -> {
+            arena.diagnostic_step = 20u8;
+            arena.diagnostic_code = CANONICAL_PUB_CUSTODY_REFUSED;
+            failed_custody_result(CANONICAL_PUB_CUSTODY_REFUSED, 0u64, 0u64)
+        },
+        program_size_status(machine_count) != CANONICAL_PUB_OK -> {
+            let size: u8 = program_size_status(machine_count);
+            arena.diagnostic_step = 21u8;
+            arena.diagnostic_code = size;
+            failed_custody_result(size, 0u64, 0u64)
+        },
+        output.length < MIN_PSIART_OUTPUT_BYTES -> {
+            arena.diagnostic_step = 22u8;
+            arena.diagnostic_code = CANONICAL_PUB_BUFFER_TOO_SMALL;
+            failed_custody_result(CANONICAL_PUB_BUFFER_TOO_SMALL, 0u64, machine_count)
+        },
+        !single_wave_ready -> {
+            arena.diagnostic_step = 1u8;
+            arena.diagnostic_code = CANONICAL_PUB_INVALID_CFG;
+            failed_custody_result(CANONICAL_PUB_INVALID_CFG, 0u64, 0u64)
+        },
+        _ -> with_closure_buffers(program, verdict, custody, checked_entry, machine_count, arena, output)
+    };
+    outcome
+
+    machine with_closure_buffers(
+        program: @|lowered_ir|::LoweredProgram,
+        verdict: @|checked_verdict|::CheckedProgramVerdict,
+        custody: @CanonicalPublicationCustody,
+        checked_entry: u64,
+        machine_count: u64,
+        arena: @mutable CanonicalPublishArena,
+        output: @mutable [u8]
+    ) -> CanonicalPsiCustodyPublishResult
+        reaches |vmem|::OsPageMemory
+    {
+        let outcome: CanonicalPsiCustodyPublishResult = match |dynamic_buffer|::allocate_zeroed::<u64>(machine_count) {
+            |dynamic_buffer|::CreateOutcome::<u64>::Failed -> failed_custody_result(CANONICAL_PUB_CAPACITY, 0u64, 0u64),
+            |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as c2p_owned } -> {
+                mutable c2p_buf: |dynamic_buffer|::DynamicBuffer<u64> = move c2p_owned;
+                let res: CanonicalPsiCustodyPublishResult = with_p2c_buffer(
+                    program,
+                    verdict,
+                    custody,
+                    checked_entry,
+                    machine_count,
+                    @mutable c2p_buf,
+                    arena,
+                    output
+                );
+                |dynamic_buffer|::release::<u64>(move c2p_buf);
+                res
+            }
+        };
+        outcome
+    }
+
+    machine with_p2c_buffer(
+        program: @|lowered_ir|::LoweredProgram,
+        verdict: @|checked_verdict|::CheckedProgramVerdict,
+        custody: @CanonicalPublicationCustody,
+        checked_entry: u64,
+        machine_count: u64,
+        c2p_buf: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        arena: @mutable CanonicalPublishArena,
+        output: @mutable [u8]
+    ) -> CanonicalPsiCustodyPublishResult
+        reaches |vmem|::OsPageMemory
+    {
+        let outcome: CanonicalPsiCustodyPublishResult = match |dynamic_buffer|::allocate_zeroed::<u64>(machine_count) {
+            |dynamic_buffer|::CreateOutcome::<u64>::Failed -> failed_custody_result(CANONICAL_PUB_CAPACITY, 0u64, 0u64),
+            |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as p2c_owned } -> {
+                mutable p2c_buf: |dynamic_buffer|::DynamicBuffer<u64> = move p2c_owned;
+                let closure_count: u64 = |reachable_closure|::compute_single_wave_closure(
+                    program,
+                    checked_entry,
+                    |dynamic_buffer|::as_mut_slice::<u64>(c2p_buf),
+                    |dynamic_buffer|::as_mut_slice::<u64>(@mutable p2c_buf)
+                );
+                let c2p_slice: @[u64] = |dynamic_buffer|::as_slice::<u64>(@$c2p_buf);
+                let p2c_all: @[u64] = |dynamic_buffer|::as_slice::<u64>(@p2c_buf);
+                let res: CanonicalPsiCustodyPublishResult = match closure_count == 0u64 || closure_count > p2c_all.length || !|reachable_closure|::closure_is_pure_reaches_none(
+                        program,
+                        @p2c_all[..closure_count]
+                    ) {
+                    true -> failed_custody_result(CANONICAL_PUB_CUSTODY_REFUSED, 0u64, 0u64),
+                    false -> with_closure_names(program, verdict, custody, checked_entry, c2p_slice, @p2c_all[..closure_count], arena, output)
+                };
+                |dynamic_buffer|::release::<u64>(move p2c_buf);
+                res
+            }
+        };
+        outcome
+    }
+
+    machine with_closure_names(
+        program: @|lowered_ir|::LoweredProgram,
+        verdict: @|checked_verdict|::CheckedProgramVerdict,
+        custody: @CanonicalPublicationCustody,
+        checked_entry: u64,
+        checked_to_published: @[u64],
+        published_to_checked: @[u64],
+        arena: @mutable CanonicalPublishArena,
+        output: @mutable [u8]
+    ) -> CanonicalPsiCustodyPublishResult
+        reaches |vmem|::OsPageMemory
+    {
+        let outcome: CanonicalPsiCustodyPublishResult = match |build_requests|::companion_name_pools_create() {
+            |build_requests|::CompanionNamePoolsOutcome::Failed -> failed_custody_result(CANONICAL_PUB_CAPACITY, 0u64, 0u64),
+            |build_requests|::CompanionNamePoolsOutcome::Ok { pools as names_owned } -> {
+                mutable active_names: |build_requests|::CompanionNamePools = move names_owned;
+                let staged: CanonicalPsiPublishResult = try_stage_closure(
+                    program,
+                    verdict,
+                    custody,
+                    checked_entry,
+                    checked_to_published,
+                    published_to_checked,
+                    arena,
+                    @mutable active_names,
+                    0u64
+                );
+                |build_requests|::companion_name_pools_release(move active_names);
+                match staged.ok {
+                    false -> failed_custody_result(staged.error_code, staged.entry_machine_id, staged.machine_count),
+                    true -> {
+                        arena.application_target = 0u32;
+                        seal_publication(custody, CallablePurpose::Module, staged.entry_machine_id, staged.machine_count, arena, output)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine try_stage_closure(
+        program: @|lowered_ir|::LoweredProgram,
+        verdict: @|checked_verdict|::CheckedProgramVerdict,
+        custody: @CanonicalPublicationCustody,
+        checked_entry: u64,
+        checked_to_published: @[u64],
+        published_to_checked: @[u64],
+        arena: @mutable CanonicalPublishArena,
+        companion_names: @mutable |build_requests|::CompanionNamePools,
+        scale_shift: u64
+    ) -> CanonicalPsiPublishResult
+        requires scale_shift <= 6u64
+        terminates by 6u64 - scale_shift
+        reaches |vmem|::OsPageMemory
+    {
+        let empty_st: |publish_arena|::InputScalarState = |publish_arena|::InputScalarState { .. };
+        let in_sz: |publish_arena|::InputSizing = |publish_arena|::sizing_for_program(@empty_st, program, scale_shift);
+        let ensured: bool8 = |publish_arena|::ensure_input_arena(@mutable arena.input, @mutable arena.aux, @in_sz);
+        let result: CanonicalPsiPublishResult = match ensured {
+            false -> failed_publish_result(CANONICAL_PUB_CAPACITY, 0u64, 0u64),
+            true ->
+                match begin_closure_waves(program, custody, checked_entry, checked_to_published, published_to_checked, arena) {
+                    WaveStart::Refused { status } -> failed_publish_result(status, 0u64, 0u64),
+                    WaveStart::Ready { stream } -> {
+                        mutable active: WaveStream = move stream;
+                        let status: u8 = append_wave(program, verdict, custody, arena, @mutable active, companion_names);
+                        match status == CANONICAL_PUB_OK {
+                            true -> finish_waves(program, verdict, custody, arena, move active),
+                            false -> {
+                                release_waves(move active);
+                                failed_publish_result(status, 0u64, 0u64)
+                            }
+                        }
+                    }
+                }
+        };
+        let final_outcome: CanonicalPsiPublishResult = match !result.ok && (result.error_code == CANONICAL_PUB_CAPACITY || arena.input.state.exhausted)
+                && scale_shift < 6u64 {
+            true -> {
+                |build_requests|::companion_name_pools_clear(companion_names);
+                try_stage_closure(
+                    program,
+                    verdict,
+                    custody,
+                    checked_entry,
+                    checked_to_published,
+                    published_to_checked,
+                    arena,
+                    companion_names,
+                    scale_shift + 1u64
+                )
+            },
+            false -> result
+        };
+        final_outcome
+    }
 }
 
 // Imported tests need not have an application-visible name. Rejoin the
@@ -2091,7 +2313,63 @@ public machine begin_waves(
 ) -> WaveStart
     reaches |vmem|::OsPageMemory
 {
-    try_begin(program, custody, checked_entry, receiver_type, purpose, arena, 0u64)
+    let empty_subset: [u64; 0] = [];
+    begin_waves_with_subset(program, custody, checked_entry, receiver_type, purpose, @empty_subset[..], @empty_subset[..], false, arena)
+}
+
+public machine collect_wave_closure(
+    program: @|lowered_ir|::LoweredProgram,
+    checked_to_published: @mutable [u64],
+    published_to_checked: @mutable [u64],
+    count: @mutable u64
+) -> bool8 {
+    |reachable_closure|::collect_wave_closure(program, checked_to_published, published_to_checked, count)
+}
+
+public machine closure_is_pure_reaches_none(
+    program: @|lowered_ir|::LoweredProgram,
+    published_to_checked: @[u64]
+) -> bool8 {
+    |reachable_closure|::closure_is_pure_reaches_none(program, published_to_checked)
+}
+
+public machine begin_closure_waves(
+    program: @|lowered_ir|::LoweredProgram,
+    custody: @CanonicalPublicationCustody,
+    checked_entry: u64,
+    checked_to_published: @[u64],
+    published_to_checked: @[u64],
+    arena: @mutable CanonicalPublishArena
+) -> WaveStart
+    reaches |vmem|::OsPageMemory
+{
+    begin_waves_with_subset(
+        program,
+        custody,
+        checked_entry,
+        |typed_table|::TYPE_NONE,
+        CallablePurpose::Module,
+        checked_to_published,
+        published_to_checked,
+        true,
+        arena
+    )
+}
+
+machine begin_waves_with_subset(
+    program: @|lowered_ir|::LoweredProgram,
+    custody: @CanonicalPublicationCustody,
+    checked_entry: u64,
+    receiver_type: u32,
+    purpose: CallablePurpose,
+    checked_to_published: @[u64],
+    published_to_checked: @[u64],
+    require_closure_subset: bool8,
+    arena: @mutable CanonicalPublishArena
+) -> WaveStart
+    reaches |vmem|::OsPageMemory
+{
+    try_begin(program, custody, checked_entry, receiver_type, purpose, checked_to_published, published_to_checked, require_closure_subset, arena, 0u64)
 
     machine try_begin(
         program: @|lowered_ir|::LoweredProgram,
@@ -2099,6 +2377,9 @@ public machine begin_waves(
         checked_entry: u64,
         receiver_type: u32,
         purpose: CallablePurpose,
+        checked_to_published: @[u64],
+        published_to_checked: @[u64],
+        require_closure_subset: bool8,
         arena: @mutable CanonicalPublishArena,
         scale_shift: u64
     ) -> WaveStart
@@ -2122,13 +2403,35 @@ public machine begin_waves(
                 WaveStart::Refused { status: CANONICAL_PUB_CAPACITY }
             },
             true -> {
-                let { result as started, snap } = run_begin(program, custody, checked_entry, receiver_type, purpose, arena);
+                let { result as started, snap } = run_begin(
+                    program,
+                    custody,
+                    checked_entry,
+                    receiver_type,
+                    purpose,
+                    checked_to_published,
+                    published_to_checked,
+                    require_closure_subset,
+                    arena
+                );
                 apply_workspace_snapshot(arena, @snap);
                 match move started {
                     WaveStart::Ready { stream } -> WaveStart::Ready { stream: move stream },
                     WaveStart::Refused { status } ->
                         match (status == CANONICAL_PUB_CAPACITY || arena.input.state.exhausted) && scale_shift < 6u64 {
-                            true -> try_begin(program, custody, checked_entry, receiver_type, purpose, arena, scale_shift + 1u64),
+                            true ->
+                                try_begin(
+                                    program,
+                                    custody,
+                                    checked_entry,
+                                    receiver_type,
+                                    purpose,
+                                    checked_to_published,
+                                    published_to_checked,
+                                    require_closure_subset,
+                                    arena,
+                                    scale_shift + 1u64
+                                ),
                             false -> WaveStart::Refused { status: status }
                         }
                 }
@@ -2143,12 +2446,25 @@ public machine begin_waves(
         checked_entry: u64,
         receiver_type: u32,
         purpose: CallablePurpose,
+        checked_to_published: @[u64],
+        published_to_checked: @[u64],
+        require_closure_subset: bool8,
         arena: @mutable CanonicalPublishArena
     ) -> WaveStartSnap
         reaches |vmem|::OsPageMemory
     {
         mutable ws: CanonicalPsiPublishWorkspace = bind_workspace(arena);
-        let res: WaveStart = begin_waves_in(program, custody, checked_entry, receiver_type, purpose, @mutable ws);
+        let res: WaveStart = begin_waves_in(
+            program,
+            custody,
+            checked_entry,
+            receiver_type,
+            purpose,
+            checked_to_published,
+            published_to_checked,
+            require_closure_subset,
+            @mutable ws
+        );
         WaveStartSnap { result: move res, snap: snapshot_workspace(@ws) }
     }
 }
@@ -2159,6 +2475,9 @@ machine begin_waves_in(
     checked_entry: u64,
     receiver_type: u32,
     purpose: CallablePurpose,
+    checked_to_published: @[u64],
+    published_to_checked: @[u64],
+    require_closure_subset: bool8,
     workspace: @mutable CanonicalPsiPublishWorkspace
 ) -> WaveStart
     reaches |vmem|::OsPageMemory
@@ -2170,7 +2489,7 @@ machine begin_waves_in(
         CallablePurpose::Application -> 0
     };
     let numbering: |machine_order|::Numbering = |machine_order|::Numbering { first: first, .. };
-    let entry_id: u64 = |machine_order|::published(numbering, checked_entry);
+    let entry_id: u64 = |machine_order|::published_in(numbering, checked_to_published, checked_entry);
     let machine_count: u64 = program.machine_count as u64;
     let size: u8 = program_size_status(machine_count);
     |canonical_publish|::reset_publish_input(@mutable workspace.input);
@@ -2194,6 +2513,8 @@ machine begin_waves_in(
     let status: u8 = match {
         !|lowered_ir|::is_ok(program) -> CANONICAL_PUB_LOWERING_REFUSED,
         !validate_publication_custody(custody) -> CANONICAL_PUB_CUSTODY_REFUSED,
+        require_closure_subset && (published_to_checked.length == 0u64 || checked_to_published.length != machine_count || !|reachable_closure|::closure_is_pure_reaches_none(program, published_to_checked)) ->
+            CANONICAL_PUB_CUSTODY_REFUSED,
         size != CANONICAL_PUB_OK -> size,
         purpose in CallablePurpose::Product && (checked_entry != 0 || receiver_type != |typed_table|::TYPE_NONE || custody.selections in SelectionOwner::Bound) ->
             CANONICAL_PUB_INVALID_ENTRY,
@@ -2213,7 +2534,18 @@ machine begin_waves_in(
                 },
                 false -> {}
             };
-            open_stream(program, custody, checked_entry, receiver_type, purpose, workspace, numbering, Admission::Unbound)
+            open_stream_with_subset(
+                program,
+                custody,
+                checked_entry,
+                receiver_type,
+                purpose,
+                checked_to_published,
+                published_to_checked,
+                workspace,
+                numbering,
+                Admission::Unbound
+            )
         }
     };
     outcome
@@ -2229,24 +2561,53 @@ machine open_stream(
     numbering: |machine_order|::Numbering,
     application: Admission
 ) -> WaveStart {
-    let entry_id: u64 = |machine_order|::published(numbering, checked_entry);
-    let machine_count: u64 = program.machine_count as u64;
+    let empty_subset: [u64; 0] = [];
+    open_stream_with_subset(program, custody, checked_entry, receiver_type, purpose, @empty_subset[..], @empty_subset[..], workspace, numbering, application)
+}
+
+machine open_stream_with_subset(
+    program: @|lowered_ir|::LoweredProgram,
+    custody: @CanonicalPublicationCustody,
+    checked_entry: u64,
+    receiver_type: u32,
+    purpose: CallablePurpose,
+    checked_to_published: @[u64],
+    published_to_checked: @[u64],
+    workspace: @mutable CanonicalPsiPublishWorkspace,
+    numbering: |machine_order|::Numbering,
+    application: Admission
+) -> WaveStart {
+    let subset: bool8 = published_to_checked.length > 0u64;
+    let entry_id: u64 = |machine_order|::published_in(numbering, checked_to_published, checked_entry);
+    let machine_count: u64 = match subset {
+        true -> published_to_checked.length,
+        false -> program.machine_count as u64
+    };
     let outcome: WaveStart = match |translation_arenas|::create(
             0,
             program.local_count as u64,
             program.types.pool.count as u64,
-            machine_count,
+            program.machine_count as u64,
             max_machine_blocks_in_program(program),
             workspace.input.structural_places.length
         ) {
         |translation_arenas|::TranslationArenasCreateOutcome::Failed -> WaveStart::Refused { status: CANONICAL_PUB_CAPACITY },
         |translation_arenas|::TranslationArenasCreateOutcome::Ok { arenas } -> {
             mutable active: |translation_arenas|::Stage07TranslationArenas = move arenas;
-            active.storage_types.numbering = numbering;
-            active.storage_types.package_key = custody.package_key;
-            let declared: u8 = |machines|::declare_program(program, custody, checked_entry, numbering, workspace, @mutable active);
+            let declared: u8 = prepare_stream_arenas(
+                program,
+                custody,
+                checked_entry,
+                numbering,
+                subset,
+                checked_to_published,
+                published_to_checked,
+                workspace,
+                @mutable active
+            );
             let error: u8 = match {
                 declared != CANONICAL_PUB_OK -> declared,
+                subset -> CANONICAL_PUB_OK,
                 numbering.base != 0 && !|canonical_publish|::extend_columns(@mutable workspace.input, @mutable workspace.scratch, numbering.base) ->
                     CANONICAL_PUB_ENCODE_FAILED,
                 numbering.base != 0 || (program.service_closure_count == 0 && program.reach.row_count == 0 && program.entries.row_count == 0) || |boundary_calls|::publish_reach(program, @program.types.publication, entry_id, numbering, @mutable workspace.boundaries, @mutable workspace.input, 0) ->
@@ -2280,6 +2641,31 @@ machine open_stream(
         }
     };
     outcome
+
+    machine prepare_stream_arenas(
+        program: @|lowered_ir|::LoweredProgram,
+        custody: @CanonicalPublicationCustody,
+        checked_entry: u64,
+        numbering: |machine_order|::Numbering,
+        subset: bool8,
+        checked_to_published: @[u64],
+        published_to_checked: @[u64],
+        workspace: @mutable CanonicalPsiPublishWorkspace,
+        active: @mutable |translation_arenas|::Stage07TranslationArenas
+    ) -> u8
+        reaches |vmem|::OsPageMemory
+    {
+        active.storage_types.numbering = numbering;
+        active.storage_types.package_key = custody.package_key;
+        let subset_ok: bool8 = match subset {
+            false -> true,
+            true -> |translation_arenas|::set_machine_subset(active, checked_to_published, published_to_checked)
+        };
+        transition subset_ok {
+            false -> CANONICAL_PUB_CAPACITY,
+            true -> |machines|::declare_program(program, custody, checked_entry, numbering, workspace, active)
+        }
+    }
 }
 
 public machine append_wave(
@@ -2293,7 +2679,8 @@ public machine append_wave(
     reaches |vmem|::OsPageMemory
 {
     let base: u64 = stream.numbering.base;
-    let retire: bool8 = base != 0 || !verdict.admitted || stream.purpose in CallablePurpose::Product;
+    let subset: bool8 = |translation_arenas|::subset_active(@stream.arenas);
+    let retire: bool8 = !subset && (base != 0 || !verdict.admitted || stream.purpose in CallablePurpose::Product);
     let first: u64 = program.wave_start as u64;
     let end: u64 = match program.wave_end == 0 {
         true -> program.machine_count as u64,
@@ -2463,11 +2850,16 @@ public machine append_wave(
         reaches |vmem|::OsPageMemory
     {
         mutable ws: CanonicalPsiPublishWorkspace = bind_workspace(arena);
+        let subset_active: bool8 = |translation_arenas|::subset_active(@stream.arenas);
+        let expected_machines: u64 = match subset_active {
+            true -> stream.arenas.published_to_checked.length,
+            false -> program.machine_count as u64
+        };
         let status: u8 = match {
             !|lowered_ir|::is_ok(program) -> CANONICAL_PUB_LOWERING_REFUSED,
             !|checked_verdict|::is_ok(verdict) || verdict.unproved_obligations != 0 || (verdict.checked_machine_count as u64) != end ->
                 CANONICAL_PUB_NOT_ADMITTED,
-            program.machine_count as u64 != stream.machine_count || first != stream.next_machine || first >= end || end > stream.machine_count ->
+            expected_machines != stream.machine_count || first != stream.next_machine || first >= end || end >(program.machine_count as u64) ->
                 CANONICAL_PUB_INVALID_CFG,
             verdict.wave_instruction_base != stream.next_instruction || (stream.numbering.first > end && first == 0) -> CANONICAL_PUB_INVALID_CFG,
             !same_custody(custody, @stream.custody) -> CANONICAL_PUB_CUSTODY_REFUSED,
@@ -2523,15 +2915,20 @@ machine complete_stream(
 ) -> u8
     reaches |vmem|::OsPageMemory
 {
+    let subset: bool8 = |translation_arenas|::subset_active(@stream.arenas);
+    let expected_machines: u64 = match subset {
+        true -> stream.arenas.published_to_checked.length,
+        false -> program.machine_count as u64
+    };
     let admitted: bool8 = |checked_verdict|::is_admitted(verdict) && verdict.unproved_obligations == 0 && verdict.checked_machine_count == program.machine_count
-        && program.machine_count as u64 == stream.machine_count && stream.next_machine == stream.machine_count && |lowered_ir|::is_ok(program);
+        && expected_machines == stream.machine_count && stream.next_machine == (program.machine_count as u64) && |lowered_ir|::is_ok(program);
     let retired: bool8 = stream.numbering.base != 0 || stream.purpose in CallablePurpose::Product;
     let status: u8 = match {
         !admitted -> CANONICAL_PUB_NOT_ADMITTED,
         !same_custody(custody, @stream.custody) || !validate_publication_custody(custody) -> CANONICAL_PUB_CUSTODY_REFUSED,
         stream.numbering.base +| stream.machine_count != workspace.input.machine_count || (retired && workspace.input.retired_machines != workspace.input.machine_count) || (program.summarized && stream.next_instruction != program.total_instructions) ->
             CANONICAL_PUB_INVALID_CFG,
-        stream.numbering.base == 0 && !|boundary_calls|::publish_parents(program, @program.types.publication, @mutable workspace.boundaries, @mutable workspace.input, 0) ->
+        stream.numbering.base == 0 && !(subset && workspace.input.service_count == 0u64) && !|boundary_calls|::publish_parents(program, @program.types.publication, @mutable workspace.boundaries, @mutable workspace.input, 0) ->
             refusal_status(CANONICAL_PUB_INVALID_OPERAND, workspace.input.exhausted),
         |machines|::finish_progress(program, verdict, stream.numbering, workspace, @stream.arenas) -> CANONICAL_PUB_OK,
         _ -> CANONICAL_PUB_INVALID_OPERAND
@@ -2633,9 +3030,10 @@ machine finish_waves_in(
         receiver_type
     );
     let instruction_count: u64 = stream.next_instruction;
+    let published_to_checked: @[u64] = |translation_arenas|::published_to_checked_slice(@stream.arenas);
     let product_unsafe_status: u8 = match status == CANONICAL_PUB_OK && (purpose in CallablePurpose::Product) {
         false -> CANONICAL_PUB_OK,
-        true -> check_product_published_unsafe_services(program, verdict, custody, numbering, workspace)
+        true -> check_product_published_unsafe_services(program, verdict, custody, numbering, published_to_checked, workspace)
     };
     let outcome: CanonicalPsiPublishResult = match {
         status != CANONICAL_PUB_OK -> failed_publish_result(status, 0, 0),
@@ -2650,14 +3048,14 @@ machine finish_waves_in(
             CanonicalPsiPublishResult { ok: true, machine_count: machine_count, .. }
         },
         _ -> {
-            let unsafe_status: u8 = check_publication_unsafe_policy(program, verdict, custody, entry_id, numbering, workspace);
+            let unsafe_status: u8 = check_publication_unsafe_policy(program, verdict, custody, entry_id, numbering, published_to_checked, workspace);
             match unsafe_status != CANONICAL_PUB_OK {
                 true -> {
                     workspace.diagnostic_step = 16u8;
                     workspace.diagnostic_code = unsafe_status;
                     failed_publish_result(unsafe_status, 0, 0)
                 },
-                false -> bind_target(program, custody, purpose, entry_id, numbering, receiver_matches, workspace)
+                false -> bind_target(program, custody, purpose, entry_id, numbering, receiver_matches, published_to_checked.length > 0u64, workspace)
             }
         }
     };
@@ -2685,6 +3083,7 @@ machine check_product_published_unsafe_services(
     verdict: @|checked_verdict|::CheckedProgramVerdict,
     custody: @CanonicalPublicationCustody,
     numbering: |machine_order|::Numbering,
+    published_to_checked: @[u64],
     workspace: @CanonicalPsiPublishWorkspace
 ) -> u8 {
     let machine_count: u64 = program.machine_count as u64;
@@ -2693,10 +3092,11 @@ machine check_product_published_unsafe_services(
         !custody.enforce_unsafe_policy && atom_count == 0u64 -> CANONICAL_PUB_OK,
         atom_count < machine_count -> CANONICAL_PUB_NOT_ADMITTED,
         _ ->
-            unsafe_admission_to_publish_status(|build_requests|::verify_published_unsafe_services(
+            unsafe_admission_to_publish_status(|build_requests|::verify_published_unsafe_services_with_subset(
                 @program.types.publication,
                 verdict,
                 numbering,
+                published_to_checked,
                 @workspace.boundaries.owners[..],
                 @workspace.input
             ))
@@ -2715,12 +3115,13 @@ machine check_publication_unsafe_policy(
     custody: @CanonicalPublicationCustody,
     entry_id: u64,
     numbering: |machine_order|::Numbering,
+    published_to_checked: @[u64],
     workspace: @CanonicalPsiPublishWorkspace
 ) -> u8 {
     let machine_count: u64 = program.machine_count as u64;
     let atom_count: u64 = verdict.machine_unsafe_atoms_count as u64;
     let is_build: bool8 = workspace.boundaries.collect_requests;
-    let original_entry: u64 = |machine_order|::original(numbering, entry_id);
+    let original_entry: u64 = |machine_order|::original_in(numbering, published_to_checked, entry_id);
     let entry_slot: u64 = original_entry -| 1u64;
     let outcome: u8 = match {
         !custody.enforce_unsafe_policy && atom_count == 0u64 -> CANONICAL_PUB_OK,
@@ -2736,10 +3137,11 @@ machine check_publication_unsafe_policy(
                 false -> |checked_verdict|::UNSAFE_ATOM_ALL_BITS_MASK
             };
             let crossing: bool8 = custody.enforce_unsafe_policy && custody.is_dependency_crossing;
-            let res: |build_requests|::UnsafeAdmissionResult = |build_requests|::admit_publication_unsafe_policy(
+            let res: |build_requests|::UnsafeAdmissionResult = |build_requests|::admit_publication_unsafe_policy_with_subset(
                 @program.types.publication,
                 verdict,
                 numbering,
+                published_to_checked,
                 entry_slot,
                 is_build,
                 @workspace.boundaries.requests[0],
@@ -2872,7 +3274,7 @@ public machine bind_product(
             false -> failed_publish_result(CANONICAL_PUB_ENCODE_FAILED, 0, 0),
             true -> {
                 ws.input.entry = |semantic_prefix|::CallableEntry::Machine { id: entry };
-                bind_target(program, custody, purpose, entry, |machine_order|::Numbering { .. }, true, @mutable ws)
+                bind_target(program, custody, purpose, entry, |machine_order|::Numbering { .. }, true, false, @mutable ws)
             }
         };
         PublishResultSnap { result: res, snap: snapshot_workspace(@ws) }
@@ -2904,6 +3306,7 @@ machine bind_target(
     entry_id: u64,
     numbering: |machine_order|::Numbering,
     receiver_matches: bool8,
+    subset: bool8,
     workspace: @mutable CanonicalPsiPublishWorkspace
 ) -> CanonicalPsiPublishResult {
     let resolved: @|resolved_table|::Publication = @program.types.publication;
@@ -2916,7 +3319,7 @@ machine bind_target(
             workspace.diagnostic_code = CANONICAL_PUB_CAPACITY;
             failed_publish_result(CANONICAL_PUB_CAPACITY, 0, 0)
         },
-        !|provider_candidates|::publish(program, resolved, typed, numbering, @workspace.boundaries.applications[..], custody.selection_target_id, custody.package_key, @mutable workspace.providers, @mutable workspace.input) -> {
+        !(subset && boundary_count == 0u64) && !|provider_candidates|::publish(program, resolved, typed, numbering, @workspace.boundaries.applications[..], custody.selection_target_id, custody.package_key, @mutable workspace.providers, @mutable workspace.input) -> {
             workspace.diagnostic_step = 4u8;
             // Provider publication has no current instruction.
             workspace.diagnostic_machine = 0u64;
