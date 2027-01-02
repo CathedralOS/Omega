@@ -279,18 +279,7 @@ public machine test_product_service_pair_preserves_the_unresolved_path(
     reference.subject.written.end = 28;
     publication.count = 2;
     publication.calls[0] = call(1, |source|::Request::PrepareProductService { occurrence: 9, operand: reference });
-    // A matching pair from a helper must not borrow the entry's imports.
-    publication.calls[1] = call(5, |source|::Request::DescribeProductService { occurrence: 9, operand: reference });
-    check(!|adapter|::install(
-        @mutable host,
-        @mutable buffers.session_buffers.activation,
-        @publication,
-        @buffers.session_buffers.published_names,
-        @summary,
-        @buffers.tables,
-        "",
-        @names[..]
-    ));
+    // Negative twin: mismatched helper/entry source_id between prepare and describe must fail closed.
     reference.source_span.source_id = 0;
     publication.calls[1] = call(5, |source|::Request::DescribeProductService { occurrence: 9, operand: reference });
     check(!|adapter|::install(
@@ -303,7 +292,34 @@ public machine test_product_service_pair_preserves_the_unresolved_path(
         "",
         @names[..]
     ));
+    // Positive twin: a matching helper pair (source_id = 7) installs and preserves source_id = 7
+    // on the issued DeferredServiceRow so downstream capture resolves against helper 7's imports.
+    reference.source_span.source_id = 7;
+    publication.calls[1] = call(5, |source|::Request::DescribeProductService { occurrence: 9, operand: reference });
+    check(|adapter|::install(
+        @mutable host,
+        @mutable buffers.session_buffers.activation,
+        @publication,
+        @buffers.session_buffers.published_names,
+        @summary,
+        @buffers.tables,
+        "",
+        @names[..]
+    ));
+    let helper_prepare: |tickets|::Site = |tickets|::Site { machine_id: 1, operation_id: 1, boundary_id: 4 };
+    check(|tickets|::dispatch(
+        @mutable host,
+        @mutable buffers.session_buffers.activation,
+        owner,
+        helper_prepare,
+        |tickets|::Arguments::Original { receiver: receiver }
+    ) in |tickets|::Result::Ticket);
+    let helper_marker: u64 = describe_issued_ticket(@mutable host, @mutable buffers.session_buffers.activation, @mutable buffers.vm);
+    check(helper_marker != 0 && host.deferred_count == 1 && host.deferred[0].source_id == 7);
+    |tickets|::begin(@mutable host, @mutable buffers.session_buffers.activation, owner, receiver);
+    reference.source_span.source_id = 0;
     publication.calls[0] = call(1, |source|::Request::PrepareProductService { occurrence: 9, operand: reference });
+    publication.calls[1] = call(5, |source|::Request::DescribeProductService { occurrence: 9, operand: reference });
     publication.fingerprint[31] = 1;
     check(!|adapter|::install(
         @mutable host,

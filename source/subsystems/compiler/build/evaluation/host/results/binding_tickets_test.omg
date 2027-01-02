@@ -604,13 +604,19 @@ public machine test_product_service_tickets_issue_only_the_performed_path()
     expect(context.host.options[0u64].kind == |options|::OPTION_DEFERRED_SERVICE && context.host.options[0u64].span_a.offset == 0u64 && context.host.options[0u64].span_a.len == 10u64);
     expect(same_path(@context.host.service_paths[..10], "|io|::Read", 0u64));
     expect_finish(@mutable context, @mutable buffers, true, true);
-    expect(context.host.deferred_count == 1u64 && context.host.service_bytes == 20u64);
+    expect(context.host.deferred_count == 1u64 && context.host.service_bytes == 20u64 && context.host.deferred[0u64].source_id == 0u64);
 
     reset_context(@mutable context, @mutable buffers, context.owner);
     expect(context.host.deferred_count == 0u64 && context.host.service_bytes == 0u64 && context.host.option_count == 0u64);
-    expect(|tickets|::install_product_service(@mutable context.host, @mutable buffers, prepare_site, describe_site, 1u32, "|io|::Write"));
+    // Positive twin: helper source_id != 0 stays distinct from entry source_id 0 even with identical path spelling.
+    expect(|tickets|::install_product_service_from_source(@mutable context.host, @mutable buffers, prepare_site, describe_site, 1u32, "|io|::Write", 0u64));
+    expect(|tickets|::install_product_service_from_source(@mutable context.host, @mutable buffers, other_prepare, repeated_describe, 2u32, "|io|::Write", 35u64));
     expect_ticket(@mutable context, @mutable buffers, prepare_site, context.receiver);
-    expect(dispatch_owner(@mutable context, @mutable buffers, describe_site, zero_describe) in |tickets|::Result::Service);
+    let entry_marker: u64 = expect_service_identity(dispatch_owner(@mutable context, @mutable buffers, describe_site, zero_describe));
+    expect_ticket(@mutable context, @mutable buffers, other_prepare, context.receiver);
+    let helper_describe: |tickets|::Arguments = |tickets|::Arguments::Describe { ticket: 1u64, structural_type: 19u64 };
+    let helper_marker: u64 = expect_service_identity(dispatch_owner(@mutable context, @mutable buffers, repeated_describe, helper_describe));
+    expect(entry_marker != helper_marker && context.host.deferred_count == 2u64 && context.host.deferred[0u64].source_id == 0u64 && context.host.deferred[1u64].source_id == 35u64);
     expect_finish(@mutable context, @mutable buffers, false, false);
     expect(context.host.deferred_count == 0u64 && context.host.service_bytes == 0u64);
     |tickets|::release_activation_buffers(move buffers);

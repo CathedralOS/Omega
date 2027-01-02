@@ -33,6 +33,43 @@ public machine capture(
     first <= count && count <= services_length && table.used <= names_length && collect(source, items, members, table, table_bufs, first, count)
 }
 
+// Capture one deferred service entry against the exact authoring file's
+// import table (`source_id`, `generation`, `items`, `members`). Fails closed
+// if the entry's recorded `source_id` differs from the supplied page.
+public machine capture_one(
+    source: @[u8],
+    source_id: u64,
+    generation: u32,
+    items: @[|imports|::Row],
+    members: @[|ids|::Identifier],
+    table: @mutable |ceilings|::Table,
+    table_bufs: @mutable |ceilings|::TableBuffers,
+    index: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let services_view: @[|ceilings|::Service] = |ceilings|::services_slice(@($table_bufs));
+    let names_view: @[u8] = |ceilings|::names_slice(@($table_bufs));
+    let outcome: bool8 = match {
+        index >= table.count || index >= services_view.length || table.used > names_view.length -> false,
+        services_view[index].identity in |ceilings|::Identity::Reflected -> true,
+        !(services_view[index].identity in |ceilings|::Identity::Deferred) -> false,
+        services_view[index].source_id != source_id -> false,
+        _ -> {
+            let name: |views|::FieldSpan = services_view[index].name;
+            let end: u64 = name.offset +| name.length;
+            match {
+                name.offset >= end || end > table.used || end > names_view.length -> false,
+                _ -> {
+                    let ordinal: u64 = |operands|::operand_import(source, source_id, generation, items, members, @names_view[name.offset..end]);
+                    ordinal < items.length && capture_file(source, items[ordinal], members, table, table_bufs, index, name.offset, end)
+                }
+            }
+        }
+    };
+    outcome
+}
+
 machine collect(
     source: @[u8],
     items: @[|imports|::Row],
@@ -46,28 +83,10 @@ machine collect(
     reaches |virtual_memory|::OsPageMemory
     terminates by count - index
 {
-    let services_view: @[|ceilings|::Service] = |ceilings|::services_slice(@($table_buffers));
-    let names_view: @[u8] = |ceilings|::names_slice(@($table_buffers));
     let outcome: bool8 = match {
         index == count -> true,
-        index >= services_view.length -> false,
-        services_view[index].identity in |ceilings|::Identity::Reflected -> collect(source, items, members, table, table_buffers, index + 1, count),
-        !(services_view[index].identity in |ceilings|::Identity::Deferred) -> false,
-        _ -> {
-            let name: |views|::FieldSpan = services_view[index].name;
-            let end: u64 = name.offset +| name.length;
-            match {
-                name.offset >= end || end > table.used || end > names_view.length -> false,
-                _ -> {
-                    let ordinal: u64 = |operands|::operand_import(source, 0, 1, items, members, @names_view[name.offset..end]);
-                    match {
-                        ordinal >= items.length -> false,
-                        !capture_file(source, items[ordinal], members, table, table_buffers, index, name.offset, end) -> false,
-                        _ -> collect(source, items, members, table, table_buffers, index + 1, count)
-                    }
-                }
-            }
-        }
+        !capture_one(source, 0u64, 1u32, items, members, table, table_buffers, index) -> false,
+        _ -> collect(source, items, members, table, table_buffers, index + 1, count)
     };
     outcome
 }

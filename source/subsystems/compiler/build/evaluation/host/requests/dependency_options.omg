@@ -29,6 +29,7 @@ public data IssuedServiceRow [copy] {
 
 public data DeferredServiceRow [copy] {
     path: |workspace_catalogs|::PathSpan;
+    source_id: u64;
     opaque_identity: u64;
     structural_type: u64;
 }
@@ -486,6 +487,7 @@ machine find_deferred_by_path_loop(
     deferred: @[DeferredServiceRow],
     count: u64,
     path: |workspace_catalogs|::PathSpan,
+    source_id: u64,
     deferred_index: u64
 ) -> u64
     requires count <= deferred.length
@@ -494,9 +496,9 @@ machine find_deferred_by_path_loop(
 {
     let outcome: u64 = match deferred_index < count {
         true ->
-            match span_eq(pool, deferred[deferred_index].path, path) {
+            match deferred[deferred_index].source_id == source_id && span_eq(pool, deferred[deferred_index].path, path) {
                 true -> deferred_index,
-                false -> find_deferred_by_path_loop(pool, deferred, count, path, deferred_index + 1u64)
+                false -> find_deferred_by_path_loop(pool, deferred, count, path, source_id, deferred_index + 1u64)
             },
         false -> NO_PRIOR_SET
     };
@@ -508,6 +510,17 @@ public machine issue_deferred_service(
     deferred: @mutable [DeferredServiceRow],
     deferred_count: @mutable u64,
     path: |workspace_catalogs|::PathSpan,
+    structural_type: u64
+) -> OptionIssueResult {
+    issue_deferred_service_from_source(pool, deferred, deferred_count, path, 0u64, structural_type)
+}
+
+public machine issue_deferred_service_from_source(
+    pool: @[u8],
+    deferred: @mutable [DeferredServiceRow],
+    deferred_count: @mutable u64,
+    path: |workspace_catalogs|::PathSpan,
+    source_id: u64,
     structural_type: u64
 ) -> OptionIssueResult {
     let outcome: OptionIssueResult = match span_in_bounds(pool, path) {
@@ -525,7 +538,7 @@ public machine issue_deferred_service(
                         structural_type: 0u64
                     },
                 false -> {
-                    let existing: u64 = find_deferred_by_path_loop(pool, @deferred[..], count, path, 0u64);
+                    let existing: u64 = find_deferred_by_path_loop(pool, @deferred[..], count, path, source_id, 0u64);
                     match existing != NO_PRIOR_SET {
                         true ->
                             match existing < deferred.length {
@@ -551,6 +564,7 @@ public machine issue_deferred_service(
                                             let marker_id: u64 = DEFERRED_SERVICE_BASE + count;
                                             deferred[count] = DeferredServiceRow {
                                                 path: path,
+                                                source_id: source_id,
                                                 opaque_identity: marker_id,
                                                 structural_type: structural_type
                                             };

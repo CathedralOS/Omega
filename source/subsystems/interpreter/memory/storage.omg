@@ -1395,6 +1395,9 @@ public data InterpreterState [linear] {
 
     // Reusable queue for pop_frame backing-root discovery.
     backing_roots: OptionalBuffer<u64>;
+    // Scoped host-result roots retained for the lifetime of the activation
+    // so callee-frame retirement preserves backing cells until root return.
+    retained_scoped_roots: OptionalBuffer<u64>;
 
     // Dynamic virtual-memory (`OsPageMemory`), emulated `Allocation`, and
     // `ProcessArguments` boundary state (all page-backed `OptionalBuffer`s).
@@ -1485,6 +1488,7 @@ public machine create_interpreter_state(
                             byte_arena: move byte_arena,
                             out_buf: opt_empty::<u8>(),
                             backing_roots: opt_empty::<u64>(),
+                            retained_scoped_roots: opt_empty::<u64>(),
                             store_operands: opt_empty::<bool8>(),
                             scalar_secrecy: opt_empty::<bool8>(),
                             argument_secrecy: opt_empty::<bool8>(),
@@ -1563,6 +1567,7 @@ public machine release_interpreter_state(
         byte_arena,
         out_buf,
         backing_roots,
+        retained_scoped_roots,
         store_operands,
         scalar_secrecy,
         argument_secrecy,
@@ -1615,6 +1620,7 @@ public machine release_interpreter_state(
     opt_release::<bool8>(move argument_secrecy);
     opt_release::<bool8>(move cleanup_secrecy);
     opt_release::<|scalar_values|::ScalarVal>(move tmp_scalars);
+    opt_release::<u64>(move retained_scoped_roots);
     opt_release::<u64>(move backing_roots);
     opt_release::<u8>(move out_buf);
     |dynamic_buffer|::release::<u8>(move byte_arena);
@@ -1942,6 +1948,7 @@ public machine reset_run_buffers(
     |dynamic_buffer|::clear::<u8>(@mutable vm.byte_arena);
     opt_clear::<u8>(@mutable vm.out_buf);
     opt_clear::<u64>(@mutable vm.backing_roots);
+    opt_clear::<u64>(@mutable vm.retained_scoped_roots);
     opt_clear::<bool8>(@mutable vm.store_operands);
     opt_clear::<bool8>(@mutable vm.scalar_secrecy);
     opt_clear::<bool8>(@mutable vm.argument_secrecy);
@@ -3401,6 +3408,38 @@ public machine fresh_root_id(
     id
 }
 
+public machine retained_scoped_root_count(
+    vm: @InterpreterState
+) -> u64 {
+    opt_len::<u64>(@vm.retained_scoped_roots)
+}
+
+public machine truncate_retained_scoped_roots(
+    vm: @mutable InterpreterState,
+    count: u64
+) {
+    opt_truncate::<u64>(@mutable vm.retained_scoped_roots, count);
+}
+
+public machine retain_scoped_result_root(
+    vm: @mutable InterpreterState,
+    root_id: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match root_id == 0u64 || root_id > vm.next_root_id {
+        true -> false,
+        false -> {
+            let existing: @[u64] = opt_as_slice::<u64>(@vm.retained_scoped_roots);
+            match contains_root(existing, root_id, 0u64) {
+                true -> true,
+                false -> opt_push_in_place::<u64>(@mutable vm.retained_scoped_roots, root_id)
+            }
+        }
+    };
+    outcome
+}
+
 machine mix_u64_limbs(
     hash: u64,
     value: u64
@@ -4771,6 +4810,33 @@ machine retire_payload_span(
     outcome
 }
 
+machine seed_retained_scoped_roots(
+    retained: @[u64],
+    base: u64,
+    result: u64,
+    roots: @mutable OptionalBuffer<u64>,
+    index: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    requires index <= retained.length
+    terminates by retained.length - index
+{
+    let outcome: bool8 = match index == retained.length {
+        true -> true,
+        false -> {
+            let candidate: u64 = retained[index];
+            let existing: @[u64] = opt_as_slice::<u64>(@($roots));
+            match {
+                candidate <= base || candidate == result || contains_root(existing, candidate, 0u64) ->
+                    seed_retained_scoped_roots(retained, base, result, roots, index + 1u64),
+                !opt_push_in_place::<u64>(roots, candidate) -> false,
+                _ -> seed_retained_scoped_roots(retained, base, result, roots, index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
 machine retire_frame_locals(
     vm: @mutable InterpreterState,
     index: u64,
@@ -4802,37 +4868,48 @@ machine retire_frame_locals(
             );
             let count: u64 = vm.byte_field_count;
             let views_unchanged: bool8 = count == 0u64 || vm.byte_field_mutation_epoch == frames_ro[index].byte_field_mutation_epoch;
-            match views_unchanged {
+            let retained_count: u64 = opt_len::<u64>(@vm.retained_scoped_roots);
+            match views_unchanged && retained_count == 0u64 {
                 true -> retire_payload_from(vm, Retirement::Locals { base: base, result: result }, false, true, cell_start, case_start, count, false),
                 false -> {
                     opt_clear::<u64>(@mutable vm.backing_roots);
-                    let fields_ro: @[ByteFieldCell] = |dynamic_buffer|::as_slice::<ByteFieldCell>(@vm.byte_fields);
-                    match count <= fields_ro.length {
+                    let retained_ro: @[u64] = opt_as_slice::<u64>(@vm.retained_scoped_roots);
+                    let seeded: bool8 = match retained_count == 0u64 {
+                        true -> true,
+                        false -> seed_retained_scoped_roots(retained_ro, base, result, @mutable vm.backing_roots, 0u64)
+                    };
+                    match seeded {
                         false -> false,
-                        true -> {
-                            let collected: bool8 = collect_backing(@fields_ro[..count], base, result, 0u64, @mutable vm.backing_roots, 0u64) && follow_backing(
-                                @fields_ro[..count],
-                                base,
-                                result,
-                                @mutable vm.backing_roots,
-                                0u64,
-                                count
-                            );
-                            match collected {
-                                false -> false,
+                        true ->
+                            match views_unchanged {
                                 true ->
-                                    retire_payload_from(
-                                        vm,
-                                        Retirement::Locals { base: base, result: result },
-                                        true,
-                                        true,
-                                        cell_start,
-                                        case_start,
-                                        view_start,
-                                        false
-                                    )
+                                    retire_payload_from(vm, Retirement::Locals { base: base, result: result }, true, true, cell_start, case_start, count, false),
+                                false -> {
+                                    let fields_ro: @[ByteFieldCell] = |dynamic_buffer|::as_slice::<ByteFieldCell>(@vm.byte_fields);
+                                    match count <= fields_ro.length {
+                                        false -> false,
+                                        true -> {
+                                            let follow_fuel: u64 = count +| retained_count;
+                                            let collected: bool8 = collect_backing(@fields_ro[..count], base, result, 0u64, @mutable vm.backing_roots, 0u64)
+                                                && follow_backing(@fields_ro[..count], base, result, @mutable vm.backing_roots, 0u64, follow_fuel);
+                                            match collected {
+                                                false -> false,
+                                                true ->
+                                                    retire_payload_from(
+                                                        vm,
+                                                        Retirement::Locals { base: base, result: result },
+                                                        true,
+                                                        true,
+                                                        cell_start,
+                                                        case_start,
+                                                        view_start,
+                                                        false
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
                             }
-                        }
                     }
                 }
             }

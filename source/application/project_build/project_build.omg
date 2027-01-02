@@ -6265,10 +6265,17 @@ machine accept_child(
                                         |scope|::Step::Capacity -> fail_child(command, name, "nested dependencies exceed hosted storage"),
                                         |scope|::Step::Invalid -> fail_child(command, name, "invalid nested package return"),
                                         |scope|::Step::Entered -> {
-                                            match |build_sources|::capture_services(
+                                            let chosen_service_block: @|packed|::Block = match child.prelude_choice {
+                                                |build_sources|::PreludeChoice::Base -> @buffers.build_prelude.block,
+                                                |build_sources|::PreludeChoice::Custom0 -> @buffers.build_prelude.custom_block_0,
+                                                |build_sources|::PreludeChoice::Custom1 -> @buffers.build_prelude.custom_block_1,
+                                                |build_sources|::PreludeChoice::Additional -> @child_slabs.additional
+                                            };
+                                            match |build_sources|::capture_services_with_additional(
                                                     @child.inputs,
                                                     |page_slabs|::slice_bytes(@child_slabs.product_pool),
                                                     @child_workspace.parsed.roots,
+                                                    chosen_service_block,
                                                     @mutable child.query.inputs.packages,
                                                     @mutable buffers.child_packages,
                                                     first_service
@@ -7368,7 +7375,7 @@ machine prepare_after_admission(
             // Keep the diagnostic borrow tied to a single source. The root
             // uses the caller's spelling and later stages use the frozen path.
             match {
-                registered && !|build_sources|::capture_services(inputs, root_product_pool, @parsed.roots, @mutable child.query.inputs.packages, @mutable buffers.child_packages, first_service) ->
+                registered && !|build_sources|::capture_services_with_additional(inputs, root_product_pool, @parsed.roots, root_additional, @mutable child.query.inputs.packages, @mutable buffers.child_packages, first_service) ->
                     fail_child(command, root_display, "invalid dependency service import"),
                 closure_status in |packages|::Status::Cycle -> fail_child(command, root_display, "cyclic package dependency"),
                 closure_status in |packages|::Status::Invalid -> fail_child(command, root_display, "invalid package dependency graph"),
@@ -8577,7 +8584,7 @@ machine prepare_test_sources<'a>(
             fail_child(build.command, build.display_path, "cannot reopen package dependencies after a Build query"),
         registered && !blocks? acquire_children::<follow_provider>(build.command, build.display_path, build.outcome, inputs, @slabs.root.scratch.sources, |page_slabs|::slice_bytes(@slabs.root.product_pool), |page_slabs|::slice_bytes(@slabs.root.successor_pool), execution, children, library_bytes, build.target, build.root, child, @mutable slabs.child, @mutable slabs.query, buffers) ->
             false,
-        registered && !close_test_package(build, inputs, |page_slabs|::slice_bytes(@slabs.root.product_pool), build_workspace, file, execution, child, @mutable product.planning, buffers) ->
+        registered && !close_test_package(build, inputs, |page_slabs|::slice_bytes(@slabs.root.product_pool), @slabs.root.additional, build_workspace, file, execution, child, @mutable product.planning, buffers) ->
             false,
         _ -> {
             // The backing stays fixed across both routes. Only a checked
@@ -8624,6 +8631,7 @@ machine close_test_package<'a>(
     build: RegisteredBuild<'a>,
     inputs: @|build_sources|::Workspace,
     inputs_pool: @[u8],
+    additional: @|packed|::Block,
     build_workspace: @|frontend|::Stage06Workspace,
     file: |custody|::SourceFile,
     execution: @mutable |activation|::InterpreterWorkspace,
@@ -8689,7 +8697,7 @@ machine close_test_package<'a>(
                             fail_child(build.command, build.display_path, "registered test package requires a closed graph of ordinary dependencies"),
                         !|provenance|::package_key_eq(file.package_identity, |packages|::identity(@child.query.inputs.packages, @buffers.child_packages, 0)) ->
                             fail_child(build.command, build.display_path, "registered test package does not match its Build issuer"),
-                        !|build_sources|::capture_services(inputs, inputs_pool, @build_workspace.parsed.roots, @mutable child.query.inputs.packages, @mutable buffers.child_packages, first_service) ->
+                        !|build_sources|::capture_services_with_additional(inputs, inputs_pool, @build_workspace.parsed.roots, additional, @mutable child.query.inputs.packages, @mutable buffers.child_packages, first_service) ->
                             fail_child(build.command, build.display_path, "invalid dependency service import"),
                         _ -> {
                             execution.dependencies.groups.package = |registrations|::CheckedPackage {
@@ -11124,7 +11132,7 @@ machine check_package_with_dependencies(
                         !registered && project.child.query.inputs.packages.requires_admission ->
                             fail_child(command, display_path, |packages|::admission_reason_message(project.child.query.inputs.packages.admission_reason)),
                         !registered -> fail_child(command, display_path, "invalid package dependency graph"),
-                        !|build_sources|::capture_services(@project.build_inputs, |page_slabs|::slice_bytes(@slabs.root.product_pool), @workspace.parsed.roots, @mutable project.child.query.inputs.packages, @mutable buffers.child_packages, first_service) ->
+                        !|build_sources|::capture_services_with_additional(@project.build_inputs, |page_slabs|::slice_bytes(@slabs.root.product_pool), @workspace.parsed.roots, @slabs.root.additional, @mutable project.child.query.inputs.packages, @mutable buffers.child_packages, first_service) ->
                             fail_child(command, display_path, "invalid dependency service import"),
                         _ -> {
                             release_package_build_slabs(batch, slabs, buffers);

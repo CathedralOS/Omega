@@ -22,6 +22,7 @@ public data Identity [copy] {
 public data Service [copy] {
     identity: Identity;
     name: |views|::FieldSpan;
+    source_id: u64;
     imported_root: |views|::FieldSpan;
     imported_stem: |views|::FieldSpan;
     // A nonempty alias is appended exactly once for every graph edge.
@@ -181,6 +182,39 @@ public machine capture_active(
     capture_with_owner(table, table_bufs, host, host_bufs, true)
 }
 
+data DeferredSourceLookup [copy] {
+    ok: bool8;
+    source_id: u64;
+}
+
+machine lookup_deferred_source(
+    host: @|requests|::Host,
+    span: |paths|::PathSpan
+) -> DeferredSourceLookup {
+    let deferred_count: u64 = host.roots.deferred_count;
+    transition {
+        deferred_count == 0u64 -> DeferredSourceLookup { ok: true, source_id: 0u64 },
+        deferred_count > host.roots.deferred.length -> DeferredSourceLookup { ok: false, source_id: 0u64 },
+        _ -> find_deferred_source(@host.roots.deferred[..deferred_count], span, 0u64)
+    }
+}
+
+machine find_deferred_source(
+    rows: @[|options|::DeferredServiceRow],
+    span: |paths|::PathSpan,
+    row_index: u64
+) -> DeferredSourceLookup
+    requires row_index <= rows.length
+    terminates by rows.length - row_index
+{
+    transition {
+        row_index == rows.length -> DeferredSourceLookup { ok: false, source_id: 0u64 },
+        rows[row_index].path.offset == span.offset && rows[row_index].path.len == span.len ->
+            DeferredSourceLookup { ok: true, source_id: rows[row_index].source_id },
+        _ -> find_deferred_source(rows, span, row_index + 1u64)
+    }
+}
+
 machine capture_with_owner(
     table: @mutable Table,
     table_bufs: @mutable TableBuffers,
@@ -267,8 +301,12 @@ machine capture_with_owner(
                     index >= identities.length && index - identities.length < deferred.length -> deferred[index - identities.length],
                     _ -> |paths|::PathSpan { .. }
                 };
+                let deferred_source: DeferredSourceLookup = match index < identities.length {
+                    true -> DeferredSourceLookup { ok: true, source_id: 0u64 },
+                    false -> lookup_deferred_source(host, name)
+                };
                 match {
-                    name.len == 0 || name.offset > names.length || name.len > names.length - name.offset -> Capture::Invalid,
+                    !deferred_source.ok || name.len == 0 || name.offset > names.length || name.len > names.length - name.offset -> Capture::Invalid,
                     !|dynamic_buffer|::extend_bytes_in_place(@mutable table_buffers.names, @names[name.offset..name.offset + name.len]) -> Capture::Capacity,
                     _ -> {
                         let next_position: u64 = table_buffers.names.length;
@@ -279,6 +317,7 @@ machine capture_with_owner(
                                 false -> Identity::Deferred
                             },
                             name: |views|::FieldSpan { offset: position, length: name.len },
+                            source_id: deferred_source.source_id,
                             ..
                         };
                         copy_names(table, table_buffers, host, identities, deferred, names, first, next_position, count, index + 1)
