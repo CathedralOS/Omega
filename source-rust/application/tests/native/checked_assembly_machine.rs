@@ -3454,3 +3454,382 @@ machine main() crashes? Trap {{
 "#
     )
 }
+
+#[test]
+fn aarch64_checked_dit_and_sb_timing_state_and_negative_controls() {
+    let make_build = |policies: &[(&str, &str)], disable_all_opts: bool| -> String {
+        let mut s = String::from(
+            r#"use {omega}/language/core/hardware/aarch64.omg as arm;
+use main.omg as app;
+
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Application { name: "dit_asm" };
+"#,
+        );
+        if disable_all_opts {
+            s.push_str("    Optimizations::disable_all(@mutable plan.optimizations);\n");
+        }
+        for (idx, (feat, pol)) in policies.iter().enumerate() {
+            s.push_str(&format!(
+                "    plan.cpu_features.macos_arm64[{idx}] = CpuFeatureSetting::<|arm|::Feature>::Set {{ feature: |arm|::Feature::{feat}, policy: CpuFeaturePolicy::{pol} }};\n"
+            ));
+            s.push_str(&format!(
+                "    plan.cpu_features.linux_arm64[{idx}] = CpuFeatureSetting::<|arm|::Feature>::Set {{ feature: |arm|::Feature::{feat}, policy: CpuFeaturePolicy::{pol} }};\n"
+            ));
+        }
+        s.push_str("    Build::bind(plan, macos_arm64::ProgramEntry, |app|::main);\n");
+        s.push_str("    Build::bind(plan, linux_arm64::ProgramEntry, |app|::main);\n");
+        s.push_str("}\n");
+        s
+    };
+
+    let positive_source = r#"
+use {omega}/language/core/hardware/aarch64.omg as arm;
+
+asm machine dit_mix(a: u32, b: u32) -> u32
+    requires |arm|::cpu_supports(|arm|::Feature::Dit)
+    requires |arm|::cpu_supports(|arm|::Feature::Sb)
+{
+    mov w0, a;
+    mov w1, b;
+    mrs x9, DIT;
+    msr DIT, #1;
+    sb;
+    eor w0, w0, w1;
+    add w0, w0, #42;
+    msr DIT, x9;
+    ret;
+}
+
+asm machine dit_move_and_nest(a: u32, b: u32) -> u32
+    requires |arm|::cpu_supports(|arm|::Feature::Dit)
+    requires |arm|::cpu_supports(|arm|::Feature::Sb)
+{
+    mov w0, a;
+    mov w1, b;
+    mrs x9, DIT;
+    mov x10, x9;
+    msr DIT, #1;
+    mrs x11, DIT;
+    msr DIT, #1;
+    sb;
+    eor w0, w0, w1;
+    msr DIT, x11;
+    msr DIT, x10;
+    ret;
+}
+
+asm machine dit_read_only() -> u64
+    requires |arm|::cpu_supports(|arm|::Feature::Dit)
+{
+    mrs x0, DIT;
+    ret;
+}
+
+public machine main()
+    crashes? Trap
+{
+    let _saved: u64 = dit_read_only();
+    let r1: u32 = dit_mix(0x12345678u32, 0x9abcdef0u32);
+    let r2: u32 = dit_move_and_nest(0x12345678u32, 0x9abcdef0u32);
+    let expected1: u32 = (0x12345678u32 ^ 0x9abcdef0u32) +% 42u32;
+    let expected2: u32 = 0x12345678u32 ^ 0x9abcdef0u32;
+    transition r1 == expected1 && r2 == expected2 {
+        true -> ok(),
+        false -> bad()
+    }
+    machine ok() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+"#;
+
+    let contains_word =
+        |bytes: &[u8], word: u32| -> bool { bytes.windows(4).any(|w| w == word.to_le_bytes()) };
+    let contains_masked = |bytes: &[u8], mask: u32, expected: u32| -> bool {
+        bytes.windows(4).any(|w| {
+            let word = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
+            (word & mask) == expected
+        })
+    };
+
+    // 1. Positive controls (default opts + disable_all): Psi run + macos_arm64/linux_arm64
+    //    --every-validator native build + exact DIT/SB machine words + live Apple Silicon execution.
+    for disable_all in [false, true] {
+        let build = make_build(&[("Dit", "Guaranteed"), ("Sb", "Guaranteed")], disable_all);
+        let dir = project::stage(
+            if disable_all {
+                "aarch64-dit-asm-noopt"
+            } else {
+                "aarch64-dit-asm"
+            },
+            &[("main.omg", positive_source), ("build.omg", &build)],
+        );
+        let (run_out, _) = observations::run(&dir, &["run"], &["build.omg"]);
+        assert!(
+            run_out.status.success(),
+            "Psi run failed (disable_all={disable_all}):\n{}",
+            project::combined_output(&run_out)
+        );
+        for target in ["macos_arm64", "linux_arm64"] {
+            let out_dir = format!("out_{target}");
+            let (build_out, _) = observations::run(
+                &dir,
+                &[
+                    "build",
+                    "--offline",
+                    "--every-validator",
+                    "--target",
+                    target,
+                    "--build-dir",
+                    &out_dir,
+                ],
+                &["build.omg"],
+            );
+            assert!(
+                build_out.status.success(),
+                "native build failed for `{target}` (disable_all={disable_all}):\n{}",
+                project::combined_output(&build_out)
+            );
+            let bin = dir.path().join(&out_dir).join("dit_asm");
+            let bytes = std::fs::read(&bin).unwrap();
+            assert!(
+                contains_masked(&bytes, 0xffff_ffe0, 0xd53b_42a0),
+                "missing `mrs Xt, DIT`"
+            );
+            assert!(contains_word(&bytes, 0xd503_415f), "missing `msr DIT, #1`");
+            assert!(contains_word(&bytes, 0xd503_30ff), "missing `sb`");
+            assert!(
+                contains_masked(&bytes, 0xffff_ffe0, 0xd51b_42a0),
+                "missing `msr DIT, Xt`"
+            );
+            assert!(
+                !contains_word(&bytes, 0xd503_405f),
+                "must never emit `msr DIT, #0`"
+            );
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            if target == "macos_arm64" {
+                let exec = std::process::Command::new(&bin)
+                    .stdin(std::process::Stdio::null())
+                    .output()
+                    .expect("run native Apple Silicon checked DIT assembly binary");
+                assert!(
+                    exec.status.success(),
+                    "native Apple Silicon checked DIT asm binary failed:\n{}",
+                    project::combined_output(&exec)
+                );
+            }
+        }
+    }
+
+    // 2. Runtime-guarded dispatch in a default Runtime build (no Guaranteed feature flags).
+    let runtime_source = r#"
+use {omega}/language/core/hardware/aarch64.omg as arm;
+
+asm machine dit_mix(a: u32, b: u32) -> u32
+    requires |arm|::cpu_supports(|arm|::Feature::Dit)
+    requires |arm|::cpu_supports(|arm|::Feature::Sb)
+{
+    mov w0, a;
+    mov w1, b;
+    mrs x9, DIT;
+    msr DIT, #1;
+    sb;
+    eor w0, w0, w1;
+    add w0, w0, #42;
+    msr DIT, x9;
+    ret;
+}
+
+public machine main()
+    crashes? Trap
+{
+    let has_dit: bool8 = |arm|::cpu_supports(|arm|::Feature::Dit);
+    let has_sb: bool8 = |arm|::cpu_supports(|arm|::Feature::Sb);
+    let r: u32 = match has_dit && has_sb {
+        true -> dit_mix(0x12345678u32, 0x9abcdef0u32),
+        false -> (0x12345678u32 ^ 0x9abcdef0u32) +% 42u32
+    };
+    transition r == ((0x12345678u32 ^ 0x9abcdef0u32) +% 42u32) {
+        true -> ok(),
+        false -> bad()
+    }
+    machine ok() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+"#;
+    let runtime_build = make_build(&[], false);
+    let runtime_dir = project::stage(
+        "aarch64-dit-asm-runtime",
+        &[("main.omg", runtime_source), ("build.omg", &runtime_build)],
+    );
+    let (rt_out, _) = observations::run(
+        &runtime_dir,
+        &[
+            "build",
+            "--offline",
+            "--every-validator",
+            "--target",
+            "macos_arm64",
+            "--build-dir",
+            "out_rt",
+        ],
+        &["build.omg"],
+    );
+    assert!(
+        rt_out.status.success(),
+        "runtime-guarded DIT/SB build failed:\n{}",
+        project::combined_output(&rt_out)
+    );
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    {
+        let rt_bin = runtime_dir.path().join("out_rt/dit_asm");
+        let exec = std::process::Command::new(&rt_bin)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .expect("run runtime-guarded DIT binary");
+        assert!(exec.status.success());
+    }
+
+    // 3. Negative controls: every invalid DIT/SB sequence or missing/disabled feature must fail closed.
+    let guaranteed_build = make_build(&[("Dit", "Guaranteed"), ("Sb", "Guaranteed")], false);
+    let negative_cases: &[(&str, &str, &str)] = &[
+        (
+            "clear-imm0",
+            "mrs x9, DIT; msr DIT, #1; msr DIT, #0; ret;",
+            "msr DIT, #0",
+        ),
+        (
+            "enable-without-save",
+            "msr DIT, #1; msr DIT, x9; ret;",
+            "live saved DIT",
+        ),
+        (
+            "unrestored-return",
+            "mrs x9, DIT; msr DIT, #1; sb; ret;",
+            "unrestored DIT",
+        ),
+        (
+            "overwritten-save",
+            "mrs x9, DIT; msr DIT, #1; mov x9, 0; msr DIT, x9; ret;",
+            "live saved value",
+        ),
+        (
+            "narrow-alias-overwrite",
+            "mrs x9, DIT; msr DIT, #1; mov w9, 0; msr DIT, x9; ret;",
+            "live saved value",
+        ),
+        (
+            "double-restore-via-copy",
+            "mrs x9, DIT; mov x10, x9; msr DIT, #1; msr DIT, x9; msr DIT, x10; ret;",
+            "without an active owned DIT interval",
+        ),
+        (
+            "wrong-nesting-order",
+            "mrs x9, DIT; msr DIT, #1; mrs x10, DIT; msr DIT, #1; msr DIT, x9; msr DIT, x10; ret;",
+            "innermost DIT interval",
+        ),
+        ("narrow-mrs-reg", "mrs w9, DIT; ret;", "64-bit AArch64"),
+        (
+            "privileged-sysreg-mrs",
+            "mrs x9, SCTLR_EL1; ret;",
+            "only admits `DIT`",
+        ),
+        (
+            "mismatched-join",
+            r#"
+            mov x0, 1;
+            cmp x0, 0;
+            mrs x9, DIT;
+            msr DIT, #1;
+            b.eq done;
+            transition -> do_restore;
+            asm machine do_restore {
+                msr DIT, x9;
+                transition -> done;
+            }
+            asm machine done {
+                msr DIT, x9;
+                ret;
+            }
+            "#,
+            "mismatched active DIT",
+        ),
+    ];
+    for (label, body, expected_msg) in negative_cases {
+        let src = format!(
+            r#"
+use {{omega}}/language/core/hardware/aarch64.omg as arm;
+asm machine bad_dit() -> u64
+    requires |arm|::cpu_supports(|arm|::Feature::Dit)
+    requires |arm|::cpu_supports(|arm|::Feature::Sb)
+{{
+    mov x0, 0;
+    {body}
+}}
+public machine main() {{
+    _ = bad_dit();
+}}
+"#
+        );
+        let dir = project::stage(
+            &format!("aarch64-dit-asm-neg-{label}"),
+            &[("main.omg", &src), ("build.omg", &guaranteed_build)],
+        );
+        let (out, _) = observations::run(
+            &dir,
+            &["--check", "--target", "macos_arm64"],
+            &["build.omg"],
+        );
+        project::assert_output_refused(&out, &[expected_msg], label);
+    }
+
+    // 4. Independent feature obligations: missing Sb guard or Disabled Dit/Sb must reject.
+    for (label, build_src, src, expected) in [
+        (
+            "missing-sb-guard",
+            make_build(&[], false),
+            r#"
+use {omega}/language/core/hardware/aarch64.omg as arm;
+asm machine bad_sb()
+    requires |arm|::cpu_supports(|arm|::Feature::Dit)
+{
+    mrs x9, DIT;
+    msr DIT, #1;
+    sb;
+    msr DIT, x9;
+    ret;
+}
+public machine main() {
+    match |arm|::cpu_supports(|arm|::Feature::Dit) {
+        true -> bad_sb(),
+        false -> {}
+    };
+}
+"#,
+            "Trap",
+        ),
+        (
+            "disabled-dit",
+            make_build(&[("Dit", "Disabled"), ("Sb", "Guaranteed")], false),
+            positive_source,
+            "disabled CPU feature",
+        ),
+        (
+            "disabled-sb",
+            make_build(&[("Dit", "Guaranteed"), ("Sb", "Disabled")], false),
+            positive_source,
+            "disabled CPU feature",
+        ),
+    ] {
+        let dir = project::stage(
+            &format!("aarch64-dit-asm-feat-{label}"),
+            &[("main.omg", src), ("build.omg", &build_src)],
+        );
+        let (out, _) = observations::run(
+            &dir,
+            &["--check", "--target", "macos_arm64"],
+            &["build.omg"],
+        );
+        project::assert_output_refused(&out, &[expected], label);
+    }
+}

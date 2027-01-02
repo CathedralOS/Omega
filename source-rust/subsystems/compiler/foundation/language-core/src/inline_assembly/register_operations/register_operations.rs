@@ -54,6 +54,14 @@ impl AsmRegisterCarrier {
 pub enum AsmRegisterOperation {
     CpuPause,
     CpuNop,
+    /// Unprivileged AArch64 `mrs Xt, DIT` (`FEAT_DIT`): reads incoming `PSTATE.DIT` state.
+    Aarch64ReadDit,
+    /// Unprivileged AArch64 `msr DIT, #1` (`FEAT_DIT`): enables `PSTATE.DIT`.
+    Aarch64EnableDit,
+    /// Unprivileged AArch64 `msr DIT, Xt` (`FEAT_DIT`): restores saved `PSTATE.DIT` state.
+    Aarch64RestoreDit,
+    /// Unprivileged AArch64 `sb` (`FEAT_SB`): speculation barrier synchronizing timing state.
+    Aarch64SpeculationBarrier,
     PrefetchRead {
         streaming: bool,
     },
@@ -104,6 +112,10 @@ impl AsmRegisterOperation {
             Self::CpuPause => 0x506,
             Self::PrefetchRead { streaming } => 0x507 + streaming as u16,
             Self::CpuNop => 0x509,
+            Self::Aarch64ReadDit => 0x50a,
+            Self::Aarch64EnableDit => 0x50b,
+            Self::Aarch64RestoreDit => 0x50c,
+            Self::Aarch64SpeculationBarrier => 0x50d,
             Self::ProcessorHalt => 0x400,
             Self::InterruptControl(AsmInterruptControlKind::Disable) => 0x401,
             Self::InterruptControl(AsmInterruptControlKind::Enable) => 0x402,
@@ -186,6 +198,10 @@ impl AsmRegisterOperation {
                 });
             }
             0x509 => return Some(Self::CpuNop),
+            0x50a => return Some(Self::Aarch64ReadDit),
+            0x50b => return Some(Self::Aarch64EnableDit),
+            0x50c => return Some(Self::Aarch64RestoreDit),
+            0x50d => return Some(Self::Aarch64SpeculationBarrier),
             0x400 => return Some(Self::ProcessorHalt),
             0x401 => return Some(Self::InterruptControl(AsmInterruptControlKind::Disable)),
             0x402 => return Some(Self::InterruptControl(AsmInterruptControlKind::Enable)),
@@ -232,6 +248,10 @@ impl AsmRegisterOperation {
             "asm#wrmsr" => return Some(Self::ModelSpecificWrite),
             "asm#rdtsc" => return Some(Self::TimeStampCounterRead),
             "asm#nop" => return Some(Self::CpuNop),
+            "asm#aarch64_read_dit" => return Some(Self::Aarch64ReadDit),
+            "asm#aarch64_enable_dit" => return Some(Self::Aarch64EnableDit),
+            "asm#aarch64_restore_dit" => return Some(Self::Aarch64RestoreDit),
+            "asm#aarch64_sb" => return Some(Self::Aarch64SpeculationBarrier),
             _ => {}
         }
         if let Some(kind) = AsmInterruptControlKind::from_intrinsic_name(name) {
@@ -253,6 +273,10 @@ impl AsmRegisterOperation {
                 | Self::TimeStampCounterRead
                 | Self::CpuPause
                 | Self::CpuNop
+                | Self::Aarch64ReadDit
+                | Self::Aarch64EnableDit
+                | Self::Aarch64RestoreDit
+                | Self::Aarch64SpeculationBarrier
                 | Self::PrefetchRead { .. }
                 | Self::MemoryFence(_)
                 | Self::FxState(_)
@@ -285,11 +309,15 @@ impl AsmRegisterOperation {
             | Self::ProcessorHalt
             | Self::CpuPause
             | Self::CpuNop
+            | Self::Aarch64ReadDit
+            | Self::Aarch64EnableDit
+            | Self::Aarch64SpeculationBarrier
             | Self::SwapGsBase
             | Self::SoftwareInterrupt(_)
             | Self::InterruptControl(_)
             | Self::MemoryFence(_) => &[],
             Self::SystemWrite(_)
+            | Self::Aarch64RestoreDit
             | Self::GlobalDescriptorTable(_)
             | Self::FxState(_)
             | Self::PrefetchRead { .. } => &[U64],
@@ -304,9 +332,10 @@ impl AsmRegisterOperation {
 
     pub const fn result_carrier(self) -> Option<AsmRegisterCarrier> {
         match self {
-            Self::SystemRead(_) | Self::ModelSpecificRead | Self::TimeStampCounterRead => {
-                Some(AsmRegisterCarrier::U64)
-            }
+            Self::SystemRead(_)
+            | Self::Aarch64ReadDit
+            | Self::ModelSpecificRead
+            | Self::TimeStampCounterRead => Some(AsmRegisterCarrier::U64),
             Self::CpuFeatureProbe(_)
             | Self::PortRead
             | Self::TaskRegisterActivate
@@ -317,6 +346,9 @@ impl AsmRegisterOperation {
             Self::PortRead32 => Some(AsmRegisterCarrier::U32),
             Self::CpuPause
             | Self::CpuNop
+            | Self::Aarch64EnableDit
+            | Self::Aarch64RestoreDit
+            | Self::Aarch64SpeculationBarrier
             | Self::PrefetchRead { .. }
             | Self::ProcessorHalt
             | Self::SwapGsBase
@@ -341,9 +373,11 @@ impl AsmRegisterOperation {
                 register.target_applicability()
             }
             Self::MemoryFence(kind) => kind.target(),
-            Self::CpuFeatureProbe(crate::cpu_features::CpuFeature::Aarch64(_)) => {
-                AsmTargetApplicability::Aarch64
-            }
+            Self::CpuFeatureProbe(crate::cpu_features::CpuFeature::Aarch64(_))
+            | Self::Aarch64ReadDit
+            | Self::Aarch64EnableDit
+            | Self::Aarch64RestoreDit
+            | Self::Aarch64SpeculationBarrier => AsmTargetApplicability::Aarch64,
             Self::CpuPause | Self::CpuNop | Self::PrefetchRead { .. } => {
                 AsmTargetApplicability::Any
             }
@@ -388,6 +422,10 @@ impl AsmRegisterOperation {
             | Self::ProcessorHalt
             | Self::CpuPause
             | Self::CpuNop
+            | Self::Aarch64ReadDit
+            | Self::Aarch64EnableDit
+            | Self::Aarch64RestoreDit
+            | Self::Aarch64SpeculationBarrier
             | Self::SwapGsBase
             | Self::SoftwareInterrupt(_)
             | Self::InterruptControl(_)

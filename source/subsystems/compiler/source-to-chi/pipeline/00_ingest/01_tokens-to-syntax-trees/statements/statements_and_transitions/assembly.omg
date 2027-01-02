@@ -635,7 +635,18 @@ machine expression_operands(
         ) {
         true -> Result::Incomplete,
         false -> {
-            match |references|::parse_expression_handle_with_stack(source, stream, cursor, generation, |expr_state|::Goal::Expression, table, stack) {
+            let operand_cursor: |input|::ParserCursor = match |input|::cursor_code(stream, cursor) == (|tokens|::PUNCT_BASE + |punct|::PUNCT_HASH) {
+                true -> {
+                    let after_hash: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+                    let next_code: u8 = |input|::cursor_code(stream, after_hash);
+                    match next_code >= |tokens|::INT_BASE && next_code < |tokens|::FLOAT_BASE {
+                        true -> after_hash,
+                        false -> cursor
+                    }
+                },
+                false -> cursor
+            };
+            match |references|::parse_expression_handle_with_stack(source, stream, operand_cursor, generation, |expr_state|::Goal::Expression, table, stack) {
                 |expr_state|::ExpressionResult::Incomplete -> Result::Incomplete,
                 |expr_state|::ExpressionResult::Expected { code, site } -> Result::Expected { code: code, site: site },
                 |expr_state|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },

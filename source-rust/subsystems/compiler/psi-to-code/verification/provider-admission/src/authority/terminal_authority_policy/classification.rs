@@ -13,10 +13,10 @@ use semantic_vocabulary::{TerminalAuthorityClass, TerminalAuthorityDisposition};
 
 use super::UnclassifiedTerminalMechanism;
 
-// 102 fixed non-builtin intrinsics plus every runtime `BuiltinFunction`
+// 106 fixed non-builtin intrinsics plus every runtime `BuiltinFunction`
 // (excluding source special forms); asserted against `closed_policy_mechanisms().len()`.
 pub(super) const CLOSED_POLICY_ROW_COUNT: u32 = {
-    let mut count = 102;
+    let mut count = 106;
     let mut ordinal = 0;
     while ordinal < BuiltinFunction::COUNT {
         if !BuiltinFunction::ALL[ordinal].0.is_source_special_form() {
@@ -96,6 +96,10 @@ pub(super) fn closed_policy_mechanisms() -> Vec<CompilerIntrinsicExecutionIdenti
     );
     mechanisms.push(CompilerIntrinsicExecutionIdentity::TaskRegisterActivate);
     mechanisms.push(CompilerIntrinsicExecutionIdentity::TaskRegisterRead);
+    mechanisms.push(CompilerIntrinsicExecutionIdentity::Aarch64ReadDit);
+    mechanisms.push(CompilerIntrinsicExecutionIdentity::Aarch64EnableDit);
+    mechanisms.push(CompilerIntrinsicExecutionIdentity::Aarch64RestoreDit);
+    mechanisms.push(CompilerIntrinsicExecutionIdentity::Aarch64SpeculationBarrier);
     mechanisms.extend(
         [
             terminal_psi::SegmentReload::Code,
@@ -164,6 +168,10 @@ pub(super) fn classify_compiler_intrinsic(
         | CompilerIntrinsicExecutionIdentity::WasmAtomicWait32
         | CompilerIntrinsicExecutionIdentity::WasmAtomicWait64
         | CompilerIntrinsicExecutionIdentity::WasmAtomicNotify
+        | CompilerIntrinsicExecutionIdentity::Aarch64ReadDit
+        | CompilerIntrinsicExecutionIdentity::Aarch64EnableDit
+        | CompilerIntrinsicExecutionIdentity::Aarch64RestoreDit
+        | CompilerIntrinsicExecutionIdentity::Aarch64SpeculationBarrier
         | CompilerIntrinsicExecutionIdentity::AccessorScalarAccess { .. } => empty_disposition(),
         CompilerIntrinsicExecutionIdentity::HostedExitProcessI32 => {
             disposition([TerminalAuthorityClass::ProcessTermination])
@@ -213,6 +221,10 @@ pub(super) fn is_committed_policy_mechanism(mechanism: CompilerIntrinsicExecutio
         | CompilerIntrinsicExecutionIdentity::FixedActivation(_)
         | CompilerIntrinsicExecutionIdentity::TaskRegisterActivate
         | CompilerIntrinsicExecutionIdentity::TaskRegisterRead
+        | CompilerIntrinsicExecutionIdentity::Aarch64ReadDit
+        | CompilerIntrinsicExecutionIdentity::Aarch64EnableDit
+        | CompilerIntrinsicExecutionIdentity::Aarch64RestoreDit
+        | CompilerIntrinsicExecutionIdentity::Aarch64SpeculationBarrier
         | CompilerIntrinsicExecutionIdentity::SegmentReload(_)
         | CompilerIntrinsicExecutionIdentity::SegmentRead(_)
         | CompilerIntrinsicExecutionIdentity::AccessLifecycle(_) => true,

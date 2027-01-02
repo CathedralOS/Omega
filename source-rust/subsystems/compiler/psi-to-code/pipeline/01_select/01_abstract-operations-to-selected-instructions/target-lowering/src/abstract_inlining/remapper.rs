@@ -1497,6 +1497,16 @@ impl<'a> Remapper<'a> {
                 let mapped_event = match event {
                     RegisterAccessEvent::CpuPause => RegisterAccessEvent::CpuPause,
                     RegisterAccessEvent::CpuNop => RegisterAccessEvent::CpuNop,
+                    RegisterAccessEvent::Aarch64ReadDit => RegisterAccessEvent::Aarch64ReadDit,
+                    RegisterAccessEvent::Aarch64EnableDit => RegisterAccessEvent::Aarch64EnableDit,
+                    RegisterAccessEvent::Aarch64RestoreDit { value } => {
+                        RegisterAccessEvent::Aarch64RestoreDit {
+                            value: self.map_value(*value),
+                        }
+                    }
+                    RegisterAccessEvent::Aarch64SpeculationBarrier => {
+                        RegisterAccessEvent::Aarch64SpeculationBarrier
+                    }
                     RegisterAccessEvent::PrefetchRead { source, streaming } => {
                         RegisterAccessEvent::PrefetchRead {
                             source: self.map_fresh_place(*source),

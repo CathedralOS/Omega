@@ -228,6 +228,10 @@ const fn wasm_allows_register_access(
         | terminal_psi::RegisterAccessEvent::CpuNop
         | terminal_psi::RegisterAccessEvent::CpuFeatureProbe(_) => true,
         terminal_psi::RegisterAccessEvent::ProcessorHalt
+        | terminal_psi::RegisterAccessEvent::Aarch64ReadDit
+        | terminal_psi::RegisterAccessEvent::Aarch64EnableDit
+        | terminal_psi::RegisterAccessEvent::Aarch64RestoreDit { .. }
+        | terminal_psi::RegisterAccessEvent::Aarch64SpeculationBarrier
         | terminal_psi::RegisterAccessEvent::SwapGsBase
         | terminal_psi::RegisterAccessEvent::SoftwareInterrupt { .. }
         | terminal_psi::RegisterAccessEvent::MemoryFence { .. }

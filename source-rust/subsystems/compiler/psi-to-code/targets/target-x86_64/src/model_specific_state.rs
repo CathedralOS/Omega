@@ -87,6 +87,10 @@ pub fn x86_64_model_specific_register_state(
         },
         RegisterOperation::CpuPause
         | RegisterOperation::CpuNop
+        | RegisterOperation::Aarch64ReadDit
+        | RegisterOperation::Aarch64EnableDit
+        | RegisterOperation::Aarch64RestoreDit
+        | RegisterOperation::Aarch64SpeculationBarrier
         | RegisterOperation::PrefetchRead { .. }
         | RegisterOperation::ProcessorHalt
         | RegisterOperation::SwapGsBase

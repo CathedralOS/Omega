@@ -25,6 +25,10 @@ pub enum CompilerIntrinsicExecutionIdentity {
     HostedExitProcessI32,
     TaskRegisterActivate,
     TaskRegisterRead,
+    Aarch64ReadDit,
+    Aarch64EnableDit,
+    Aarch64RestoreDit,
+    Aarch64SpeculationBarrier,
     SegmentReload(terminal_psi::SegmentReload),
     SegmentRead(terminal_psi::SegmentRegister),
     HostedWriteByteI32,
@@ -117,6 +121,10 @@ impl CompilerIntrinsicExecutionIdentity {
         let function = match operation {
             O::TaskRegisterActivate => return Some(Self::TaskRegisterActivate),
             O::TaskRegisterRead => return Some(Self::TaskRegisterRead),
+            O::Aarch64ReadDit => return Some(Self::Aarch64ReadDit),
+            O::Aarch64EnableDit => return Some(Self::Aarch64EnableDit),
+            O::Aarch64RestoreDit => return Some(Self::Aarch64RestoreDit),
+            O::Aarch64SpeculationBarrier => return Some(Self::Aarch64SpeculationBarrier),
             O::SegmentReload(kind) => return Some(Self::SegmentReload(kind)),
             O::SegmentRead(register) => return Some(Self::SegmentRead(register)),
             O::CpuPause => B::CpuPause,
@@ -260,6 +268,10 @@ enum IntrinsicTag {
     CoreResident = 30,
     CoreResidentPinnedFieldMut = 31,
     CoreEach = 32,
+    Aarch64ReadDit = 33,
+    Aarch64EnableDit = 34,
+    Aarch64RestoreDit = 35,
+    Aarch64SpeculationBarrier = 36,
 }
 
 pub fn compiler_intrinsic_execution_identity_bytes(
@@ -276,6 +288,10 @@ pub fn compiler_intrinsic_execution_identity_bytes(
         | Execution::HostedExitProcessI32
         | Execution::TaskRegisterActivate
         | Execution::TaskRegisterRead
+        | Execution::Aarch64ReadDit
+        | Execution::Aarch64EnableDit
+        | Execution::Aarch64RestoreDit
+        | Execution::Aarch64SpeculationBarrier
         | Execution::SegmentReload(_)
         | Execution::SegmentRead(_)
         | Execution::HostedWriteByteI32
@@ -303,6 +319,10 @@ pub fn compiler_intrinsic_execution_identity_bytes(
         }
         Execution::TaskRegisterActivate => IntrinsicTag::TaskRegisterActivate,
         Execution::TaskRegisterRead => IntrinsicTag::TaskRegisterRead,
+        Execution::Aarch64ReadDit => IntrinsicTag::Aarch64ReadDit,
+        Execution::Aarch64EnableDit => IntrinsicTag::Aarch64EnableDit,
+        Execution::Aarch64RestoreDit => IntrinsicTag::Aarch64RestoreDit,
+        Execution::Aarch64SpeculationBarrier => IntrinsicTag::Aarch64SpeculationBarrier,
         Execution::SegmentReload(kind) => {
             bytes[1] = kind.code();
             IntrinsicTag::SegmentReload

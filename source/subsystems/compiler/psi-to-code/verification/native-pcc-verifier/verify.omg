@@ -5608,30 +5608,55 @@ machine verify_aarch64_semantics(
                                                 };
                                                 match body_sp_err {
                                                     NativePccError::None -> {
-                                                        let br_err: NativePccError = match insn.has_rel_branch_target && ((insn.kind in |a64|::Aarch64InsnKind::BranchRel)
-                                                                || (insn.kind in |a64|::Aarch64InsnKind::CondBranchRel)) {
+                                                        let dit_clear_err: NativePccError = match insn.kind in |a64|::Aarch64InsnKind::SystemOrBarrier {
                                                             true -> {
-                                                                let is_tail: bool8 = (span.flags & |witness|::OP_SPAN_FLAG_TAIL_CALL) != 0u16
-                                                                    && (insn.kind in |a64|::Aarch64InsnKind::BranchRel);
-                                                                match is_tail {
-                                                                    true -> NativePccError::None,
-                                                                    false -> {
-                                                                        let target: i64 = (rec.offset as i64) +% (insn.rel_branch_target as i64);
-                                                                        let bad_target: bool8 = target < 0i64 || target >= (func_ref.code_byte_count as i64)
-                                                                            || (target % 4i64) != 0i64 || target_hits_unreachable(unreach, target, 0u64);
-                                                                        match bad_target {
-                                                                            true ->
-                                                                                NativePccError::InvalidBranchTarget {
+                                                                let off64: u64 = rec.offset as u64;
+                                                                match bytes_ref.length >= 4u64 && off64 <= bytes_ref.length - 4u64 {
+                                                                    true -> {
+                                                                        let w: u32 = |byte_obs|::load_u32_le(bytes_ref, off64);
+                                                                        match |a64|::decode_aarch64_timing_state_op(w) {
+                                                                            |a64|::Aarch64TimingStateOp::ClearDitImm0 ->
+                                                                                NativePccError::Aarch64DecodeFailed {
                                                                                     machine_id: machine_id,
                                                                                     offset: rec.offset,
-                                                                                    target_offset: target
+                                                                                    error: |a64|::Aarch64DecodeError::UnknownEncoding { word: w }
                                                                                 },
-                                                                            false -> NativePccError::None
+                                                                            _ -> NativePccError::None
                                                                         }
-                                                                    }
+                                                                    },
+                                                                    false -> NativePccError::None
                                                                 }
                                                             },
                                                             false -> NativePccError::None
+                                                        };
+                                                        let br_err: NativePccError = match dit_clear_err {
+                                                            NativePccError::None ->
+                                                                match insn.has_rel_branch_target && ((insn.kind in |a64|::Aarch64InsnKind::BranchRel)
+                                                                        || (insn.kind in |a64|::Aarch64InsnKind::CondBranchRel)) {
+                                                                    true -> {
+                                                                        let is_tail: bool8 = (span.flags & |witness|::OP_SPAN_FLAG_TAIL_CALL) != 0u16
+                                                                            && (insn.kind in |a64|::Aarch64InsnKind::BranchRel);
+                                                                        match is_tail {
+                                                                            true -> NativePccError::None,
+                                                                            false -> {
+                                                                                let target: i64 = (rec.offset as i64) +% (insn.rel_branch_target as i64);
+                                                                                let bad_target: bool8 = target < 0i64 || target >= (func_ref.code_byte_count as i64)
+                                                                                    || (target % 4i64) != 0i64 || target_hits_unreachable(unreach, target, 0u64);
+                                                                                match bad_target {
+                                                                                    true ->
+                                                                                        NativePccError::InvalidBranchTarget {
+                                                                                            machine_id: machine_id,
+                                                                                            offset: rec.offset,
+                                                                                            target_offset: target
+                                                                                        },
+                                                                                    false -> NativePccError::None
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    },
+                                                                    false -> NativePccError::None
+                                                                },
+                                                            _ -> dit_clear_err
                                                         };
                                                         match br_err {
                                                             NativePccError::None ->

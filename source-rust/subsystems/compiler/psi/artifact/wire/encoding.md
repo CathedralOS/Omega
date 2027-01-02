@@ -1820,7 +1820,11 @@ still needs an explicitly supplied compatible environment; wire admission
 supplies neither that environment nor access authority. The authority-free
 register event 0x506 is a CPU pause hint with no scalar operands or result, and
 event 0x509 (`CpuNop`) is an explicit architectural no-op with no scalar
-operands or result.
+operands or result. Authority-free AArch64 processor timing-state events are
+0x50a (`Aarch64ReadDit`: `mrs Xt, DIT`, no operands, `u64` result), 0x50b
+(`Aarch64EnableDit`: `msr DIT, #1`, no operands, unit result), 0x50c
+(`Aarch64RestoreDit`: `msr DIT, Xt`, one `u64` operand, unit result), and 0x50d
+(`Aarch64SpeculationBarrier`: `sb`, no operands, unit result).
 Events 0x507 and 0x508 prefetch a checked byte sequence for temporal and
 streaming reads respectively. Their only payload is the sequence place id.
 

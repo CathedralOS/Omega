@@ -1657,8 +1657,12 @@ fn register_semantic_kind(operation: crate::RegisterOperation) -> MachineSemanti
         RegisterOperation::SystemWrite(SystemRegister::Control(_)) => {
             MachineSemanticKind::ControlRegisterWrite
         }
-        RegisterOperation::SystemRead(_) => MachineSemanticKind::SystemRegisterRead,
-        RegisterOperation::SystemWrite(_) => MachineSemanticKind::SystemRegisterWrite,
+        RegisterOperation::SystemRead(_) | RegisterOperation::Aarch64ReadDit => {
+            MachineSemanticKind::SystemRegisterRead
+        }
+        RegisterOperation::SystemWrite(_) | RegisterOperation::Aarch64RestoreDit => {
+            MachineSemanticKind::SystemRegisterWrite
+        }
         RegisterOperation::PortRead
         | RegisterOperation::PortRead16
         | RegisterOperation::PortRead32 => MachineSemanticKind::PortRegisterRead,
@@ -1677,7 +1681,9 @@ fn register_semantic_kind(operation: crate::RegisterOperation) -> MachineSemanti
         RegisterOperation::ProcessorHalt => MachineSemanticKind::ProcessorHalt,
         RegisterOperation::SwapGsBase => MachineSemanticKind::SwapGsBase,
         RegisterOperation::SoftwareInterrupt(_) => MachineSemanticKind::SoftwareInterrupt,
-        RegisterOperation::MemoryFence(_) => MachineSemanticKind::MemoryFence,
+        RegisterOperation::MemoryFence(_)
+        | RegisterOperation::Aarch64EnableDit
+        | RegisterOperation::Aarch64SpeculationBarrier => MachineSemanticKind::MemoryFence,
         RegisterOperation::InterruptControl(_) => MachineSemanticKind::InterruptControl,
     }
 }

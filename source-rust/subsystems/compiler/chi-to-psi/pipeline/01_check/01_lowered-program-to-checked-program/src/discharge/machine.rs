@@ -3100,6 +3100,18 @@ pub(super) fn form_scalar_op_facts(
                             Justification::OperationSemantics(operation.id),
                         );
                     }
+                    push_knowledge(
+                        tables,
+                        Proposition::Implication {
+                            premise: Box::new(Proposition::CpuSupports(feature)),
+                            conclusion: Box::new(Proposition::Equal(
+                                ScalarTerm::value(result.id, result.scalar_type),
+                                ScalarTerm::Boolean(true),
+                            )),
+                        },
+                        ProgramPoint::AfterOperation(operation.id),
+                        Justification::OperationSemantics(operation.id),
+                    );
                 }
                 terminal_psi::OperationKind::PortWrite { port, value, .. } => {
                     let u16_ty = semantic_vocabulary::IntegerType::new(

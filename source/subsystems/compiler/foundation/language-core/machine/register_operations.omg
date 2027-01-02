@@ -294,6 +294,11 @@ public const REGOP_CPU_PAUSE: u8 = 24u8;
 public const REGOP_PREFETCH_READ: u8 = 25u8;
 public const REGOP_CPU_FEATURE_PROBE_X86_64: u8 = 26u8;
 public const REGOP_CPU_FEATURE_PROBE_AARCH64: u8 = 27u8;
+public const REGOP_CPU_NOP: u8 = 28u8;
+public const REGOP_AARCH64_READ_DIT: u8 = 29u8;
+public const REGOP_AARCH64_ENABLE_DIT: u8 = 30u8;
+public const REGOP_AARCH64_RESTORE_DIT: u8 = 31u8;
+public const REGOP_AARCH64_SB: u8 = 32u8;
 
 public const PREFETCH_TEMPORAL: u8 = 0u8;
 public const PREFETCH_STREAMING: u8 = 1u8;
@@ -377,6 +382,11 @@ public machine regop_catalog_tag(
             },
         26u8 -> 0x800u16 | sub16,
         27u8 -> 0x900u16 | sub16,
+        28u8 -> 0x509u16,
+        29u8 -> 0x50au16,
+        30u8 -> 0x50bu16,
+        31u8 -> 0x50cu16,
+        32u8 -> 0x50du16,
         _ -> 0xffffu16
     };
     outcome
@@ -449,6 +459,11 @@ public machine regop_from_catalog_tag(
                         found: true,
                         op: regop_with_sub(REGOP_PREFETCH_READ, PREFETCH_STREAMING)
                     },
+                9u8 -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_CPU_NOP) },
+                10u8 -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_AARCH64_READ_DIT) },
+                11u8 -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_AARCH64_ENABLE_DIT) },
+                12u8 -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_AARCH64_RESTORE_DIT) },
+                13u8 -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_AARCH64_SB) },
                 _ -> miss
             },
         6u16 ->
@@ -492,6 +507,7 @@ public machine regop_from_intrinsic_name(
         7u64 -> {
             match {
                 bytes_eq(name, "asm#hlt") -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_PROCESSOR_HALT) },
+                bytes_eq(name, "asm#nop") -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_CPU_NOP) },
                 bytes_eq(name, "asm#cli") -> AsmRegisterOpResult {
                         found: true,
                         op: regop_with_sub(REGOP_INTERRUPT_CONTROL, INT_CTRL_DISABLE)
@@ -589,9 +605,25 @@ public machine regop_from_intrinsic_name(
             match {
                 bytes_eq(name, "asm#port_out16") -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_PORT_WRITE_16) },
                 bytes_eq(name, "asm#port_out32") -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_PORT_WRITE_32) },
+                bytes_eq(name, "asm#aarch64_sb") -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_AARCH64_SB) },
                 _ -> miss
             }
         },
+        20u64 ->
+            match bytes_eq(name, "asm#aarch64_read_dit") {
+                true -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_AARCH64_READ_DIT) },
+                false -> miss
+            },
+        22u64 ->
+            match bytes_eq(name, "asm#aarch64_enable_dit") {
+                true -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_AARCH64_ENABLE_DIT) },
+                false -> miss
+            },
+        23u64 ->
+            match bytes_eq(name, "asm#aarch64_restore_dit") {
+                true -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_AARCH64_RESTORE_DIT) },
+                false -> miss
+            },
         _ -> {
             let rd: SysRegResult = sysreg_from_read_intrinsic_name(name);
             match rd.found {
@@ -621,7 +653,8 @@ public machine regop_requires_service_authority(
     reaches none
 {
     let exempt: bool8 = operation.kind == 3u8 || (operation.kind == 4u8 && operation.sub == SYSREG_RFLAGS) || operation.kind == 15u8 || operation.kind == 22u8
-        || operation.kind == 24u8 || operation.kind == 25u8 || operation.kind == 26u8 || operation.kind == 27u8;
+        || operation.kind == 24u8 || operation.kind == 25u8 || operation.kind == 26u8 || operation.kind == 27u8 || operation.kind == 28u8 || operation.kind == 29u8
+        || operation.kind == 30u8 || operation.kind == 31u8 || operation.kind == 32u8;
     !exempt
 }
 
@@ -648,6 +681,7 @@ public machine regop_result_carrier(
         20u8 -> CarrierResult { found: true, carrier: CARRIER_U16 },
         26u8 -> CarrierResult { found: true, carrier: CARRIER_U8 },
         27u8 -> CarrierResult { found: true, carrier: CARRIER_U8 },
+        29u8 -> CarrierResult { found: true, carrier: CARRIER_U64 },
         _ -> CarrierResult { found: false, carrier: CARRIER_U8 }
     }
 }
@@ -681,6 +715,7 @@ public machine regop_input_count(
             },
         22u8 -> 1u64,
         25u8 -> 1u64,
+        31u8 -> 1u64,
         _ -> 0u64
     };
     outcome
@@ -702,6 +737,11 @@ public machine regop_target_applicability(
         24u8 -> |scratch_registers|::ASM_TARGET_ANY,
         25u8 -> |scratch_registers|::ASM_TARGET_ANY,
         27u8 -> |scratch_registers|::ASM_TARGET_AARCH64,
+        28u8 -> |scratch_registers|::ASM_TARGET_ANY,
+        29u8 -> |scratch_registers|::ASM_TARGET_AARCH64,
+        30u8 -> |scratch_registers|::ASM_TARGET_AARCH64,
+        31u8 -> |scratch_registers|::ASM_TARGET_AARCH64,
+        32u8 -> |scratch_registers|::ASM_TARGET_AARCH64,
         _ -> |scratch_registers|::ASM_TARGET_X86_64
     };
     outcome

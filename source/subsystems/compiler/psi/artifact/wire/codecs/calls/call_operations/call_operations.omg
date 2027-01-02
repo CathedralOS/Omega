@@ -62,6 +62,10 @@ public const TAG_CPU_PAUSE: u16 = 0x0506u16;
 public const TAG_PREFETCH_READ: u16 = 0x0507u16;
 public const TAG_PREFETCH_READ_STREAMING: u16 = 0x0508u16;
 public const TAG_CPU_NOP: u16 = 0x0509u16;
+public const TAG_AARCH64_READ_DIT: u16 = 0x050au16;
+public const TAG_AARCH64_ENABLE_DIT: u16 = 0x050bu16;
+public const TAG_AARCH64_RESTORE_DIT: u16 = 0x050cu16;
+public const TAG_AARCH64_SB: u16 = 0x050du16;
 
 public const TAG_GDT_STORE: u16 = 0x0600u16;
 public const TAG_GDT_LOAD: u16 = 0x0601u16;
@@ -224,7 +228,8 @@ public machine classify_catalog_tag(
 machine classify_non_descriptor_tag(
     tag: u16
 ) -> CatalogInfo {
-    let outcome: CatalogInfo = match (tag >= 0x0500u16 && tag <= 0x0506u16) || tag == TAG_CPU_NOP {
+    let outcome: CatalogInfo = match (tag >= 0x0500u16 && tag <= 0x0506u16) || tag == TAG_CPU_NOP || tag == TAG_AARCH64_READ_DIT || tag == TAG_AARCH64_ENABLE_DIT
+            || tag == TAG_AARCH64_SB {
         true -> CatalogInfo {
                 known: true,
                 requires_service: false,
@@ -232,22 +237,31 @@ machine classify_non_descriptor_tag(
                 operand_shape: SHAPE_NONE
             },
         false ->
-            match tag == TAG_PREFETCH_READ || tag == TAG_PREFETCH_READ_STREAMING {
+            match tag == TAG_AARCH64_RESTORE_DIT {
                 true -> CatalogInfo {
                         known: true,
                         requires_service: false,
                         descriptor_table: false,
-                        operand_shape: SHAPE_PREFETCH_SOURCE
+                        operand_shape: SHAPE_ONE_VALUE
                     },
                 false ->
-                    match tag >= 0x0400u16 && tag <= 0x0403u16 {
+                    match tag == TAG_PREFETCH_READ || tag == TAG_PREFETCH_READ_STREAMING {
                         true -> CatalogInfo {
                                 known: true,
-                                requires_service: true,
+                                requires_service: false,
                                 descriptor_table: false,
-                                operand_shape: SHAPE_NONE
+                                operand_shape: SHAPE_PREFETCH_SOURCE
                             },
-                        false -> classify_low_tag(tag)
+                        false ->
+                            match tag >= 0x0400u16 && tag <= 0x0403u16 {
+                                true -> CatalogInfo {
+                                        known: true,
+                                        requires_service: true,
+                                        descriptor_table: false,
+                                        operand_shape: SHAPE_NONE
+                                    },
+                                false -> classify_low_tag(tag)
+                            }
                     }
             }
     };

@@ -576,7 +576,8 @@ pub(super) fn visit_used_scalar_values(
             AbstractAtomicEvent::Load { .. } | AbstractAtomicEvent::Fence { .. } => {}
         },
         AbstractOperation::RegisterAccess { event, .. } => match event {
-            RegisterAccessEvent::Write { value, .. } => visit(*value),
+            RegisterAccessEvent::Write { value, .. }
+            | RegisterAccessEvent::Aarch64RestoreDit { value } => visit(*value),
             RegisterAccessEvent::PortRead { port }
             | RegisterAccessEvent::PortRead16 { port }
             | RegisterAccessEvent::PortRead32 { port } => visit(*port),
@@ -594,6 +595,9 @@ pub(super) fn visit_used_scalar_values(
             }
             RegisterAccessEvent::CpuPause
             | RegisterAccessEvent::CpuNop
+            | RegisterAccessEvent::Aarch64ReadDit
+            | RegisterAccessEvent::Aarch64EnableDit
+            | RegisterAccessEvent::Aarch64SpeculationBarrier
             | RegisterAccessEvent::PrefetchRead { .. }
             | RegisterAccessEvent::ProcessorHalt
             | RegisterAccessEvent::SwapGsBase
@@ -1241,7 +1245,8 @@ pub(super) fn substitute_op(
         },
         AbstractOperation::RegisterAccess { event, .. } => match event {
             RegisterAccessEvent::PrefetchRead { source, .. } => sub_place(source, place_map),
-            RegisterAccessEvent::Write { value, .. } => sub_val(value, val_map),
+            RegisterAccessEvent::Write { value, .. }
+            | RegisterAccessEvent::Aarch64RestoreDit { value } => sub_val(value, val_map),
             RegisterAccessEvent::PortRead { port }
             | RegisterAccessEvent::PortRead16 { port }
             | RegisterAccessEvent::PortRead32 { port } => sub_val(port, val_map),
@@ -1261,6 +1266,9 @@ pub(super) fn substitute_op(
             }
             RegisterAccessEvent::CpuPause
             | RegisterAccessEvent::CpuNop
+            | RegisterAccessEvent::Aarch64ReadDit
+            | RegisterAccessEvent::Aarch64EnableDit
+            | RegisterAccessEvent::Aarch64SpeculationBarrier
             | RegisterAccessEvent::ProcessorHalt
             | RegisterAccessEvent::SwapGsBase
             | RegisterAccessEvent::SoftwareInterrupt { .. }

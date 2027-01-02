@@ -481,6 +481,17 @@ impl Lowering<'_> {
                             (AsmRegisterOperation::CpuNop, []) => {
                                 terminal_psi::RegisterAccessEvent::CpuNop
                             }
+                            (AsmRegisterOperation::Aarch64EnableDit, []) => {
+                                terminal_psi::RegisterAccessEvent::Aarch64EnableDit
+                            }
+                            (AsmRegisterOperation::Aarch64RestoreDit, [value]) => {
+                                terminal_psi::RegisterAccessEvent::Aarch64RestoreDit {
+                                    value: *value,
+                                }
+                            }
+                            (AsmRegisterOperation::Aarch64SpeculationBarrier, []) => {
+                                terminal_psi::RegisterAccessEvent::Aarch64SpeculationBarrier
+                            }
                             (AsmRegisterOperation::ProcessorHalt, []) => {
                                 terminal_psi::RegisterAccessEvent::ProcessorHalt
                             }

@@ -127,6 +127,11 @@ public const ASM_SHAPE_CONDITIONAL_SET: u8 = 41u8;
 public const ASM_SHAPE_TRANSFORM: u8 = 42u8;
 public const ASM_SHAPE_NARROW_TRANSFER: u8 = 43u8;
 public const ASM_SHAPE_ATOMIC: u8 = 44u8;
+public const ASM_SHAPE_TIMING_STATE: u8 = 45u8;
+
+public const ASM_TIMING_STATE_READ_DIT: u16 = 0u16;
+public const ASM_TIMING_STATE_WRITE_DIT: u16 = 1u16;
+public const ASM_TIMING_STATE_SPECULATION_BARRIER: u16 = 2u16;
 
 public const MEMORY_ZERO_EXTEND: u16 = 256u16;
 public const MEMORY_SIGN_EXTEND: u16 = 512u16;
@@ -3172,6 +3177,12 @@ machine lookup_core_system_and_memory(
                 ASM_SERIALIZATION_ISB as u16,
                 |scratch_registers|::ASM_TARGET_AARCH64
             )),
+        bytes_equal(mnemonic, "mrs") ->
+            entry_contract(contract_without_side_effects(ASM_SHAPE_TIMING_STATE, ASM_TIMING_STATE_READ_DIT, |scratch_registers|::ASM_TARGET_AARCH64)),
+        bytes_equal(mnemonic, "msr") ->
+            entry_contract(contract_without_side_effects(ASM_SHAPE_TIMING_STATE, ASM_TIMING_STATE_WRITE_DIT, |scratch_registers|::ASM_TARGET_AARCH64)),
+        bytes_equal(mnemonic, "sb") ->
+            entry_contract(contract_without_side_effects(ASM_SHAPE_TIMING_STATE, ASM_TIMING_STATE_SPECULATION_BARRIER, |scratch_registers|::ASM_TARGET_AARCH64)),
         bytes_equal(mnemonic, "pause") ->
             entry_contract(contract_without_side_effects(ASM_SHAPE_SCHEDULING_HINT, ASM_HINT_SPIN_PAUSE as u16, |scratch_registers|::ASM_TARGET_X86_64)),
         bytes_equal(mnemonic, "yield") ->

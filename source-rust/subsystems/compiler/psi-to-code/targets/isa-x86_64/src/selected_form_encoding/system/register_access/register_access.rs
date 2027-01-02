@@ -520,6 +520,10 @@ pub(crate) fn encode(operation: Operation, registers: &[u8]) -> Result<Vec<u8>, 
                 }
                 Operation::CpuPause
                 | Operation::CpuNop
+                | Operation::Aarch64ReadDit
+                | Operation::Aarch64EnableDit
+                | Operation::Aarch64RestoreDit
+                | Operation::Aarch64SpeculationBarrier
                 | Operation::PrefetchRead { .. }
                 | Operation::ProcessorHalt
                 | Operation::SwapGsBase
@@ -544,6 +548,10 @@ pub(crate) fn encode(operation: Operation, registers: &[u8]) -> Result<Vec<u8>, 
         Operation::MemoryFence(_)
         | Operation::SystemRead(_)
         | Operation::SystemWrite(_)
+        | Operation::Aarch64ReadDit
+        | Operation::Aarch64EnableDit
+        | Operation::Aarch64RestoreDit
+        | Operation::Aarch64SpeculationBarrier
         | Operation::ModelSpecificEntryWrite
         | Operation::TaskRegisterActivate
         | Operation::TaskRegisterRead

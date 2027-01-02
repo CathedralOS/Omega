@@ -1887,7 +1887,8 @@ fn substitute_caller_values_with_map(
                     }
                 }
                 AbstractOperation::RegisterAccess { event, .. } => match event {
-                    RegisterAccessEvent::Write { value, .. } => sub(value),
+                    RegisterAccessEvent::Write { value, .. }
+                    | RegisterAccessEvent::Aarch64RestoreDit { value } => sub(value),
                     RegisterAccessEvent::PortRead { port }
                     | RegisterAccessEvent::PortRead16 { port }
                     | RegisterAccessEvent::PortRead32 { port } => sub(port),
@@ -1905,6 +1906,9 @@ fn substitute_caller_values_with_map(
                     }
                     RegisterAccessEvent::CpuPause
                     | RegisterAccessEvent::CpuNop
+                    | RegisterAccessEvent::Aarch64ReadDit
+                    | RegisterAccessEvent::Aarch64EnableDit
+                    | RegisterAccessEvent::Aarch64SpeculationBarrier
                     | RegisterAccessEvent::PrefetchRead { .. }
                     | RegisterAccessEvent::ProcessorHalt
                     | RegisterAccessEvent::SwapGsBase

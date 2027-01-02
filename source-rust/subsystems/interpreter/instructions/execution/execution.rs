@@ -1440,12 +1440,59 @@ impl<'artifact> TerminalExecution<'artifact> {
                                 event:
                                     terminal_psi::RegisterAccessEvent::CpuPause
                                     | terminal_psi::RegisterAccessEvent::CpuNop
+                                    | terminal_psi::RegisterAccessEvent::Aarch64SpeculationBarrier
                                     | terminal_psi::RegisterAccessEvent::PrefetchRead { .. },
                                 ..
                             } => {
                                 if operation.result != terminal_psi::OperationResult::Unit {
                                     return Err(malformed());
                                 }
+                                OperationFlow::Advance
+                            }
+                            OperationKind::RegisterAccess {
+                                event: terminal_psi::RegisterAccessEvent::Aarch64ReadDit,
+                                ..
+                            } => {
+                                let scalar_type =
+                                    crate::engine::scalar_operations::integer_scalar_type(
+                                        operation,
+                                    )?;
+                                if scalar_type
+                                    != IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+                                        .map_err(|_| malformed())?
+                                {
+                                    return Err(malformed());
+                                }
+                                self.store_scalar(
+                                    operation,
+                                    TerminalScalarValue::Integer {
+                                        scalar_type,
+                                        value: IntegerValue::Unsigned(self.aarch64_dit_state.into()),
+                                    },
+                                )?
+                            }
+                            OperationKind::RegisterAccess {
+                                event: terminal_psi::RegisterAccessEvent::Aarch64EnableDit,
+                                ..
+                            } => {
+                                if operation.result != terminal_psi::OperationResult::Unit {
+                                    return Err(malformed());
+                                }
+                                self.aarch64_dit_state = 1u64 << 24;
+                                OperationFlow::Advance
+                            }
+                            OperationKind::RegisterAccess {
+                                event: terminal_psi::RegisterAccessEvent::Aarch64RestoreDit { value },
+                                ..
+                            } => {
+                                if operation.result != terminal_psi::OperationResult::Unit {
+                                    return Err(malformed());
+                                }
+                                let carrier =
+                                    IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+                                        .map_err(|_| malformed())?;
+                                let saved = self.unsigned_integer_value(value, carrier)?;
+                                self.aarch64_dit_state = saved & (1u64 << 24);
                                 OperationFlow::Advance
                             }
                             OperationKind::RegisterAccess { event: terminal_psi::RegisterAccessEvent::MemoryFence { kind }, .. } => {

@@ -105,6 +105,10 @@ pub fn capture_function(
             )
             | RegisterOperation::CpuPause
             | RegisterOperation::CpuNop
+            | RegisterOperation::Aarch64ReadDit
+            | RegisterOperation::Aarch64EnableDit
+            | RegisterOperation::Aarch64RestoreDit
+            | RegisterOperation::Aarch64SpeculationBarrier
             | RegisterOperation::PrefetchRead { .. }
             | RegisterOperation::ProcessorHalt
             | RegisterOperation::SwapGsBase

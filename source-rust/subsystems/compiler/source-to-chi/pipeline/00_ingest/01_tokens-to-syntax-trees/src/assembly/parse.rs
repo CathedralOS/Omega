@@ -181,7 +181,19 @@ fn parse_instruction<'tokens, 'source>(
         let mut operands = Vec::new();
         if !instruction_end(input) {
             loop {
-                let (operand, rest) = parse_expression_handle(syntax, input)?;
+                // Allow optional AArch64 `#` immediate prefix directly before an integer literal
+                // (e.g., `msr DIT, #1`, `add w0, w0, #42`).
+                let operand_input = if input.at_punctuation(PunctuationKind::Hash) {
+                    let after_hash = input.restarted_after_first();
+                    if after_hash.current_integer("integer literal").is_ok() {
+                        after_hash
+                    } else {
+                        input
+                    }
+                } else {
+                    input
+                };
+                let (operand, rest) = parse_expression_handle(syntax, operand_input)?;
                 operands.push(operand);
                 input = rest;
                 if !input.at_punctuation(PunctuationKind::Comma) {

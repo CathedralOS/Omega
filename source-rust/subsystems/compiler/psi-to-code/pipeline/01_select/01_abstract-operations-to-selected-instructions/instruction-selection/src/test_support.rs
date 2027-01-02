@@ -27,6 +27,8 @@ impl TryFrom<FixtureInput> for SelectionPreparation<()> {
             installation_facts: Arc::new(installations),
             features: target::X86FeatureSet::EMPTY,
             disabled_features: target::X86FeatureSet::EMPTY,
+            aarch64_features: target::Aarch64FeatureSet::EMPTY,
+            aarch64_disabled_features: target::Aarch64FeatureSet::EMPTY,
             permits_vectors: true,
             crypto_rounds: Vec::new(),
             publication: (),
