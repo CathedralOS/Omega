@@ -12,6 +12,7 @@ use {symbol_table}/source_selection.omg as sources;
 use {symbol_table}/resolved_syntax_side_table.omg as side;
 use driver/source_batch/stages/parse_source_batch.omg as batch;
 use driver/source_batch/stages/resolve_source_batch.omg as resolve_batch;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use driver/source_batch/stages/type_source_batch.omg as type_batch;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 
@@ -3108,6 +3109,540 @@ public machine test_deferral_gate_fails_closed_for_verify_floor_only_and_unverif
                     }
                 };
                 |syntax|::parsed_text_release(move pages_entry);
+            }
+        };
+    }
+}
+
+public machine test_bind_parsed_imports_strip_parity_1_vs_4_and_full_resolve()
+    satisfies ResolveSourceBatchTests::run
+    crashes? Trap
+{
+    let path0: @[u8] = "app/main.omg";
+    let path1: @[u8] = "app/a.omg";
+    let path2: @[u8] = "app/b.omg";
+    let path3: @[u8] = "app/c.omg";
+    let path4: @[u8] = "app/d.omg";
+    let path5: @[u8] = "app/e.omg";
+    let path6: @[u8] = "app/f.omg";
+    let path7: @[u8] = "app/g.omg";
+    let path8: @[u8] = "app/h.omg";
+
+    let src0: @[u8] = "use a.omg; use b.omg; public machine main() -> u64 { |a|::from_a() +% |b|::from_b() }";
+    let src1: @[u8] = "use c.omg; use d.omg as d_mod; public machine from_a() -> u64 { |c|::from_c() +% |d_mod|::from_d() }";
+    let src2: @[u8] = "use e.omg; public machine from_b() -> u64 { |e|::from_e() }";
+    let src3: @[u8] = "use f.omg; public machine from_c() -> u64 { |f|::from_f() }";
+    let src4: @[u8] = "use g.omg; public machine from_d() -> u64 { |g|::from_g() }";
+    let src5: @[u8] = "use h.omg; public machine from_e() -> u64 { |h|::from_h() }";
+    let src6: @[u8] = "public machine from_f() -> u64 { 10u64 }";
+    let src7: @[u8] = "public machine from_g() -> u64 { 20u64 }";
+    let src8: @[u8] = "public machine from_h() -> u64 { 30u64 }";
+
+    mutable pool: [u8; 1024];
+    mutable cursor: u64 = 0u64;
+    let p0_start: u64 = cursor;
+    check(|slice|::copy_range::<u8>(path0, @mutable pool[..], 0u64, p0_start, path0.length));
+    cursor = cursor + path0.length;
+    let p1_start: u64 = cursor;
+    check(|slice|::copy_range::<u8>(path1, @mutable pool[..], 0u64, p1_start, path1.length));
+    cursor = cursor + path1.length;
+    let p2_start: u64 = cursor;
+    check(|slice|::copy_range::<u8>(path2, @mutable pool[..], 0u64, p2_start, path2.length));
+    cursor = cursor + path2.length;
+    let p3_start: u64 = cursor;
+    check(|slice|::copy_range::<u8>(path3, @mutable pool[..], 0u64, p3_start, path3.length));
+    cursor = cursor + path3.length;
+    let p4_start: u64 = cursor;
+    check(|slice|::copy_range::<u8>(path4, @mutable pool[..], 0u64, p4_start, path4.length));
+    cursor = cursor + path4.length;
+    let p5_start: u64 = cursor;
+    check(|slice|::copy_range::<u8>(path5, @mutable pool[..], 0u64, p5_start, path5.length));
+    cursor = cursor + path5.length;
+    let p6_start: u64 = cursor;
+    check(|slice|::copy_range::<u8>(path6, @mutable pool[..], 0u64, p6_start, path6.length));
+    cursor = cursor + path6.length;
+    let p7_start: u64 = cursor;
+    check(|slice|::copy_range::<u8>(path7, @mutable pool[..], 0u64, p7_start, path7.length));
+    cursor = cursor + path7.length;
+    let p8_start: u64 = cursor;
+    check(|slice|::copy_range::<u8>(path8, @mutable pool[..], 0u64, p8_start, path8.length));
+    cursor = cursor + path8.length;
+
+    let s0_start: u64 = cursor;
+    check(|slice|::copy_range::<u8>(src0, @mutable pool[..], 0u64, s0_start, src0.length));
+    cursor = cursor + src0.length;
+    let s1_start: u64 = cursor;
+    check(|slice|::copy_range::<u8>(src1, @mutable pool[..], 0u64, s1_start, src1.length));
+    cursor = cursor + src1.length;
+    let s2_start: u64 = cursor;
+    check(|slice|::copy_range::<u8>(src2, @mutable pool[..], 0u64, s2_start, src2.length));
+    cursor = cursor + src2.length;
+    let s3_start: u64 = cursor;
+    check(|slice|::copy_range::<u8>(src3, @mutable pool[..], 0u64, s3_start, src3.length));
+    cursor = cursor + src3.length;
+    let s4_start: u64 = cursor;
+    check(|slice|::copy_range::<u8>(src4, @mutable pool[..], 0u64, s4_start, src4.length));
+    cursor = cursor + src4.length;
+    let s5_start: u64 = cursor;
+    check(|slice|::copy_range::<u8>(src5, @mutable pool[..], 0u64, s5_start, src5.length));
+    cursor = cursor + src5.length;
+    let s6_start: u64 = cursor;
+    check(|slice|::copy_range::<u8>(src6, @mutable pool[..], 0u64, s6_start, src6.length));
+    cursor = cursor + src6.length;
+    let s7_start: u64 = cursor;
+    check(|slice|::copy_range::<u8>(src7, @mutable pool[..], 0u64, s7_start, src7.length));
+    cursor = cursor + src7.length;
+    let s8_start: u64 = cursor;
+    check(|slice|::copy_range::<u8>(src8, @mutable pool[..], 0u64, s8_start, src8.length));
+    cursor = cursor + src8.length;
+
+    let files: [|custody|::SourceFile; 9] = [
+        named_file(0u64, p0_start, path0.length, s0_start, src0.length),
+        named_file(1u64, p1_start, path1.length, s1_start, src1.length),
+        named_file(2u64, p2_start, path2.length, s2_start, src2.length),
+        named_file(3u64, p3_start, path3.length, s3_start, src3.length),
+        named_file(4u64, p4_start, path4.length, s4_start, src4.length),
+        named_file(5u64, p5_start, path5.length, s5_start, src5.length),
+        named_file(6u64, p6_start, path6.length, s6_start, src6.length),
+        named_file(7u64, p7_start, path7.length, s7_start, src7.length),
+        named_file(8u64, p8_start, path8.length, s8_start, src8.length)
+    ];
+    let bytes: @[u8] = @pool[..cursor];
+    let no_flags: [bool8; 0] = [];
+
+    match |packed|::block_create() {
+        |packed|::BlockCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |packed|::BlockCreateOutcome::Ok { block as serial_owned } -> {
+            mutable serial_pages: |packed|::Block = move serial_owned;
+            match |packed|::block_create() {
+                |packed|::BlockCreateOutcome::Failed -> {
+                    |packed|::block_release(move serial_pages);
+                    crash Trap;
+                },
+                |packed|::BlockCreateOutcome::Ok { block as four_owned } -> {
+                    mutable four_pages: |packed|::Block = move four_owned;
+                    match |packed|::block_create() {
+                        |packed|::BlockCreateOutcome::Failed -> {
+                            |packed|::block_release(move four_pages);
+                            |packed|::block_release(move serial_pages);
+                            crash Trap;
+                        },
+                        |packed|::BlockCreateOutcome::Ok { block as worker_owned } -> {
+                            mutable worker_block: |packed|::Block = move worker_owned;
+                            run_end_to_end_strip_parity(@files[..], bytes, @no_flags[..], @mutable serial_pages, @mutable four_pages, @mutable worker_block);
+                            |packed|::block_release(move worker_block);
+                        }
+                    };
+                    |packed|::block_release(move four_pages);
+                }
+            };
+            |packed|::block_release(move serial_pages);
+        }
+    };
+
+    machine named_file(
+        id: u64,
+        path_start: u64,
+        path_len: u64,
+        source_start: u64,
+        source_len: u64
+    ) -> |custody|::SourceFile {
+        |custody|::SourceFile {
+            source_id: |source_text|::source_id_new(id),
+            path: |custody|::TextSpan { start: path_start, len: path_len },
+            source: |custody|::TextSpan { start: source_start, len: source_len },
+            ..
+        }
+    }
+
+    machine run_end_to_end_strip_parity(
+        files: @[|custody|::SourceFile],
+        bytes: @[u8],
+        no_flags: @[bool8],
+        serial_pages: @mutable |packed|::Block,
+        four_pages: @mutable |packed|::Block,
+        worker_block: @mutable |packed|::Block
+    )
+        requires files.length == 9u64
+        crashes? Trap
+    {
+        match |syntax|::parsed_text_create() {
+            |syntax|::ParsedTextCreateOutcome::Failed -> {
+                crash Trap;
+            },
+            |syntax|::ParsedTextCreateOutcome::Ok { parsed as parsed_owned } -> {
+                mutable scratch: |syntax|::ParsedText = move parsed_owned;
+                match |parser|::parse_scratch_create() {
+                    |parser|::ParseScratchCreateOutcome::Failed -> {
+                        |syntax|::parsed_text_release(move scratch);
+                        crash Trap;
+                    },
+                    |parser|::ParseScratchCreateOutcome::Ok { scratch as parse_scratch_owned } -> {
+                        mutable parse_scratch: |syntax|::ParseScratch = move parse_scratch_owned;
+                        // 1. Parse serially vs 4-strip [0..2), [2..4), [4..6), [6..9)
+                        check(|batch|::parse_selected_slices(files, bytes, |sources|::SEL_ALL, no_flags, 0u64, 5u32, serial_pages) in |batch|::BatchResult::Complete);
+
+                        mutable no_outcomes: [|batch|::FileParseOutcome; 0] = [];
+                        mutable merged: |batch|::StripParseOutcome = |batch|::empty_strip_parse_outcome(0u64);
+                        let p_strip0: |batch|::StripParseOutcome = |batch|::parse_selected_slices_strip(
+                            files,
+                            bytes,
+                            |sources|::SEL_ALL,
+                            no_flags,
+                            0u64,
+                            5u32,
+                            0u64,
+                            0u64,
+                            2u64,
+                            @mutable scratch,
+                            @mutable parse_scratch,
+                            worker_block,
+                            @mutable no_outcomes[..]
+                        );
+                        merged = |batch|::merge_parsed_strip_block(four_pages, worker_block, merged, p_strip0, false);
+                        let p_strip1: |batch|::StripParseOutcome = |batch|::parse_selected_slices_strip(
+                            files,
+                            bytes,
+                            |sources|::SEL_ALL,
+                            no_flags,
+                            0u64,
+                            5u32,
+                            2u64,
+                            2u64,
+                            4u64,
+                            @mutable scratch,
+                            @mutable parse_scratch,
+                            worker_block,
+                            @mutable no_outcomes[..]
+                        );
+                        merged = |batch|::merge_parsed_strip_block(four_pages, worker_block, merged, p_strip1, false);
+                        let p_strip2: |batch|::StripParseOutcome = |batch|::parse_selected_slices_strip(
+                            files,
+                            bytes,
+                            |sources|::SEL_ALL,
+                            no_flags,
+                            0u64,
+                            5u32,
+                            4u64,
+                            4u64,
+                            6u64,
+                            @mutable scratch,
+                            @mutable parse_scratch,
+                            worker_block,
+                            @mutable no_outcomes[..]
+                        );
+                        merged = |batch|::merge_parsed_strip_block(four_pages, worker_block, merged, p_strip2, false);
+                        let p_strip3: |batch|::StripParseOutcome = |batch|::parse_selected_slices_strip(
+                            files,
+                            bytes,
+                            |sources|::SEL_ALL,
+                            no_flags,
+                            0u64,
+                            5u32,
+                            6u64,
+                            6u64,
+                            9u64,
+                            @mutable scratch,
+                            @mutable parse_scratch,
+                            worker_block,
+                            @mutable no_outcomes[..]
+                        );
+                        merged = |batch|::merge_parsed_strip_block(four_pages, worker_block, merged, p_strip3, false);
+                        check(merged.result in |batch|::BatchResult::Complete);
+                        check(|packed|::blocks_have_identical_layout(serial_pages, four_pages));
+
+                        // 2. Bind imports serially vs 1-strip vs 4-strip disjoint output slices
+                        check(|packed|::read(|packed|::view(serial_pages), 0u64, @mutable scratch));
+                        let entry_span: |custody|::TextSpan = files[0].source;
+                        check(entry_span.start <= bytes.length && entry_span.len <= bytes.length - entry_span.start);
+                        let entry_text: @[u8] = @bytes[entry_span.start..entry_span.start + entry_span.len];
+                        let serial_additional: |packed|::View = |packed|::tail(|packed|::view(serial_pages));
+                        let four_additional: |packed|::View = |packed|::tail(|packed|::view(four_pages));
+
+                        mutable serial_imports: [|sources|::SourceImportBinding; 16];
+                        mutable one_strip_imports: [|sources|::SourceImportBinding; 16];
+                        mutable four_strip_imports: [|sources|::SourceImportBinding; 16];
+
+                        let serial_bind_count: u64 = match |resolve_batch|::bind_all_parsed_imports_from_entry(
+                                entry_text,
+                                files[0],
+                                @scratch.roots,
+                                bytes,
+                                serial_additional,
+                                @mutable serial_imports[..]
+                            ) {
+                            |resolve_batch|::ImportBindResult::Complete { count } -> count,
+                            _ -> {
+                                crash Trap;
+                            }
+                        };
+                        check(serial_bind_count == 8u64);
+
+                        let entry_bind_count: u64 = match |resolve_batch|::bind_parsed_imports(
+                                entry_text,
+                                files[0].source_id.index,
+                                @scratch.roots,
+                                bytes,
+                                four_additional,
+                                @mutable one_strip_imports[..]
+                            ) {
+                            |resolve_batch|::ImportBindResult::Complete { count } -> count,
+                            _ -> {
+                                crash Trap;
+                            }
+                        };
+                        check(entry_bind_count == 2u64);
+                        let one_strip_bind: |resolve_batch|::StripImportBindOutcome = |resolve_batch|::bind_parsed_imports_strip(
+                            bytes,
+                            four_additional,
+                            0u64,
+                            8u64,
+                            @mutable one_strip_imports[entry_bind_count..]
+                        );
+                        check(one_strip_bind.result in |resolve_batch|::ImportBindResult::Complete && one_strip_bind.written == 6u64 && entry_bind_count + one_strip_bind.written == serial_bind_count);
+
+                        // 4-strip disjoint import binding using count_strip_imports offsets
+                        match |resolve_batch|::bind_parsed_imports(
+                                entry_text,
+                                files[0].source_id.index,
+                                @scratch.roots,
+                                bytes,
+                                four_additional,
+                                @mutable four_strip_imports[..]
+                            ) {
+                            |resolve_batch|::ImportBindResult::Complete { count } -> check(count == entry_bind_count),
+                            _ -> {
+                                crash Trap;
+                            }
+                        };
+                        let count0: u64 = |resolve_batch|::count_strip_imports(four_additional, 0u64, 2u64);
+                        let count1: u64 = |resolve_batch|::count_strip_imports(four_additional, 2u64, 4u64);
+                        let count2: u64 = |resolve_batch|::count_strip_imports(four_additional, 4u64, 6u64);
+                        let count3: u64 = |resolve_batch|::count_strip_imports(four_additional, 6u64, 8u64);
+                        check(count0 == 3u64 && count1 == 2u64 && count2 == 1u64 && count3 == 0u64);
+                        let off0: u64 = entry_bind_count;
+                        let off1: u64 = off0 + count0;
+                        let off2: u64 = off1 + count1;
+                        let off3: u64 = off2 + count2;
+                        let off4: u64 = off3 + count3;
+                        check(off4 == serial_bind_count && off4 <= four_strip_imports.length);
+
+                        let b0: |resolve_batch|::StripImportBindOutcome = |resolve_batch|::bind_parsed_imports_strip(
+                            bytes,
+                            four_additional,
+                            0u64,
+                            2u64,
+                            @mutable four_strip_imports[off0..off1]
+                        );
+                        let b1: |resolve_batch|::StripImportBindOutcome = |resolve_batch|::bind_parsed_imports_strip(
+                            bytes,
+                            four_additional,
+                            2u64,
+                            4u64,
+                            @mutable four_strip_imports[off1..off2]
+                        );
+                        let b2: |resolve_batch|::StripImportBindOutcome = |resolve_batch|::bind_parsed_imports_strip(
+                            bytes,
+                            four_additional,
+                            4u64,
+                            6u64,
+                            @mutable four_strip_imports[off2..off3]
+                        );
+                        let b3: |resolve_batch|::StripImportBindOutcome = |resolve_batch|::bind_parsed_imports_strip(
+                            bytes,
+                            four_additional,
+                            6u64,
+                            8u64,
+                            @mutable four_strip_imports[off3..off4]
+                        );
+                        let b01: |resolve_batch|::StripImportBindOutcome = |resolve_batch|::combine_strip_import_outcomes(b0, b1);
+                        let b23: |resolve_batch|::StripImportBindOutcome = |resolve_batch|::combine_strip_import_outcomes(b2, b3);
+                        let b_all: |resolve_batch|::StripImportBindOutcome = |resolve_batch|::combine_strip_import_outcomes(b01, b23);
+                        check(b_all.result in |resolve_batch|::ImportBindResult::Complete && b_all.written == 6u64);
+
+                        verify_imports_equal(@serial_imports[..serial_bind_count], @one_strip_imports[..serial_bind_count], 0u64);
+                        verify_imports_equal(@serial_imports[..serial_bind_count], @four_strip_imports[..serial_bind_count], 0u64);
+
+                        // Negative twins: framing & tight capacity fail closed; earliest strip failure wins in reduction.
+                        let bad_framing: |resolve_batch|::StripImportBindOutcome = |resolve_batch|::bind_parsed_imports_strip(
+                            bytes,
+                            four_additional,
+                            5u64,
+                            2u64,
+                            @mutable four_strip_imports[..]
+                        );
+                        check(bad_framing.result in |resolve_batch|::ImportBindResult::Unmatched);
+                        mutable tiny_out: [|sources|::SourceImportBinding; 1];
+                        let tight_cap: |resolve_batch|::StripImportBindOutcome = |resolve_batch|::bind_parsed_imports_strip(
+                            bytes,
+                            four_additional,
+                            0u64,
+                            2u64,
+                            @mutable tiny_out[..]
+                        );
+                        check(tight_cap.result in |resolve_batch|::ImportBindResult::Capacity);
+                        let err_left: |resolve_batch|::StripImportBindOutcome = |resolve_batch|::StripImportBindOutcome {
+                            first_page: 0u64,
+                            end_page: 4u64,
+                            written: 2u64,
+                            failed_page: 1u64,
+                            result: |resolve_batch|::ImportBindResult::Unmatched { import_ordinal: 3u64 }
+                        };
+                        let err_right: |resolve_batch|::StripImportBindOutcome = |resolve_batch|::StripImportBindOutcome {
+                            first_page: 4u64,
+                            end_page: 8u64,
+                            written: 1u64,
+                            failed_page: 6u64,
+                            result: |resolve_batch|::ImportBindResult::Ambiguous { import_ordinal: 0u64 }
+                        };
+                        let combined_err: |resolve_batch|::StripImportBindOutcome = |resolve_batch|::combine_strip_import_outcomes(err_left, err_right);
+                        match combined_err.result {
+                            |resolve_batch|::ImportBindResult::Unmatched { import_ordinal } -> check(import_ordinal == 3u64 && combined_err.failed_page == 1u64),
+                            _ -> {
+                                crash Trap;
+                            }
+                        };
+
+                        // 3. Full Stage 02 resolution parity: serial vs 4-strip outputs
+                        verify_full_stage02_parity(
+                            entry_text,
+                            files[0],
+                            @scratch.roots,
+                            bytes,
+                            serial_additional,
+                            four_additional,
+                            @serial_imports[..serial_bind_count],
+                            @four_strip_imports[..serial_bind_count]
+                        );
+
+                        |parser|::parse_scratch_release(move parse_scratch);
+                    }
+                };
+                |syntax|::parsed_text_release(move scratch);
+            }
+        };
+    }
+
+    machine verify_imports_equal(
+        left: @[|sources|::SourceImportBinding],
+        right: @[|sources|::SourceImportBinding],
+        cursor: u64
+    )
+        requires left.length == right.length && cursor <= left.length
+        terminates by left.length - cursor
+        crashes? Trap
+    {
+        match cursor == left.length {
+            true -> {},
+            false -> {
+                check(left[cursor].importer_source_id == right[cursor].importer_source_id);
+                check(left[cursor].import_ordinal == right[cursor].import_ordinal);
+                check(left[cursor].declaration_source_id == right[cursor].declaration_source_id);
+                verify_imports_equal(left, right, cursor + 1u64)
+            }
+        };
+    }
+
+    machine verify_full_stage02_parity(
+        entry_text: @[u8],
+        entry_file: |custody|::SourceFile,
+        entry_roots: @|parser|::ParsedRootItems,
+        bytes: @[u8],
+        serial_additional: |packed|::View,
+        four_additional: |packed|::View,
+        serial_imports: @[|sources|::SourceImportBinding],
+        four_imports: @[|sources|::SourceImportBinding]
+    )
+        crashes? Trap
+    {
+        match |side|::resolved_syntax_side_table_create() {
+            |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+                crash Trap;
+            },
+            |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as left_owned } -> {
+                mutable left_resolved: |side|::ResolvedSyntaxSideTable = move left_owned;
+                match |side|::resolved_syntax_side_table_create() {
+                    |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+                        |side|::resolved_syntax_side_table_release(move left_resolved);
+                        crash Trap;
+                    },
+                    |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as right_owned } -> {
+                        mutable right_resolved: |side|::ResolvedSyntaxSideTable = move right_owned;
+                        mutable left_entry: |resolve_batch|::ResolvedPage;
+                        mutable right_entry: |resolve_batch|::ResolvedPage;
+                        mutable left_bindings: [|resolve_batch|::ResolvedPage; 8];
+                        mutable right_bindings: [|resolve_batch|::ResolvedPage; 8];
+                        let selection: |sources|::SourceRoots = |sources|::SourceRoots { .. };
+
+                        check(|resolve_batch|::resolve_imported_with_entry(
+                            entry_text,
+                            entry_file,
+                            entry_roots,
+                            bytes,
+                            serial_additional,
+                            selection,
+                            serial_imports,
+                            @mutable left_entry,
+                            @mutable left_bindings[..],
+                            @mutable left_resolved
+                        ) in |resolve_batch|::ModuleResult::Complete);
+
+                        check(|resolve_batch|::resolve_imported_with_entry(
+                            entry_text,
+                            entry_file,
+                            entry_roots,
+                            bytes,
+                            four_additional,
+                            selection,
+                            four_imports,
+                            @mutable right_entry,
+                            @mutable right_bindings[..],
+                            @mutable right_resolved
+                        ) in |resolve_batch|::ModuleResult::Complete);
+
+                        check(left_resolved.symbol_count == right_resolved.symbol_count);
+                        check(left_resolved.file_alias_count == right_resolved.file_alias_count);
+                        check(left_resolved.occurrence_count == right_resolved.occurrence_count);
+                        verify_resolved_page_equal(@left_entry, @right_entry);
+                        verify_resolved_pages_equal(@left_bindings[..], @right_bindings[..], 0u64);
+
+                        |side|::resolved_syntax_side_table_release(move right_resolved);
+                    }
+                };
+                |side|::resolved_syntax_side_table_release(move left_resolved);
+            }
+        };
+    }
+
+    machine verify_resolved_page_equal(
+        left: @|resolve_batch|::ResolvedPage,
+        right: @|resolve_batch|::ResolvedPage
+    )
+        crashes? Trap
+    {
+        check(left.source_id == right.source_id);
+        check(left.generation == right.generation);
+        check(left.module_scope == right.module_scope);
+        check(left.root_syms.start == right.root_syms.start && left.root_syms.length == right.root_syms.length);
+        check(left.occurrence_start == right.occurrence_start && left.occurrence_count == right.occurrence_count);
+    }
+
+    machine verify_resolved_pages_equal(
+        left: @[|resolve_batch|::ResolvedPage],
+        right: @[|resolve_batch|::ResolvedPage],
+        cursor: u64
+    )
+        requires left.length == right.length && cursor <= left.length
+        terminates by left.length - cursor
+        crashes? Trap
+    {
+        match cursor == left.length {
+            true -> {},
+            false -> {
+                verify_resolved_page_equal(@left[cursor], @right[cursor]);
+                verify_resolved_pages_equal(left, right, cursor + 1u64)
             }
         };
     }
