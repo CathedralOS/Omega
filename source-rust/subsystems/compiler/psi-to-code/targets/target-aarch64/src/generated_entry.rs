@@ -148,6 +148,16 @@ fn instruction(word: u32, offset: u32) -> Result<(Effects, Control), String> {
     } else if word & 0xffff_ffe0 == 0xd51b_4400 {
         // `msr fpcr, x<rt>` installs FPCR from GPR `rt` (or `xzr` for canonical 0).
         effects.read(destination, false, false);
+    } else if word & 0xff00_0000 == 0xb400_0000 && destination != 31 {
+        // 64-bit `cbz x<rt>, imm19`: conditional branch used to skip serializing `msr fpcr`
+        // when caller FPCR is already canonical zero.
+        effects.read(destination, false, false);
+        effects.clobber_state(State::InstructionPointer);
+        let disp = (((word >> 5) & 0x7_ffff) << 13) as i32 >> 11;
+        control = Control::Branch {
+            target_byte_offset: i64::from(offset) + i64::from(disp),
+            conditional: true,
+        };
     } else {
         return Err(format!(
             "unsupported generated AArch64 instruction {word:08x}"
@@ -336,5 +346,23 @@ mod tests {
                 "{rejected:08x}"
             );
         }
+
+        // `cbz x9, +8` (`0xb400_0049`) skipping `msr fpcr, xzr` (`0xd51b_441f`) to `nop` (`0xd503_201f`).
+        let mut guarded = Vec::new();
+        guarded.extend_from_slice(&0xb400_0049u32.to_le_bytes());
+        guarded.extend_from_slice(&0xd51b_441fu32.to_le_bytes());
+        guarded.extend_from_slice(&0xd503_201fu32.to_le_bytes());
+        let guarded_ev = decode_aarch64_generated_entry(&guarded, None).unwrap();
+        assert!(
+            guarded_ev
+                .effects
+                .registers_read()
+                .as_slice()
+                .contains(&Register::Aarch64X(9))
+        );
+        assert!(
+            decode_aarch64_generated_entry(&0xb400_005fu32.to_le_bytes(), None).is_err(),
+            "cbz xzr must be rejected"
+        );
     }
 }

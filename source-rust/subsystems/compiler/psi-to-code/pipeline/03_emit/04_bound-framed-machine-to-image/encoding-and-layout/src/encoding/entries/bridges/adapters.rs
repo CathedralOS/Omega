@@ -403,7 +403,18 @@ fn encode_aarch64_operation(
                 bytes,
             )?;
         }
-        Op::InstallCanonicalFloatingControl { .. } => {
+        Op::InstallCanonicalFloatingControl { scratch, .. } => {
+            let MachineRegister::Aarch64X(rd) = scratch else {
+                return Err(AdapterEncodingError);
+            };
+            if rd >= 31 {
+                return Err(AdapterEncodingError);
+            }
+            // Writing `FPCR` is pipeline-serializing on AArch64 even when the
+            // value is unchanged. `SaveFloatingControl` just placed the caller's
+            // FPCR in `x<rd>`, so skip `msr fpcr, xzr` when already canonical 0.
+            // `cbz x<rd>, +8`
+            bytes.extend_from_slice(&(0xb400_0040u32 | u32::from(rd)).to_le_bytes());
             // `msr fpcr, xzr` (canonical FPCR = 0)
             bytes.extend_from_slice(&0xd51b_441fu32.to_le_bytes());
         }
@@ -429,6 +440,10 @@ fn encode_aarch64_operation(
                 },
                 bytes,
             )?;
+            // Callee preserves canonical FPCR = 0, so skip serializing
+            // `msr fpcr, x<rt>` when the caller's saved FPCR was already 0.
+            // `cbz x<rt>, +8`
+            bytes.extend_from_slice(&(0xb400_0040u32 | u32::from(rt)).to_le_bytes());
             // `msr fpcr, x<rt>`
             bytes.extend_from_slice(&(0xd51b_4400u32 | u32::from(rt)).to_le_bytes());
         }

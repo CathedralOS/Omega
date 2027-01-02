@@ -404,9 +404,12 @@ impl AdapterOperation {
                     }
                 }
             }
-            Op::InstallCanonicalFloatingControl { .. } => {
+            Op::InstallCanonicalFloatingControl { scratch, .. } => {
                 if architecture == Architecture::X86_64 {
                     effects.stack(architecture, false);
+                } else if architecture == Architecture::Aarch64 {
+                    effects.read(scratch);
+                    effects.clobber(State::InstructionPointer);
                 }
             }
             Op::RestoreFloatingControl {
@@ -422,6 +425,7 @@ impl AdapterOperation {
                     }
                     effects.write(scratch);
                     effects.read(scratch);
+                    effects.clobber(State::InstructionPointer);
                 }
             }
             Op::X86PushPop { register, pop } => {
