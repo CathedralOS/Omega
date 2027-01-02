@@ -77,19 +77,20 @@ common definitions, then follow the operation or target you need.
 | Vector operation | [Lane and row types](hardware/simd/simd.omg) | Select a [lane type and width](hardware/simd/README.md), then follow [masks](hardware/simd/mask.omg) or [transposition](hardware/simd/transpose.omg) |
 | Windows filesystem | [Filesystem API](system/filesystem/filesystem.omg) and [host interface](system/filesystem/filesystem_host.omg) | [Windows adapter](system/filesystem/platforms/windows/adapter) and [raw calls](system/filesystem/platforms/windows/raw/README.md) |
 
+See [opt-in packages](../../packages/README.md) for collections, Base64, measurement units, scientific computing and task scheduling.
+
 ## Core organization
 
 `core/` groups its files into `snake_case` domain folders (one level deep, no single-file `foo/foo.omg` wrappers):
 
 - `authority/` — host capability tokens (`filesystem_authority`, `native_execution_authority`, `network_authority`, `presentation_authority`, `process_authority`, `time_authority`)
-- `collections/` — contiguous views, indexing, vectors, dense tables, byte-key interning, and byte observations
-- `concurrency/` — atomics, fences, wait/wake, tasks, scheduler, activations, replies, and generators
+- `collections/` — contiguous views, indexing and byte observations
+- `concurrency/` — atomics, fences, wait/wake, tasks, activations, replies, and generators
 - `cryptography/` — BLAKE3, SHA-256, SHA-512, SHA-3/SHAKE (FIPS 202), ML-KEM-768 (FIPS 203), ML-DSA-65 (FIPS 204), and legacy Ed25519 signing/field arithmetic
 - `defaults/build.omg` — fixed fallback Build entry; `main.omg` — validation-subject root
-- `encoding/` — Base64 and Base64url
 - `float/` — binary float carrier, formats, semantics, operations, total order, and accuracy tolerances
 - `hardware/` — inline assembly, segments, code layout, devices, and interrupts
-- `math/` — mathematical numbers (`nat`, `int`, `rat`, `cauchy`, `real`), sequences, scalar math, complex, linear algebra, and units
+- `math/` — mathematical numbers (`nat`, `int`, `rat`, `cauchy`, `real`), sequences and scalar math
 - `memory/` — pointers, extents, typed runs, allocator contracts, access plans, layout/ABI geometry, representations, and unsafe borrows
 - `numeric/` — machine integer queries, numeric policies, and checked conversions
 - `process/` — program image, launch, exit, UEFI handoff, and external bindings
@@ -98,14 +99,9 @@ common definitions, then follow the operation or target you need.
 - `types/` — `never`, `option`, `conversion`, `drop`, `provider`, and type-schema `reflect`
 - `wire/` — wire schemas, format migrations, and `compact_binary`
 
-## Signing and encoding
+## Signing
 
-Import each module explicitly. For example, use the following imports for signing and encoding a message.
-
-```omega
-use {omega}/language/core/cryptography/ed25519.omg as ed;
-use {omega}/language/core/encoding/base64.omg as b64;
-```
+Import `{omega}/language/core/cryptography/ed25519.omg` for signing.
 
 `ed25519_pubkey` and `ed25519_sign` accept a 32-byte seed. Pure Ed25519 signing accepts messages up to 1 MiB and writes 64 bytes. For repeated signing, initialize an `Ed25519Keypair` with `ed25519_init_lazy` or `ed25519_expand_seed`, then call `ed25519_sign_expanded`. Keep expanded secret material private and preserve the derived public key. `ed25519.omg` is legacy/interop-only (256-bit ECC) and is not recommended for new long-term signing; prefer `ml_dsa.omg`. The implementation has no verification API or independent side-channel or memory erasure audit. The field operations in `cryptography/field25519.omg` require bounded limbs. The precomputed table is an implementation detail.
 
@@ -125,7 +121,7 @@ use {omega}/language/core/cryptography/ml_dsa.omg as mldsa;
 
 Callers must supply cryptographically secure random bytes from an OS CSPRNG for key-generation seeds, encapsulation randomness, and hedged signing randomness. These implementations have not undergone an independent side-channel or memory-erasure audit.
 
-`cryptography/sha512.omg` provides `digest` for up to 1 MiB and writes 64 bytes. The three-slice helper returns eight words. Base64 `encode` accepts up to 1,024 bytes, a 2,048-byte output buffer, and independent URL alphabet and padding flags. It returns the byte count. For `b64_encode` at an offset, reserve four bytes per three input bytes rounded up, including for an unpadded final group.
+`cryptography/sha512.omg` provides `digest` for up to 1 MiB and writes 64 bytes. The three-slice helper returns eight words.
 
 ## Core integer and float APIs
 
@@ -170,70 +166,6 @@ on `system`. For portable vector arithmetic, it provides fixed-width lanes under
 Loads and stores borrow arrays or slices. For a slice, prove that the full
 lane range fits at the requested offset.
 [Fixed-width SIMD values](../../wiki/spec/language/simd.md)
-
-## Interning byte keys and indexing dense rows
-
-Import `{omega}/language/core/collections/interner.omg` and
-`{omega}/language/core/collections/dense.omg`. Use a distinct marker type
-for each ID space. The inline collections have fixed capacities and reach no services.
-
-1. Call `initialize` on an `Interner<Tag, Capacity, Bytes>` with a caller-supplied
-   `u64` seed. This clears the index in O(Capacity). Reset discards all IDs
-   and may reuse their numbers. It does not erase old key bytes.
-2. Feed `intern` byte slices in canonical input order. On `Inserted { id }` the
-   pool has copied the bytes and assigned the next zero-based ID. On
-   `Found { id }` reuse the existing row. On `Full` the pool
-   remains unchanged because the slot or byte limit was reached. Existing keys remain available. Use `lookup`
-   for a read-only search and `resolve` to borrow the bytes for a live ID.
-3. Use a `Table<Tag, Value, Capacity>` for each column of values. For
-   example, `Table<Symbol, u64, 32>` and `Table<Symbol, Metadata, 32>` share
-   `Id<Symbol>` when populated in the same order. Rows must support `[copy]`.
-   Start with zero live rows and initialized backing, using zero initialization
-   when the row type allows it. Append once per new ID. Prove spare capacity
-   for `append` and a live index for `get` and `set`. Each takes worst-case
-   O(1) time in the row count plus the cost of copying a value.
-   Tags distinguish domains. Callers must keep IDs with their originating
-   pool and avoid changing the backing fields directly.
-
-Seeded FNV-1a with linear probing suits trusted inputs. Hashing takes time
-linear in key length. A search can visit every bucket and compare key bytes
-at each occupied slot. Leave spare slots to reduce clustering. The seed
-provides no protection against deliberately chosen collisions.
-
-For untrusted input, call `initialize_with_policy` with
-`Policy::Keyed { k0, k1 }` and two secret, independently random 64-bit words.
-This selects SipHash-2-4. The caller supplies entropy. A public replay key
-does not protect against chosen collisions. Neither policy guarantees
-worst-case constant-time probing or protection against adaptive attacks.
-
-To grow or rotate keys, call `rebuild_into` with the original interner, an
-empty replacement and the desired policy. It checks both storage limits
-before rebuilding in ID order. Switch to the replacement
-on success and retire the original before appending. Growing two copies
-independently can give the same ID different meanings.
-
-To extend a full inline table, use `extend_inline` in
-`{omega}/language/core/collections/growing.omg`. Keep the table as the
-first page. The new page continues its ID sequence without copying rows.
-
-For move-only rows, use `Page<'storage, Tag, Value>` from
-`{omega}/language/core/collections/growing.omg`. Supply a mutable slice of
-`Optional<Value>` slots initialized to `None`. Start with `start` and `count`
-both zero. Use `append_row` on the last page. Once it fills, call `extend` exactly
-once with a fresh slice and keep both pages. The new page starts at the
-next ID. Page storage can come from an arena or local arrays. The caller
-acquires and releases the backing and keeps track of the pages.
-
-For equal nonzero page sizes, divide the ID index by the page size to
-select a page. For variable sizes, find the page whose live range covers
-the index. Within a page, `exchange_at` swaps one slot in constant time
-and returns its previous contents. Pass `None` to take ownership, then
-`Some` to put the row back. Taking a row reserves its ID. Page operations
-reach no services. The fixture exercises affine records without `[copy]`.
-
-The [replay tests](../../tests/fixtures/collections/run/interner/replay.omg)
-stage worker results by source position before assigning IDs. Run them with
-`omega build --compare-tests tests/fixtures/collections/run/interner/build.omg`.
 
 ## Allocation and growing collections
 

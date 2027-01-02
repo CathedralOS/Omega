@@ -2,6 +2,8 @@
 // ordered record-field visitation, callback precondition rejection, and the
 // wire-protocol round-trip sample.
 
+#[path = "../../support/build_manifest.rs"]
+mod build_manifest;
 #[path = "../../support/project.rs"]
 mod project;
 #[path = "../../support/mod.rs"]
@@ -105,6 +107,10 @@ machine describe() -> |reflect|::TypeSchema {
 #[test]
 fn generic_reflection_queries_require_visible_subjects_and_selected_members() {
     let build = include_str!("../../fixtures/reflection/run/field_enumeration/build.omg");
+    let build = build_manifest::insert_before_first_bind(
+        &format!("use {{omega}}/build/dependency.omg;\n{build}"),
+        &project::package_dependency("builder", "task-scheduler"),
+    );
     let fixture = include_str!("../../fixtures/reflection/run/field_enumeration/main.omg");
     let schema = "schema::<Ledger<Balance>>()";
     let field = "field(Ledger::<Balance>::balance)";
@@ -147,12 +153,12 @@ fn generic_reflection_queries_require_visible_subjects_and_selected_members() {
         ),
     ] {
         let main_source = format!(
-            "use {{omega}}/language/core/concurrency/task_scheduler.omg;\n{}",
+            "use {{task_scheduler}}/task_scheduler.omg;\n{}",
             fixture.replace(original, replacement),
         );
         let project = project::stage(
             "reflection-author",
-            &[("build.omg", build), ("main.omg", &main_source)],
+            &[("build.omg", &build), ("main.omg", &main_source)],
         );
         let (status, report) = run_project(&["--check"], project.path());
         assert_ne!(status, Some(0), "{replacement}: {report}");

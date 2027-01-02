@@ -1,7 +1,7 @@
 // RFC 8032 section 7.1, tests 1 and 2. Public test inputs only.
 use {omega}/language/core/cryptography/ed25519.omg as ed;
 use {omega}/language/core/cryptography/sha512.omg as sha;
-use {omega}/language/core/encoding/base64.omg;
+use {base64}/base64.omg;
 
 machine equal32(
     actual: @[u8; 32],

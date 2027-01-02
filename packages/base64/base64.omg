@@ -2,7 +2,7 @@
 // the full input. b64_encode appends at pos, returning the next free index.
 // The append variant stops before a group if fewer than four bytes remain,
 // even for unpadded output. Reserve 4 * ceil(length / 3) bytes.
-use collections/byte_observation.omg;
+use {omega}/language/core/collections/byte_observation.omg;
 
 const STD_TBL: [u8; 64] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const URL_TBL: [u8; 64] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";

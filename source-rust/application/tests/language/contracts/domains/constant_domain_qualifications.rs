@@ -28,18 +28,18 @@ fn a_constant_cannot_reissue_a_domain_its_plan_restricts() {
 }
 
 #[test]
-fn a_core_quantity_conversion_preserves_its_unit_and_scale() {
-    program::assert_silent_return(include_str!(
-        "../../../fixtures/domains/run/core_quantity_conversion/main.omg"
-    ));
+fn a_quantity_conversion_preserves_its_unit_and_scale() {
+    let entry = program::project::fixture_directory("domains/run/quantity_conversion/build.omg");
+    program::observations::assert_silent_return(
+        || program::project::stage("quantity-conversion", &[]),
+        &[entry.to_str().unwrap()],
+    );
 }
 
 #[test]
 fn a_meter_result_cannot_initialize_seconds() {
-    let (output, report) = program::invoke(
-        include_str!("../../../fixtures/domains/fail/core_quantity_wrong_unit/main.omg"),
-        &["--check"],
-    );
+    let fixture = program::project::fixture_directory("domains/fail/quantity_wrong_unit");
+    let (output, report) = program::project::run_combined(&fixture, &["--check", "build.omg"]);
     assert!(!output.status.success(), "{report}");
     assert!(
         report.contains("declared result-domain set does not equal its expected result-domain set")

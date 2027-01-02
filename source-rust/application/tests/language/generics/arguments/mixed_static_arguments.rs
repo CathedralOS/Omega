@@ -829,7 +829,8 @@ blocks? suspends? crashes? Trap crashes? Abort {
     let build = r#"
 use main.omg as app;
 use {omega}/language/core/concurrency/task.omg;
-use {omega}/language/core/concurrency/task_scheduler.omg as task_scheduler;
+use {omega}/build/dependency.omg;
+use {task_scheduler}/task_scheduler.omg;
 machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Application { name: "split_task_rejected" };
     Build::select_provider::<|task|::TaskRuntimeAuthorityIssuer, |task_scheduler|::CheckedTaskRuntimeAuthorityIssuer>(plan, linux_x86_64);
@@ -838,9 +839,13 @@ machine build(plan: @mutable BuildPlan) {
     Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
 }
 "#;
+    let build = build_manifest::insert_before_first_bind(
+        build,
+        &program::project::package_dependency("plan", "task-scheduler"),
+    );
     let (ran, diagnostic) = program::project::check(
         "split-activation-storage-rejected",
-        &[("build.omg", build), ("main.omg", source)],
+        &[("build.omg", &build), ("main.omg", source)],
         &[
             "run",
             "--target",

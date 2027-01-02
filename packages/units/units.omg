@@ -6,7 +6,7 @@
 // explicit in Omega code. This module provides a fixed set of named unit
 // combinations rather than computed unit expressions such as `A / B`.
 
-use numeric/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public data Unit [copy] {
     scale_numerator: i32;
     scale_denominator: i32;

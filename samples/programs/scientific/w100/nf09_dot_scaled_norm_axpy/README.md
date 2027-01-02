@@ -1,7 +1,7 @@
 # Binary64 dot, scaled norm and AXPY
 
-Two complete applications call the core `omega::language::core::linear_algebra`
-slice API. `ordinary/` exercises ordered dot, scaled norm, disjoint AXPY,
+Two applications import `{scientific}/linear_algebra.omg` from the
+[scientific package](../../../../../packages/scientific). `ordinary/` exercises ordered dot, scaled norm, disjoint AXPY,
 exact self-AXPY, empty inputs and length mismatch without mutation. `scaled/`
 exercises large/small representable norms whose naive squared norms overflow
 and underflow, zero vectors, dot overflow and late AXPY failure without partial
@@ -25,16 +25,13 @@ the no-partial-mutation guarantee.
 
 ## Current-source execution
 
-Build from the candidate source, not an inherited executable:
+Use the Build entry points so the package dependency is available.
 
 ```sh
-CARGO_PROFILE_DEV_OPT_LEVEL=1 mbx build -p omega </dev/null
-export OMEGA_LIBRARY_ROOT="$PWD/source/library"
-target/debug/omega --check samples/cli/scientific/w100/nf09_dot_scaled_norm_axpy/ordinary/main.omg </dev/null
-target/debug/omega run samples/cli/scientific/w100/nf09_dot_scaled_norm_axpy/ordinary/main.omg </dev/null
-target/debug/omega --check samples/cli/scientific/w100/nf09_dot_scaled_norm_axpy/scaled/main.omg </dev/null
-target/debug/omega run samples/cli/scientific/w100/nf09_dot_scaled_norm_axpy/scaled/main.omg </dev/null
-target/debug/omega --check samples/cli/scientific/w100/nf09_dot_scaled_norm_axpy/invalid_alias/main.omg </dev/null
+root=samples/programs/scientific/w100/nf09_dot_scaled_norm_axpy
+omega run "$root/ordinary/build.omg"
+omega run "$root/scaled/build.omg"
+omega --check "$root/invalid_alias/build.omg"
 ```
 
 Consumers import individual declarations: a module import does not flatten

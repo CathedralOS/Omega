@@ -222,8 +222,12 @@ fn assert_generator_host_replay_and_cross_builds(
     expected_exit_code: i32,
     cross_prefix_stem: &str,
     cross_context: &str,
+    dependencies: &str,
 ) {
-    let build_manifest = process_exit_system_manifest(product_name);
+    let build_manifest = build_manifest::insert_before_first_bind(
+        &process_exit_system_manifest(product_name),
+        dependencies,
+    );
     let expected_exit_file = format!("{expected_exit_code}\n");
     let scratch_directory = project::stage(
         directory_prefix,
@@ -558,6 +562,7 @@ fn suspension_leases_share_and_mutate_paused_local_storage_in_psi_and_native() {
         73,
         "native-suspension-lease",
         "suspension-lease native build",
+        "",
     );
 }
 
@@ -765,6 +770,7 @@ fn per_step_progress_runs_cyclic_generator_and_stops_after_ten_items() {
         73,
         "native-per-step-progress",
         "per-step-progress native build",
+        "",
     );
 }
 
@@ -848,7 +854,7 @@ fn cooperative_task_scheduler_program() -> String {
 use {{omega}}/language/core/types/never.omg;
 use {{omega}}/language/core/process/process_exit.omg;
 use {{omega}}/language/core/concurrency/task.omg;
-use {{omega}}/language/core/concurrency/task_scheduler.omg;
+use {{task_scheduler}}/task_scheduler.omg;
 
 data Audit {{ steps: AtomicU32; cleanups: AtomicU32; cancelled: AtomicU32; }}
 data TaskJob<'slot> {{ seed: u32; yield_point: |task_scheduler|::YieldPoint<'slot>; audit: @'slot Audit; }}
@@ -969,6 +975,7 @@ fn cooperative_task_scheduler_interleaves_and_cancels_in_psi_and_native() {
         73,
         "native-coop-task-scheduler",
         "cooperative task scheduler native build",
+        &project::package_dependency("plan", "task-scheduler"),
     );
 }
 

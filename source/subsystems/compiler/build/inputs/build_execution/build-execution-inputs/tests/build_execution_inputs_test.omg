@@ -361,8 +361,6 @@ public machine test_toolchain_imports_keep_occurrences_and_select_only_reachable
     expect(|source_selection|::importer(prepared.imports[41]) == 30 && |source_selection|::declaration(prepared.imports[41]) == 32);
     expect(|source_selection|::importer(prepared.imports[42]) == 32 && |source_selection|::declaration(prepared.imports[42]) == 31);
 
-    // The scheduler reaches earlier catalog rows and also references
-    // prelude files. A second root shares the never type with the scheduler.
     let local_source: @[u8] = "use build/dependency.omg;";
     let local_path: [|imports|::Identifier; 2] = |support|::entry_path_two(4u64, 9u64, 10u64, 20u64);
     let no_root: |imports|::Identifier = |imports|::Identifier { .. };
@@ -424,9 +422,11 @@ public machine test_toolchain_imports_keep_occurrences_and_select_only_reachable
     expect(short_list.units.status == |prelude_sources|::PRELUDE_OK && short_list.file_count == 30 && short_list.import_count == 38);
     expect(|source_selection|::declaration(short_list.imports[0]) == 29 && files[29].path.len == 27 && files[29].source.len > 0);
 
+    // Activation imports task and reply. A direct import of task shares the
+    // declaration, including its transitive prelude dependencies.
     mutable services: |build_imports|::EntryImports;
-    expect(|support|::request_core_four_segment("use {omega}/language/core/concurrency/task_scheduler.omg;", 37u64, 0u64, 0u64, @mutable services));
-    expect(|support|::request_core_four_segment("use {omega}/language/core/process/process_exit.omg;", 33u64, 0u64, 1u64, @mutable services));
+    expect(|support|::request_core_four_segment("use {omega}/language/core/concurrency/activation.omg;", 37u64, 0u64, 0u64, @mutable services));
+    expect(|support|::request_core_four_segment("use {omega}/language/core/concurrency/task.omg;", 37u64, 0u64, 1u64, @mutable services));
     mutable closure: |build_imports|::SelectionHeader;
     mutable active: [bool8; |build_imports|::CATALOG_FILE_COUNT];
     mutable expanded: [bool8; |build_imports|::CATALOG_FILE_COUNT];
@@ -440,11 +440,11 @@ public machine test_toolchain_imports_keep_occurrences_and_select_only_reachable
         @mutable selected_edges[..],
         @mutable expanded[..]
     ));
-    expect(closure.additional == 6 && closure.count == 54);
-    let scheduler_slot: u64 = |support|::expect_installed_slot(services.edges[0].target);
-    |support|::expect_installed_importer_slot(selected_edges[2].importer, scheduler_slot);
+    expect(closure.additional == 3 && closure.count == 48);
+    let activation_slot: u64 = |support|::expect_installed_slot(services.edges[0].target);
+    |support|::expect_installed_importer_slot(selected_edges[2].importer, activation_slot);
     expect(selected_edges[2].ordinal == 0);
-    expect(|support|::expect_installed_slot(selected_edges[3].target) == |support|::expect_installed_slot(selected_edges[7].target));
+    expect(|support|::expect_installed_slot(selected_edges[2].target) == |support|::expect_installed_slot(selected_edges[1].target));
     expect(|support|::expect_installed_slot(selected_edges[4].target) < |build_imports|::PRELUDE_COUNT);
 }
 

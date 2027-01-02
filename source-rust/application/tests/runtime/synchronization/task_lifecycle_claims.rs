@@ -75,6 +75,7 @@ fn task_runtime_build_manifest(select_runtime: bool) -> String {
         .canonicalize()
         .expect("bundled system library path");
     let system_location = project::omega_path_literal(&system_path);
+    let scheduler = project::package_dependency("plan", "task-scheduler");
     let runtime_selection = if select_runtime {
         format!(
             "    Build::select_provider::<|task|::TaskRuntime, |task_scheduler|::FixedTaskRuntime>(plan, {target_name});\n"
@@ -87,9 +88,10 @@ fn task_runtime_build_manifest(select_runtime: bool) -> String {
          use {{omega}}/build/dependency.omg;\n\
          use {{omega}}/language/core/process/process_exit.omg;\n\
          use {{omega}}/language/core/concurrency/task.omg;\n\
-         use {{omega}}/language/core/concurrency/task_scheduler.omg as task_scheduler;\n\
+         use {{task_scheduler}}/task_scheduler.omg;\n\
          machine build(plan: @mutable BuildPlan) {{\n\
          \x20   plan.product = BuildProduct::Application {{ name: \"task_runtime_probe\" }};\n\
+         {scheduler}\n\
          \x20   let standard: DependencyDescription = |dependency|::from_source(Source::Path {{ location: \"{system_location}\" }});\n\
          \x20   let allowed: [BoundaryServiceReference; 1] = [Build::service::<|process_exit|::ProcessExit>(plan)];\n\
          \x20   _ = |dependency|::add(plan, standard, @allowed[..]);\n\

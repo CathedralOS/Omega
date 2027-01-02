@@ -1,8 +1,8 @@
-use collections/byte_observation.omg;
-use collections/slice.omg as slice_operations;
-use cryptography/siphash.omg;
-use types/option.omg;
-use collections/dense.omg;
+use {omega}/language/core/collections/byte_observation.omg;
+use {omega}/language/core/collections/slice.omg as slice_operations;
+use {omega}/language/core/cryptography/siphash.omg;
+use {omega}/language/core/types/option.omg;
+use dense.omg;
 
 // Offsets into the owned byte arena. Only the live prefix has assigned IDs.
 public data Span [copy] {

@@ -8,7 +8,7 @@ use installed/installed_blake3.omg;
 use installed/installed_compiler.omg;
 use installed/installed_prelude.omg as installed;
 
-public const FILE_COUNT: u64 = 74;
+public const FILE_COUNT: u64 = 71;
 
 public machine path(
     index: u64
@@ -33,7 +33,7 @@ public machine path(
         16 -> "language/core/concurrency/activation.omg",
         17 -> "language/core/concurrency/reply.omg",
         18 -> "language/core/concurrency/task.omg",
-        19 -> "language/core/concurrency/task_scheduler.omg",
+        19 -> "compiler/chi.omg",
         20 -> "language/core/math/exponential.omg",
         21 -> "language/core/memory/unsafe.omg",
         22 -> "language/core/process/arguments.omg",
@@ -55,11 +55,11 @@ public machine path(
         38 -> "language/core/float/float_order.omg",
         39 -> "language/core/sandbox/streams.omg",
         40 -> "language/core/math/cauchy.omg",
-        41 -> "language/core/math/complex.omg",
+        41 -> "compiler/psi.omg",
         42 -> "language/core/math/exp_log.omg",
         43 -> "language/core/math/exponential_series.omg",
         44 -> "language/core/math/int.omg",
-        45 -> "language/core/math/linear_algebra.omg",
+        45 -> "compiler/compiler.omg",
         46 -> "language/core/math/math.omg",
         47 -> "language/core/math/nat_metric.omg",
         48 -> "language/core/math/natural_projection.omg",
@@ -85,9 +85,6 @@ public machine path(
         68 -> "language/core/memory/record_layout.omg",
         69 -> "language/core/cryptography/siphash.omg",
         70 -> "language/core/cryptography/blake3_portable.omg",
-        71 -> "compiler/chi.omg",
-        72 -> "compiler/psi.omg",
-        73 -> "compiler/compiler.omg",
         _ -> ""
     }
 }
@@ -131,8 +128,7 @@ public machine source(
             "use memory/access.omg;\nuse memory/layout.omg;\nuse types/reflect.omg;\n\n// The slot's byte gives a live publication a stable, nonempty address. Its\n// contents are not a ticket or a readiness flag.\npublic data ReplySlot {\n    anchor: u8;\n}\n\npublic data Publication<'slot> [linear] {\n    anchor: @'slot u8;\n}\n\npublic data RequestRole {}\npublic data AnswerRole {}\npublic data SharedLease {}\npublic data MutableLease {}\npublic data LeaseRequestRole<Mode, Payload> {}\npublic data LeaseAnswerRole<Mode, Payload> {}\npublic domain<Role, Reply> Publication::Issued<Role, Reply> access ReplyIssuance;\n\npublic ReplyIssuance satisfies |layout|::AccessPolicy {\n    machine plan(\n        schema: |reflect|::TypeSchema\n    ) -> |layout|::AccessPlan\n        reaches none {\n        mutable plan: |layout|::AccessPlan = |access|::new_plan(\n            @schema,\n            |layout|::Issuance::Only {\n                routes: [\n                    |reflect|::callable(new_reply_pair),\n                    |reflect|::callable(new_lease_pair)\n                ]\n            }\n        );\n        |access|::allow_writers(@mutable plan, schema, []);\n        plan\n    }\n}\n\npublic data ReplyPair<'slot, Reply> {\n    request: Publication<'slot> in Issued<RequestRole, Reply>;\n    permit: Publication<'slot> in Issued<AnswerRole, Reply>;\n}\n\npublic data LeasePair<'slot, Mode, Payload, Reply> {\n    request: Publication<'slot> in Issued<LeaseRequestRole<Mode, Payload>, Reply>;\n    permit: Publication<'slot> in Issued<LeaseAnswerRole<Mode, Payload>, Reply>;\n}\n\n// Neither retained reference can survive the slot. The second exclusive\n// borrow needed to issue another pair must wait until both halves settle.\npublic machine new_reply_pair<'slot, Reply>(\n    slot: @'slot mutable ReplySlot\n) -> ReplyPair<'slot, Reply>\n    reaches none {\n    let request: Publication<'slot> = Publication { anchor: @slot.anchor };\n    let permit: Publication<'slot> = Publication { anchor: @slot.anchor };\n    ReplyPair {\n        request: request as + Issued<RequestRole, Reply>,\n        permit: permit as + Issued<AnswerRole, Reply>\n    }\n}\n\npublic machine new_lease_pair<'slot, Mode, Payload, Reply>(\n    slot: @'slot mutable ReplySlot\n) -> LeasePair<'slot, Mode, Payload, Reply>\n    reaches none {\n    let request: Publication<'slot> = Publication { anchor: @slot.anchor };\n    let permit: Publication<'slot> = Publication { anchor: @slot.anchor };\n    LeasePair {\n        request: request as + Issued<LeaseRequestRole<Mode, Payload>, Reply>,\n        permit: permit as + Issued<LeaseAnswerRole<Mode, Payload>, Reply>\n    }\n}\n",
         18 ->
             "use memory/access.omg;\nuse memory/layout.omg;\nuse types/option.omg;\nuse types/reflect.omg;\n\n// Failure code returned when a running task fails at the runtime boundary.\n// Providers can attach richer diagnostics separately while keeping this core\n// payload stable.\npublic data TaskFailureReceipt {\n    provider: u64;\n    code: i32;\n}\n\npublic data StartRejection {\n    code: i32;\n}\n\n// Result of finishing a task. If `T` is linear, the `Returned` case tracks\n// that linear payload through the same conditional ownership checks as any\n// non-generic sum holding a linear value.\npublic data TaskOutcome<T> {\n    case Cancelled;\n    case Returned(value: T);\n    case Failed(receipt: TaskFailureReceipt);\n}\n\n// Core task handle and runtime contracts.\n//\n// `Task<T>` is the linear handle representing ownership of a running task\n// managed by a runtime provider (not a stack, frame, or scheduler object).\n// `provider` and `activation` identify the task, and `outcome` lets an inline\n// runtime store an already-finished result until the caller calls `finish`.\n// Constructing `Task<T>` directly yields an unqualified value; only\n// `TaskRuntime::start` and `TaskRuntime::try_start` can produce `Live<T>`.\npublic data Task<T> [linear] {\n    provider: u64;\n    activation: u64;\n    outcome: |option|::Optional<TaskOutcome<T>>;\n}\n\n// Marks a `Task<T>` handle as live. Only `TaskRuntime::start` and\n// `TaskRuntime::try_start` may issue `Live<T>`.\npublic domain<T> Task<T>::Live<T> access TaskClaimAccess;\n\npublic TaskClaimAccess satisfies |layout|::AccessPolicy {\n    machine plan(\n        schema: |reflect|::TypeSchema\n    ) -> |layout|::AccessPlan\n        reaches none {\n        |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(TaskRuntime::start), |reflect|::callable(TaskRuntime::try_start)] })\n    }\n}\n\npublic data StartOutcome<T, Arguments> {\n    case Started(task: Task<T> in Live<T>);\n    case Rejected(arguments: Arguments, reason: StartRejection);\n}\n\n// Handle authorizing a caller to start tasks on a specific runtime instance\n// and execution context. Only `TaskRuntimeAuthorityIssuer::authorize` can\n// issue `Authorized`.\npublic data TaskRuntimeAuthority [copy] {\n    runtime: u64;\n    context: u64;\n}\n\npublic domain TaskRuntimeAuthority::Authorized access TaskRuntimeAuthorityAccess;\n\npublic TaskRuntimeAuthorityAccess satisfies |layout|::AccessPolicy {\n    machine plan(\n        schema: |reflect|::TypeSchema\n    ) -> |layout|::AccessPlan\n        reaches none {\n        |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(TaskRuntimeAuthorityIssuer::authorize)] })\n    }\n}\n\n// Provider trait that issues an `Authorized` `TaskRuntimeAuthority` handle\n// during startup, keeping task creation explicit rather than ambient.\npublic boundary trait TaskRuntimeAuthorityIssuer {\n    machine authorize(\n        runtime: u64,\n        context: u64\n    ) -> TaskRuntimeAuthority in Authorized\n        reaches none\n        crashes? Trap runtime == 0u64 || context == 0u64;\n}\n\n// Task cancellation and completion operations. `request_cancel` borrows the\n// live task handle; `finish` consumes it once and may suspend or block until\n// the task produces a `TaskOutcome<T>`.\npublic boundary trait TaskLifecycle {\n    machine request_cancel<T>(\n        task: @Task<T> in Live<T>\n    )\n        reaches none;\n\n    machine finish<T>(\n        task: Task<T> in Live<T>\n    ) -> TaskOutcome<T>\n        reaches none\n        suspends?\n        blocks?;\n}\n\n// Stack storage strategy chosen at compile time when starting a task.\npublic data ActivationStorage [copy] {\n    case Fixed;\n    case Split;\n}\n\n// Signature for a task worker machine. Callers starting a worker accept that\n// it may suspend, block, trap, abort, or not terminate.\npublic data TaskWorker<Arguments, T> = machine(arguments: Arguments) -> T suspends? blocks? crashes? Trap crashes? Abort terminates?;\n\n// Provider trait for starting tasks. Every call requires an explicit\n// `TaskRuntimeAuthority in Authorized` handle.\npublic boundary trait TaskRuntime {\n    machine start<T, Arguments, const Target: TaskWorker<Arguments, T>, const Plan: ActivationStorage>(\n        authority: TaskRuntimeAuthority in Authorized,\n        arguments: Arguments\n    ) -> Task<T> in Live<T>\n        ensures true\n        reaches none\n        blocks?\n        crashes? Trap\n        crashes? Abort from Target;\n\n    machine try_start<T, Arguments, const Target: TaskWorker<Arguments, T>, const Plan: ActivationStorage>(\n        authority: TaskRuntimeAuthority in Authorized,\n        arguments: Arguments\n    ) -> StartOutcome<T, Arguments>\n        ensures true\n        reaches none\n        blocks?\n        crashes? Trap\n        crashes? Abort from Target;\n}\n",
-        19 ->
-            "use concurrency/activation.omg;\nuse types/never.omg;\nuse types/option.omg;\nuse concurrency/reply.omg;\nuse concurrency/task.omg;\n\n// Cooperative task scheduling built on owned activations and typed reply\n// slots. The scheduler keeps execution control; workers check cancellation at\n// explicit yield points and run normal cleanup before exiting.\npublic data TaskControl [copy] {\n    case Continue;\n    case Cancel;\n}\n\npublic data CancelFlag {\n    requested: AtomicU32;\n}\n\npublic data TaskSlot {\n    reply: |reply|::ReplySlot;\n    cancel: CancelFlag;\n}\n\npublic machine empty_slot(\n) -> TaskSlot\n    reaches none\n{\n    mutable flag: CancelFlag;\n    flag.requested.store(0u32, Publish);\n    TaskSlot { reply: |reply|::ReplySlot { anchor: 0u8 }, cancel: move flag }\n}\n\npublic data YieldPoint<'slot> {\n    request: |reply|::Publication<'slot> in |reply|::Issued<|reply|::RequestRole, TaskControl>;\n    cancel: @'slot CancelFlag;\n}\n\npublic data ResumePermit<'slot> {\n    permit: |reply|::Publication<'slot> in |reply|::Issued<|reply|::AnswerRole, TaskControl>;\n    cancel: @'slot CancelFlag;\n}\n\npublic data TaskChannel<'slot> {\n    yield_point: YieldPoint<'slot>;\n    permit: ResumePermit<'slot>;\n}\n\npublic machine open_channel<'slot>(\n    slot: @'slot mutable TaskSlot\n) -> TaskChannel<'slot>\n    reaches none\n{\n    let halves: |reply|::ReplyPair<'slot, TaskControl> = |reply|::new_reply_pair::<TaskControl>(@mutable slot.reply);\n    TaskChannel {\n        yield_point: YieldPoint { request: move halves.request, cancel: @slot.cancel },\n        permit: ResumePermit { permit: move halves.permit, cancel: @slot.cancel }\n    }\n}\n\n// Cooperatively park the current worker and return the scheduler's control\n// decision (`Continue` or `Cancel`).\npublic machine yield_now<'slot>(\n    point: YieldPoint<'slot>\n) -> TaskControl\n    reaches none\n    suspends?\n{\n    suspends? |activation|::park::<TaskControl>(move point.request)\n}\n\npublic machine is_cancelled<'slot>(\n    point: @YieldPoint<'slot>\n) -> bool8\n    reaches none\n{\n    point.cancel.requested.load(Receive) != 0u32\n}\n\n// Sets the cooperative cancel flag without unwinding frames or taking control\n// away from the scheduler. The worker sees the request at its next yield point.\npublic machine request_cancel<'slot>(\n    permit: @ResumePermit<'slot>\n)\n    reaches none\n{\n    permit.cancel.requested.store(1u32, Publish);\n}\n\npublic machine pending_control<'slot>(\n    permit: @ResumePermit<'slot>\n) -> TaskControl\n    reaches none\n{\n    let outcome: TaskControl = match permit.cancel.requested.load(Receive) == 0u32 {\n        true -> TaskControl::Continue,\n        false -> TaskControl::Cancel\n    };\n    outcome\n}\n\npublic data TaskStart<'storage, Arguments, ReadyOwner> {\n    case Started(owner: ReadyOwner);\n    case Rejected(arguments: Arguments, retained: @'storage mutable [u8], reason: |task|::StartRejection);\n}\n\nmachine trap_task_runtime(\n) -> |never|::Never\n    reaches none\n    crashes? Trap\n{\n    crash Trap;\n}\n\ndata FixedRunAttempt<T, Arguments> {\n    case Completed(value: T);\n    case Rejected(unconsumed: Arguments);\n}\n\nmachine run_fixed_worker<'back, T, Arguments, const Target: |task|::TaskWorker<Arguments, T>>(\n    job: Arguments,\n    stack: @'back mutable [u8]\n) -> T\n    blocks?\n    crashes? Trap\n    crashes? Abort\n{\n    let ready: |activation|::ReadyActivation<'back, Arguments, T, Target, |task|::ActivationStorage::Fixed> = match |activation|::prepare::<Arguments, T, Target, |task|::ActivationStorage::Fixed>(\n            move job,\n            stack\n        ) {\n        |activation|::ActivationPreparation::Ready { owner } -> move owner,\n        |activation|::ActivationPreparation::Rejected { arguments, retained } -> trap_task_runtime()\n    };\n    let outcome: T = match blocks? |activation|::step_fixed_progress::<Arguments, T, Target>(move ready) {\n        |activation|::ActivationStep::Returned { value, retained } -> move value,\n        |activation|::ActivationStep::Parked { owner } -> trap_task_runtime()\n    };\n    outcome\n}\n\nmachine try_run_fixed_worker<'back, T, Arguments, const Target: |task|::TaskWorker<Arguments, T>>(\n    job: Arguments,\n    stack: @'back mutable [u8]\n) -> FixedRunAttempt<T, Arguments>\n    blocks?\n    crashes? Trap\n    crashes? Abort\n{\n    let outcome: FixedRunAttempt<T, Arguments> = match |activation|::prepare::<Arguments, T, Target, |task|::ActivationStorage::Fixed>(move job, stack) {\n        |activation|::ActivationPreparation::Ready { owner } -> {\n            match blocks? |activation|::step_fixed_progress::<Arguments, T, Target>(move owner) {\n                |activation|::ActivationStep::Returned { value, retained } -> FixedRunAttempt::<T,\n                Arguments>::Completed { value: move value }, |activation|::ActivationStep::Parked { .. } -> trap_task_runtime()\n            }\n        },\n        |activation|::ActivationPreparation::Rejected { arguments, retained } -> FixedRunAttempt::<T,\n        Arguments>::Rejected { unconsumed: move arguments }\n    };\n    outcome\n}\n\n// Default `TaskRuntimeAuthorityIssuer` that requires non-zero `runtime` and\n// `context` IDs before issuing `Authorized`.\npublic CheckedTaskRuntimeAuthorityIssuer satisfies |task|::TaskRuntimeAuthorityIssuer {\n    machine authorize(\n        runtime: u64,\n        context: u64\n    ) -> |task|::TaskRuntimeAuthority in |task|::TaskRuntimeAuthority::Authorized\n        reaches none\n        crashes? Trap runtime == 0u64 || context == 0u64\n    {\n        let authority: |task|::TaskRuntimeAuthority = match runtime != 0u64 && context != 0u64 {\n            true -> |task|::TaskRuntimeAuthority { runtime: runtime, context: context },\n            false -> trap_task_runtime()\n        };\n        authority as + Authorized\n    }\n}\n\nmachine try_run_fixed_tiered<T, Arguments, const Target: |task|::TaskWorker<Arguments, T>>(\n    job: Arguments\n) -> FixedRunAttempt<T, Arguments>\n    blocks?\n    crashes? Trap\n    crashes? Abort\n{\n    mutable stack: [u8; 4096];\n    let outcome: FixedRunAttempt<T, Arguments> = match blocks? try_run_fixed_worker::<T, Arguments, Target>(move job, @mutable stack[..]) {\n        FixedRunAttempt::Completed { value } -> FixedRunAttempt::<T,\n        Arguments>::Completed { value: move value }, FixedRunAttempt::Rejected { unconsumed } -> blocks? try_run_fixed_medium::<T,\n        Arguments, Target>(move unconsumed)\n    };\n    outcome\n}\n\nmachine try_run_fixed_medium<T, Arguments, const Target: |task|::TaskWorker<Arguments, T>>(\n    job: Arguments\n) -> FixedRunAttempt<T, Arguments>\n    blocks?\n    crashes? Trap\n    crashes? Abort\n{\n    mutable stack: [u8; 16384];\n    let outcome: FixedRunAttempt<T, Arguments> = match blocks? try_run_fixed_worker::<T, Arguments, Target>(move job, @mutable stack[..]) {\n        FixedRunAttempt::Completed { value } -> FixedRunAttempt::<T,\n        Arguments>::Completed { value: move value }, FixedRunAttempt::Rejected { unconsumed } -> blocks? try_run_fixed_large::<T,\n        Arguments, Target>(move unconsumed)\n    };\n    outcome\n}\n\nmachine try_run_fixed_large<T, Arguments, const Target: |task|::TaskWorker<Arguments, T>>(\n    job: Arguments\n) -> FixedRunAttempt<T, Arguments>\n    blocks?\n    crashes? Trap\n    crashes? Abort\n{\n    mutable stack: [u8; 65536];\n    blocks? try_run_fixed_worker::<T, Arguments, Target>(move job, @mutable stack[..])\n}\n\n// `TaskRuntime` provider backed by fixed-stack activations. Requires an\n// `Authorized` handle on every launch and rejects `ActivationStorage::Split`\n// instead of silently falling back to `Fixed`.\n//\n// Starts with a 4 KiB activation buffer and escalates to 16 KiB / 64 KiB only\n// when `prepare` rejects without running worker code, keeping typical calls\n// well within mobile/secondary-thread stack ceilings.\npublic FixedTaskRuntime satisfies |task|::TaskRuntime {\n    machine start<T, Arguments, const Target: |task|::TaskWorker<Arguments, T>, const Plan: |task|::ActivationStorage>(\n        authority: |task|::TaskRuntimeAuthority in |task|::TaskRuntimeAuthority::Authorized,\n        job: Arguments\n    ) -> |task|::Task<T> in |task|::Task::Live<T>\n        ensures true\n        reaches none\n        blocks?\n        crashes? Trap\n        crashes? Abort\n    {\n        let provider: u64 = authority.runtime;\n        let activation_id: u64 = authority.context;\n        let task: |task|::Task<T> = match Plan {\n            |task|::ActivationStorage::Fixed -> {\n                match blocks? try_run_fixed_tiered::<T, Arguments, Target>(move job) {\n                    FixedRunAttempt::Completed { value } ->\n                        |task|::Task::<T> {\n                            provider: provider,\n                            activation: activation_id,\n                            outcome: |option|::Optional::<|task|::TaskOutcome<T>>::Some {\n                                value: |task|::TaskOutcome::<T>::Returned { value: move value }\n                            }\n                        },\n                    FixedRunAttempt::Rejected { unconsumed } -> trap_task_runtime()\n                }\n            },\n            |task|::ActivationStorage::Split -> trap_task_runtime()\n        };\n        task as + Live<T>\n    }\n\n    machine try_start<T, Arguments, const Target: |task|::TaskWorker<Arguments, T>, const Plan: |task|::ActivationStorage>(\n        authority: |task|::TaskRuntimeAuthority in |task|::TaskRuntimeAuthority::Authorized,\n        job: Arguments\n    ) -> |task|::StartOutcome<T, Arguments>\n        ensures true\n        reaches none\n        blocks?\n        crashes? Trap\n        crashes? Abort\n    {\n        let provider: u64 = authority.runtime;\n        let activation_id: u64 = authority.context;\n        let selected_outcome: |task|::StartOutcome<T, Arguments> = match Plan {\n            |task|::ActivationStorage::Fixed -> {\n                let attempt: FixedRunAttempt<T, Arguments> = blocks? try_run_fixed_tiered::<T, Arguments, Target>(move job);\n                match move attempt {\n                    FixedRunAttempt::Completed { value } -> |task|::StartOutcome::<T,\n                    Arguments>::Started { task: (|task|::Task::<T> { provider: provider, activation: activation_id, outcome: |option|::Optional::<|task|::TaskOutcome<T>>::Some { value: |task|::TaskOutcome::<T>::Returned { value: move value } } }) as + Live<T> }, FixedRunAttempt::Rejected { unconsumed } ->\n                        |task|::StartOutcome::<T,\n                    Arguments>::Rejected {\n                        arguments: move unconsumed,\n                        reason: |task|::StartRejection { code: -3i32 }\n                    }\n                }\n            },\n            |task|::ActivationStorage::Split -> |task|::StartOutcome::<T,\n            Arguments>::Rejected {\n                arguments: move job,\n                reason: |task|::StartRejection { code: -2i32 }\n            }\n        };\n        selected_outcome\n    }\n}\n\n// `TaskLifecycle` provider paired with `FixedTaskRuntime`.\npublic FixedTaskLifecycle satisfies |task|::TaskLifecycle {\n    machine request_cancel<T>(\n        task: @|task|::Task<T> in |task|::Task::Live<T>\n    )\n        reaches none\n    {\n        let _activation: u64 = task.activation;\n    }\n\n    machine finish<T>(\n        task: |task|::Task<T> in |task|::Task::Live<T>\n    ) -> |task|::TaskOutcome<T>\n        reaches none\n        suspends?\n        blocks?\n    {\n        let raw: |task|::Task<T> = move task as - Live<T>;\n        let |task|::Task { provider, activation, outcome } = move raw;\n        transition move outcome {\n            |option|::Optional::Some { value } -> move value,\n            |option|::Optional::None -> |task|::TaskOutcome::Failed {\n                    receipt: |task|::TaskFailureReceipt { provider: provider, code: -1i32 }\n                }\n        }\n    }\n}\n",
+        19 -> |installed_compiler|::chi_bytes(),
         20 -> |installed_math|::exponential_bytes(),
         21 ->
             "// These services describe obligations at native trust boundaries. Product policy\n// enables each specific child, and ordinary reach closure reports Unsafe.\npublic boundary trait Unsafe {}\npublic boundary trait RawMemoryRead: Unsafe {}\npublic boundary trait RawMemoryWrite: Unsafe {}\npublic boundary trait BorrowMutabilityUpgrade: Unsafe {}\npublic boundary trait ForeignCodeExecution: Unsafe {}\n\n// The caller vouches for the address throughout the lifetime chosen for the result.\npublic machine borrow_at<T>(\n    address: address\n) -> @T\n    reaches RawMemoryRead;\n\npublic machine borrow_mutable_at<T>(\n    address: address\n) -> @mutable T\n    reaches RawMemoryRead + RawMemoryWrite;\n\n// The caller vouches for the entire initialized element range.\npublic machine borrow_slice_at<Element>(\n    base_address: u64,\n    element_count: u64\n) -> @[Element]\n    reaches RawMemoryRead;\n\npublic machine borrow_slice_mut_at<Element>(\n    base_address: u64,\n    element_count: u64\n) -> @mutable [Element]\n    reaches RawMemoryRead + RawMemoryWrite;\n\n// The exclusive reborrow ends no later than the shared borrow supplied by the caller.\npublic machine upgrade_mutability<T>(\n    value: @T\n) -> @mutable T\n    reaches BorrowMutabilityUpgrade;\n",
@@ -171,11 +167,11 @@ public machine source(
         39 ->
             "use authority/process_authority.omg as authority;\n\n// The Build host designates these endpoints for one interpreted activation.\npublic boundary trait SandboxOutput {\n    machine write(\n        bytes: @[u8]\n    )\n        reaches |authority|::StandardOutput;\n}\n\npublic boundary trait SandboxInput {\n    // A byte is 0 through 255, -1 denotes end of input, -2 denotes an I/O error.\n    machine read_byte(\n    ) -> i32\n        reaches |authority|::StandardInput\n        blocks?\n        ensures result >= -2 && result <= 255;\n}\n",
         40 -> |installed_math|::cauchy_bytes(),
-        41 -> |installed_math|::complex_bytes(),
+        41 -> |installed_compiler|::psi_bytes(),
         42 -> |installed_math|::exp_log_bytes(),
         43 -> |installed_math|::exponential_series_bytes(),
         44 -> |installed_math|::int_bytes(),
-        45 -> |installed_math|::linear_algebra_bytes(),
+        45 -> |installed_compiler|::compiler_bytes(),
         46 -> |installed_math|::math_bytes(),
         47 -> |installed_math|::nat_metric_bytes(),
         48 -> |installed_math|::natural_projection_bytes(),
@@ -211,16 +207,13 @@ public machine source(
             "use memory/layout.omg;\nuse types/option.omg;\n\ndata RecordFields {\n    count: u64;\n    fields: [|layout|::SchemaField; 64];\n    order: [u64; 64];\n    c_abi: bool8;\n}\n\n// Both policies align each field and round the extent up to the largest\n// alignment. C additionally restricts which field layouts may participate.\npublic machine plan(\n    schema: |layout|::Schema,\n    c_abi: bool8\n) -> |layout|::LayoutPlan\n    reaches none\n{\n    mutable entries: [|layout|::FieldEntry; 64];\n    let initial: |layout|::LayoutPlan = |layout|::LayoutPlan {\n        entries: entries,\n        entry_count: 0,\n        size_fixed: 0,\n        size_is_dynamic: false,\n        align: 1\n    };\n    transition schema.case_count == 0 && (schema.field_count > 0 || !c_abi) && schema.field_count <= 64 {\n        true ->\n            place_fields(\n                RecordFields {\n                    count: schema.field_count,\n                    fields: schema.fields,\n                    order: schema.field_declaration_order,\n                    c_abi: c_abi\n                },\n                initial,\n                0,\n                0,\n                1,\n                65\n            ),\n        _ -> unsupported(initial)\n    }\n}\n\n// Signals an unsupported schema by returning an out-of-range `entry_count`\n// that the compiler's layout-plan validator rejects.\nmachine unsupported(\n    plan: |layout|::LayoutPlan\n) -> |layout|::LayoutPlan\n    reaches none\n{\n    mutable updated: |layout|::LayoutPlan = move plan;\n    updated.entry_count = 65;\n    updated\n}\n\nmachine alignment_padding(\n    offset: u64,\n    alignment: u64\n) -> u64\n    reaches none\n    requires alignment >= 1 && alignment <= 16\n    ensures result < alignment\n{\n    let remainder: u64 = offset % alignment;\n    transition remainder == 0 {\n        true -> 0u64,\n        _ -> alignment - remainder\n    }\n}\n\n// C needs an unnumbered schema and an independently represented child.\nmachine c_field(\n    field: @|layout|::SchemaField\n) -> bool8\n    reaches none\n{\n    let outcome: bool8 = match field.identity in |option|::Optional::None {\n        true ->\n            match field.layout_source {\n                |layout|::FieldLayoutSource::Scalar -> true,\n                |layout|::FieldLayoutSource::Explicit -> true,\n                |layout|::FieldLayoutSource::Default -> false\n            },\n        _ -> false\n    };\n    outcome\n}\n\n// Places each record field in declaration order and adds trailing padding to\n// a multiple of the record's alignment, rejecting size overflow rather than\n// wrapping.\nmachine place_fields(\n    record: RecordFields,\n    plan: |layout|::LayoutPlan,\n    index: u64,\n    offset: u64,\n    alignment: u64,\n    remaining_steps: u64\n) -> |layout|::LayoutPlan\n    reaches none\n    terminates by remaining_steps\n    requires index <= 64 && alignment >= 1 && alignment <= 16 && remaining_steps >= 1 && remaining_steps <= 65\n{\n    transition index < record.count && index < 64 && remaining_steps > 1 {\n        true -> place_fields_finish(record, plan, index, offset, alignment, remaining_steps),\n        _ -> finish(plan, offset, alignment)\n    }\n\n    machine place_fields_finish(\n        record: RecordFields,\n        plan: |layout|::LayoutPlan,\n        index: u64,\n        offset: u64,\n        alignment: u64,\n        remaining_steps: u64\n    ) -> |layout|::LayoutPlan\n        reaches none\n        terminates by remaining_steps\n        requires index <= 64 && alignment >= 1 && alignment <= 16 && remaining_steps >= 1 && remaining_steps <= 65\n        requires index < record.count && index < 64 && remaining_steps > 1\n    {\n        transition record.order[index] < record.count && record.order[index] < 64 {\n            true -> place(record.order[index], record, plan, index, offset, alignment, remaining_steps - 1),\n            _ -> unsupported(plan)\n        }\n    }\n\n    machine place(\n        field_index: u64,\n        record: RecordFields,\n        plan: |layout|::LayoutPlan,\n        index: u64,\n        offset: u64,\n        alignment: u64,\n        remaining_steps: u64\n    ) -> |layout|::LayoutPlan\n        terminates by remaining_steps\n        requires index < 64 && field_index < 64 && alignment >= 1 && alignment <= 16 && remaining_steps >= 1 && remaining_steps <= 64\n    {\n        let field_align: u64 = record.fields[field_index].align;\n        let field_size: u64 = record.fields[field_index].size;\n        transition field_align >= 1 && field_align <= 16 && (field_align == 1 || field_align == 2 || field_align == 4 || field_align == 8 || field_align == 16) {\n            true -> place_finish(field_index, record, plan, index, offset, alignment, remaining_steps, field_align, field_size),\n            _ -> unsupported(plan)\n        }\n\n        machine place_finish(\n            field_index: u64,\n            record: RecordFields,\n            plan: |layout|::LayoutPlan,\n            index: u64,\n            offset: u64,\n            alignment: u64,\n            remaining_steps: u64,\n            field_align: u64,\n            field_size: u64\n        ) -> |layout|::LayoutPlan\n            terminates by remaining_steps\n            requires field_align >= 1 && field_align <= 16\n            requires index < 64 && field_index < 64 && alignment >= 1 && alignment <= 16 && remaining_steps >= 1 && remaining_steps <= 64\n        {\n            let padding: u64 = alignment_padding(offset, field_align);\n            let next_align: u64 = match field_align > alignment {\n                true -> field_align,\n                _ -> alignment\n            };\n            let selected_branch: bool8 = !record.c_abi || c_field(@record.fields[field_index]);\n            transition selected_branch {\n                true -> checked(record, plan, index, field_index, offset, next_align, remaining_steps, padding, field_size),\n                _ -> unsupported(plan)\n            }\n        }\n    }\n\n    machine checked(\n        record: RecordFields,\n        plan: |layout|::LayoutPlan,\n        index: u64,\n        field_index: u64,\n        offset: u64,\n        alignment: u64,\n        remaining_steps: u64,\n        padding: u64,\n        size: u64\n    ) -> |layout|::LayoutPlan\n        terminates by remaining_steps\n        requires index < 64 && field_index < 64 && alignment >= 1 && alignment <= 16 && remaining_steps >= 1 && remaining_steps <= 64\n    {\n        transition padding <= 18446744073709551615u64 - offset {\n            true -> extent(record, plan, index, field_index, offset + padding, alignment, remaining_steps, size),\n            _ -> unsupported(plan)\n        }\n    }\n\n    machine extent(\n        record: RecordFields,\n        plan: |layout|::LayoutPlan,\n        index: u64,\n        field_index: u64,\n        offset: u64,\n        alignment: u64,\n        remaining_steps: u64,\n        size: u64\n    ) -> |layout|::LayoutPlan\n        terminates by remaining_steps\n        requires index < 64 && field_index < 64 && alignment >= 1 && alignment <= 16 && remaining_steps >= 1 && remaining_steps <= 64\n    {\n        transition size <= 18446744073709551615u64 - offset {\n            true -> append(record, plan, index, field_index, offset, alignment, remaining_steps, size),\n            _ -> unsupported(plan)\n        }\n    }\n\n    machine append(\n        record: RecordFields,\n        plan: |layout|::LayoutPlan,\n        index: u64,\n        field_index: u64,\n        offset: u64,\n        alignment: u64,\n        remaining_steps: u64,\n        size: u64\n    ) -> |layout|::LayoutPlan\n        terminates by remaining_steps\n        requires index < 64\n            && field_index < 64\n            && alignment >= 1\n            && alignment <= 16\n            && remaining_steps >= 1\n            && remaining_steps <= 64\n            && size <= 18446744073709551615u64 - offset\n    {\n        mutable updated: |layout|::LayoutPlan = move plan;\n        updated.entries[index] = |layout|::FieldEntry {\n            key: record.fields[field_index].key,\n            representation: |layout|::FieldPlan::At { offset: offset }\n        };\n        updated.entry_count = index + 1;\n        place_fields(record, updated, index + 1, offset + size, alignment, remaining_steps)\n    }\n\n    machine finish(\n        plan: |layout|::LayoutPlan,\n        offset: u64,\n        alignment: u64\n    ) -> |layout|::LayoutPlan\n        requires alignment >= 1 && alignment <= 16\n    {\n        let padding: u64 = alignment_padding(offset, alignment);\n        transition padding <= 18446744073709551615u64 - offset {\n            true -> complete(plan, offset + padding, alignment),\n            _ -> unsupported(plan)\n        }\n    }\n\n    machine complete(\n        plan: |layout|::LayoutPlan,\n        size: u64,\n        alignment: u64\n    ) -> |layout|::LayoutPlan {\n        mutable updated: |layout|::LayoutPlan = move plan;\n        updated.size_fixed = size;\n        updated.align = alignment;\n        updated\n    }\n}\n",
         69 -> |installed_wire_and_crypto|::siphash_bytes(),
         70 -> |installed_wire_and_crypto|::blake3_portable_bytes(),
-        71 -> |installed_compiler|::chi_bytes(),
-        72 -> |installed_compiler|::psi_bytes(),
-        73 -> |installed_compiler|::compiler_bytes(),
         _ -> ""
     }
 }
 
 const CORE: u64 = |installed|::UNIT_COUNT;
 const OPTIONAL: u64 = CORE + |core|::FILE_COUNT;
-public const IMPORT_COUNT: u64 = 114;
+public const IMPORT_COUNT: u64 = 105;
 
 public machine library_import(
     index: u64
@@ -299,29 +292,29 @@ public machine library_import(
                 target_slot: CORE + 2
             },
         14 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 19,
+                importer_slot: OPTIONAL + 68,
                 ordinal: 0,
-                target_slot: OPTIONAL + 16
+                target_slot: CORE + 1
             },
         15 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 19,
+                importer_slot: OPTIONAL + 68,
                 ordinal: 1,
-                target_slot: OPTIONAL + 28
-            },
-        16 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 19,
-                ordinal: 2,
                 target_slot: CORE + 6
             },
+        16 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 70,
+                ordinal: 0,
+                target_slot: OPTIONAL + 29
+            },
         17 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 19,
-                ordinal: 3,
-                target_slot: OPTIONAL + 17
+                importer_slot: OPTIONAL + 70,
+                ordinal: 1,
+                target_slot: CORE + 11
             },
         18 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 19,
-                ordinal: 4,
-                target_slot: OPTIONAL + 18
+                importer_slot: OPTIONAL + 70,
+                ordinal: 2,
+                target_slot: OPTIONAL + 67
             },
         19 -> |core|::InstalledImport {
                 importer_slot: OPTIONAL + 23,
@@ -439,14 +432,14 @@ public machine library_import(
                 target_slot: OPTIONAL + 49
             },
         42 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 41,
+                importer_slot: OPTIONAL + 69,
                 ordinal: 0,
-                target_slot: OPTIONAL + 34
+                target_slot: OPTIONAL + 29
             },
         43 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 41,
-                ordinal: 1,
-                target_slot: OPTIONAL + 37
+                importer_slot: OPTIONAL + 22,
+                ordinal: 0,
+                target_slot: OPTIONAL + 67
             },
         44 -> |core|::InstalledImport {
                 importer_slot: OPTIONAL + 42,
@@ -496,12 +489,12 @@ public machine library_import(
         53 -> |core|::InstalledImport {
                 importer_slot: OPTIONAL + 45,
                 ordinal: 0,
-                target_slot: OPTIONAL + 37
+                target_slot: OPTIONAL + 19
             },
         54 -> |core|::InstalledImport {
                 importer_slot: OPTIONAL + 45,
                 ordinal: 1,
-                target_slot: CORE + 7
+                target_slot: OPTIONAL + 41
             },
         55 -> |core|::InstalledImport {
                 importer_slot: OPTIONAL + 46,
@@ -748,55 +741,10 @@ public machine library_import(
                 ordinal: 0,
                 target_slot: OPTIONAL + 29
             },
-        104 -> |core|::InstalledImport {
+        _ -> |core|::InstalledImport {
                 importer_slot: OPTIONAL + 67,
                 ordinal: 1,
                 target_slot: CORE + 13
-            },
-        105 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 68,
-                ordinal: 0,
-                target_slot: CORE + 1
-            },
-        106 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 68,
-                ordinal: 1,
-                target_slot: CORE + 6
-            },
-        107 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 69,
-                ordinal: 0,
-                target_slot: OPTIONAL + 29
-            },
-        108 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 22,
-                ordinal: 0,
-                target_slot: OPTIONAL + 67
-            },
-        109 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 70,
-                ordinal: 0,
-                target_slot: OPTIONAL + 29
-            },
-        110 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 70,
-                ordinal: 1,
-                target_slot: CORE + 11
-            },
-        111 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 70,
-                ordinal: 2,
-                target_slot: OPTIONAL + 67
-            },
-        112 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 73,
-                ordinal: 0,
-                target_slot: OPTIONAL + 71
-            },
-        _ -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 73,
-                ordinal: 1,
-                target_slot: OPTIONAL + 72
             }
     }
 }

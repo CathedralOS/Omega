@@ -1,8 +1,10 @@
+use {omega}/build/dependency.omg;
 use replay.omg;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "interner_checks" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../packages/collections" }));
     _ = builder.tests.group::<|replay|::Checks::run>();
 }

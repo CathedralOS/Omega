@@ -603,7 +603,7 @@ public machine stdlib_core_inventory_build_source(
 
 public machine stdlib_core_inventory_source(
 ) -> @[u8] {
-    "use {omega}/language/core/collections/slice.omg as slices;\nuse {omega}/language/core/cryptography/blake3.omg;\nuse {omega}/language/core/cryptography/sha256.omg;\nuse {omega}/language/core/encoding/base64.omg;\nuse {omega}/language/core/wire/compact_binary.omg as compact;\n"
+    "use {omega}/language/core/collections/slice.omg as slices;\nuse {omega}/language/core/cryptography/blake3.omg;\nuse {omega}/language/core/cryptography/sha256.omg;\nuse {omega}/language/core/wire/compact_binary.omg as compact;\n"
 }
 
 public machine stdlib_buffers_inventory_build_source(

@@ -1,11 +1,13 @@
+use {omega}/build/dependency.omg;
 use main.omg as app;
 use {omega}/language/core/concurrency/task.omg;
-use {omega}/language/core/concurrency/task_scheduler.omg;
+use {task_scheduler}/task_scheduler.omg;
 
 machine build(
     plan: @mutable BuildPlan
 ) {
     plan.product = BuildProduct::Application { name: "task_runtime_start_invalid" };
+    _ = Build::dependency(plan, |dependency|::from_source(Source::Path { location: "../../../../../packages/task-scheduler" }));
     Build::select_provider::<|task|::TaskRuntimeAuthorityIssuer, |task_scheduler|::CheckedTaskRuntimeAuthorityIssuer>(plan, windows_x86_64);
     Build::select_provider::<|task|::TaskRuntimeAuthorityIssuer, |task_scheduler|::CheckedTaskRuntimeAuthorityIssuer>(plan, windows_arm64);
     Build::select_provider::<|task|::TaskRuntimeAuthorityIssuer, |task_scheduler|::CheckedTaskRuntimeAuthorityIssuer>(plan, linux_x86_64);
