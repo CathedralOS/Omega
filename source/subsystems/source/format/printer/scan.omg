@@ -1288,6 +1288,17 @@ public machine has_top_level_ident(
     }
 }
 
+// Returns `idx + 1` (1-based) of first top-level `{`, `=`, or `;` in `start..end`, else `0`.
+public machine find_machine_header_end(
+    source: @[u8],
+    tokens: @[|stream|::CodeToken],
+    delim_match: @[u32],
+    start: u64,
+    end: u64
+) -> u64 {
+    find_decl_header_end(source, tokens, delim_match, start, end, true)
+}
+
 // Returns `idx + 1` (1-based) of first top-level `{` or `;` in `start..end`, else `0`.
 public machine find_decl_body_or_semi(
     source: @[u8],
@@ -1296,8 +1307,19 @@ public machine find_decl_body_or_semi(
     start: u64,
     end: u64
 ) -> u64 {
+    find_decl_header_end(source, tokens, delim_match, start, end, false)
+}
+
+machine find_decl_header_end(
+    source: @[u8],
+    tokens: @[|stream|::CodeToken],
+    delim_match: @[u32],
+    start: u64,
+    end: u64,
+    stop_at_equal: bool8
+) -> u64 {
     transition start < end {
-        true -> scan_flat(source, tokens, delim_match, start, start, end, false),
+        true -> scan_flat(source, tokens, delim_match, start, start, end, false, stop_at_equal),
         _ -> 0
     }
 
@@ -1328,7 +1350,8 @@ public machine find_decl_body_or_semi(
         decl_start: u64,
         token_index: u64,
         end: u64,
-        pending_control_brace: bool8
+        pending_control_brace: bool8,
+        stop_at_equal: bool8
     ) -> u64
         requires token_index <= end
         terminates by end - token_index
@@ -1337,7 +1360,7 @@ public machine find_decl_body_or_semi(
             true -> {
                 let kind: u8 = tokens[token_index].kind;
                 match {
-                    kind == |stream|::FK_SEMI && token_index < 4294967294u64 -> token_index + 1,
+                    (kind == |stream|::FK_SEMI || (stop_at_equal && kind == |stream|::FK_EQ)) && token_index < 4294967294u64 -> token_index + 1,
                     kind == |stream|::FK_LBRACE && token_index < 4294967294u64 -> {
                         let matched_end: u64 = find_matching_delim(delim_match, token_index, end);
                         let preceded_by_arrow: bool8 = token_index > decl_start && tok_kind(tokens, token_index - 1) == |stream|::FK_ARROW;
@@ -1349,16 +1372,16 @@ public machine find_decl_body_or_semi(
                         let skip_brace: bool8 = matched_end > token_index && matched_end <= end && end - matched_end < end - token_index && (pending_control_brace
                             || preceded_by_arrow || followed_by_cont);
                         match skip_brace {
-                            true -> scan_flat(source, tokens, delim_match, decl_start, matched_end, end, false),
+                            true -> scan_flat(source, tokens, delim_match, decl_start, matched_end, end, false, stop_at_equal),
                             _ -> token_index + 1
                         }
                     },
                     kind == |stream|::FK_KW_MATCH || kind == |stream|::FK_KW_TRANSITION ->
-                        scan_flat(source, tokens, delim_match, decl_start, token_index + 1, end, true),
+                        scan_flat(source, tokens, delim_match, decl_start, token_index + 1, end, true, stop_at_equal),
                     kind == |stream|::FK_LPAREN || kind == |stream|::FK_LBRACKET -> {
                         let matched_end: u64 = find_matching_delim(delim_match, token_index, end);
                         match matched_end > token_index && matched_end <= end && end - matched_end < end - token_index {
-                            true -> scan_flat(source, tokens, delim_match, decl_start, matched_end, end, pending_control_brace),
+                            true -> scan_flat(source, tokens, delim_match, decl_start, matched_end, end, pending_control_brace, stop_at_equal),
                             _ ->
                                 scan_decl_body_or_semi(
                                     source,
@@ -1376,13 +1399,14 @@ public machine find_decl_body_or_semi(
                                         _ -> 0
                                     },
                                     0,
-                                    pending_control_brace
+                                    pending_control_brace,
+                                    stop_at_equal
                                 )
                         }
                     },
                     kind == |stream|::FK_RPAREN || kind == |stream|::FK_RBRACKET || kind == |stream|::FK_RBRACE ->
-                        scan_flat(source, tokens, delim_match, decl_start, token_index + 1, end, pending_control_brace),
-                    _ -> scan_flat(source, tokens, delim_match, decl_start, token_index + 1, end, pending_control_brace)
+                        scan_flat(source, tokens, delim_match, decl_start, token_index + 1, end, pending_control_brace, stop_at_equal),
+                    _ -> scan_flat(source, tokens, delim_match, decl_start, token_index + 1, end, pending_control_brace, stop_at_equal)
                 }
             },
             _ -> 0
@@ -1400,7 +1424,8 @@ public machine find_decl_body_or_semi(
         paren: u64,
         bracket: u64,
         brace: u64,
-        pending_control_brace: bool8
+        pending_control_brace: bool8,
+        stop_at_equal: bool8
     ) -> u64
         requires token_index <= end
         terminates by end - token_index
@@ -1409,7 +1434,7 @@ public machine find_decl_body_or_semi(
             true -> {
                 let kind: u8 = tokens[token_index].kind;
                 let flat: bool8 = paren == 0 && bracket == 0 && brace == 0;
-                match flat && kind == |stream|::FK_SEMI && token_index < 4294967294u64 {
+                match flat && (kind == |stream|::FK_SEMI || (stop_at_equal && kind == |stream|::FK_EQ)) && token_index < 4294967294u64 {
                     true -> (token_index + 1),
                     _ ->
                         match flat && kind == |stream|::FK_LBRACE && token_index < 4294967294u64 {
@@ -1424,7 +1449,7 @@ public machine find_decl_body_or_semi(
                                 let skip_brace: bool8 = matched_end > token_index && matched_end <= end && end - matched_end < end - token_index
                                     && (pending_control_brace || preceded_by_arrow || followed_by_cont);
                                 match skip_brace {
-                                    true -> scan_flat(source, tokens, delim_match, decl_start, matched_end, end, false),
+                                    true -> scan_flat(source, tokens, delim_match, decl_start, matched_end, end, false, stop_at_equal),
                                     _ -> (token_index + 1)
                                 }
                             },
@@ -1440,7 +1465,7 @@ public machine find_decl_body_or_semi(
                                 };
                                 match {
                                     matched_end > token_index && matched_end <= end && end - matched_end < end - token_index ->
-                                        scan_flat(source, tokens, delim_match, decl_start, matched_end, end, next_pending),
+                                        scan_flat(source, tokens, delim_match, decl_start, matched_end, end, next_pending, stop_at_equal),
                                     kind == |stream|::FK_LPAREN ->
                                         scan_decl_body_or_semi(
                                             source,
@@ -1455,7 +1480,8 @@ public machine find_decl_body_or_semi(
                                             },
                                             bracket,
                                             brace,
-                                            next_pending
+                                            next_pending,
+                                            stop_at_equal
                                         ),
                                     kind == |stream|::FK_RPAREN ->
                                         scan_decl_body_or_semi(
@@ -1471,7 +1497,8 @@ public machine find_decl_body_or_semi(
                                             },
                                             bracket,
                                             brace,
-                                            next_pending
+                                            next_pending,
+                                            stop_at_equal
                                         ),
                                     kind == |stream|::FK_LBRACKET ->
                                         scan_decl_body_or_semi(
@@ -1487,7 +1514,8 @@ public machine find_decl_body_or_semi(
                                                 _ -> bracket
                                             },
                                             brace,
-                                            next_pending
+                                            next_pending,
+                                            stop_at_equal
                                         ),
                                     kind == |stream|::FK_RBRACKET ->
                                         scan_decl_body_or_semi(
@@ -1503,7 +1531,8 @@ public machine find_decl_body_or_semi(
                                                 _ -> 0
                                             },
                                             brace,
-                                            next_pending
+                                            next_pending,
+                                            stop_at_equal
                                         ),
                                     kind == |stream|::FK_LBRACE ->
                                         scan_decl_body_or_semi(
@@ -1519,7 +1548,8 @@ public machine find_decl_body_or_semi(
                                                 true -> brace + 1,
                                                 _ -> brace
                                             },
-                                            next_pending
+                                            next_pending,
+                                            stop_at_equal
                                         ),
                                     kind == |stream|::FK_RBRACE ->
                                         scan_decl_body_or_semi(
@@ -1535,7 +1565,8 @@ public machine find_decl_body_or_semi(
                                                 true -> brace - 1,
                                                 _ -> 0
                                             },
-                                            next_pending
+                                            next_pending,
+                                            stop_at_equal
                                         ),
                                     _ ->
                                         scan_decl_body_or_semi(
@@ -1548,7 +1579,8 @@ public machine find_decl_body_or_semi(
                                             paren,
                                             bracket,
                                             brace,
-                                            next_pending
+                                            next_pending,
+                                            stop_at_equal
                                         )
                                 }
                             }
@@ -1821,7 +1853,7 @@ public machine scan_machine_name_and_generics(
                 let previous: u8 = tok_kind(tokens, token_index -| 1);
                 let expects_name: bool8 = previous == |stream|::FK_KW_MACHINE || previous == |stream|::FK_COLON2;
                 let starts_signature: bool8 = kind == |stream|::FK_LPAREN || kind == |stream|::FK_ARROW;
-                let ends_header: bool8 = kind == |stream|::FK_LBRACE || kind == |stream|::FK_SEMI;
+                let ends_header: bool8 = kind == |stream|::FK_LBRACE || kind == |stream|::FK_SEMI || kind == |stream|::FK_EQ;
                 let clause: bool8 = !expects_name && kind == |stream|::FK_IDENT && is_machine_clause_keyword(source, token.start as u64, token.len as u64);
                 match {
                     starts_signature || ends_header || clause -> token_index,

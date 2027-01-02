@@ -801,6 +801,264 @@ machine refuse_visibility(
     }
 }
 
+machine is_machine_header_clause_word(
+    word: @[u8]
+) -> bool8 {
+    |keywords|::lexeme_equals(word, "requires") || |keywords|::lexeme_equals(word, "ensures") || |keywords|::lexeme_equals(word, "reaches") || |keywords|::lexeme_equals(
+        word,
+        "terminates"
+    ) || |keywords|::lexeme_equals(word, "crashes") || |keywords|::lexeme_equals(word, "blocks") || |keywords|::lexeme_equals(word, "suspends")
+        || |keywords|::lexeme_equals(word, "invokes") || |keywords|::lexeme_equals(word, "stack") || |keywords|::lexeme_equals(word, "satisfies")
+}
+
+machine machine_header_is_mathematical(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    head: |input|::ParserCursor,
+    boundary: bool8
+) -> bool8 {
+    scan_machine_header_kind(source, stream, head, boundary, 0u32, 0u32, 0u32, 0u32, false, false, false, 0u32, false, |tokens|::COMPACT_MAX_TOKENS)
+
+    machine scan_machine_header_kind(
+        source: @[u8],
+        stream: @|tokens|::CompactTokenStream,
+        cursor: |input|::ParserCursor,
+        boundary: bool8,
+        paren_depth: u32,
+        bracket_depth: u32,
+        angle_depth: u32,
+        brace_depth: u32,
+        saw_params: bool8,
+        in_clauses: bool8,
+        saw_math_in_params: bool8,
+        top_arrow_count: u32,
+        saw_paren_after_arrow: bool8,
+        fuel: u64
+    ) -> bool8
+        terminates by fuel
+    {
+        let code: u8 = |input|::cursor_code(stream, cursor);
+        let at_top: bool8 = paren_depth == 0u32 && bracket_depth == 0u32 && angle_depth == 0u32 && brace_depth == 0u32;
+        let equal_code: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_EQUAL;
+        let arrow_code: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_ARROW;
+        let less_code: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS;
+        let greater_code: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_GREATER;
+        let next: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+        let enters_clauses: bool8 = in_clauses || (at_top && saw_params && code == |tokens|::KIND_IDENTIFIER && is_machine_header_clause_word(|text|::spelling(
+            source,
+            |tokens|::stream_span(stream, (cursor.pos as u64))
+        )));
+        let outcome: bool8 = match {
+            fuel == 0u64 || cursor.pos >= cursor.end -> false,
+            at_top && code == equal_code -> true,
+            at_top && code == |input|::PUNCT_LEFT_BRACE -> false,
+            at_top && code == |input|::PUNCT_SEMICOLON -> boundary && (saw_math_in_params || top_arrow_count >= 2u32 || saw_paren_after_arrow),
+            code == |input|::PUNCT_LEFT_PAREN -> {
+                let is_first_params: bool8 = at_top && !saw_params && top_arrow_count == 0u32;
+                let math_ret_app: bool8 = saw_paren_after_arrow || (at_top && !in_clauses && top_arrow_count >= 1u32);
+                let next_paren: u32 = match paren_depth < 1024u32 {
+                    true -> paren_depth + 1u32,
+                    false -> paren_depth
+                };
+                scan_machine_header_kind(
+                    source,
+                    stream,
+                    next,
+                    boundary,
+                    next_paren,
+                    bracket_depth,
+                    angle_depth,
+                    brace_depth,
+                    saw_params || is_first_params,
+                    in_clauses,
+                    saw_math_in_params,
+                    top_arrow_count,
+                    math_ret_app,
+                    fuel - 1u64
+                )
+            },
+            code == |input|::PUNCT_RIGHT_PAREN ->
+                scan_machine_header_kind(
+                    source,
+                    stream,
+                    next,
+                    boundary,
+                    match paren_depth > 0u32 {
+                        true -> paren_depth - 1u32,
+                        false -> 0u32
+                    },
+                    bracket_depth,
+                    angle_depth,
+                    brace_depth,
+                    saw_params,
+                    in_clauses,
+                    saw_math_in_params,
+                    top_arrow_count,
+                    saw_paren_after_arrow,
+                    fuel - 1u64
+                ),
+            code == |input|::PUNCT_LEFT_BRACKET ->
+                scan_machine_header_kind(
+                    source,
+                    stream,
+                    next,
+                    boundary,
+                    paren_depth,
+                    match bracket_depth < 1024u32 {
+                        true -> bracket_depth + 1u32,
+                        false -> bracket_depth
+                    },
+                    angle_depth,
+                    brace_depth,
+                    saw_params,
+                    in_clauses,
+                    saw_math_in_params,
+                    top_arrow_count,
+                    saw_paren_after_arrow,
+                    fuel - 1u64
+                ),
+            code == |input|::PUNCT_RIGHT_BRACKET ->
+                scan_machine_header_kind(
+                    source,
+                    stream,
+                    next,
+                    boundary,
+                    paren_depth,
+                    match bracket_depth > 0u32 {
+                        true -> bracket_depth - 1u32,
+                        false -> 0u32
+                    },
+                    angle_depth,
+                    brace_depth,
+                    saw_params,
+                    in_clauses,
+                    saw_math_in_params,
+                    top_arrow_count,
+                    saw_paren_after_arrow,
+                    fuel - 1u64
+                ),
+            code == less_code && !saw_params ->
+                scan_machine_header_kind(
+                    source,
+                    stream,
+                    next,
+                    boundary,
+                    paren_depth,
+                    bracket_depth,
+                    match angle_depth < 1024u32 {
+                        true -> angle_depth + 1u32,
+                        false -> angle_depth
+                    },
+                    brace_depth,
+                    saw_params,
+                    in_clauses,
+                    saw_math_in_params,
+                    top_arrow_count,
+                    saw_paren_after_arrow,
+                    fuel - 1u64
+                ),
+            code == greater_code && angle_depth > 0u32 ->
+                scan_machine_header_kind(
+                    source,
+                    stream,
+                    next,
+                    boundary,
+                    paren_depth,
+                    bracket_depth,
+                    angle_depth - 1u32,
+                    brace_depth,
+                    saw_params,
+                    in_clauses,
+                    saw_math_in_params,
+                    top_arrow_count,
+                    saw_paren_after_arrow,
+                    fuel - 1u64
+                ),
+            code == |input|::PUNCT_LEFT_BRACE ->
+                scan_machine_header_kind(
+                    source,
+                    stream,
+                    next,
+                    boundary,
+                    paren_depth,
+                    bracket_depth,
+                    angle_depth,
+                    match brace_depth < 1024u32 {
+                        true -> brace_depth + 1u32,
+                        false -> brace_depth
+                    },
+                    saw_params,
+                    in_clauses,
+                    saw_math_in_params,
+                    top_arrow_count,
+                    saw_paren_after_arrow,
+                    fuel - 1u64
+                ),
+            code == |input|::PUNCT_RIGHT_BRACE ->
+                scan_machine_header_kind(
+                    source,
+                    stream,
+                    next,
+                    boundary,
+                    paren_depth,
+                    bracket_depth,
+                    angle_depth,
+                    match brace_depth > 0u32 {
+                        true -> brace_depth - 1u32,
+                        false -> 0u32
+                    },
+                    saw_params,
+                    in_clauses,
+                    saw_math_in_params,
+                    top_arrow_count,
+                    saw_paren_after_arrow,
+                    fuel - 1u64
+                ),
+            code == arrow_code -> {
+                let param_arrow: bool8 = saw_math_in_params || (!in_clauses && paren_depth > 0u32 && bracket_depth == 0u32 && brace_depth == 0u32);
+                let next_arrows: u32 = match at_top && !in_clauses && top_arrow_count < 10u32 {
+                    true -> top_arrow_count + 1u32,
+                    false -> top_arrow_count
+                };
+                scan_machine_header_kind(
+                    source,
+                    stream,
+                    next,
+                    boundary,
+                    paren_depth,
+                    bracket_depth,
+                    angle_depth,
+                    brace_depth,
+                    saw_params,
+                    in_clauses,
+                    param_arrow,
+                    next_arrows,
+                    saw_paren_after_arrow,
+                    fuel - 1u64
+                )
+            },
+            _ ->
+                scan_machine_header_kind(
+                    source,
+                    stream,
+                    next,
+                    boundary,
+                    paren_depth,
+                    bracket_depth,
+                    angle_depth,
+                    brace_depth,
+                    saw_params,
+                    enters_clauses,
+                    saw_math_in_params,
+                    top_arrow_count,
+                    saw_paren_after_arrow,
+                    fuel - 1u64
+                )
+        };
+        outcome
+    }
+}
+
 data DefinitionResult [copy] {
     case Parsed(root: Root, rest: |input|::ParserCursor);
     case Refused(error: |expected|::ParseError);
@@ -952,7 +1210,53 @@ machine parse_input_items(
                 true -> |input|::cursor_advance(stream, after),
                 false -> after
             };
+            let mathematical_machine: bool8 = !assembly_machine && (word == |items|::ITEM_WORD_MACHINE || boundary_machine) && machine_header_is_mathematical(
+                source,
+                stream,
+                head,
+                boundary_machine
+            );
             match {
+                mathematical_machine -> {
+                    let first: |qualifiers|::Start = |qualifiers|::begin_declaration(@roots.tables);
+                    match |bindings|::parse_machine_equation_or_assumption(
+                            source,
+                            stream,
+                            head,
+                            generation,
+                            visible,
+                            boundary_machine,
+                            @mutable roots.clauses,
+                            @mutable roots.tables,
+                            @mutable seq_stack.parser
+                        ) {
+                        |bindings|::Result::Parsed { declaration, rest } -> {
+                            let region: |input|::SourceSpan = |input|::cursor_source_span_until(stream, cursor, rest);
+                            let owner: |spans|::SyntaxSpan = |spans|::SyntaxSpan { start: region.start as u32, end: region.end as u32 };
+                            match !|qualifiers|::close_declaration(
+                                    pending,
+                                    @roots.tables,
+                                    first,
+                                    owner,
+                                    owner,
+                                    |spans|::SyntaxSpan { .. },
+                                    |identifiers|::ident_missing()
+                                ) {
+                                true -> ParseResult::Incomplete,
+                                false ->
+                                    match rest.end == cursor.end && rest.pos > cursor.pos && rest.pos <= rest.end {
+                                        true -> {
+                                            root_items_set(roots, slot, Root::Mathematical { declaration: declaration });
+                                            parse_input_items(source, stream, rest, generation, roots, seq_stack, mitem_stack, pending, slot + 1u64)
+                                        },
+                                        false -> ParseResult::Incomplete
+                                    }
+                            }
+                        },
+                        |bindings|::Result::Refused { error } -> ParseResult::Refused { error: error },
+                        |bindings|::Result::Incomplete -> ParseResult::Incomplete
+                    }
+                },
                 word == |items|::ITEM_WORD_MACHINE || boundary_machine || assembly_machine -> {
                     match root_members_ensure_len(roots, (used as u64) + 256u64) {
                         false -> ParseResult::Incomplete,

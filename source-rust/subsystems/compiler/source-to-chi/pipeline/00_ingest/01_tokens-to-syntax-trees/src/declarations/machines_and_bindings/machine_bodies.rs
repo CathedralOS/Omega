@@ -96,8 +96,18 @@ fn parse_children<'tokens, 'source>(
         if starts_machine_declaration(input) {
             let declaration_start = input;
             let (declaration, rest) = parse_item(syntax_trees, input)?;
-            let ParsedDeclaration::Item(Item::Machine(machine)) = declaration else {
-                return Err(declaration_start.error_here("expected a nested machine declaration"));
+            let machine = match declaration {
+                ParsedDeclaration::Item(Item::Machine(machine)) => machine,
+                ParsedDeclaration::Mathematical(_) => {
+                    return Err(declaration_start.error_here(
+                        "transparent machine equations (`machine ... = ...;`) are package/module-scope declarations and cannot be nested inside a machine body",
+                    ));
+                }
+                ParsedDeclaration::Item(_) | ParsedDeclaration::DataFamily(_) => {
+                    return Err(
+                        declaration_start.error_here("expected a nested machine declaration")
+                    );
+                }
             };
             if machine.is_public {
                 return Err(declaration_start.error_here(

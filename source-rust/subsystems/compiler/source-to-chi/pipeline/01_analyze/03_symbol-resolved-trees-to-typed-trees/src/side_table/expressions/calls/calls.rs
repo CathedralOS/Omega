@@ -1574,7 +1574,29 @@ impl<'input> SideTableTyper<'input> {
                         } else {
                             TypeId::BOOL
                         };
+                        let has_requires = self
+                            .ast
+                            .items
+                            .capability_contracts(math_def.contracts)
+                            .iter()
+                            .any(|contract| {
+                                matches!(
+                                    contract.kind,
+                                    syntax_trees::item::CapabilityContractKind::Requires
+                                )
+                            });
                         let final_type = if argument_handles.len() < math_parameters.len() {
+                            if has_requires {
+                                self.local_bindings.truncate(saved_math_locals);
+                                self.active_generic_params.truncate(saved_generics);
+                                self.record_refusal(
+                                    TypeRefusalKind::ContractMismatch,
+                                    span,
+                                    None,
+                                    None,
+                                );
+                                return None;
+                            }
                             let mut remaining_param_types =
                                 Vec::with_capacity(math_parameters.len() - argument_handles.len());
                             for &param_handle in &math_parameters[argument_handles.len()..] {

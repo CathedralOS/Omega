@@ -391,7 +391,15 @@ machine start_machine_declaration(
         _ -> {}
     };
 
-    let block_open_plus_one: u64 = |scan_mod|::find_decl_body_or_semi(source_bytes, tokens, delim_match, after_parameters, end);
+    let asm_span: [u8; 3] = "asm";
+    let is_asm_machine: bool8 = |printer_emit|::range_has_ident(source_bytes, tokens, start, machine_keyword_index, @asm_span[..]);
+    let boundary_span: [u8; 8] = "boundary";
+    let is_boundary_machine: bool8 = |printer_emit|::range_has_ident(source_bytes, tokens, start, machine_keyword_index, @boundary_span[..]);
+
+    let block_open_plus_one: u64 = match is_asm_machine || is_boundary_machine {
+        true -> |scan_mod|::find_decl_body_or_semi(source_bytes, tokens, delim_match, after_parameters, end),
+        false -> |scan_mod|::find_machine_header_end(source_bytes, tokens, delim_match, after_parameters, end)
+    };
     let header_end: u64 = match block_open_plus_one > 0 {
         true -> block_open_plus_one - 1,
         _ -> end
@@ -483,13 +491,90 @@ machine start_machine_declaration(
     );
     $scratch_top = saved_top;
 
-    let asm_span: [u8; 3] = "asm";
-    let is_asm_machine: bool8 = |printer_emit|::range_has_ident(source_bytes, tokens, start, machine_keyword_index, @asm_span[..]);
     let block_open_kind: u8 = match block_open_plus_one > 0 {
         true -> |scan_mod|::tok_kind(tokens, block_open_plus_one - 1),
         _ -> |stream|::FK_NONE
     };
     let outcome: u64 = match {
+        block_open_plus_one > 0 && block_open_kind == |stream|::FK_EQ -> {
+            let equal_index: u64 = block_open_plus_one - 1;
+            let leading_comments: bool8 = |printer_emit|::has_leading(tokens, equal_index);
+            match leading_comments {
+                true ->
+                    |printer_emit|::emit_leading_comments_and_blank(source_bytes, tokens, comments, rules, equal_index, indent, false, output_bytes, out_buffer),
+                _ -> {}
+            };
+            let prev_trailing: bool8 = equal_index > start && |printer_emit|::has_trailing(tokens, equal_index - 1);
+            match clause_span.len > 0 || leading_comments || prev_trailing {
+                true -> |printer_emit|::start_line(output_bytes, out_buffer, indent),
+                false -> |printer_emit|::push_byte(output_bytes, out_buffer, 32)
+            };
+            |printer_emit|::emit_token_text(source_bytes, tokens, comments, equal_index, output_bytes, out_buffer);
+            let body_start: u64 = equal_index + 1;
+            let statement_end: |scan_mod|::StmtEnd = |scan_mod|::find_statement_end(source_bytes, tokens, delim_match, body_start, end);
+            match body_start < statement_end.stmt_end {
+                true -> {
+                    let body_gap_indent: u64 = |printer_emit|::add_indent(indent, rules.indent_width);
+                    |printer_emit|::emit_gap(
+                        source_bytes,
+                        tokens,
+                        token_count,
+                        comments,
+                        generic_close,
+                        rules,
+                        body_start,
+                        body_start,
+                        body_gap_indent,
+                        false,
+                        output_bytes,
+                        out_buffer
+                    );
+                },
+                _ -> {}
+            };
+            push_frame(
+                frames,
+                frame_stack_pointer,
+                out_buffer,
+                PrintFrame {
+                    kind: FRM_STMT_SEMI,
+                    flags: 0,
+                    subkind: 0,
+                    a: body_start,
+                    b: statement_end.stmt_end,
+                    c: statement_end.semi,
+                    d: 0,
+                    e: 0,
+                    f: 0,
+                    indent: indent
+                }
+            );
+            match body_start < statement_end.stmt_end {
+                true ->
+                    push_frame(
+                        frames,
+                        frame_stack_pointer,
+                        out_buffer,
+                        PrintFrame {
+                            kind: FRM_EXPR_RANGE,
+                            flags: 0,
+                            subkind: 0,
+                            a: body_start,
+                            b: body_start,
+                            c: statement_end.stmt_end,
+                            d: 0,
+                            e: 0,
+                            f: 0,
+                            indent: indent
+                        }
+                    ),
+                _ -> {}
+            };
+            match statement_end.semi > 0 {
+                true -> statement_end.semi,
+                _ -> statement_end.stmt_end
+            }
+        },
         block_open_plus_one > 0 && block_open_kind == |stream|::FK_SEMI -> {
             let token_index: u64 = block_open_plus_one - 1;
             |printer_emit|::emit_header_delimiter(source_bytes, tokens, comments, rules, token_index, indent, false, output_bytes, out_buffer);

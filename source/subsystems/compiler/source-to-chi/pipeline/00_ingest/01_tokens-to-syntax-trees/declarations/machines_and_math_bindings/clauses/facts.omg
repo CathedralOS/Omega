@@ -306,7 +306,7 @@ public machine clause_boundary(
     let outcome: bool8 = match {
         code == |input|::PUNCT_SEMICOLON -> true,
         refinement && code == |input|::PUNCT_RIGHT_BRACE -> true,
-        !refinement && code == |input|::PUNCT_LEFT_BRACE -> true,
+        !refinement && (code == |input|::PUNCT_LEFT_BRACE || code == |tokens|::PUNCT_BASE + |punct|::PUNCT_EQUAL) -> true,
         !|tokens|::compact_is_identifier_for_parser(code) -> false,
         _ -> {
             let word: u32 = |effects|::classify_machine_clause_word(|text|::spelling(source, |tokens|::stream_span(stream, (cursor.pos as u64))));

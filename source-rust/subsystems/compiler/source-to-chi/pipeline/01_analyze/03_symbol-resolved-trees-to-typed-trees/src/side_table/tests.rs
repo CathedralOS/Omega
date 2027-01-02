@@ -6539,3 +6539,73 @@ fn math_higher_order_alias_call_typing() {
         program.typing_diagnostics()
     );
 }
+
+#[test]
+fn transparent_machine_equations_typing_and_constrained_application_twins() {
+    // Positive: unconstrained equation partial application, full constrained application,
+    // ensures/requires/reaches none/terminates by clauses, and dependent arrows all typecheck.
+    let valid = "
+        machine greater_than(limit: i32, value: i32) -> bool8
+            reaches none
+        = value > limit;
+
+        machine apply_pred(pred: i32 -> bool8, target: i32) -> bool8 = pred(target);
+
+        machine check_above_ten(value: i32) -> bool8 = apply_pred(greater_than(10i32), value);
+
+        machine square(value: u8) -> u16
+            ensures result <= 65025u16
+        = (value as u16) * (value as u16);
+
+        machine get(bytes: @[u8], index: u64) -> u8
+            requires index < bytes.length
+        = bytes[index];
+
+        machine read_first(bytes: @[u8]) -> u8
+            requires bytes.length > 0u64
+        = get(bytes, 0u64);
+    ";
+    let program = parse_resolve_and_type(valid);
+    assert!(
+        program.resolved.resolve_refusals.is_empty(),
+        "unexpected resolve refusals: {:?}",
+        program.resolved.resolve_refusals
+    );
+    assert!(
+        program.typed.is_ok(),
+        "unexpected type refusals: {:?}\nmessages: {:?}",
+        program.typed.type_refusals,
+        program.typing_diagnostics()
+    );
+
+    // Negative 1: partial application of an equation with `requires` rejects.
+    let partial_constrained = "
+        machine get(bytes: @[u8], index: u64) -> u8
+            requires index < bytes.length
+        = bytes[index];
+
+        machine bad_partial(bytes: @[u8]) -> u64 -> u8 = get(bytes);
+    ";
+    assert_refuses_kind(partial_constrained, TypeRefusalKind::ContractMismatch);
+
+    // Negative 2: bare unapplied reference to an equation with `requires` rejects.
+    let bare_constrained = "
+        machine get(bytes: @[u8], index: u64) -> u8
+            requires index < bytes.length
+        = bytes[index];
+
+        machine bad_bare() -> @[u8] -> u64 -> u8 = get;
+    ";
+    assert_refuses_kind(bare_constrained, TypeRefusalKind::ContractMismatch);
+
+    // Negative 3: a transparent equation collides with a braced machine of the same name.
+    let duplicate = "
+        machine collide(x: u8) -> u8 { x }
+        machine collide(x: u8) -> u8 = x;
+    ";
+    let dup_program = parse_resolve_and_type(duplicate);
+    assert!(
+        !dup_program.resolved.resolve_refusals.is_empty(),
+        "expected DuplicateDeclaration refusal when equation and braced machine share a name"
+    );
+}

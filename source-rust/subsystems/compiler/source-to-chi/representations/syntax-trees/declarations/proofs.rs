@@ -13,10 +13,19 @@ use crate::item::*;
 )]
 pub struct MathematicalDefinition {
     pub name: Identifier,
+    pub attached_data: Option<Identifier>,
+    pub spelling: Option<OperatorSpelling>,
     pub is_public: bool,
+    pub lifetime_parameters: Vec<Identifier>,
     pub type_parameters: HandleSpan<TypeParameter>,
+    pub satisfies: HandleSpan<SatisfiesClause>,
     pub parameters: HandleSpan<MathematicalParameterHandle>,
     pub result: MathematicalTypeHandle,
+    pub ranking_subjects: HandleSpan<ExpressionHandle>,
+    pub ranking_view: HandleSpan<Identifier>,
+    pub ranking_view_arguments: HandleSpan<ExpressionHandle>,
+    pub contracts: HandleSpan<CapabilityContract>,
+    pub declares_reaches_none: bool,
     pub body: MathematicalDefinitionBody,
 }
 

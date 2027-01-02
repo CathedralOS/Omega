@@ -233,9 +233,18 @@ impl<'a> Printer<'a> {
             header_token_index = close_paren_index + 1;
         }
 
-        // Locate the body `{` or terminating `;`.
-        let body_or_semicolon_index =
-            self.find_declaration_body_or_semicolon(header_token_index, end_token_index);
+        let has_assembly_body_modifier = (declaration_start_index..machine_keyword_index)
+            .any(|token_index| self.is_identifier_named(token_index, "asm"));
+        let is_boundary_machine = (declaration_start_index..machine_keyword_index)
+            .any(|token_index| self.is_identifier_named(token_index, "boundary"));
+
+        // Locate the body `{`, equation `=`, or terminating `;`.
+        // `asm machine` headers use `=` in `registers reg = value` clauses, not equation bodies.
+        let body_or_semicolon_index = if has_assembly_body_modifier || is_boundary_machine {
+            self.find_declaration_body_or_semicolon(header_token_index, end_token_index)
+        } else {
+            self.find_machine_header_end(header_token_index, end_token_index)
+        };
         let header_limit_token_index = body_or_semicolon_index.unwrap_or(end_token_index);
 
         // Split `header_token_index..header_limit_token_index` into optional immediate `-> RetType` + clauses.
@@ -280,10 +289,64 @@ impl<'a> Printer<'a> {
             indent,
         );
 
-        let has_assembly_body_modifier = (declaration_start_index..machine_keyword_index)
-            .any(|token_index| self.is_identifier_named(token_index, "asm"));
-
         match body_or_semicolon_index {
+            Some(equal_index)
+                if self.tokens[equal_index].kind
+                    == TokenKind::Punctuation(PunctuationKind::Equal) =>
+            {
+                let leading_comments = self.tokens[equal_index].has_leading_comments();
+                if leading_comments {
+                    self.emit_leading_comments_and_blank_lines(equal_index, indent, false);
+                }
+                if has_clauses
+                    || leading_comments
+                    || (equal_index > declaration_start_index
+                        && self.tokens[equal_index - 1].has_trailing_comment())
+                {
+                    self.start_line(indent);
+                } else {
+                    self.output.push(' ');
+                }
+                self.emit_token_text(equal_index);
+                let body_start = equal_index + 1;
+                let (body_end_index, optional_semicolon_index) =
+                    self.find_statement_boundary(body_start, end_token_index);
+                if body_start < body_end_index {
+                    self.emit_token_gap(
+                        Some(equal_index),
+                        body_start,
+                        indent + self.rules.indent_width,
+                        false,
+                    );
+                    self.format_expression_token_range(body_start, body_end_index, indent);
+                }
+                if let Some(semicolon_index) = optional_semicolon_index {
+                    let mut comments_require_break_before_semicolon = false;
+                    if body_end_index > body_start
+                        && self.tokens[body_end_index - 1].has_trailing_comment()
+                    {
+                        self.emit_trailing_comment(body_end_index - 1);
+                        comments_require_break_before_semicolon = true;
+                    }
+                    if self.tokens[semicolon_index].has_leading_comments() {
+                        self.emit_leading_comments_and_blank_lines(semicolon_index, indent, false);
+                        comments_require_break_before_semicolon = true;
+                    }
+                    if comments_require_break_before_semicolon {
+                        self.start_line(indent);
+                    }
+                    self.emit_token_text(semicolon_index);
+                    self.emit_trailing_comment(semicolon_index);
+                    self.push_newline();
+                    semicolon_index + 1
+                } else {
+                    if body_end_index > body_start {
+                        self.emit_trailing_comment(body_end_index - 1);
+                    }
+                    self.push_newline();
+                    body_end_index
+                }
+            }
             Some(semicolon_index)
                 if self.tokens[semicolon_index].kind
                     == TokenKind::Punctuation(PunctuationKind::Semicolon) =>
