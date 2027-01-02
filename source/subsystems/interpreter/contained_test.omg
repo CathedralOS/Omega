@@ -11,7 +11,18 @@ use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/terms/proposition_table.omg as prop_table;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as type_wire;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/page_run_pool.omg as page_pool;
 use {system}/virtual_memory/virtual_memory.omg as memory;
+use {compiler_foundation}/native_bindings.omg as native_bind;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
+use {psi_artifact_wire}/codecs/sections/calling/boundary_execution.omg as execution;
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_declaration_encoding}/tags.omg;
+use boundaries.omg as bounds;
+use descriptor_bindings.omg as desc_bind;
+use memory/storage.omg;
 
 public trait ContainedTests {
     machine run()
@@ -260,4 +271,392 @@ public machine test_crash_predicates_wide_boolean_parameter_twins()
     // Negative twin: bool8 argument fails closed as UNSUPPORTED against bool16 parameter expectation.
     let mismatched_bool8: [|scalar_values|::ScalarVal; 1] = [|scalar_values|::bool_val(true)];
     require_ok(|crash_predicates|::evaluate_statement(@prop_bytes[..], statement, @mismatched_bool8[..], 1u64) == |crash_fx|::CRASH_GUARD_PREDICATE_UNSUPPORTED);
+}
+
+machine expect_contained(
+    cond: bool8
+)
+    crashes? Trap
+    reaches none
+    ensures cond
+{
+    transition cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine write_int_wire(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    sign: u8,
+    width: u16
+)
+    crashes? Trap
+{
+    expect_contained(|wire|::write_u8(writer, bytes, |places|::SCALAR_INTEGER) == |codec|::CODEC_OK);
+    expect_contained(|wire|::write_u8(writer, bytes, sign) == |codec|::CODEC_OK);
+    expect_contained(|wire|::write_u16(writer, bytes, width) == |codec|::CODEC_OK);
+}
+
+machine copy_bytes_into(
+    dst: @mutable [u8],
+    offset: u64,
+    src: @[u8],
+    index: u64
+)
+    requires offset <= dst.length && src.length <= dst.length - offset && index <= src.length
+    terminates by src.length - index
+{
+    let has_next: bool8 = index < src.length;
+    match has_next {
+        false -> {},
+        true -> {
+            dst[offset + index] = src[index];
+        }
+    };
+    transition has_next {
+        true -> copy_bytes_into(dst, offset, src, index + 1u64),
+        false -> {}
+    }
+}
+
+machine make_vm_row(
+    bytes: @mutable [u8],
+    param_signs: @[u8],
+    param_widths: @[u16],
+    ret_sign: u8,
+    ret_width: u16
+) -> |calling|::BoundaryMachineRow
+    requires param_signs.length == param_widths.length
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, .. };
+    // Callable identity bytes at [0..16), service digest at [16..48), empty ensures at [48..52).
+    expect_contained(bytes.length >= 256u64 && param_signs.length <= 16u64);
+    let callable_name: [u8; 16] = "vm_boundary_call";
+    copy_bytes_into(bytes, 0u64, @callable_name[..], 0u64);
+    bytes[16] = 1u8;
+    writer.offset = 48u64;
+    let ensures_start: u64 = writer.offset;
+    expect_contained(|wire|::write_u32(@mutable writer, bytes, 0u32) == |codec|::CODEC_OK);
+    let ensures_end: u64 = writer.offset;
+    let order_start: u64 = writer.offset;
+    expect_contained(|wire|::write_u32(@mutable writer, bytes, param_signs.length as u32) == |codec|::CODEC_OK);
+    write_order_zeros(@mutable writer, bytes, param_signs.length);
+    let scalars_start: u64 = writer.offset;
+    expect_contained(|wire|::write_u32(@mutable writer, bytes, param_signs.length as u32) == |codec|::CODEC_OK);
+    write_param_types(@mutable writer, bytes, param_signs, param_widths, 0u64);
+    let result_start: u64 = writer.offset;
+    expect_contained(|wire|::write_u8(@mutable writer, bytes, |tags|::CALL_RESULT_SCALAR) == |codec|::CODEC_OK);
+    write_int_wire(@mutable writer, bytes, ret_sign, ret_width);
+    |calling|::BoundaryMachineRow {
+        boundary_id: 1u64,
+        has_declaration: true,
+        declaration_callable: 0u32,
+        service_declaration_start: 16u64,
+        has_owning_service: true,
+        role: |calling|::BOUNDARY_ROLE_CALLABLE,
+        requirement_kind: |calling|::BOUNDARY_REQUIREMENT_TRAIT,
+        execution: |execution|::Execution { tag: |execution|::PROVIDER, .. },
+        completion: |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN,
+        parameter_count: param_signs.length,
+        scalar_parameter_count: param_signs.length,
+        structural_parameter_count: 0u64,
+        parameter_order_start: order_start,
+        scalar_parameters_start: scalars_start,
+        result_tag: |tags|::CALL_RESULT_SCALAR,
+        result_start: result_start,
+        predicates: |contracts|::ScalarPredicates {
+            requires_start: ensures_start,
+            ensures_start: ensures_start,
+            ensures_end: ensures_end,
+            ..
+        },
+        ..
+    }
+
+    machine write_order_zeros(
+        w: @mutable |wire|::WireWriter,
+        buf: @mutable [u8],
+        remaining: u64
+    )
+        terminates by remaining
+        crashes? Trap
+    {
+        let has_next: bool8 = remaining > 0u64;
+        match has_next {
+            false -> {},
+            true -> {
+                expect_contained(|wire|::write_u8(w, buf, 0u8) == |codec|::CODEC_OK);
+            }
+        };
+        transition has_next {
+            true -> write_order_zeros(w, buf, remaining - 1u64),
+            false -> {}
+        }
+    }
+
+    machine write_param_types(
+        w: @mutable |wire|::WireWriter,
+        buf: @mutable [u8],
+        signs: @[u8],
+        widths: @[u16],
+        index: u64
+    )
+        requires signs.length == widths.length && index <= signs.length
+        terminates by signs.length - index
+        crashes? Trap
+    {
+        let has_next: bool8 = index < signs.length;
+        match has_next {
+            false -> {},
+            true -> {
+                write_int_wire(w, buf, signs[index], widths[index]);
+            }
+        };
+        transition has_next {
+            true -> write_param_types(w, buf, signs, widths, index + 1u64),
+            false -> {}
+        }
+    }
+}
+
+// Positive + fail-closed negative twins for automatic `descriptor_bindings::bind`
+// OS VirtualMemory (`OsPageMemory`) admission across Linux, macOS, and Windows.
+public machine test_descriptor_bindings_virtual_memory_auto_admit_twins()
+    satisfies ContainedTests::run
+    reaches |memory|::OsPageMemory
+    terminates?
+    crashes? Trap
+{
+    mutable sem: [u8; 512];
+    let names: [|prefix|::IdentitySlot; 1] = [|prefix|::IdentitySlot { start: 0u64, end: 16u64,.. }];
+    let empty_types: [|structural|::StructuralRow; 0] = [];
+    mutable storage_buf: [u8; 256];
+    let callable_name: [u8; 16] = "vm_boundary_call";
+    let libsystem: [u8; 26] = "/usr/lib/libSystem.B.dylib";
+    let sym_mmap: [u8; 5] = "_mmap";
+    let sym_munmap: [u8; 7] = "_munmap";
+    let sym_madvise: [u8; 8] = "_madvise";
+    let kernel32: [u8; 12] = "kernel32.dll";
+    let sym_valloc: [u8; 12] = "VirtualAlloc";
+    let sym_vfree: [u8; 11] = "VirtualFree";
+    let evil_lib: [u8; 18] = "/tmp/libevil.dylib";
+    let tgt_mac_arm: [u8; 11] = "macos_arm64";
+    let tgt_lin_x64: [u8; 12] = "linux_x86_64";
+    let tgt_lin_arm: [u8; 11] = "linux_arm64";
+    let tgt_win_x64: [u8; 14] = "windows_x86_64";
+    let tgt_win_arm: [u8; 13] = "windows_arm64";
+    // storage layout:
+    // [0..16): callable_name, [16..48): zero service digest,
+    // [48..74): libsystem, [74..79): _mmap, [79..86): _munmap, [86..94): _madvise,
+    // [94..112): evil_lib,
+    // [120..131): macos_arm64, [132..144): linux_x86_64, [144..155): linux_arm64,
+    // [156..170): windows_x86_64, [172..185): windows_arm64,
+    // [192..204): kernel32.dll, [204..216): VirtualAlloc, [216..227): VirtualFree
+    copy_bytes_into(@mutable storage_buf[..], 0u64, @callable_name[..], 0u64);
+    storage_buf[16] = 1u8;
+    copy_bytes_into(@mutable storage_buf[..], 48u64, @libsystem[..], 0u64);
+    copy_bytes_into(@mutable storage_buf[..], 74u64, @sym_mmap[..], 0u64);
+    copy_bytes_into(@mutable storage_buf[..], 79u64, @sym_munmap[..], 0u64);
+    copy_bytes_into(@mutable storage_buf[..], 86u64, @sym_madvise[..], 0u64);
+    copy_bytes_into(@mutable storage_buf[..], 94u64, @evil_lib[..], 0u64);
+    copy_bytes_into(@mutable storage_buf[..], 120u64, @tgt_mac_arm[..], 0u64);
+    copy_bytes_into(@mutable storage_buf[..], 132u64, @tgt_lin_x64[..], 0u64);
+    copy_bytes_into(@mutable storage_buf[..], 144u64, @tgt_lin_arm[..], 0u64);
+    copy_bytes_into(@mutable storage_buf[..], 156u64, @tgt_win_x64[..], 0u64);
+    copy_bytes_into(@mutable storage_buf[..], 172u64, @tgt_win_arm[..], 0u64);
+    copy_bytes_into(@mutable storage_buf[..], 192u64, @kernel32[..], 0u64);
+    copy_bytes_into(@mutable storage_buf[..], 204u64, @sym_valloc[..], 0u64);
+    copy_bytes_into(@mutable storage_buf[..], 216u64, @sym_vfree[..], 0u64);
+
+    // 1. macOS arm64 Darwin _mmap (u64, u64, i32, i32, i32, i64) -> u64
+    let dmmap_signs: [u8; 6] = [
+        |places|::INT_WIRE_UNSIGNED,
+        |places|::INT_WIRE_UNSIGNED,
+        |places|::INT_WIRE_SIGNED,
+        |places|::INT_WIRE_SIGNED,
+        |places|::INT_WIRE_SIGNED,
+        |places|::INT_WIRE_SIGNED
+    ];
+    let dmmap_widths: [u16; 6] = [64u16, 64u16, 32u16, 32u16, 32u16, 64u16];
+    let dmmap_row: |calling|::BoundaryMachineRow = make_vm_row(@mutable sem[..], @dmmap_signs[..], @dmmap_widths[..], |places|::INT_WIRE_UNSIGNED, 64u16);
+    let dmmap_supply: [|native_bind|::Binding; 1] = [|native_bind|::Binding { frame_offset: 0u64, frame_length: 256u64, requirement: |native_bind|::Span { start: 0u64, end: 16u64 }, service: |native_bind|::Span { start: 16u64, end: 48u64 }, target: |native_bind|::Span { start: 120u64, end: 131u64 }, locator: |native_bind|::Locator::MachODylibSymbol { install_name: |native_bind|::Span { start: 48u64, end: 74u64 }, symbol: |native_bind|::Span { start: 74u64, end: 79u64 } },.. }];
+    let bound_dmmap: |desc_bind|::Binding = |desc_bind|::bind(
+        @sem[..],
+        @names[..],
+        @empty_types[..],
+        @dmmap_row,
+        "macos_arm64",
+        @storage_buf[..],
+        @dmmap_supply[..]
+    );
+    expect_contained(
+        match bound_dmmap {
+            |desc_bind|::Binding::VirtualMemory { kind } -> kind == |bounds|::HOST_BOUNDARY_VM_DARWIN_MMAP,
+            _ -> false
+        }
+    );
+
+    // Negative twin: wrong return width (i32 instead of u64) on Darwin _mmap -> Binding::Refused
+    let dmmap_bad_row: |calling|::BoundaryMachineRow = make_vm_row(@mutable sem[..], @dmmap_signs[..], @dmmap_widths[..], |places|::INT_WIRE_SIGNED, 32u16);
+    expect_contained(|desc_bind|::bind(@sem[..], @names[..], @empty_types[..], @dmmap_bad_row, "macos_arm64", @storage_buf[..], @dmmap_supply[..]) in |desc_bind|::Binding::Refused);
+
+    // Negative twin: untrusted dylib (/tmp/libevil.dylib _mmap) -> never admits as VirtualMemory
+    let evil_supply: [|native_bind|::Binding; 1] = [|native_bind|::Binding { frame_offset: 0u64, frame_length: 256u64, requirement: |native_bind|::Span { start: 0u64, end: 16u64 }, service: |native_bind|::Span { start: 16u64, end: 48u64 }, target: |native_bind|::Span { start: 120u64, end: 131u64 }, locator: |native_bind|::Locator::MachODylibSymbol { install_name: |native_bind|::Span { start: 94u64, end: 112u64 }, symbol: |native_bind|::Span { start: 74u64, end: 79u64 } },.. }];
+    expect_contained(|desc_bind|::bind(@sem[..], @names[..], @empty_types[..], @dmmap_row, "macos_arm64", @storage_buf[..], @evil_supply[..]) in |desc_bind|::Binding::Refused);
+
+    // 2. macOS arm64 Darwin _madvise (u64, u64, i32) -> i32
+    let dmadv_signs: [u8; 3] = [
+        |places|::INT_WIRE_UNSIGNED,
+        |places|::INT_WIRE_UNSIGNED,
+        |places|::INT_WIRE_SIGNED
+    ];
+    let dmadv_widths: [u16; 3] = [64u16, 64u16, 32u16];
+    let dmadv_row: |calling|::BoundaryMachineRow = make_vm_row(@mutable sem[..], @dmadv_signs[..], @dmadv_widths[..], |places|::INT_WIRE_SIGNED, 32u16);
+    let dmadv_supply: [|native_bind|::Binding; 1] = [|native_bind|::Binding { frame_offset: 0u64, frame_length: 256u64, requirement: |native_bind|::Span { start: 0u64, end: 16u64 }, service: |native_bind|::Span { start: 16u64, end: 48u64 }, target: |native_bind|::Span { start: 120u64, end: 131u64 }, locator: |native_bind|::Locator::MachODylibSymbol { install_name: |native_bind|::Span { start: 48u64, end: 74u64 }, symbol: |native_bind|::Span { start: 86u64, end: 94u64 } },.. }];
+    expect_contained(
+        match |desc_bind|::bind(@sem[..], @names[..], @empty_types[..], @dmadv_row, "macos_arm64", @storage_buf[..], @dmadv_supply[..]) {
+            |desc_bind|::Binding::VirtualMemory { kind } -> kind == |bounds|::HOST_BOUNDARY_VM_DARWIN_MADVISE,
+            _ -> false
+        }
+    );
+
+    // 3. Linux x86_64 syscall 9 (mmap) & Linux arm64 syscall 215 (munmap)
+    let lmmap_signs: [u8; 6] = [
+        |places|::INT_WIRE_UNSIGNED,
+        |places|::INT_WIRE_UNSIGNED,
+        |places|::INT_WIRE_UNSIGNED,
+        |places|::INT_WIRE_UNSIGNED,
+        |places|::INT_WIRE_SIGNED,
+        |places|::INT_WIRE_UNSIGNED
+    ];
+    let lmmap_widths: [u16; 6] = [64u16, 64u16, 64u16, 64u16, 64u16, 64u16];
+    let lmmap_row: |calling|::BoundaryMachineRow = make_vm_row(@mutable sem[..], @lmmap_signs[..], @lmmap_widths[..], |places|::INT_WIRE_SIGNED, 64u16);
+    let lmmap_supply: [|native_bind|::Binding; 1] = [|native_bind|::Binding { frame_offset: 0u64, frame_length: 256u64, requirement: |native_bind|::Span { start: 0u64, end: 16u64 }, service: |native_bind|::Span { start: 16u64, end: 48u64 }, target: |native_bind|::Span { start: 132u64, end: 144u64 }, locator: |native_bind|::Locator::Syscall { number: 9u64 },.. }];
+    expect_contained(
+        match |desc_bind|::bind(@sem[..], @names[..], @empty_types[..], @lmmap_row, "linux_x86_64", @storage_buf[..], @lmmap_supply[..]) {
+            |desc_bind|::Binding::VirtualMemory { kind } -> kind == |bounds|::HOST_BOUNDARY_VM_LINUX_MMAP,
+            _ -> false
+        }
+    );
+
+    let lmunmap_signs: [u8; 2] = [|places|::INT_WIRE_UNSIGNED, |places|::INT_WIRE_UNSIGNED];
+    let lmunmap_widths: [u16; 2] = [64u16, 64u16];
+    let lmunmap_row: |calling|::BoundaryMachineRow = make_vm_row(@mutable sem[..], @lmunmap_signs[..], @lmunmap_widths[..], |places|::INT_WIRE_SIGNED, 64u16);
+    let lmunmap_supply: [|native_bind|::Binding; 1] = [|native_bind|::Binding { frame_offset: 0u64, frame_length: 256u64, requirement: |native_bind|::Span { start: 0u64, end: 16u64 }, service: |native_bind|::Span { start: 16u64, end: 48u64 }, target: |native_bind|::Span { start: 144u64, end: 155u64 }, locator: |native_bind|::Locator::Syscall { number: 215u64 },.. }];
+    expect_contained(
+        match |desc_bind|::bind(@sem[..], @names[..], @empty_types[..], @lmunmap_row, "linux_arm64", @storage_buf[..], @lmunmap_supply[..]) {
+            |desc_bind|::Binding::VirtualMemory { kind } -> kind == |bounds|::HOST_BOUNDARY_VM_LINUX_MUNMAP,
+            _ -> false
+        }
+    );
+
+    // 4. Windows x86_64 kernel32.dll VirtualAlloc (u64, u64, u32, u32) -> u64 & VirtualFree (u64, u64, u32) -> i32
+    let va_signs: [u8; 4] = [
+        |places|::INT_WIRE_UNSIGNED,
+        |places|::INT_WIRE_UNSIGNED,
+        |places|::INT_WIRE_UNSIGNED,
+        |places|::INT_WIRE_UNSIGNED
+    ];
+    let va_widths: [u16; 4] = [64u16, 64u16, 32u16, 32u16];
+    let va_row: |calling|::BoundaryMachineRow = make_vm_row(@mutable sem[..], @va_signs[..], @va_widths[..], |places|::INT_WIRE_UNSIGNED, 64u16);
+    let va_supply: [|native_bind|::Binding; 1] = [|native_bind|::Binding { frame_offset: 0u64, frame_length: 256u64, requirement: |native_bind|::Span { start: 0u64, end: 16u64 }, service: |native_bind|::Span { start: 16u64, end: 48u64 }, target: |native_bind|::Span { start: 156u64, end: 170u64 }, locator: |native_bind|::Locator::PeByName { library: |native_bind|::Span { start: 192u64, end: 204u64 }, symbol: |native_bind|::Span { start: 204u64, end: 216u64 } },.. }];
+    expect_contained(
+        match |desc_bind|::bind(@sem[..], @names[..], @empty_types[..], @va_row, "windows_x86_64", @storage_buf[..], @va_supply[..]) {
+            |desc_bind|::Binding::VirtualMemory { kind } -> kind == |bounds|::HOST_BOUNDARY_VM_WINDOWS_VIRTUAL_ALLOC,
+            _ -> false
+        }
+    );
+
+    let vf_signs: [u8; 3] = [
+        |places|::INT_WIRE_UNSIGNED,
+        |places|::INT_WIRE_UNSIGNED,
+        |places|::INT_WIRE_UNSIGNED
+    ];
+    let vf_widths: [u16; 3] = [64u16, 64u16, 32u16];
+    let vf_row: |calling|::BoundaryMachineRow = make_vm_row(@mutable sem[..], @vf_signs[..], @vf_widths[..], |places|::INT_WIRE_SIGNED, 32u16);
+    let vf_supply: [|native_bind|::Binding; 1] = [|native_bind|::Binding { frame_offset: 0u64, frame_length: 256u64, requirement: |native_bind|::Span { start: 0u64, end: 16u64 }, service: |native_bind|::Span { start: 16u64, end: 48u64 }, target: |native_bind|::Span { start: 172u64, end: 185u64 }, locator: |native_bind|::Locator::PeByName { library: |native_bind|::Span { start: 192u64, end: 204u64 }, symbol: |native_bind|::Span { start: 216u64, end: 227u64 } },.. }];
+    expect_contained(
+        match |desc_bind|::bind(@sem[..], @names[..], @empty_types[..], @vf_row, "windows_arm64", @storage_buf[..], @vf_supply[..]) {
+            |desc_bind|::Binding::VirtualMemory { kind } -> kind == |bounds|::HOST_BOUNDARY_VM_WINDOWS_VIRTUAL_FREE,
+            _ -> false
+        }
+    );
+}
+
+// Positive + negative twins for `InterpreterState::scratch_pool` >64 KiB
+// scratch trimming and PageRunPool run reuse.
+public machine test_interpreter_scratch_pool_and_trim_twins()
+    satisfies ContainedTests::run
+    reaches |memory|::OsPageMemory
+    terminates?
+    crashes? Trap
+{
+    match |storage|::create_interpreter_state() {
+        |storage|::CreateStateOutcome::Failed -> {
+            crash Trap;
+        },
+        |storage|::CreateStateOutcome::Ok { vm as initial } -> {
+            mutable vm: |storage|::InterpreterState = move initial;
+            // Below 64 KiB threshold: trim leaves buffer intact with 0 recycles.
+            expect_contained(|storage|::opt_ensure_len_zeroed_in_place::<u8>(@mutable vm.out_buf, 4096u64));
+            let small_cap: u64 = |storage|::opt_capacity_bytes::<u8>(@vm.out_buf);
+            expect_contained(small_cap >= 4096u64 && small_cap <= |storage|::INTERPRETER_SCRATCH_TRIM_THRESHOLD_BYTES);
+            |storage|::trim_interpreter_scratch_if_oversized(@mutable vm);
+            expect_contained(|storage|::opt_capacity_bytes::<u8>(@vm.out_buf) == small_cap);
+            expect_contained(|storage|::scratch_pool_stats(@vm).recycled == 0u64);
+
+            // Execution-only root-completion trim reclaims >64 KiB execution slabs (`fast_ops`,
+            // `top_frame_dir`) while keeping result-bearing `out_buf` and `byte_arena` intact.
+            expect_contained(|storage|::opt_ensure_len_zeroed_in_place::<u8>(@mutable vm.out_buf, 131072u64));
+            expect_contained(|dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable vm.byte_arena, 131072u64));
+            expect_contained(|storage|::opt_ensure_len_zeroed_in_place::<|storage|::FastOp>(@mutable vm.fast_ops, 2048u64));
+            expect_contained(|storage|::opt_ensure_len_zeroed_in_place::<|storage|::FrameDirPair>(@mutable vm.top_frame_dir, 8192u64));
+            vm.next_frame_dir_epoch = 7u32;
+            expect_contained(|storage|::opt_capacity_bytes::<|storage|::FastOp>(@vm.fast_ops) > |storage|::INTERPRETER_SCRATCH_TRIM_THRESHOLD_BYTES);
+            expect_contained(|storage|::opt_capacity_bytes::<|storage|::FrameDirPair>(@vm.top_frame_dir) > |storage|::INTERPRETER_SCRATCH_TRIM_THRESHOLD_BYTES);
+            |storage|::trim_interpreter_execution_scratch_if_oversized(@mutable vm);
+            expect_contained(|storage|::opt_capacity_bytes::<|storage|::FastOp>(@vm.fast_ops) == 0u64);
+            expect_contained(|storage|::opt_capacity_bytes::<|storage|::FrameDirPair>(@vm.top_frame_dir) == 0u64);
+            expect_contained(vm.next_frame_dir_epoch == 0u32);
+            expect_contained(|storage|::opt_capacity_bytes::<u8>(@vm.out_buf) > |storage|::INTERPRETER_SCRATCH_TRIM_THRESHOLD_BYTES);
+            expect_contained(|dynamic_buffer|::capacity::<u8>(@vm.byte_arena) > |storage|::INTERPRETER_SCRATCH_TRIM_THRESHOLD_BYTES);
+
+            // Above 64 KiB threshold: full between-run trim shrinks all run buffers cleanly and drains pool >256 KiB.
+            |storage|::reset_interpreter_state(@mutable vm);
+            |storage|::trim_interpreter_scratch_if_oversized(@mutable vm);
+            expect_contained(|storage|::opt_capacity_bytes::<u8>(@vm.out_buf) <= |storage|::INTERPRETER_SCRATCH_TRIM_THRESHOLD_BYTES);
+            expect_contained(|dynamic_buffer|::capacity::<u8>(@vm.byte_arena) <= |storage|::INTERPRETER_SCRATCH_TRIM_THRESHOLD_BYTES);
+            let trim_stats: |page_pool|::PoolStats = |storage|::scratch_pool_stats(@vm);
+            expect_contained(trim_stats.recycled >= 2u64 && trim_stats.recycled +| trim_stats.evicted >= 4u64);
+            expect_contained(|storage|::scratch_pool_stats(@vm).pooled_bytes <= 262144u64);
+
+            // Repeated pooled acquisition + recycling hits the pool without OS churn.
+            match |page_pool|::acquire_dynamic_buffer_zeroed::<u8>(@mutable vm.scratch_pool, 4096u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |storage|::release_interpreter_state(move vm);
+                    crash Trap;
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as first_buf } -> {
+                    |page_pool|::recycle_dynamic_buffer::<u8>(@mutable vm.scratch_pool, move first_buf);
+                    match |page_pool|::acquire_dynamic_buffer_zeroed::<u8>(@mutable vm.scratch_pool, 4096u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |storage|::release_interpreter_state(move vm);
+                            crash Trap;
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as reused_buf } -> {
+                            expect_contained(|storage|::scratch_pool_stats(@vm).hits >= 1u64);
+                            |page_pool|::recycle_dynamic_buffer::<u8>(@mutable vm.scratch_pool, move reused_buf);
+                        }
+                    };
+                }
+            };
+
+            |storage|::release_interpreter_state(move vm);
+        }
+    };
 }

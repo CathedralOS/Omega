@@ -1148,6 +1148,7 @@ machine index_entry(
     input.pending = |requests|::Pending { .. };
     retire_entry(interpreter);
     |storage|::reset_run_buffers(interpreter);
+    |storage|::trim_interpreter_scratch_if_oversized(interpreter);
     interpreter.has_place_quals = summary.counts.qualification_change_count != 0;
     interpreter.secret_mode = tables.qualifications.has_secret_storage;
     interpreter.all_machines_indexed = false;
@@ -2649,6 +2650,7 @@ machine finish_scalar_return(
         !|storage|::pop_frame(vm, fidx, 0u64) -> yield_op(RunEvent::Malformed { code: 124u8 }),
         fidx == 0u64 -> {
             vm.entry_result = |storage|::EntryResult::Scalar { value: value };
+            |storage|::trim_interpreter_execution_scratch_if_oversized(vm);
             yield_op(RunEvent::CompleteNonUnit)
         },
         _ -> {
@@ -2683,6 +2685,7 @@ machine finish_structural_return(
         !|storage|::pop_frame(interpreter, frame_index, value.root_id) -> yield_op(RunEvent::Malformed { code: 127u8 }),
         frame_index == 0u64 -> {
             interpreter.entry_result = |storage|::EntryResult::Structural { binding: value };
+            |storage|::trim_interpreter_execution_scratch_if_oversized(interpreter);
             yield_op(RunEvent::CompleteNonUnit)
         },
         _ -> {
@@ -2728,7 +2731,10 @@ machine begin_return_cleanup(
                         true -> yield_op(RunEvent::Malformed { code: 122u8 }),
                         false ->
                             match frame_index == 0u64 {
-                                true -> yield_op(RunEvent::CompleteUnit),
+                                true -> {
+                                    |storage|::trim_interpreter_execution_scratch_if_oversized(interpreter);
+                                    yield_op(RunEvent::CompleteUnit)
+                                },
                                 false -> cont_op()
                             }
                     }
@@ -2776,7 +2782,10 @@ machine finish_cleanup_continuation(
                 true -> yield_op(RunEvent::Malformed { code: 122u8 }),
                 false ->
                     match frame_index == 0u64 {
-                        true -> yield_op(RunEvent::CompleteUnit),
+                        true -> {
+                            |storage|::trim_interpreter_execution_scratch_if_oversized(interpreter);
+                            yield_op(RunEvent::CompleteUnit)
+                        },
                         false -> cont_op()
                     }
             }
@@ -3929,6 +3938,7 @@ machine index_policy_value(
     interpreter.provider_count = 0u64;
     retire_entry(interpreter);
     |storage|::reset_run_buffers(interpreter);
+    |storage|::trim_interpreter_scratch_if_oversized(interpreter);
     interpreter.has_place_quals = summary.counts.qualification_change_count != 0u64;
     interpreter.secret_mode = tables.qualifications.has_secret_storage;
     interpreter.all_machines_indexed = false;
