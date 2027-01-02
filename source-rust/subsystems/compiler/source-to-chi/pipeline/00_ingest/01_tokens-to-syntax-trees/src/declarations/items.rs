@@ -57,6 +57,10 @@ pub(crate) fn starts_following_item(syntax_trees: &mut SyntaxTrees, input: Input
                 syntax_trees.rewind_appended(checkpoint);
                 following_item
             }
+            Some(b"asm") => {
+                input.at_identifier_then_keyword(KeywordKind::Machine)
+                    || named_implementation_prefix(input)
+            }
             Some(b"boundary") => named_implementation_prefix(input) || starts_boundary_item(input),
             Some(_) => named_implementation_prefix(input),
             None => false,

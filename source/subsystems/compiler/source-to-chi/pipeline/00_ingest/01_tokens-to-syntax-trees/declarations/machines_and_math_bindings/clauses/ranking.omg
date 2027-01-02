@@ -23,6 +23,64 @@ public data Result [copy] {
     case Incomplete;
 }
 
+machine starts_parenthesized_subject_tuple(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor
+) -> bool8 {
+    let starts_paren: bool8 = |input|::cursor_code(stream, cursor) == |input|::PUNCT_LEFT_PAREN;
+    let first: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+    let remaining: u32 = match first.pos <= first.end {
+        true -> first.end - first.pos,
+        false -> 0u32
+    };
+    transition starts_paren {
+        false -> false,
+        true -> scan_subject_tuple(stream, first, 1u32, 0u32, 0u32, false, remaining)
+    }
+
+    machine scan_subject_tuple(
+        stream: @|tokens|::CompactTokenStream,
+        cursor: |input|::ParserCursor,
+        paren_depth: u32,
+        bracket_depth: u32,
+        brace_depth: u32,
+        saw_inner_token: bool8,
+        remaining: u32
+    ) -> bool8
+        requires paren_depth >= 1u32
+        terminates by remaining
+    {
+        let at_end: bool8 = cursor.pos >= cursor.end || remaining == 0u32;
+        let code: u8 = |input|::cursor_code(stream, cursor);
+        let at_comma_top: bool8 = !at_end && code == |input|::PUNCT_COMMA && paren_depth == 1u32 && bracket_depth == 0u32 && brace_depth == 0u32;
+        let closes_outer: bool8 = !at_end && code == |input|::PUNCT_RIGHT_PAREN && paren_depth == 1u32;
+        let next: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+        let next_paren: u32 = match {
+            code == |input|::PUNCT_LEFT_PAREN -> paren_depth +% 1u32,
+            code == |input|::PUNCT_RIGHT_PAREN && paren_depth > 1u32 -> paren_depth - 1u32,
+            _ -> paren_depth
+        };
+        let next_bracket: u32 = match {
+            code == |input|::PUNCT_LEFT_BRACKET -> bracket_depth +% 1u32,
+            code == |input|::PUNCT_RIGHT_BRACKET && bracket_depth > 0u32 -> bracket_depth - 1u32,
+            _ -> bracket_depth
+        };
+        let next_brace: u32 = match {
+            code == |input|::PUNCT_LEFT_BRACE -> brace_depth +% 1u32,
+            code == |input|::PUNCT_RIGHT_BRACE && brace_depth > 0u32 -> brace_depth - 1u32,
+            _ -> brace_depth
+        };
+        let can_step: bool8 = !at_end && next.pos > cursor.pos && next_paren >= 1u32;
+        transition {
+            at_end -> false,
+            at_comma_top -> true,
+            closes_outer -> !saw_inner_token,
+            can_step -> scan_subject_tuple(stream, next, next_paren, next_bracket, next_brace, true, remaining - 1u32),
+            _ -> false
+        }
+    }
+}
+
 public machine parse_ranked_subjects(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
@@ -31,7 +89,7 @@ public machine parse_ranked_subjects(
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |references|::Stack
 ) -> Result {
-    let tuple: bool8 = |input|::cursor_code(stream, cursor) == |input|::PUNCT_LEFT_PAREN;
+    let tuple: bool8 = starts_parenthesized_subject_tuple(stream, cursor);
     let generation: u32 = item.path.start.generation;
     item.ranking_view = |spans|::PageHandleSpan { .. };
     item.ranking_view_arguments = |spans|::PageHandleSpan { .. };

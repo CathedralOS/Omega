@@ -391,10 +391,39 @@ fn ranking_lists_accept_more_than_128_subjects() {
 #[test]
 fn ranking_lists_reject_trailing_commas() {
     for source in [
+        "machine walk() terminates by () {}",
+        "machine walk() terminates by ( /* empty */ ) {}",
+        "machine walk() terminates by (limit,) {}",
         "machine walk() terminates by (limit, index,) {}",
         "machine walk() terminates by (limit, index) -> Order(bound,) {}",
     ] {
         crate::tests::parse_error(source);
+    }
+}
+
+#[test]
+fn ranking_clauses_accept_grouped_arithmetic_subjects() {
+    for source in [
+        "machine walk(a: usize, b: usize, c: usize, d: usize) terminates by (a - b) + (c - d) {}",
+        "machine walk(a: usize, b: usize, c: usize, d: usize) terminates by ((a - b) + (c - d)) {}",
+        "machine walk(a: usize, b: usize, c: usize) terminates by (size(a, b)) + c {}",
+        "machine walk(a: usize, b: usize, c: usize, d: usize) terminates by (a - b) + (c - d) -> Nat::Descending {}",
+    ] {
+        let parsed = crate::tests::parse_source(source);
+        let machine = crate::tests::root_machine(&parsed, "walk");
+        let [subject] = parsed
+            .expressions
+            .expression_handles(machine.ranking_subjects)
+        else {
+            panic!("expected a single ranking subject: {source}");
+        };
+        assert!(
+            matches!(
+                parsed.expressions.expression(*subject),
+                ExpressionNode::Binary(_)
+            ),
+            "expected binary sum expression for grouped rank subject: {source}"
+        );
     }
 }
 

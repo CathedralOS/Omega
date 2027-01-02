@@ -686,11 +686,74 @@ fn parse_crash_header<'tokens, 'source>(
     Ok(((cause, modality), after_cause))
 }
 
+fn starts_parenthesized_subject_tuple(input: Input<'_, '_>) -> bool {
+    use tokens::CompactTokenKind;
+    const LEFT_PAREN: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::LeftParen);
+    const RIGHT_PAREN: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::RightParen);
+    const LEFT_BRACKET: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::LeftBracket);
+    const RIGHT_BRACKET: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::RightBracket);
+    const LEFT_BRACE: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::LeftBrace);
+    const RIGHT_BRACE: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::RightBrace);
+    const COMMA: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Comma);
+
+    let kinds = input.compact_kinds();
+    if kinds.first().copied() != Some(LEFT_PAREN) {
+        return false;
+    }
+
+    let mut paren_depth: usize = 1;
+    let mut bracket_depth: usize = 0;
+    let mut brace_depth: usize = 0;
+    let mut saw_inner_token = false;
+
+    for &kind in &kinds[1..] {
+        if CompactTokenKind(kind).is_trivia() {
+            continue;
+        }
+        match kind {
+            LEFT_PAREN => {
+                saw_inner_token = true;
+                paren_depth += 1;
+            }
+            RIGHT_PAREN => {
+                paren_depth -= 1;
+                if paren_depth == 0 {
+                    return !saw_inner_token;
+                }
+            }
+            LEFT_BRACKET => {
+                saw_inner_token = true;
+                bracket_depth += 1;
+            }
+            RIGHT_BRACKET => {
+                saw_inner_token = true;
+                bracket_depth = bracket_depth.saturating_sub(1);
+            }
+            LEFT_BRACE => {
+                saw_inner_token = true;
+                brace_depth += 1;
+            }
+            RIGHT_BRACE => {
+                saw_inner_token = true;
+                brace_depth = brace_depth.saturating_sub(1);
+            }
+            COMMA if paren_depth == 1 && bracket_depth == 0 && brace_depth == 0 => {
+                return true;
+            }
+            _ => {
+                saw_inner_token = true;
+            }
+        }
+    }
+
+    false
+}
+
 fn parse_ranked_subjects<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, RankedSubjects> {
-    let kind = if input.at_punctuation(PunctuationKind::LeftParen) {
+    let kind = if starts_parenthesized_subject_tuple(input) {
         ListKind::Tuple
     } else {
         ListKind::Subject

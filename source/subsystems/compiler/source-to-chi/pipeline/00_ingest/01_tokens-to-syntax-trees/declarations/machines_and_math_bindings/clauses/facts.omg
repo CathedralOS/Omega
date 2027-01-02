@@ -513,6 +513,7 @@ machine starts_following_item(
         item_keyword(code) || item == |items|::ITEM_WORD_LET || item == |items|::ITEM_WORD_PUBLIC -> true,
         stream.finished && cursor.pos <= cursor.end && cursor.end <= stream.token_len && cursor.end <= |tokens|::stream_kinds_len(stream) && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS && |items|::named_implementation_prefix(source, stream, (cursor.pos as u64), (cursor.end as u64)) ->
             true,
+        item == |items|::ITEM_WORD_ASM -> tail == |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE,
         item == |items|::ITEM_WORD_BOUNDARY ->
             item_keyword(tail) || tail == |tokens|::KEYWORD_BASE + |keywords|::KW_LET || |keywords|::lexeme_equals(
                 |text|::spelling(source, |tokens|::stream_span(stream, (next.pos as u64))),
