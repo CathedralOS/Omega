@@ -1395,3 +1395,74 @@ public machine nat_list_sum_append(left: NatList, right: NatList)
     );
     assert!(!accepted && report.contains("cannot prove"), "{report}");
 }
+
+#[test]
+fn quotient_enum_case_split_nested_proof_steps_and_refusal() {
+    const VALID: &str = "\
+use {omega}/language/core/math/real.omg as real;
+use {omega}/language/core/proof/foundation.omg as proof;
+
+public data StepDirection {
+    case Plus;
+    case Minus;
+    case Zero;
+}
+
+public machine invert_direction(direction: StepDirection) -> StepDirection {
+    let outcome: StepDirection = match direction {
+        StepDirection::Plus -> StepDirection::Minus,
+        StepDirection::Minus -> StepDirection::Plus,
+        StepDirection::Zero -> StepDirection::Zero
+    };
+    outcome
+}
+
+public machine direction_value(direction: StepDirection) -> |real|::Real {
+    let outcome: |real|::Real = match direction {
+        StepDirection::Plus -> |real|::one(),
+        StepDirection::Minus -> |real|::negate(|real|::one()),
+        StepDirection::Zero -> |real|::zero()
+    };
+    outcome
+}
+
+machine direction_invert_negates_value(direction: StepDirection)
+    ensures |proof|::Identity::<|real|::Real>(
+        direction_value(invert_direction(direction)),
+        |real|::negate(direction_value(direction))
+    )
+{
+    transition direction {
+        StepDirection::Plus -> plus_case(),
+        StepDirection::Minus -> minus_case(),
+        StepDirection::Zero -> zero_case()
+    }
+
+    machine plus_case() {
+    }
+
+    machine minus_case() {
+        |real|::negate_involutive(|real|::one());
+    }
+
+    machine zero_case() {
+        |real|::negate_zero();
+    }
+}
+";
+    let (accepted, report) = project::check(
+        "quotient_enum_case_split_valid",
+        &[("main.omg", VALID)],
+        &["--check", "--verify", "main.omg"],
+    );
+    assert!(accepted, "{report}");
+
+    // Fail-closed: omitting the citation in `minus_case` must be refused.
+    let missing_citation = VALID.replace("        |real|::negate_involutive(|real|::one());\n", "");
+    let (accepted, report) = project::check(
+        "quotient_enum_case_split_missing_citation",
+        &[("main.omg", &missing_citation)],
+        &["--check", "--verify", "main.omg"],
+    );
+    assert!(!accepted && report.contains("cannot prove"), "{report}");
+}

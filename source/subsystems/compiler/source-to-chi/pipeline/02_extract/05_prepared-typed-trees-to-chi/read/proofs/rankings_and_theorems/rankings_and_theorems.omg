@@ -252,6 +252,12 @@ public machine admit_quotient_representative_theorem(
     |quotient_relations|::admit_quotient_representative_theorem(input)
 }
 
+public machine should_skip_nested_proof_steps(
+    input: |quotient_relations|::NestedProofStepSkipInput
+) -> bool8 {
+    |quotient_relations|::should_skip_nested_proof_steps(input)
+}
+
 // mathematical_definitions.omg
 
 public machine plan_eligible_mathematical_definition_groups(

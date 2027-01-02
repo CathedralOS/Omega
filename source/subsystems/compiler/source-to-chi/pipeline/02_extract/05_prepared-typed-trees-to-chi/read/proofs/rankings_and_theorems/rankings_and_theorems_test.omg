@@ -2078,6 +2078,28 @@ public machine test_quotient_law_retention_and_rep_theorem_admission()
         ensures_count: 1u32
     };
     assert_true(|rankings_and_theorems|::admit_quotient_representative_theorem(unsupported_stmt_rep_theorem) == |quotient_relations|::REP_THEOREM_ERR_UNSUPPORTED_STATEMENT);
+
+    let quotient_enum_case_law: |quotient_relations|::NestedProofStepSkipInput = |quotient_relations|::NestedProofStepSkipInput {
+        has_indexed_records: false,
+        is_indexed_theorem: false,
+        skipped_proof_data: true,
+        has_law_carrier: false,
+        handled_by_quotient_induct: true,
+        is_imported_proof_machine: false,
+        is_mathematical_proof_only_machine: false
+    };
+    assert_true(|rankings_and_theorems|::should_skip_nested_proof_steps(quotient_enum_case_law));
+
+    let ordinary_runtime_machine: |quotient_relations|::NestedProofStepSkipInput = |quotient_relations|::NestedProofStepSkipInput {
+        has_indexed_records: false,
+        is_indexed_theorem: false,
+        skipped_proof_data: true,
+        has_law_carrier: false,
+        handled_by_quotient_induct: false,
+        is_imported_proof_machine: false,
+        is_mathematical_proof_only_machine: false
+    };
+    assert_true(!|rankings_and_theorems|::should_skip_nested_proof_steps(ordinary_runtime_machine));
 }
 
 public machine test_generalized_mathematical_match_scc_and_admission()

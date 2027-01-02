@@ -1661,6 +1661,9 @@ pub(crate) fn lower_declarations_and_signatures(
                     && super::indexed::is_theorem(context, machine))
                     || (skipped_proof_data
                         && (super::structural_laws::law_carrier(context, machine).is_some()
+                            || super::structural_laws::quotient_induct::handles_quotient_law(
+                                context, machine,
+                            )
                             || is_imported_proof_machine(context, machine)
                             || is_mathematical_proof_only_machine(context, machine))))
             {
