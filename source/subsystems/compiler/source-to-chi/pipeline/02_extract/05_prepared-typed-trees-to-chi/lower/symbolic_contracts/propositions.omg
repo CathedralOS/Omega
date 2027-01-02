@@ -14,6 +14,7 @@ use {compiler_foundation}/language-core/machine/cpu_features.omg as cpu;
 use lower/cpu_queries.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {stage05_instance_types}/instance_types.omg;
 use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
 use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
 use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
@@ -4525,22 +4526,40 @@ public machine lower_proposition(
                                                             first_arg - 1u64
                                                         );
                                                         let rhs_h: |reloc|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, first_arg);
-                                                        let eq_res: PropLowerResult = lower_comparison_proposition(
-                                                            decoded,
-                                                            tables,
-                                                            resolved,
-                                                            typed,
-                                                            prepared,
-                                                            scope,
-                                                            scratch,
-                                                            arena,
-                                                            |exprs|::TableBinaryExpression {
-                                                                operator: |exprs|::BinaryOperator::Equal,
-                                                                left: lhs_h,
-                                                                right: rhs_h,
-                                                                ..
-                                                            }
-                                                        );
+                                                        let carrier_ty: u32 = |typed_side|::static_types_get(typed, type_arg - 1u64);
+                                                        let content_alg: u8 = classify_content_algebra_carrier(resolved, @typed.pool, carrier_ty);
+                                                        let eq_res: PropLowerResult = match content_alg != CONTENT_ALGEBRA_NONE {
+                                                            true ->
+                                                                lower_content_identity_proposition(
+                                                                    tables,
+                                                                    resolved,
+                                                                    typed,
+                                                                    prepared,
+                                                                    scope,
+                                                                    arena,
+                                                                    content_alg,
+                                                                    carrier_ty,
+                                                                    lhs_h,
+                                                                    rhs_h
+                                                                ),
+                                                            false ->
+                                                                lower_comparison_proposition(
+                                                                    decoded,
+                                                                    tables,
+                                                                    resolved,
+                                                                    typed,
+                                                                    prepared,
+                                                                    scope,
+                                                                    scratch,
+                                                                    arena,
+                                                                    |exprs|::TableBinaryExpression {
+                                                                        operator: |exprs|::BinaryOperator::Equal,
+                                                                        left: lhs_h,
+                                                                        right: rhs_h,
+                                                                        ..
+                                                                    }
+                                                                )
+                                                        };
                                                         match !eq_res.ok || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, eq_res.prop_id) {
                                                             true -> prop_err(eq_res.error_kind),
                                                             false ->
@@ -7849,6 +7868,1777 @@ public machine substitute_domain_predicate_in_arena(
                         }
                     },
                     _ -> |sa|::SYMBOLIC_NONE
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Closed content-conservation lowering for `|proof|::Identity::<|measure|::IntervalSet<Space>>(...)`
+// and `|proof|::Identity::<|measure|::Quantity<Unit>>(...)`.
+// Evaluates authenticated `Measure::project` bodies (`IntervalSet { start, end }` /
+// `Quantity { magnitude }`), `separate(...)`, and `remainder(...)` into exact sound
+// Stage 06 arithmetic-relation propositions. Fails closed on unauthenticated projectors,
+// `old(@result)`, nested `remainder`, or unsupported shapes.
+const CONTENT_ALGEBRA_NONE: u8 = 0u8;
+const CONTENT_ALGEBRA_INTERVAL_SET: u8 = 1u8;
+const CONTENT_ALGEBRA_QUANTITY: u8 = 2u8;
+const CONTENT_MAX_PARTS: u64 = 8u64;
+const PROJ_WORK_CAP: u64 = 32u64;
+const PROJ_WORK_VISIT: u8 = 0u8;
+const PROJ_WORK_ADD: u8 = 1u8;
+const PROJ_WORK_SUCC: u8 = 2u8;
+
+data ContentInterval [copy] {
+    start_math: u32;
+    end_math: u32;
+}
+
+data ProjNatWorkItem [copy] {
+    kind: u8;
+    expr_handle: |reloc|::PageHandle;
+}
+
+data ContentLeafEvalResult [copy] {
+    ok: bool8;
+    error_kind: u8;
+    start_math: u32;
+    end_math: u32;
+}
+
+machine classify_content_algebra_carrier(
+    resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+    pool: @|typed_side|::TypePool,
+    carrier_ty: u32
+) -> u8
+    reaches none
+{
+    let outcome: u8 = match |typed_side|::type_kind(pool, carrier_ty) == |typed_side|::TY_KIND_GENERIC_INSTANCE && |typed_side|::type_data_c(pool, carrier_ty) == 1u32 {
+        false -> CONTENT_ALGEBRA_NONE,
+        true -> {
+            let owner_sym: u32 = |typed_side|::type_data_a(pool, carrier_ty);
+            let owner_slot: u64 = (owner_sym as u64) -| 1u64;
+            match owner_sym == |resolved_side|::SYMBOL_NONE || owner_slot >= resolved.symbol_kind.length || |resolved_side|::symbol_kind_get(
+                    resolved,
+                    owner_slot
+                ) != |resolved_side|::KIND_DATA {
+                true -> CONTENT_ALGEBRA_NONE,
+                false ->
+                    match {
+                        |sc|::name_equals_text(resolved, owner_sym, "IntervalSet") -> CONTENT_ALGEBRA_INTERVAL_SET,
+                        |sc|::name_equals_text(resolved, owner_sym, "Quantity") -> CONTENT_ALGEBRA_QUANTITY,
+                        _ -> CONTENT_ALGEBRA_NONE
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine is_named_content_call(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+    typed: @|typed_side|::TypedSyntaxSideTable,
+    scope: @|sc|::ClauseScope,
+    expr_handle: |reloc|::PageHandle,
+    expected_name: @[u8]
+) -> bool8
+    reaches none
+{
+    let slot: u64 = |sc|::valid_expr_slot(tables, expr_handle, scope.generation);
+    let outcome: bool8 = match slot == 4294967295u64 {
+        true -> false,
+        false ->
+            match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                |exprs|::ExpressionNode::Call { slot as call_slot } -> {
+                    let call_expr: |exprs|::TableCallExpression = |exprs|::call_at(@tables.expressions, call_slot);
+                    let callee_sym: u32 = |sc|::resolve_call_callee_symbol(tables, resolved, typed, scope, slot, call_expr);
+                    call_expr.receiver.arena_index == 0u32 && !|semantics|::ack_has_waiting_acknowledgement(call_expr.operational_acknowledgement)
+                        && (|sc|::name_equals_text(resolved, callee_sym, expected_name) || |sc|::identifier_matches_text(
+                        tables,
+                        call_expr.target,
+                        expected_name
+                    ))
+                },
+                _ -> false
+            }
+    };
+    outcome
+}
+
+machine flatten_separate_leaves(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+    typed: @|typed_side|::TypedSyntaxSideTable,
+    scope: @|sc|::ClauseScope,
+    root_handle: |reloc|::PageHandle,
+    out_leaves: @mutable [|reloc|::PageHandle],
+    out_count: @mutable u64
+) -> bool8
+    requires out_leaves.length == CONTENT_MAX_PARTS && $out_count <= CONTENT_MAX_PARTS
+    ensures $out_count <= CONTENT_MAX_PARTS
+    reaches none
+{
+    mutable work: [|reloc|::PageHandle; 16];
+    work[0u64] = root_handle;
+    run_flatten(tables, resolved, typed, scope, @mutable work[..], 1u64, out_leaves, out_count, 32u64)
+
+    machine push_args_reverse(
+        tables: @|trees|::SyntaxTreeTables,
+        arg_start: u64,
+        arg_count: u64,
+        remaining: u64,
+        work: @mutable [|reloc|::PageHandle],
+        work_len: @mutable u64
+    ) -> bool8
+        requires work.length == 16u64 && $work_len <= 16u64 && remaining <= arg_count
+        ensures $work_len <= 16u64
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0u64 {
+            true -> true,
+            false -> {
+                let slot: u64 = arg_start +| (remaining - 1u64);
+                let cur_len: u64 = $work_len;
+                match slot >= tables.expressions.expression_handles.length || cur_len >= 16u64 {
+                    true -> false,
+                    false -> {
+                        work[cur_len] = |exprs|::expr_expression_handles_get(@tables.expressions, slot);
+                        $work_len = cur_len + 1u64;
+                        push_args_reverse(tables, arg_start, arg_count, remaining - 1u64, work, work_len)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine run_flatten(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+        typed: @|typed_side|::TypedSyntaxSideTable,
+        scope: @|sc|::ClauseScope,
+        work: @mutable [|reloc|::PageHandle],
+        work_len: u64,
+        out_leaves: @mutable [|reloc|::PageHandle],
+        out_count: @mutable u64,
+        fuel: u64
+    ) -> bool8
+        requires work.length == 16u64 && work_len <= 16u64 && out_leaves.length == CONTENT_MAX_PARTS && $out_count <= CONTENT_MAX_PARTS
+        ensures $out_count <= CONTENT_MAX_PARTS
+        terminates by fuel
+    {
+        let outcome: bool8 = match {
+            work_len == 0u64 -> true,
+            fuel == 0u64 -> false,
+            _ -> {
+                let current_h: |reloc|::PageHandle = work[work_len - 1u64];
+                let next_wlen: u64 = work_len - 1u64;
+                match is_named_content_call(tables, resolved, typed, scope, current_h, "remainder") {
+                    true -> false,
+                    false ->
+                        match is_named_content_call(tables, resolved, typed, scope, current_h, "separate") {
+                            false -> {
+                                let c: u64 = $out_count;
+                                match c >= CONTENT_MAX_PARTS {
+                                    true -> false,
+                                    false -> {
+                                        out_leaves[c] = current_h;
+                                        $out_count = c + 1u64;
+                                        run_flatten(tables, resolved, typed, scope, work, next_wlen, out_leaves, out_count, fuel - 1u64)
+                                    }
+                                }
+                            },
+                            true -> {
+                                let slot: u64 = |sc|::valid_expr_slot(tables, current_h, scope.generation);
+                                match slot == 4294967295u64 {
+                                    true -> false,
+                                    false ->
+                                        match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                                            |exprs|::ExpressionNode::Call { slot as call_slot } -> {
+                                                let call_expr: |exprs|::TableCallExpression = |exprs|::call_at(@tables.expressions, call_slot);
+                                                match call_expr.arguments.count < 2u32 || call_expr.arguments.start.arena_index == 0u32 {
+                                                    true -> false,
+                                                    false -> {
+                                                        mutable updated_wlen: u64 = next_wlen;
+                                                        let pushed: bool8 = push_args_reverse(
+                                                            tables,
+                                                            (call_expr.arguments.start.arena_index - 1u32) as u64,
+                                                            call_expr.arguments.count as u64,
+                                                            call_expr.arguments.count as u64,
+                                                            work,
+                                                            @mutable updated_wlen
+                                                        );
+                                                        match !pushed {
+                                                            true -> false,
+                                                            false ->
+                                                                run_flatten(
+                                                                    tables,
+                                                                    resolved,
+                                                                    typed,
+                                                                    scope,
+                                                                    work,
+                                                                    updated_wlen,
+                                                                    out_leaves,
+                                                                    out_count,
+                                                                    fuel - 1u64
+                                                                )
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            _ -> false
+                                        }
+                                }
+                            }
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine is_authenticated_measure_projector(
+    resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+    proj_sym: u32
+) -> bool8
+    reaches none
+{
+    let slot: u64 = (proj_sym as u64) -| 1u64;
+    let outcome: bool8 = match proj_sym == |resolved_side|::SYMBOL_NONE || slot >= resolved.symbol_kind.length || slot >= resolved.machine_satisfies_requirement.length
+            || |resolved_side|::symbol_kind_get(resolved, slot) != |resolved_side|::KIND_MACHINE {
+        true -> false,
+        false -> {
+            let req_sym: u32 = |resolved_side|::machine_satisfies_requirement_get(resolved, slot);
+            let req_slot: u64 = (req_sym as u64) -| 1u64;
+            match req_sym == |resolved_side|::SYMBOL_NONE || req_slot >= resolved.symbol_parent.length {
+                true -> false,
+                false -> {
+                    let trait_sym: u32 = |resolved_side|::symbol_parent_get(resolved, req_slot);
+                    |sc|::name_equals_text(resolved, req_sym, "project") && |sc|::name_equals_text(resolved, trait_sym, "Measure")
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine is_rooted_at_result(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+    scope: @|sc|::ClauseScope,
+    expr_handle: |reloc|::PageHandle,
+    fuel: u64
+) -> bool8
+    reaches none
+    terminates by fuel
+{
+    let slot: u64 = |sc|::valid_expr_slot(tables, expr_handle, scope.generation);
+    let outcome: bool8 = match fuel == 0u64 || slot == 4294967295u64 {
+        true -> false,
+        false ->
+            match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                |exprs|::ExpressionNode::Name { extra,.. } -> {
+                    let extra_node: |exprs|::TableNameExtra = |exprs|::expr_name_extras_get(@tables.expressions, extra as u64);
+                    let esym: u32 = |sc|::expr_symbol_at(resolved, slot);
+                    |sc|::identifier_matches_text(tables, extra_node.name, "result") || (esym != |resolved_side|::SYMBOL_NONE && (esym == scope.result_symbol
+                        || |sc|::name_equals_text(resolved, esym, "result")))
+                },
+                |exprs|::ExpressionNode::Member { slot as mem_slot } -> {
+                    let mem_expr: |exprs|::TableMemberExpression = |exprs|::member_at(@tables.expressions, mem_slot);
+                    is_rooted_at_result(tables, resolved, scope, mem_expr.receiver, fuel - 1u64)
+                },
+                |exprs|::ExpressionNode::Borrow { expression } -> is_rooted_at_result(tables, resolved, scope, expression.target, fuel - 1u64),
+                _ -> false
+            }
+    };
+    outcome
+}
+
+machine find_projector_struct_literal_slot(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+    proj_sym: u32,
+    carrier_owner_sym: u32,
+    expected_field_count: u32
+) -> u64
+    reaches none
+{
+    let proj_slot: u64 = (proj_sym as u64) -| 1u64;
+    let has_span: bool8 = proj_sym != |resolved_side|::SYMBOL_NONE && proj_slot < resolved.machine_name_spans.length;
+    let proj_span: |reloc|::SyntaxSourceSpan = match has_span {
+        true -> |resolved_side|::machine_name_spans_get(resolved, proj_slot),
+        false -> |reloc|::SyntaxSourceSpan { .. }
+    };
+    let use_span: bool8 = has_span && proj_span.span.end > 0u32;
+    let next_machine_start: u32 = match use_span {
+        true -> find_next_machine_start(resolved, proj_sym, proj_span.source_id, proj_span.span.end, 0u64, 4294967295u32),
+        false -> 4294967295u32
+    };
+    let expr_limit: u64 = match tables.expressions.count <= tables.expressions.nodes.length {
+        true -> tables.expressions.count,
+        false -> tables.expressions.nodes.length
+    };
+    scan_exprs(
+        tables,
+        resolved,
+        proj_sym,
+        carrier_owner_sym,
+        expected_field_count,
+        use_span,
+        proj_span.source_id,
+        proj_span.span.end,
+        next_machine_start,
+        0u64,
+        expr_limit,
+        4294967295u64
+    )
+
+    machine find_next_machine_start(
+        resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+        proj_sym: u32,
+        source_id: u32,
+        after_end: u32,
+        cursor: u64,
+        best: u32
+    ) -> u32
+        requires cursor <= resolved.machine_name_spans.length
+        terminates by resolved.machine_name_spans.length - cursor
+    {
+        let outcome: u32 = match cursor == resolved.machine_name_spans.length {
+            true -> best,
+            false -> {
+                let sp: |reloc|::SyntaxSourceSpan = |resolved_side|::machine_name_spans_get(resolved, cursor);
+                let next_best: u32 = match (cursor + 1u64) != (proj_sym as u64) && sp.source_id == source_id && sp.span.start >= after_end && sp.span.start < best
+                        && cursor < resolved.symbol_kind.length && |resolved_side|::symbol_kind_get(resolved, cursor) == |resolved_side|::KIND_MACHINE {
+                    true -> sp.span.start,
+                    false -> best
+                };
+                find_next_machine_start(resolved, proj_sym, source_id, after_end, cursor + 1u64, next_best)
+            }
+        };
+        outcome
+    }
+
+    machine expr_mentions_parent_symbol(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+        root_h: |reloc|::PageHandle,
+        owner_sym: u32
+    ) -> bool8 {
+        mutable stack: [|reloc|::PageHandle; 16];
+        stack[0u64] = root_h;
+        walk(tables, resolved, owner_sym, @mutable stack[..], 1u64, 32u64)
+
+        machine walk(
+            tables: @|trees|::SyntaxTreeTables,
+            resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+            owner_sym: u32,
+            stack: @mutable [|reloc|::PageHandle],
+            len: u64,
+            fuel: u64
+        ) -> bool8
+            requires stack.length == 16u64 && len <= 16u64
+            terminates by fuel
+        {
+            let outcome: bool8 = match len == 0u64 || fuel == 0u64 {
+                true -> false,
+                false -> {
+                    let h: |reloc|::PageHandle = stack[len - 1u64];
+                    let next_len: u64 = len - 1u64;
+                    let idx: u64 = h.arena_index as u64;
+                    match idx == 0u64 || idx > tables.expressions.count || idx > tables.expressions.nodes.length {
+                        true -> walk(tables, resolved, owner_sym, stack, next_len, fuel - 1u64),
+                        false -> {
+                            let eslot: u64 = idx - 1u64;
+                            let esym: u32 = |sc|::expr_symbol_at(resolved, eslot);
+                            let sym_slot: u64 = (esym as u64) -| 1u64;
+                            let matched: bool8 = esym != |resolved_side|::SYMBOL_NONE && sym_slot < resolved.symbol_parent.length && |resolved_side|::symbol_parent_get(
+                                resolved,
+                                sym_slot
+                            ) == owner_sym;
+                            match matched {
+                                true -> true,
+                                false ->
+                                    match |exprs|::expr_nodes_get(@tables.expressions, eslot) {
+                                        |exprs|::ExpressionNode::Cast { slot as cast_slot } -> {
+                                            let ce: |exprs|::TableCastExpression = |exprs|::cast_at(@tables.expressions, cast_slot);
+                                            stack[next_len] = ce.value;
+                                            walk(tables, resolved, owner_sym, stack, next_len + 1u64, fuel - 1u64)
+                                        },
+                                        |exprs|::ExpressionNode::Binary { expression } -> {
+                                            let push_len: u64 = match next_len + 2u64 <= 16u64 {
+                                                true -> {
+                                                    stack[next_len] = expression.left;
+                                                    stack[next_len + 1u64] = expression.right;
+                                                    next_len + 2u64
+                                                },
+                                                false -> next_len
+                                            };
+                                            walk(tables, resolved, owner_sym, stack, push_len, fuel - 1u64)
+                                        },
+                                        |exprs|::ExpressionNode::Call { slot as call_slot } -> {
+                                            let ce: |exprs|::TableCallExpression = |exprs|::call_at(@tables.expressions, call_slot);
+                                            let aidx: u64 = (ce.arguments.start.arena_index as u64) -| 1u64;
+                                            let push_len: u64 = match ce.arguments.count == 1u32 && ce.arguments.start.arena_index != 0u32 && aidx < tables.expressions.expression_handles.length {
+                                                true -> {
+                                                    stack[next_len] = |exprs|::expr_expression_handles_get(@tables.expressions, aidx);
+                                                    next_len + 1u64
+                                                },
+                                                false -> next_len
+                                            };
+                                            walk(tables, resolved, owner_sym, stack, push_len, fuel - 1u64)
+                                        },
+                                        |exprs|::ExpressionNode::Member { slot as mem_slot } -> {
+                                            let me: |exprs|::TableMemberExpression = |exprs|::member_at(@tables.expressions, mem_slot);
+                                            stack[next_len] = me.receiver;
+                                            walk(tables, resolved, owner_sym, stack, next_len + 1u64, fuel - 1u64)
+                                        },
+                                        _ -> walk(tables, resolved, owner_sym, stack, next_len, fuel - 1u64)
+                                    }
+                            }
+                        }
+                    }
+                }
+            };
+            outcome
+        }
+    }
+
+    machine lit_fields_mention_owner(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+        lit: |exprs|::TableStructLiteral,
+        owner_sym: u32,
+        offset: u32
+    ) -> bool8
+        requires offset <= lit.fields.count
+        terminates by lit.fields.count - offset
+    {
+        let outcome: bool8 = match offset == lit.fields.count {
+            true -> false,
+            false -> {
+                let fslot: u64 = ((lit.fields.start.arena_index as u64) -| 1u64) +| (offset as u64);
+                match lit.fields.start.arena_index == 0u32 || fslot >= tables.expressions.fields.length {
+                    true -> false,
+                    false -> {
+                        let f: |exprs|::TableStructLiteralField = |exprs|::expr_fields_get(@tables.expressions, fslot);
+                        match expr_mentions_parent_symbol(tables, resolved, f.value, owner_sym) {
+                            true -> true,
+                            false -> lit_fields_mention_owner(tables, resolved, lit, owner_sym, offset + 1u32)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan_exprs(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+        proj_sym: u32,
+        carrier_owner_sym: u32,
+        expected_field_count: u32,
+        use_span: bool8,
+        source_id: u32,
+        after_end: u32,
+        before_start: u32,
+        cursor: u64,
+        limit: u64,
+        found_slot: u64
+    ) -> u64
+        requires cursor <= limit && limit <= tables.expressions.nodes.length
+        terminates by limit - cursor
+    {
+        let outcome: u64 = match cursor == limit {
+            true -> found_slot,
+            false ->
+                match |exprs|::expr_nodes_get(@tables.expressions, cursor) {
+                    |exprs|::ExpressionNode::StructLiteral { slot as lit_slot } -> {
+                        let esym: u32 = |sc|::expr_symbol_at(resolved, cursor);
+                        let lit: |exprs|::TableStructLiteral = |exprs|::struct_literal_at(@tables.expressions, lit_slot);
+                        let shape_ok: bool8 = esym == carrier_owner_sym && !lit.zero_omitted_fields && lit.fields.count == expected_field_count;
+                        let owned_ok: bool8 = match !shape_ok {
+                            true -> false,
+                            false ->
+                                match use_span {
+                                    true -> {
+                                        let sp: |reloc|::SyntaxSourceSpan = |exprs|::expr_spans_get(@tables.expressions, cursor);
+                                        sp.span.start >= after_end && sp.span.start < before_start
+                                    },
+                                    false -> lit_fields_mention_owner(tables, resolved, lit, proj_sym, 0u32)
+                                }
+                        };
+                        match owned_ok {
+                            false ->
+                                scan_exprs(
+                                    tables,
+                                    resolved,
+                                    proj_sym,
+                                    carrier_owner_sym,
+                                    expected_field_count,
+                                    use_span,
+                                    source_id,
+                                    after_end,
+                                    before_start,
+                                    cursor + 1u64,
+                                    limit,
+                                    found_slot
+                                ),
+                            true ->
+                                match found_slot != 4294967295u64 {
+                                    true -> 4294967295u64,
+                                    false ->
+                                        scan_exprs(
+                                            tables,
+                                            resolved,
+                                            proj_sym,
+                                            carrier_owner_sym,
+                                            expected_field_count,
+                                            use_span,
+                                            source_id,
+                                            after_end,
+                                            before_start,
+                                            cursor + 1u64,
+                                            limit,
+                                            lit_slot as u64
+                                        )
+                                }
+                        }
+                    },
+                    _ ->
+                        scan_exprs(
+                            tables,
+                            resolved,
+                            proj_sym,
+                            carrier_owner_sym,
+                            expected_field_count,
+                            use_span,
+                            source_id,
+                            after_end,
+                            before_start,
+                            cursor + 1u64,
+                            limit,
+                            found_slot
+                        )
+                }
+        };
+        outcome
+    }
+}
+
+machine eval_projection_nat_expr(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+    typed: @|typed_side|::TypedSyntaxSideTable,
+    prepared: @|prepared_side|::PreparedSyntaxSideTable,
+    scope: @|sc|::ClauseScope,
+    arena: @mutable |sa|::SymbolicPropArena,
+    proj_sym: u32,
+    subj_ty: u32,
+    subj_target: |reloc|::PageHandle,
+    is_old: bool8,
+    root_expr: |reloc|::PageHandle
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable work: [ProjNatWorkItem; 32];
+    mutable vals: [u32; 32];
+    work[0u64] = ProjNatWorkItem { kind: PROJ_WORK_VISIT, expr_handle: root_expr };
+    run_eval(tables, resolved, typed, prepared, scope, arena, proj_sym, subj_ty, subj_target, is_old, @mutable work[..], 1u64, @mutable vals[..], 0u64, 64u64)
+
+    machine lower_embed_arg(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+        typed: @|typed_side|::TypedSyntaxSideTable,
+        prepared: @|prepared_side|::PreparedSyntaxSideTable,
+        scope: @|sc|::ClauseScope,
+        arena: @mutable |sa|::SymbolicPropArena,
+        proj_sym: u32,
+        subj_ty: u32,
+        subj_target: |reloc|::PageHandle,
+        is_old: bool8,
+        arg_h: |reloc|::PageHandle
+    ) -> u32
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let idx: u64 = arg_h.arena_index as u64;
+        let outcome: u32 = match idx == 0u64 || idx > tables.expressions.count || idx > tables.expressions.nodes.length {
+            true -> |sa|::SYMBOLIC_NONE,
+            false -> {
+                let arg_slot: u64 = idx - 1u64;
+                match |exprs|::expr_nodes_get(@tables.expressions, arg_slot) {
+                    |exprs|::ExpressionNode::Name { .. } -> {
+                        let arg_sym: u32 = |sc|::expr_symbol_at(resolved, arg_slot);
+                        let sym_slot: u64 = (arg_sym as u64) -| 1u64;
+                        let proj_slot: u64 = (proj_sym as u64) -| 1u64;
+                        match arg_sym == |resolved_side|::SYMBOL_NONE || sym_slot >= resolved.symbol_kind.length || sym_slot >= resolved.symbol_parent.length
+                                || sym_slot >= resolved.symbol_decl_index.length || proj_slot >= resolved.type_parameters.length || |resolved_side|::symbol_kind_get(
+                                resolved,
+                                sym_slot
+                            ) != |resolved_side|::KIND_GENERIC_PARAM || |resolved_side|::symbol_parent_get(resolved, sym_slot) != proj_sym || |typed_side|::type_kind(
+                                @typed.pool,
+                                subj_ty
+                            ) != |typed_side|::TY_KIND_GENERIC_INSTANCE {
+                            true -> |sa|::SYMBOLIC_NONE,
+                            false -> {
+                                let tp_span: |reloc|::PageHandleSpan = |resolved_side|::type_parameters_get(resolved, proj_slot);
+                                let decl_idx: u32 = |resolved_side|::symbol_decl_index_get(resolved, sym_slot);
+                                let tp_base: u32 = tp_span.start.arena_index -| 1u32;
+                                let ordinal: u32 = decl_idx -| tp_base;
+                                let args_start: u32 = |typed_side|::type_data_b(@typed.pool, subj_ty);
+                                let args_count: u32 = |typed_side|::type_data_c(@typed.pool, subj_ty);
+                                match tp_span.start.arena_index == 0u32 || decl_idx < tp_base || ordinal >= args_count {
+                                    true -> |sa|::SYMBOLIC_NONE,
+                                    false -> {
+                                        let actual_ty: u32 = |typed_side|::pool_args_get(@typed.pool, (args_start as u64) +| (ordinal as u64));
+                                        let actual_kind: u8 = |typed_side|::type_kind(@typed.pool, actual_ty);
+                                        match {
+                                            actual_kind == |typed_side|::TY_KIND_GENERIC_PARAM || actual_kind == |typed_side|::TY_KIND_INPUT_INDEX -> {
+                                                let actual_sym: u32 = |typed_side|::type_data_a(@typed.pool, actual_ty);
+                                                let subst: |sc|::SubstitutionLookup = |sc|::substitution_frames_lookup(@scope.substitutions, actual_sym);
+                                                let sym_const: |prepared_side|::ConstValue = match actual_sym != |resolved_side|::SYMBOL_NONE {
+                                                    true -> |instance_types|::name_constant(resolved, typed, prepared, scope.spec_id, actual_sym),
+                                                    false -> |prepared_side|::const_none()
+                                                };
+                                                let hit: |sc|::ClauseBindingLookup = |sc|::clause_scope_lookup_symbol(scope, actual_sym);
+                                                let actual_val_ty: u32 = match hit.found {
+                                                    true -> |sc|::unwrap_policy_type(@typed.pool, hit.row.type_id),
+                                                    false ->
+                                                        match actual_sym != |resolved_side|::SYMBOL_NONE && (actual_sym as u64) <= typed.sym_types.length {
+                                                            true ->
+                                                                |sc|::unwrap_policy_type(
+                                                                    @typed.pool,
+                                                                    |typed_side|::sym_types_get(typed, (actual_sym as u64) - 1u64)
+                                                                ),
+                                                            false -> |typed_side|::TYPE_NONE
+                                                        }
+                                                };
+                                                match {
+                                                    subst.found && subst.entry.kind == |sc|::SUBST_KIND_SCALAR_TERM ->
+                                                        |sa|::symbolic_arena_intern_math_embed(arena, subst.entry.term_or_prop_id),
+                                                    sym_const.kind != |prepared_side|::CONST_NONE && |sc|::is_fixed_or_address_int_type(@typed.pool, actual_val_ty) -> {
+                                                        let const_sc: |terms|::ScalarLowerResult = |terms|::intern_const_value_scalar(
+                                                            arena,
+                                                            @typed.pool,
+                                                            sym_const,
+                                                            actual_val_ty
+                                                        );
+                                                        match !const_sc.ok || const_sc.term_id == |sa|::SYMBOLIC_NONE {
+                                                            true -> |sa|::SYMBOLIC_NONE,
+                                                            false -> |sa|::symbolic_arena_intern_math_embed(arena, const_sc.term_id)
+                                                        }
+                                                    },
+                                                    !hit.found || !|sc|::is_fixed_or_address_int_type(@typed.pool, actual_val_ty) -> |sa|::SYMBOLIC_NONE,
+                                                    _ -> {
+                                                        let scalar_ty: u32 = |sc|::intern_typed_scalar_type(arena, @typed.pool, actual_val_ty);
+                                                        match scalar_ty == |sa|::SYMBOLIC_NONE {
+                                                            true -> |sa|::SYMBOLIC_NONE,
+                                                            false -> {
+                                                                let sc_id: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, hit.row.place_id, scalar_ty);
+                                                                match sc_id == |sa|::SYMBOLIC_NONE {
+                                                                    true -> |sa|::SYMBOLIC_NONE,
+                                                                    false -> |sa|::symbolic_arena_intern_math_embed(arena, sc_id)
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            actual_kind == |typed_side|::TY_KIND_CONST_INTEGER -> {
+                                                let lo: u64 = |typed_side|::type_data_b(@typed.pool, actual_ty) as u64;
+                                                let hi: u64 = |typed_side|::type_data_c(@typed.pool, actual_ty) as u64;
+                                                |sa|::symbolic_arena_intern_math_literal_inline(arena, (hi << 32u64) | lo, false)
+                                            },
+                                            _ -> |sa|::SYMBOLIC_NONE
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    |exprs|::ExpressionNode::Member { slot as mem_slot } -> {
+                        let mem_expr: |exprs|::TableMemberExpression = |exprs|::member_at(@tables.expressions, mem_slot);
+                        let rec_idx: u64 = mem_expr.receiver.arena_index as u64;
+                        let rec_sym: u32 = match rec_idx > 0u64 {
+                            true -> |sc|::expr_symbol_at(resolved, rec_idx - 1u64),
+                            false -> |resolved_side|::SYMBOL_NONE
+                        };
+                        let rec_slot: u64 = (rec_sym as u64) -| 1u64;
+                        let field_sym: u32 = |sc|::expr_symbol_at(resolved, arg_slot);
+                        let field_ty: u32 = |sc|::unwrap_policy_type(@typed.pool, |sc|::expr_type_at(typed, arg_slot));
+                        let subj_slot: u64 = |sc|::valid_expr_slot(tables, subj_target, scope.generation);
+                        let subj_sym: u32 = match subj_slot != 4294967295u64 {
+                            true -> |sc|::expr_symbol_at(resolved, subj_slot),
+                            false -> |resolved_side|::SYMBOL_NONE
+                        };
+                        let subj_hit: |sc|::ClauseBindingLookup = |sc|::clause_scope_lookup_symbol(scope, subj_sym);
+                        match rec_sym == |resolved_side|::SYMBOL_NONE || rec_slot >= resolved.symbol_kind.length || rec_slot >= resolved.symbol_parent.length
+                                || field_sym == |resolved_side|::SYMBOL_NONE || |resolved_side|::symbol_kind_get(resolved, rec_slot) != |resolved_side|::KIND_PARAMETER
+                                || |resolved_side|::symbol_parent_get(resolved, rec_slot) != proj_sym || !|sc|::is_fixed_or_address_int_type(
+                                @typed.pool,
+                                field_ty
+                            ) || !subj_hit.found {
+                            true -> |sa|::SYMBOLIC_NONE,
+                            false -> {
+                                let int_ty: u32 = |sc|::intern_typed_int_type(arena, @typed.pool, field_ty);
+                                let ver: u8 = match is_old {
+                                    true -> |st|::PLACE_VERSION_ENTRY,
+                                    false -> |st|::PLACE_VERSION_CURRENT
+                                };
+                                let seg: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: field_sym as u64 }];
+                                match int_ty == |sa|::SYMBOLIC_NONE {
+                                    true -> |sa|::SYMBOLIC_NONE,
+                                    false -> {
+                                        let sc_id: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                                            arena,
+                                            |st|::SCALAR_KIND_INTEGER_FIELD,
+                                            ver,
+                                            0u8,
+                                            subj_hit.row.place_id as u64,
+                                            int_ty,
+                                            @seg[..]
+                                        );
+                                        match sc_id == |sa|::SYMBOLIC_NONE {
+                                            true -> |sa|::SYMBOLIC_NONE,
+                                            false -> |sa|::symbolic_arena_intern_math_embed(arena, sc_id)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    _ -> |sa|::SYMBOLIC_NONE
+                }
+            }
+        };
+        outcome
+    }
+
+    machine run_eval(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+        typed: @|typed_side|::TypedSyntaxSideTable,
+        prepared: @|prepared_side|::PreparedSyntaxSideTable,
+        scope: @|sc|::ClauseScope,
+        arena: @mutable |sa|::SymbolicPropArena,
+        proj_sym: u32,
+        subj_ty: u32,
+        subj_target: |reloc|::PageHandle,
+        is_old: bool8,
+        work: @mutable [ProjNatWorkItem],
+        work_len: u64,
+        vals: @mutable [u32],
+        val_len: u64,
+        fuel: u64
+    ) -> u32
+        requires work.length == PROJ_WORK_CAP && work_len <= PROJ_WORK_CAP && vals.length == PROJ_WORK_CAP && val_len <= PROJ_WORK_CAP
+        reaches |virtual_memory|::OsPageMemory
+        terminates by fuel
+    {
+        let outcome: u32 = match {
+            work_len == 0u64 ->
+                match val_len == 1u64 {
+                    true -> vals[0u64],
+                    false -> |sa|::SYMBOLIC_NONE
+                },
+            fuel == 0u64 -> |sa|::SYMBOLIC_NONE,
+            _ -> {
+                let item: ProjNatWorkItem = work[work_len - 1u64];
+                let next_wlen: u64 = work_len - 1u64;
+                match {
+                    item.kind == PROJ_WORK_ADD ->
+                        match val_len < 2u64 {
+                            true -> |sa|::SYMBOLIC_NONE,
+                            false -> {
+                                let sum_id: u32 = |sa|::symbolic_arena_intern_math_binary(
+                                    arena,
+                                    |st|::MATH_KIND_ADD,
+                                    vals[val_len - 2u64],
+                                    vals[val_len - 1u64]
+                                );
+                                match sum_id == |sa|::SYMBOLIC_NONE {
+                                    true -> |sa|::SYMBOLIC_NONE,
+                                    false -> {
+                                        vals[val_len - 2u64] = sum_id;
+                                        run_eval(
+                                            tables,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            scope,
+                                            arena,
+                                            proj_sym,
+                                            subj_ty,
+                                            subj_target,
+                                            is_old,
+                                            work,
+                                            next_wlen,
+                                            vals,
+                                            val_len - 1u64,
+                                            fuel - 1u64
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                    item.kind == PROJ_WORK_SUCC ->
+                        match val_len < 1u64 {
+                            true -> |sa|::SYMBOLIC_NONE,
+                            false -> {
+                                let one_id: u32 = |sa|::symbolic_arena_intern_math_literal_inline(arena, 1u64, false);
+                                let succ_id: u32 = match one_id == |sa|::SYMBOLIC_NONE {
+                                    true -> |sa|::SYMBOLIC_NONE,
+                                    false -> |sa|::symbolic_arena_intern_math_binary(arena, |st|::MATH_KIND_ADD, vals[val_len - 1u64], one_id)
+                                };
+                                match succ_id == |sa|::SYMBOLIC_NONE {
+                                    true -> |sa|::SYMBOLIC_NONE,
+                                    false -> {
+                                        vals[val_len - 1u64] = succ_id;
+                                        run_eval(
+                                            tables,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            scope,
+                                            arena,
+                                            proj_sym,
+                                            subj_ty,
+                                            subj_target,
+                                            is_old,
+                                            work,
+                                            next_wlen,
+                                            vals,
+                                            val_len,
+                                            fuel - 1u64
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                    _ -> {
+                        let eidx: u64 = item.expr_handle.arena_index as u64;
+                        match eidx == 0u64 || eidx > tables.expressions.count || eidx > tables.expressions.nodes.length {
+                            true -> |sa|::SYMBOLIC_NONE,
+                            false -> {
+                                let eslot: u64 = eidx - 1u64;
+                                match |exprs|::expr_nodes_get(@tables.expressions, eslot) {
+                                    |exprs|::ExpressionNode::Cast { slot as cast_slot } -> {
+                                        let ce: |exprs|::TableCastExpression = |exprs|::cast_at(@tables.expressions, cast_slot);
+                                        let tidx: u64 = ce.target_type.arena_index as u64;
+                                        let tsym: u32 = match tidx > 0u64 && tidx <= resolved.type_syms.length {
+                                            true -> |resolved_side|::type_syms_get(resolved, tidx - 1u64),
+                                            false -> |resolved_side|::SYMBOL_NONE
+                                        };
+                                        match |sc|::name_equals_text(resolved, tsym, "Nat") && next_wlen < PROJ_WORK_CAP {
+                                            false -> |sa|::SYMBOLIC_NONE,
+                                            true -> {
+                                                work[next_wlen] = ProjNatWorkItem { kind: PROJ_WORK_VISIT, expr_handle: ce.value };
+                                                run_eval(
+                                                    tables,
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    scope,
+                                                    arena,
+                                                    proj_sym,
+                                                    subj_ty,
+                                                    subj_target,
+                                                    is_old,
+                                                    work,
+                                                    next_wlen + 1u64,
+                                                    vals,
+                                                    val_len,
+                                                    fuel - 1u64
+                                                )
+                                            }
+                                        }
+                                    },
+                                    |exprs|::ExpressionNode::Binary { expression } ->
+                                        match (expression.operator in |exprs|::BinaryOperator::Add) && next_wlen + 3u64 <= PROJ_WORK_CAP {
+                                            false -> |sa|::SYMBOLIC_NONE,
+                                            true -> {
+                                                work[next_wlen] = ProjNatWorkItem { kind: PROJ_WORK_ADD, expr_handle: item.expr_handle };
+                                                work[next_wlen + 1u64] = ProjNatWorkItem { kind: PROJ_WORK_VISIT, expr_handle: expression.right };
+                                                work[next_wlen + 2u64] = ProjNatWorkItem { kind: PROJ_WORK_VISIT, expr_handle: expression.left };
+                                                run_eval(
+                                                    tables,
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    scope,
+                                                    arena,
+                                                    proj_sym,
+                                                    subj_ty,
+                                                    subj_target,
+                                                    is_old,
+                                                    work,
+                                                    next_wlen + 3u64,
+                                                    vals,
+                                                    val_len,
+                                                    fuel - 1u64
+                                                )
+                                            }
+                                        },
+                                    |exprs|::ExpressionNode::Call { slot as call_slot } -> {
+                                        let ce: |exprs|::TableCallExpression = |exprs|::call_at(@tables.expressions, call_slot);
+                                        let callee_sym: u32 = |sc|::resolve_call_callee_symbol(tables, resolved, typed, scope, eslot, ce);
+                                        let is_embed: bool8 = ce.receiver.arena_index == 0u32 && ce.arguments.count == 1u32 && (|sc|::name_equals_text(
+                                            resolved,
+                                            callee_sym,
+                                            "embed"
+                                        ) || |sc|::identifier_matches_text(tables, ce.target, "embed"));
+                                        let aidx: u64 = (ce.arguments.start.arena_index as u64) -| 1u64;
+                                        match !is_embed || ce.arguments.start.arena_index == 0u32 || aidx >= tables.expressions.expression_handles.length
+                                                || val_len >= PROJ_WORK_CAP {
+                                            true -> |sa|::SYMBOLIC_NONE,
+                                            false -> {
+                                                let arg_h: |reloc|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, aidx);
+                                                let mid: u32 = lower_embed_arg(
+                                                    tables,
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    scope,
+                                                    arena,
+                                                    proj_sym,
+                                                    subj_ty,
+                                                    subj_target,
+                                                    is_old,
+                                                    arg_h
+                                                );
+                                                match mid == |sa|::SYMBOLIC_NONE {
+                                                    true -> |sa|::SYMBOLIC_NONE,
+                                                    false -> {
+                                                        vals[val_len] = mid;
+                                                        run_eval(
+                                                            tables,
+                                                            resolved,
+                                                            typed,
+                                                            prepared,
+                                                            scope,
+                                                            arena,
+                                                            proj_sym,
+                                                            subj_ty,
+                                                            subj_target,
+                                                            is_old,
+                                                            work,
+                                                            next_wlen,
+                                                            vals,
+                                                            val_len + 1u64,
+                                                            fuel - 1u64
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    |exprs|::ExpressionNode::Name { .. } -> {
+                                        let esym: u32 = |sc|::expr_symbol_at(resolved, eslot);
+                                        match |sc|::name_equals_text(resolved, esym, "Zero") && val_len < PROJ_WORK_CAP {
+                                            false -> |sa|::SYMBOLIC_NONE,
+                                            true -> {
+                                                let zero_id: u32 = |sa|::symbolic_arena_intern_math_literal_inline(arena, 0u64, false);
+                                                match zero_id == |sa|::SYMBOLIC_NONE {
+                                                    true -> |sa|::SYMBOLIC_NONE,
+                                                    false -> {
+                                                        vals[val_len] = zero_id;
+                                                        run_eval(
+                                                            tables,
+                                                            resolved,
+                                                            typed,
+                                                            prepared,
+                                                            scope,
+                                                            arena,
+                                                            proj_sym,
+                                                            subj_ty,
+                                                            subj_target,
+                                                            is_old,
+                                                            work,
+                                                            next_wlen,
+                                                            vals,
+                                                            val_len + 1u64,
+                                                            fuel - 1u64
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    |exprs|::ExpressionNode::StructLiteral { slot as lit_slot } -> {
+                                        let esym: u32 = |sc|::expr_symbol_at(resolved, eslot);
+                                        let lit: |exprs|::TableStructLiteral = |exprs|::struct_literal_at(@tables.expressions, lit_slot);
+                                        let fidx: u64 = (lit.fields.start.arena_index as u64) -| 1u64;
+                                        match |sc|::name_equals_text(resolved, esym, "Successor") && !lit.zero_omitted_fields && lit.fields.count == 1u32
+                                                && lit.fields.start.arena_index != 0u32 && fidx < tables.expressions.fields.length && next_wlen + 2u64 <= PROJ_WORK_CAP {
+                                            false -> |sa|::SYMBOLIC_NONE,
+                                            true -> {
+                                                let f: |exprs|::TableStructLiteralField = |exprs|::expr_fields_get(@tables.expressions, fidx);
+                                                match |sc|::identifier_matches_text(tables, f.name, "prev") {
+                                                    false -> |sa|::SYMBOLIC_NONE,
+                                                    true -> {
+                                                        work[next_wlen] = ProjNatWorkItem { kind: PROJ_WORK_SUCC, expr_handle: item.expr_handle };
+                                                        work[next_wlen + 1u64] = ProjNatWorkItem { kind: PROJ_WORK_VISIT, expr_handle: f.value };
+                                                        run_eval(
+                                                            tables,
+                                                            resolved,
+                                                            typed,
+                                                            prepared,
+                                                            scope,
+                                                            arena,
+                                                            proj_sym,
+                                                            subj_ty,
+                                                            subj_target,
+                                                            is_old,
+                                                            work,
+                                                            next_wlen + 2u64,
+                                                            vals,
+                                                            val_len,
+                                                            fuel - 1u64
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    _ -> |sa|::SYMBOLIC_NONE
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine eval_content_projection_leaf(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+    typed: @|typed_side|::TypedSyntaxSideTable,
+    prepared: @|prepared_side|::PreparedSyntaxSideTable,
+    scope: @|sc|::ClauseScope,
+    arena: @mutable |sa|::SymbolicPropArena,
+    content_alg: u8,
+    carrier_owner_sym: u32,
+    leaf_handle: |reloc|::PageHandle
+) -> ContentLeafEvalResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let fail_unsup: ContentLeafEvalResult = ContentLeafEvalResult {
+        ok: false,
+        error_kind: |sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR,
+        start_math: |sa|::SYMBOLIC_NONE,
+        end_math: |sa|::SYMBOLIC_NONE
+    };
+    let slot: u64 = |sc|::valid_expr_slot(tables, leaf_handle, scope.generation);
+    let outcome: ContentLeafEvalResult = match slot == 4294967295u64 {
+        true -> fail_unsup,
+        false ->
+            match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                |exprs|::ExpressionNode::Call { slot as call_slot } -> {
+                    let call_expr: |exprs|::TableCallExpression = |exprs|::call_at(@tables.expressions, call_slot);
+                    let proj_sym: u32 = |sc|::resolve_call_callee_symbol(tables, resolved, typed, scope, slot, call_expr);
+                    let proj_ret_ty: u32 = |sc|::resolve_callee_return_type(typed, proj_sym);
+                    let proj_ret_ok: bool8 = |typed_side|::type_kind(@typed.pool, proj_ret_ty) == |typed_side|::TY_KIND_GENERIC_INSTANCE && |typed_side|::type_data_a(
+                        @typed.pool,
+                        proj_ret_ty
+                    ) == carrier_owner_sym;
+                    let arg_idx: u64 = (call_expr.arguments.start.arena_index as u64) -| 1u64;
+                    match (!call_expr.target_is_static && call_expr.receiver.arena_index != 0u32) || call_expr.arguments.count != 1u32 || call_expr.arguments.start.arena_index == 0u32
+                            || arg_idx >= tables.expressions.expression_handles.length || |semantics|::ack_has_waiting_acknowledgement(call_expr.operational_acknowledgement)
+                            || !is_authenticated_measure_projector(resolved, proj_sym) || !proj_ret_ok {
+                        true -> fail_unsup,
+                        false -> {
+                            let raw_arg: |reloc|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, arg_idx);
+                            let raw_is_old: bool8 = is_named_content_call(tables, resolved, typed, scope, raw_arg, "old");
+                            let old_check_ok: bool8 = !raw_is_old || scope.allow_old;
+                            let after_old_h: |reloc|::PageHandle = match raw_is_old {
+                                false -> raw_arg,
+                                true -> {
+                                    let oslot: u64 = |sc|::valid_expr_slot(tables, raw_arg, scope.generation);
+                                    match oslot == 4294967295u64 {
+                                        true -> |reloc|::PageHandle { .. },
+                                        false ->
+                                            match |exprs|::expr_nodes_get(@tables.expressions, oslot) {
+                                                |exprs|::ExpressionNode::Call { slot as ocall_slot } -> {
+                                                    let ocall: |exprs|::TableCallExpression = |exprs|::call_at(@tables.expressions, ocall_slot);
+                                                    let oaidx: u64 = (ocall.arguments.start.arena_index as u64) -| 1u64;
+                                                    match ocall.arguments.count == 1u32 && ocall.arguments.start.arena_index != 0u32 && oaidx < tables.expressions.expression_handles.length {
+                                                        true -> |exprs|::expr_expression_handles_get(@tables.expressions, oaidx),
+                                                        false -> |reloc|::PageHandle { .. }
+                                                    }
+                                                },
+                                                _ -> |reloc|::PageHandle { .. }
+                                            }
+                                    }
+                                }
+                            };
+                            let after_old_slot: u64 = |sc|::valid_expr_slot(tables, after_old_h, scope.generation);
+                            let borrow_ok: bool8 = match after_old_slot != 4294967295u64 {
+                                false -> false,
+                                true ->
+                                    match |exprs|::expr_nodes_get(@tables.expressions, after_old_slot) {
+                                        |exprs|::ExpressionNode::Borrow { expression } -> expression.access == |semantics|::REF_SHARED,
+                                        _ -> false
+                                    }
+                            };
+                            let subj_target: |reloc|::PageHandle = match borrow_ok && after_old_slot != 4294967295u64 {
+                                false -> |reloc|::PageHandle { .. },
+                                true ->
+                                    match |exprs|::expr_nodes_get(@tables.expressions, after_old_slot) {
+                                        |exprs|::ExpressionNode::Borrow { expression } -> expression.target,
+                                        _ -> |reloc|::PageHandle { .. }
+                                    }
+                            };
+                            match {
+                                !old_check_ok ->
+                                    ContentLeafEvalResult {
+                                        ok: false,
+                                        error_kind: |sc|::SYM_LOWER_ERR_INVALID_OLD,
+                                        start_math: |sa|::SYMBOLIC_NONE,
+                                        end_math: |sa|::SYMBOLIC_NONE
+                                    },
+                                !borrow_ok -> fail_unsup,
+                                raw_is_old && is_rooted_at_result(tables, resolved, scope, subj_target, 16u64) ->
+                                    ContentLeafEvalResult {
+                                        ok: false,
+                                        error_kind: |sc|::SYM_LOWER_ERR_INVALID_OLD,
+                                        start_math: |sa|::SYMBOLIC_NONE,
+                                        end_math: |sa|::SYMBOLIC_NONE
+                                    },
+                                _ -> {
+                                    let target_slot: u64 = |sc|::valid_expr_slot(tables, subj_target, scope.generation);
+                                    let raw_subj_ty: u32 = match target_slot != 4294967295u64 {
+                                        true -> |sc|::expr_type_at(typed, target_slot),
+                                        false -> |typed_side|::TYPE_NONE
+                                    };
+                                    let fallback_ref_ty: u32 = match raw_subj_ty == |typed_side|::TYPE_NONE && after_old_slot != 4294967295u64 {
+                                        true -> |sc|::expr_type_at(typed, after_old_slot),
+                                        false -> raw_subj_ty
+                                    };
+                                    let unwrapped_subj_ty: u32 = match |typed_side|::type_kind(@typed.pool, fallback_ref_ty) == |typed_side|::TY_KIND_REFERENCE {
+                                        true -> |typed_side|::type_data_a(@typed.pool, fallback_ref_ty),
+                                        false -> fallback_ref_ty
+                                    };
+                                    let subj_ty: u32 = match unwrapped_subj_ty == |typed_side|::TYPE_NONE && target_slot != 4294967295u64 && is_rooted_at_result(
+                                            tables,
+                                            resolved,
+                                            scope,
+                                            subj_target,
+                                            1u64
+                                        ) {
+                                        true -> scope.result_type_id,
+                                        false -> unwrapped_subj_ty
+                                    };
+                                    let expected_fields: u32 = match content_alg == CONTENT_ALGEBRA_INTERVAL_SET {
+                                        true -> 2u32,
+                                        false -> 1u32
+                                    };
+                                    let lit_slot: u64 = find_projector_struct_literal_slot(tables, resolved, proj_sym, carrier_owner_sym, expected_fields);
+                                    match subj_ty == |typed_side|::TYPE_NONE || lit_slot == 4294967295u64 || lit_slot >= tables.expressions.struct_literals.length {
+                                        true -> fail_unsup,
+                                        false -> {
+                                            let lit: |exprs|::TableStructLiteral = |exprs|::struct_literal_at(@tables.expressions, lit_slot as u32);
+                                            let f0_idx: u64 = (lit.fields.start.arena_index as u64) -| 1u64;
+                                            match content_alg == CONTENT_ALGEBRA_INTERVAL_SET {
+                                                true ->
+                                                    match lit.fields.start.arena_index == 0u32 || f0_idx + 1u64 >= tables.expressions.fields.length {
+                                                        true -> fail_unsup,
+                                                        false -> {
+                                                            let f0: |exprs|::TableStructLiteralField = |exprs|::expr_fields_get(@tables.expressions, f0_idx);
+                                                            let f1: |exprs|::TableStructLiteralField = |exprs|::expr_fields_get(
+                                                                @tables.expressions,
+                                                                f0_idx + 1u64
+                                                            );
+                                                            let start_h: |reloc|::PageHandle = match {
+                                                                |sc|::identifier_matches_text(tables, f0.name, "start") -> f0.value,
+                                                                |sc|::identifier_matches_text(tables, f1.name, "start") -> f1.value,
+                                                                _ -> |reloc|::PageHandle { .. }
+                                                            };
+                                                            let end_h: |reloc|::PageHandle = match {
+                                                                |sc|::identifier_matches_text(tables, f0.name, "end") -> f0.value,
+                                                                |sc|::identifier_matches_text(tables, f1.name, "end") -> f1.value,
+                                                                _ -> |reloc|::PageHandle { .. }
+                                                            };
+                                                            match start_h.arena_index == 0u32 || end_h.arena_index == 0u32 {
+                                                                true -> fail_unsup,
+                                                                false -> {
+                                                                    let s_math: u32 = eval_projection_nat_expr(
+                                                                        tables,
+                                                                        resolved,
+                                                                        typed,
+                                                                        prepared,
+                                                                        scope,
+                                                                        arena,
+                                                                        proj_sym,
+                                                                        subj_ty,
+                                                                        subj_target,
+                                                                        raw_is_old,
+                                                                        start_h
+                                                                    );
+                                                                    let e_math: u32 = eval_projection_nat_expr(
+                                                                        tables,
+                                                                        resolved,
+                                                                        typed,
+                                                                        prepared,
+                                                                        scope,
+                                                                        arena,
+                                                                        proj_sym,
+                                                                        subj_ty,
+                                                                        subj_target,
+                                                                        raw_is_old,
+                                                                        end_h
+                                                                    );
+                                                                    match s_math == |sa|::SYMBOLIC_NONE || e_math == |sa|::SYMBOLIC_NONE {
+                                                                        true -> fail_unsup,
+                                                                        false ->
+                                                                            ContentLeafEvalResult {
+                                                                                ok: true,
+                                                                                error_kind: |sc|::SYM_LOWER_OK,
+                                                                                start_math: s_math,
+                                                                                end_math: e_math
+                                                                            }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    },
+                                                false ->
+                                                    match lit.fields.start.arena_index == 0u32 || f0_idx >= tables.expressions.fields.length {
+                                                        true -> fail_unsup,
+                                                        false -> {
+                                                            let f0: |exprs|::TableStructLiteralField = |exprs|::expr_fields_get(@tables.expressions, f0_idx);
+                                                            match !|sc|::identifier_matches_text(tables, f0.name, "magnitude") {
+                                                                true -> fail_unsup,
+                                                                false -> {
+                                                                    let m_math: u32 = eval_projection_nat_expr(
+                                                                        tables,
+                                                                        resolved,
+                                                                        typed,
+                                                                        prepared,
+                                                                        scope,
+                                                                        arena,
+                                                                        proj_sym,
+                                                                        subj_ty,
+                                                                        subj_target,
+                                                                        raw_is_old,
+                                                                        f0.value
+                                                                    );
+                                                                    match m_math == |sa|::SYMBOLIC_NONE {
+                                                                        true -> fail_unsup,
+                                                                        false ->
+                                                                            ContentLeafEvalResult {
+                                                                                ok: true,
+                                                                                error_kind: |sc|::SYM_LOWER_OK,
+                                                                                start_math: m_math,
+                                                                                end_math: m_math
+                                                                            }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> fail_unsup
+            }
+    };
+    outcome
+}
+
+machine intern_and2(
+    arena: @mutable |sa|::SymbolicPropArena,
+    first_prop: u32,
+    second_prop: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u32 = match first_prop == |sa|::SYMBOLIC_NONE || second_prop == |sa|::SYMBOLIC_NONE {
+        true -> |sa|::SYMBOLIC_NONE,
+        false -> {
+            let pair: [u32; 2] = [first_prop, second_prop];
+            |sa|::symbolic_arena_intern_conjunction(arena, @pair[..])
+        }
+    };
+    outcome
+}
+
+machine intern_and3(
+    arena: @mutable |sa|::SymbolicPropArena,
+    first_prop: u32,
+    second_prop: u32,
+    third_prop: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u32 = match first_prop == |sa|::SYMBOLIC_NONE || second_prop == |sa|::SYMBOLIC_NONE || third_prop == |sa|::SYMBOLIC_NONE {
+        true -> |sa|::SYMBOLIC_NONE,
+        false -> {
+            let triple: [u32; 3] = [first_prop, second_prop, third_prop];
+            |sa|::symbolic_arena_intern_conjunction(arena, @triple[..])
+        }
+    };
+    outcome
+}
+
+machine intern_or2(
+    arena: @mutable |sa|::SymbolicPropArena,
+    first_prop: u32,
+    second_prop: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u32 = match first_prop == |sa|::SYMBOLIC_NONE || second_prop == |sa|::SYMBOLIC_NONE {
+        true -> |sa|::SYMBOLIC_NONE,
+        false -> {
+            let pair: [u32; 2] = [first_prop, second_prop];
+            |sa|::symbolic_arena_intern_disjunction(arena, @pair[..])
+        }
+    };
+    outcome
+}
+
+machine intern_interval_eq_prop(
+    arena: @mutable |sa|::SymbolicPropArena,
+    left_iv: ContentInterval,
+    right_iv: ContentInterval
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let wf_left: u32 = |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, left_iv.start_math, left_iv.end_math);
+    let wf_right: u32 = |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, right_iv.start_math, right_iv.end_math);
+    let both_empty: u32 = intern_and2(
+        arena,
+        |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_EQUAL, left_iv.start_math, left_iv.end_math),
+        |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_EQUAL, right_iv.start_math, right_iv.end_math)
+    );
+    let same_bounds: u32 = intern_and2(
+        arena,
+        |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_EQUAL, left_iv.start_math, right_iv.start_math),
+        |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_EQUAL, left_iv.end_math, right_iv.end_math)
+    );
+    intern_and3(arena, wf_left, wf_right, intern_or2(arena, both_empty, same_bounds))
+}
+
+machine intern_interval_eq_separate2_prop(
+    arena: @mutable |sa|::SymbolicPropArena,
+    whole: ContentInterval,
+    part_a: ContentInterval,
+    part_b: ContentInterval
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let wf_whole: u32 = |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, whole.start_math, whole.end_math);
+    let wf_a: u32 = |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, part_a.start_math, part_a.end_math);
+    let wf_b: u32 = |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, part_b.start_math, part_b.end_math);
+    let wf_all: u32 = intern_and3(arena, wf_whole, wf_a, wf_b);
+    let whole_empty: u32 = |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_EQUAL, whole.start_math, whole.end_math);
+    let a_empty: u32 = |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_EQUAL, part_a.start_math, part_a.end_math);
+    let b_empty: u32 = |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_EQUAL, part_b.start_math, part_b.end_math);
+    let branch_all_empty: u32 = intern_and3(arena, whole_empty, a_empty, b_empty);
+    let branch_a_empty: u32 = intern_and3(
+        arena,
+        a_empty,
+        |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_EQUAL, whole.start_math, part_b.start_math),
+        |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_EQUAL, whole.end_math, part_b.end_math)
+    );
+    let branch_b_empty: u32 = intern_and3(
+        arena,
+        b_empty,
+        |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_EQUAL, whole.start_math, part_a.start_math),
+        |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_EQUAL, whole.end_math, part_a.end_math)
+    );
+    let branch_ab_contig: u32 = intern_and3(
+        arena,
+        |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_EQUAL, part_a.end_math, part_b.start_math),
+        |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_EQUAL, whole.start_math, part_a.start_math),
+        |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_EQUAL, whole.end_math, part_b.end_math)
+    );
+    let branch_ba_contig: u32 = intern_and3(
+        arena,
+        |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_EQUAL, part_b.end_math, part_a.start_math),
+        |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_EQUAL, whole.start_math, part_b.start_math),
+        |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_EQUAL, whole.end_math, part_a.end_math)
+    );
+    let cases_or: u32 = match branch_all_empty == |sa|::SYMBOLIC_NONE || branch_a_empty == |sa|::SYMBOLIC_NONE || branch_b_empty == |sa|::SYMBOLIC_NONE
+            || branch_ab_contig == |sa|::SYMBOLIC_NONE || branch_ba_contig == |sa|::SYMBOLIC_NONE {
+        true -> |sa|::SYMBOLIC_NONE,
+        false -> {
+            let cases: [u32; 5] = [
+                branch_all_empty,
+                branch_a_empty,
+                branch_b_empty,
+                branch_ab_contig,
+                branch_ba_contig
+            ];
+            |sa|::symbolic_arena_intern_disjunction(arena, @cases[..])
+        }
+    };
+    intern_and2(arena, wf_all, cases_or)
+}
+
+machine lower_content_identity_proposition(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+    typed: @|typed_side|::TypedSyntaxSideTable,
+    prepared: @|prepared_side|::PreparedSyntaxSideTable,
+    scope: @mutable |sc|::ClauseScope,
+    arena: @mutable |sa|::SymbolicPropArena,
+    content_alg: u8,
+    carrier_ty: u32,
+    raw_lhs: |reloc|::PageHandle,
+    raw_rhs: |reloc|::PageHandle
+) -> PropLowerResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let carrier_owner_sym: u32 = |typed_side|::type_data_a(@typed.pool, carrier_ty);
+    let lhs_rem: bool8 = is_named_content_call(tables, resolved, typed, @$scope, raw_lhs, "remainder");
+    let rhs_rem: bool8 = is_named_content_call(tables, resolved, typed, @$scope, raw_rhs, "remainder");
+    let swap_rem: bool8 = !lhs_rem && rhs_rem;
+    mutable norm_lhs: |reloc|::PageHandle = match swap_rem {
+        true -> raw_rhs,
+        false -> raw_lhs
+    };
+    let norm_rhs: |reloc|::PageHandle = match swap_rem {
+        true -> raw_lhs,
+        false -> raw_rhs
+    };
+    mutable kept_parts: [|reloc|::PageHandle; 8];
+    mutable kept_count: u64 = 0u64;
+    let rem_ok: bool8 = unwrap_remainders(tables, resolved, typed, @$scope, @mutable norm_lhs, @mutable kept_parts[..], @mutable kept_count, CONTENT_MAX_PARTS);
+    let both_rem: bool8 = kept_count > 0u64 && is_named_content_call(tables, resolved, typed, @$scope, norm_rhs, "remainder");
+    let outcome: PropLowerResult = match !rem_ok || both_rem {
+        true -> prop_err(|sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR),
+        false -> {
+            mutable lhs_handles: [|reloc|::PageHandle; 8];
+            mutable lhs_h_count: u64 = 0u64;
+            mutable rhs_handles: [|reloc|::PageHandle; 8];
+            mutable rhs_h_count: u64 = 0u64;
+            let flat_lhs_ok: bool8 = flatten_separate_leaves(tables, resolved, typed, @$scope, norm_lhs, @mutable lhs_handles[..], @mutable lhs_h_count);
+            let flat_kept_ok: bool8 = flat_lhs_ok && flatten_kept_reverse(
+                tables,
+                resolved,
+                typed,
+                @$scope,
+                @kept_parts[..],
+                kept_count,
+                @mutable rhs_handles[..],
+                @mutable rhs_h_count
+            );
+            let flat_rhs_ok: bool8 = flat_kept_ok && rhs_h_count <= CONTENT_MAX_PARTS && flatten_separate_leaves(
+                tables,
+                resolved,
+                typed,
+                @$scope,
+                norm_rhs,
+                @mutable rhs_handles[..],
+                @mutable rhs_h_count
+            );
+            match !flat_rhs_ok || lhs_h_count == 0u64 || rhs_h_count == 0u64 || lhs_h_count > CONTENT_MAX_PARTS || rhs_h_count > CONTENT_MAX_PARTS {
+                true -> prop_err(|sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR),
+                false -> {
+                    mutable lhs_ivs: [ContentInterval; 8];
+                    mutable lhs_iv_count: u64 = 0u64;
+                    mutable rhs_ivs: [ContentInterval; 8];
+                    mutable rhs_iv_count: u64 = 0u64;
+                    mutable eval_err: u8 = |sc|::SYM_LOWER_OK;
+                    let eval_lhs_ok: bool8 = eval_leaf_slice(
+                        tables,
+                        resolved,
+                        typed,
+                        prepared,
+                        @$scope,
+                        arena,
+                        content_alg,
+                        carrier_owner_sym,
+                        @lhs_handles[..],
+                        lhs_h_count,
+                        0u64,
+                        @mutable lhs_ivs[..],
+                        @mutable lhs_iv_count,
+                        @mutable eval_err
+                    );
+                    let eval_rhs_ok: bool8 = eval_lhs_ok && eval_leaf_slice(
+                        tables,
+                        resolved,
+                        typed,
+                        prepared,
+                        @$scope,
+                        arena,
+                        content_alg,
+                        carrier_owner_sym,
+                        @rhs_handles[..],
+                        rhs_h_count,
+                        0u64,
+                        @mutable rhs_ivs[..],
+                        @mutable rhs_iv_count,
+                        @mutable eval_err
+                    );
+                    match !eval_rhs_ok || lhs_iv_count > CONTENT_MAX_PARTS || rhs_iv_count > CONTENT_MAX_PARTS {
+                        true -> prop_err(eval_err),
+                        false ->
+                            match content_alg == CONTENT_ALGEBRA_QUANTITY {
+                                true -> {
+                                    let lhs_sum: u32 = sum_quantity_intervals(arena, @lhs_ivs[..], lhs_iv_count, 0u64, |sa|::SYMBOLIC_NONE);
+                                    let rhs_sum: u32 = sum_quantity_intervals(arena, @rhs_ivs[..], rhs_iv_count, 0u64, |sa|::SYMBOLIC_NONE);
+                                    let eq_prop: u32 = match lhs_sum == |sa|::SYMBOLIC_NONE || rhs_sum == |sa|::SYMBOLIC_NONE {
+                                        true -> |sa|::SYMBOLIC_NONE,
+                                        false -> |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_EQUAL, lhs_sum, rhs_sum)
+                                    };
+                                    match eq_prop == |sa|::SYMBOLIC_NONE {
+                                        true -> prop_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+                                        false -> PropLowerResult { ok: true, error_kind: |sc|::SYM_LOWER_OK, prop_id: eq_prop }
+                                    }
+                                },
+                                false -> {
+                                    let built_prop: u32 = match {
+                                        lhs_iv_count == 0u64 && rhs_iv_count == 0u64 -> |sa|::symbolic_arena_intern_truth(arena),
+                                        lhs_iv_count == 1u64 && rhs_iv_count == 0u64 ->
+                                            |sa|::symbolic_arena_intern_math_relation(
+                                                arena,
+                                                |sa|::PROP_NODE_MATH_EQUAL,
+                                                lhs_ivs[0u64].start_math,
+                                                lhs_ivs[0u64].end_math
+                                            ),
+                                        lhs_iv_count == 0u64 && rhs_iv_count == 1u64 ->
+                                            |sa|::symbolic_arena_intern_math_relation(
+                                                arena,
+                                                |sa|::PROP_NODE_MATH_EQUAL,
+                                                rhs_ivs[0u64].start_math,
+                                                rhs_ivs[0u64].end_math
+                                            ),
+                                        lhs_iv_count == 1u64 && rhs_iv_count == 1u64 -> intern_interval_eq_prop(arena, lhs_ivs[0u64], rhs_ivs[0u64]),
+                                        lhs_iv_count == 1u64 && rhs_iv_count == 2u64 ->
+                                            intern_interval_eq_separate2_prop(arena, lhs_ivs[0u64], rhs_ivs[0u64], rhs_ivs[1u64]),
+                                        lhs_iv_count == 2u64 && rhs_iv_count == 1u64 ->
+                                            intern_interval_eq_separate2_prop(arena, rhs_ivs[0u64], lhs_ivs[0u64], lhs_ivs[1u64]),
+                                        _ -> |sa|::SYMBOLIC_NONE
+                                    };
+                                    match built_prop == |sa|::SYMBOLIC_NONE {
+                                        true -> prop_err(|sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR),
+                                        false -> PropLowerResult {
+                                                ok: true,
+                                                error_kind: |sc|::SYM_LOWER_OK,
+                                                prop_id: built_prop
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine unwrap_remainders(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+        typed: @|typed_side|::TypedSyntaxSideTable,
+        scope: @|sc|::ClauseScope,
+        cur_lhs: @mutable |reloc|::PageHandle,
+        kept_out: @mutable [|reloc|::PageHandle],
+        kept_len: @mutable u64,
+        fuel: u64
+    ) -> bool8
+        requires kept_out.length == CONTENT_MAX_PARTS && $kept_len <= CONTENT_MAX_PARTS
+        ensures $kept_len <= CONTENT_MAX_PARTS
+        terminates by fuel
+    {
+        let h: |reloc|::PageHandle = $cur_lhs;
+        let outcome: bool8 = match !is_named_content_call(tables, resolved, typed, scope, h, "remainder") {
+            true -> true,
+            false ->
+                match fuel == 0u64 {
+                    true -> false,
+                    false -> {
+                        let slot: u64 = |sc|::valid_expr_slot(tables, h, scope.generation);
+                        match slot == 4294967295u64 {
+                            true -> false,
+                            false ->
+                                match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                                    |exprs|::ExpressionNode::Call { slot as call_slot } -> {
+                                        let ce: |exprs|::TableCallExpression = |exprs|::call_at(@tables.expressions, call_slot);
+                                        let aidx: u64 = (ce.arguments.start.arena_index as u64) -| 1u64;
+                                        let k: u64 = $kept_len;
+                                        match ce.arguments.count != 2u32 || ce.arguments.start.arena_index == 0u32 || aidx + 1u64 >= tables.expressions.expression_handles.length
+                                                || k >= CONTENT_MAX_PARTS {
+                                            true -> false,
+                                            false -> {
+                                                $cur_lhs = |exprs|::expr_expression_handles_get(@tables.expressions, aidx);
+                                                kept_out[k] = |exprs|::expr_expression_handles_get(@tables.expressions, aidx + 1u64);
+                                                $kept_len = k + 1u64;
+                                                unwrap_remainders(tables, resolved, typed, scope, cur_lhs, kept_out, kept_len, fuel - 1u64)
+                                            }
+                                        }
+                                    },
+                                    _ -> false
+                                }
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+
+    machine flatten_kept_reverse(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+        typed: @|typed_side|::TypedSyntaxSideTable,
+        scope: @|sc|::ClauseScope,
+        kept: @[|reloc|::PageHandle],
+        remaining: u64,
+        out_leaves: @mutable [|reloc|::PageHandle],
+        out_count: @mutable u64
+    ) -> bool8
+        requires remaining <= kept.length && out_leaves.length == CONTENT_MAX_PARTS && $out_count <= CONTENT_MAX_PARTS
+        ensures $out_count <= CONTENT_MAX_PARTS
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0u64 {
+            true -> true,
+            false ->
+                match !flatten_separate_leaves(tables, resolved, typed, scope, kept[remaining - 1u64], out_leaves, out_count) {
+                    true -> false,
+                    false -> flatten_kept_reverse(tables, resolved, typed, scope, kept, remaining - 1u64, out_leaves, out_count)
+                }
+        };
+        outcome
+    }
+
+    machine eval_leaf_slice(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+        typed: @|typed_side|::TypedSyntaxSideTable,
+        prepared: @|prepared_side|::PreparedSyntaxSideTable,
+        scope: @|sc|::ClauseScope,
+        arena: @mutable |sa|::SymbolicPropArena,
+        content_alg: u8,
+        carrier_owner_sym: u32,
+        handles: @[|reloc|::PageHandle],
+        count: u64,
+        cursor: u64,
+        out_ivs: @mutable [ContentInterval],
+        out_count: @mutable u64,
+        out_err: @mutable u8
+    ) -> bool8
+        requires cursor <= count && count <= handles.length && out_ivs.length == CONTENT_MAX_PARTS && $out_count <= CONTENT_MAX_PARTS
+        ensures $out_count <= CONTENT_MAX_PARTS
+        reaches |virtual_memory|::OsPageMemory
+        terminates by count - cursor
+    {
+        let outcome: bool8 = match cursor == count {
+            true -> true,
+            false -> {
+                let res: ContentLeafEvalResult = eval_content_projection_leaf(
+                    tables,
+                    resolved,
+                    typed,
+                    prepared,
+                    scope,
+                    arena,
+                    content_alg,
+                    carrier_owner_sym,
+                    handles[cursor]
+                );
+                match !res.ok {
+                    true -> {
+                        $out_err = res.error_kind;
+                        false
+                    },
+                    false -> {
+                        let is_trivially_empty: bool8 = content_alg == CONTENT_ALGEBRA_INTERVAL_SET && res.start_math == res.end_math;
+                        let c: u64 = $out_count;
+                        match is_trivially_empty {
+                            true ->
+                                eval_leaf_slice(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    scope,
+                                    arena,
+                                    content_alg,
+                                    carrier_owner_sym,
+                                    handles,
+                                    count,
+                                    cursor + 1u64,
+                                    out_ivs,
+                                    out_count,
+                                    out_err
+                                ),
+                            false ->
+                                match c >= CONTENT_MAX_PARTS {
+                                    true -> {
+                                        $out_err = |sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR;
+                                        false
+                                    },
+                                    false -> {
+                                        out_ivs[c] = ContentInterval { start_math: res.start_math, end_math: res.end_math };
+                                        $out_count = c + 1u64;
+                                        eval_leaf_slice(
+                                            tables,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            scope,
+                                            arena,
+                                            content_alg,
+                                            carrier_owner_sym,
+                                            handles,
+                                            count,
+                                            cursor + 1u64,
+                                            out_ivs,
+                                            out_count,
+                                            out_err
+                                        )
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine sum_quantity_intervals(
+        arena: @mutable |sa|::SymbolicPropArena,
+        ivs: @[ContentInterval],
+        count: u64,
+        cursor: u64,
+        acc: u32
+    ) -> u32
+        requires cursor <= count && count <= ivs.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by count - cursor
+    {
+        let outcome: u32 = match cursor == count {
+            true ->
+                match acc == |sa|::SYMBOLIC_NONE {
+                    true -> |sa|::symbolic_arena_intern_math_literal_inline(arena, 0u64, false),
+                    false -> acc
+                },
+            false -> {
+                let term_id: u32 = ivs[cursor].start_math;
+                let next_acc: u32 = match acc == |sa|::SYMBOLIC_NONE {
+                    true -> term_id,
+                    false -> |sa|::symbolic_arena_intern_math_binary(arena, |st|::MATH_KIND_ADD, acc, term_id)
+                };
+                match next_acc == |sa|::SYMBOLIC_NONE {
+                    true -> |sa|::SYMBOLIC_NONE,
+                    false -> sum_quantity_intervals(arena, ivs, count, cursor + 1u64, next_acc)
                 }
             }
         };

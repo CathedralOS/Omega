@@ -7,6 +7,7 @@
 
 use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {stage05_instance_types}/instance_types.omg;
 use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
 use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
 use {prepared_source}/prepared_syntax_side_table.omg as prepared_side;
@@ -1659,6 +1660,28 @@ machine lower_machine_symbolic_contracts_with_loaded_scope(
                 catalog
             );
 
+            // 2b. Parameter constrained-domain assumptions (e.g. `region: Region<..., base, length> in Backed & Vacant`
+            //     -> instantiates `Backed`'s `no_wrap(base, length)` into `machine_requires` using generic value args).
+            //     Skipped on boundary-satisfying implementations so boundary contract clause counts stay exact.
+            let param_dom_ok: bool8 = match satisfied_requirement_symbol == |resolved_side|::SYMBOL_NONE && catalog.domain_predicates.length > 0u64
+                    && declaration.parameters.count > 0u32 {
+                true ->
+                    lower_machine_param_domain_assumptions(
+                        tables,
+                        parameters,
+                        resolved,
+                        typed,
+                        prepared,
+                        declaration.parameters,
+                        machine_symbol,
+                        machine_id,
+                        ((catalog.machine_requires.length & 4294967295u64) as u32) -| req_start,
+                        @$scope,
+                        catalog
+                    ),
+                false -> true
+            };
+
             // 3. Inherited `satisfies` / conformance requirement contracts.
             let inherit_ok: bool8 = match satisfied_requirement_symbol != |resolved_side|::SYMBOL_NONE {
                 true -> inherit_satisfied_contract(resolved, @$scope, catalog, machine_id, satisfied_requirement_symbol),
@@ -1703,12 +1726,12 @@ machine lower_machine_symbolic_contracts_with_loaded_scope(
                 }
             );
 
-            let combined_ok: bool8 = span_ok && inherit_ok && clauses_res.ok && rank_res.ok;
+            let combined_ok: bool8 = span_ok && param_dom_ok && inherit_ok && clauses_res.ok && rank_res.ok;
             let combined_err: u8 = match combined_ok {
                 true -> |sc|::SYM_LOWER_OK,
                 false ->
                     match {
-                        !span_ok || !inherit_ok -> |sc|::SYM_LOWER_ERR_CAPACITY,
+                        !span_ok || !param_dom_ok || !inherit_ok -> |sc|::SYM_LOWER_ERR_CAPACITY,
                         !clauses_res.ok -> clauses_res.error_kind,
                         _ -> rank_res.error_kind
                     }
@@ -5679,5 +5702,552 @@ public machine lower_data_field_domain_invariants(
             }
         };
         walk_f_res
+    }
+}
+
+// Instantiate domain-predicate assumptions for machine parameters whose type
+// carries constrained domains (e.g. `region: Region<..., base, length> in Backed & Vacant`
+// -> `no_wrap(base, length)` in `catalog.machine_requires`). Generic value arguments
+// are resolved against the machine's bound `ClauseScope` (value generic parameters and
+// compile-time constants); unsubstituted predicates fail closed (`SYMBOLIC_NONE`) and
+// are never emitted as weakened truths.
+machine lower_machine_param_domain_assumptions(
+    tables: @|trees|::SyntaxTreeTables,
+    parameters: @|machine_decl|::ParameterPage,
+    resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+    typed: @|typed_side|::TypedSyntaxSideTable,
+    prepared: @|prepared_side|::PreparedSyntaxSideTable,
+    param_span: |reloc|::PageHandleSpan,
+    machine_symbol: u32,
+    machine_id: u32,
+    initial_clause_index: u32,
+    scope: @|sc|::ClauseScope,
+    catalog: @mutable |sym_tables|::SymbolicCatalog
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let gen: u32 = page_generation(tables);
+    let outcome: bool8 = match param_span.start.arena_index == 0u32 || param_span.count == 0u32 || catalog.domain_predicates.length == 0u64 {
+        true -> true,
+        false ->
+            walk_params_for_domains(
+                tables,
+                parameters,
+                resolved,
+                typed,
+                prepared,
+                gen,
+                machine_symbol,
+                machine_id,
+                param_span.start.arena_index - 1u32,
+                param_span.count,
+                0u32,
+                initial_clause_index,
+                scope,
+                catalog
+            )
+    };
+    outcome
+
+    machine intern_scope_binding_scalar(
+        arena: @mutable |sa|::SymbolicPropArena,
+        pool: @|typed_side|::TypePool,
+        binding: |sc|::ClauseBindingRow
+    ) -> u32
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let unwrapped: u32 = |sc|::unwrap_policy_type(pool, binding.type_id);
+        let outcome: u32 = match |sc|::is_fixed_or_address_int_type(pool, unwrapped) || |sc|::is_bool_type(pool, unwrapped) {
+            false -> |sa|::SYMBOLIC_NONE,
+            true -> {
+                let scalar_ty: u32 = |sc|::intern_typed_scalar_type(arena, pool, unwrapped);
+                match scalar_ty == |sa|::SYMBOLIC_NONE {
+                    true -> |sa|::SYMBOLIC_NONE,
+                    false -> |sa|::symbolic_arena_intern_scalar_value(arena, binding.place_id, scalar_ty)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine build_param_generic_arg_terms(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+        typed: @|typed_side|::TypedSyntaxSideTable,
+        prepared: @|prepared_side|::PreparedSyntaxSideTable,
+        gen: u32,
+        scope: @|sc|::ClauseScope,
+        arg_start: u32,
+        arg_count: u32,
+        offset: u32,
+        arena: @mutable |sa|::SymbolicPropArena,
+        out_scalars: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        out_maths: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+    ) -> bool8
+        requires offset <= arg_count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by arg_count - offset
+    {
+        let step_res: bool8 = match offset == arg_count {
+            true -> true,
+            false -> {
+                let slot: u64 = (arg_start as u64) +| (offset as u64);
+                mutable sc_term: u32 = |sa|::SYMBOLIC_NONE;
+                mutable ma_term: u32 = |sa|::SYMBOLIC_NONE;
+                match slot < tables.type_references.arguments.length && slot < tables.type_references.argument_count {
+                    false -> {},
+                    true -> {
+                        let arg_h: |reloc|::PageHandle = |syntax_types|::tref_arguments_get(@tables.type_references, slot);
+                        let nidx: u64 = arg_h.arena_index as u64;
+                        match arg_h.generation == gen && nidx > 0u64 && nidx <= tables.type_references.nodes.length && nidx <= tables.type_references.count {
+                            false -> {},
+                            true -> {
+                                let anode: |syntax_types|::TypeReferenceNode = |syntax_types|::tref_nodes_get(@tables.type_references, nidx - 1u64);
+                                match anode {
+                                    |syntax_types|::TypeReferenceNode::Named { .. } ->
+                                        match nidx <= resolved.type_syms.length {
+                                            true -> {
+                                                let asym: u32 = |resolved_side|::type_syms_get(resolved, nidx - 1u64);
+                                                let sym_const: |prepared_side|::ConstValue = match asym != |resolved_side|::SYMBOL_NONE {
+                                                    true -> |instance_types|::name_constant(resolved, typed, prepared, scope.spec_id, asym),
+                                                    false -> |prepared_side|::const_none()
+                                                };
+                                                let hit: |sc|::ClauseBindingLookup = |sc|::clause_scope_lookup_symbol(scope, asym);
+                                                let asym_ty: u32 = match hit.found {
+                                                    true -> |sc|::unwrap_policy_type(@typed.pool, hit.row.type_id),
+                                                    false ->
+                                                        match asym != |resolved_side|::SYMBOL_NONE && (asym as u64) <= typed.sym_types.length {
+                                                            true ->
+                                                                |sc|::unwrap_policy_type(@typed.pool, |typed_side|::sym_types_get(typed, (asym as u64) - 1u64)),
+                                                            false -> |typed_side|::TYPE_NONE
+                                                        }
+                                                };
+                                                match {
+                                                    sym_const.kind != |prepared_side|::CONST_NONE && (|sc|::is_fixed_or_address_int_type(@typed.pool, asym_ty) || |sc|::is_bool_type(@typed.pool, asym_ty)) -> {
+                                                        let const_sc: |terms|::ScalarLowerResult = |terms|::intern_const_value_scalar(
+                                                            arena,
+                                                            @typed.pool,
+                                                            sym_const,
+                                                            asym_ty
+                                                        );
+                                                        match const_sc.ok && const_sc.term_id != |sa|::SYMBOLIC_NONE {
+                                                            true -> {
+                                                                sc_term = const_sc.term_id;
+                                                                match |sc|::is_fixed_or_address_int_type(@typed.pool, asym_ty) {
+                                                                    true -> {
+                                                                        ma_term = |sa|::symbolic_arena_intern_math_embed(arena, sc_term);
+                                                                    },
+                                                                    false -> {}
+                                                                };
+                                                            },
+                                                            false -> {}
+                                                        };
+                                                    },
+                                                    hit.found -> {
+                                                        sc_term = intern_scope_binding_scalar(arena, @typed.pool, hit.row);
+                                                        match sc_term != |sa|::SYMBOLIC_NONE && |sc|::is_fixed_or_address_int_type(@typed.pool, asym_ty) {
+                                                            true -> {
+                                                                ma_term = |sa|::symbolic_arena_intern_math_embed(arena, sc_term);
+                                                            },
+                                                            false -> {}
+                                                        };
+                                                    },
+                                                    _ -> {}
+                                                };
+                                            },
+                                            false -> {}
+                                        },
+                                    |syntax_types|::TypeReferenceNode::ConstExpression { expression } -> {
+                                        let eidx: u64 = expression.arena_index as u64;
+                                        match expression.generation == gen && eidx > 0u64 && eidx <= tables.expressions.count && eidx <= typed.expr_types.length {
+                                            true -> {
+                                                let cv: |prepared_side|::ConstValue = |prepared_side|::get_expr_const(prepared, (eidx - 1u64) as u32);
+                                                let ety: u32 = |typed_side|::expr_types_get(typed, eidx - 1u64);
+                                                match {
+                                                    cv.kind == |prepared_side|::CONST_UINT -> {
+                                                        let ity: u32 = |sc|::intern_typed_int_type(
+                                                            arena,
+                                                            @typed.pool,
+                                                            |sc|::unwrap_policy_type(@typed.pool, ety)
+                                                        );
+                                                        match ity != |sa|::SYMBOLIC_NONE {
+                                                            true -> {
+                                                                sc_term = |sa|::symbolic_arena_intern_scalar_int(arena, ity, cv.u64_val, false);
+                                                            },
+                                                            false -> {}
+                                                        };
+                                                        ma_term = |sa|::symbolic_arena_intern_math_literal_inline(arena, cv.u64_val, false);
+                                                    },
+                                                    cv.kind == |prepared_side|::CONST_INT -> {
+                                                        let is_neg: bool8 = cv.i64_val < 0i64;
+                                                        let mag: u64 = match {
+                                                            cv.i64_val == -9223372036854775808i64 -> 9223372036854775808u64,
+                                                            is_neg -> (0i64 - cv.i64_val) as u64,
+                                                            _ -> cv.i64_val as u64
+                                                        };
+                                                        let ity: u32 = |sc|::intern_typed_int_type(
+                                                            arena,
+                                                            @typed.pool,
+                                                            |sc|::unwrap_policy_type(@typed.pool, ety)
+                                                        );
+                                                        match ity != |sa|::SYMBOLIC_NONE {
+                                                            true -> {
+                                                                sc_term = |sa|::symbolic_arena_intern_scalar_int(arena, ity, mag, is_neg);
+                                                            },
+                                                            false -> {}
+                                                        };
+                                                        ma_term = |sa|::symbolic_arena_intern_math_literal_inline(arena, mag, is_neg);
+                                                    },
+                                                    cv.kind == |prepared_side|::CONST_BOOL -> {
+                                                        sc_term = |sa|::symbolic_arena_intern_scalar_bool(arena, cv.bool_val);
+                                                    },
+                                                    _ -> {}
+                                                };
+                                            },
+                                            false -> {}
+                                        };
+                                    },
+                                    _ -> {}
+                                };
+                            }
+                        };
+                    }
+                };
+                match !|dynamic_buffer|::push_in_place::<u32>(out_scalars, sc_term) || !|dynamic_buffer|::push_in_place::<u32>(out_maths, ma_term) {
+                    true -> false,
+                    false ->
+                        build_param_generic_arg_terms(
+                            tables,
+                            resolved,
+                            typed,
+                            prepared,
+                            gen,
+                            scope,
+                            arg_start,
+                            arg_count,
+                            offset + 1u32,
+                            arena,
+                            out_scalars,
+                            out_maths
+                        )
+                }
+            }
+        };
+        step_res
+    }
+
+    machine emit_param_domain_rows(
+        machine_id: u32,
+        dom_sym: u32,
+        param_place_id: u32,
+        param_sc_term: u32,
+        param_ma_term: u32,
+        arg_scalars: @[u32],
+        arg_maths: @[u32],
+        row_cursor: u64,
+        row_limit: u64,
+        next_clause_idx: @mutable u32,
+        catalog: @mutable |sym_tables|::SymbolicCatalog
+    ) -> bool8
+        requires row_cursor <= row_limit && row_limit <= catalog.domain_predicates.length && arg_scalars.length == arg_maths.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by row_limit - row_cursor
+    {
+        let emit_res: bool8 = match row_cursor == row_limit {
+            true -> true,
+            false -> {
+                let row: |sym_tables|::DomainPredicateRow = |dynamic_buffer|::as_slice::<|sym_tables|::DomainPredicateRow>(@catalog.domain_predicates)[row_cursor];
+                let step_ok: bool8 = match row.domain_id != dom_sym || row.prop_id == |sa|::SYMBOLIC_NONE {
+                    true -> true,
+                    false -> {
+                        let sub_prop: u32 = |props|::substitute_domain_predicate_in_arena(
+                            @mutable catalog.contract_props,
+                            row.prop_id,
+                            row.binder_place_id,
+                            param_place_id,
+                            param_sc_term,
+                            param_ma_term,
+                            arg_scalars,
+                            arg_maths
+                        );
+                        match sub_prop == |sa|::SYMBOLIC_NONE {
+                            true -> true,
+                            false -> {
+                                let cidx: u32 = $next_clause_idx;
+                                $next_clause_idx = cidx +| 1u32;
+                                |sym_tables|::symbolic_catalog_push_machine_requires(
+                                    catalog,
+                                    |sym_tables|::ContractClauseRow {
+                                        machine_id: machine_id,
+                                        clause_index: cidx,
+                                        prop_id: sub_prop,
+                                        flags: CLAUSE_FLAG_ORDINARY
+                                    }
+                                ) != 0u32
+                            }
+                        }
+                    }
+                };
+                match step_ok {
+                    false -> false,
+                    true ->
+                        emit_param_domain_rows(
+                            machine_id,
+                            dom_sym,
+                            param_place_id,
+                            param_sc_term,
+                            param_ma_term,
+                            arg_scalars,
+                            arg_maths,
+                            row_cursor + 1u64,
+                            row_limit,
+                            next_clause_idx,
+                            catalog
+                        )
+                }
+            }
+        };
+        emit_res
+    }
+
+    machine walk_param_constraints(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+        machine_id: u32,
+        param_place_id: u32,
+        param_sc_term: u32,
+        param_ma_term: u32,
+        arg_scalars: @[u32],
+        arg_maths: @[u32],
+        c_start: u32,
+        c_count: u32,
+        c_offset: u32,
+        next_clause_idx: @mutable u32,
+        catalog: @mutable |sym_tables|::SymbolicCatalog
+    ) -> bool8
+        requires c_offset <= c_count && arg_scalars.length == arg_maths.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by c_count - c_offset
+    {
+        let walk_c_res: bool8 = match c_offset == c_count {
+            true -> true,
+            false -> {
+                let cslot: u64 = (c_start as u64) +| (c_offset as u64);
+                let step_ok: bool8 = match cslot < tables.type_references.constraints.length && cslot < tables.type_references.constraint_count {
+                    false -> true,
+                    true -> {
+                        let constraint: |syntax_types|::DomainConstraint = |syntax_types|::tref_constraints_get(@tables.type_references, cslot);
+                        let dom_sym: u32 = |resolved_side|::constraint_symbol(resolved, cslot);
+                        match constraint.arguments.count != 0u32 || dom_sym == |resolved_side|::SYMBOL_NONE {
+                            true -> true,
+                            false ->
+                                emit_param_domain_rows(
+                                    machine_id,
+                                    dom_sym,
+                                    param_place_id,
+                                    param_sc_term,
+                                    param_ma_term,
+                                    arg_scalars,
+                                    arg_maths,
+                                    0u64,
+                                    catalog.domain_predicates.length,
+                                    next_clause_idx,
+                                    catalog
+                                )
+                        }
+                    }
+                };
+                match step_ok {
+                    false -> false,
+                    true ->
+                        walk_param_constraints(
+                            tables,
+                            resolved,
+                            machine_id,
+                            param_place_id,
+                            param_sc_term,
+                            param_ma_term,
+                            arg_scalars,
+                            arg_maths,
+                            c_start,
+                            c_count,
+                            c_offset + 1u32,
+                            next_clause_idx,
+                            catalog
+                        )
+                }
+            }
+        };
+        walk_c_res
+    }
+
+    machine walk_params_for_domains(
+        tables: @|trees|::SyntaxTreeTables,
+        parameters: @|machine_decl|::ParameterPage,
+        resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+        typed: @|typed_side|::TypedSyntaxSideTable,
+        prepared: @|prepared_side|::PreparedSyntaxSideTable,
+        gen: u32,
+        machine_symbol: u32,
+        machine_id: u32,
+        param_start: u32,
+        param_count: u32,
+        offset: u32,
+        clause_counter: u32,
+        scope: @|sc|::ClauseScope,
+        catalog: @mutable |sym_tables|::SymbolicCatalog
+    ) -> bool8
+        requires offset <= param_count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by param_count - offset
+    {
+        let walk_p_res: bool8 = match offset == param_count {
+            true -> true,
+            false -> {
+                let pslot: u64 = (param_start as u64) +| (offset as u64);
+                mutable next_clause: u32 = clause_counter;
+                let step_ok: bool8 = match pslot < parameters.items.length && pslot <= 4294967295u64 {
+                    false -> true,
+                    true -> {
+                        let pnode: |machine_decl|::StateParameterNode = |machine_decl|::param_items_get(parameters, pslot);
+                        let raw_tref: |reloc|::PageHandle = pnode.type_reference;
+                        let raw_idx: u64 = raw_tref.arena_index as u64;
+                        let target_tref: |reloc|::PageHandle = match raw_tref.generation == gen && raw_idx > 0u64 && raw_idx <= tables.type_references.count
+                                && raw_idx <= tables.type_references.nodes.length {
+                            false -> raw_tref,
+                            true ->
+                                match |syntax_types|::tref_nodes_get(@tables.type_references, raw_idx - 1u64) {
+                                    |syntax_types|::TypeReferenceNode::Reference { referee,.. } -> referee,
+                                    _ -> raw_tref
+                                }
+                        };
+                        let tref_idx: u64 = target_tref.arena_index as u64;
+                        match target_tref.generation == gen && tref_idx > 0u64 && tref_idx <= tables.type_references.count && tref_idx <= tables.type_references.nodes.length {
+                            false -> true,
+                            true ->
+                                match |syntax_types|::tref_nodes_get(@tables.type_references, tref_idx - 1u64) {
+                                    |syntax_types|::TypeReferenceNode::Constrained { base_type, constraints } ->
+                                        match constraints.count > 0u32 && constraints.start.arena_index > 0u32 && constraints.start.generation == gen {
+                                            false -> true,
+                                            true -> {
+                                                let param_sym: u32 = |resolved_side|::find_child_by_decl_and_kind(
+                                                    resolved,
+                                                    machine_symbol,
+                                                    pslot as u32,
+                                                    |resolved_side|::KIND_PARAMETER
+                                                );
+                                                let hit: |sc|::ClauseBindingLookup = |sc|::clause_scope_lookup_symbol(scope, param_sym);
+                                                let param_place: u32 = match hit.found {
+                                                    true -> hit.row.place_id,
+                                                    false -> param_sym
+                                                };
+                                                let param_sc: u32 = match hit.found {
+                                                    true -> intern_scope_binding_scalar(@mutable catalog.contract_props, @typed.pool, hit.row),
+                                                    false -> |sa|::SYMBOLIC_NONE
+                                                };
+                                                let param_ma: u32 = match param_sc != |sa|::SYMBOLIC_NONE && |sc|::is_fixed_or_address_int_type(
+                                                        @typed.pool,
+                                                        |sc|::unwrap_policy_type(@typed.pool, hit.row.type_id)
+                                                    ) {
+                                                    true -> |sa|::symbolic_arena_intern_math_embed(@mutable catalog.contract_props, param_sc),
+                                                    false -> |sa|::SYMBOLIC_NONE
+                                                };
+                                                match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                                    |dynamic_buffer|::CreateOutcome::Failed -> false,
+                                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as sc_init } ->
+                                                        match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                                |dynamic_buffer|::release::<u32>(move sc_init);
+                                                                false
+                                                            },
+                                                            |dynamic_buffer|::CreateOutcome::Ok { buffer as ma_init } -> {
+                                                                mutable arg_scalars: |dynamic_buffer|::DynamicBuffer<u32> = move sc_init;
+                                                                mutable arg_maths: |dynamic_buffer|::DynamicBuffer<u32> = move ma_init;
+                                                                let bidx: u64 = base_type.arena_index as u64;
+                                                                let args_ok: bool8 = match base_type.generation == gen && bidx > 0u64 && bidx <= tables.type_references.count
+                                                                        && bidx <= tables.type_references.nodes.length {
+                                                                    false -> true,
+                                                                    true ->
+                                                                        match |syntax_types|::tref_nodes_get(@tables.type_references, bidx - 1u64) {
+                                                                            |syntax_types|::TypeReferenceNode::Generic { arguments,.. } ->
+                                                                                match arguments.count > 0u32 && arguments.start.arena_index > 0u32
+                                                                                        && arguments.start.generation == gen {
+                                                                                    true ->
+                                                                                        build_param_generic_arg_terms(
+                                                                                            tables,
+                                                                                            resolved,
+                                                                                            typed,
+                                                                                            prepared,
+                                                                                            gen,
+                                                                                            scope,
+                                                                                            arguments.start.arena_index - 1u32,
+                                                                                            arguments.count,
+                                                                                            0u32,
+                                                                                            @mutable catalog.contract_props,
+                                                                                            @mutable arg_scalars,
+                                                                                            @mutable arg_maths
+                                                                                        ),
+                                                                                    false -> true
+                                                                                },
+                                                                            _ -> true
+                                                                        }
+                                                                };
+                                                                // Emit parameter domain assumptions only when generic args are present
+                                                                // (e.g. `Region<..., base, length> in Backed`) or `param_sc` is a concrete scalar.
+                                                                let walk_ok: bool8 = args_ok && arg_scalars.length == arg_maths.length && match arg_scalars.length > 0u64 {
+                                                                    false -> true,
+                                                                    true ->
+                                                                        walk_param_constraints(
+                                                                            tables,
+                                                                            resolved,
+                                                                            machine_id,
+                                                                            param_place,
+                                                                            param_sc,
+                                                                            param_ma,
+                                                                            |dynamic_buffer|::as_slice::<u32>(@arg_scalars),
+                                                                            |dynamic_buffer|::as_slice::<u32>(@arg_maths),
+                                                                            constraints.start.arena_index - 1u32,
+                                                                            constraints.count,
+                                                                            0u32,
+                                                                            @mutable next_clause,
+                                                                            catalog
+                                                                        )
+                                                                };
+                                                                |dynamic_buffer|::release::<u32>(move arg_maths);
+                                                                |dynamic_buffer|::release::<u32>(move arg_scalars);
+                                                                walk_ok
+                                                            }
+                                                        }
+                                                }
+                                            }
+                                        },
+                                    _ -> true
+                                }
+                        }
+                    }
+                };
+                match step_ok {
+                    false -> false,
+                    true ->
+                        walk_params_for_domains(
+                            tables,
+                            parameters,
+                            resolved,
+                            typed,
+                            prepared,
+                            gen,
+                            machine_symbol,
+                            machine_id,
+                            param_start,
+                            param_count,
+                            offset + 1u32,
+                            next_clause,
+                            scope,
+                            catalog
+                        )
+                }
+            }
+        };
+        walk_p_res
     }
 }
