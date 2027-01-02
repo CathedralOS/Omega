@@ -1239,6 +1239,25 @@ impl Lowering<'_> {
                     let converted = self.logical_result(operand, to_scalar, source)?;
                     return Ok(Reached::Value(Value::Scalar(converted)));
                 }
+                if let Some(to_scalar) = result
+                    && let Some(pair) = terminal_semantics::ScalarRepresentationViewPair::classify(
+                        from_scalar,
+                        to_scalar,
+                    )
+                    && !pair.requires_landing()
+                {
+                    let operation = self.operation_identity(source);
+                    return self
+                        .emit(
+                            operation,
+                            result,
+                            OperationKind::ScalarRepresentationView {
+                                operand,
+                                landing_obligation: None,
+                            },
+                        )
+                        .map(Reached::Value);
+                }
                 let (ScalarType::Integer(from), Some(ScalarType::Integer(to))) =
                     (from_scalar, result)
                 else {
@@ -1667,16 +1686,44 @@ impl Lowering<'_> {
                     ));
                 }
             },
-            Strict::Less => OperationKind::IntegerLessThan { left, right },
-            Strict::LessOrEqual => OperationKind::IntegerLessOrEqual { left, right },
-            // Lower `a > b` as `b < a`; operands were already evaluated left to right.
-            Strict::Greater => OperationKind::IntegerLessThan {
-                left: right,
-                right: left,
+            Strict::Less => match operand_type {
+                ScalarType::IeeeFloat(_) => OperationKind::IeeeFloatCompare {
+                    comparison: semantic_vocabulary::IeeeFloatComparisonOperation::Less,
+                    left,
+                    right,
+                },
+                _ => OperationKind::IntegerLessThan { left, right },
             },
-            Strict::GreaterOrEqual => OperationKind::IntegerLessOrEqual {
-                left: right,
-                right: left,
+            Strict::LessOrEqual => match operand_type {
+                ScalarType::IeeeFloat(_) => OperationKind::IeeeFloatCompare {
+                    comparison: semantic_vocabulary::IeeeFloatComparisonOperation::LessOrEqual,
+                    left,
+                    right,
+                },
+                _ => OperationKind::IntegerLessOrEqual { left, right },
+            },
+            // Lower `a > b` as `b < a`; operands were already evaluated left to right.
+            Strict::Greater => match operand_type {
+                ScalarType::IeeeFloat(_) => OperationKind::IeeeFloatCompare {
+                    comparison: semantic_vocabulary::IeeeFloatComparisonOperation::Greater,
+                    left,
+                    right,
+                },
+                _ => OperationKind::IntegerLessThan {
+                    left: right,
+                    right: left,
+                },
+            },
+            Strict::GreaterOrEqual => match operand_type {
+                ScalarType::IeeeFloat(_) => OperationKind::IeeeFloatCompare {
+                    comparison: semantic_vocabulary::IeeeFloatComparisonOperation::GreaterOrEqual,
+                    left,
+                    right,
+                },
+                _ => OperationKind::IntegerLessOrEqual {
+                    left: right,
+                    right: left,
+                },
             },
         };
         if strict != Strict::NotEqual {

@@ -1957,20 +1957,38 @@ impl MachineBodyBuilder<'_> {
         }
 
         // Scalar IEEE float arithmetic lowered via packed 1-lane pad -> PackedFloatBinary -> extract lane 0.
-        if left_scalar.is_float()
-            && matches!(
+        if left_scalar.is_float() {
+            if matches!(
                 op,
                 ChiBinaryOp::Add | ChiBinaryOp::Sub | ChiBinaryOp::Mul | ChiBinaryOp::Div
-            )
-        {
-            return self.lower_scalar_float_binary(
+            ) {
+                return self.lower_scalar_float_binary(
+                    op,
+                    left_scalar,
+                    left_expr,
+                    right_expr,
+                    source,
+                    out,
+                );
+            }
+            if matches!(
                 op,
-                left_scalar,
-                left_expr,
-                right_expr,
-                source,
-                out,
-            );
+                ChiBinaryOp::Eq
+                    | ChiBinaryOp::Ne
+                    | ChiBinaryOp::Lt
+                    | ChiBinaryOp::Le
+                    | ChiBinaryOp::Gt
+                    | ChiBinaryOp::Ge
+            ) {
+                return self.lower_scalar_float_compare(
+                    op,
+                    left_scalar,
+                    left_expr,
+                    right_expr,
+                    source,
+                    out,
+                );
+            }
         }
 
         let strict_op = match op {
@@ -2217,6 +2235,215 @@ impl MachineBodyBuilder<'_> {
             source,
         )?;
         Ok((extracted, scalar_ext))
+    }
+
+    fn lower_scalar_float_compare(
+        &mut self,
+        op: ChiBinaryOp,
+        scalar: ChiScalarType,
+        left_expr: Expression,
+        right_expr: Expression,
+        source: SourceOrigin,
+        out: &mut Vec<Statement>,
+    ) -> Result<(Expression, ExternalTypeId), ExternalChiLowerError> {
+        let (swap_operands, negate_result, base_op) = match op {
+            ChiBinaryOp::Eq => (false, false, ChiBinaryOp::Eq),
+            ChiBinaryOp::Ne => (false, true, ChiBinaryOp::Eq),
+            ChiBinaryOp::Lt => (false, false, ChiBinaryOp::Lt),
+            ChiBinaryOp::Le => (false, false, ChiBinaryOp::Le),
+            ChiBinaryOp::Gt => (true, false, ChiBinaryOp::Lt),
+            ChiBinaryOp::Ge => (true, false, ChiBinaryOp::Le),
+            _ => unreachable!(),
+        };
+        let (lanes, packed_op, zero_lit, mask_scalar) = match (scalar, base_op) {
+            (ChiScalarType::F32, ChiBinaryOp::Eq) => (
+                4u16,
+                PackedFloatBinaryOperation::CmpEqF32x4,
+                IeeeFloatValue::Binary32(0),
+                ChiScalarType::U32,
+            ),
+            (ChiScalarType::F32, ChiBinaryOp::Lt) => (
+                4u16,
+                PackedFloatBinaryOperation::CmpLtF32x4,
+                IeeeFloatValue::Binary32(0),
+                ChiScalarType::U32,
+            ),
+            (ChiScalarType::F32, ChiBinaryOp::Le) => (
+                4u16,
+                PackedFloatBinaryOperation::CmpLeF32x4,
+                IeeeFloatValue::Binary32(0),
+                ChiScalarType::U32,
+            ),
+            (ChiScalarType::F64, ChiBinaryOp::Eq) => (
+                2u16,
+                PackedFloatBinaryOperation::CmpEqF64x2,
+                IeeeFloatValue::Binary64(0),
+                ChiScalarType::U64,
+            ),
+            (ChiScalarType::F64, ChiBinaryOp::Lt) => (
+                2u16,
+                PackedFloatBinaryOperation::CmpLtF64x2,
+                IeeeFloatValue::Binary64(0),
+                ChiScalarType::U64,
+            ),
+            (ChiScalarType::F64, ChiBinaryOp::Le) => (
+                2u16,
+                PackedFloatBinaryOperation::CmpLeF64x2,
+                IeeeFloatValue::Binary64(0),
+                ChiScalarType::U64,
+            ),
+            _ => {
+                return Err(self.fail(
+                    format!("scalar float compare op {op:?} on {scalar:?} is not supported yet"),
+                    source,
+                ));
+            }
+        };
+        let (lhs_expr, rhs_expr) = if swap_operands {
+            (right_expr, left_expr)
+        } else {
+            (left_expr, right_expr)
+        };
+        let scalar_ext = self
+            .types
+            .intern_scalar(scalar, ChiSecrecy::Public, ChiOverflowPolicy::Exact)
+            .map_err(|msg| self.fail(msg, source))?;
+        let scalar_vt = self.types.value_type(scalar_ext).expect("float scalar");
+        let vec_ext = self
+            .types
+            .intern_packed_vector(scalar, lanes, ChiSecrecy::Public)
+            .map_err(|msg| self.fail(msg, source))?;
+        let vec_vt = self.types.value_type(vec_ext).expect("packed float vector");
+        let mask_vec_ext = self
+            .types
+            .intern_packed_vector(mask_scalar, lanes, ChiSecrecy::Public)
+            .map_err(|msg| self.fail(msg, source))?;
+        let mask_vec_vt = self
+            .types
+            .value_type(mask_vec_ext)
+            .expect("packed mask vector");
+        let mask_elem_ext = self
+            .types
+            .intern_scalar(mask_scalar, ChiSecrecy::Public, ChiOverflowPolicy::Exact)
+            .map_err(|msg| self.fail(msg, source))?;
+        let mask_elem_vt = self
+            .types
+            .value_type(mask_elem_ext)
+            .expect("mask lane scalar");
+        let bool_ext = self
+            .types
+            .intern_scalar(
+                ChiScalarType::Bool8,
+                ChiSecrecy::Public,
+                ChiOverflowPolicy::Exact,
+            )
+            .map_err(|msg| self.fail(msg, source))?;
+        let bool_vt = self.types.value_type(bool_ext);
+
+        let build_padded = |first: Expression| -> Expression {
+            let mut elems = Vec::with_capacity(usize::from(lanes));
+            elems.push(first);
+            for _ in 1..lanes {
+                elems.push(Expression::new(
+                    ExpressionKind::Float(zero_lit),
+                    Some(scalar_vt),
+                    source,
+                ));
+            }
+            Expression::new(
+                ExpressionKind::Array {
+                    elements: Arc::from(elems),
+                },
+                Some(vec_vt),
+                source,
+            )
+        };
+        let left_slot = self.alloc_slot(vec_vt);
+        out.push(Statement::Bind {
+            slot: left_slot,
+            value: build_padded(lhs_expr),
+        });
+        let right_slot = self.alloc_slot(vec_vt);
+        out.push(Statement::Bind {
+            slot: right_slot,
+            value: build_padded(rhs_expr),
+        });
+        let packed_res = Expression::new(
+            ExpressionKind::PackedInteger {
+                obligations: Arc::from([]),
+                operation: PackedIntegerOperation::FloatBinary(packed_op),
+                operands: Arc::from([
+                    Expression::new(
+                        ExpressionKind::Borrow {
+                            access: ReferenceAccess::Shared,
+                            place: Arc::new(Expression::new(
+                                ExpressionKind::Slot(left_slot),
+                                Some(vec_vt),
+                                source,
+                            )),
+                            home: None,
+                            window: None,
+                        },
+                        Some(vec_vt),
+                        source,
+                    ),
+                    Expression::new(
+                        ExpressionKind::Borrow {
+                            access: ReferenceAccess::Shared,
+                            place: Arc::new(Expression::new(
+                                ExpressionKind::Slot(right_slot),
+                                Some(vec_vt),
+                                source,
+                            )),
+                            home: None,
+                            window: None,
+                        },
+                        Some(vec_vt),
+                        source,
+                    ),
+                ]),
+            },
+            Some(mask_vec_vt),
+            source,
+        );
+        let res_slot = self.alloc_slot(mask_vec_vt);
+        out.push(Statement::Bind {
+            slot: res_slot,
+            value: packed_res,
+        });
+        let zero_idx = Expression::new(
+            ExpressionKind::Integer(IntegerValue::Unsigned(0)),
+            Some(ValueType::plain(u64_scalar_type())),
+            source,
+        );
+        let lane0 = self.build_index_place(
+            Expression::new(ExpressionKind::Slot(res_slot), Some(mask_vec_vt), source),
+            mask_vec_ext,
+            zero_idx,
+            false,
+            source,
+        )?;
+        let zero_mask = Expression::new(
+            ExpressionKind::Integer(IntegerValue::Unsigned(0)),
+            Some(mask_elem_vt),
+            source,
+        );
+        let eq_zero = Expression::new(
+            ExpressionKind::Strict {
+                operation: Strict::Equal,
+                policy: None,
+                left: Arc::new(lane0),
+                right: Arc::new(zero_mask),
+            },
+            bool_vt,
+            source,
+        );
+        let bool_expr = if negate_result {
+            eq_zero
+        } else {
+            Expression::new(ExpressionKind::Not(Arc::new(eq_zero)), bool_vt, source)
+        };
+        Ok((bool_expr, bool_ext))
     }
 
     fn lower_unary(

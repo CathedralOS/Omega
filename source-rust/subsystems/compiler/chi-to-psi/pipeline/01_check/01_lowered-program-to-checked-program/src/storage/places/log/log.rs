@@ -1197,6 +1197,33 @@ impl<'a> Storage<'a> {
             | OperationKind::IeeeFloatCompare { .. }
             | OperationKind::IntegerBitOp { .. }
                 if matches!(operation.result, terminal_psi::OperationResult::Scalar(_)) => {}
+            OperationKind::ScalarRepresentationView {
+                operand,
+                landing_obligation,
+            } if matches!(operation.result, terminal_psi::OperationResult::Scalar(_)) => {
+                let Some(result) = operation.result.scalar() else {
+                    return Err(
+                        self.foreign(concerns, "scalar representation view has no scalar result")
+                    );
+                };
+                let Some(&operand_type) = value_types.get(*operand) else {
+                    return Err(
+                        self.foreign(concerns, "scalar representation view operand has no type")
+                    );
+                };
+                let Some(pair) = terminal_semantics::ScalarRepresentationViewPair::classify(
+                    operand_type,
+                    result.scalar_type,
+                ) else {
+                    return Err(self.foreign(concerns, "invalid scalar representation view pair"));
+                };
+                if pair.requires_landing() && landing_obligation.is_none() {
+                    return Err(self.foreign(
+                        concerns,
+                        "scalar representation view missing landing obligation",
+                    ));
+                }
+            }
             OperationKind::ReloadSegmentDescriptors { gdt, scratch, .. }
                 if matches!(operation.result, terminal_psi::OperationResult::Scalar(_)) =>
             {

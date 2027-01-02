@@ -1431,3 +1431,92 @@ fn wrapping_arithmetic_and_mutable_slice_store_lower_directly_without_splits() {
         "published Chi artifact should retain in-memory evidence seals"
     );
 }
+
+#[test]
+fn float_bitcast_arithmetic_and_comparisons_lower_through_stage_06() {
+    let environment = ReceivingEnvironment::new();
+    let mut storage = ChiModule::new();
+    let mut builder = ChiBuilder::new(&mut storage);
+
+    let u32_wrap = builder.ty_scalar(
+        ChiScalarType::U32,
+        ChiSecrecy::Public,
+        ChiOverflowPolicy::Wrapping,
+    );
+    let u64_wrap = builder.ty_scalar(
+        ChiScalarType::U64,
+        ChiSecrecy::Public,
+        ChiOverflowPolicy::Wrapping,
+    );
+    let f32_ty = builder.ty_public_scalar(ChiScalarType::F32);
+    let f64_ty = builder.ty_public_scalar(ChiScalarType::F64);
+
+    let p_a = builder.make_param("a_bits", u32_wrap, ChiBorrowMode::Owned);
+    let p_b = builder.make_param("b_bits", u32_wrap, ChiBorrowMode::Owned);
+    let p_c = builder.make_param("c_bits", u64_wrap, ChiBorrowMode::Owned);
+    let p_d = builder.make_param("d_bits", u64_wrap, ChiBorrowMode::Owned);
+
+    let pa0 = builder.expr_param(0, ChiOrigin::None);
+    let pb0 = builder.expr_param(1, ChiOrigin::None);
+    let fa = builder.expr_cast(pa0, f32_ty, ChiOrigin::None);
+    let fb = builder.expr_cast(pb0, f32_ty, ChiOrigin::None);
+    let fsum = builder.expr_binary(ChiBinaryOp::Add, fa, fb, ChiOrigin::None);
+    let fmul = builder.expr_binary(ChiBinaryOp::Mul, fsum, fb, ChiOrigin::None);
+    let flt = builder.expr_binary(ChiBinaryOp::Lt, fa, fmul, ChiOrigin::None);
+    let out32 = builder.expr_cast(fmul, u32_wrap, ChiOrigin::None);
+
+    let pc0 = builder.expr_param(2, ChiOrigin::None);
+    let pd0 = builder.expr_param(3, ChiOrigin::None);
+    let da = builder.expr_cast(pc0, f64_ty, ChiOrigin::None);
+    let db = builder.expr_cast(pd0, f64_ty, ChiOrigin::None);
+    let ddiv = builder.expr_binary(ChiBinaryOp::Div, da, db, ChiOrigin::None);
+    let dge = builder.expr_binary(ChiBinaryOp::Ge, ddiv, da, ChiOrigin::None);
+    let out64 = builder.expr_cast(ddiv, u64_wrap, ChiOrigin::None);
+
+    let out32_w = builder.expr_cast(out32, u64_wrap, ChiOrigin::None);
+    let c1 = builder.expr_const_int(
+        1,
+        ChiScalarType::U64,
+        ChiSecrecy::Public,
+        ChiOverflowPolicy::Wrapping,
+        ChiOrigin::None,
+    );
+    let c0 = builder.expr_const_int(
+        0,
+        ChiScalarType::U64,
+        ChiSecrecy::Public,
+        ChiOverflowPolicy::Wrapping,
+        ChiOrigin::None,
+    );
+    let sel_lt = builder.expr_select(flt, c1, c0, ChiOrigin::None);
+    let sel_ge = builder.expr_select(dge, c1, c0, ChiOrigin::None);
+    let bits_xor = builder.expr_binary(ChiBinaryOp::BitXor, out64, out32_w, ChiOrigin::None);
+    let cmp_sum = builder.expr_binary(ChiBinaryOp::Add, sel_lt, sel_ge, ChiOrigin::None);
+    let mixed = builder.expr_binary(ChiBinaryOp::BitXor, bits_xor, cmp_sum, ChiOrigin::None);
+    let ret = builder.stmt_return(Some(mixed), ChiOrigin::None);
+
+    let entry = builder.add_machine(MachineSpec {
+        name: "fpu_roundtrip",
+        is_public: true,
+        parent_machine: None,
+        parameters: &[p_a, p_b, p_c, p_d],
+        return_type: u64_wrap,
+        requires: &[],
+        ensures: &[],
+        reaches: &[],
+        crashes: &[],
+        ranking: ChiRanking::None,
+        body_stmts: &[ret],
+        origin: ChiOrigin::None,
+    });
+    builder.set_entry_machine(entry);
+
+    let admitted = admit_external_chi(storage.view(), &environment).expect("admit fpu_roundtrip");
+    let compiled = compile_admitted_chi(&admitted, &environment).unwrap_or_else(|errors| {
+        panic!(
+            "fpu_roundtrip should pass Stage 06 checking and Stage 07 publication:\n{}",
+            format_diagnostics(&errors)
+        )
+    });
+    assert!(compiled.psi().published_evidence().is_some());
+}

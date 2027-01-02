@@ -2910,3 +2910,150 @@ fn powerpc_superblock_4_path_compile_latency_and_native_throughput_benchmark() {
     println!("================================================================================");
     println!();
 }
+
+#[test]
+fn standalone_chi_float_bitcast_arithmetic_and_comparisons_agree_on_psi_and_native() {
+    let a = f32::from_bits(1069547520u32); // 1.5f32
+    let b = f32::from_bits(1075838976u32); // 2.5f32
+    let fmul = (a + b) * b; // 10.0f32
+    let c = f64::from_bits(4614256656552045848u64); // pi approx
+    let d = f64::from_bits(4611686018427387904u64); // 2.0f64
+    let ddiv = c / d;
+    let expected: u64 =
+        (ddiv.to_bits() ^ u64::from(fmul.to_bits())) ^ (u64::from(a < fmul) + u64::from(ddiv >= c));
+
+    let mut storage = ChiModule::new();
+    let mut builder = ChiBuilder::new(&mut storage);
+    let origin = ChiOrigin::None;
+    let u32_ty = builder.ty_public_scalar(ChiScalarType::U32);
+    let u64_ty = builder.ty_public_scalar(ChiScalarType::U64);
+    let u64_wrap = builder.ty_scalar(
+        ChiScalarType::U64,
+        ChiSecrecy::Public,
+        ChiOverflowPolicy::Wrapping,
+    );
+    let f32_ty = builder.ty_public_scalar(ChiScalarType::F32);
+    let f64_ty = builder.ty_public_scalar(ChiScalarType::F64);
+
+    let p_a = builder.make_param("a_bits", u32_ty, ChiBorrowMode::Owned);
+    let p_b = builder.make_param("b_bits", u32_ty, ChiBorrowMode::Owned);
+    let p_c = builder.make_param("c_bits", u64_ty, ChiBorrowMode::Owned);
+    let p_d = builder.make_param("d_bits", u64_ty, ChiBorrowMode::Owned);
+
+    let pa = builder.expr_param(0, origin);
+    let pb = builder.expr_param(1, origin);
+    let fa = builder.expr_cast(pa, f32_ty, origin);
+    let fb = builder.expr_cast(pb, f32_ty, origin);
+    let fsum = builder.expr_binary(ChiBinaryOp::Add, fa, fb, origin);
+    let fmul_e = builder.expr_binary(ChiBinaryOp::Mul, fsum, fb, origin);
+    let flt = builder.expr_binary(ChiBinaryOp::Lt, fa, fmul_e, origin);
+    let out32 = builder.expr_cast(fmul_e, u32_ty, origin);
+
+    let pc = builder.expr_param(2, origin);
+    let pd = builder.expr_param(3, origin);
+    let da = builder.expr_cast(pc, f64_ty, origin);
+    let db = builder.expr_cast(pd, f64_ty, origin);
+    let ddiv_e = builder.expr_binary(ChiBinaryOp::Div, da, db, origin);
+    let dge = builder.expr_binary(ChiBinaryOp::Ge, ddiv_e, da, origin);
+    let out64 = builder.expr_cast(ddiv_e, u64_wrap, origin);
+    let out32_w = builder.expr_cast(out32, u64_wrap, origin);
+
+    let c1 = builder.expr_const_int(
+        1,
+        ChiScalarType::U64,
+        ChiSecrecy::Public,
+        ChiOverflowPolicy::Wrapping,
+        origin,
+    );
+    let c0 = builder.expr_const_int(
+        0,
+        ChiScalarType::U64,
+        ChiSecrecy::Public,
+        ChiOverflowPolicy::Wrapping,
+        origin,
+    );
+    let sel_lt = builder.expr_select(flt, c1, c0, origin);
+    let sel_ge = builder.expr_select(dge, c1, c0, origin);
+    let bits_xor = builder.expr_binary(ChiBinaryOp::BitXor, out64, out32_w, origin);
+    let cmp_sum = builder.expr_binary(ChiBinaryOp::Add, sel_lt, sel_ge, origin);
+    let mixed_w = builder.expr_binary(ChiBinaryOp::BitXor, bits_xor, cmp_sum, origin);
+    let mixed = builder.expr_cast(mixed_w, u64_ty, origin);
+    let ret = builder.stmt_return(Some(mixed), origin);
+
+    let helper_id = builder.add_machine(MachineSpec {
+        name: "chi_fpu",
+        is_public: false,
+        parent_machine: None,
+        parameters: &[p_a, p_b, p_c, p_d],
+        return_type: u64_ty,
+        requires: &[],
+        ensures: &[],
+        reaches: &[],
+        crashes: &[],
+        ranking: ChiRanking::None,
+        body_stmts: &[ret],
+        origin,
+    });
+
+    let k_a = builder.expr_const_int(
+        1069547520,
+        ChiScalarType::U32,
+        ChiSecrecy::Public,
+        ChiOverflowPolicy::Exact,
+        origin,
+    );
+    let k_b = builder.expr_const_int(
+        1075838976,
+        ChiScalarType::U32,
+        ChiSecrecy::Public,
+        ChiOverflowPolicy::Exact,
+        origin,
+    );
+    let k_c = builder.expr_const_int(
+        4614256656552045848,
+        ChiScalarType::U64,
+        ChiSecrecy::Public,
+        ChiOverflowPolicy::Exact,
+        origin,
+    );
+    let k_d = builder.expr_const_int(
+        4611686018427387904,
+        ChiScalarType::U64,
+        ChiSecrecy::Public,
+        ChiOverflowPolicy::Exact,
+        origin,
+    );
+    let call_e = builder.expr_call(
+        ChiCallTarget::LocalMachine(helper_id),
+        &[k_a, k_b, k_c, k_d],
+        origin,
+    );
+    let main_ret = builder.stmt_return(Some(call_e), origin);
+    let entry_id = builder.add_machine(MachineSpec {
+        name: "main",
+        is_public: true,
+        parent_machine: None,
+        parameters: &[],
+        return_type: u64_ty,
+        requires: &[],
+        ensures: &[],
+        reaches: &[],
+        crashes: &[],
+        ranking: ChiRanking::None,
+        body_stmts: &[main_ret],
+        origin,
+    });
+    builder.set_entry_machine(entry_id);
+
+    let wire = encode_chi(storage.view()).expect("encode chi_fpu");
+    let env = ReceivingEnvironment::new();
+    let compiled: ChiCompiledProgram = compile_chi_bytes(&wire, &env).unwrap_or_else(|errs| {
+        panic!("standalone chi_fpu compile failed: {errs:?}");
+    });
+    assert_u64_0_psi_and_native_equal(
+        "standalone_chi_fpu",
+        Arc::clone(compiled.psi()),
+        compiled.entry(),
+        expected,
+    );
+}
