@@ -1,0 +1,565 @@
+use virtual_memory/dynamic_buffer.omg;
+use virtual_memory/page_run_pool.omg;
+use virtual_memory/pages.omg;
+use virtual_memory/virtual_memory.omg;
+use {omega}/language/core/memory/backing.omg;
+use {omega}/language/core/memory/region.omg;
+
+const MAX_U64: u64 = 18446744073709551615u64;
+
+machine require(
+    condition: bool8
+)
+    reaches none
+    ensures condition
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine verify_all_zero_u32(
+    values: @[u32],
+    index: u64
+)
+    requires index <= values.length
+    reaches none
+    crashes? Trap
+    terminates by values.length - index
+{
+    transition index < values.length {
+        false -> {},
+        true -> verify_all_zero_u32_step(values, index)
+    }
+
+    machine verify_all_zero_u32_step(
+        values: @[u32],
+        index: u64
+    )
+        requires index < values.length
+        reaches none
+        crashes? Trap
+        terminates by values.length - index
+    {
+        require(values[index] == 0u32);
+        verify_all_zero_u32(values, index + 1u64);
+    }
+}
+
+machine verify_all_zero_u8(
+    values: @[u8],
+    index: u64
+)
+    requires index <= values.length
+    reaches none
+    crashes? Trap
+    terminates by values.length - index
+{
+    transition index < values.length {
+        false -> {},
+        true -> verify_all_zero_u8_step(values, index)
+    }
+
+    machine verify_all_zero_u8_step(
+        values: @[u8],
+        index: u64
+    )
+        requires index < values.length
+        reaches none
+        crashes? Trap
+        terminates by values.length - index
+    {
+        require(values[index] == 0u8);
+        verify_all_zero_u8(values, index + 1u64);
+    }
+}
+
+machine fill_nonzero_u64(
+    values: @mutable [u64],
+    index: u64
+)
+    requires index <= values.length
+    reaches none
+    terminates by values.length - index
+{
+    transition index < values.length {
+        false -> {},
+        true -> fill_nonzero_u64_step(values, index)
+    }
+
+    machine fill_nonzero_u64_step(
+        values: @mutable [u64],
+        index: u64
+    )
+        requires index < values.length
+        reaches none
+        terminates by values.length - index
+    {
+        values[index] = 16045690984833335023u64;
+        fill_nonzero_u64(values, index + 1u64);
+    }
+}
+
+machine acquire_raw_or_trap(
+    pool: @mutable |page_run_pool|::PageRunPool,
+    min_bytes: u64
+) -> |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket>
+    reaches |virtual_memory|::OsPageMemory
+    ensures result.length >= min_bytes
+    crashes? Trap
+{
+    let acquired: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket> = match |page_run_pool|::acquire_raw(
+            pool,
+            min_bytes
+        ) {
+        |page_run_pool|::RawRunOutcome::Ready { storage } -> move storage,
+        |page_run_pool|::RawRunOutcome::Failed { code as _ } -> {
+            crash Trap;
+        }
+    };
+    move acquired
+}
+
+// Positive: exact raw-run reuse returns the exact same virtual address with
+// zero extra OS mappings and exact hit/miss/recycled accounting.
+machine test_raw_exact_reuse()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable pool: |page_run_pool|::PageRunPool = |page_run_pool|::create_default();
+    let initial: |page_run_pool|::PoolStats = |page_run_pool|::stats(@pool);
+    require(initial.pooled_bytes == 0u64);
+    require(initial.pooled_runs == 0u64);
+    require(initial.hits == 0u64);
+    require(initial.misses == 0u64);
+
+    let first_run: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket> = acquire_raw_or_trap(
+        @mutable pool,
+        4096u64
+    );
+    let first_base: u64 = first_run.base as u64;
+    let first_length: u64 = first_run.length;
+    require(first_base != 0u64);
+    require(first_length == 4096u64);
+
+    |page_run_pool|::recycle_raw(@mutable pool, move first_run);
+    let after_recycle: |page_run_pool|::PoolStats = |page_run_pool|::stats(@pool);
+    require(after_recycle.pooled_bytes == 4096u64);
+    require(after_recycle.pooled_runs == 1u64);
+    require(after_recycle.recycled == 1u64);
+    require(after_recycle.misses == 1u64);
+    require(after_recycle.hits == 0u64);
+
+    let second_run: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket> = acquire_raw_or_trap(
+        @mutable pool,
+        4096u64
+    );
+    let second_base: u64 = second_run.base as u64;
+    let second_length: u64 = second_run.length;
+    require(second_base == first_base);
+    require(second_length == 4096u64);
+
+    let after_hit: |page_run_pool|::PoolStats = |page_run_pool|::stats(@pool);
+    require(after_hit.pooled_bytes == 0u64);
+    require(after_hit.pooled_runs == 0u64);
+    require(after_hit.hits == 1u64);
+    require(after_hit.misses == 1u64);
+
+    |page_run_pool|::recycle_raw(@mutable pool, move second_run);
+    |page_run_pool|::release(move pool);
+}
+
+// Positive: cross-type PageBuffer<T> reuse returns the exact same backing page
+// and provably zero-initializes every element of the new type.
+machine test_cross_type_zeroed_reuse()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable pool: |page_run_pool|::PageRunPool = |page_run_pool|::create_default();
+
+    mutable u64_buf: |pages|::PageBuffer<u64> = match |page_run_pool|::acquire_zeroed::<u64>(@mutable pool, 512u64) {
+        |pages|::ZeroedAllocation::Ready { storage } -> move storage,
+        |pages|::ZeroedAllocation::Failed -> {
+            |page_run_pool|::release(move pool);
+            crash Trap;
+        }
+    };
+    let original_base: u64 = u64_buf.base as u64;
+    require(u64_buf.count == 512u64);
+    require(u64_buf.byte_length == 4096u64);
+    fill_nonzero_u64(|pages|::as_mut_slice::<u64>(@mutable u64_buf), 0u64);
+    |page_run_pool|::recycle_plain::<u64>(@mutable pool, move u64_buf);
+
+    let u32_buf: |pages|::PageBuffer<u32> = match |page_run_pool|::acquire_zeroed::<u32>(@mutable pool, 1024u64) {
+        |pages|::ZeroedAllocation::Ready { storage } -> move storage,
+        |pages|::ZeroedAllocation::Failed -> {
+            |page_run_pool|::release(move pool);
+            crash Trap;
+        }
+    };
+    require((u32_buf.base as u64) == original_base);
+    require(u32_buf.count == 1024u64);
+    verify_all_zero_u32(|pages|::as_slice::<u32>(@u32_buf), 0u64);
+    |page_run_pool|::recycle_plain::<u32>(@mutable pool, move u32_buf);
+
+    let byte_buf: |pages|::PageBuffer<u8> = match |page_run_pool|::acquire_bytes(@mutable pool, 2500u64) {
+        |pages|::ZeroedAllocation::Ready { storage } -> move storage,
+        |pages|::ZeroedAllocation::Failed -> {
+            |page_run_pool|::release(move pool);
+            crash Trap;
+        }
+    };
+    require((byte_buf.base as u64) == original_base);
+    require(byte_buf.count == 2500u64);
+    verify_all_zero_u8(|pages|::as_slice::<u8>(@byte_buf), 0u64);
+    |page_run_pool|::recycle_plain::<u8>(@mutable pool, move byte_buf);
+
+    let summary: |page_run_pool|::PoolStats = |page_run_pool|::stats(@pool);
+    require(summary.misses == 1u64);
+    require(summary.hits == 2u64);
+    require(summary.recycled == 3u64);
+    require(summary.pooled_runs == 1u64);
+    require(summary.pooled_bytes == 4096u64);
+
+    |page_run_pool|::release(move pool);
+}
+
+// Positive: DynamicBuffer<T> round-trips cleanly through the pool, reusing the
+// backing pages and safely discarding zero-length empty buffers.
+machine test_dynamic_buffer_pooling()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable pool: |page_run_pool|::PageRunPool = |page_run_pool|::create_default();
+
+    // Empty unmapped buffer (initial_capacity == 0) must not pollute pool.
+    let empty_dyn: |dynamic_buffer|::DynamicBuffer<u64> = match |page_run_pool|::acquire_dynamic_buffer::<u64>(@mutable pool, 0u64) {
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> move buffer,
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |page_run_pool|::release(move pool);
+            crash Trap;
+        }
+    };
+    require(|dynamic_buffer|::len::<u64>(@empty_dyn) == 0u64);
+    |page_run_pool|::recycle_dynamic_buffer::<u64>(@mutable pool, move empty_dyn);
+    require(|page_run_pool|::stats(@pool).pooled_runs == 0u64);
+
+    // Non-empty DynamicBuffer allocates one 4 KiB class run, writes elements, recycles, then reuses.
+    let first_dyn: |dynamic_buffer|::DynamicBuffer<u64> = match |page_run_pool|::acquire_dynamic_buffer::<u64>(@mutable pool, 128u64) {
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> move buffer,
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |page_run_pool|::release(move pool);
+            crash Trap;
+        }
+    };
+    let first_base: u64 = first_dyn.run.base as u64;
+    let grown_dyn: |dynamic_buffer|::DynamicBuffer<u64> = match |dynamic_buffer|::push::<u64>(move first_dyn, 999999u64) {
+        |dynamic_buffer|::GrowOutcome::Ok { buffer } -> move buffer,
+        |dynamic_buffer|::GrowOutcome::Failed { buffer } -> {
+            |page_run_pool|::recycle_dynamic_buffer::<u64>(@mutable pool, move buffer);
+            |page_run_pool|::release(move pool);
+            crash Trap;
+        }
+    };
+    require(|dynamic_buffer|::len::<u64>(@grown_dyn) == 1u64);
+    |page_run_pool|::recycle_dynamic_buffer::<u64>(@mutable pool, move grown_dyn);
+
+    let second_dyn: |dynamic_buffer|::DynamicBuffer<u64> = match |page_run_pool|::acquire_dynamic_buffer_zeroed::<u64>(@mutable pool, 64u64) {
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> move buffer,
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |page_run_pool|::release(move pool);
+            crash Trap;
+        }
+    };
+    require((second_dyn.run.base as u64) == first_base);
+    require(|dynamic_buffer|::len::<u64>(@second_dyn) == 64u64);
+    let view: @[u64] = |dynamic_buffer|::as_slice::<u64>(@second_dyn);
+    require(view.length == 64u64);
+    require(view[0u64] == 0u64);
+    require(view[63u64] == 0u64);
+    |page_run_pool|::recycle_dynamic_buffer::<u64>(@mutable pool, move second_dyn);
+
+    let summary: |page_run_pool|::PoolStats = |page_run_pool|::stats(@pool);
+    require(summary.hits == 1u64);
+    require(summary.misses == 1u64);
+    |page_run_pool|::release(move pool);
+}
+
+// Positive: size-class isolation, non-power-of-two rounding to exact classes,
+// LIFO ordering within a bucket, and drain() reuse.
+machine test_size_classes_lifo_and_drain()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    require(|page_run_pool|::size_class_bytes(0u64) == 0u64);
+    require(|page_run_pool|::size_class_bytes(1u64) == 4096u64);
+    require(|page_run_pool|::size_class_bytes(4096u64) == 4096u64);
+    require(|page_run_pool|::size_class_bytes(5000u64) == 8192u64);
+    require(|page_run_pool|::size_class_bytes(10000u64) == 16384u64);
+    require(|page_run_pool|::size_class_bytes(50000u64) == 65536u64);
+    require(|page_run_pool|::size_class_bytes(1048577u64) == 2097152u64);
+    require(|page_run_pool|::size_class_bytes(2097153u64) == 0u64);
+
+    mutable pool: |page_run_pool|::PageRunPool = |page_run_pool|::create_default();
+
+    // Non-power-of-two 10000 B request allocates 16384 B class run and hits on reuse.
+    let run_16k_a: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket> = acquire_raw_or_trap(
+        @mutable pool,
+        10000u64
+    );
+    let run_16k_b: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket> = acquire_raw_or_trap(
+        @mutable pool,
+        12000u64
+    );
+    let run_64k: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket> = acquire_raw_or_trap(
+        @mutable pool,
+        50000u64
+    );
+    let run_512k: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket> = acquire_raw_or_trap(
+        @mutable pool,
+        400000u64
+    );
+
+    let base_a: u64 = run_16k_a.base as u64;
+    let base_b: u64 = run_16k_b.base as u64;
+    let base_64k: u64 = run_64k.base as u64;
+    let base_512k: u64 = run_512k.base as u64;
+    require(run_16k_a.length == 16384u64);
+    require(run_16k_b.length == 16384u64);
+    require(run_64k.length == 65536u64);
+    require(run_512k.length == 524288u64);
+
+    // Push A then B into 16 KiB bucket -> LIFO pop must return B then A.
+    |page_run_pool|::recycle_raw(@mutable pool, move run_16k_a);
+    |page_run_pool|::recycle_raw(@mutable pool, move run_16k_b);
+    |page_run_pool|::recycle_raw(@mutable pool, move run_64k);
+    |page_run_pool|::recycle_raw(@mutable pool, move run_512k);
+
+    let pooled_now: |page_run_pool|::PoolStats = |page_run_pool|::stats(@pool);
+    require(pooled_now.pooled_runs == 4u64);
+    require(pooled_now.pooled_bytes == 16384u64 + 16384u64 + 65536u64 + 524288u64);
+
+    let popped_1: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket> = acquire_raw_or_trap(
+        @mutable pool,
+        9000u64
+    );
+    let popped_2: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket> = acquire_raw_or_trap(
+        @mutable pool,
+        9000u64
+    );
+    let popped_64k: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket> = acquire_raw_or_trap(
+        @mutable pool,
+        65536u64
+    );
+    let popped_512k: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket> = acquire_raw_or_trap(
+        @mutable pool,
+        524288u64
+    );
+
+    require((popped_1.base as u64) == base_b);
+    require((popped_2.base as u64) == base_a);
+    require((popped_64k.base as u64) == base_64k);
+    require((popped_512k.base as u64) == base_512k);
+
+    |page_run_pool|::recycle_raw(@mutable pool, move popped_1);
+    |page_run_pool|::recycle_raw(@mutable pool, move popped_2);
+    |page_run_pool|::recycle_raw(@mutable pool, move popped_64k);
+    |page_run_pool|::recycle_raw(@mutable pool, move popped_512k);
+
+    // Drain unmaps all cached runs and leaves the pool usable afterwards.
+    |page_run_pool|::drain(@mutable pool);
+    let after_drain: |page_run_pool|::PoolStats = |page_run_pool|::stats(@pool);
+    require(after_drain.pooled_bytes == 0u64);
+    require(after_drain.pooled_runs == 0u64);
+
+    let post_drain: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket> = acquire_raw_or_trap(
+        @mutable pool,
+        4096u64
+    );
+    |page_run_pool|::recycle_raw(@mutable pool, move post_drain);
+    require(|page_run_pool|::stats(@pool).pooled_runs == 1u64);
+
+    |page_run_pool|::release(move pool);
+}
+
+// Negative / boundary: max_pooled_bytes cap, zero-cap pool, oversized runs,
+// non-power-of-two runs, and bucket-full eviction all unmap without leaking.
+machine test_bounds_eviction_and_negative_inputs()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // 1. Strict max_pooled_bytes cap (8 KiB): fits two 4 KiB runs, evicts 3rd 4 KiB and 16 KiB.
+    mutable capped_pool: |page_run_pool|::PageRunPool = |page_run_pool|::create(8192u64);
+    let c1: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket> = acquire_raw_or_trap(
+        @mutable capped_pool,
+        4096u64
+    );
+    let c2: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket> = acquire_raw_or_trap(
+        @mutable capped_pool,
+        4096u64
+    );
+    let c3: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket> = acquire_raw_or_trap(
+        @mutable capped_pool,
+        4096u64
+    );
+    let c16: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket> = acquire_raw_or_trap(
+        @mutable capped_pool,
+        16384u64
+    );
+
+    |page_run_pool|::recycle_raw(@mutable capped_pool, move c1);
+    |page_run_pool|::recycle_raw(@mutable capped_pool, move c2);
+    |page_run_pool|::recycle_raw(@mutable capped_pool, move c3);
+    |page_run_pool|::recycle_raw(@mutable capped_pool, move c16);
+
+    let cap_stats: |page_run_pool|::PoolStats = |page_run_pool|::stats(@capped_pool);
+    require(cap_stats.pooled_bytes == 8192u64);
+    require(cap_stats.pooled_runs == 2u64);
+    require(cap_stats.recycled == 2u64);
+    require(cap_stats.evicted == 2u64);
+    |page_run_pool|::release(move capped_pool);
+
+    // 2. Zero-cap pool never retains any run.
+    mutable zero_pool: |page_run_pool|::PageRunPool = |page_run_pool|::create(0u64);
+    let z1: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket> = acquire_raw_or_trap(
+        @mutable zero_pool,
+        4096u64
+    );
+    |page_run_pool|::recycle_raw(@mutable zero_pool, move z1);
+    let zero_stats: |page_run_pool|::PoolStats = |page_run_pool|::stats(@zero_pool);
+    require(zero_stats.pooled_bytes == 0u64);
+    require(zero_stats.pooled_runs == 0u64);
+    require(zero_stats.evicted == 1u64);
+    |page_run_pool|::release(move zero_pool);
+
+    // 3. Bucket-full eviction (9 runs in 8-slot 4 KiB bucket -> 8 pooled, 1 evicted).
+    mutable bucket_pool: |page_run_pool|::PageRunPool = |page_run_pool|::create_default();
+    let r0: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket> = acquire_raw_or_trap(
+        @mutable bucket_pool,
+        4096u64
+    );
+    let r1: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket> = acquire_raw_or_trap(
+        @mutable bucket_pool,
+        4096u64
+    );
+    let r2: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket> = acquire_raw_or_trap(
+        @mutable bucket_pool,
+        4096u64
+    );
+    let r3: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket> = acquire_raw_or_trap(
+        @mutable bucket_pool,
+        4096u64
+    );
+    let r4: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket> = acquire_raw_or_trap(
+        @mutable bucket_pool,
+        4096u64
+    );
+    let r5: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket> = acquire_raw_or_trap(
+        @mutable bucket_pool,
+        4096u64
+    );
+    let r6: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket> = acquire_raw_or_trap(
+        @mutable bucket_pool,
+        4096u64
+    );
+    let r7: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket> = acquire_raw_or_trap(
+        @mutable bucket_pool,
+        4096u64
+    );
+    let r8: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket> = acquire_raw_or_trap(
+        @mutable bucket_pool,
+        4096u64
+    );
+    |page_run_pool|::recycle_raw(@mutable bucket_pool, move r0);
+    |page_run_pool|::recycle_raw(@mutable bucket_pool, move r1);
+    |page_run_pool|::recycle_raw(@mutable bucket_pool, move r2);
+    |page_run_pool|::recycle_raw(@mutable bucket_pool, move r3);
+    |page_run_pool|::recycle_raw(@mutable bucket_pool, move r4);
+    |page_run_pool|::recycle_raw(@mutable bucket_pool, move r5);
+    |page_run_pool|::recycle_raw(@mutable bucket_pool, move r6);
+    |page_run_pool|::recycle_raw(@mutable bucket_pool, move r7);
+    |page_run_pool|::recycle_raw(@mutable bucket_pool, move r8);
+
+    let full_stats: |page_run_pool|::PoolStats = |page_run_pool|::stats(@bucket_pool);
+    require(full_stats.pooled_runs == 8u64);
+    require(full_stats.pooled_bytes == 32768u64);
+    require(full_stats.recycled == 8u64);
+    require(full_stats.evicted == 1u64);
+
+    // 4. Oversized (> 2 MiB) run bypasses pool cleanly on acquire and recycle.
+    let huge_run: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket> = acquire_raw_or_trap(
+        @mutable bucket_pool,
+        3145728u64
+    );
+    require(huge_run.length >= 3145728u64);
+    |page_run_pool|::recycle_raw(@mutable bucket_pool, move huge_run);
+    require(|page_run_pool|::stats(@bucket_pool).evicted == 2u64);
+    require(|page_run_pool|::stats(@bucket_pool).pooled_runs == 8u64);
+
+    // 5. Non-power-of-two raw OS mapping (12288 bytes) is immediately unmapped, never mis-bucketed.
+    let odd_mapping: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::ZeroFilled, |virtual_memory|::OsPageTicket> = match |virtual_memory|::VirtualMemoryHost::try_allocate(12288u64) {
+        |virtual_memory|::VirtualMemoryResult::Ok { mapping } -> move mapping,
+        |virtual_memory|::VirtualMemoryResult::Failed { code as _ } -> {
+            |page_run_pool|::release(move bucket_pool);
+            crash Trap;
+        }
+    };
+    |page_run_pool|::recycle_raw(@mutable bucket_pool, |virtual_memory|::forget_zeroed(move odd_mapping));
+    require(|page_run_pool|::stats(@bucket_pool).evicted == 3u64);
+    require(|page_run_pool|::stats(@bucket_pool).pooled_runs == 8u64);
+
+    // 6. Fail-closed invalid / overflow requests and zero-length PageBuffer retirement.
+    let zero_raw_failed: bool8 = match |page_run_pool|::acquire_raw(@mutable bucket_pool, 0u64) {
+        |page_run_pool|::RawRunOutcome::Failed { code as _ } -> true,
+        |page_run_pool|::RawRunOutcome::Ready { storage } -> {
+            |page_run_pool|::recycle_raw(@mutable bucket_pool, move storage);
+            false
+        }
+    };
+    require(zero_raw_failed);
+
+    let zero_typed_failed: bool8 = match |page_run_pool|::acquire_zeroed::<u64>(@mutable bucket_pool, 0u64) {
+        |pages|::ZeroedAllocation::Failed -> true,
+        |pages|::ZeroedAllocation::Ready { storage } -> {
+            |page_run_pool|::recycle_plain::<u64>(@mutable bucket_pool, move storage);
+            false
+        }
+    };
+    require(zero_typed_failed);
+
+    let overflow_typed_failed: bool8 = match |page_run_pool|::acquire_zeroed::<u64>(@mutable bucket_pool, MAX_U64) {
+        |pages|::ZeroedAllocation::Failed -> true,
+        |pages|::ZeroedAllocation::Ready { storage } -> {
+            |page_run_pool|::recycle_plain::<u64>(@mutable bucket_pool, move storage);
+            false
+        }
+    };
+    require(overflow_typed_failed);
+
+    let empty_buf: |pages|::PageBuffer<u64> = match |pages|::allocate_empty_zeroed::<u64>() {
+        |pages|::ZeroedAllocation::Ready { storage } -> move storage,
+        |pages|::ZeroedAllocation::Failed -> {
+            |page_run_pool|::release(move bucket_pool);
+            crash Trap;
+        }
+    };
+    |page_run_pool|::recycle_plain::<u64>(@mutable bucket_pool, move empty_buf);
+    require(|page_run_pool|::stats(@bucket_pool).pooled_runs == 8u64);
+
+    |page_run_pool|::release(move bucket_pool);
+}
+
+public machine run_page_run_pool_tests()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    test_raw_exact_reuse();
+    test_cross_type_zeroed_reuse();
+    test_dynamic_buffer_pooling();
+    test_size_classes_lifo_and_drain();
+    test_bounds_eviction_and_negative_inputs();
+}
