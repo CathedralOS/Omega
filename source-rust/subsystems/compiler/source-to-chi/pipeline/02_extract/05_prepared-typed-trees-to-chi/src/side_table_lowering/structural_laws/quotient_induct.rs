@@ -760,6 +760,7 @@ struct Lowerer<'a, 'syntax> {
     predicates: Vec<(u32, u32)>,
     theorem_statements: Vec<(u32, Vec<u32>)>,
     active_records: Vec<u32>,
+    active_functions: Vec<u32>,
     active_theorems: Vec<u32>,
     licensed_function_count: usize,
     pending_record_proofs: Vec<TermHandle>,
@@ -782,6 +783,7 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
             predicates: Vec::new(),
             theorem_statements: Vec::new(),
             active_records: Vec::new(),
+            active_functions: Vec::new(),
             active_theorems: Vec::new(),
             licensed_function_count: 0,
             pending_record_proofs: Vec::new(),
@@ -1859,6 +1861,9 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
         if let Some(&(_, decl)) = self.functions.iter().find(|(s, _)| *s == sym) {
             return Ok(Some(decl));
         }
+        if self.active_functions.contains(&sym) {
+            return Ok(None);
+        }
         let handle = SymbolHandle::from_parts(sym, 1);
         let syntax = self.context.syntax;
         let Some(item_h) = self.context.item_for_symbol(sym) else {
@@ -1920,6 +1925,7 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
         }
         let saved_rec = self.active_recursion.take();
         let saved_fields = std::mem::take(&mut self.saved_fields);
+        self.active_functions.push(sym);
         let result = self.ensure_function_body(
             sym,
             handle,
@@ -1934,6 +1940,7 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
             &param_domains,
             &param_names,
         );
+        self.active_functions.pop();
         self.active_recursion = saved_rec;
         self.saved_fields = saved_fields;
         result
@@ -1993,6 +2000,7 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
         }
         if let Some((full_term, cases)) = self.lower_plain_data_recursive_function(
             sym,
+            machine,
             state,
             param_infos,
             param_syms,
@@ -2162,10 +2170,95 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
         Ok(Some(decl))
     }
 
+    fn lower_nested_transition_arm(
+        &mut self,
+        enclosing_machine: &'syntax Machine,
+        target_expr: ExpressionHandle,
+        branch_env: &[(&'syntax str, TermHandle)],
+    ) -> Checked<Option<TermHandle>> {
+        let syntax = self.context.syntax;
+        let Some(call) = syntax.expressions.call_if_present(target_expr) else {
+            return Ok(None);
+        };
+        let nested_callee_name = if !call.target.as_str(syntax).is_empty() {
+            call.target.as_str(syntax)
+        } else if call.callee.is_valid()
+            && let ExpressionNode::Name { members, .. } = syntax.expressions.expression(call.callee)
+            && let [ident] = syntax.expressions.identifier_path_members(*members)
+        {
+            ident.as_str(syntax)
+        } else {
+            ""
+        };
+        if nested_callee_name.is_empty() {
+            return Ok(None);
+        }
+        let Some(nested_machine) = enclosing_machine
+            .nested_machines
+            .handles()
+            .filter_map(|item_handle| match syntax.items.item(item_handle) {
+                Item::Machine(nested) => Some(nested),
+                _ => None,
+            })
+            .find(|nested| nested.name.as_str(syntax) == nested_callee_name)
+        else {
+            return Ok(None);
+        };
+        if !nested_machine.nested_machines.is_empty() {
+            return Ok(None);
+        }
+        let Some(nested_state) = entry(syntax, nested_machine) else {
+            return Ok(None);
+        };
+        let nested_params = syntax.items.state_parameters(nested_state.parameters);
+        let call_args = syntax.expressions.expression_handles(call.arguments);
+        if nested_params.len() != call_args.len() {
+            return Ok(None);
+        }
+        let mut nested_env: Vec<(&'syntax str, TermHandle)> =
+            Vec::with_capacity(nested_params.len());
+        for (&param_handle, &arg_expr) in nested_params.iter().zip(call_args.iter()) {
+            let param = syntax.items.state_parameter(param_handle);
+            let Some(arg_term) = self.lower_expr(arg_expr, branch_env)? else {
+                return Ok(None);
+            };
+            nested_env.push((param.name.as_str(syntax), arg_term));
+        }
+        let nested_stmts = syntax.items.statements(nested_state.statements);
+        let Some((&last_stmt, leading_stmts)) = nested_stmts.split_last() else {
+            return Ok(None);
+        };
+        for &leading_stmt in leading_stmts {
+            match syntax.statements.statement(leading_stmt) {
+                StatementNode::LocalData(local_handle) => {
+                    let local = syntax.statements.local_data(*local_handle);
+                    if !local.initial_value.is_valid() {
+                        return Ok(None);
+                    }
+                    let Some(value_term) = self.lower_expr(local.initial_value, &nested_env)?
+                    else {
+                        return Ok(None);
+                    };
+                    nested_env.push((local.name.as_str(syntax), value_term));
+                }
+                StatementNode::Call(_)
+                | StatementNode::Expression(_)
+                | StatementNode::Assignment(_)
+                | StatementNode::ProofOutputBindingStatement(_) => {}
+                _ => return Ok(None),
+            }
+        }
+        let Some(tail_expr) = statement_expression(syntax, last_stmt) else {
+            return Ok(None);
+        };
+        self.lower_expr(tail_expr, &nested_env)
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn lower_plain_data_recursive_function(
         &mut self,
         sym: u32,
+        machine: &'syntax Machine,
         state: &'syntax State,
         param_infos: &[TypeInfo],
         param_syms: &[Option<u32>],
@@ -2317,7 +2410,11 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
                 recursive_fields,
             });
             let prev_saved = std::mem::replace(&mut self.saved_fields, case_saved_fields);
-            let lowered_branch = self.lower_expr(target_expr, &branch_env);
+            let lowered_branch =
+                match self.lower_nested_transition_arm(machine, target_expr, &branch_env)? {
+                    Some(inlined) => Ok(Some(inlined)),
+                    None => self.lower_expr(target_expr, &branch_env),
+                };
             self.active_recursion = prev_rec;
             self.saved_fields = prev_saved;
             let Some(mut branch_body) = lowered_branch? else {

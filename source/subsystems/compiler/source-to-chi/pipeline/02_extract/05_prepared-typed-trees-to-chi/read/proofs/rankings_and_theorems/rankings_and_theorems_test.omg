@@ -2449,3 +2449,40 @@ public machine test_pass2_non_recursive_variant_carrier_routing()
         ensures_identity_over_non_recursive_variant: false
     }));
 }
+
+public machine test_pass2_function_lowering_cycle_and_nested_arm_inlining()
+    satisfies Stage05RankingsAndTheoremsTests::run
+    crashes? Trap
+{
+    // Positive: Single-level nested transition arm with matching arity inlines under active recursion.
+    assert_true(|rankings_and_theorems|::admit_pass2_function_lowering(|quotient_relations|::Pass2FunctionLoweringInput {
+        is_already_active_function: false,
+        is_nested_transition_arm_of_enclosing: true,
+        nested_arm_has_inner_nested_machines: false,
+        nested_arm_arity_matches: true
+    }) == |quotient_relations|::PASS2_FN_INLINE_NESTED_ARM);
+
+    // Positive: Non-nested helper uses standard function lowering.
+    assert_true(|rankings_and_theorems|::admit_pass2_function_lowering(|quotient_relations|::Pass2FunctionLoweringInput {
+        is_already_active_function: false,
+        is_nested_transition_arm_of_enclosing: false,
+        nested_arm_has_inner_nested_machines: false,
+        nested_arm_arity_matches: true
+    }) == |quotient_relations|::PASS2_FN_LOWER_STANDARD);
+
+    // Fail-closed: Nested arm containing deeper nested machines falls back instead of partial inlining.
+    assert_true(|rankings_and_theorems|::admit_pass2_function_lowering(|quotient_relations|::Pass2FunctionLoweringInput {
+        is_already_active_function: false,
+        is_nested_transition_arm_of_enclosing: true,
+        nested_arm_has_inner_nested_machines: true,
+        nested_arm_arity_matches: true
+    }) == |quotient_relations|::PASS2_FN_LOWER_STANDARD);
+
+    // Fail-closed: Re-entrant cycle in Pass-2 function lowering refuses cleanly instead of recursing infinitely.
+    assert_true(|rankings_and_theorems|::admit_pass2_function_lowering(|quotient_relations|::Pass2FunctionLoweringInput {
+        is_already_active_function: true,
+        is_nested_transition_arm_of_enclosing: false,
+        nested_arm_has_inner_nested_machines: false,
+        nested_arm_arity_matches: true
+    }) == |quotient_relations|::PASS2_FN_REFUSE_CYCLE);
+}

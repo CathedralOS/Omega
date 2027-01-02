@@ -1763,3 +1763,124 @@ public machine nat_mod4_add_hom(left: |nat|::Nat, right: |nat|::Nat)
     );
     assert!(!accepted && report.contains("cannot prove"), "{report}");
 }
+
+#[test]
+fn pass2_recursive_transition_nested_arm_and_refusal() {
+    const VALID: &str = r#"use {omega}/language/core/math/nat.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
+
+public data PrimePiece {
+    case Sphere;
+    case Quotient(order: |nat|::Nat);
+}
+
+public data ComponentList {
+    case Empty;
+    case Cons(head: PrimePiece, tail: ComponentList);
+}
+
+machine piece_weight(piece: PrimePiece) -> |nat|::Nat {
+    transition piece {
+        PrimePiece::Sphere -> sphere_case(),
+        PrimePiece::Quotient { order } -> quotient_case()
+    }
+
+    machine sphere_case() -> |nat|::Nat {
+        |nat|::Nat::Zero
+    }
+
+    machine quotient_case() -> |nat|::Nat {
+        |nat|::Nat::Succ { prev: |nat|::Nat::Zero }
+    }
+}
+
+public machine component_count(list: ComponentList) -> |nat|::Nat
+    terminates by list
+{
+    transition list {
+        ComponentList::Empty -> empty_case(),
+        ComponentList::Cons { head, tail } -> cons_case(head, tail)
+    }
+
+    machine empty_case() -> |nat|::Nat {
+        |nat|::Nat::Zero
+    }
+
+    machine cons_case(head: PrimePiece, tail: ComponentList) -> |nat|::Nat {
+        |nat|::add(piece_weight(head), component_count(tail))
+    }
+}
+
+public machine component_concat(left: ComponentList, right: ComponentList) -> ComponentList
+    terminates by left
+{
+    transition left {
+        ComponentList::Empty -> empty_case(right),
+        ComponentList::Cons { head, tail } -> cons_case(head, tail, right)
+    }
+
+    machine empty_case(right: ComponentList) -> ComponentList {
+        right
+    }
+
+    machine cons_case(head: PrimePiece, tail: ComponentList, right: ComponentList) -> ComponentList {
+        ComponentList::Cons { head: head, tail: component_concat(tail, right) }
+    }
+}
+
+public machine sphere_unit_count(rest: ComponentList)
+    ensures |proof|::Identity::<|nat|::Nat>(
+        component_count(ComponentList::Cons { head: PrimePiece::Sphere, tail: rest }),
+        component_count(rest)
+    )
+{
+}
+
+public machine concat_count_additive(left: ComponentList, right: ComponentList)
+    terminates by left
+    ensures |proof|::Identity::<|nat|::Nat>(
+        component_count(component_concat(left, right)),
+        |nat|::add(component_count(left), component_count(right))
+    )
+{
+    transition left {
+        ComponentList::Empty -> empty_case(),
+        ComponentList::Cons { head, tail } -> cons_case(head, tail, right)
+    }
+
+    machine empty_case() {}
+
+    machine cons_case(head: PrimePiece, tail: ComponentList, right: ComponentList) {
+        concat_count_additive(tail, right);
+        |nat|::add_assoc(piece_weight(head), component_count(tail), component_count(right));
+    }
+}
+"#;
+    let (accepted, report) = project::check(
+        "pass2_recursive_transition_nested_arm_valid",
+        &[("main.omg", VALID)],
+        &["--check", "--verify", "main.omg"],
+    );
+    assert!(accepted, "{report}");
+
+    // Fail-closed: omitting the inductive hypothesis must be refused by Stage 06.
+    let missing_ih = VALID.replace("        concat_count_additive(tail, right);\n", "");
+    let (accepted, report) = project::check(
+        "pass2_recursive_transition_nested_arm_missing_ih",
+        &[("main.omg", &missing_ih)],
+        &["--check", "--verify", "main.omg"],
+    );
+    assert!(!accepted && report.contains("cannot prove"), "{report}");
+
+    // Fail-closed: a false unit claim on a non-zero variant must be refused.
+    let bogus_unit = VALID.replace(
+        "head: PrimePiece::Sphere, tail: rest",
+        "head: PrimePiece::Quotient { order: |nat|::Nat::Zero }, tail: rest",
+    );
+    let (accepted, report) = project::check(
+        "pass2_recursive_transition_nested_arm_bogus_unit",
+        &[("main.omg", &bogus_unit)],
+        &["--check", "--verify", "main.omg"],
+    );
+    assert!(!accepted && report.contains("cannot prove"), "{report}");
+}
