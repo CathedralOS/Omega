@@ -1101,7 +1101,9 @@ machine subject(
 machine handle_is_valid(
     table: @|values|::ExpressionTable,
     handle: |spans|::PageHandle
-) -> bool8 {
+) -> bool8
+    ensures !result || handle.arena_index > 0u32
+{
     handle.arena_index > 0u32 && (handle.arena_index as u64) <= table.nodes.length && (handle.arena_index as u64) <= table.spans.length
 }
 
@@ -1348,7 +1350,9 @@ machine parse_fact(
     page: @mutable |syntax|::ClausePage,
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |references|::Stack
-) -> Result {
+) -> Result
+    crashes? Trap
+{
     let outcome: Result = match subject((owner in FactOwner::DefaultDomain) || (owner in FactOwner::Domain), source, stream, cursor, generation, table, stack) {
         |expr_state|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
         |expr_state|::ExpressionResult::Expected { code, site } -> Result::Expected { code: code, site: site },
