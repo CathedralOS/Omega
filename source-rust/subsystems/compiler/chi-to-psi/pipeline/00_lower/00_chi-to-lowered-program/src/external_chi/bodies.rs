@@ -2678,14 +2678,8 @@ impl MachineBodyBuilder<'_> {
                         )),
                         Expression::new(ExpressionKind::Slot(true_slot), Some(true_vt), source),
                     );
-                    let arm_false = (
-                        Selector::Value(Expression::new(
-                            ExpressionKind::Boolean(false),
-                            cond_vt,
-                            source,
-                        )),
-                        Expression::new(ExpressionKind::Slot(false_slot), Some(false_vt), source),
-                    );
+                    let default_false =
+                        Expression::new(ExpressionKind::Slot(false_slot), Some(false_vt), source);
                     return Ok((
                         Expression::new(
                             ExpressionKind::Match {
@@ -2693,8 +2687,8 @@ impl MachineBodyBuilder<'_> {
                                     capture,
                                     value: cond_expr,
                                 }]),
-                                arms: Arc::from([arm_true, arm_false]),
-                                default: None,
+                                arms: Arc::from([arm_true]),
+                                default: Some(Arc::new(default_false)),
                             },
                             self.types.value_type(res_ty),
                             source,
