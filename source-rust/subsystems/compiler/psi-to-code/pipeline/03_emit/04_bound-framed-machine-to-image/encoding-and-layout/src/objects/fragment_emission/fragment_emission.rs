@@ -348,6 +348,7 @@ pub(super) fn emit_functions(
                 &frame,
                 program.context.contracts.aarch64_disabled_features(),
                 frame_layout.and_then(|layout| layout.aarch64_dit_save_offset_bytes),
+                function.payloads.has_secret_registers(),
             )?;
         }
         let pcc_witness = crate::pcc_witness::capture_function_witness(

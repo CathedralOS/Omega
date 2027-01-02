@@ -758,6 +758,7 @@ impl PreparedEmissionSession {
                 &applied_frame,
                 self.contracts.aarch64_disabled_features(),
                 frame_layout.aarch64_dit_save_offset_bytes,
+                selected.payloads.has_secret_registers(),
             )
             .map_err(|error| Ok(StreamedEmissionError::Layout(error)))?;
         }

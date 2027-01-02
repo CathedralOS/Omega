@@ -1,5 +1,6 @@
 use model/data_oblivious.omg as model;
 use {backend_target}/data_oblivious.omg as timing;
+use {backend_target}/timing_state.omg;
 
 public trait TimingTests {
     machine run()
@@ -111,4 +112,23 @@ public machine test_x86_64_operand_twins()
     expect(|model|::check_x86_64_doit_instruction(|timing|::TimingForm::Load, output, false), 0u32);
     expect(|model|::check_x86_64_doit_instruction(|timing|::TimingForm::SignedDivide, output, false), 313u32);
     expect(|model|::check_x86_64_doit_instruction(|timing|::TimingForm::UnsignedDivide, output, false), 313u32);
+}
+
+public machine test_x86_64_doit_evidence_twins()
+    satisfies TimingTests::run
+    crashes? Trap
+{
+    let secret_op: |timing|::SecretOperands = |timing|::SecretOperands { left: true, .. };
+    let public_op: |timing|::SecretOperands = |timing|::SecretOperands { .. };
+    let empty_ev: |timing_state|::TimingFeatureEvidence = |timing_state|::evidence_empty();
+    let doitm_ev: |timing_state|::TimingFeatureEvidence = |timing_state|::evidence_x86_doitm_admitted();
+    let isa_ev: |timing_state|::TimingFeatureEvidence = |timing_state|::TimingFeatureEvidence { x86_unconditional_isa_guarantee: true, .. };
+    // Public operations remain admitted even without x86-64 timing evidence.
+    expect(|model|::check_x86_64_doit_with_evidence(|timing|::TimingForm::Add, public_op, false, empty_ev), 0u32);
+    // Secret operations fail closed (316 = MissingTimingFeature) without DOITM or unconditional ISA evidence.
+    expect(|model|::check_x86_64_doit_with_evidence(|timing|::TimingForm::Add, secret_op, false, empty_ev), 316u32);
+    // Admitted DOITM or unconditional ISA evidence admits DOIT-safe secret ops while still rejecting forbidden ops.
+    expect(|model|::check_x86_64_doit_with_evidence(|timing|::TimingForm::Add, secret_op, false, doitm_ev), 0u32);
+    expect(|model|::check_x86_64_doit_with_evidence(|timing|::TimingForm::Add, secret_op, false, isa_ev), 0u32);
+    expect(|model|::check_x86_64_doit_with_evidence(|timing|::TimingForm::SignedDivide, secret_op, false, doitm_ev), 313u32);
 }

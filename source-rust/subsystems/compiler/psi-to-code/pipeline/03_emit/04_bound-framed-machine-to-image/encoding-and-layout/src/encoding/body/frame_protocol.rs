@@ -155,6 +155,7 @@ pub(crate) fn verify_final_aarch64_timing_state(
     applied_frame: &machine_code::FunctionAppliedFrameProtocol,
     aarch64_disabled_features: target::Aarch64FeatureSet,
     dit_save_offset_bytes: Option<u64>,
+    has_secret_registers: bool,
 ) -> Result<(), crate::FunctionTextLayoutError> {
     use crate::FunctionTextLayoutError;
     use machine_code::{FunctionFragmentControlProvenance as Control, ResolvedBranchEvidence};
@@ -207,6 +208,13 @@ pub(crate) fn verify_final_aarch64_timing_state(
     }
 
     if !has_dit_op && dit_save_offset_bytes.is_none() {
+        if has_secret_registers {
+            return Err(FunctionTextLayoutError::InvalidAarch64TimingState {
+                machine,
+                offset: 0,
+                detail: "secret AArch64 function lacks required DIT timing-state protection in final emitted code",
+            });
+        }
         return Ok(());
     }
 
@@ -823,13 +831,26 @@ pub(crate) fn verify_final_aarch64_timing_state(
 
         for succ_idx in successors {
             if let Some(existing) = &entry_states[succ_idx] {
-                existing.tracker.join(&state.tracker).map_err(|_| {
+                let joined_tracker = existing.tracker.join(&state.tracker).map_err(|_| {
                     FunctionTextLayoutError::InvalidAarch64TimingState {
                         machine,
                         offset: fragment.blocks[succ_idx].offset,
                         detail: "AArch64 control-flow join has mismatched DIT timing state in final emitted code",
                     }
                 })?;
+                let joined_live_saves: Vec<SaveCarrier> = existing
+                    .live_saves
+                    .iter()
+                    .copied()
+                    .filter(|carrier| state.live_saves.contains(carrier))
+                    .collect();
+                if joined_tracker != existing.tracker || joined_live_saves != existing.live_saves {
+                    entry_states[succ_idx] = Some(FinalTimingState {
+                        tracker: joined_tracker,
+                        live_saves: joined_live_saves,
+                    });
+                    worklist.push_back(succ_idx);
+                }
             } else {
                 entry_states[succ_idx] = Some(state.clone());
                 worklist.push_back(succ_idx);
@@ -1043,6 +1064,7 @@ mod final_timing_state_tests {
                 &frame,
                 Aarch64FeatureSet::EMPTY,
                 Some(u64::from(dit_offset)),
+                true,
             )
             .expect("canonical automatic DIT frame must pass final verifier");
         }
@@ -1079,7 +1101,7 @@ mod final_timing_state_tests {
             ],
             &[],
         );
-        verify_final_aarch64_timing_state(&frag, &frame, Aarch64FeatureSet::EMPTY, None)
+        verify_final_aarch64_timing_state(&frag, &frame, Aarch64FeatureSet::EMPTY, None, false)
             .expect("valid explicit nested DIT with move and stack spill/reload must pass");
     }
 
@@ -1093,6 +1115,35 @@ mod final_timing_state_tests {
         let msr_x9 = isa_aarch64::MSR_DIT_REG_BASE | 9;
         let movz_x9_0 = 0xd280_0009u32;
 
+        // 0. Stripped DIT frame on a secret AArch64 function must fail closed.
+        let (stripped_frag, stripped_frame) = build_single_block_fragment(
+            &[],
+            vec![
+                (vec![movz_x9_0], Control::None),
+                (vec![ret_word], ret_ctrl.clone()),
+            ],
+            &[],
+        );
+        assert!(
+            verify_final_aarch64_timing_state(
+                &stripped_frag,
+                &stripped_frame,
+                Aarch64FeatureSet::EMPTY,
+                None,
+                true,
+            )
+            .is_err(),
+            "secret AArch64 function without DIT protection must fail closed"
+        );
+        verify_final_aarch64_timing_state(
+            &stripped_frag,
+            &stripped_frame,
+            Aarch64FeatureSet::EMPTY,
+            None,
+            false,
+        )
+        .expect("public AArch64 function without DIT ops remains admitted");
+
         // 1. Forbidden `msr DIT, #0`.
         let (frag, frame) = build_single_block_fragment(
             &[],
@@ -1103,7 +1154,7 @@ mod final_timing_state_tests {
             &[],
         );
         assert!(
-            verify_final_aarch64_timing_state(&frag, &frame, Aarch64FeatureSet::EMPTY, None)
+            verify_final_aarch64_timing_state(&frag, &frame, Aarch64FeatureSet::EMPTY, None, false)
                 .is_err()
         );
 
@@ -1130,6 +1181,7 @@ mod final_timing_state_tests {
                 &valid_frame,
                 Aarch64FeatureSet::EMPTY.with(Aarch64TargetFeature::Dit),
                 None,
+                false,
             )
             .is_err()
         );
@@ -1139,6 +1191,7 @@ mod final_timing_state_tests {
                 &valid_frame,
                 Aarch64FeatureSet::EMPTY.with(Aarch64TargetFeature::Sb),
                 None,
+                false,
             )
             .is_err()
         );
@@ -1162,7 +1215,7 @@ mod final_timing_state_tests {
             &[],
         );
         assert!(
-            verify_final_aarch64_timing_state(&frag, &frame, Aarch64FeatureSet::EMPTY, None)
+            verify_final_aarch64_timing_state(&frag, &frame, Aarch64FeatureSet::EMPTY, None, false)
                 .is_err()
         );
 
@@ -1179,7 +1232,7 @@ mod final_timing_state_tests {
             &[],
         );
         assert!(
-            verify_final_aarch64_timing_state(&frag, &frame, Aarch64FeatureSet::EMPTY, None)
+            verify_final_aarch64_timing_state(&frag, &frame, Aarch64FeatureSet::EMPTY, None, false)
                 .is_err()
         );
 
@@ -1205,7 +1258,7 @@ mod final_timing_state_tests {
             &[],
         );
         assert!(
-            verify_final_aarch64_timing_state(&frag, &frame, Aarch64FeatureSet::EMPTY, None)
+            verify_final_aarch64_timing_state(&frag, &frame, Aarch64FeatureSet::EMPTY, None, false)
                 .is_err()
         );
 
@@ -1245,6 +1298,7 @@ mod final_timing_state_tests {
             &frame,
             Aarch64FeatureSet::EMPTY,
             Some(u64::from(dit_slot)),
+            true,
         )
         .expect("DIT-wrapped opaque foreign call must pass final timing-state verification");
 
@@ -1305,11 +1359,11 @@ mod final_timing_state_tests {
                 target_block: b2,
                 target_offset: 24,
                 byte_displacement: 4,
-                decoded_effects: dummy_effects,
+                decoded_effects: Arc::clone(&dummy_effects),
             })),
         );
         let r4 = row(4, 24, &[msr_x9], Control::None, None);
-        let r5 = row(5, 28, &[ret_word], ret_ctrl, None);
+        let r5 = row(5, 28, &[ret_word], ret_ctrl.clone(), None);
         let mut all_bytes = Vec::new();
         for r in [&r0, &r1, &r2, &r3, &r4, &r5] {
             all_bytes.extend_from_slice(&r.bytes);
@@ -1353,8 +1407,113 @@ mod final_timing_state_tests {
                 &join_frame,
                 Aarch64FeatureSet::EMPTY,
                 None,
+                false,
             )
             .is_err()
+        );
+
+        // 7. Diamond CFG fixpoint: block 0 saves DIT in x9, moves a copy to x10, enables+sb,
+        //    and branches to block 2 (x9 still live) or falls through to block 1 (clobbers x9,
+        //    leaving only x10 live) -> jumps to block 2, which restores from x9.
+        //    Re-queuing block 2 after the join intersection must catch the clobbered x9 restore.
+        let mov_x10_x9 = 0xaa09_03eau32;
+        let d0 = row(
+            0,
+            0,
+            &[
+                mrs_x9,
+                mov_x10_x9,
+                isa_aarch64::MSR_DIT_IMM1,
+                isa_aarch64::SB_BARRIER,
+            ],
+            Control::None,
+            None,
+        );
+        let d1 = row(
+            1,
+            16,
+            &[0x5400_0040],
+            Control::ConditionalBranch {
+                predicate: ResolvedConditionalBranchPredicate::ZeroV1,
+                when_taken: dummy_succ(b2, SelectedSuccessorRole::Semantic),
+                when_fallthrough: dummy_succ(b1, SelectedSuccessorRole::Semantic),
+            },
+            Some(ResolvedBranchEvidence::Conditional(
+                ResolvedConditionalBranchEvidence {
+                    predicate: ResolvedConditionalBranchPredicate::ZeroV1,
+                    source_block: b0,
+                    when_taken_edge: Some(EdgeId::new(1).unwrap()),
+                    when_taken_block: b2,
+                    when_taken_offset: 28,
+                    when_fallthrough_edge: Some(EdgeId::new(2).unwrap()),
+                    when_fallthrough_block: b1,
+                    when_fallthrough_offset: 20,
+                    byte_displacement: 12,
+                    decoded_register_reads: Arc::from([]),
+                    decoded_effects: Arc::clone(&dummy_effects),
+                },
+            )),
+        );
+        let d2 = row(2, 20, &[movz_x9_0], Control::None, None);
+        let d3 = row(
+            3,
+            24,
+            &[0x1400_0001],
+            Control::Jump {
+                successor: dummy_succ(b2, SelectedSuccessorRole::Semantic),
+            },
+            Some(ResolvedBranchEvidence::Jump(ResolvedJumpEvidence {
+                source_block: b1,
+                target_edge: Some(EdgeId::new(3).unwrap()),
+                target_block: b2,
+                target_offset: 28,
+                byte_displacement: 4,
+                decoded_effects: dummy_effects,
+            })),
+        );
+        let d4 = row(4, 28, &[msr_x9], Control::None, None);
+        let d5 = row(5, 32, &[ret_word], ret_ctrl, None);
+        let mut diamond_bytes = Vec::new();
+        for r in [&d0, &d1, &d2, &d3, &d4, &d5] {
+            diamond_bytes.extend_from_slice(&r.bytes);
+        }
+        let diamond_frag = FunctionFragment {
+            machine,
+            attachment: None,
+            provenance: dummy_provenance(),
+            byte_count: diamond_bytes.len() as u64,
+            bytes: diamond_bytes,
+            blocks: vec![
+                FunctionFragmentBlockSpan {
+                    block: b0,
+                    offset: 0,
+                    byte_count: 20,
+                    instructions: vec![d0, d1],
+                },
+                FunctionFragmentBlockSpan {
+                    block: b1,
+                    offset: 20,
+                    byte_count: 8,
+                    instructions: vec![d2, d3],
+                },
+                FunctionFragmentBlockSpan {
+                    block: b2,
+                    offset: 28,
+                    byte_count: 8,
+                    instructions: vec![d4, d5],
+                },
+            ],
+        };
+        assert!(
+            verify_final_aarch64_timing_state(
+                &diamond_frag,
+                &join_frame,
+                Aarch64FeatureSet::EMPTY,
+                None,
+                false,
+            )
+            .is_err(),
+            "diamond CFG join that narrows live saves must re-verify successor and reject clobbered restore"
         );
     }
 }

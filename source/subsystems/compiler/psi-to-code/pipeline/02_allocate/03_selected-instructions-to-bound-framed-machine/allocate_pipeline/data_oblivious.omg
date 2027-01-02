@@ -526,8 +526,8 @@ public machine verify_selected_function_data_oblivious_with_features(
                         false -> {
                             match aarch64_dit_guaranteed && aarch64_sb_guaranteed {
                                 false -> FeatureAdmission {
-                                        status: |bound|::ALLOC_OK,
-                                        site: 0u64,
+                                        status: missing_feature,
+                                        site: function.machine_id,
                                         aarch64_dit_protection: false
                                     },
                                 true -> {

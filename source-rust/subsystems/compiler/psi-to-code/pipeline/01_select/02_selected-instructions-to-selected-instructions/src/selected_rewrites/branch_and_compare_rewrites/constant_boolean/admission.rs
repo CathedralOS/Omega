@@ -71,7 +71,7 @@ pub(crate) fn admit<'source>(
         return Err(ConstantBooleanError::EffectSurfaceMismatch);
     }
     let function = function_at(plan, function_index, ConstantBooleanError::SourceMismatch)?;
-    if function.payloads.has_secret_registers() {
+    if function.payloads.has_secret_registers() || function.has_explicit_aarch64_timing_ops() {
         return Err(ConstantBooleanError::UnsupportedInstruction);
     }
     let (block_index, materialization_index) =

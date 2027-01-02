@@ -208,6 +208,19 @@ public machine test_data_oblivious_admission()
         @words[..]
     );
     check(dit_only.status == 316u32 && !dit_only.aarch64_dit_protection);
+    let unguarded_runtime: |timing|::FeatureAdmission = |timing|::verify_selected_function_data_oblivious_with_features(
+        bufs.target_arch,
+        false,
+        false,
+        false,
+        false,
+        @bufs.function,
+        @bufs.si_blocks[..],
+        @bufs.si_instructions[..],
+        @bufs.si_terminators[..],
+        @words[..]
+    );
+    check(unguarded_runtime.status == 316u32 && !unguarded_runtime.aarch64_dit_protection);
     bufs.si_instructions[1].opcode = |machine_forms|::OP_CALL_EXTERNAL;
     let ext_blocked: |timing|::FeatureAdmission = |timing|::verify_selected_function_data_oblivious_with_features(
         bufs.target_arch,

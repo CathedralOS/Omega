@@ -1223,6 +1223,8 @@ public data InterpreterState [linear] {
     secret_mode: bool8;
     // Modeled architectural AArch64 `PSTATE.DIT` register image (bit 24 = `1 << 24`).
     aarch64_dit_state: u64;
+    // Active owned DIT nesting depth for checked EnableDit / RestoreDit parity.
+    aarch64_dit_owned_depth: u32;
     writing_storage: bool8;
     all_machines_indexed: bool8;
     // True when the active request site list is strictly sorted by `(machine_id, operation_id)`.
@@ -1829,6 +1831,8 @@ public machine reset_interpreter_state(
     vm.cpu_observations = CpuFeatureObservations::Absent;
     vm.contained = false;
     vm.secret_mode = false;
+    vm.aarch64_dit_state = 0u64;
+    vm.aarch64_dit_owned_depth = 0u32;
     vm.writing_storage = false;
     vm.all_machines_indexed = false;
     vm.calls_strictly_ordered = false;

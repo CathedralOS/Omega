@@ -466,11 +466,29 @@ pub(crate) fn validate_machine(
             } else if let OperationKind::Call { callee, .. }
             | OperationKind::CallUnit { callee, .. }
             | OperationKind::CallStructural { callee, .. }
-            | OperationKind::CallStructuralScalar { callee, .. } = &op.kind
+            | OperationKind::CallStructuralScalar { callee, .. }
+            | OperationKind::CallStructuralWithScalarArguments { callee, .. } = &op.kind
             {
                 if state.active_len != 0 && callee_may_suspend(module, *callee) {
                     return malformed(
                         "suspending call cannot execute while an owned AArch64 DIT interval is open",
+                    );
+                }
+                if state.is_unsynchronized_open() && operation_touches_secret(op, &secret_values) {
+                    return malformed(
+                        "secret-dependent call executed after Aarch64EnableDit before Aarch64SpeculationBarrier",
+                    );
+                }
+                continue;
+            } else if let OperationKind::CallMachine { contract, .. } = &op.kind {
+                let contract_may_suspend = module
+                    .execution
+                    .callables
+                    .contract(*contract)
+                    .is_none_or(|row| row.envelope.suspends);
+                if state.active_len != 0 && contract_may_suspend {
+                    return malformed(
+                        "suspending or unknown indirect machine call cannot execute while an owned AArch64 DIT interval is open",
                     );
                 }
                 if state.is_unsynchronized_open() && operation_touches_secret(op, &secret_values) {
@@ -935,6 +953,138 @@ mod tests {
         assert!(
             validate_machine(&module, &enable_no_read).is_err(),
             "Aarch64EnableDit without live ReadDit must fail closed"
+        );
+
+        // 6. Suspending CallStructuralWithScalarArguments inside open DIT must fail closed.
+        let mut suspending_module = TerminalModule::declarations();
+        let suspending_callee = MachineId::new(9).unwrap();
+        suspending_module.execution.callables.machine_envelopes = vec![None; 9];
+        suspending_module.execution.callables.machine_envelopes[8] =
+            Some(terminal_psi::TerminalMachineEnvelope {
+                machine: suspending_callee,
+                envelope: terminal_psi::TerminalCallableEnvelope {
+                    service_reach: Vec::new(),
+                    invocations: Vec::new(),
+                    suspends: true,
+                    blocks: false,
+                    termination: terminal_psi::TerminalCallableTermination::NotGuaranteed,
+                },
+            });
+        let suspending_struct_call = make_single_block_machine(
+            vec![],
+            vec![
+                make_op(
+                    1,
+                    OperationKind::RegisterAccess {
+                        service: None,
+                        event: RegisterAccessEvent::Aarch64ReadDit,
+                    },
+                    OperationResult::Scalar(val_decl(10, ScalarSecrecy::Public)),
+                ),
+                make_op(
+                    2,
+                    OperationKind::RegisterAccess {
+                        service: None,
+                        event: RegisterAccessEvent::Aarch64EnableDit,
+                    },
+                    OperationResult::Unit,
+                ),
+                make_op(
+                    3,
+                    OperationKind::RegisterAccess {
+                        service: None,
+                        event: RegisterAccessEvent::Aarch64SpeculationBarrier,
+                    },
+                    OperationResult::Unit,
+                ),
+                make_op(
+                    4,
+                    OperationKind::CallStructuralWithScalarArguments {
+                        callee: suspending_callee,
+                        arguments: Default::default(),
+                        erased_arguments: Default::default(),
+                        erased_proof_arguments: Default::default(),
+                        structural_arguments: Default::default(),
+                        claim_transfers: Default::default(),
+                        requirement_obligations: Default::default(),
+                        selected_evidence: Default::default(),
+                        crash_continuations: Default::default(),
+                    },
+                    OperationResult::Unit,
+                ),
+                make_op(
+                    5,
+                    OperationKind::RegisterAccess {
+                        service: None,
+                        event: RegisterAccessEvent::Aarch64RestoreDit { value: save1 },
+                    },
+                    OperationResult::Unit,
+                ),
+            ],
+            ret_unit(),
+        );
+        assert!(
+            validate_machine(&suspending_module, &suspending_struct_call).is_err(),
+            "suspending CallStructuralWithScalarArguments inside open DIT must fail closed"
+        );
+
+        // 7. Indirect CallMachine with unknown/absent contract inside open DIT must fail closed.
+        let indirect_call = make_single_block_machine(
+            vec![],
+            vec![
+                make_op(
+                    1,
+                    OperationKind::RegisterAccess {
+                        service: None,
+                        event: RegisterAccessEvent::Aarch64ReadDit,
+                    },
+                    OperationResult::Scalar(val_decl(10, ScalarSecrecy::Public)),
+                ),
+                make_op(
+                    2,
+                    OperationKind::RegisterAccess {
+                        service: None,
+                        event: RegisterAccessEvent::Aarch64EnableDit,
+                    },
+                    OperationResult::Unit,
+                ),
+                make_op(
+                    3,
+                    OperationKind::RegisterAccess {
+                        service: None,
+                        event: RegisterAccessEvent::Aarch64SpeculationBarrier,
+                    },
+                    OperationResult::Unit,
+                ),
+                make_op(
+                    4,
+                    OperationKind::CallMachine {
+                        callee: save1,
+                        contract: semantic_vocabulary::CallableContractId::new(1).unwrap(),
+                        arguments: Default::default(),
+                        erased_arguments: Default::default(),
+                        erased_proof_arguments: Default::default(),
+                        structural_arguments: Default::default(),
+                        claim_transfers: Default::default(),
+                        requirement_obligations: Default::default(),
+                        crash_continuations: Default::default(),
+                    },
+                    OperationResult::Unit,
+                ),
+                make_op(
+                    5,
+                    OperationKind::RegisterAccess {
+                        service: None,
+                        event: RegisterAccessEvent::Aarch64RestoreDit { value: save1 },
+                    },
+                    OperationResult::Unit,
+                ),
+            ],
+            ret_unit(),
+        );
+        assert!(
+            validate_machine(&module, &indirect_call).is_err(),
+            "indirect CallMachine with missing/suspending contract inside open DIT must fail closed"
         );
     }
 }
