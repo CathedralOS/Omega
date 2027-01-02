@@ -1,12 +1,11 @@
 use {system}/virtual_memory/dynamic_buffer.omg;
-// Stage 06 linear arithmetic prover: expression normalization, canonical affine
-// combinations, exact checked integer arithmetic, unimodular Euclidean Gaussian
-// elimination, order-premise implication and chaining, contradiction detection,
-// exact unsigned subtraction overflow/underflow prevention, and acyclic value
-// equality filtering.
+// Stage 06 linear arithmetic prover.
 //
-// 1:1 Omega port of:
-// - source-rust/.../06_lowered-program-to-checked-program/src/proofs/prove/arithmetic/linear.rs
+// Normalizes integer/scalar expression trees into canonical affine combinations
+// (`LinearForm`), solves exact integer equalities via unimodular Euclidean
+// Gaussian elimination over flat row-major and sparse CSR bases, discharges
+// linear order implications and contradictions, verifies unsigned subtraction
+// bounds, and filters acyclic value-equality substitutions.
 
 public const I64_MIN_VALUE: i64 = -9223372036854775807i64 - 1i64;
 public const I64_MAX_VALUE: i64 = 9223372036854775807i64;
@@ -207,7 +206,8 @@ public machine carrier_is_nonnegative(
     carrier_kind == CARRIER_UNSIGNED_COMPUTATIONAL || carrier_kind == CARRIER_ADDRESS
 }
 
-// Mirrors `IntegerType::can_widen_to` for computational carriers (`linear.rs` lines 297-307).
+// Widening is sound between computational carriers when the target bit width is
+// strictly larger and a signed value is not narrowed into an unsigned carrier.
 public machine can_widen_carrier(
     source_carrier: u8,
     source_bit_width: u64,
@@ -230,7 +230,7 @@ public machine can_widen_carrier(
     outcome
 }
 
-// Mirrors `IntegerType::can_exact_cast_to` (`linear.rs` lines 310-320).
+// Exact casts are permitted between distinct computational or address carriers.
 public machine can_exact_cast_carrier(
     source_carrier: u8,
     source_bit_width: u64,
@@ -1237,6 +1237,315 @@ machine expr_make_leaf_atom(
     }
 }
 
+const EXPR_STEP_CONTINUE: u8 = 0u8;
+const EXPR_STEP_RESOLVE_ATOM: u8 = 1u8;
+const EXPR_STEP_DONE: u8 = 2u8;
+
+data ExprWorkStepOutcome [copy] {
+    step_kind: u8;
+    next_frame_count: u64;
+    next_atom_count: u64;
+    has_result: bool8;
+    result_succeeded: bool8;
+    result_form: LinearForm;
+    atom_descriptor: AtomDescriptor;
+    atom_base_count: u64;
+}
+
+machine expr_empty_atom(
+) -> AtomDescriptor {
+    AtomDescriptor {
+        atom_kind: ATOM_KIND_VALUE,
+        carrier_kind: CARRIER_MATHEMATICAL,
+        bit_width: 0u64,
+        symbol_id: 0u64,
+        extra_symbol_id: 0u64,
+        known_nonnegative: false
+    }
+}
+
+machine expr_work_step_done(
+    next_atom_count: u64,
+    result_succeeded: bool8,
+    result_form: LinearForm
+) -> ExprWorkStepOutcome
+    ensures result.step_kind == EXPR_STEP_DONE
+    ensures result.next_frame_count == 0u64
+    ensures result.next_atom_count == next_atom_count
+    ensures result.atom_base_count == next_atom_count
+{
+    ExprWorkStepOutcome {
+        step_kind: EXPR_STEP_DONE,
+        next_frame_count: 0u64,
+        next_atom_count: next_atom_count,
+        has_result: true,
+        result_succeeded: result_succeeded,
+        result_form: result_form,
+        atom_descriptor: expr_empty_atom(),
+        atom_base_count: next_atom_count
+    }
+}
+
+machine expr_work_step_continue(
+    next_frame_count: u64,
+    next_atom_count: u64,
+    has_result: bool8,
+    result_succeeded: bool8,
+    result_form: LinearForm
+) -> ExprWorkStepOutcome
+    ensures result.step_kind == EXPR_STEP_CONTINUE
+    ensures result.next_frame_count == next_frame_count
+    ensures result.next_atom_count == next_atom_count
+    ensures result.atom_base_count == next_atom_count
+{
+    ExprWorkStepOutcome {
+        step_kind: EXPR_STEP_CONTINUE,
+        next_frame_count: next_frame_count,
+        next_atom_count: next_atom_count,
+        has_result: has_result,
+        result_succeeded: result_succeeded,
+        result_form: result_form,
+        atom_descriptor: expr_empty_atom(),
+        atom_base_count: next_atom_count
+    }
+}
+
+machine expr_work_step_fail_frame(
+    next_frame_count: u64,
+    next_atom_count: u64
+) -> ExprWorkStepOutcome
+    ensures result.step_kind == EXPR_STEP_CONTINUE
+    ensures result.next_frame_count == next_frame_count
+    ensures result.next_atom_count == next_atom_count
+    ensures result.atom_base_count == next_atom_count
+{
+    expr_work_step_continue(next_frame_count, next_atom_count, true, false, linear_form_zero())
+}
+
+machine expr_work_step_resolve_atom(
+    next_frame_count: u64,
+    next_atom_count: u64,
+    atom_descriptor: AtomDescriptor,
+    atom_base_count: u64
+) -> ExprWorkStepOutcome
+    ensures result.step_kind == EXPR_STEP_RESOLVE_ATOM
+    ensures result.next_frame_count == next_frame_count
+    ensures result.next_atom_count == next_atom_count
+    ensures result.atom_base_count == atom_base_count
+{
+    ExprWorkStepOutcome {
+        step_kind: EXPR_STEP_RESOLVE_ATOM,
+        next_frame_count: next_frame_count,
+        next_atom_count: next_atom_count,
+        has_result: true,
+        result_succeeded: false,
+        result_form: linear_form_zero(),
+        atom_descriptor: atom_descriptor,
+        atom_base_count: atom_base_count
+    }
+}
+
+// Single shared workstack transition for both interning (`allow_intern == true`)
+// and read-only (`allow_intern == false`) expression normalization. Atom lookup
+// or interning is deferred to the caller via `EXPR_STEP_RESOLVE_ATOM`.
+machine advance_expr_workstack_step(
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
+    nodes: @[LinearExprNode],
+    node_count: u64,
+    atom_count: u64,
+    atom_capacity: u64,
+    frames: @mutable [ExprWorkFrame],
+    frame_count: u64,
+    has_result: bool8,
+    result_succeeded: bool8,
+    result_form: LinearForm,
+    allow_intern: bool8
+) -> ExprWorkStepOutcome
+    requires node_count <= nodes.length
+    requires atom_count <= atom_capacity
+    requires frame_count <= frames.length
+    ensures result.next_frame_count <= frames.length
+    ensures result.next_atom_count <= atom_capacity
+    ensures result.atom_base_count <= atom_capacity
+{
+    let outcome: ExprWorkStepOutcome = match has_result {
+        true ->
+            match frame_count == 0u64 {
+                true -> expr_work_step_done(atom_count, result_succeeded, result_form),
+                false -> {
+                    let top_index: u64 = frame_count - 1u64;
+                    let top_frame: ExprWorkFrame = frames[top_index];
+                    match {
+                        top_frame.stage == EXPR_FRAME_WAIT_EMBED ->
+                            match result_succeeded {
+                                true -> expr_work_step_continue(top_index, atom_count, true, true, result_form),
+                                false ->
+                                    match top_frame.node_index < node_count && top_frame.saved_atom_count <= atom_capacity {
+                                        false -> expr_work_step_fail_frame(top_index, atom_count),
+                                        true -> {
+                                            let opaque_atom: AtomDescriptor = expr_make_embed_opaque_atom(nodes[top_frame.node_index]);
+                                            match top_frame.saved_atom_count <= atom_capacity {
+                                                true -> expr_work_step_resolve_atom(top_index, atom_count, opaque_atom, top_frame.saved_atom_count),
+                                                false -> expr_work_step_resolve_atom(top_index, atom_count, opaque_atom, atom_count)
+                                            }
+                                        }
+                                    }
+                            },
+                        top_frame.stage == EXPR_FRAME_WAIT_LEFT ->
+                            match result_succeeded {
+                                false ->
+                                    match allow_intern {
+                                        true ->
+                                            match top_frame.is_scalar_mode && top_frame.saved_atom_count <= atom_capacity {
+                                                true -> expr_work_step_fail_frame(top_index, top_frame.saved_atom_count),
+                                                false -> expr_work_step_fail_frame(top_index, atom_count)
+                                            },
+                                        false ->
+                                            match top_frame.node_index < node_count && !top_frame.is_scalar_mode {
+                                                false -> expr_work_step_fail_frame(top_index, atom_count),
+                                                true -> {
+                                                    let parent_node: LinearExprNode = nodes[top_frame.node_index];
+                                                    match parent_node.kind == LINEAR_EXPR_MULTIPLY {
+                                                        false -> expr_work_step_fail_frame(top_index, atom_count),
+                                                        true ->
+                                                            expr_work_step_resolve_atom(top_index, atom_count, expr_make_product_atom(parent_node), atom_count)
+                                                    }
+                                                }
+                                            }
+                                    },
+                                true ->
+                                    match top_frame.node_index < node_count && frame_count < frames.length {
+                                        false -> expr_work_step_fail_frame(top_index, atom_count),
+                                        true -> {
+                                            let parent_node: LinearExprNode = nodes[top_frame.node_index];
+                                            frames[top_index].stage = EXPR_FRAME_WAIT_RIGHT;
+                                            frames[top_index].left_form = result_form;
+                                            frames[frame_count] = expr_work_frame_eval(parent_node.right_child, top_frame.is_scalar_mode, atom_count);
+                                            expr_work_step_continue(frame_count + 1u64, atom_count, false, false, linear_form_zero())
+                                        }
+                                    }
+                            },
+                        top_frame.stage == EXPR_FRAME_WAIT_RIGHT && top_frame.node_index < node_count -> {
+                            let parent_node: LinearExprNode = nodes[top_frame.node_index];
+                            match result_succeeded {
+                                false ->
+                                    match !allow_intern && !top_frame.is_scalar_mode && parent_node.kind == LINEAR_EXPR_MULTIPLY {
+                                        false -> expr_work_step_fail_frame(top_index, atom_count),
+                                        true -> expr_work_step_resolve_atom(top_index, atom_count, expr_make_product_atom(parent_node), atom_count)
+                                    },
+                                true -> {
+                                    let left_form: LinearForm = top_frame.left_form;
+                                    let right_form: LinearForm = result_form;
+                                    let is_nonlinear_math_product: bool8 = parent_node.kind == LINEAR_EXPR_MULTIPLY && !top_frame.is_scalar_mode
+                                        && left_form.term_count != 0u64 && right_form.term_count != 0u64;
+                                    match is_nonlinear_math_product {
+                                        true -> expr_work_step_resolve_atom(top_index, atom_count, expr_make_product_atom(parent_node), atom_count),
+                                        false -> {
+                                            let combined: LinearFormResult = expr_combine_linear_binary(term_store, parent_node.kind, @left_form, @right_form);
+                                            expr_work_step_continue(top_index, atom_count, true, combined.succeeded, combined.form)
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> expr_work_step_fail_frame(top_index, atom_count)
+                    }
+                }
+            },
+        false ->
+            match frame_count == 0u64 {
+                true -> expr_work_step_done(atom_count, false, linear_form_zero()),
+                false -> {
+                    let top_index: u64 = frame_count - 1u64;
+                    let current_frame: ExprWorkFrame = frames[top_index];
+                    match current_frame.node_index < node_count {
+                        false -> expr_work_step_fail_frame(top_index, atom_count),
+                        true -> {
+                            let current_node: LinearExprNode = nodes[current_frame.node_index];
+                            let effective_scalar: bool8 = current_frame.is_scalar_mode || current_node.is_scalar;
+                            match effective_scalar {
+                                true ->
+                                    match {
+                                        current_node.kind == LINEAR_EXPR_WIDEN ->
+                                            match can_widen_carrier(
+                                                    current_node.carrier_kind,
+                                                    current_node.source_bit_width,
+                                                    current_node.target_carrier_kind,
+                                                    current_node.target_bit_width
+                                                ) {
+                                                false -> expr_work_step_fail_frame(top_index, atom_count),
+                                                true -> {
+                                                    frames[top_index] = expr_work_frame_eval(current_node.left_child, true, atom_count);
+                                                    expr_work_step_continue(frame_count, atom_count, false, false, linear_form_zero())
+                                                }
+                                            },
+                                        current_node.kind == LINEAR_EXPR_EXACT_CAST ->
+                                            match can_exact_cast_carrier(
+                                                    current_node.carrier_kind,
+                                                    current_node.source_bit_width,
+                                                    current_node.target_carrier_kind,
+                                                    current_node.target_bit_width
+                                                ) {
+                                                false -> expr_work_step_fail_frame(top_index, atom_count),
+                                                true -> {
+                                                    frames[top_index] = expr_work_frame_eval(current_node.left_child, true, atom_count);
+                                                    expr_work_step_continue(frame_count, atom_count, false, false, linear_form_zero())
+                                                }
+                                            },
+                                        expr_kind_is_binary(current_node.kind) ->
+                                            match carrier_is_computational(current_node.carrier_kind) && frame_count < frames.length {
+                                                false -> expr_work_step_fail_frame(top_index, atom_count),
+                                                true -> {
+                                                    frames[top_index].stage = EXPR_FRAME_WAIT_LEFT;
+                                                    frames[top_index].is_scalar_mode = true;
+                                                    frames[top_index].saved_atom_count = atom_count;
+                                                    frames[frame_count] = expr_work_frame_eval(current_node.left_child, true, atom_count);
+                                                    expr_work_step_continue(frame_count + 1u64, atom_count, false, false, linear_form_zero())
+                                                }
+                                            },
+                                        current_node.kind == LINEAR_EXPR_LITERAL ->
+                                            expr_work_step_continue(top_index, atom_count, true, true, linear_form_constant(current_node.literal_value)),
+                                        current_node.kind == LINEAR_EXPR_ATOM && (carrier_is_computational(current_node.carrier_kind) || carrier_is_address(current_node.carrier_kind)) ->
+                                            expr_work_step_resolve_atom(top_index, atom_count, expr_make_leaf_atom(current_node), atom_count),
+                                        _ -> expr_work_step_fail_frame(top_index, atom_count)
+                                    },
+                                false ->
+                                    match {
+                                        current_node.kind == LINEAR_EXPR_LITERAL ->
+                                            expr_work_step_continue(top_index, atom_count, true, true, linear_form_constant(current_node.literal_value)),
+                                        expr_kind_is_binary(current_node.kind) ->
+                                            match frame_count < frames.length {
+                                                false -> expr_work_step_fail_frame(top_index, atom_count),
+                                                true -> {
+                                                    frames[top_index].stage = EXPR_FRAME_WAIT_LEFT;
+                                                    frames[top_index].is_scalar_mode = false;
+                                                    frames[top_index].saved_atom_count = atom_count;
+                                                    frames[frame_count] = expr_work_frame_eval(current_node.left_child, false, atom_count);
+                                                    expr_work_step_continue(frame_count + 1u64, atom_count, false, false, linear_form_zero())
+                                                }
+                                            },
+                                        current_node.kind == LINEAR_EXPR_EMBED ->
+                                            match frame_count < frames.length {
+                                                false -> expr_work_step_fail_frame(top_index, atom_count),
+                                                true -> {
+                                                    frames[top_index].stage = EXPR_FRAME_WAIT_EMBED;
+                                                    frames[top_index].is_scalar_mode = false;
+                                                    frames[top_index].saved_atom_count = atom_count;
+                                                    frames[frame_count] = expr_work_frame_eval(current_node.left_child, true, atom_count);
+                                                    expr_work_step_continue(frame_count + 1u64, atom_count, false, false, linear_form_zero())
+                                                }
+                                            },
+                                        _ -> expr_work_step_resolve_atom(top_index, atom_count, expr_make_leaf_atom(current_node), atom_count)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
 machine normalize_expr_workstack_step(
     term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     nodes: @[LinearExprNode],
@@ -1259,613 +1568,59 @@ machine normalize_expr_workstack_step(
     let outcome: ExprNormalizeResult = match remaining_steps == 0u64 {
         true -> expr_normalize_failed(atom_count),
         false -> {
-            let next_steps: u64 = remaining_steps - 1u64;
-            match has_result {
+            let step: ExprWorkStepOutcome = advance_expr_workstack_step(
+                term_store,
+                nodes,
+                node_count,
+                atom_count,
+                atoms.length,
+                frames,
+                frame_count,
+                has_result,
+                result_succeeded,
+                result_form,
+                true
+            );
+            match step.step_kind == EXPR_STEP_DONE {
                 true ->
-                    match frame_count == 0u64 {
-                        true ->
-                            match result_succeeded {
-                                true -> ExprNormalizeResult {
-                                        succeeded: true,
-                                        form: result_form,
-                                        next_atom_count: atom_count
-                                    },
-                                false -> expr_normalize_failed(atom_count)
+                    match step.result_succeeded {
+                        true -> ExprNormalizeResult {
+                                succeeded: true,
+                                form: step.result_form,
+                                next_atom_count: step.next_atom_count
                             },
-                        false -> {
-                            let top_index: u64 = frame_count - 1u64;
-                            let top_frame: ExprWorkFrame = frames[top_index];
-                            match top_frame.stage == EXPR_FRAME_WAIT_EMBED {
-                                true ->
-                                    match result_succeeded {
-                                        true ->
-                                            normalize_expr_workstack_step(
-                                                term_store,
-                                                nodes,
-                                                node_count,
-                                                atoms,
-                                                atom_count,
-                                                frames,
-                                                top_index,
-                                                true,
-                                                true,
-                                                result_form,
-                                                next_steps
-                                            ),
-                                        false ->
-                                            match top_frame.node_index < node_count && top_frame.saved_atom_count <= atoms.length {
-                                                false ->
-                                                    normalize_expr_workstack_step(
-                                                        term_store,
-                                                        nodes,
-                                                        node_count,
-                                                        atoms,
-                                                        atom_count,
-                                                        frames,
-                                                        top_index,
-                                                        true,
-                                                        false,
-                                                        linear_form_zero(),
-                                                        next_steps
-                                                    ),
-                                                true -> {
-                                                    let opaque_atom: AtomDescriptor = expr_make_embed_opaque_atom(nodes[top_frame.node_index]);
-                                                    let interned: AtomInternResult = atom_interner_intern(atoms, top_frame.saved_atom_count, opaque_atom);
-                                                    match interned.succeeded {
-                                                        false ->
-                                                            normalize_expr_workstack_step(
-                                                                term_store,
-                                                                nodes,
-                                                                node_count,
-                                                                atoms,
-                                                                interned.next_atom_count,
-                                                                frames,
-                                                                top_index,
-                                                                true,
-                                                                false,
-                                                                linear_form_zero(),
-                                                                next_steps
-                                                            ),
-                                                        true ->
-                                                            normalize_expr_workstack_step(
-                                                                term_store,
-                                                                nodes,
-                                                                node_count,
-                                                                atoms,
-                                                                interned.next_atom_count,
-                                                                frames,
-                                                                top_index,
-                                                                true,
-                                                                true,
-                                                                linear_form_atom(interned.atom_id),
-                                                                next_steps
-                                                            )
-                                                    }
-                                                }
-                                            }
-                                    },
-                                false ->
-                                    match top_frame.stage == EXPR_FRAME_WAIT_LEFT {
-                                        true ->
-                                            match result_succeeded {
-                                                false ->
-                                                    match top_frame.is_scalar_mode && top_frame.saved_atom_count <= atoms.length {
-                                                        true ->
-                                                            normalize_expr_workstack_step(
-                                                                term_store,
-                                                                nodes,
-                                                                node_count,
-                                                                atoms,
-                                                                top_frame.saved_atom_count,
-                                                                frames,
-                                                                top_index,
-                                                                true,
-                                                                false,
-                                                                linear_form_zero(),
-                                                                next_steps
-                                                            ),
-                                                        false ->
-                                                            normalize_expr_workstack_step(
-                                                                term_store,
-                                                                nodes,
-                                                                node_count,
-                                                                atoms,
-                                                                atom_count,
-                                                                frames,
-                                                                top_index,
-                                                                true,
-                                                                false,
-                                                                linear_form_zero(),
-                                                                next_steps
-                                                            )
-                                                    },
-                                                true ->
-                                                    match top_frame.node_index < node_count && frame_count < frames.length {
-                                                        false ->
-                                                            normalize_expr_workstack_step(
-                                                                term_store,
-                                                                nodes,
-                                                                node_count,
-                                                                atoms,
-                                                                atom_count,
-                                                                frames,
-                                                                top_index,
-                                                                true,
-                                                                false,
-                                                                linear_form_zero(),
-                                                                next_steps
-                                                            ),
-                                                        true -> {
-                                                            let parent_node: LinearExprNode = nodes[top_frame.node_index];
-                                                            frames[top_index].stage = EXPR_FRAME_WAIT_RIGHT;
-                                                            frames[top_index].left_form = result_form;
-                                                            frames[frame_count] = expr_work_frame_eval(
-                                                                parent_node.right_child,
-                                                                top_frame.is_scalar_mode,
-                                                                atom_count
-                                                            );
-                                                            normalize_expr_workstack_step(
-                                                                term_store,
-                                                                nodes,
-                                                                node_count,
-                                                                atoms,
-                                                                atom_count,
-                                                                frames,
-                                                                frame_count + 1u64,
-                                                                false,
-                                                                false,
-                                                                linear_form_zero(),
-                                                                next_steps
-                                                            )
-                                                        }
-                                                    }
-                                            },
-                                        false ->
-                                            match top_frame.stage == EXPR_FRAME_WAIT_RIGHT && result_succeeded && top_frame.node_index < node_count {
-                                                false ->
-                                                    normalize_expr_workstack_step(
-                                                        term_store,
-                                                        nodes,
-                                                        node_count,
-                                                        atoms,
-                                                        atom_count,
-                                                        frames,
-                                                        top_index,
-                                                        true,
-                                                        false,
-                                                        linear_form_zero(),
-                                                        next_steps
-                                                    ),
-                                                true -> {
-                                                    let parent_node: LinearExprNode = nodes[top_frame.node_index];
-                                                    let left_form: LinearForm = top_frame.left_form;
-                                                    let right_form: LinearForm = result_form;
-                                                    let is_nonlinear_math_product: bool8 = parent_node.kind == LINEAR_EXPR_MULTIPLY && !top_frame.is_scalar_mode
-                                                        && left_form.term_count != 0u64 && right_form.term_count != 0u64;
-                                                    match is_nonlinear_math_product {
-                                                        true -> {
-                                                            let product_atom: AtomDescriptor = expr_make_product_atom(parent_node);
-                                                            let interned: AtomInternResult = atom_interner_intern(atoms, atom_count, product_atom);
-                                                            match interned.succeeded {
-                                                                false ->
-                                                                    normalize_expr_workstack_step(
-                                                                        term_store,
-                                                                        nodes,
-                                                                        node_count,
-                                                                        atoms,
-                                                                        interned.next_atom_count,
-                                                                        frames,
-                                                                        top_index,
-                                                                        true,
-                                                                        false,
-                                                                        linear_form_zero(),
-                                                                        next_steps
-                                                                    ),
-                                                                true ->
-                                                                    normalize_expr_workstack_step(
-                                                                        term_store,
-                                                                        nodes,
-                                                                        node_count,
-                                                                        atoms,
-                                                                        interned.next_atom_count,
-                                                                        frames,
-                                                                        top_index,
-                                                                        true,
-                                                                        true,
-                                                                        linear_form_atom(interned.atom_id),
-                                                                        next_steps
-                                                                    )
-                                                            }
-                                                        },
-                                                        false -> {
-                                                            let combined: LinearFormResult = expr_combine_linear_binary(
-                                                                term_store,
-                                                                parent_node.kind,
-                                                                @left_form,
-                                                                @right_form
-                                                            );
-                                                            normalize_expr_workstack_step(
-                                                                term_store,
-                                                                nodes,
-                                                                node_count,
-                                                                atoms,
-                                                                atom_count,
-                                                                frames,
-                                                                top_index,
-                                                                true,
-                                                                combined.succeeded,
-                                                                combined.form,
-                                                                next_steps
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                    }
-                            }
-                        }
+                        false -> expr_normalize_failed(step.next_atom_count)
                     },
-                false ->
-                    match frame_count == 0u64 {
-                        true -> expr_normalize_failed(atom_count),
-                        false -> {
-                            let top_index: u64 = frame_count - 1u64;
-                            let current_frame: ExprWorkFrame = frames[top_index];
-                            match current_frame.node_index < node_count {
-                                false ->
-                                    normalize_expr_workstack_step(
-                                        term_store,
-                                        nodes,
-                                        node_count,
-                                        atoms,
-                                        atom_count,
-                                        frames,
-                                        top_index,
-                                        true,
-                                        false,
-                                        linear_form_zero(),
-                                        next_steps
-                                    ),
-                                true -> {
-                                    let current_node: LinearExprNode = nodes[current_frame.node_index];
-                                    let effective_scalar: bool8 = current_frame.is_scalar_mode || current_node.is_scalar;
-                                    match effective_scalar {
-                                        true ->
-                                            match current_node.kind == LINEAR_EXPR_WIDEN {
-                                                true ->
-                                                    match can_widen_carrier(
-                                                            current_node.carrier_kind,
-                                                            current_node.source_bit_width,
-                                                            current_node.target_carrier_kind,
-                                                            current_node.target_bit_width
-                                                        ) {
-                                                        false ->
-                                                            normalize_expr_workstack_step(
-                                                                term_store,
-                                                                nodes,
-                                                                node_count,
-                                                                atoms,
-                                                                atom_count,
-                                                                frames,
-                                                                top_index,
-                                                                true,
-                                                                false,
-                                                                linear_form_zero(),
-                                                                next_steps
-                                                            ),
-                                                        true -> {
-                                                            frames[top_index] = expr_work_frame_eval(current_node.left_child, true, atom_count);
-                                                            normalize_expr_workstack_step(
-                                                                term_store,
-                                                                nodes,
-                                                                node_count,
-                                                                atoms,
-                                                                atom_count,
-                                                                frames,
-                                                                frame_count,
-                                                                false,
-                                                                false,
-                                                                linear_form_zero(),
-                                                                next_steps
-                                                            )
-                                                        }
-                                                    },
-                                                false ->
-                                                    match current_node.kind == LINEAR_EXPR_EXACT_CAST {
-                                                        true ->
-                                                            match can_exact_cast_carrier(
-                                                                    current_node.carrier_kind,
-                                                                    current_node.source_bit_width,
-                                                                    current_node.target_carrier_kind,
-                                                                    current_node.target_bit_width
-                                                                ) {
-                                                                false ->
-                                                                    normalize_expr_workstack_step(
-                                                                        term_store,
-                                                                        nodes,
-                                                                        node_count,
-                                                                        atoms,
-                                                                        atom_count,
-                                                                        frames,
-                                                                        top_index,
-                                                                        true,
-                                                                        false,
-                                                                        linear_form_zero(),
-                                                                        next_steps
-                                                                    ),
-                                                                true -> {
-                                                                    frames[top_index] = expr_work_frame_eval(current_node.left_child, true, atom_count);
-                                                                    normalize_expr_workstack_step(
-                                                                        term_store,
-                                                                        nodes,
-                                                                        node_count,
-                                                                        atoms,
-                                                                        atom_count,
-                                                                        frames,
-                                                                        frame_count,
-                                                                        false,
-                                                                        false,
-                                                                        linear_form_zero(),
-                                                                        next_steps
-                                                                    )
-                                                                }
-                                                            },
-                                                        false ->
-                                                            match expr_kind_is_binary(current_node.kind) {
-                                                                true ->
-                                                                    match carrier_is_computational(current_node.carrier_kind) && frame_count < frames.length {
-                                                                        false ->
-                                                                            normalize_expr_workstack_step(
-                                                                                term_store,
-                                                                                nodes,
-                                                                                node_count,
-                                                                                atoms,
-                                                                                atom_count,
-                                                                                frames,
-                                                                                top_index,
-                                                                                true,
-                                                                                false,
-                                                                                linear_form_zero(),
-                                                                                next_steps
-                                                                            ),
-                                                                        true -> {
-                                                                            frames[top_index].stage = EXPR_FRAME_WAIT_LEFT;
-                                                                            frames[top_index].is_scalar_mode = true;
-                                                                            frames[top_index].saved_atom_count = atom_count;
-                                                                            frames[frame_count] = expr_work_frame_eval(
-                                                                                current_node.left_child,
-                                                                                true,
-                                                                                atom_count
-                                                                            );
-                                                                            normalize_expr_workstack_step(
-                                                                                term_store,
-                                                                                nodes,
-                                                                                node_count,
-                                                                                atoms,
-                                                                                atom_count,
-                                                                                frames,
-                                                                                frame_count + 1u64,
-                                                                                false,
-                                                                                false,
-                                                                                linear_form_zero(),
-                                                                                next_steps
-                                                                            )
-                                                                        }
-                                                                    },
-                                                                false ->
-                                                                    match current_node.kind == LINEAR_EXPR_LITERAL {
-                                                                        true ->
-                                                                            normalize_expr_workstack_step(
-                                                                                term_store,
-                                                                                nodes,
-                                                                                node_count,
-                                                                                atoms,
-                                                                                atom_count,
-                                                                                frames,
-                                                                                top_index,
-                                                                                true,
-                                                                                true,
-                                                                                linear_form_constant(current_node.literal_value),
-                                                                                next_steps
-                                                                            ),
-                                                                        false ->
-                                                                            match current_node.kind == LINEAR_EXPR_ATOM && (carrier_is_computational(current_node.carrier_kind)
-                                                                                    || carrier_is_address(current_node.carrier_kind)) {
-                                                                                false ->
-                                                                                    normalize_expr_workstack_step(
-                                                                                        term_store,
-                                                                                        nodes,
-                                                                                        node_count,
-                                                                                        atoms,
-                                                                                        atom_count,
-                                                                                        frames,
-                                                                                        top_index,
-                                                                                        true,
-                                                                                        false,
-                                                                                        linear_form_zero(),
-                                                                                        next_steps
-                                                                                    ),
-                                                                                true -> {
-                                                                                    let descriptor: AtomDescriptor = expr_make_leaf_atom(current_node);
-                                                                                    let interned: AtomInternResult = atom_interner_intern(
-                                                                                        atoms,
-                                                                                        atom_count,
-                                                                                        descriptor
-                                                                                    );
-                                                                                    match interned.succeeded {
-                                                                                        false ->
-                                                                                            normalize_expr_workstack_step(
-                                                                                                term_store,
-                                                                                                nodes,
-                                                                                                node_count,
-                                                                                                atoms,
-                                                                                                interned.next_atom_count,
-                                                                                                frames,
-                                                                                                top_index,
-                                                                                                true,
-                                                                                                false,
-                                                                                                linear_form_zero(),
-                                                                                                next_steps
-                                                                                            ),
-                                                                                        true ->
-                                                                                            normalize_expr_workstack_step(
-                                                                                                term_store,
-                                                                                                nodes,
-                                                                                                node_count,
-                                                                                                atoms,
-                                                                                                interned.next_atom_count,
-                                                                                                frames,
-                                                                                                top_index,
-                                                                                                true,
-                                                                                                true,
-                                                                                                linear_form_atom(interned.atom_id),
-                                                                                                next_steps
-                                                                                            )
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                            },
-                                        false ->
-                                            match current_node.kind == LINEAR_EXPR_LITERAL {
-                                                true ->
-                                                    normalize_expr_workstack_step(
-                                                        term_store,
-                                                        nodes,
-                                                        node_count,
-                                                        atoms,
-                                                        atom_count,
-                                                        frames,
-                                                        top_index,
-                                                        true,
-                                                        true,
-                                                        linear_form_constant(current_node.literal_value),
-                                                        next_steps
-                                                    ),
-                                                false ->
-                                                    match expr_kind_is_binary(current_node.kind) {
-                                                        true ->
-                                                            match frame_count < frames.length {
-                                                                false ->
-                                                                    normalize_expr_workstack_step(
-                                                                        term_store,
-                                                                        nodes,
-                                                                        node_count,
-                                                                        atoms,
-                                                                        atom_count,
-                                                                        frames,
-                                                                        top_index,
-                                                                        true,
-                                                                        false,
-                                                                        linear_form_zero(),
-                                                                        next_steps
-                                                                    ),
-                                                                true -> {
-                                                                    frames[top_index].stage = EXPR_FRAME_WAIT_LEFT;
-                                                                    frames[top_index].is_scalar_mode = false;
-                                                                    frames[top_index].saved_atom_count = atom_count;
-                                                                    frames[frame_count] = expr_work_frame_eval(current_node.left_child, false, atom_count);
-                                                                    normalize_expr_workstack_step(
-                                                                        term_store,
-                                                                        nodes,
-                                                                        node_count,
-                                                                        atoms,
-                                                                        atom_count,
-                                                                        frames,
-                                                                        frame_count + 1u64,
-                                                                        false,
-                                                                        false,
-                                                                        linear_form_zero(),
-                                                                        next_steps
-                                                                    )
-                                                                }
-                                                            },
-                                                        false ->
-                                                            match current_node.kind == LINEAR_EXPR_EMBED {
-                                                                true ->
-                                                                    match frame_count < frames.length {
-                                                                        false ->
-                                                                            normalize_expr_workstack_step(
-                                                                                term_store,
-                                                                                nodes,
-                                                                                node_count,
-                                                                                atoms,
-                                                                                atom_count,
-                                                                                frames,
-                                                                                top_index,
-                                                                                true,
-                                                                                false,
-                                                                                linear_form_zero(),
-                                                                                next_steps
-                                                                            ),
-                                                                        true -> {
-                                                                            frames[top_index].stage = EXPR_FRAME_WAIT_EMBED;
-                                                                            frames[top_index].is_scalar_mode = false;
-                                                                            frames[top_index].saved_atom_count = atom_count;
-                                                                            frames[frame_count] = expr_work_frame_eval(
-                                                                                current_node.left_child,
-                                                                                true,
-                                                                                atom_count
-                                                                            );
-                                                                            normalize_expr_workstack_step(
-                                                                                term_store,
-                                                                                nodes,
-                                                                                node_count,
-                                                                                atoms,
-                                                                                atom_count,
-                                                                                frames,
-                                                                                frame_count + 1u64,
-                                                                                false,
-                                                                                false,
-                                                                                linear_form_zero(),
-                                                                                next_steps
-                                                                            )
-                                                                        }
-                                                                    },
-                                                                false -> {
-                                                                    let descriptor: AtomDescriptor = expr_make_leaf_atom(current_node);
-                                                                    let interned: AtomInternResult = atom_interner_intern(atoms, atom_count, descriptor);
-                                                                    match interned.succeeded {
-                                                                        false ->
-                                                                            normalize_expr_workstack_step(
-                                                                                term_store,
-                                                                                nodes,
-                                                                                node_count,
-                                                                                atoms,
-                                                                                interned.next_atom_count,
-                                                                                frames,
-                                                                                top_index,
-                                                                                true,
-                                                                                false,
-                                                                                linear_form_zero(),
-                                                                                next_steps
-                                                                            ),
-                                                                        true ->
-                                                                            normalize_expr_workstack_step(
-                                                                                term_store,
-                                                                                nodes,
-                                                                                node_count,
-                                                                                atoms,
-                                                                                interned.next_atom_count,
-                                                                                frames,
-                                                                                top_index,
-                                                                                true,
-                                                                                true,
-                                                                                linear_form_atom(interned.atom_id),
-                                                                                next_steps
-                                                                            )
-                                                                    }
-                                                                }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                                }
-                            }
+                false -> {
+                    let next_step: ExprWorkStepOutcome = match step.step_kind == EXPR_STEP_RESOLVE_ATOM {
+                        false -> step,
+                        true -> {
+                            let interned: AtomInternResult = atom_interner_intern(atoms, step.atom_base_count, step.atom_descriptor);
+                            let resolved_form: LinearForm = match interned.succeeded {
+                                true -> linear_form_atom(interned.atom_id),
+                                false -> linear_form_zero()
+                            };
+                            expr_work_step_continue(step.next_frame_count, interned.next_atom_count, true, interned.succeeded, resolved_form)
                         }
+                    };
+                    match next_step.next_frame_count <= frames.length && next_step.next_atom_count <= atoms.length {
+                        false -> expr_normalize_failed(atom_count),
+                        true ->
+                            normalize_expr_workstack_step(
+                                term_store,
+                                nodes,
+                                node_count,
+                                atoms,
+                                next_step.next_atom_count,
+                                frames,
+                                next_step.next_frame_count,
+                                next_step.has_result,
+                                next_step.result_succeeded,
+                                next_step.result_form,
+                                remaining_steps - 1u64
+                            )
                     }
+                }
             }
         }
     };
@@ -1896,8 +1651,8 @@ public machine linear_form_from_expr_slice(
     outcome
 }
 
-// Read-only normalization mirroring `Form::of_existing` / `Form::of_existing_scalar`:
-// fails closed if any referenced atom is absent from `atoms[0..atom_count]`.
+// Read-only normalization: fails closed if any referenced atom is absent from
+// `atoms[0..atom_count]`.
 machine expr_lookup_existing_atom_form(
     atoms: @[AtomDescriptor],
     atom_count: u64,
@@ -1934,613 +1689,51 @@ machine normalize_existing_expr_workstack_step(
     let outcome: LinearFormResult = match remaining_steps == 0u64 {
         true -> linear_form_failed(),
         false -> {
-            let next_steps: u64 = remaining_steps - 1u64;
-            match has_result {
+            let step: ExprWorkStepOutcome = advance_expr_workstack_step(
+                term_store,
+                nodes,
+                node_count,
+                atom_count,
+                atoms.length,
+                frames,
+                frame_count,
+                has_result,
+                result_succeeded,
+                result_form,
+                false
+            );
+            match step.step_kind == EXPR_STEP_DONE {
                 true ->
-                    match frame_count == 0u64 {
-                        true ->
-                            match result_succeeded {
-                                true -> LinearFormResult { succeeded: true, form: result_form },
-                                false -> linear_form_failed()
-                            },
-                        false -> {
-                            let top_index: u64 = frame_count - 1u64;
-                            let top_frame: ExprWorkFrame = frames[top_index];
-                            match top_frame.stage == EXPR_FRAME_WAIT_EMBED {
-                                true ->
-                                    match result_succeeded {
-                                        true ->
-                                            normalize_existing_expr_workstack_step(
-                                                term_store,
-                                                nodes,
-                                                node_count,
-                                                atoms,
-                                                atom_count,
-                                                frames,
-                                                top_index,
-                                                true,
-                                                true,
-                                                result_form,
-                                                next_steps
-                                            ),
-                                        false ->
-                                            match top_frame.node_index < node_count {
-                                                false ->
-                                                    normalize_existing_expr_workstack_step(
-                                                        term_store,
-                                                        nodes,
-                                                        node_count,
-                                                        atoms,
-                                                        atom_count,
-                                                        frames,
-                                                        top_index,
-                                                        true,
-                                                        false,
-                                                        linear_form_zero(),
-                                                        next_steps
-                                                    ),
-                                                true -> {
-                                                    let opaque_atom: AtomDescriptor = expr_make_embed_opaque_atom(nodes[top_frame.node_index]);
-                                                    let found: LinearFormResult = expr_lookup_existing_atom_form(atoms, atom_count, opaque_atom);
-                                                    normalize_existing_expr_workstack_step(
-                                                        term_store,
-                                                        nodes,
-                                                        node_count,
-                                                        atoms,
-                                                        atom_count,
-                                                        frames,
-                                                        top_index,
-                                                        true,
-                                                        found.succeeded,
-                                                        found.form,
-                                                        next_steps
-                                                    )
-                                                }
-                                            }
-                                    },
-                                false ->
-                                    match top_frame.stage == EXPR_FRAME_WAIT_LEFT {
-                                        true ->
-                                            match result_succeeded {
-                                                false ->
-                                                    match top_frame.node_index < node_count && !top_frame.is_scalar_mode {
-                                                        false ->
-                                                            normalize_existing_expr_workstack_step(
-                                                                term_store,
-                                                                nodes,
-                                                                node_count,
-                                                                atoms,
-                                                                atom_count,
-                                                                frames,
-                                                                top_index,
-                                                                true,
-                                                                false,
-                                                                linear_form_zero(),
-                                                                next_steps
-                                                            ),
-                                                        true -> {
-                                                            let parent_node: LinearExprNode = nodes[top_frame.node_index];
-                                                            match parent_node.kind == LINEAR_EXPR_MULTIPLY {
-                                                                false ->
-                                                                    normalize_existing_expr_workstack_step(
-                                                                        term_store,
-                                                                        nodes,
-                                                                        node_count,
-                                                                        atoms,
-                                                                        atom_count,
-                                                                        frames,
-                                                                        top_index,
-                                                                        true,
-                                                                        false,
-                                                                        linear_form_zero(),
-                                                                        next_steps
-                                                                    ),
-                                                                true -> {
-                                                                    let product_atom: AtomDescriptor = expr_make_product_atom(parent_node);
-                                                                    let found: LinearFormResult = expr_lookup_existing_atom_form(
-                                                                        atoms,
-                                                                        atom_count,
-                                                                        product_atom
-                                                                    );
-                                                                    normalize_existing_expr_workstack_step(
-                                                                        term_store,
-                                                                        nodes,
-                                                                        node_count,
-                                                                        atoms,
-                                                                        atom_count,
-                                                                        frames,
-                                                                        top_index,
-                                                                        true,
-                                                                        found.succeeded,
-                                                                        found.form,
-                                                                        next_steps
-                                                                    )
-                                                                }
-                                                            }
-                                                        }
-                                                    },
-                                                true ->
-                                                    match top_frame.node_index < node_count && frame_count < frames.length {
-                                                        false ->
-                                                            normalize_existing_expr_workstack_step(
-                                                                term_store,
-                                                                nodes,
-                                                                node_count,
-                                                                atoms,
-                                                                atom_count,
-                                                                frames,
-                                                                top_index,
-                                                                true,
-                                                                false,
-                                                                linear_form_zero(),
-                                                                next_steps
-                                                            ),
-                                                        true -> {
-                                                            let parent_node: LinearExprNode = nodes[top_frame.node_index];
-                                                            frames[top_index].stage = EXPR_FRAME_WAIT_RIGHT;
-                                                            frames[top_index].left_form = result_form;
-                                                            frames[frame_count] = expr_work_frame_eval(
-                                                                parent_node.right_child,
-                                                                top_frame.is_scalar_mode,
-                                                                atom_count
-                                                            );
-                                                            normalize_existing_expr_workstack_step(
-                                                                term_store,
-                                                                nodes,
-                                                                node_count,
-                                                                atoms,
-                                                                atom_count,
-                                                                frames,
-                                                                frame_count + 1u64,
-                                                                false,
-                                                                false,
-                                                                linear_form_zero(),
-                                                                next_steps
-                                                            )
-                                                        }
-                                                    }
-                                            },
-                                        false ->
-                                            match top_frame.stage == EXPR_FRAME_WAIT_RIGHT && top_frame.node_index < node_count {
-                                                false ->
-                                                    normalize_existing_expr_workstack_step(
-                                                        term_store,
-                                                        nodes,
-                                                        node_count,
-                                                        atoms,
-                                                        atom_count,
-                                                        frames,
-                                                        top_index,
-                                                        true,
-                                                        false,
-                                                        linear_form_zero(),
-                                                        next_steps
-                                                    ),
-                                                true -> {
-                                                    let parent_node: LinearExprNode = nodes[top_frame.node_index];
-                                                    match result_succeeded {
-                                                        false ->
-                                                            match !top_frame.is_scalar_mode && parent_node.kind == LINEAR_EXPR_MULTIPLY {
-                                                                false ->
-                                                                    normalize_existing_expr_workstack_step(
-                                                                        term_store,
-                                                                        nodes,
-                                                                        node_count,
-                                                                        atoms,
-                                                                        atom_count,
-                                                                        frames,
-                                                                        top_index,
-                                                                        true,
-                                                                        false,
-                                                                        linear_form_zero(),
-                                                                        next_steps
-                                                                    ),
-                                                                true -> {
-                                                                    let product_atom: AtomDescriptor = expr_make_product_atom(parent_node);
-                                                                    let found: LinearFormResult = expr_lookup_existing_atom_form(
-                                                                        atoms,
-                                                                        atom_count,
-                                                                        product_atom
-                                                                    );
-                                                                    normalize_existing_expr_workstack_step(
-                                                                        term_store,
-                                                                        nodes,
-                                                                        node_count,
-                                                                        atoms,
-                                                                        atom_count,
-                                                                        frames,
-                                                                        top_index,
-                                                                        true,
-                                                                        found.succeeded,
-                                                                        found.form,
-                                                                        next_steps
-                                                                    )
-                                                                }
-                                                            },
-                                                        true -> {
-                                                            let left_form: LinearForm = top_frame.left_form;
-                                                            let right_form: LinearForm = result_form;
-                                                            let is_nonlinear_math_product: bool8 = parent_node.kind == LINEAR_EXPR_MULTIPLY && !top_frame.is_scalar_mode
-                                                                && left_form.term_count != 0u64 && right_form.term_count != 0u64;
-                                                            match is_nonlinear_math_product {
-                                                                true -> {
-                                                                    let product_atom: AtomDescriptor = expr_make_product_atom(parent_node);
-                                                                    let found: LinearFormResult = expr_lookup_existing_atom_form(
-                                                                        atoms,
-                                                                        atom_count,
-                                                                        product_atom
-                                                                    );
-                                                                    normalize_existing_expr_workstack_step(
-                                                                        term_store,
-                                                                        nodes,
-                                                                        node_count,
-                                                                        atoms,
-                                                                        atom_count,
-                                                                        frames,
-                                                                        top_index,
-                                                                        true,
-                                                                        found.succeeded,
-                                                                        found.form,
-                                                                        next_steps
-                                                                    )
-                                                                },
-                                                                false -> {
-                                                                    let combined: LinearFormResult = expr_combine_linear_binary(
-                                                                        term_store,
-                                                                        parent_node.kind,
-                                                                        @left_form,
-                                                                        @right_form
-                                                                    );
-                                                                    normalize_existing_expr_workstack_step(
-                                                                        term_store,
-                                                                        nodes,
-                                                                        node_count,
-                                                                        atoms,
-                                                                        atom_count,
-                                                                        frames,
-                                                                        top_index,
-                                                                        true,
-                                                                        combined.succeeded,
-                                                                        combined.form,
-                                                                        next_steps
-                                                                    )
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                    }
-                            }
-                        }
+                    match step.result_succeeded {
+                        true -> LinearFormResult { succeeded: true, form: step.result_form },
+                        false -> linear_form_failed()
                     },
-                false ->
-                    match frame_count == 0u64 {
-                        true -> linear_form_failed(),
-                        false -> {
-                            let top_index: u64 = frame_count - 1u64;
-                            let current_frame: ExprWorkFrame = frames[top_index];
-                            match current_frame.node_index < node_count {
-                                false ->
-                                    normalize_existing_expr_workstack_step(
-                                        term_store,
-                                        nodes,
-                                        node_count,
-                                        atoms,
-                                        atom_count,
-                                        frames,
-                                        top_index,
-                                        true,
-                                        false,
-                                        linear_form_zero(),
-                                        next_steps
-                                    ),
-                                true -> {
-                                    let current_node: LinearExprNode = nodes[current_frame.node_index];
-                                    let effective_scalar: bool8 = current_frame.is_scalar_mode || current_node.is_scalar;
-                                    match effective_scalar {
-                                        true ->
-                                            match current_node.kind == LINEAR_EXPR_WIDEN {
-                                                true ->
-                                                    match can_widen_carrier(
-                                                            current_node.carrier_kind,
-                                                            current_node.source_bit_width,
-                                                            current_node.target_carrier_kind,
-                                                            current_node.target_bit_width
-                                                        ) {
-                                                        false ->
-                                                            normalize_existing_expr_workstack_step(
-                                                                term_store,
-                                                                nodes,
-                                                                node_count,
-                                                                atoms,
-                                                                atom_count,
-                                                                frames,
-                                                                top_index,
-                                                                true,
-                                                                false,
-                                                                linear_form_zero(),
-                                                                next_steps
-                                                            ),
-                                                        true -> {
-                                                            frames[top_index] = expr_work_frame_eval(current_node.left_child, true, atom_count);
-                                                            normalize_existing_expr_workstack_step(
-                                                                term_store,
-                                                                nodes,
-                                                                node_count,
-                                                                atoms,
-                                                                atom_count,
-                                                                frames,
-                                                                frame_count,
-                                                                false,
-                                                                false,
-                                                                linear_form_zero(),
-                                                                next_steps
-                                                            )
-                                                        }
-                                                    },
-                                                false ->
-                                                    match current_node.kind == LINEAR_EXPR_EXACT_CAST {
-                                                        true ->
-                                                            match can_exact_cast_carrier(
-                                                                    current_node.carrier_kind,
-                                                                    current_node.source_bit_width,
-                                                                    current_node.target_carrier_kind,
-                                                                    current_node.target_bit_width
-                                                                ) {
-                                                                false ->
-                                                                    normalize_existing_expr_workstack_step(
-                                                                        term_store,
-                                                                        nodes,
-                                                                        node_count,
-                                                                        atoms,
-                                                                        atom_count,
-                                                                        frames,
-                                                                        top_index,
-                                                                        true,
-                                                                        false,
-                                                                        linear_form_zero(),
-                                                                        next_steps
-                                                                    ),
-                                                                true -> {
-                                                                    frames[top_index] = expr_work_frame_eval(current_node.left_child, true, atom_count);
-                                                                    normalize_existing_expr_workstack_step(
-                                                                        term_store,
-                                                                        nodes,
-                                                                        node_count,
-                                                                        atoms,
-                                                                        atom_count,
-                                                                        frames,
-                                                                        frame_count,
-                                                                        false,
-                                                                        false,
-                                                                        linear_form_zero(),
-                                                                        next_steps
-                                                                    )
-                                                                }
-                                                            },
-                                                        false ->
-                                                            match expr_kind_is_binary(current_node.kind) {
-                                                                true ->
-                                                                    match carrier_is_computational(current_node.carrier_kind) && frame_count < frames.length {
-                                                                        false ->
-                                                                            normalize_existing_expr_workstack_step(
-                                                                                term_store,
-                                                                                nodes,
-                                                                                node_count,
-                                                                                atoms,
-                                                                                atom_count,
-                                                                                frames,
-                                                                                top_index,
-                                                                                true,
-                                                                                false,
-                                                                                linear_form_zero(),
-                                                                                next_steps
-                                                                            ),
-                                                                        true -> {
-                                                                            frames[top_index].stage = EXPR_FRAME_WAIT_LEFT;
-                                                                            frames[top_index].is_scalar_mode = true;
-                                                                            frames[top_index].saved_atom_count = atom_count;
-                                                                            frames[frame_count] = expr_work_frame_eval(
-                                                                                current_node.left_child,
-                                                                                true,
-                                                                                atom_count
-                                                                            );
-                                                                            normalize_existing_expr_workstack_step(
-                                                                                term_store,
-                                                                                nodes,
-                                                                                node_count,
-                                                                                atoms,
-                                                                                atom_count,
-                                                                                frames,
-                                                                                frame_count + 1u64,
-                                                                                false,
-                                                                                false,
-                                                                                linear_form_zero(),
-                                                                                next_steps
-                                                                            )
-                                                                        }
-                                                                    },
-                                                                false ->
-                                                                    match current_node.kind == LINEAR_EXPR_LITERAL {
-                                                                        true ->
-                                                                            normalize_existing_expr_workstack_step(
-                                                                                term_store,
-                                                                                nodes,
-                                                                                node_count,
-                                                                                atoms,
-                                                                                atom_count,
-                                                                                frames,
-                                                                                top_index,
-                                                                                true,
-                                                                                true,
-                                                                                linear_form_constant(current_node.literal_value),
-                                                                                next_steps
-                                                                            ),
-                                                                        false ->
-                                                                            match current_node.kind == LINEAR_EXPR_ATOM && (carrier_is_computational(current_node.carrier_kind)
-                                                                                    || carrier_is_address(current_node.carrier_kind)) {
-                                                                                false ->
-                                                                                    normalize_existing_expr_workstack_step(
-                                                                                        term_store,
-                                                                                        nodes,
-                                                                                        node_count,
-                                                                                        atoms,
-                                                                                        atom_count,
-                                                                                        frames,
-                                                                                        top_index,
-                                                                                        true,
-                                                                                        false,
-                                                                                        linear_form_zero(),
-                                                                                        next_steps
-                                                                                    ),
-                                                                                true -> {
-                                                                                    let descriptor: AtomDescriptor = expr_make_leaf_atom(current_node);
-                                                                                    let found: LinearFormResult = expr_lookup_existing_atom_form(
-                                                                                        atoms,
-                                                                                        atom_count,
-                                                                                        descriptor
-                                                                                    );
-                                                                                    normalize_existing_expr_workstack_step(
-                                                                                        term_store,
-                                                                                        nodes,
-                                                                                        node_count,
-                                                                                        atoms,
-                                                                                        atom_count,
-                                                                                        frames,
-                                                                                        top_index,
-                                                                                        true,
-                                                                                        found.succeeded,
-                                                                                        found.form,
-                                                                                        next_steps
-                                                                                    )
-                                                                                }
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                            },
-                                        false ->
-                                            match current_node.kind == LINEAR_EXPR_LITERAL {
-                                                true ->
-                                                    normalize_existing_expr_workstack_step(
-                                                        term_store,
-                                                        nodes,
-                                                        node_count,
-                                                        atoms,
-                                                        atom_count,
-                                                        frames,
-                                                        top_index,
-                                                        true,
-                                                        true,
-                                                        linear_form_constant(current_node.literal_value),
-                                                        next_steps
-                                                    ),
-                                                false ->
-                                                    match expr_kind_is_binary(current_node.kind) {
-                                                        true ->
-                                                            match frame_count < frames.length {
-                                                                false ->
-                                                                    normalize_existing_expr_workstack_step(
-                                                                        term_store,
-                                                                        nodes,
-                                                                        node_count,
-                                                                        atoms,
-                                                                        atom_count,
-                                                                        frames,
-                                                                        top_index,
-                                                                        true,
-                                                                        false,
-                                                                        linear_form_zero(),
-                                                                        next_steps
-                                                                    ),
-                                                                true -> {
-                                                                    frames[top_index].stage = EXPR_FRAME_WAIT_LEFT;
-                                                                    frames[top_index].is_scalar_mode = false;
-                                                                    frames[top_index].saved_atom_count = atom_count;
-                                                                    frames[frame_count] = expr_work_frame_eval(current_node.left_child, false, atom_count);
-                                                                    normalize_existing_expr_workstack_step(
-                                                                        term_store,
-                                                                        nodes,
-                                                                        node_count,
-                                                                        atoms,
-                                                                        atom_count,
-                                                                        frames,
-                                                                        frame_count + 1u64,
-                                                                        false,
-                                                                        false,
-                                                                        linear_form_zero(),
-                                                                        next_steps
-                                                                    )
-                                                                }
-                                                            },
-                                                        false ->
-                                                            match current_node.kind == LINEAR_EXPR_EMBED {
-                                                                true ->
-                                                                    match frame_count < frames.length {
-                                                                        false ->
-                                                                            normalize_existing_expr_workstack_step(
-                                                                                term_store,
-                                                                                nodes,
-                                                                                node_count,
-                                                                                atoms,
-                                                                                atom_count,
-                                                                                frames,
-                                                                                top_index,
-                                                                                true,
-                                                                                false,
-                                                                                linear_form_zero(),
-                                                                                next_steps
-                                                                            ),
-                                                                        true -> {
-                                                                            frames[top_index].stage = EXPR_FRAME_WAIT_EMBED;
-                                                                            frames[top_index].is_scalar_mode = false;
-                                                                            frames[top_index].saved_atom_count = atom_count;
-                                                                            frames[frame_count] = expr_work_frame_eval(
-                                                                                current_node.left_child,
-                                                                                true,
-                                                                                atom_count
-                                                                            );
-                                                                            normalize_existing_expr_workstack_step(
-                                                                                term_store,
-                                                                                nodes,
-                                                                                node_count,
-                                                                                atoms,
-                                                                                atom_count,
-                                                                                frames,
-                                                                                frame_count + 1u64,
-                                                                                false,
-                                                                                false,
-                                                                                linear_form_zero(),
-                                                                                next_steps
-                                                                            )
-                                                                        }
-                                                                    },
-                                                                false -> {
-                                                                    let descriptor: AtomDescriptor = expr_make_leaf_atom(current_node);
-                                                                    let found: LinearFormResult = expr_lookup_existing_atom_form(atoms, atom_count, descriptor);
-                                                                    normalize_existing_expr_workstack_step(
-                                                                        term_store,
-                                                                        nodes,
-                                                                        node_count,
-                                                                        atoms,
-                                                                        atom_count,
-                                                                        frames,
-                                                                        top_index,
-                                                                        true,
-                                                                        found.succeeded,
-                                                                        found.form,
-                                                                        next_steps
-                                                                    )
-                                                                }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                                }
-                            }
+                false -> {
+                    let next_step: ExprWorkStepOutcome = match step.step_kind == EXPR_STEP_RESOLVE_ATOM {
+                        false -> step,
+                        true -> {
+                            let found: LinearFormResult = expr_lookup_existing_atom_form(atoms, atom_count, step.atom_descriptor);
+                            expr_work_step_continue(step.next_frame_count, atom_count, true, found.succeeded, found.form)
                         }
+                    };
+                    match next_step.next_frame_count <= frames.length {
+                        false -> linear_form_failed(),
+                        true ->
+                            normalize_existing_expr_workstack_step(
+                                term_store,
+                                nodes,
+                                node_count,
+                                atoms,
+                                atom_count,
+                                frames,
+                                next_step.next_frame_count,
+                                next_step.has_result,
+                                next_step.result_succeeded,
+                                next_step.result_form,
+                                remaining_steps - 1u64
+                            )
                     }
+                }
             }
         }
     };
@@ -2582,8 +1775,8 @@ public machine linear_form_from_existing_expr_slice(
     outcome
 }
 
-// Mirrors `Form::is_linear_scalar` (`linear.rs` lines 472-527) over caller-owned
-// scratch atom and workstack slices.
+// Checks whether an expression tree normalizes as a linear scalar expression
+// over caller-owned scratch atom and workstack slices.
 public machine is_linear_scalar_expr_slice(
     term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     nodes: @[LinearExprNode],
@@ -3965,10 +3158,9 @@ machine prove_order_from_premise_step_into(
     outcome
 }
 
-// Mirrors `Prover::linear_order_from_premise` (`linear.rs` lines 2061-2210):
-// proves `goal_left <= goal_right` (or `<`) from a single order premise `prem_left <= prem_right`
-// when both `prem_left - goal_left` and `goal_right - prem_right` are nonnegative linear
-// combinations of nonnegative atoms.
+// Proves `goal_left <= goal_right` (or `<`) from a single order premise
+// `prem_left <= prem_right` when both `prem_left - goal_left` and
+// `goal_right - prem_right` are nonnegative combinations of nonnegative atoms.
 public machine prove_linear_order_from_premise(
     term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     premises: @[OrderPremise],
@@ -4050,6 +3242,64 @@ machine form_proved_nonnegative(
     outcome
 }
 
+machine try_prove_order_slack_at_index(
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
+    basis: @[LinearBasisRow],
+    basis_uses: @[i64],
+    basis_count: u64,
+    equation_count: u64,
+    premises: @[OrderPremise],
+    premise_index: u64,
+    recorded_first_index: u64,
+    recorded_second_index: u64,
+    atoms: @[AtomDescriptor],
+    atom_count: u64,
+    target_slack: @LinearForm,
+    working_uses: @mutable [i64],
+    exact_coefficients: @mutable [i64],
+    premise_slack_buf: @mutable LinearForm,
+    remainder_buf: @mutable LinearForm,
+    out_result: @mutable OrderImplicationResult
+) -> bool8
+    requires basis_count <= basis.length
+    requires premise_index < premises.length
+    requires atom_count <= atoms.length
+{
+    let outcome: bool8 = match premises[premise_index].active && order_slack_form_into(
+            term_store,
+            @premises[premise_index].left_form,
+            @premises[premise_index].right_form,
+            premises[premise_index].strict_order,
+            premise_slack_buf
+        ) {
+        false -> false,
+        true -> {
+            let rem_ok: bool8 = linear_form_subtract_into(term_store, target_slack, premise_slack_buf, remainder_buf);
+            let direct_ok: bool8 = rem_ok && form_is_nonnegative_with_atoms(term_store, remainder_buf, atoms, atom_count);
+            let basis_ok: bool8 = !direct_ok && rem_ok && form_proved_nonnegative(
+                term_store,
+                basis,
+                basis_uses,
+                basis_count,
+                equation_count,
+                atoms,
+                atom_count,
+                remainder_buf,
+                working_uses,
+                exact_coefficients
+            );
+            match direct_ok || basis_ok {
+                false -> false,
+                true -> {
+                    order_implication_proved_into(out_result, basis_ok, recorded_first_index, recorded_second_index, remainder_buf);
+                    true
+                }
+            }
+        }
+    };
+    outcome
+}
+
 machine prove_order_single_premise_slack_step_into(
     term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     basis: @[LinearBasisRow],
@@ -4077,7 +3327,26 @@ machine prove_order_single_premise_slack_step_into(
     let outcome: bool8 = match premise_index < premise_count {
         false -> false,
         true ->
-            match premises[premise_index].active {
+            match try_prove_order_slack_at_index(
+                    term_store,
+                    basis,
+                    basis_uses,
+                    basis_count,
+                    equation_count,
+                    premises,
+                    premise_index,
+                    premise_index,
+                    INVALID_INDEX,
+                    atoms,
+                    atom_count,
+                    goal_slack,
+                    working_uses,
+                    exact_coefficients,
+                    premise_slack_buf,
+                    remainder_buf,
+                    out_result
+                ) {
+                true -> true,
                 false ->
                     prove_order_single_premise_slack_step_into(
                         term_store,
@@ -4096,76 +3365,7 @@ machine prove_order_single_premise_slack_step_into(
                         premise_slack_buf,
                         remainder_buf,
                         out_result
-                    ),
-                true ->
-                    match order_slack_form_into(
-                            term_store,
-                            @premises[premise_index].left_form,
-                            @premises[premise_index].right_form,
-                            premises[premise_index].strict_order,
-                            premise_slack_buf
-                        ) {
-                        false ->
-                            prove_order_single_premise_slack_step_into(
-                                term_store,
-                                basis,
-                                basis_uses,
-                                basis_count,
-                                equation_count,
-                                premises,
-                                premise_count,
-                                premise_index + 1u64,
-                                atoms,
-                                atom_count,
-                                goal_slack,
-                                working_uses,
-                                exact_coefficients,
-                                premise_slack_buf,
-                                remainder_buf,
-                                out_result
-                            ),
-                        true -> {
-                            let rem_ok: bool8 = linear_form_subtract_into(term_store, goal_slack, premise_slack_buf, remainder_buf);
-                            let direct_ok: bool8 = rem_ok && form_is_nonnegative_with_atoms(term_store, remainder_buf, atoms, atom_count);
-                            let basis_ok: bool8 = !direct_ok && rem_ok && form_proved_nonnegative(
-                                term_store,
-                                basis,
-                                basis_uses,
-                                basis_count,
-                                equation_count,
-                                atoms,
-                                atom_count,
-                                remainder_buf,
-                                working_uses,
-                                exact_coefficients
-                            );
-                            match direct_ok || basis_ok {
-                                true -> {
-                                    order_implication_proved_into(out_result, basis_ok, premise_index, INVALID_INDEX, remainder_buf);
-                                    true
-                                },
-                                false ->
-                                    prove_order_single_premise_slack_step_into(
-                                        term_store,
-                                        basis,
-                                        basis_uses,
-                                        basis_count,
-                                        equation_count,
-                                        premises,
-                                        premise_count,
-                                        premise_index + 1u64,
-                                        atoms,
-                                        atom_count,
-                                        goal_slack,
-                                        working_uses,
-                                        exact_coefficients,
-                                        premise_slack_buf,
-                                        remainder_buf,
-                                        out_result
-                                    )
-                            }
-                        }
-                    }
+                    )
             }
     };
     outcome
@@ -4199,7 +3399,26 @@ machine prove_order_pair_inner_step_into(
     let outcome: bool8 = match second_index < premise_count {
         false -> false,
         true ->
-            match premises[second_index].active {
+            match try_prove_order_slack_at_index(
+                    term_store,
+                    basis,
+                    basis_uses,
+                    basis_count,
+                    equation_count,
+                    premises,
+                    second_index,
+                    first_index,
+                    second_index,
+                    atoms,
+                    atom_count,
+                    after_first_slack,
+                    working_uses,
+                    exact_coefficients,
+                    second_slack_buf,
+                    remainder_buf,
+                    out_result
+                ) {
+                true -> true,
                 false ->
                     prove_order_pair_inner_step_into(
                         term_store,
@@ -4219,79 +3438,65 @@ machine prove_order_pair_inner_step_into(
                         second_slack_buf,
                         remainder_buf,
                         out_result
-                    ),
-                true ->
-                    match order_slack_form_into(
-                            term_store,
-                            @premises[second_index].left_form,
-                            @premises[second_index].right_form,
-                            premises[second_index].strict_order,
-                            second_slack_buf
-                        ) {
-                        false ->
-                            prove_order_pair_inner_step_into(
-                                term_store,
-                                basis,
-                                basis_uses,
-                                basis_count,
-                                equation_count,
-                                premises,
-                                premise_count,
-                                first_index,
-                                second_index + 1u64,
-                                atoms,
-                                atom_count,
-                                after_first_slack,
-                                working_uses,
-                                exact_coefficients,
-                                second_slack_buf,
-                                remainder_buf,
-                                out_result
-                            ),
-                        true -> {
-                            let rem_ok: bool8 = linear_form_subtract_into(term_store, after_first_slack, second_slack_buf, remainder_buf);
-                            let direct_ok: bool8 = rem_ok && form_is_nonnegative_with_atoms(term_store, remainder_buf, atoms, atom_count);
-                            let basis_ok: bool8 = !direct_ok && rem_ok && form_proved_nonnegative(
-                                term_store,
-                                basis,
-                                basis_uses,
-                                basis_count,
-                                equation_count,
-                                atoms,
-                                atom_count,
-                                remainder_buf,
-                                working_uses,
-                                exact_coefficients
-                            );
-                            match direct_ok || basis_ok {
-                                true -> {
-                                    order_implication_proved_into(out_result, basis_ok, first_index, second_index, remainder_buf);
-                                    true
-                                },
-                                false ->
-                                    prove_order_pair_inner_step_into(
-                                        term_store,
-                                        basis,
-                                        basis_uses,
-                                        basis_count,
-                                        equation_count,
-                                        premises,
-                                        premise_count,
-                                        first_index,
-                                        second_index + 1u64,
-                                        atoms,
-                                        atom_count,
-                                        after_first_slack,
-                                        working_uses,
-                                        exact_coefficients,
-                                        second_slack_buf,
-                                        remainder_buf,
-                                        out_result
-                                    )
-                            }
-                        }
-                    }
+                    )
             }
+    };
+    outcome
+}
+
+machine try_prove_order_pair_outer_at_index(
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
+    basis: @[LinearBasisRow],
+    basis_uses: @[i64],
+    basis_count: u64,
+    equation_count: u64,
+    premises: @[OrderPremise],
+    premise_count: u64,
+    first_index: u64,
+    atoms: @[AtomDescriptor],
+    atom_count: u64,
+    goal_slack: @LinearForm,
+    working_uses: @mutable [i64],
+    exact_coefficients: @mutable [i64],
+    first_slack_buf: @mutable LinearForm,
+    after_first_buf: @mutable LinearForm,
+    second_slack_buf: @mutable LinearForm,
+    remainder_buf: @mutable LinearForm,
+    out_result: @mutable OrderImplicationResult
+) -> bool8
+    requires basis_count <= basis.length
+    requires premise_count <= premises.length
+    requires first_index < premise_count
+    requires atom_count <= atoms.length
+{
+    let outcome: bool8 = match premises[first_index].active && order_slack_form_into(
+            term_store,
+            @premises[first_index].left_form,
+            @premises[first_index].right_form,
+            premises[first_index].strict_order,
+            first_slack_buf
+        ) && linear_form_subtract_into(term_store, goal_slack, first_slack_buf, after_first_buf) {
+        false -> false,
+        true ->
+            prove_order_pair_inner_step_into(
+                term_store,
+                basis,
+                basis_uses,
+                basis_count,
+                equation_count,
+                premises,
+                premise_count,
+                first_index,
+                first_index + 1u64,
+                atoms,
+                atom_count,
+                after_first_buf,
+                working_uses,
+                exact_coefficients,
+                second_slack_buf,
+                remainder_buf,
+                out_result
+            )
     };
     outcome
 }
@@ -4325,7 +3530,27 @@ machine prove_order_pair_outer_step_into(
     let outcome: bool8 = match first_index < premise_count {
         false -> false,
         true ->
-            match premises[first_index].active {
+            match try_prove_order_pair_outer_at_index(
+                    term_store,
+                    basis,
+                    basis_uses,
+                    basis_count,
+                    equation_count,
+                    premises,
+                    premise_count,
+                    first_index,
+                    atoms,
+                    atom_count,
+                    goal_slack,
+                    working_uses,
+                    exact_coefficients,
+                    first_slack_buf,
+                    after_first_buf,
+                    second_slack_buf,
+                    remainder_buf,
+                    out_result
+                ) {
+                true -> true,
                 false ->
                     prove_order_pair_outer_step_into(
                         term_store,
@@ -4346,104 +3571,7 @@ machine prove_order_pair_outer_step_into(
                         second_slack_buf,
                         remainder_buf,
                         out_result
-                    ),
-                true ->
-                    match order_slack_form_into(
-                            term_store,
-                            @premises[first_index].left_form,
-                            @premises[first_index].right_form,
-                            premises[first_index].strict_order,
-                            first_slack_buf
-                        ) {
-                        false ->
-                            prove_order_pair_outer_step_into(
-                                term_store,
-                                basis,
-                                basis_uses,
-                                basis_count,
-                                equation_count,
-                                premises,
-                                premise_count,
-                                first_index + 1u64,
-                                atoms,
-                                atom_count,
-                                goal_slack,
-                                working_uses,
-                                exact_coefficients,
-                                first_slack_buf,
-                                after_first_buf,
-                                second_slack_buf,
-                                remainder_buf,
-                                out_result
-                            ),
-                        true ->
-                            match linear_form_subtract_into(term_store, goal_slack, first_slack_buf, after_first_buf) {
-                                false ->
-                                    prove_order_pair_outer_step_into(
-                                        term_store,
-                                        basis,
-                                        basis_uses,
-                                        basis_count,
-                                        equation_count,
-                                        premises,
-                                        premise_count,
-                                        first_index + 1u64,
-                                        atoms,
-                                        atom_count,
-                                        goal_slack,
-                                        working_uses,
-                                        exact_coefficients,
-                                        first_slack_buf,
-                                        after_first_buf,
-                                        second_slack_buf,
-                                        remainder_buf,
-                                        out_result
-                                    ),
-                                true ->
-                                    match prove_order_pair_inner_step_into(
-                                            term_store,
-                                            basis,
-                                            basis_uses,
-                                            basis_count,
-                                            equation_count,
-                                            premises,
-                                            premise_count,
-                                            first_index,
-                                            first_index + 1u64,
-                                            atoms,
-                                            atom_count,
-                                            after_first_buf,
-                                            working_uses,
-                                            exact_coefficients,
-                                            second_slack_buf,
-                                            remainder_buf,
-                                            out_result
-                                        ) {
-                                        true -> true,
-                                        false ->
-                                            prove_order_pair_outer_step_into(
-                                                term_store,
-                                                basis,
-                                                basis_uses,
-                                                basis_count,
-                                                equation_count,
-                                                premises,
-                                                premise_count,
-                                                first_index + 1u64,
-                                                atoms,
-                                                atom_count,
-                                                goal_slack,
-                                                working_uses,
-                                                exact_coefficients,
-                                                first_slack_buf,
-                                                after_first_buf,
-                                                second_slack_buf,
-                                                remainder_buf,
-                                                out_result
-                                            )
-                                    }
-                            }
-                    }
+                    )
             }
     };
     outcome
@@ -4664,6 +3792,45 @@ machine slack_is_contradictory(
     outcome
 }
 
+machine try_detect_single_contradiction_at_index(
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
+    basis: @[LinearBasisRow],
+    basis_uses: @[i64],
+    basis_count: u64,
+    equation_count: u64,
+    premises: @[OrderPremise],
+    premise_index: u64,
+    atoms: @[AtomDescriptor],
+    atom_count: u64,
+    working_uses: @mutable [i64],
+    exact_coefficients: @mutable [i64]
+) -> bool8
+    requires basis_count <= basis.length
+    requires premise_index < premises.length
+    requires atom_count <= atoms.length
+{
+    let outcome: bool8 = match premises[premise_index].active {
+        false -> false,
+        true -> {
+            let premise: OrderPremise = premises[premise_index];
+            let slack: LinearFormResult = order_slack_form(term_store, @premise.left_form, @premise.right_form, premise.strict_order);
+            slack.succeeded && slack_is_contradictory(
+                term_store,
+                basis,
+                basis_uses,
+                basis_count,
+                equation_count,
+                atoms,
+                atom_count,
+                @slack.form,
+                working_uses,
+                exact_coefficients
+            )
+        }
+    };
+    outcome
+}
+
 machine detect_single_contradiction_step(
     term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     basis: @[LinearBasisRow],
@@ -4690,8 +3857,25 @@ machine detect_single_contradiction_step(
                 first_premise_index: INVALID_INDEX,
                 second_premise_index: INVALID_INDEX
             },
-        true -> {
-            match premises[premise_index].active {
+        true ->
+            match try_detect_single_contradiction_at_index(
+                    term_store,
+                    basis,
+                    basis_uses,
+                    basis_count,
+                    equation_count,
+                    premises,
+                    premise_index,
+                    atoms,
+                    atom_count,
+                    working_uses,
+                    exact_coefficients
+                ) {
+                true -> ContradictionResult {
+                        contradictory: true,
+                        first_premise_index: premise_index,
+                        second_premise_index: INVALID_INDEX
+                    },
                 false ->
                     detect_single_contradiction_step(
                         term_store,
@@ -4706,45 +3890,56 @@ machine detect_single_contradiction_step(
                         atom_count,
                         working_uses,
                         exact_coefficients
-                    ),
-                true -> {
-                    let premise: OrderPremise = premises[premise_index];
-                    let slack: LinearFormResult = order_slack_form(term_store, @premise.left_form, @premise.right_form, premise.strict_order);
-                    match slack.succeeded && slack_is_contradictory(
-                            term_store,
-                            basis,
-                            basis_uses,
-                            basis_count,
-                            equation_count,
-                            atoms,
-                            atom_count,
-                            @slack.form,
-                            working_uses,
-                            exact_coefficients
-                        ) {
-                        true -> ContradictionResult {
-                                contradictory: true,
-                                first_premise_index: premise_index,
-                                second_premise_index: INVALID_INDEX
-                            },
-                        false ->
-                            detect_single_contradiction_step(
-                                term_store,
-                                basis,
-                                basis_uses,
-                                basis_count,
-                                equation_count,
-                                premises,
-                                premise_count,
-                                premise_index + 1u64,
-                                atoms,
-                                atom_count,
-                                working_uses,
-                                exact_coefficients
-                            )
-                    }
-                }
+                    )
             }
+    };
+    outcome
+}
+
+machine try_detect_pair_contradiction_inner_at_index(
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
+    basis: @[LinearBasisRow],
+    basis_uses: @[i64],
+    basis_count: u64,
+    equation_count: u64,
+    premises: @[OrderPremise],
+    second_index: u64,
+    atoms: @[AtomDescriptor],
+    atom_count: u64,
+    first_slack: @LinearForm,
+    working_uses: @mutable [i64],
+    exact_coefficients: @mutable [i64]
+) -> bool8
+    requires basis_count <= basis.length
+    requires second_index < premises.length
+    requires atom_count <= atoms.length
+{
+    let outcome: bool8 = match premises[second_index].active {
+        false -> false,
+        true -> {
+            let second_premise: OrderPremise = premises[second_index];
+            let second_slack: LinearFormResult = order_slack_form(
+                term_store,
+                @second_premise.left_form,
+                @second_premise.right_form,
+                second_premise.strict_order
+            );
+            let summed_slack: LinearFormResult = match second_slack.succeeded {
+                true -> linear_form_add(term_store, first_slack, @second_slack.form),
+                false -> linear_form_failed()
+            };
+            summed_slack.succeeded && slack_is_contradictory(
+                term_store,
+                basis,
+                basis_uses,
+                basis_count,
+                equation_count,
+                atoms,
+                atom_count,
+                @summed_slack.form,
+                working_uses,
+                exact_coefficients
+            )
         }
     };
     outcome
@@ -4778,8 +3973,26 @@ machine detect_pair_contradiction_inner_step(
                 first_premise_index: INVALID_INDEX,
                 second_premise_index: INVALID_INDEX
             },
-        true -> {
-            match premises[second_index].active {
+        true ->
+            match try_detect_pair_contradiction_inner_at_index(
+                    term_store,
+                    basis,
+                    basis_uses,
+                    basis_count,
+                    equation_count,
+                    premises,
+                    second_index,
+                    atoms,
+                    atom_count,
+                    first_slack,
+                    working_uses,
+                    exact_coefficients
+                ) {
+                true -> ContradictionResult {
+                        contradictory: true,
+                        first_premise_index: first_index,
+                        second_premise_index: second_index
+                    },
                 false ->
                     detect_pair_contradiction_inner_step(
                         term_store,
@@ -4796,55 +4009,60 @@ machine detect_pair_contradiction_inner_step(
                         first_slack,
                         working_uses,
                         exact_coefficients
-                    ),
-                true -> {
-                    let second_premise: OrderPremise = premises[second_index];
-                    let second_slack: LinearFormResult = order_slack_form(
+                    )
+            }
+    };
+    outcome
+}
+
+machine try_detect_pair_contradiction_outer_at_index(
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
+    basis: @[LinearBasisRow],
+    basis_uses: @[i64],
+    basis_count: u64,
+    equation_count: u64,
+    premises: @[OrderPremise],
+    premise_count: u64,
+    first_index: u64,
+    atoms: @[AtomDescriptor],
+    atom_count: u64,
+    working_uses: @mutable [i64],
+    exact_coefficients: @mutable [i64]
+) -> ContradictionResult
+    requires basis_count <= basis.length
+    requires premise_count <= premises.length
+    requires first_index < premise_count
+    requires atom_count <= atoms.length
+{
+    let no_contradiction: ContradictionResult = ContradictionResult {
+        contradictory: false,
+        first_premise_index: INVALID_INDEX,
+        second_premise_index: INVALID_INDEX
+    };
+    let outcome: ContradictionResult = match premises[first_index].active {
+        false -> no_contradiction,
+        true -> {
+            let first_premise: OrderPremise = premises[first_index];
+            let first_slack: LinearFormResult = order_slack_form(term_store, @first_premise.left_form, @first_premise.right_form, first_premise.strict_order);
+            match first_slack.succeeded {
+                false -> no_contradiction,
+                true ->
+                    detect_pair_contradiction_inner_step(
                         term_store,
-                        @second_premise.left_form,
-                        @second_premise.right_form,
-                        second_premise.strict_order
-                    );
-                    let summed_slack: LinearFormResult = match second_slack.succeeded {
-                        true -> linear_form_add(term_store, first_slack, @second_slack.form),
-                        false -> linear_form_failed()
-                    };
-                    match summed_slack.succeeded && slack_is_contradictory(
-                            term_store,
-                            basis,
-                            basis_uses,
-                            basis_count,
-                            equation_count,
-                            atoms,
-                            atom_count,
-                            @summed_slack.form,
-                            working_uses,
-                            exact_coefficients
-                        ) {
-                        true -> ContradictionResult {
-                                contradictory: true,
-                                first_premise_index: first_index,
-                                second_premise_index: second_index
-                            },
-                        false ->
-                            detect_pair_contradiction_inner_step(
-                                term_store,
-                                basis,
-                                basis_uses,
-                                basis_count,
-                                equation_count,
-                                premises,
-                                premise_count,
-                                first_index,
-                                second_index + 1u64,
-                                atoms,
-                                atom_count,
-                                first_slack,
-                                working_uses,
-                                exact_coefficients
-                            )
-                    }
-                }
+                        basis,
+                        basis_uses,
+                        basis_count,
+                        equation_count,
+                        premises,
+                        premise_count,
+                        first_index,
+                        first_index + 1u64,
+                        atoms,
+                        atom_count,
+                        @first_slack.form,
+                        working_uses,
+                        exact_coefficients
+                    )
             }
         }
     };
@@ -4878,7 +4096,22 @@ machine detect_pair_contradiction_outer_step(
                 second_premise_index: INVALID_INDEX
             },
         true -> {
-            match premises[first_index].active {
+            let pair_hit: ContradictionResult = try_detect_pair_contradiction_outer_at_index(
+                term_store,
+                basis,
+                basis_uses,
+                basis_count,
+                equation_count,
+                premises,
+                premise_count,
+                first_index,
+                atoms,
+                atom_count,
+                working_uses,
+                exact_coefficients
+            );
+            match pair_hit.contradictory {
+                true -> pair_hit,
                 false ->
                     detect_pair_contradiction_outer_step(
                         term_store,
@@ -4893,69 +4126,7 @@ machine detect_pair_contradiction_outer_step(
                         atom_count,
                         working_uses,
                         exact_coefficients
-                    ),
-                true -> {
-                    let first_premise: OrderPremise = premises[first_index];
-                    let first_slack: LinearFormResult = order_slack_form(
-                        term_store,
-                        @first_premise.left_form,
-                        @first_premise.right_form,
-                        first_premise.strict_order
-                    );
-                    match first_slack.succeeded {
-                        false ->
-                            detect_pair_contradiction_outer_step(
-                                term_store,
-                                basis,
-                                basis_uses,
-                                basis_count,
-                                equation_count,
-                                premises,
-                                premise_count,
-                                first_index + 1u64,
-                                atoms,
-                                atom_count,
-                                working_uses,
-                                exact_coefficients
-                            ),
-                        true -> {
-                            let pair_hit: ContradictionResult = detect_pair_contradiction_inner_step(
-                                term_store,
-                                basis,
-                                basis_uses,
-                                basis_count,
-                                equation_count,
-                                premises,
-                                premise_count,
-                                first_index,
-                                first_index + 1u64,
-                                atoms,
-                                atom_count,
-                                @first_slack.form,
-                                working_uses,
-                                exact_coefficients
-                            );
-                            match pair_hit.contradictory {
-                                true -> pair_hit,
-                                false ->
-                                    detect_pair_contradiction_outer_step(
-                                        term_store,
-                                        basis,
-                                        basis_uses,
-                                        basis_count,
-                                        equation_count,
-                                        premises,
-                                        premise_count,
-                                        first_index + 1u64,
-                                        atoms,
-                                        atom_count,
-                                        working_uses,
-                                        exact_coefficients
-                                    )
-                            }
-                        }
-                    }
-                }
+                    )
             }
         }
     };
@@ -5617,8 +4788,7 @@ public machine filter_acyclic_value_equalities_slice(
 }
 
 // ============================================================================
-// Canonical `IntegerMathEqual` operand symmetry
-// (mirrors `linear.rs:2020-2024` and `linear.rs:2270-2274`).
+// Canonical `IntegerMathEqual` operand symmetry.
 // ============================================================================
 
 public const LINEAR_CMP_LESS: i8 = -1i8;
@@ -5790,8 +4960,8 @@ public machine compare_linear_expr_nodes(
     }
 }
 
-// Mirrors `linear.rs:2020-2024, 2270-2274`: orients `(left_index, right_index)`
-// so `IntegerMathEqual(left, right)` always satisfies `left <= right`.
+// Orients `(left_index, right_index)` so `IntegerMathEqual(left, right)`
+// always satisfies `left <= right`.
 public machine canonicalize_integer_math_equality_operands(
     nodes: @[LinearExprNode],
     node_count: u64,

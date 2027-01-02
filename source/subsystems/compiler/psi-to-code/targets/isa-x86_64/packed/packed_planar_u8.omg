@@ -1,17 +1,7 @@
 /*
 packed_planar_u8.omg:
-1:1 Omega port of x86-64 planar u8x16 / u8x8 SIMD encoders from
-`selected_form_encoding/packed_integer/planar_u8.rs`:
-- `PackedConcatU8x8`
-- `PackedWidenAddU8x8ToI16x8`, `PackedWidenAddLowU8x16ToI16x8`, `PackedWidenAddHighU8x16ToI16x8`
-- `load_xmm_const_via_gpr` (`movabs + vmovq + movabs + vpinsrq`)
-- `deinterleave3_channels` (23-instruction 3-channel RGB planar deinterleaver)
-- `interleave3_chunk` (`vpsrldq / vpslldq / vpalignr / vpshufb` RGB interleaver chunk)
-- `PackedDeinterleave4U8x16MemToRegs` (distinct-output guard + scratch picker + 22-instruction RGBA deinterleaver)
-- `PackedInterleave4U8x16RegsToMem` and `PackedInterleave4U8x8RegsToMem`
-
-Emits exact VEX + `movabs` machine-code bytes using `packed_simd.omg`.
-Zero `terminates?`.
+x86-64 planar u8x16 / u8x8 SIMD encoders: concat, widening byte adds, GPR-staged
+XMM constant loads, and 3-channel RGB / 4-channel RGBA deinterleave and interleave sequences.
 */
 
 use packed/packed_simd.omg;
@@ -58,32 +48,6 @@ machine append_fixed_10(
         };
         outcome
     }
-}
-
-machine append_vex_sequence(
-    output: @mutable [u8],
-    position: u64,
-    specs: @[|packed_simd|::VexSpec],
-    spec_index: u64,
-    spec_count: u64
-) -> |selected_form_encoding|::AppendResult
-    requires position <= output.length
-    requires spec_index <= spec_count
-    requires spec_count <= specs.length
-    ensures result.next_len <= output.length
-    terminates by spec_count - spec_index
-{
-    let outcome: |selected_form_encoding|::AppendResult = match spec_index < spec_count {
-        false -> |selected_form_encoding|::AppendResult { ok: true, next_len: position },
-        true -> {
-            let step: |selected_form_encoding|::AppendResult = |packed_simd|::append_vex_spec(output, position, specs[spec_index]);
-            match step.ok {
-                false -> step,
-                true -> append_vex_sequence(output, step.next_len, specs, spec_index + 1u64, spec_count)
-            }
-        }
-    };
-    outcome
 }
 
 machine vex_vmovdqu_load(
@@ -246,7 +210,7 @@ public machine encode_concat_u8x8(
                 vex_vpunpcklqdq(0u8, 0u8, 1u8),
                 vex_vmovdqu_store(destination_gpr, 0i32, 0u8)
             ];
-            append_vex_sequence(output, 0u64, @specs[..], 0u64, 4u64)
+            |packed_simd|::append_vex_sequence(output, 0u64, @specs[..], 0u64, 4u64)
         }
     };
     outcome
@@ -312,7 +276,7 @@ public machine encode_widen_add_u8_to_i16x8(
                         vpaddw,
                         store
                     ];
-                    append_vex_sequence(output, 0u64, @specs[..], 0u64, 6u64)
+                    |packed_simd|::append_vex_sequence(output, 0u64, @specs[..], 0u64, 6u64)
                 },
                 WidenAddU8Variant::LowU8x16 -> {
                     let specs: [|packed_simd|::VexSpec; 6] = [
@@ -323,7 +287,7 @@ public machine encode_widen_add_u8_to_i16x8(
                         vpaddw,
                         store
                     ];
-                    append_vex_sequence(output, 0u64, @specs[..], 0u64, 6u64)
+                    |packed_simd|::append_vex_sequence(output, 0u64, @specs[..], 0u64, 6u64)
                 },
                 WidenAddU8Variant::HighU8x16 -> {
                     let specs: [|packed_simd|::VexSpec; 8] = [
@@ -336,7 +300,7 @@ public machine encode_widen_add_u8_to_i16x8(
                         vpaddw,
                         store
                     ];
-                    append_vex_sequence(output, 0u64, @specs[..], 0u64, 8u64)
+                    |packed_simd|::append_vex_sequence(output, 0u64, @specs[..], 0u64, 8u64)
                 }
             }
         }
@@ -391,7 +355,7 @@ public machine encode_deinterleave3_channels(
                 vex_vpslldq(scratch_xmm, p2, 10u8),
                 vex_vpor(o2, o2, scratch_xmm)
             ];
-            append_vex_sequence(output, position, @specs[..], 0u64, 23u64)
+            |packed_simd|::append_vex_sequence(output, position, @specs[..], 0u64, 23u64)
         }
     };
     outcome
@@ -436,7 +400,7 @@ machine encode_interleave3_prepend(
                         vex_vpslldq(scratch_xmm, source_xmm, suffix_bytes - start_offset),
                         align_spec
                     ];
-                    append_vex_sequence(output, position, @specs[..], 0u64, 2u64)
+                    |packed_simd|::append_vex_sequence(output, position, @specs[..], 0u64, 2u64)
                 }
             }
         }
@@ -594,7 +558,7 @@ public machine encode_deinterleave4_mem_to_regs(
                                 vex_vpunpckhqdq(o3, t1, o1),
                                 |packed_simd|::vex_reg_bin(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_NONE, false, 40u8, o1, 0u8, t0)
                             ];
-                            append_vex_sequence(output, 0u64, @specs[..], 0u64, 22u64)
+                            |packed_simd|::append_vex_sequence(output, 0u64, @specs[..], 0u64, 22u64)
                         }
                     }
                 }
@@ -639,7 +603,7 @@ public machine encode_interleave4_regs_to_mem(
                         vex_vpunpckhbw(t2, t0, t1),
                         vex_vmovdqu_store(base_gpr, 16i32, t2)
                     ];
-                    let r_low: |selected_form_encoding|::AppendResult = append_vex_sequence(output, 0u64, @low_specs[..], 0u64, 6u64);
+                    let r_low: |selected_form_encoding|::AppendResult = |packed_simd|::append_vex_sequence(output, 0u64, @low_specs[..], 0u64, 6u64);
                     match {
                         !r_low.ok || is_u8x8 -> r_low,
                         _ -> {
@@ -651,7 +615,7 @@ public machine encode_interleave4_regs_to_mem(
                                 vex_vpunpckhbw(t2, t0, t1),
                                 vex_vmovdqu_store(base_gpr, 48i32, t2)
                             ];
-                            append_vex_sequence(output, r_low.next_len, @high_specs[..], 0u64, 6u64)
+                            |packed_simd|::append_vex_sequence(output, r_low.next_len, @high_specs[..], 0u64, 6u64)
                         }
                     }
                 }
@@ -711,7 +675,7 @@ machine encode_deinterleave3_body(
         vex_vmovdqu_load(plane1_xmm, base_gpr, 16i32),
         vex_vmovdqu_load(plane2_xmm, base_gpr, 32i32)
     ];
-    let after_loads: |selected_form_encoding|::AppendResult = append_vex_sequence(output, 0u64, @loads[..], 0u64, 3u64);
+    let after_loads: |selected_form_encoding|::AppendResult = |packed_simd|::append_vex_sequence(output, 0u64, @loads[..], 0u64, 3u64);
     let outcome: |selected_form_encoding|::AppendResult = match after_loads.ok {
         false -> after_loads,
         true -> {
@@ -731,7 +695,13 @@ machine encode_deinterleave3_body(
                         vex_vpshufb(plane1_xmm, plane1_xmm, shuf_xmm),
                         vex_vpshufb(plane2_xmm, plane2_xmm, shuf_xmm)
                     ];
-                    let after_shufs: |selected_form_encoding|::AppendResult = append_vex_sequence(output, after_const.next_len, @shufs[..], 0u64, 3u64);
+                    let after_shufs: |selected_form_encoding|::AppendResult = |packed_simd|::append_vex_sequence(
+                        output,
+                        after_const.next_len,
+                        @shufs[..],
+                        0u64,
+                        3u64
+                    );
                     match after_shufs.ok {
                         false -> after_shufs,
                         true ->
@@ -831,7 +801,7 @@ public machine encode_deinterleave3_u8x16(
                         vex_vmovdqu_store(destination_gpr, 16i32, 6u8),
                         vex_vmovdqu_store(destination_gpr, 32i32, 7u8)
                     ];
-                    append_vex_sequence(output, after_body.next_len, @stores[..], 0u64, 3u64)
+                    |packed_simd|::append_vex_sequence(output, after_body.next_len, @stores[..], 0u64, 3u64)
                 }
             }
         }
@@ -1058,7 +1028,7 @@ public machine encode_interleave3_u8x16(
                 vex_vmovdqu_load(1u8, source_gpr, 16i32),
                 vex_vmovdqu_load(2u8, source_gpr, 32i32)
             ];
-            let after_loads: |selected_form_encoding|::AppendResult = append_vex_sequence(output, 0u64, @loads[..], 0u64, 3u64);
+            let after_loads: |selected_form_encoding|::AppendResult = |packed_simd|::append_vex_sequence(output, 0u64, @loads[..], 0u64, 3u64);
             let after_const: |selected_form_encoding|::AppendResult = match after_loads.ok {
                 false -> after_loads,
                 true -> encode_load_xmm_const_via_gpr(scratch_gpr, 3u8, INTERLEAVE3_UNSHUF_LO, INTERLEAVE3_UNSHUF_HI, output, after_loads.next_len)
@@ -1086,7 +1056,7 @@ public machine encode_interleave3_u8x16(
                         vex_vmovdqu_store(destination_gpr, 16i32, 7u8),
                         vex_vmovdqu_store(destination_gpr, 32i32, 4u8)
                     ];
-                    append_vex_sequence(output, chunk2.next_len, @stores[..], 0u64, 3u64)
+                    |packed_simd|::append_vex_sequence(output, chunk2.next_len, @stores[..], 0u64, 3u64)
                 }
             }
         }
@@ -1131,7 +1101,7 @@ public machine encode_deinterleave4_u8x16(
                 vex_vpunpckhqdq(2u8, 5u8, 1u8),
                 vex_vmovdqu_store(destination_gpr, 48i32, 2u8)
             ];
-            append_vex_sequence(output, 0u64, @specs[..], 0u64, 24u64)
+            |packed_simd|::append_vex_sequence(output, 0u64, @specs[..], 0u64, 24u64)
         }
     };
     outcome
@@ -1166,7 +1136,7 @@ public machine encode_interleave4_u8x16(
                 vex_vmovdqu_store(destination_gpr, 32i32, 4u8),
                 vex_vmovdqu_store(destination_gpr, 48i32, 5u8)
             ];
-            append_vex_sequence(output, 0u64, @specs[..], 0u64, 16u64)
+            |packed_simd|::append_vex_sequence(output, 0u64, @specs[..], 0u64, 16u64)
         }
     };
     outcome
@@ -1195,7 +1165,7 @@ public machine encode_interleave4_u8x8(
                 vex_vmovdqu_store(destination_gpr, 0i32, 0u8),
                 vex_vmovdqu_store(destination_gpr, 16i32, 1u8)
             ];
-            append_vex_sequence(output, 0u64, @specs[..], 0u64, 10u64)
+            |packed_simd|::append_vex_sequence(output, 0u64, @specs[..], 0u64, 10u64)
         }
     };
     outcome

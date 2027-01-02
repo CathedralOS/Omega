@@ -1,4 +1,5 @@
 // Report writers for structural types, capacity expressions, services, ceilings, and entry claims.
+// Also provides cursor-latched wire readers shared by `term_and_prop_writers` and `operation_writers`.
 use inspection/module_psi_report/format_primitives.omg;
 use inspection/module_psi_report/contract_scanners.omg as scan;
 use {psi_declaration_encoding}/terms/proposition_reader.omg as tables;
@@ -15,6 +16,239 @@ use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
 use {psi_artifact_wire}/codecs/sections/structure/structural_domain_catalog.omg as domains;
 use {psi_artifact_wire}/codecs/sections/contracts/service_reach_catalog.omg as service_reach;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as access_calling;
+
+// ---- Shared cursor-latched wire readers ------------------------------------
+// Each reader is a no-op once `cursor.ok` is false and latches `cursor.ok = false`
+// on any codec failure so callers can sequence reads without per-field error branches.
+
+machine latch_status(
+    cursor: @mutable |format_primitives|::ReportCursor,
+    status: u8
+) {
+    match status == |codec|::CODEC_OK {
+        true -> {},
+        false -> {
+            cursor.ok = false;
+        }
+    };
+}
+
+machine read_u8_checked(
+    cursor: @mutable |format_primitives|::ReportCursor,
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    let outcome: u8 = match cursor.ok {
+        false -> 0u8,
+        true -> {
+            let decoded: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+            match decoded.status == |codec|::CODEC_OK {
+                true -> decoded.value,
+                false -> {
+                    cursor.ok = false;
+                    0u8
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine read_u16_checked(
+    cursor: @mutable |format_primitives|::ReportCursor,
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u16 {
+    let outcome: u16 = match cursor.ok {
+        false -> 0u16,
+        true -> {
+            let decoded: |wire|::ReadU16Result = |wire|::read_u16(reader, bytes);
+            match decoded.status == |codec|::CODEC_OK {
+                true -> decoded.value,
+                false -> {
+                    cursor.ok = false;
+                    0u16
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine read_u32_checked(
+    cursor: @mutable |format_primitives|::ReportCursor,
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u32 {
+    let outcome: u32 = match cursor.ok {
+        false -> 0u32,
+        true -> {
+            let decoded: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
+            match decoded.status == |codec|::CODEC_OK {
+                true -> decoded.value,
+                false -> {
+                    cursor.ok = false;
+                    0u32
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine read_u64_checked(
+    cursor: @mutable |format_primitives|::ReportCursor,
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u64 {
+    let outcome: u64 = match cursor.ok {
+        false -> 0u64,
+        true -> {
+            let decoded: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
+            match decoded.status == |codec|::CODEC_OK {
+                true -> decoded.value,
+                false -> {
+                    cursor.ok = false;
+                    0u64
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine read_id_checked(
+    cursor: @mutable |format_primitives|::ReportCursor,
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u64 {
+    let outcome: u64 = match cursor.ok {
+        false -> 0u64,
+        true -> {
+            let decoded: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+            match decoded.status == |codec|::CODEC_OK {
+                true -> decoded.value,
+                false -> {
+                    cursor.ok = false;
+                    0u64
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine read_bool_checked(
+    cursor: @mutable |format_primitives|::ReportCursor,
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> bool8 {
+    let outcome: bool8 = match cursor.ok {
+        false -> false,
+        true -> {
+            let decoded: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
+            match decoded.status == |codec|::CODEC_OK {
+                true -> decoded.value,
+                false -> {
+                    cursor.ok = false;
+                    false
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine read_bounded_count_checked(
+    cursor: @mutable |format_primitives|::ReportCursor,
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    min_item_bytes: u64
+) -> u64
+    requires min_item_bytes >= 1u64
+{
+    let outcome: u64 = match cursor.ok {
+        false -> 0u64,
+        true -> {
+            let decoded: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, min_item_bytes);
+            match decoded.status == |codec|::CODEC_OK {
+                true -> decoded.value,
+                false -> {
+                    cursor.ok = false;
+                    0u64
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine read_optional_id_checked(
+    cursor: @mutable |format_primitives|::ReportCursor,
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> |wire|::ReadOptIdResult {
+    let outcome: |wire|::ReadOptIdResult = match cursor.ok {
+        false -> |wire|::ReadOptIdResult {
+                status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                present: false,
+                value: 0u64
+            },
+        true -> {
+            let decoded: |wire|::ReadOptIdResult = |wire|::read_optional_id(reader, bytes);
+            match decoded.status == |codec|::CODEC_OK {
+                true -> decoded,
+                false -> {
+                    cursor.ok = false;
+                    decoded
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine read_access_checked(
+    cursor: @mutable |format_primitives|::ReportCursor,
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    let outcome: u8 = match cursor.ok {
+        false -> 0u8,
+        true -> {
+            let decoded: |wire|::ReadU8Result = |scan|::read_access_wire(reader, bytes);
+            match decoded.status == |codec|::CODEC_OK {
+                true -> decoded.value,
+                false -> {
+                    cursor.ok = false;
+                    0u8
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine read_multiplicity_checked(
+    cursor: @mutable |format_primitives|::ReportCursor,
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    let outcome: u8 = match cursor.ok {
+        false -> 0u8,
+        true -> {
+            let decoded: |wire|::ReadU8Result = |scan|::read_multiplicity_wire(reader, bytes);
+            match decoded.status == |codec|::CODEC_OK {
+                true -> decoded.value,
+                false -> {
+                    cursor.ok = false;
+                    0u8
+                }
+            }
+        }
+    };
+    outcome
+}
 
 machine write_structural_types(
     cursor: @mutable |format_primitives|::ReportCursor,
@@ -252,18 +486,15 @@ machine write_structural_shape(
                 // the top-level `u32` field count.
                 tag == |types|::TAG_TARGET_SUM -> {
                     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: payload_offset };
-                    let layout_id: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, semantic);
-                    let top_fields: |wire|::ReadU32Result = match layout_id.status == |codec|::CODEC_OK {
-                        true -> |wire|::read_u32(@mutable reader, semantic),
-                        false -> |wire|::ReadU32Result { status: layout_id.status, value: 0u32 }
-                    };
-                    match top_fields.status == |codec|::CODEC_OK && reader.offset <= row.payload_end {
+                    let layout_id: u32 = read_u32_checked(cursor, @mutable reader, semantic);
+                    let top_fields: u32 = read_u32_checked(cursor, @mutable reader, semantic);
+                    match cursor.ok && reader.offset <= row.payload_end {
                         false -> {
                             cursor.ok = false;
                         },
                         true -> {
                             |format_primitives|::write_slice(cursor, output_bytes, "target_sum(fields=");
-                            |format_primitives|::write_u64(cursor, output_bytes, top_fields.value as u64);
+                            |format_primitives|::write_u64(cursor, output_bytes, top_fields as u64);
                             |format_primitives|::write_slice(cursor, output_bytes, ",cases=");
                             |format_primitives|::write_u64(cursor, output_bytes, row.case_count);
                             |format_primitives|::write_slice(cursor, output_bytes, ")");
@@ -360,51 +591,43 @@ machine write_fixed_array_shape(
     payload_end: u64
 ) {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: payload_offset };
-    let element: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, semantic);
-    let extent_tag: |wire|::ReadU8Result = match element.status == |codec|::CODEC_OK {
-        true -> |wire|::read_u8(@mutable reader, semantic),
-        false -> |wire|::ReadU8Result { status: element.status, value: 0u8 }
-    };
-    match extent_tag.status == |codec|::CODEC_OK {
-        false -> {
-            cursor.ok = false;
-        },
-        true ->
-            match extent_tag.value {
-                |types|::EXTENT_LITERAL -> {
-                    let length: |wire|::ReadU64Result = |wire|::read_u64(@mutable reader, semantic);
-                    match length.status == |codec|::CODEC_OK && reader.offset <= payload_end {
-                        false -> {
-                            cursor.ok = false;
-                        },
-                        true -> {
-                            |format_primitives|::write_slice(cursor, output_bytes, "fixed_array(element=type:");
-                            |format_primitives|::write_u64(cursor, output_bytes, element.value);
-                            |format_primitives|::write_slice(cursor, output_bytes, ",length=");
-                            |format_primitives|::write_u64(cursor, output_bytes, length.value);
-                            |format_primitives|::write_slice(cursor, output_bytes, ")");
-                        }
-                    };
-                },
-                |types|::EXTENT_APPLICATION -> {
-                    let app_id: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, semantic);
-                    match app_id.status == |codec|::CODEC_OK && reader.offset <= payload_end {
-                        false -> {
-                            cursor.ok = false;
-                        },
-                        true -> {
-                            |format_primitives|::write_slice(cursor, output_bytes, "fixed_array(element=type:");
-                            |format_primitives|::write_u64(cursor, output_bytes, element.value);
-                            |format_primitives|::write_slice(cursor, output_bytes, ",length=pending application #");
-                            |format_primitives|::write_u64(cursor, output_bytes, app_id.value);
-                            |format_primitives|::write_slice(cursor, output_bytes, ")");
-                        }
-                    };
-                },
-                _ -> {
+    let element_id: u64 = read_id_checked(cursor, @mutable reader, semantic);
+    let extent_tag: u8 = read_u8_checked(cursor, @mutable reader, semantic);
+    match {
+        !cursor.ok -> {},
+        extent_tag == |types|::EXTENT_LITERAL -> {
+            let length: u64 = read_u64_checked(cursor, @mutable reader, semantic);
+            match cursor.ok && reader.offset <= payload_end {
+                false -> {
                     cursor.ok = false;
+                },
+                true -> {
+                    |format_primitives|::write_slice(cursor, output_bytes, "fixed_array(element=type:");
+                    |format_primitives|::write_u64(cursor, output_bytes, element_id);
+                    |format_primitives|::write_slice(cursor, output_bytes, ",length=");
+                    |format_primitives|::write_u64(cursor, output_bytes, length);
+                    |format_primitives|::write_slice(cursor, output_bytes, ")");
                 }
-            }
+            };
+        },
+        extent_tag == |types|::EXTENT_APPLICATION -> {
+            let application_id: u64 = read_id_checked(cursor, @mutable reader, semantic);
+            match cursor.ok && reader.offset <= payload_end {
+                false -> {
+                    cursor.ok = false;
+                },
+                true -> {
+                    |format_primitives|::write_slice(cursor, output_bytes, "fixed_array(element=type:");
+                    |format_primitives|::write_u64(cursor, output_bytes, element_id);
+                    |format_primitives|::write_slice(cursor, output_bytes, ",length=pending application #");
+                    |format_primitives|::write_u64(cursor, output_bytes, application_id);
+                    |format_primitives|::write_slice(cursor, output_bytes, ")");
+                }
+            };
+        },
+        _ -> {
+            cursor.ok = false;
+        }
     };
 }
 
@@ -746,35 +969,28 @@ machine write_content_projection_expression(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) {
-    let expression_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-    match expression_tag.status == |codec|::CODEC_OK {
-        false -> {
-            cursor.ok = false;
-        },
-        true ->
-            match expression_tag.value {
-                |domains|::CONTENT_EXPRESSION_INTERVAL_SET -> {
-                    let item_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
-                    match item_count.status == |codec|::CODEC_OK {
-                        false -> {
-                            cursor.ok = false;
-                        },
-                        true -> {
-                            |format_primitives|::write_slice(cursor, output_bytes, "IntervalSet([");
-                            write_interval_pairs_loop(cursor, output_bytes, reader, bytes, 0u64, item_count.value);
-                            |format_primitives|::write_slice(cursor, output_bytes, "])");
-                        }
-                    };
-                },
-                |domains|::CONTENT_EXPRESSION_COUNTED_QUANTITY -> {
-                    |format_primitives|::write_slice(cursor, output_bytes, "Quantity(");
-                    write_capacity_scalar_expr(cursor, output_bytes, reader, bytes);
-                    |format_primitives|::write_byte(cursor, output_bytes, 41u8);
-                },
-                _ -> {
-                    cursor.ok = false;
+    let expression_tag: u8 = read_u8_checked(cursor, reader, bytes);
+    match {
+        !cursor.ok -> {},
+        expression_tag == |domains|::CONTENT_EXPRESSION_INTERVAL_SET -> {
+            let item_count: u64 = read_bounded_count_checked(cursor, reader, bytes, 1u64);
+            match cursor.ok {
+                false -> {},
+                true -> {
+                    |format_primitives|::write_slice(cursor, output_bytes, "IntervalSet([");
+                    write_interval_pairs_loop(cursor, output_bytes, reader, bytes, 0u64, item_count);
+                    |format_primitives|::write_slice(cursor, output_bytes, "])");
                 }
-            }
+            };
+        },
+        expression_tag == |domains|::CONTENT_EXPRESSION_COUNTED_QUANTITY -> {
+            |format_primitives|::write_slice(cursor, output_bytes, "Quantity(");
+            write_capacity_scalar_expr(cursor, output_bytes, reader, bytes);
+            |format_primitives|::write_byte(cursor, output_bytes, 41u8);
+        },
+        _ -> {
+            cursor.ok = false;
+        }
     };
 
     machine write_interval_pairs_loop(
@@ -820,73 +1036,38 @@ machine write_domain_content_projection(
         true -> {
             let row_bytes: @[u8] = @semantic[row_start..row_end];
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0u64 };
-            let read_id_status: u8 = |wire|::read_id(@mutable reader, row_bytes).status;
-            let read_id_status_2: u8 = match read_id_status == |codec|::CODEC_OK {
-                true -> |wire|::read_id(@mutable reader, row_bytes).status,
-                false -> read_id_status
+            let domain_id: u64 = read_id_checked(cursor, @mutable reader, row_bytes);
+            let carrier_id: u64 = read_id_checked(cursor, @mutable reader, row_bytes);
+            match cursor.ok {
+                true -> latch_status(cursor, |scan|::skip_optional_ids_list(@mutable reader, row_bytes, false)),
+                false -> {}
             };
-            let skip_optional_ids_list_status: u8 = match read_id_status_2 == |codec|::CODEC_OK {
-                true -> |scan|::skip_optional_ids_list(@mutable reader, row_bytes, false),
-                false -> read_id_status_2
+            let domain_flag: bool8 = read_bool_checked(cursor, @mutable reader, row_bytes);
+            let identity_a: u32 = read_u32_checked(cursor, @mutable reader, row_bytes);
+            let related_id: u64 = read_id_checked(cursor, @mutable reader, row_bytes);
+            let identity_b: u32 = read_u32_checked(cursor, @mutable reader, row_bytes);
+            let has_predicate: bool8 = read_bool_checked(cursor, @mutable reader, row_bytes);
+            match cursor.ok && has_predicate {
+                true -> {
+                    let subject_id: u64 = read_id_checked(cursor, @mutable reader, row_bytes);
+                    match cursor.ok {
+                        true -> latch_status(cursor, |tables|::read(@mutable reader, row_bytes, |tables|::Mode::Framed).status),
+                        false -> {}
+                    };
+                },
+                false -> {}
             };
-            let read_bool_status: u8 = match skip_optional_ids_list_status == |codec|::CODEC_OK {
-                true -> |wire|::read_bool(@mutable reader, row_bytes).status,
-                false -> skip_optional_ids_list_status
-            };
-            let read_u32_status: u8 = match read_bool_status == |codec|::CODEC_OK {
-                true -> |wire|::read_u32(@mutable reader, row_bytes).status,
-                false -> read_bool_status
-            };
-            let read_id_status_3: u8 = match read_u32_status == |codec|::CODEC_OK {
-                true -> |wire|::read_id(@mutable reader, row_bytes).status,
-                false -> read_u32_status
-            };
-            let read_u32_status_2: u8 = match read_id_status_3 == |codec|::CODEC_OK {
-                true -> |wire|::read_u32(@mutable reader, row_bytes).status,
-                false -> read_id_status_3
-            };
-            let has_pred: |wire|::ReadBoolResult = match read_u32_status_2 == |codec|::CODEC_OK {
-                true -> |wire|::read_bool(@mutable reader, row_bytes),
-                false -> |wire|::ReadBoolResult { status: read_u32_status_2, value: false }
-            };
-            let pred_s: u8 = match {
-                has_pred.status != |codec|::CODEC_OK -> has_pred.status,
-                _ ->
-                    match has_pred.value {
-                        true -> {
-                            let subj_s: u8 = |wire|::read_id(@mutable reader, row_bytes).status;
-                            match subj_s == |codec|::CODEC_OK {
-                                true -> |tables|::read(@mutable reader, row_bytes, |tables|::Mode::Framed).status,
-                                false -> subj_s
-                            }
-                        },
-                        false -> |codec|::CODEC_OK
-                    }
-            };
-            let mask_s: u8 = match pred_s == |codec|::CODEC_OK {
-                true -> |wire|::read_u8(@mutable reader, row_bytes).status,
-                false -> pred_s
-            };
-            let has_proj: |wire|::ReadBoolResult = match mask_s == |codec|::CODEC_OK {
-                true -> |wire|::read_bool(@mutable reader, row_bytes),
-                false -> |wire|::ReadBoolResult { status: mask_s, value: false }
-            };
-            match has_proj.status == |codec|::CODEC_OK && has_proj.value {
+            let domain_mask: u8 = read_u8_checked(cursor, @mutable reader, row_bytes);
+            let has_projection: bool8 = read_bool_checked(cursor, @mutable reader, row_bytes);
+            match cursor.ok && has_projection {
                 false -> {
                     cursor.ok = false;
                 },
                 true -> {
-                    let content_domain: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, row_bytes);
-                    let report_fp: |wire|::ReadU64Result = match content_domain.status == |codec|::CODEC_OK {
-                        true -> |wire|::read_u64(@mutable reader, row_bytes),
-                        false -> |wire|::ReadU64Result { status: content_domain.status, value: 0u64 }
-                    };
-                    let alg_kind: |wire|::ReadU8Result = match report_fp.status == |codec|::CODEC_OK {
-                        true -> |wire|::read_u8(@mutable reader, row_bytes),
-                        false -> |wire|::ReadU8Result { status: report_fp.status, value: 0u8 }
-                    };
-                    let parameter: |wire|::ReadSpanResult = match alg_kind.status == |codec|::CODEC_OK && (alg_kind.value == |domains|::CONTENT_ALGEBRA_INTERVAL_SET
-                            || alg_kind.value == |domains|::CONTENT_ALGEBRA_COUNTED_QUANTITY) {
+                    let content_domain: u64 = read_id_checked(cursor, @mutable reader, row_bytes);
+                    let report_fingerprint: u64 = read_u64_checked(cursor, @mutable reader, row_bytes);
+                    let algebra_kind: u8 = read_u8_checked(cursor, @mutable reader, row_bytes);
+                    let parameter: |wire|::ReadSpanResult = match cursor.ok && (algebra_kind == |domains|::CONTENT_ALGEBRA_INTERVAL_SET || algebra_kind == |domains|::CONTENT_ALGEBRA_COUNTED_QUANTITY) {
                         true -> |wire|::read_string_span(@mutable reader, row_bytes),
                         false -> |wire|::ReadSpanResult {
                                 status: |codec|::CODEC_ERR_INVALID_TAG,
@@ -904,11 +1085,11 @@ machine write_domain_content_projection(
                                 output_bytes,
                                 "StructuralContentProjection { identity: ContentProjectionIdentity { domain: ContentDomainId("
                             );
-                            |format_primitives|::write_u64(cursor, output_bytes, content_domain.value);
+                            |format_primitives|::write_u64(cursor, output_bytes, content_domain);
                             |format_primitives|::write_slice(cursor, output_bytes, "), projection_report_fingerprint: ");
-                            |format_primitives|::write_u64(cursor, output_bytes, report_fp.value);
+                            |format_primitives|::write_u64(cursor, output_bytes, report_fingerprint);
                             |format_primitives|::write_slice(cursor, output_bytes, " }, algebra: ContentAlgebra { kind: ");
-                            match alg_kind.value == |domains|::CONTENT_ALGEBRA_INTERVAL_SET {
+                            match algebra_kind == |domains|::CONTENT_ALGEBRA_INTERVAL_SET {
                                 true -> |format_primitives|::write_slice(cursor, output_bytes, "IntervalSet"),
                                 false -> |format_primitives|::write_slice(cursor, output_bytes, "Quantity")
                             };
@@ -1159,7 +1340,7 @@ machine write_multiplicity(
 
 machine write_service_ceiling(
     cursor: @mutable |format_primitives|::ReportCursor,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
     services: @[|service_reach|::ServiceDeclarationRow],
@@ -1167,21 +1348,19 @@ machine write_service_ceiling(
     offset: u64
 ) {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
-    let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 8u64);
-    match count.status == |codec|::CODEC_OK {
-        false -> {
-            cursor.ok = false;
-        },
+    let count: u64 = read_bounded_count_checked(cursor, @mutable reader, bytes, 8u64);
+    match cursor.ok {
+        false -> {},
         true -> {
-            |format_primitives|::write_slice(cursor, out, "[");
-            write_service_ceiling_loop(cursor, out, semantic, identities, services, @mutable reader, bytes, 0u64, count.value, false, 0u64);
-            |format_primitives|::write_slice(cursor, out, "]");
+            |format_primitives|::write_slice(cursor, output_bytes, "[");
+            write_service_ceiling_loop(cursor, output_bytes, semantic, identities, services, @mutable reader, bytes, 0u64, count, false, 0u64);
+            |format_primitives|::write_slice(cursor, output_bytes, "]");
         }
     };
 
     machine write_service_ceiling_loop(
         cursor: @mutable |format_primitives|::ReportCursor,
-        out: @mutable [u8],
+        output_bytes: @mutable [u8],
         semantic: @[u8],
         identities: @[|prefix|::IdentitySlot],
         services: @[|service_reach|::ServiceDeclarationRow],
@@ -1198,21 +1377,21 @@ machine write_service_ceiling(
         match index == count || !cursor.ok {
             true -> {},
             false -> {
-                let svc_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-                match svc_id.status == |codec|::CODEC_OK && (!has_previous || svc_id.value > previous_id) {
+                let service_id: u64 = read_id_checked(cursor, reader, bytes);
+                match cursor.ok && (!has_previous || service_id > previous_id) {
                     false -> {
                         cursor.ok = false;
                     },
                     true -> {
                         match index > 0u64 {
-                            true -> |format_primitives|::write_slice(cursor, out, ","),
+                            true -> |format_primitives|::write_slice(cursor, output_bytes, ","),
                             false -> {}
                         };
-                        |format_primitives|::write_slice(cursor, out, "service:");
-                        |format_primitives|::write_u64(cursor, out, svc_id.value);
-                        |format_primitives|::write_slice(cursor, out, ":");
-                        write_service_name(cursor, out, semantic, identities, services, svc_id.value);
-                        write_service_ceiling_loop(cursor, out, semantic, identities, services, reader, bytes, index + 1u64, count, true, svc_id.value)
+                        |format_primitives|::write_slice(cursor, output_bytes, "service:");
+                        |format_primitives|::write_u64(cursor, output_bytes, service_id);
+                        |format_primitives|::write_slice(cursor, output_bytes, ":");
+                        write_service_name(cursor, output_bytes, semantic, identities, services, service_id);
+                        write_service_ceiling_loop(cursor, output_bytes, semantic, identities, services, reader, bytes, index + 1u64, count, true, service_id)
                     }
                 }
             }
@@ -1278,26 +1457,24 @@ machine write_structural_path_segment(
 
 machine write_structural_path_debug(
     cursor: @mutable |format_primitives|::ReportCursor,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     path_mode: u8
 ) {
-    let count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
-    match count.status == |codec|::CODEC_OK {
-        false -> {
-            cursor.ok = false;
-        },
+    let count: u64 = read_bounded_count_checked(cursor, reader, bytes, 1u64);
+    match cursor.ok {
+        false -> {},
         true -> {
-            |format_primitives|::write_slice(cursor, out, "[");
-            write_segments_loop(cursor, out, reader, bytes, path_mode, 0u64, count.value);
-            |format_primitives|::write_slice(cursor, out, "]");
+            |format_primitives|::write_slice(cursor, output_bytes, "[");
+            write_segments_loop(cursor, output_bytes, reader, bytes, path_mode, 0u64, count);
+            |format_primitives|::write_slice(cursor, output_bytes, "]");
         }
     };
 
     machine write_segments_loop(
         cursor: @mutable |format_primitives|::ReportCursor,
-        out: @mutable [u8],
+        output_bytes: @mutable [u8],
         reader: @mutable |wire|::WireReader,
         bytes: @[u8],
         path_mode: u8,
@@ -1310,28 +1487,22 @@ machine write_structural_path_debug(
         match index == count || !cursor.ok {
             true -> {},
             false -> {
-                let raw_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-                match raw_tag.status == |codec|::CODEC_OK {
-                    false -> {
-                        cursor.ok = false;
-                    },
+                let raw_tag: u8 = read_u8_checked(cursor, reader, bytes);
+                match cursor.ok {
+                    false -> {},
                     true -> {
-                        let path_segment_with_tag_read: |places|::ReadSegmentResult = |places|::decode_path_segment_with_tag(reader, bytes, raw_tag.value);
-                        let allowed: bool8 = path_segment_with_tag_read.status == |codec|::CODEC_OK && |scan|::segment_allowed_in_mode(
-                            path_segment_with_tag_read.value.tag,
-                            path_mode
-                        );
-                        match allowed {
+                        let segment_read: |places|::ReadSegmentResult = |places|::decode_path_segment_with_tag(reader, bytes, raw_tag);
+                        match segment_read.status == |codec|::CODEC_OK && |scan|::segment_allowed_in_mode(segment_read.value.tag, path_mode) {
                             false -> {
                                 cursor.ok = false;
                             },
                             true -> {
                                 match index > 0u64 {
-                                    true -> |format_primitives|::write_slice(cursor, out, ", "),
+                                    true -> |format_primitives|::write_slice(cursor, output_bytes, ", "),
                                     false -> {}
                                 };
-                                write_structural_path_segment(cursor, out, path_segment_with_tag_read.value);
-                                write_segments_loop(cursor, out, reader, bytes, path_mode, index + 1u64, count)
+                                write_structural_path_segment(cursor, output_bytes, segment_read.value);
+                                write_segments_loop(cursor, output_bytes, reader, bytes, path_mode, index + 1u64, count)
                             }
                         }
                     }
@@ -1343,26 +1514,24 @@ machine write_structural_path_debug(
 
 machine write_boundary_requirements(
     cursor: @mutable |format_primitives|::ReportCursor,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     bytes: @[u8],
     offset: u64
 ) {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
-    let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 1u64);
-    match count.status == |codec|::CODEC_OK {
-        false -> {
-            cursor.ok = false;
-        },
+    let count: u64 = read_bounded_count_checked(cursor, @mutable reader, bytes, 1u64);
+    match cursor.ok {
+        false -> {},
         true -> {
-            |format_primitives|::write_slice(cursor, out, "[");
-            write_requirements_loop(cursor, out, @mutable reader, bytes, 0u64, count.value);
-            |format_primitives|::write_slice(cursor, out, "]");
+            |format_primitives|::write_slice(cursor, output_bytes, "[");
+            write_requirements_loop(cursor, output_bytes, @mutable reader, bytes, 0u64, count);
+            |format_primitives|::write_slice(cursor, output_bytes, "]");
         }
     };
 
     machine write_requirements_loop(
         cursor: @mutable |format_primitives|::ReportCursor,
-        out: @mutable [u8],
+        output_bytes: @mutable [u8],
         reader: @mutable |wire|::WireReader,
         bytes: @[u8],
         index: u64,
@@ -1374,33 +1543,28 @@ machine write_boundary_requirements(
         match index == count || !cursor.ok {
             true -> {},
             false -> {
-                let argument_index: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
+                let argument_index: u32 = read_u32_checked(cursor, reader, bytes);
                 let path_offset: u64 = reader.offset;
-                let path_status: u8 = match argument_index.status == |codec|::CODEC_OK {
-                    true -> |scan|::skip_structural_path(reader, bytes, |format_primitives|::PATH_MODE_QUALIFICATION),
-                    false -> argument_index.status
+                match cursor.ok {
+                    true -> latch_status(cursor, |scan|::skip_structural_path(reader, bytes, |format_primitives|::PATH_MODE_QUALIFICATION)),
+                    false -> {}
                 };
-                let domain_id: |wire|::ReadU64Result = match path_status == |codec|::CODEC_OK {
-                    true -> |wire|::read_id(reader, bytes),
-                    false -> |wire|::ReadU64Result { status: path_status, value: 0u64 }
-                };
-                match domain_id.status == |codec|::CODEC_OK {
-                    false -> {
-                        cursor.ok = false;
-                    },
+                let domain_id: u64 = read_id_checked(cursor, reader, bytes);
+                match cursor.ok {
+                    false -> {},
                     true -> {
                         match index > 0u64 {
-                            true -> |format_primitives|::write_slice(cursor, out, ","),
+                            true -> |format_primitives|::write_slice(cursor, output_bytes, ","),
                             false -> {}
                         };
-                        |format_primitives|::write_slice(cursor, out, "argument:");
-                        |format_primitives|::write_u64(cursor, out, argument_index.value as u64);
-                        |format_primitives|::write_slice(cursor, out, ":domain:");
-                        |format_primitives|::write_u64(cursor, out, domain_id.value);
-                        |format_primitives|::write_slice(cursor, out, ":path:");
+                        |format_primitives|::write_slice(cursor, output_bytes, "argument:");
+                        |format_primitives|::write_u64(cursor, output_bytes, argument_index as u64);
+                        |format_primitives|::write_slice(cursor, output_bytes, ":domain:");
+                        |format_primitives|::write_u64(cursor, output_bytes, domain_id);
+                        |format_primitives|::write_slice(cursor, output_bytes, ":path:");
                         mutable path_reader: |wire|::WireReader = |wire|::WireReader { offset: path_offset };
-                        write_structural_path_debug(cursor, out, @mutable path_reader, bytes, |format_primitives|::PATH_MODE_QUALIFICATION);
-                        write_requirements_loop(cursor, out, reader, bytes, index + 1u64, count)
+                        write_structural_path_debug(cursor, output_bytes, @mutable path_reader, bytes, |format_primitives|::PATH_MODE_QUALIFICATION);
+                        write_requirements_loop(cursor, output_bytes, reader, bytes, index + 1u64, count)
                     }
                 }
             }
@@ -1410,25 +1574,23 @@ machine write_boundary_requirements(
 
 machine write_value_declarations_reader(
     cursor: @mutable |format_primitives|::ReportCursor,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) {
-    let count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
-    match count.status == |codec|::CODEC_OK {
-        false -> {
-            cursor.ok = false;
-        },
+    let count: u64 = read_bounded_count_checked(cursor, reader, bytes, 1u64);
+    match cursor.ok {
+        false -> {},
         true -> {
-            |format_primitives|::write_slice(cursor, out, "[");
-            write_values_loop(cursor, out, reader, bytes, 0u64, count.value);
-            |format_primitives|::write_slice(cursor, out, "]");
+            |format_primitives|::write_slice(cursor, output_bytes, "[");
+            write_values_loop(cursor, output_bytes, reader, bytes, 0u64, count);
+            |format_primitives|::write_slice(cursor, output_bytes, "]");
         }
     };
 
     machine write_values_loop(
         cursor: @mutable |format_primitives|::ReportCursor,
-        out: @mutable [u8],
+        output_bytes: @mutable [u8],
         reader: @mutable |wire|::WireReader,
         bytes: @[u8],
         index: u64,
@@ -1440,36 +1602,32 @@ machine write_value_declarations_reader(
         match index == count || !cursor.ok {
             true -> {},
             false -> {
-                let value_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-                let scalar: |places|::ReadScalarTypeResult = match value_id.status == |codec|::CODEC_OK {
+                let value_id: u64 = read_id_checked(cursor, reader, bytes);
+                let scalar: |places|::ReadScalarTypeResult = match cursor.ok {
                     true -> |places|::decode_scalar_type_wire(reader, bytes),
                     false ->
                         |places|::ReadScalarTypeResult {
-                            status: value_id.status,
+                            status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                             value: |places|::ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 }
                         }
                 };
-                let quals: |wire|::ReadU64Result = match scalar.status == |codec|::CODEC_OK {
-                    true -> |wire|::read_u64(reader, bytes),
-                    false -> |wire|::ReadU64Result { status: scalar.status, value: 0u64 }
-                };
-                match quals.status == |codec|::CODEC_OK {
-                    false -> {
-                        cursor.ok = false;
-                    },
+                latch_status(cursor, scalar.status);
+                let qualifications: u64 = read_u64_checked(cursor, reader, bytes);
+                match cursor.ok {
+                    false -> {},
                     true -> {
                         match index > 0u64 {
-                            true -> |format_primitives|::write_slice(cursor, out, ", "),
+                            true -> |format_primitives|::write_slice(cursor, output_bytes, ", "),
                             false -> {}
                         };
-                        |format_primitives|::write_slice(cursor, out, "ValueDeclaration { id: ValueId(");
-                        |format_primitives|::write_u64(cursor, out, value_id.value);
-                        |format_primitives|::write_slice(cursor, out, "), scalar_type: ");
-                        write_scalar_type(cursor, out, scalar.value);
-                        |format_primitives|::write_slice(cursor, out, ", qualifications: ScalarQualificationSetId(");
-                        |format_primitives|::write_u64(cursor, out, quals.value);
-                        |format_primitives|::write_slice(cursor, out, ") }");
-                        write_values_loop(cursor, out, reader, bytes, index + 1u64, count)
+                        |format_primitives|::write_slice(cursor, output_bytes, "ValueDeclaration { id: ValueId(");
+                        |format_primitives|::write_u64(cursor, output_bytes, value_id);
+                        |format_primitives|::write_slice(cursor, output_bytes, "), scalar_type: ");
+                        write_scalar_type(cursor, output_bytes, scalar.value);
+                        |format_primitives|::write_slice(cursor, output_bytes, ", qualifications: ScalarQualificationSetId(");
+                        |format_primitives|::write_u64(cursor, output_bytes, qualifications);
+                        |format_primitives|::write_slice(cursor, output_bytes, ") }");
+                        write_values_loop(cursor, output_bytes, reader, bytes, index + 1u64, count)
                     }
                 }
             }
@@ -1489,27 +1647,25 @@ machine write_value_declarations_debug(
 
 machine write_erased_proof_formals_reader(
     cursor: @mutable |format_primitives|::ReportCursor,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) {
-    let count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 9u64);
-    match count.status == |codec|::CODEC_OK {
-        false -> {
-            cursor.ok = false;
-        },
+    let count: u64 = read_bounded_count_checked(cursor, reader, bytes, 9u64);
+    match cursor.ok {
+        false -> {},
         true -> {
-            |format_primitives|::write_slice(cursor, out, "[");
-            write_proofs_loop(cursor, out, semantic, identities, reader, bytes, 0u64, count.value);
-            |format_primitives|::write_slice(cursor, out, "]");
+            |format_primitives|::write_slice(cursor, output_bytes, "[");
+            write_proofs_loop(cursor, output_bytes, semantic, identities, reader, bytes, 0u64, count);
+            |format_primitives|::write_slice(cursor, output_bytes, "]");
         }
     };
 
     machine write_proofs_loop(
         cursor: @mutable |format_primitives|::ReportCursor,
-        out: @mutable [u8],
+        output_bytes: @mutable [u8],
         semantic: @[u8],
         identities: @[|prefix|::IdentitySlot],
         reader: @mutable |wire|::WireReader,
@@ -1523,32 +1679,26 @@ machine write_erased_proof_formals_reader(
         match index == count || !cursor.ok {
             true -> {},
             false -> {
-                let source_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-                let position: |wire|::ReadU32Result = match source_tag.status == |codec|::CODEC_OK {
-                    true -> |wire|::read_u32(reader, bytes),
-                    false -> |wire|::ReadU32Result { status: source_tag.status, value: 0u32 }
-                };
-                let type_identity: |wire|::ReadU32Result = match position.status == |codec|::CODEC_OK {
-                    true -> |wire|::read_u32(reader, bytes),
-                    false -> |wire|::ReadU32Result { status: position.status, value: 0u32 }
-                };
-                match type_identity.status == |codec|::CODEC_OK && (source_tag.value == 1u8 || source_tag.value == 2u8) && type_identity.value != 0u32 {
+                let source_tag: u8 = read_u8_checked(cursor, reader, bytes);
+                let position: u32 = read_u32_checked(cursor, reader, bytes);
+                let type_identity: u32 = read_u32_checked(cursor, reader, bytes);
+                match cursor.ok && (source_tag == 1u8 || source_tag == 2u8) && type_identity != 0u32 {
                     false -> {
                         cursor.ok = false;
                     },
                     true -> {
                         match index > 0u64 {
-                            true -> |format_primitives|::write_slice(cursor, out, ","),
+                            true -> |format_primitives|::write_slice(cursor, output_bytes, ","),
                             false -> {}
                         };
-                        match source_tag.value == 1u8 {
-                            true -> |format_primitives|::write_slice(cursor, out, "source:parameter:"),
-                            false -> |format_primitives|::write_slice(cursor, out, "source:generic:")
+                        match source_tag == 1u8 {
+                            true -> |format_primitives|::write_slice(cursor, output_bytes, "source:parameter:"),
+                            false -> |format_primitives|::write_slice(cursor, output_bytes, "source:generic:")
                         };
-                        |format_primitives|::write_u64(cursor, out, position.value as u64);
-                        |format_primitives|::write_slice(cursor, out, ":");
-                        |format_primitives|::write_identity(cursor, out, semantic, identities, type_identity.value);
-                        write_proofs_loop(cursor, out, semantic, identities, reader, bytes, index + 1u64, count)
+                        |format_primitives|::write_u64(cursor, output_bytes, position as u64);
+                        |format_primitives|::write_slice(cursor, output_bytes, ":");
+                        |format_primitives|::write_identity(cursor, output_bytes, semantic, identities, type_identity);
+                        write_proofs_loop(cursor, output_bytes, semantic, identities, reader, bytes, index + 1u64, count)
                     }
                 }
             }
@@ -1570,7 +1720,7 @@ machine write_erased_proof_formals(
 
 machine write_structural_parameters(
     cursor: @mutable |format_primitives|::ReportCursor,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
     types_table: @[|structural|::StructuralRow],
@@ -1579,17 +1729,15 @@ machine write_structural_parameters(
     offset: u64
 ) {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
-    let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 1u64);
-    match count.status == |codec|::CODEC_OK {
-        false -> {
-            cursor.ok = false;
-        },
-        true -> write_params_loop(cursor, out, semantic, identities, types_table, machine_id, @mutable reader, bytes, 0u64, count.value)
+    let count: u64 = read_bounded_count_checked(cursor, @mutable reader, bytes, 1u64);
+    match cursor.ok {
+        false -> {},
+        true -> write_params_loop(cursor, output_bytes, semantic, identities, types_table, machine_id, @mutable reader, bytes, 0u64, count)
     };
 
     machine write_param_domains_loop(
         cursor: @mutable |format_primitives|::ReportCursor,
-        out: @mutable [u8],
+        output_bytes: @mutable [u8],
         reader: @mutable |wire|::WireReader,
         bytes: @[u8],
         index: u64,
@@ -1603,19 +1751,19 @@ machine write_structural_parameters(
         match index == count || !cursor.ok {
             true -> {},
             false -> {
-                let dom: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-                match dom.status == |codec|::CODEC_OK && (!has_previous || dom.value > previous_id) {
+                let domain_id: u64 = read_id_checked(cursor, reader, bytes);
+                match cursor.ok && (!has_previous || domain_id > previous_id) {
                     false -> {
                         cursor.ok = false;
                     },
                     true -> {
                         match index > 0u64 {
-                            true -> |format_primitives|::write_slice(cursor, out, ","),
+                            true -> |format_primitives|::write_slice(cursor, output_bytes, ","),
                             false -> {}
                         };
-                        |format_primitives|::write_slice(cursor, out, "domain:");
-                        |format_primitives|::write_u64(cursor, out, dom.value);
-                        write_param_domains_loop(cursor, out, reader, bytes, index + 1u64, count, true, dom.value)
+                        |format_primitives|::write_slice(cursor, output_bytes, "domain:");
+                        |format_primitives|::write_u64(cursor, output_bytes, domain_id);
+                        write_param_domains_loop(cursor, output_bytes, reader, bytes, index + 1u64, count, true, domain_id)
                     }
                 }
             }
@@ -1624,7 +1772,7 @@ machine write_structural_parameters(
 
     machine write_projected_quals_loop(
         cursor: @mutable |format_primitives|::ReportCursor,
-        out: @mutable [u8],
+        output_bytes: @mutable [u8],
         reader: @mutable |wire|::WireReader,
         bytes: @[u8],
         index: u64,
@@ -1637,24 +1785,19 @@ machine write_structural_parameters(
             true -> {},
             false -> {
                 match index > 0u64 {
-                    true -> |format_primitives|::write_slice(cursor, out, ", "),
+                    true -> |format_primitives|::write_slice(cursor, output_bytes, ", "),
                     false -> {}
                 };
-                |format_primitives|::write_slice(cursor, out, "StructuralPathQualification { path: ");
-                write_structural_path_debug(cursor, out, reader, bytes, |format_primitives|::PATH_MODE_QUALIFICATION);
-                let dom: |wire|::ReadU64Result = match cursor.ok {
-                    true -> |wire|::read_id(reader, bytes),
-                    false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u64 }
-                };
-                match dom.status == |codec|::CODEC_OK {
-                    false -> {
-                        cursor.ok = false;
-                    },
+                |format_primitives|::write_slice(cursor, output_bytes, "StructuralPathQualification { path: ");
+                write_structural_path_debug(cursor, output_bytes, reader, bytes, |format_primitives|::PATH_MODE_QUALIFICATION);
+                let domain_id: u64 = read_id_checked(cursor, reader, bytes);
+                match cursor.ok {
+                    false -> {},
                     true -> {
-                        |format_primitives|::write_slice(cursor, out, ", domain: StructuralDomainId(");
-                        |format_primitives|::write_u64(cursor, out, dom.value);
-                        |format_primitives|::write_slice(cursor, out, ") }");
-                        write_projected_quals_loop(cursor, out, reader, bytes, index + 1u64, count)
+                        |format_primitives|::write_slice(cursor, output_bytes, ", domain: StructuralDomainId(");
+                        |format_primitives|::write_u64(cursor, output_bytes, domain_id);
+                        |format_primitives|::write_slice(cursor, output_bytes, ") }");
+                        write_projected_quals_loop(cursor, output_bytes, reader, bytes, index + 1u64, count)
                     }
                 }
             }
@@ -1663,7 +1806,7 @@ machine write_structural_parameters(
 
     machine write_params_loop(
         cursor: @mutable |format_primitives|::ReportCursor,
-        out: @mutable [u8],
+        output_bytes: @mutable [u8],
         semantic: @[u8],
         identities: @[|prefix|::IdentitySlot],
         types_table: @[|structural|::StructuralRow],
@@ -1679,65 +1822,59 @@ machine write_structural_parameters(
         match index == count || !cursor.ok {
             true -> {},
             false -> {
-                let place_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-                let position: |wire|::ReadU32Result = match place_id.status == |codec|::CODEC_OK {
-                    true -> |wire|::read_u32(reader, bytes),
-                    false -> |wire|::ReadU32Result { status: place_id.status, value: 0u32 }
-                };
-                let type_id: |wire|::ReadU64Result = match position.status == |codec|::CODEC_OK && (position.value as u64) == index {
-                    true -> |wire|::read_id(reader, bytes),
-                    false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_NON_CANONICAL_ORDER, value: 0u64 }
-                };
-                let mult: |wire|::ReadU8Result = match type_id.status == |codec|::CODEC_OK {
-                    true -> |scan|::read_multiplicity_wire(reader, bytes),
-                    false -> |wire|::ReadU8Result { status: type_id.status, value: 0u8 }
-                };
-                let access: |wire|::ReadU8Result = match mult.status == |codec|::CODEC_OK {
-                    true -> |scan|::read_access_wire(reader, bytes),
-                    false -> |wire|::ReadU8Result { status: mult.status, value: 0u8 }
-                };
-                let quals_count: |wire|::ReadU64Result = match access.status == |codec|::CODEC_OK {
-                    true -> |wire|::read_bounded_count(reader, bytes, 8u64),
-                    false -> |wire|::ReadU64Result { status: access.status, value: 0u64 }
-                };
-                match quals_count.status == |codec|::CODEC_OK {
+                let place_id: u64 = read_id_checked(cursor, reader, bytes);
+                let position: u32 = read_u32_checked(cursor, reader, bytes);
+                match (position as u64) == index {
+                    true -> {},
                     false -> {
                         cursor.ok = false;
-                    },
+                    }
+                };
+                let type_id: u64 = read_id_checked(cursor, reader, bytes);
+                let multiplicity: u8 = read_multiplicity_checked(cursor, reader, bytes);
+                let access_mode: u8 = read_access_checked(cursor, reader, bytes);
+                let quals_count: u64 = read_bounded_count_checked(cursor, reader, bytes, 8u64);
+                match cursor.ok {
+                    false -> {},
                     true -> {
-                        |format_primitives|::write_slice(cursor, out, "parameter machine=machine:");
-                        |format_primitives|::write_u64(cursor, out, machine_id);
-                        |format_primitives|::write_slice(cursor, out, " index=");
-                        |format_primitives|::write_u64(cursor, out, index);
-                        |format_primitives|::write_slice(cursor, out, " place=place:");
-                        |format_primitives|::write_u64(cursor, out, place_id.value);
-                        |format_primitives|::write_slice(cursor, out, " type=");
-                        write_structural_type_name(cursor, out, semantic, identities, types_table, type_id.value);
-                        |format_primitives|::write_slice(cursor, out, " multiplicity=");
-                        write_multiplicity(cursor, out, mult.value);
-                        |format_primitives|::write_slice(cursor, out, " qualifications=[");
-                        write_param_domains_loop(cursor, out, reader, bytes, 0u64, quals_count.value, false, 0u64);
-                        |format_primitives|::write_slice(cursor, out, "] projected_qualifications=[");
-                        let proj_count: |wire|::ReadU64Result = match cursor.ok {
-                            true -> |wire|::read_bounded_count(reader, bytes, 8u64),
-                            false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u64 }
-                        };
-                        match proj_count.status == |codec|::CODEC_OK {
-                            false -> {
-                                cursor.ok = false;
-                            },
+                        |format_primitives|::write_slice(cursor, output_bytes, "parameter machine=machine:");
+                        |format_primitives|::write_u64(cursor, output_bytes, machine_id);
+                        |format_primitives|::write_slice(cursor, output_bytes, " index=");
+                        |format_primitives|::write_u64(cursor, output_bytes, index);
+                        |format_primitives|::write_slice(cursor, output_bytes, " place=place:");
+                        |format_primitives|::write_u64(cursor, output_bytes, place_id);
+                        |format_primitives|::write_slice(cursor, output_bytes, " type=");
+                        write_structural_type_name(cursor, output_bytes, semantic, identities, types_table, type_id);
+                        |format_primitives|::write_slice(cursor, output_bytes, " multiplicity=");
+                        write_multiplicity(cursor, output_bytes, multiplicity);
+                        |format_primitives|::write_slice(cursor, output_bytes, " qualifications=[");
+                        write_param_domains_loop(cursor, output_bytes, reader, bytes, 0u64, quals_count, false, 0u64);
+                        |format_primitives|::write_slice(cursor, output_bytes, "] projected_qualifications=[");
+                        let projected_count: u64 = read_bounded_count_checked(cursor, reader, bytes, 8u64);
+                        match cursor.ok {
+                            false -> {},
                             true -> {
-                                write_projected_quals_loop(cursor, out, reader, bytes, 0u64, proj_count.value);
-                                |format_primitives|::write_slice(cursor, out, "]\n");
-                                let add_status: u8 = match cursor.ok {
-                                    true -> |scan|::skip_path_qualifications_list(reader, bytes, 8u64),
-                                    false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
+                                write_projected_quals_loop(cursor, output_bytes, reader, bytes, 0u64, projected_count);
+                                |format_primitives|::write_slice(cursor, output_bytes, "]\n");
+                                match cursor.ok {
+                                    true -> latch_status(cursor, |scan|::skip_path_qualifications_list(reader, bytes, 8u64)),
+                                    false -> {}
                                 };
-                                match add_status == |codec|::CODEC_OK {
-                                    false -> {
-                                        cursor.ok = false;
-                                    },
-                                    true -> write_params_loop(cursor, out, semantic, identities, types_table, machine_id, reader, bytes, index + 1u64, count)
+                                match cursor.ok {
+                                    false -> {},
+                                    true ->
+                                        write_params_loop(
+                                            cursor,
+                                            output_bytes,
+                                            semantic,
+                                            identities,
+                                            types_table,
+                                            machine_id,
+                                            reader,
+                                            bytes,
+                                            index + 1u64,
+                                            count
+                                        )
                                 }
                             }
                         }
@@ -1750,23 +1887,21 @@ machine write_structural_parameters(
 
 machine write_entry_claims(
     cursor: @mutable |format_primitives|::ReportCursor,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     machine_id: u64,
     bytes: @[u8],
     offset: u64
 ) {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
-    let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 1u64);
-    match count.status == |codec|::CODEC_OK {
-        false -> {
-            cursor.ok = false;
-        },
-        true -> write_claims_loop(cursor, out, machine_id, @mutable reader, bytes, 0u64, count.value, false, 0u64)
+    let count: u64 = read_bounded_count_checked(cursor, @mutable reader, bytes, 1u64);
+    match cursor.ok {
+        false -> {},
+        true -> write_claims_loop(cursor, output_bytes, machine_id, @mutable reader, bytes, 0u64, count, false, 0u64)
     };
 
     machine write_claims_loop(
         cursor: @mutable |format_primitives|::ReportCursor,
-        out: @mutable [u8],
+        output_bytes: @mutable [u8],
         machine_id: u64,
         reader: @mutable |wire|::WireReader,
         bytes: @[u8],
@@ -1781,28 +1916,29 @@ machine write_entry_claims(
         match index == count || !cursor.ok {
             true -> {},
             false -> {
-                let claim_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-                let input_id: |wire|::ReadU64Result = match claim_id.status == |codec|::CODEC_OK && (!has_previous || claim_id.value > previous_id) {
-                    true -> |wire|::read_id(reader, bytes),
-                    false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_NON_CANONICAL_ORDER, value: 0u64 }
-                };
-                let path_status: u8 = match input_id.status == |codec|::CODEC_OK {
-                    true -> |scan|::skip_structural_path(reader, bytes, |format_primitives|::PATH_MODE_OPERAND),
-                    false -> input_id.status
-                };
-                match path_status == |codec|::CODEC_OK {
+                let claim_id: u64 = read_id_checked(cursor, reader, bytes);
+                match !has_previous || claim_id > previous_id {
+                    true -> {},
                     false -> {
                         cursor.ok = false;
-                    },
+                    }
+                };
+                let input_id: u64 = read_id_checked(cursor, reader, bytes);
+                match cursor.ok {
+                    true -> latch_status(cursor, |scan|::skip_structural_path(reader, bytes, |format_primitives|::PATH_MODE_OPERAND)),
+                    false -> {}
+                };
+                match cursor.ok {
+                    false -> {},
                     true -> {
-                        |format_primitives|::write_slice(cursor, out, "claim machine=machine:");
-                        |format_primitives|::write_u64(cursor, out, machine_id);
-                        |format_primitives|::write_slice(cursor, out, " id=claim:");
-                        |format_primitives|::write_u64(cursor, out, claim_id.value);
-                        |format_primitives|::write_slice(cursor, out, " input=place:");
-                        |format_primitives|::write_u64(cursor, out, input_id.value);
-                        |format_primitives|::write_byte(cursor, out, 10u8);
-                        write_claims_loop(cursor, out, machine_id, reader, bytes, index + 1u64, count, true, claim_id.value)
+                        |format_primitives|::write_slice(cursor, output_bytes, "claim machine=machine:");
+                        |format_primitives|::write_u64(cursor, output_bytes, machine_id);
+                        |format_primitives|::write_slice(cursor, output_bytes, " id=claim:");
+                        |format_primitives|::write_u64(cursor, output_bytes, claim_id);
+                        |format_primitives|::write_slice(cursor, output_bytes, " input=place:");
+                        |format_primitives|::write_u64(cursor, output_bytes, input_id);
+                        |format_primitives|::write_byte(cursor, output_bytes, 10u8);
+                        write_claims_loop(cursor, output_bytes, machine_id, reader, bytes, index + 1u64, count, true, claim_id)
                     }
                 }
             }

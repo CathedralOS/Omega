@@ -1,4 +1,6 @@
-// Semantic extension encoders and decoders for PSITERM.
+// Semantic extension encoders and decoders for `PSITERM\0`.
+// Enforces nonzero identities/digests, canonical row ordering, u32 count limits,
+// and closed tag validation fail-closed across all extension sections.
 use {wire}/codec_bytes.omg as bytes;
 use {psi_callable_encoding}/machine_declarations.omg as machine_decls;
 use {psi_declaration_encoding}/declarations/places.omg;
@@ -462,11 +464,8 @@ public machine write_optional_id_checked(
             match value == 0u64 {
                 true -> ExtensionWriteStatus { code: EXT_ERR_ZERO_IDENTITY, next_pos: offset },
                 false -> {
-                    let tag: ExtensionWriteStatus = write_byte_checked(output_bytes, offset, 1u8);
-                    match tag.code == EXT_OK {
-                        true -> write_u64_checked(output_bytes, tag.next_pos, value),
-                        false -> tag
-                    }
+                    let tag_status: ExtensionWriteStatus = write_byte_checked(output_bytes, offset, 1u8);
+                    write_u64_if_ok(output_bytes, tag_status, value)
                 }
             }
     };
@@ -474,34 +473,26 @@ public machine write_optional_id_checked(
 }
 
 public machine write_nonzero_ids(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     offset: u64,
     ids: @[u64],
     start: u64,
     count: u64
 ) -> ExtensionWriteStatus {
-    let outcome: ExtensionWriteStatus = match start <= ids.length {
+    let outcome: ExtensionWriteStatus = match start <= ids.length && count <= ids.length - start {
         false -> ExtensionWriteStatus { code: EXT_ERR_INVALID_SPAN, next_pos: offset },
-        true ->
-            match count <= ids.length - start {
-                false -> ExtensionWriteStatus { code: EXT_ERR_INVALID_SPAN, next_pos: offset },
-                true ->
-                    match count <= 4294967295u64 {
-                        false -> ExtensionWriteStatus { code: EXT_ERR_COUNT_OVERFLOW, next_pos: offset },
-                        true -> {
-                            let count_write_status: ExtensionWriteStatus = write_u32_checked(out, offset, count as u32);
-                            match count_write_status.code == EXT_OK {
-                                true -> write_id_slice(out, count_write_status.next_pos, ids, start, count, 0u64),
-                                false -> count_write_status
-                            }
-                        }
-                    }
+        true -> {
+            let header_status: ExtensionWriteStatus = write_section_count_header(output_bytes, offset, count);
+            match header_status.code == EXT_OK {
+                true -> write_id_slice(output_bytes, header_status.next_pos, ids, start, count, 0u64),
+                false -> header_status
             }
+        }
     };
     outcome
 
     machine write_id_slice(
-        out: @mutable [u8],
+        output_bytes: @mutable [u8],
         cursor: u64,
         ids: @[u64],
         start: u64,
@@ -516,10 +507,10 @@ public machine write_nonzero_ids(
         let outcome: ExtensionWriteStatus = match index >= count {
             true -> ExtensionWriteStatus { code: EXT_OK, next_pos: cursor },
             false -> {
-                let ids_write_status: ExtensionWriteStatus = write_id_checked(out, cursor, ids[start + index]);
-                match ids_write_status.code == EXT_OK {
-                    true -> write_id_slice(out, ids_write_status.next_pos, ids, start, count, index + 1u64),
-                    false -> ids_write_status
+                let item_status: ExtensionWriteStatus = write_id_checked(output_bytes, cursor, ids[start + index]);
+                match item_status.code == EXT_OK {
+                    true -> write_id_slice(output_bytes, item_status.next_pos, ids, start, count, index + 1u64),
+                    false -> item_status
                 }
             }
         };
@@ -588,37 +579,190 @@ public machine write_optional_nonzero_digest32(
             match digest_is_all_zero(digest) {
                 true -> ExtensionWriteStatus { code: EXT_ERR_ZERO_DIGEST, next_pos: offset },
                 false -> {
-                    let tag: ExtensionWriteStatus = write_byte_checked(output_bytes, offset, 1u8);
-                    match tag.code == EXT_OK {
-                        true -> write_digest32(output_bytes, tag.next_pos, digest),
-                        false -> tag
-                    }
+                    let tag_status: ExtensionWriteStatus = write_byte_checked(output_bytes, offset, 1u8);
+                    write_digest32_if_ok(output_bytes, tag_status, digest)
                 }
             }
     };
     outcome
 }
 
+// Chained writers short-circuit on the first non-OK status so section encoders
+// stay linear without repeating error-propagation matches after every field.
+machine write_byte_if_ok(
+    output_bytes: @mutable [u8],
+    status: ExtensionWriteStatus,
+    value: u8
+) -> ExtensionWriteStatus {
+    transition status.code == EXT_OK {
+        true -> write_byte_checked(output_bytes, status.next_pos, value),
+        false -> status
+    }
+}
+
+machine write_bool_if_ok(
+    output_bytes: @mutable [u8],
+    status: ExtensionWriteStatus,
+    value: bool8
+) -> ExtensionWriteStatus {
+    transition status.code == EXT_OK {
+        true -> write_bool_checked(output_bytes, status.next_pos, value),
+        false -> status
+    }
+}
+
+machine write_u16_if_ok(
+    output_bytes: @mutable [u8],
+    status: ExtensionWriteStatus,
+    value: u16
+) -> ExtensionWriteStatus {
+    transition status.code == EXT_OK {
+        true -> write_u16_le(output_bytes, status.next_pos, value),
+        false -> status
+    }
+}
+
+machine write_u32_if_ok(
+    output_bytes: @mutable [u8],
+    status: ExtensionWriteStatus,
+    value: u32
+) -> ExtensionWriteStatus {
+    transition status.code == EXT_OK {
+        true -> write_u32_checked(output_bytes, status.next_pos, value),
+        false -> status
+    }
+}
+
+machine write_u64_if_ok(
+    output_bytes: @mutable [u8],
+    status: ExtensionWriteStatus,
+    value: u64
+) -> ExtensionWriteStatus {
+    transition status.code == EXT_OK {
+        true -> write_u64_checked(output_bytes, status.next_pos, value),
+        false -> status
+    }
+}
+
+machine write_id_if_ok(
+    output_bytes: @mutable [u8],
+    status: ExtensionWriteStatus,
+    value: u64
+) -> ExtensionWriteStatus {
+    transition status.code == EXT_OK {
+        true -> write_id_checked(output_bytes, status.next_pos, value),
+        false -> status
+    }
+}
+
+machine write_optional_id_if_ok(
+    output_bytes: @mutable [u8],
+    status: ExtensionWriteStatus,
+    present: bool8,
+    value: u64
+) -> ExtensionWriteStatus {
+    transition status.code == EXT_OK {
+        true -> write_optional_id_checked(output_bytes, status.next_pos, present, value),
+        false -> status
+    }
+}
+
+machine write_digest32_if_ok(
+    output_bytes: @mutable [u8],
+    status: ExtensionWriteStatus,
+    digest: [u8; 32]
+) -> ExtensionWriteStatus {
+    transition status.code == EXT_OK {
+        true -> write_digest32(output_bytes, status.next_pos, digest),
+        false -> status
+    }
+}
+
+machine write_nonzero_digest32_if_ok(
+    output_bytes: @mutable [u8],
+    status: ExtensionWriteStatus,
+    digest: [u8; 32]
+) -> ExtensionWriteStatus {
+    transition status.code == EXT_OK {
+        true -> write_nonzero_digest32(output_bytes, status.next_pos, digest),
+        false -> status
+    }
+}
+
+machine write_optional_nonzero_digest32_if_ok(
+    output_bytes: @mutable [u8],
+    status: ExtensionWriteStatus,
+    present: bool8,
+    digest: [u8; 32]
+) -> ExtensionWriteStatus {
+    transition status.code == EXT_OK {
+        true -> write_optional_nonzero_digest32(output_bytes, status.next_pos, present, digest),
+        false -> status
+    }
+}
+
+machine write_bytes_if_ok(
+    output_bytes: @mutable [u8],
+    status: ExtensionWriteStatus,
+    pool: @[u8],
+    span: ExtensionByteSpan
+) -> ExtensionWriteStatus {
+    transition status.code == EXT_OK {
+        true -> write_length_prefixed_bytes(output_bytes, status.next_pos, pool, span),
+        false -> status
+    }
+}
+
+machine write_nonempty_bytes_if_ok(
+    output_bytes: @mutable [u8],
+    status: ExtensionWriteStatus,
+    pool: @[u8],
+    span: ExtensionByteSpan
+) -> ExtensionWriteStatus {
+    transition status.code == EXT_OK {
+        true -> write_nonempty_length_prefixed_bytes(output_bytes, status.next_pos, pool, span),
+        false -> status
+    }
+}
+
+machine write_nonzero_ids_if_ok(
+    output_bytes: @mutable [u8],
+    status: ExtensionWriteStatus,
+    ids: @[u64],
+    start: u64,
+    count: u64
+) -> ExtensionWriteStatus {
+    transition status.code == EXT_OK {
+        true -> write_nonzero_ids(output_bytes, status.next_pos, ids, start, count),
+        false -> status
+    }
+}
+
+machine write_section_count_header(
+    output_bytes: @mutable [u8],
+    offset: u64,
+    count: u64
+) -> ExtensionWriteStatus {
+    transition count > 4294967295u64 {
+        true -> ExtensionWriteStatus { code: EXT_ERR_COUNT_OVERFLOW, next_pos: offset },
+        false -> write_u32_checked(output_bytes, offset, count as u32)
+    }
+}
+
 // Encodes `assembly_linear_disposals` (`List<(MachineId, ParameterId)>`, Marker 316).
 public machine encode_assembly_linear_disposals_section(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     offset: u64,
     rows: @[|mod_wire|::AssemblyLinearDisposalRow]
 ) -> ExtensionWriteStatus {
-    let outcome: ExtensionWriteStatus = match rows.length > 4294967295u64 {
-        true -> ExtensionWriteStatus { code: EXT_ERR_COUNT_OVERFLOW, next_pos: offset },
-        false -> {
-            let rows_length_write_status: ExtensionWriteStatus = write_u32_checked(out, offset, rows.length as u32);
-            match rows_length_write_status.code == EXT_OK {
-                false -> rows_length_write_status,
-                true -> write_rows(out, rows_length_write_status.next_pos, rows, 0u64)
-            }
-        }
-    };
-    outcome
+    let header_status: ExtensionWriteStatus = write_section_count_header(output_bytes, offset, rows.length);
+    transition header_status.code == EXT_OK {
+        false -> header_status,
+        true -> write_rows(output_bytes, header_status.next_pos, rows, 0u64)
+    }
 
     machine write_rows(
-        out: @mutable [u8],
+        output_bytes: @mutable [u8],
         cursor: u64,
         rows: @[|mod_wire|::AssemblyLinearDisposalRow],
         index: u64
@@ -629,9 +773,9 @@ public machine encode_assembly_linear_disposals_section(
         let outcome: ExtensionWriteStatus = match index >= rows.length {
             true -> ExtensionWriteStatus { code: EXT_OK, next_pos: cursor },
             false -> {
-                let after_rows: |mod_wire|::WireCursor = |mod_wire|::encode_assembly_linear_disposal(out, cursor, rows[index]);
+                let after_rows: |mod_wire|::WireCursor = |mod_wire|::encode_assembly_linear_disposal(output_bytes, cursor, rows[index]);
                 match {
-                    after_rows.code == |mod_wire|::OK -> write_rows(out, after_rows.offset, rows, index + 1u64),
+                    after_rows.code == |mod_wire|::OK -> write_rows(output_bytes, after_rows.offset, rows, index + 1u64),
                     after_rows.code == |mod_wire|::ERR_ZERO_IDENTITY -> ExtensionWriteStatus { code: EXT_ERR_ZERO_IDENTITY, next_pos: cursor },
                     _ -> ExtensionWriteStatus { code: EXT_ERR_BUFFER_TOO_SMALL, next_pos: cursor }
                 }
@@ -711,25 +855,19 @@ public machine decode_assembly_linear_disposals_section(
 
 // Encodes `packages.schemas` (`List<Schema { record: Id, witnesses: Ids }>`, `package_wire.rs`).
 public machine encode_package_schemas_section(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     offset: u64,
     schemas: @[PackageSchemaRow],
     witnesses: @[u64]
 ) -> ExtensionWriteStatus {
-    let outcome: ExtensionWriteStatus = match schemas.length > 4294967295u64 {
-        true -> ExtensionWriteStatus { code: EXT_ERR_COUNT_OVERFLOW, next_pos: offset },
-        false -> {
-            let schemas_length_write_status: ExtensionWriteStatus = write_u32_checked(out, offset, schemas.length as u32);
-            match schemas_length_write_status.code == EXT_OK {
-                false -> schemas_length_write_status,
-                true -> write_schemas(out, schemas_length_write_status.next_pos, schemas, witnesses, 0u64)
-            }
-        }
-    };
-    outcome
+    let header_status: ExtensionWriteStatus = write_section_count_header(output_bytes, offset, schemas.length);
+    transition header_status.code == EXT_OK {
+        false -> header_status,
+        true -> write_schemas(output_bytes, header_status.next_pos, schemas, witnesses, 0u64)
+    }
 
     machine write_witnesses(
-        out: @mutable [u8],
+        output_bytes: @mutable [u8],
         cursor: u64,
         witnesses: @[u64],
         start: u64,
@@ -742,16 +880,10 @@ public machine encode_package_schemas_section(
         let outcome: ExtensionWriteStatus = match index >= count {
             true -> ExtensionWriteStatus { code: EXT_OK, next_pos: cursor },
             false -> {
-                let witness_id: u64 = witnesses[start + index];
-                match witness_id == 0u64 {
-                    true -> ExtensionWriteStatus { code: EXT_ERR_ZERO_IDENTITY, next_pos: cursor },
-                    false -> {
-                        let witness_id_write_status: ExtensionWriteStatus = write_u64_checked(out, cursor, witness_id);
-                        match witness_id_write_status.code == EXT_OK {
-                            true -> write_witnesses(out, witness_id_write_status.next_pos, witnesses, start, count, index + 1u64),
-                            false -> witness_id_write_status
-                        }
-                    }
+                let witness_status: ExtensionWriteStatus = write_id_checked(output_bytes, cursor, witnesses[start + index]);
+                match witness_status.code == EXT_OK {
+                    true -> write_witnesses(output_bytes, witness_status.next_pos, witnesses, start, count, index + 1u64),
+                    false -> witness_status
                 }
             }
         };
@@ -759,7 +891,7 @@ public machine encode_package_schemas_section(
     }
 
     machine write_schemas(
-        out: @mutable [u8],
+        output_bytes: @mutable [u8],
         cursor: u64,
         schemas: @[PackageSchemaRow],
         witnesses: @[u64],
@@ -777,18 +909,15 @@ public machine encode_package_schemas_section(
                     row.record_id == 0u64 -> ExtensionWriteStatus { code: EXT_ERR_ZERO_IDENTITY, next_pos: cursor },
                     !range_ok -> ExtensionWriteStatus { code: EXT_ERR_INVALID_SPAN, next_pos: cursor },
                     _ -> {
-                        let rec_result: ExtensionWriteStatus = write_u64_checked(out, cursor, row.record_id);
-                        let length_result: ExtensionWriteStatus = match rec_result.code == EXT_OK {
-                            true -> write_u32_checked(out, rec_result.next_pos, row.witness_len as u32),
-                            false -> rec_result
+                        let after_record: ExtensionWriteStatus = write_u64_checked(output_bytes, cursor, row.record_id);
+                        let after_length: ExtensionWriteStatus = write_u32_if_ok(output_bytes, after_record, row.witness_len as u32);
+                        let after_witnesses: ExtensionWriteStatus = match after_length.code == EXT_OK {
+                            true -> write_witnesses(output_bytes, after_length.next_pos, witnesses, row.witness_start, row.witness_len, 0u64),
+                            false -> after_length
                         };
-                        let wit_result: ExtensionWriteStatus = match length_result.code == EXT_OK {
-                            true -> write_witnesses(out, length_result.next_pos, witnesses, row.witness_start, row.witness_len, 0u64),
-                            false -> length_result
-                        };
-                        match wit_result.code == EXT_OK {
-                            true -> write_schemas(out, wit_result.next_pos, schemas, witnesses, index + 1u64),
-                            false -> wit_result
+                        match after_witnesses.code == EXT_OK {
+                            true -> write_schemas(output_bytes, after_witnesses.next_pos, schemas, witnesses, index + 1u64),
+                            false -> after_witnesses
                         }
                     }
                 }
@@ -968,63 +1097,21 @@ machine write_single_opaque_representation(
         row.opaque_id == 0u64 || row.carrier_id == 0u64 -> ExtensionWriteStatus { code: EXT_ERR_ZERO_IDENTITY, next_pos: offset },
         !opaque_tags_valid(row) -> ExtensionWriteStatus { code: EXT_ERR_INVALID_TAG, next_pos: offset },
         _ -> {
-            let opaque_id_write_status: ExtensionWriteStatus = write_u64_checked(output_bytes, offset, row.opaque_id);
-            let carrier_id_write_status: ExtensionWriteStatus = match opaque_id_write_status.code == EXT_OK {
-                true -> write_u64_checked(output_bytes, opaque_id_write_status.next_pos, row.carrier_id),
-                false -> opaque_id_write_status
-            };
-            let opaque_storage_identity_write_status: ExtensionWriteStatus = match carrier_id_write_status.code == EXT_OK {
-                true -> write_u32_checked(output_bytes, carrier_id_write_status.next_pos, row.opaque_storage_identity),
-                false -> carrier_id_write_status
-            };
-            let carrier_storage_identity_write_status: ExtensionWriteStatus = match opaque_storage_identity_write_status.code == EXT_OK {
-                true -> write_u32_checked(output_bytes, opaque_storage_identity_write_status.next_pos, row.carrier_storage_identity),
-                false -> opaque_storage_identity_write_status
-            };
-            let opaque_identity_write_status: ExtensionWriteStatus = match carrier_storage_identity_write_status.code == EXT_OK {
-                true -> write_length_prefixed_bytes(output_bytes, carrier_storage_identity_write_status.next_pos, byte_pool, row.opaque_identity),
-                false -> carrier_storage_identity_write_status
-            };
-            let carrier_identity_write_status: ExtensionWriteStatus = match opaque_identity_write_status.code == EXT_OK {
-                true -> write_length_prefixed_bytes(output_bytes, opaque_identity_write_status.next_pos, byte_pool, row.carrier_identity),
-                false -> opaque_identity_write_status
-            };
-            let conformance_identity_write_status: ExtensionWriteStatus = match carrier_identity_write_status.code == EXT_OK {
-                true -> write_length_prefixed_bytes(output_bytes, carrier_identity_write_status.next_pos, byte_pool, row.conformance_identity),
-                false -> carrier_identity_write_status
-            };
-            let application_report_fingerprint_write_status: ExtensionWriteStatus = match conformance_identity_write_status.code == EXT_OK {
-                true -> write_u64_checked(output_bytes, conformance_identity_write_status.next_pos, row.application_report_fingerprint),
-                false -> conformance_identity_write_status
-            };
-            let conformance_application_commitment_write_status: ExtensionWriteStatus = match application_report_fingerprint_write_status.code == EXT_OK {
-                true -> write_digest32(output_bytes, application_report_fingerprint_write_status.next_pos, row.conformance_application_commitment),
-                false -> application_report_fingerprint_write_status
-            };
-            let identity_encoding_write_status: ExtensionWriteStatus = match conformance_application_commitment_write_status.code == EXT_OK {
-                true -> write_length_prefixed_bytes(output_bytes, conformance_application_commitment_write_status.next_pos, byte_pool, row.identity_encoding),
-                false -> conformance_application_commitment_write_status
-            };
-            let schema_version_write_status: ExtensionWriteStatus = match identity_encoding_write_status.code == EXT_OK {
-                true -> write_u16_le(output_bytes, identity_encoding_write_status.next_pos, row.schema_version),
-                false -> identity_encoding_write_status
-            };
-            let origin_write_status: ExtensionWriteStatus = match schema_version_write_status.code == EXT_OK {
-                true -> write_byte_checked(output_bytes, schema_version_write_status.next_pos, row.origin),
-                false -> schema_version_write_status
-            };
-            let lifecycle_write_status: ExtensionWriteStatus = match origin_write_status.code == EXT_OK {
-                true -> write_byte_checked(output_bytes, origin_write_status.next_pos, row.lifecycle),
-                false -> origin_write_status
-            };
-            let copy_disposition_write_status: ExtensionWriteStatus = match lifecycle_write_status.code == EXT_OK {
-                true -> write_byte_checked(output_bytes, lifecycle_write_status.next_pos, row.copy_disposition),
-                false -> lifecycle_write_status
-            };
-            match copy_disposition_write_status.code == EXT_OK {
-                true -> write_digest32(output_bytes, copy_disposition_write_status.next_pos, row.selected_application_commitment),
-                false -> copy_disposition_write_status
-            }
+            let after_opaque_id: ExtensionWriteStatus = write_u64_checked(output_bytes, offset, row.opaque_id);
+            let after_carrier_id: ExtensionWriteStatus = write_u64_if_ok(output_bytes, after_opaque_id, row.carrier_id);
+            let after_opaque_storage: ExtensionWriteStatus = write_u32_if_ok(output_bytes, after_carrier_id, row.opaque_storage_identity);
+            let after_carrier_storage: ExtensionWriteStatus = write_u32_if_ok(output_bytes, after_opaque_storage, row.carrier_storage_identity);
+            let after_opaque_identity: ExtensionWriteStatus = write_bytes_if_ok(output_bytes, after_carrier_storage, byte_pool, row.opaque_identity);
+            let after_carrier_identity: ExtensionWriteStatus = write_bytes_if_ok(output_bytes, after_opaque_identity, byte_pool, row.carrier_identity);
+            let after_conformance_identity: ExtensionWriteStatus = write_bytes_if_ok(output_bytes, after_carrier_identity, byte_pool, row.conformance_identity);
+            let after_fingerprint: ExtensionWriteStatus = write_u64_if_ok(output_bytes, after_conformance_identity, row.application_report_fingerprint);
+            let after_conformance_commit: ExtensionWriteStatus = write_digest32_if_ok(output_bytes, after_fingerprint, row.conformance_application_commitment);
+            let after_identity_encoding: ExtensionWriteStatus = write_bytes_if_ok(output_bytes, after_conformance_commit, byte_pool, row.identity_encoding);
+            let after_schema_version: ExtensionWriteStatus = write_u16_if_ok(output_bytes, after_identity_encoding, row.schema_version);
+            let after_origin: ExtensionWriteStatus = write_byte_if_ok(output_bytes, after_schema_version, row.origin);
+            let after_lifecycle: ExtensionWriteStatus = write_byte_if_ok(output_bytes, after_origin, row.lifecycle);
+            let after_copy_disposition: ExtensionWriteStatus = write_byte_if_ok(output_bytes, after_lifecycle, row.copy_disposition);
+            write_digest32_if_ok(output_bytes, after_copy_disposition, row.selected_application_commitment)
         }
     };
     outcome
@@ -1032,25 +1119,19 @@ machine write_single_opaque_representation(
 
 // Encodes `opaque_representations` (`List<Representation>`, `opaque_representation_wire.rs`).
 public machine encode_opaque_representations_section(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     offset: u64,
     rows: @[OpaqueRepresentationRow],
     byte_pool: @[u8]
 ) -> ExtensionWriteStatus {
-    let outcome: ExtensionWriteStatus = match rows.length > 4294967295u64 {
-        true -> ExtensionWriteStatus { code: EXT_ERR_COUNT_OVERFLOW, next_pos: offset },
-        false -> {
-            let rows_length_write_status: ExtensionWriteStatus = write_u32_checked(out, offset, rows.length as u32);
-            match rows_length_write_status.code == EXT_OK {
-                false -> rows_length_write_status,
-                true -> write_rows(out, rows_length_write_status.next_pos, rows, byte_pool, 0u64)
-            }
-        }
-    };
-    outcome
+    let header_status: ExtensionWriteStatus = write_section_count_header(output_bytes, offset, rows.length);
+    transition header_status.code == EXT_OK {
+        false -> header_status,
+        true -> write_rows(output_bytes, header_status.next_pos, rows, byte_pool, 0u64)
+    }
 
     machine write_rows(
-        out: @mutable [u8],
+        output_bytes: @mutable [u8],
         cursor: u64,
         rows: @[OpaqueRepresentationRow],
         byte_pool: @[u8],
@@ -1062,10 +1143,10 @@ public machine encode_opaque_representations_section(
         let outcome: ExtensionWriteStatus = match index >= rows.length {
             true -> ExtensionWriteStatus { code: EXT_OK, next_pos: cursor },
             false -> {
-                let byte_pool_write_status: ExtensionWriteStatus = write_single_opaque_representation(out, cursor, rows[index], byte_pool);
-                match byte_pool_write_status.code == EXT_OK {
-                    true -> write_rows(out, byte_pool_write_status.next_pos, rows, byte_pool, index + 1u64),
-                    false -> byte_pool_write_status
+                let row_status: ExtensionWriteStatus = write_single_opaque_representation(output_bytes, cursor, rows[index], byte_pool);
+                match row_status.code == EXT_OK {
+                    true -> write_rows(output_bytes, row_status.next_pos, rows, byte_pool, index + 1u64),
+                    false -> row_status
                 }
             }
         };
@@ -1761,17 +1842,11 @@ public machine encode_provider_exports_section(
     exports: @[ProviderExportRow],
     members: @[ProviderExportMemberRow]
 ) -> ExtensionWriteStatus {
-    let outcome: ExtensionWriteStatus = match exports.length > 4294967295u64 {
-        true -> ExtensionWriteStatus { code: EXT_ERR_COUNT_OVERFLOW, next_pos: offset },
-        false -> {
-            let header_status: ExtensionWriteStatus = write_u32_checked(output_bytes, offset, exports.length as u32);
-            match header_status.code == EXT_OK {
-                true -> write_export_rows(output_bytes, header_status.next_pos, exports, members, 0u64),
-                false -> header_status
-            }
-        }
-    };
-    outcome
+    let header_status: ExtensionWriteStatus = write_section_count_header(output_bytes, offset, exports.length);
+    transition header_status.code == EXT_OK {
+        true -> write_export_rows(output_bytes, header_status.next_pos, exports, members, 0u64),
+        false -> header_status
+    }
 
     machine export_order_increases(
         previous: ProviderExportRow,
@@ -1799,14 +1874,11 @@ public machine encode_provider_exports_section(
                 match index > 0u64 && member.boundary_id <= previous_boundary {
                     true -> ExtensionWriteStatus { code: EXT_ERR_NON_CANONICAL_ORDER, next_pos: cursor },
                     false -> {
-                        let boundary_status: ExtensionWriteStatus = write_id_checked(output_bytes, cursor, member.boundary_id);
-                        let machine_status: ExtensionWriteStatus = match boundary_status.code == EXT_OK {
-                            true -> write_id_checked(output_bytes, boundary_status.next_pos, member.machine_id),
-                            false -> boundary_status
-                        };
-                        match machine_status.code == EXT_OK {
-                            true -> write_members(output_bytes, machine_status.next_pos, members, start, count, index + 1u64, member.boundary_id),
-                            false -> machine_status
+                        let after_boundary: ExtensionWriteStatus = write_id_checked(output_bytes, cursor, member.boundary_id);
+                        let after_machine: ExtensionWriteStatus = write_id_if_ok(output_bytes, after_boundary, member.machine_id);
+                        match after_machine.code == EXT_OK {
+                            true -> write_members(output_bytes, after_machine.next_pos, members, start, count, index + 1u64, member.boundary_id),
+                            false -> after_machine
                         }
                     }
                 }
@@ -1837,30 +1909,18 @@ public machine encode_provider_exports_section(
                     (member_start > members.length || member_len > members.length - member_start || member_len > 4294967295u64) ->
                         ExtensionWriteStatus { code: EXT_ERR_INVALID_SPAN, next_pos: cursor },
                     _ -> {
-                        let s0: ExtensionWriteStatus = write_u32_checked(output_bytes, cursor, row.schema_declaration);
-                        let s1: ExtensionWriteStatus = match s0.code == EXT_OK {
-                            true -> write_u32_checked(output_bytes, s0.next_pos, row.schema_application),
-                            false -> s0
+                        let after_schema_decl: ExtensionWriteStatus = write_u32_checked(output_bytes, cursor, row.schema_declaration);
+                        let after_schema_app: ExtensionWriteStatus = write_u32_if_ok(output_bytes, after_schema_decl, row.schema_application);
+                        let after_provider_decl: ExtensionWriteStatus = write_u32_if_ok(output_bytes, after_schema_app, row.provider_declaration);
+                        let after_provider_id: ExtensionWriteStatus = write_u32_if_ok(output_bytes, after_provider_decl, row.provider_identity);
+                        let after_member_count: ExtensionWriteStatus = write_u32_if_ok(output_bytes, after_provider_id, member_len as u32);
+                        let after_members: ExtensionWriteStatus = match after_member_count.code == EXT_OK {
+                            true -> write_members(output_bytes, after_member_count.next_pos, members, member_start, member_len, 0u64, 0u64),
+                            false -> after_member_count
                         };
-                        let s2: ExtensionWriteStatus = match s1.code == EXT_OK {
-                            true -> write_u32_checked(output_bytes, s1.next_pos, row.provider_declaration),
-                            false -> s1
-                        };
-                        let s3: ExtensionWriteStatus = match s2.code == EXT_OK {
-                            true -> write_u32_checked(output_bytes, s2.next_pos, row.provider_identity),
-                            false -> s2
-                        };
-                        let s4: ExtensionWriteStatus = match s3.code == EXT_OK {
-                            true -> write_u32_checked(output_bytes, s3.next_pos, member_len as u32),
-                            false -> s3
-                        };
-                        let s5: ExtensionWriteStatus = match s4.code == EXT_OK {
-                            true -> write_members(output_bytes, s4.next_pos, members, member_start, member_len, 0u64, 0u64),
-                            false -> s4
-                        };
-                        match s5.code == EXT_OK {
-                            true -> write_export_rows(output_bytes, s5.next_pos, exports, members, index + 1u64),
-                            false -> s5
+                        match after_members.code == EXT_OK {
+                            true -> write_export_rows(output_bytes, after_members.next_pos, exports, members, index + 1u64),
+                            false -> after_members
                         }
                     }
                 }
@@ -1880,15 +1940,9 @@ machine write_boundary_requirement(
     requirement: BoundaryRequirementRow,
     byte_pool: @[u8]
 ) -> ExtensionWriteStatus {
-    let decl_status: ExtensionWriteStatus = write_u32_checked(output_bytes, offset, requirement.declaration);
-    let overload_status: ExtensionWriteStatus = match decl_status.code == EXT_OK {
-        true -> write_nonempty_length_prefixed_bytes(output_bytes, decl_status.next_pos, byte_pool, requirement.overload),
-        false -> decl_status
-    };
-    transition overload_status.code == EXT_OK {
-        true -> write_optional_nonzero_digest32(output_bytes, overload_status.next_pos, requirement.has_package, requirement.package_digest),
-        false -> overload_status
-    }
+    let after_decl: ExtensionWriteStatus = write_u32_checked(output_bytes, offset, requirement.declaration);
+    let after_overload: ExtensionWriteStatus = write_nonempty_bytes_if_ok(output_bytes, after_decl, byte_pool, requirement.overload);
+    write_optional_nonzero_digest32_if_ok(output_bytes, after_overload, requirement.has_package, requirement.package_digest)
 }
 
 machine write_boundary_application(
@@ -1932,34 +1986,24 @@ machine write_boundary_application(
                         ExtensionWriteStatus { code: EXT_ERR_INVALID_TAG, next_pos: cursor },
                     (argument.binder_ordinal as u64) != index -> ExtensionWriteStatus { code: EXT_ERR_NON_CANONICAL_ORDER, next_pos: cursor },
                     _ -> {
-                        let tag_status: ExtensionWriteStatus = write_byte_checked(output_bytes, cursor, argument.tag);
-                        let ordinal_status: ExtensionWriteStatus = match tag_status.code == EXT_OK {
-                            true -> write_u32_checked(output_bytes, tag_status.next_pos, argument.binder_ordinal),
-                            false -> tag_status
-                        };
-                        let identity_status: ExtensionWriteStatus = match ordinal_status.code == EXT_OK {
-                            true -> write_u32_checked(output_bytes, ordinal_status.next_pos, argument.type_or_carrier),
-                            false -> ordinal_status
-                        };
-                        let tail_status: ExtensionWriteStatus = match {
-                            identity_status.code != EXT_OK -> identity_status,
-                            argument.tag == BOUNDARY_ARG_TYPE -> identity_status,
+                        let after_tag: ExtensionWriteStatus = write_byte_checked(output_bytes, cursor, argument.tag);
+                        let after_ordinal: ExtensionWriteStatus = write_u32_if_ok(output_bytes, after_tag, argument.binder_ordinal);
+                        let after_identity: ExtensionWriteStatus = write_u32_if_ok(output_bytes, after_ordinal, argument.type_or_carrier);
+                        let after_tail: ExtensionWriteStatus = match {
+                            after_identity.code != EXT_OK || argument.tag == BOUNDARY_ARG_TYPE -> after_identity,
                             _ -> {
-                                let value_type_status: ExtensionWriteStatus = write_nonempty_length_prefixed_bytes(
+                                let after_value_type: ExtensionWriteStatus = write_nonempty_bytes_if_ok(
                                     output_bytes,
-                                    identity_status.next_pos,
+                                    after_identity,
                                     byte_pool,
                                     argument.value_type
                                 );
-                                match value_type_status.code == EXT_OK {
-                                    true -> write_nonempty_length_prefixed_bytes(output_bytes, value_type_status.next_pos, byte_pool, argument.value_encoding),
-                                    false -> value_type_status
-                                }
+                                write_nonempty_bytes_if_ok(output_bytes, after_value_type, byte_pool, argument.value_encoding)
                             }
                         };
-                        match tail_status.code == EXT_OK {
-                            true -> write_arguments(output_bytes, tail_status.next_pos, arguments, start, count, index + 1u64, byte_pool),
-                            false -> tail_status
+                        match after_tail.code == EXT_OK {
+                            true -> write_arguments(output_bytes, after_tail.next_pos, arguments, start, count, index + 1u64, byte_pool),
+                            false -> after_tail
                         }
                     }
                 }
@@ -1976,17 +2020,11 @@ public machine encode_boundary_application_demands_section(
     arguments: @[BoundaryApplicationArgumentRow],
     byte_pool: @[u8]
 ) -> ExtensionWriteStatus {
-    let outcome: ExtensionWriteStatus = match demands.length > 4294967295u64 {
-        true -> ExtensionWriteStatus { code: EXT_ERR_COUNT_OVERFLOW, next_pos: offset },
-        false -> {
-            let header_status: ExtensionWriteStatus = write_u32_checked(output_bytes, offset, demands.length as u32);
-            match header_status.code == EXT_OK {
-                true -> write_demands(output_bytes, header_status.next_pos, demands, arguments, byte_pool, 0u64, 0u64),
-                false -> header_status
-            }
-        }
-    };
-    outcome
+    let header_status: ExtensionWriteStatus = write_section_count_header(output_bytes, offset, demands.length);
+    transition header_status.code == EXT_OK {
+        true -> write_demands(output_bytes, header_status.next_pos, demands, arguments, byte_pool, 0u64, 0u64),
+        false -> header_status
+    }
 
     machine write_demands(
         output_bytes: @mutable [u8],
@@ -2044,51 +2082,32 @@ machine write_single_callback_application(
     let outcome: ExtensionWriteStatus = match application.entry_admitted != application.has_boundary {
         true -> ExtensionWriteStatus { code: EXT_ERR_MALFORMED_PAYLOAD, next_pos: offset },
         false -> {
-            let s0: ExtensionWriteStatus = write_u32_checked(output_bytes, offset, application.application_index);
-            let s1: ExtensionWriteStatus = match s0.code == EXT_OK {
-                true -> write_id_checked(output_bytes, s0.next_pos, application.registrar_machine),
-                false -> s0
-            };
-            let s2: ExtensionWriteStatus = match s1.code == EXT_OK {
-                true -> write_id_checked(output_bytes, s1.next_pos, application.registrar_operation),
-                false -> s1
-            };
-            let s3: ExtensionWriteStatus = match s2.code == EXT_OK {
-                true -> write_u32_checked(output_bytes, s2.next_pos, application.static_machine_ordinal),
-                false -> s2
-            };
-            let s4: ExtensionWriteStatus = match s3.code == EXT_OK {
-                true -> write_nonempty_length_prefixed_bytes(output_bytes, s3.next_pos, byte_pool, application.requirement),
-                false -> s3
-            };
-            let s5: ExtensionWriteStatus = match s4.code == EXT_OK {
-                true -> write_nonempty_length_prefixed_bytes(output_bytes, s4.next_pos, byte_pool, application.calling_owner_application),
-                false -> s4
-            };
-            let s6: ExtensionWriteStatus = match s5.code == EXT_OK {
-                true -> write_optional_id_checked(output_bytes, s5.next_pos, application.has_boundary, application.boundary_id),
-                false -> s5
-            };
-            let s7: ExtensionWriteStatus = match s6.code == EXT_OK {
-                true -> write_nonzero_digest32(output_bytes, s6.next_pos, application.published_contract),
-                false -> s6
-            };
-            let s8: ExtensionWriteStatus = match s7.code == EXT_OK {
-                true -> write_bool_checked(output_bytes, s7.next_pos, application.entry_admitted),
-                false -> s7
-            };
-            match s8.code == EXT_OK {
+            let after_index: ExtensionWriteStatus = write_u32_checked(output_bytes, offset, application.application_index);
+            let after_machine: ExtensionWriteStatus = write_id_if_ok(output_bytes, after_index, application.registrar_machine);
+            let after_operation: ExtensionWriteStatus = write_id_if_ok(output_bytes, after_machine, application.registrar_operation);
+            let after_ordinal: ExtensionWriteStatus = write_u32_if_ok(output_bytes, after_operation, application.static_machine_ordinal);
+            let after_requirement: ExtensionWriteStatus = write_nonempty_bytes_if_ok(output_bytes, after_ordinal, byte_pool, application.requirement);
+            let after_owner_app: ExtensionWriteStatus = write_nonempty_bytes_if_ok(
+                output_bytes,
+                after_requirement,
+                byte_pool,
+                application.calling_owner_application
+            );
+            let after_boundary: ExtensionWriteStatus = write_optional_id_if_ok(output_bytes, after_owner_app, application.has_boundary, application.boundary_id);
+            let after_contract: ExtensionWriteStatus = write_nonzero_digest32_if_ok(output_bytes, after_boundary, application.published_contract);
+            let after_admitted: ExtensionWriteStatus = write_bool_if_ok(output_bytes, after_contract, application.entry_admitted);
+            match after_admitted.code == EXT_OK {
                 true ->
                     write_machine_declaration_entry(
                         output_bytes,
-                        s8.next_pos,
+                        after_admitted.next_pos,
                         machine_declarations,
                         application.body_index,
                         parameter_types,
                         application.parameter_type_start,
                         application.parameter_type_len
                     ),
-                false -> s8
+                false -> after_admitted
             }
         }
     };
@@ -2103,17 +2122,11 @@ public machine encode_callback_applications_section(
     parameter_types: @[u32],
     byte_pool: @[u8]
 ) -> ExtensionWriteStatus {
-    let outcome: ExtensionWriteStatus = match applications.length > 4294967295u64 {
-        true -> ExtensionWriteStatus { code: EXT_ERR_COUNT_OVERFLOW, next_pos: offset },
-        false -> {
-            let header_status: ExtensionWriteStatus = write_u32_checked(output_bytes, offset, applications.length as u32);
-            match header_status.code == EXT_OK {
-                true -> write_callbacks(output_bytes, header_status.next_pos, applications, machine_declarations, parameter_types, byte_pool, 0u64, 0u32),
-                false -> header_status
-            }
-        }
-    };
-    outcome
+    let header_status: ExtensionWriteStatus = write_section_count_header(output_bytes, offset, applications.length);
+    transition header_status.code == EXT_OK {
+        true -> write_callbacks(output_bytes, header_status.next_pos, applications, machine_declarations, parameter_types, byte_pool, 0u64, 0u32),
+        false -> header_status
+    }
 
     machine write_callbacks(
         output_bytes: @mutable [u8],
@@ -2179,28 +2192,22 @@ public machine encode_installed_interrupt_registrations_section(
     parameter_types: @[u32],
     byte_pool: @[u8]
 ) -> ExtensionWriteStatus {
-    let outcome: ExtensionWriteStatus = match registrations.length > 4294967295u64 {
-        true -> ExtensionWriteStatus { code: EXT_ERR_COUNT_OVERFLOW, next_pos: offset },
-        false -> {
-            let header_status: ExtensionWriteStatus = write_u32_checked(output_bytes, offset, registrations.length as u32);
-            match header_status.code == EXT_OK {
-                true ->
-                    write_registrations(
-                        output_bytes,
-                        header_status.next_pos,
-                        registrations,
-                        string_spans,
-                        callbacks,
-                        machine_declarations,
-                        parameter_types,
-                        byte_pool,
-                        0u64
-                    ),
-                false -> header_status
-            }
-        }
-    };
-    outcome
+    let header_status: ExtensionWriteStatus = write_section_count_header(output_bytes, offset, registrations.length);
+    transition header_status.code == EXT_OK {
+        true ->
+            write_registrations(
+                output_bytes,
+                header_status.next_pos,
+                registrations,
+                string_spans,
+                callbacks,
+                machine_declarations,
+                parameter_types,
+                byte_pool,
+                0u64
+            ),
+        false -> header_status
+    }
 
     machine write_nested_callbacks(
         output_bytes: @mutable [u8],
@@ -2270,88 +2277,54 @@ public machine encode_installed_interrupt_registrations_section(
                 match (callback_start > callbacks.length || callback_len > callbacks.length - callback_start || callback_len > 4294967295u64) {
                     true -> ExtensionWriteStatus { code: EXT_ERR_INVALID_SPAN, next_pos: cursor },
                     false -> {
-                        let s0: ExtensionWriteStatus = write_id_checked(output_bytes, cursor, row.machine_id);
-                        let s1: ExtensionWriteStatus = match s0.code == EXT_OK {
-                            true -> write_id_checked(output_bytes, s0.next_pos, row.operation_id),
-                            false -> s0
-                        };
-                        let s2: ExtensionWriteStatus = match s1.code == EXT_OK {
-                            true -> write_id_checked(output_bytes, s1.next_pos, row.installer_boundary),
-                            false -> s1
-                        };
-                        let s3: ExtensionWriteStatus = match s2.code == EXT_OK {
-                            true -> write_id_checked(output_bytes, s2.next_pos, row.service_id),
-                            false -> s2
-                        };
-                        let s4: ExtensionWriteStatus = match s3.code == EXT_OK {
-                            true -> write_id_checked(output_bytes, s3.next_pos, row.registrar_boundary),
-                            false -> s3
-                        };
-                        let s5: ExtensionWriteStatus = match s4.code == EXT_OK {
-                            true -> write_u32_checked(output_bytes, s4.next_pos, row.registrar),
-                            false -> s4
-                        };
-                        let s6: ExtensionWriteStatus = match s5.code == EXT_OK {
-                            true -> write_u32_checked(output_bytes, s5.next_pos, row.registrar_owner),
-                            false -> s5
-                        };
-                        let s7: ExtensionWriteStatus = match s6.code == EXT_OK {
-                            true -> write_length_prefixed_bytes(output_bytes, s6.next_pos, byte_pool, row.registrar_application),
-                            false -> s6
-                        };
-                        let s8: ExtensionWriteStatus = match s7.code == EXT_OK {
-                            true -> write_length_prefixed_bytes(output_bytes, s7.next_pos, byte_pool, row.registrar_declaring_application),
-                            false -> s7
-                        };
-                        let s9: ExtensionWriteStatus = match s8.code == EXT_OK {
+                        let after_machine: ExtensionWriteStatus = write_id_checked(output_bytes, cursor, row.machine_id);
+                        let after_operation: ExtensionWriteStatus = write_id_if_ok(output_bytes, after_machine, row.operation_id);
+                        let after_installer: ExtensionWriteStatus = write_id_if_ok(output_bytes, after_operation, row.installer_boundary);
+                        let after_service: ExtensionWriteStatus = write_id_if_ok(output_bytes, after_installer, row.service_id);
+                        let after_reg_boundary: ExtensionWriteStatus = write_id_if_ok(output_bytes, after_service, row.registrar_boundary);
+                        let after_registrar: ExtensionWriteStatus = write_u32_if_ok(output_bytes, after_reg_boundary, row.registrar);
+                        let after_reg_owner: ExtensionWriteStatus = write_u32_if_ok(output_bytes, after_registrar, row.registrar_owner);
+                        let after_reg_app: ExtensionWriteStatus = write_bytes_if_ok(output_bytes, after_reg_owner, byte_pool, row.registrar_application);
+                        let after_reg_decl_app: ExtensionWriteStatus = write_bytes_if_ok(
+                            output_bytes,
+                            after_reg_app,
+                            byte_pool,
+                            row.registrar_declaring_application
+                        );
+                        let after_reg_args: ExtensionWriteStatus = match after_reg_decl_app.code == EXT_OK {
                             true ->
                                 write_string_span_list(
                                     output_bytes,
-                                    s8.next_pos,
+                                    after_reg_decl_app.next_pos,
                                     string_spans,
                                     row.registrar_argument_start,
                                     row.registrar_argument_len,
                                     byte_pool
                                 ),
-                            false -> s8
+                            false -> after_reg_decl_app
                         };
-                        let s10: ExtensionWriteStatus = match s9.code == EXT_OK {
+                        let after_reg_lifetimes: ExtensionWriteStatus = match after_reg_args.code == EXT_OK {
                             true ->
                                 write_string_span_list(
                                     output_bytes,
-                                    s9.next_pos,
+                                    after_reg_args.next_pos,
                                     string_spans,
                                     row.registrar_lifetime_start,
                                     row.registrar_lifetime_len,
                                     byte_pool
                                 ),
-                            false -> s9
+                            false -> after_reg_args
                         };
-                        let s11: ExtensionWriteStatus = match s10.code == EXT_OK {
-                            true -> write_length_prefixed_bytes(output_bytes, s10.next_pos, byte_pool, row.registrar_requirement),
-                            false -> s10
-                        };
-                        let s12: ExtensionWriteStatus = match s11.code == EXT_OK {
-                            true -> write_u32_checked(output_bytes, s11.next_pos, row.slot_declaration),
-                            false -> s11
-                        };
-                        let s13: ExtensionWriteStatus = match s12.code == EXT_OK {
-                            true -> write_digest32(output_bytes, s12.next_pos, row.slot_commitment),
-                            false -> s12
-                        };
-                        let s14: ExtensionWriteStatus = match s13.code == EXT_OK {
-                            true -> write_length_prefixed_bytes(output_bytes, s13.next_pos, byte_pool, row.slot_encoding),
-                            false -> s13
-                        };
-                        let s15: ExtensionWriteStatus = match s14.code == EXT_OK {
-                            true -> write_u32_checked(output_bytes, s14.next_pos, callback_len as u32),
-                            false -> s14
-                        };
-                        let s16: ExtensionWriteStatus = match s15.code == EXT_OK {
+                        let after_reg_req: ExtensionWriteStatus = write_bytes_if_ok(output_bytes, after_reg_lifetimes, byte_pool, row.registrar_requirement);
+                        let after_slot_decl: ExtensionWriteStatus = write_u32_if_ok(output_bytes, after_reg_req, row.slot_declaration);
+                        let after_slot_commit: ExtensionWriteStatus = write_digest32_if_ok(output_bytes, after_slot_decl, row.slot_commitment);
+                        let after_slot_enc: ExtensionWriteStatus = write_bytes_if_ok(output_bytes, after_slot_commit, byte_pool, row.slot_encoding);
+                        let after_cb_count: ExtensionWriteStatus = write_u32_if_ok(output_bytes, after_slot_enc, callback_len as u32);
+                        let after_callbacks: ExtensionWriteStatus = match after_cb_count.code == EXT_OK {
                             true ->
                                 write_nested_callbacks(
                                     output_bytes,
-                                    s15.next_pos,
+                                    after_cb_count.next_pos,
                                     callbacks,
                                     callback_start,
                                     callback_len,
@@ -2360,13 +2333,13 @@ public machine encode_installed_interrupt_registrations_section(
                                     parameter_types,
                                     byte_pool
                                 ),
-                            false -> s15
+                            false -> after_cb_count
                         };
-                        match s16.code == EXT_OK {
+                        match after_callbacks.code == EXT_OK {
                             true ->
                                 write_registrations(
                                     output_bytes,
-                                    s16.next_pos,
+                                    after_callbacks.next_pos,
                                     registrations,
                                     string_spans,
                                     callbacks,
@@ -2375,7 +2348,7 @@ public machine encode_installed_interrupt_registrations_section(
                                     byte_pool,
                                     index + 1u64
                                 ),
-                            false -> s16
+                            false -> after_callbacks
                         }
                     }
                 }
@@ -2398,17 +2371,11 @@ public machine encode_boundary_application_candidates_section(
     parameter_types: @[u32],
     byte_pool: @[u8]
 ) -> ExtensionWriteStatus {
-    let outcome: ExtensionWriteStatus = match candidates.length > 4294967295u64 {
-        true -> ExtensionWriteStatus { code: EXT_ERR_COUNT_OVERFLOW, next_pos: offset },
-        false -> {
-            let header_status: ExtensionWriteStatus = write_u32_checked(output_bytes, offset, candidates.length as u32);
-            match header_status.code == EXT_OK {
-                true -> write_candidates(output_bytes, header_status.next_pos, candidates, arguments, machine_declarations, parameter_types, byte_pool, 0u64),
-                false -> header_status
-            }
-        }
-    };
-    outcome
+    let header_status: ExtensionWriteStatus = write_section_count_header(output_bytes, offset, candidates.length);
+    transition header_status.code == EXT_OK {
+        true -> write_candidates(output_bytes, header_status.next_pos, candidates, arguments, machine_declarations, parameter_types, byte_pool, 0u64),
+        false -> header_status
+    }
 
     machine write_candidates(
         output_bytes: @mutable [u8],
@@ -2430,46 +2397,41 @@ public machine encode_boundary_application_candidates_section(
                 match row.selection_identity == 0u32 {
                     true -> ExtensionWriteStatus { code: EXT_ERR_ZERO_IDENTITY, next_pos: cursor },
                     false -> {
-                        let s0: ExtensionWriteStatus = write_boundary_requirement(output_bytes, cursor, row.requirement, byte_pool);
-                        let s1: ExtensionWriteStatus = match s0.code == EXT_OK {
-                            true -> write_boundary_application(output_bytes, s0.next_pos, arguments, row.argument_start, row.argument_len, byte_pool),
-                            false -> s0
+                        let after_req: ExtensionWriteStatus = write_boundary_requirement(output_bytes, cursor, row.requirement, byte_pool);
+                        let after_app: ExtensionWriteStatus = match after_req.code == EXT_OK {
+                            true -> write_boundary_application(output_bytes, after_req.next_pos, arguments, row.argument_start, row.argument_len, byte_pool),
+                            false -> after_req
                         };
-                        let s2: ExtensionWriteStatus = match s1.code == EXT_OK {
-                            true -> write_u32_checked(output_bytes, s1.next_pos, row.selection_identity),
-                            false -> s1
+                        let after_sel_id: ExtensionWriteStatus = write_u32_if_ok(output_bytes, after_app, row.selection_identity);
+                        let after_sel_pkg: ExtensionWriteStatus = write_optional_nonzero_digest32_if_ok(
+                            output_bytes,
+                            after_sel_id,
+                            row.has_selection_package,
+                            row.selection_package
+                        );
+                        let after_has_target: ExtensionWriteStatus = write_bool_if_ok(output_bytes, after_sel_pkg, row.has_target);
+                        let after_target: ExtensionWriteStatus = match row.has_target {
+                            true -> write_nonempty_bytes_if_ok(output_bytes, after_has_target, byte_pool, row.target),
+                            false -> after_has_target
                         };
-                        let s3: ExtensionWriteStatus = match s2.code == EXT_OK {
-                            true -> write_optional_nonzero_digest32(output_bytes, s2.next_pos, row.has_selection_package, row.selection_package),
-                            false -> s2
-                        };
-                        let s4: ExtensionWriteStatus = match s3.code == EXT_OK {
-                            true -> write_bool_checked(output_bytes, s3.next_pos, row.has_target),
-                            false -> s3
-                        };
-                        let s5: ExtensionWriteStatus = match {
-                            s4.code != EXT_OK -> s4,
-                            row.has_target -> write_nonempty_length_prefixed_bytes(output_bytes, s4.next_pos, byte_pool, row.target),
-                            _ -> s4
-                        };
-                        let s6: ExtensionWriteStatus = match s5.code == EXT_OK {
+                        let after_body: ExtensionWriteStatus = match after_target.code == EXT_OK {
                             true ->
                                 write_machine_declaration_entry(
                                     output_bytes,
-                                    s5.next_pos,
+                                    after_target.next_pos,
                                     machine_declarations,
                                     row.body_index,
                                     parameter_types,
                                     row.parameter_type_start,
                                     row.parameter_type_len
                                 ),
-                            false -> s5
+                            false -> after_target
                         };
-                        match s6.code == EXT_OK {
+                        match after_body.code == EXT_OK {
                             true ->
                                 write_candidates(
                                     output_bytes,
-                                    s6.next_pos,
+                                    after_body.next_pos,
                                     candidates,
                                     arguments,
                                     machine_declarations,
@@ -2477,7 +2439,7 @@ public machine encode_boundary_application_candidates_section(
                                     byte_pool,
                                     index + 1u64
                                 ),
-                            false -> s6
+                            false -> after_body
                         }
                     }
                 }
@@ -2516,13 +2478,7 @@ machine write_task_value_type(
                 }
             }
         },
-        2u8 -> {
-            let tag_status: ExtensionWriteStatus = write_byte_checked(output_bytes, offset, TASK_VALUE_STRUCTURAL);
-            match tag_status.code == EXT_OK {
-                true -> write_id_checked(output_bytes, tag_status.next_pos, value_type.structural_id),
-                false -> tag_status
-            }
-        },
+        2u8 -> write_id_if_ok(output_bytes, write_byte_checked(output_bytes, offset, TASK_VALUE_STRUCTURAL), value_type.structural_id),
         _ -> ExtensionWriteStatus { code: EXT_ERR_INVALID_TAG, next_pos: offset }
     };
     outcome
@@ -2533,15 +2489,9 @@ machine write_task_signature_value(
     offset: u64,
     signature_value: TaskSignatureValueRow
 ) -> ExtensionWriteStatus {
-    let type_status: ExtensionWriteStatus = write_task_value_type(output_bytes, offset, signature_value.value_type);
-    let identity_status: ExtensionWriteStatus = match type_status.code == EXT_OK {
-        true -> write_u32_checked(output_bytes, type_status.next_pos, signature_value.normalized_identity),
-        false -> type_status
-    };
-    transition identity_status.code == EXT_OK {
-        true -> write_bool_checked(output_bytes, identity_status.next_pos, signature_value.is_mutable),
-        false -> identity_status
-    }
+    let after_type: ExtensionWriteStatus = write_task_value_type(output_bytes, offset, signature_value.value_type);
+    let after_identity: ExtensionWriteStatus = write_u32_if_ok(output_bytes, after_type, signature_value.normalized_identity);
+    write_bool_if_ok(output_bytes, after_identity, signature_value.is_mutable)
 }
 
 machine write_task_residents_list(
@@ -2578,14 +2528,11 @@ machine write_task_residents_list(
             true -> ExtensionWriteStatus { code: EXT_OK, next_pos: cursor },
             false -> {
                 let resident: TaskResidentValueRow = residents[start + index];
-                let type_status: ExtensionWriteStatus = write_task_value_type(output_bytes, cursor, resident.value_type);
-                let id_status: ExtensionWriteStatus = match type_status.code == EXT_OK {
-                    true -> write_u32_checked(output_bytes, type_status.next_pos, resident.normalized_identity),
-                    false -> type_status
-                };
-                match id_status.code == EXT_OK {
-                    true -> write_items(output_bytes, id_status.next_pos, residents, start, count, index + 1u64),
-                    false -> id_status
+                let after_type: ExtensionWriteStatus = write_task_value_type(output_bytes, cursor, resident.value_type);
+                let after_id: ExtensionWriteStatus = write_u32_if_ok(output_bytes, after_type, resident.normalized_identity);
+                match after_id.code == EXT_OK {
+                    true -> write_items(output_bytes, after_id.next_pos, residents, start, count, index + 1u64),
+                    false -> after_id
                 }
             }
         };
@@ -2608,33 +2555,27 @@ public machine encode_task_activation_demands_section(
     live_carries: @[TaskLiveCarryRow],
     live_carry_claims: @[u64]
 ) -> ExtensionWriteStatus {
-    let outcome: ExtensionWriteStatus = match demands.length > 4294967295u64 {
-        true -> ExtensionWriteStatus { code: EXT_ERR_COUNT_OVERFLOW, next_pos: offset },
-        false -> {
-            let header_status: ExtensionWriteStatus = write_u32_checked(output_bytes, offset, demands.length as u32);
-            match header_status.code == EXT_OK {
-                true ->
-                    write_demands(
-                        output_bytes,
-                        header_status.next_pos,
-                        demands,
-                        signature_values,
-                        frames,
-                        frame_states,
-                        resident_groups,
-                        residents,
-                        frame_calls,
-                        unresolved_calls,
-                        crossings,
-                        live_carries,
-                        live_carry_claims,
-                        0u64
-                    ),
-                false -> header_status
-            }
-        }
-    };
-    outcome
+    let header_status: ExtensionWriteStatus = write_section_count_header(output_bytes, offset, demands.length);
+    transition header_status.code == EXT_OK {
+        true ->
+            write_demands(
+                output_bytes,
+                header_status.next_pos,
+                demands,
+                signature_values,
+                frames,
+                frame_states,
+                resident_groups,
+                residents,
+                frame_calls,
+                unresolved_calls,
+                crossings,
+                live_carries,
+                live_carry_claims,
+                0u64
+            ),
+        false -> header_status
+    }
 
     machine demand_order_increases(
         previous: TaskActivationDemandRow,
@@ -2656,57 +2597,26 @@ public machine encode_task_activation_demands_section(
                 match demand.start_operation != TASK_START_START && demand.start_operation != TASK_START_TRY_START {
                     true -> ExtensionWriteStatus { code: EXT_ERR_INVALID_TAG, next_pos: cursor },
                     false -> {
-                        let s0: ExtensionWriteStatus = write_byte_checked(output_bytes, cursor, TASK_ORIGIN_RUNTIME);
-                        let s1: ExtensionWriteStatus = match s0.code == EXT_OK {
-                            true -> write_byte_checked(output_bytes, s0.next_pos, demand.start_operation),
-                            false -> s0
-                        };
-                        let s2: ExtensionWriteStatus = match s1.code == EXT_OK {
-                            true -> write_u32_checked(output_bytes, s1.next_pos, demand.requirement_callable_identity),
-                            false -> s1
-                        };
-                        let s3: ExtensionWriteStatus = match s2.code == EXT_OK {
-                            true -> write_u32_checked(output_bytes, s2.next_pos, demand.requirement_owner_path),
-                            false -> s2
-                        };
-                        let s4: ExtensionWriteStatus = match s3.code == EXT_OK {
-                            true ->
-                                write_optional_nonzero_digest32(
-                                    output_bytes,
-                                    s3.next_pos,
-                                    demand.has_requirement_owner_package,
-                                    demand.requirement_owner_package
-                                ),
-                            false -> s3
-                        };
-                        let s5: ExtensionWriteStatus = match s4.code == EXT_OK {
-                            true -> write_bool_checked(output_bytes, s4.next_pos, demand.requirement_in_scope),
-                            false -> s4
-                        };
-                        let s6: ExtensionWriteStatus = match s5.code == EXT_OK {
-                            true -> write_u32_checked(output_bytes, s5.next_pos, demand.authored_requirement_identity),
-                            false -> s5
-                        };
-                        match s6.code == EXT_OK {
-                            true -> write_byte_checked(output_bytes, s6.next_pos, demand.storage_tag),
-                            false -> s6
-                        }
+                        let after_origin: ExtensionWriteStatus = write_byte_checked(output_bytes, cursor, TASK_ORIGIN_RUNTIME);
+                        let after_start_op: ExtensionWriteStatus = write_byte_if_ok(output_bytes, after_origin, demand.start_operation);
+                        let after_req_callable: ExtensionWriteStatus = write_u32_if_ok(output_bytes, after_start_op, demand.requirement_callable_identity);
+                        let after_req_owner: ExtensionWriteStatus = write_u32_if_ok(output_bytes, after_req_callable, demand.requirement_owner_path);
+                        let after_req_pkg: ExtensionWriteStatus = write_optional_nonzero_digest32_if_ok(
+                            output_bytes,
+                            after_req_owner,
+                            demand.has_requirement_owner_package,
+                            demand.requirement_owner_package
+                        );
+                        let after_in_scope: ExtensionWriteStatus = write_bool_if_ok(output_bytes, after_req_pkg, demand.requirement_in_scope);
+                        let after_authored: ExtensionWriteStatus = write_u32_if_ok(output_bytes, after_in_scope, demand.authored_requirement_identity);
+                        write_byte_if_ok(output_bytes, after_authored, demand.storage_tag)
                     }
                 },
             demand.origin_tag == TASK_ORIGIN_CALLER -> {
-                let s0: ExtensionWriteStatus = write_byte_checked(output_bytes, cursor, TASK_ORIGIN_CALLER);
-                let s1: ExtensionWriteStatus = match s0.code == EXT_OK {
-                    true -> write_id_checked(output_bytes, s0.next_pos, demand.preparation_id),
-                    false -> s0
-                };
-                let s2: ExtensionWriteStatus = match s1.code == EXT_OK {
-                    true -> write_id_checked(output_bytes, s1.next_pos, demand.entry_machine_id),
-                    false -> s1
-                };
-                match s2.code == EXT_OK {
-                    true -> write_byte_checked(output_bytes, s2.next_pos, demand.storage_tag),
-                    false -> s2
-                }
+                let after_origin: ExtensionWriteStatus = write_byte_checked(output_bytes, cursor, TASK_ORIGIN_CALLER);
+                let after_prep: ExtensionWriteStatus = write_id_if_ok(output_bytes, after_origin, demand.preparation_id);
+                let after_entry: ExtensionWriteStatus = write_id_if_ok(output_bytes, after_prep, demand.entry_machine_id);
+                write_byte_if_ok(output_bytes, after_entry, demand.storage_tag)
             },
             _ -> ExtensionWriteStatus { code: EXT_ERR_INVALID_TAG, next_pos: cursor }
         };
@@ -2785,22 +2695,30 @@ public machine encode_task_activation_demands_section(
                 match (crossing_group_start > resident_groups.length || crossing_group_len > resident_groups.length - crossing_group_start || crossing_group_len > 4294967295u64) {
                     true -> ExtensionWriteStatus { code: EXT_ERR_INVALID_SPAN, next_pos: cursor },
                     false -> {
-                        let s0: ExtensionWriteStatus = write_u32_checked(output_bytes, cursor, state_row.state_index);
-                        let s1: ExtensionWriteStatus = match s0.code == EXT_OK {
-                            true -> write_task_residents_list(output_bytes, s0.next_pos, residents, state_row.resident_start, state_row.resident_len),
-                            false -> s0
+                        let after_state_idx: ExtensionWriteStatus = write_u32_checked(output_bytes, cursor, state_row.state_index);
+                        let after_residents: ExtensionWriteStatus = match after_state_idx.code == EXT_OK {
+                            true ->
+                                write_task_residents_list(output_bytes, after_state_idx.next_pos, residents, state_row.resident_start, state_row.resident_len),
+                            false -> after_state_idx
                         };
-                        let s2: ExtensionWriteStatus = match s1.code == EXT_OK {
-                            true -> write_u32_checked(output_bytes, s1.next_pos, crossing_group_len as u32),
-                            false -> s1
+                        let after_group_count: ExtensionWriteStatus = write_u32_if_ok(output_bytes, after_residents, crossing_group_len as u32);
+                        let after_groups: ExtensionWriteStatus = match after_group_count.code == EXT_OK {
+                            true ->
+                                write_crossing_groups(
+                                    output_bytes,
+                                    after_group_count.next_pos,
+                                    resident_groups,
+                                    residents,
+                                    crossing_group_start,
+                                    crossing_group_len,
+                                    0u64
+                                ),
+                            false -> after_group_count
                         };
-                        let s3: ExtensionWriteStatus = match s2.code == EXT_OK {
-                            true -> write_crossing_groups(output_bytes, s2.next_pos, resident_groups, residents, crossing_group_start, crossing_group_len, 0u64),
-                            false -> s2
-                        };
-                        match s3.code == EXT_OK {
-                            true -> write_frame_states(output_bytes, s3.next_pos, frame_states, resident_groups, residents, start, count, index + 1u64),
-                            false -> s3
+                        match after_groups.code == EXT_OK {
+                            true ->
+                                write_frame_states(output_bytes, after_groups.next_pos, frame_states, resident_groups, residents, start, count, index + 1u64),
+                            false -> after_groups
                         }
                     }
                 }
@@ -2827,22 +2745,13 @@ public machine encode_task_activation_demands_section(
                 match row.kind_tag != TASK_UNRESOLVED_TARGET && row.kind_tag != TASK_UNRESOLVED_NON_CHECKED_SUPPLY {
                     true -> ExtensionWriteStatus { code: EXT_ERR_INVALID_TAG, next_pos: cursor },
                     false -> {
-                        let s0: ExtensionWriteStatus = write_u32_checked(output_bytes, cursor, row.state_index);
-                        let s1: ExtensionWriteStatus = match s0.code == EXT_OK {
-                            true -> write_u32_checked(output_bytes, s0.next_pos, row.statement_index),
-                            false -> s0
-                        };
-                        let s2: ExtensionWriteStatus = match s1.code == EXT_OK {
-                            true -> write_u32_checked(output_bytes, s1.next_pos, row.call_ordinal),
-                            false -> s1
-                        };
-                        let s3: ExtensionWriteStatus = match s2.code == EXT_OK {
-                            true -> write_byte_checked(output_bytes, s2.next_pos, row.kind_tag),
-                            false -> s2
-                        };
-                        match s3.code == EXT_OK {
-                            true -> write_unresolved_calls(output_bytes, s3.next_pos, unresolved_calls, start, count, index + 1u64),
-                            false -> s3
+                        let after_state: ExtensionWriteStatus = write_u32_checked(output_bytes, cursor, row.state_index);
+                        let after_stmt: ExtensionWriteStatus = write_u32_if_ok(output_bytes, after_state, row.statement_index);
+                        let after_ordinal: ExtensionWriteStatus = write_u32_if_ok(output_bytes, after_stmt, row.call_ordinal);
+                        let after_kind: ExtensionWriteStatus = write_byte_if_ok(output_bytes, after_ordinal, row.kind_tag);
+                        match after_kind.code == EXT_OK {
+                            true -> write_unresolved_calls(output_bytes, after_kind.next_pos, unresolved_calls, start, count, index + 1u64),
+                            false -> after_kind
                         }
                     }
                 }
@@ -2881,44 +2790,40 @@ public machine encode_task_activation_demands_section(
                     (state_start > frame_states.length || state_len > frame_states.length - state_start || state_len > 4294967295u64) || (unresolved_start > unresolved_calls.length || unresolved_len > unresolved_calls.length - unresolved_start || unresolved_len > 4294967295u64) ->
                         ExtensionWriteStatus { code: EXT_ERR_INVALID_SPAN, next_pos: cursor },
                     _ -> {
-                        let s0: ExtensionWriteStatus = write_u64_checked(output_bytes, cursor, frame.identity);
-                        let s1: ExtensionWriteStatus = match s0.code == EXT_OK {
-                            true -> write_u32_checked(output_bytes, s0.next_pos, frame.machine_callable_identity),
-                            false -> s0
+                        let after_identity: ExtensionWriteStatus = write_u64_checked(output_bytes, cursor, frame.identity);
+                        let after_callable: ExtensionWriteStatus = write_u32_if_ok(output_bytes, after_identity, frame.machine_callable_identity);
+                        let after_entry: ExtensionWriteStatus = write_u32_if_ok(output_bytes, after_callable, frame.entry_index);
+                        let after_suspend: ExtensionWriteStatus = write_bool_if_ok(output_bytes, after_entry, frame.may_suspend);
+                        let after_state_count: ExtensionWriteStatus = write_u32_if_ok(output_bytes, after_suspend, state_len as u32);
+                        let after_states: ExtensionWriteStatus = match after_state_count.code == EXT_OK {
+                            true ->
+                                write_frame_states(
+                                    output_bytes,
+                                    after_state_count.next_pos,
+                                    frame_states,
+                                    resident_groups,
+                                    residents,
+                                    state_start,
+                                    state_len,
+                                    0u64
+                                ),
+                            false -> after_state_count
                         };
-                        let s2: ExtensionWriteStatus = match s1.code == EXT_OK {
-                            true -> write_u32_checked(output_bytes, s1.next_pos, frame.entry_index),
-                            false -> s1
+                        let after_calls: ExtensionWriteStatus = match after_states.code == EXT_OK {
+                            true -> write_plain_u64_list(output_bytes, after_states.next_pos, frame_calls, frame.call_start, frame.call_len),
+                            false -> after_states
                         };
-                        let s3: ExtensionWriteStatus = match s2.code == EXT_OK {
-                            true -> write_bool_checked(output_bytes, s2.next_pos, frame.may_suspend),
-                            false -> s2
+                        let after_unresolved_count: ExtensionWriteStatus = write_u32_if_ok(output_bytes, after_calls, unresolved_len as u32);
+                        let after_unresolved: ExtensionWriteStatus = match after_unresolved_count.code == EXT_OK {
+                            true ->
+                                write_unresolved_calls(output_bytes, after_unresolved_count.next_pos, unresolved_calls, unresolved_start, unresolved_len, 0u64),
+                            false -> after_unresolved_count
                         };
-                        let s4: ExtensionWriteStatus = match s3.code == EXT_OK {
-                            true -> write_u32_checked(output_bytes, s3.next_pos, state_len as u32),
-                            false -> s3
-                        };
-                        let s5: ExtensionWriteStatus = match s4.code == EXT_OK {
-                            true -> write_frame_states(output_bytes, s4.next_pos, frame_states, resident_groups, residents, state_start, state_len, 0u64),
-                            false -> s4
-                        };
-                        let s6: ExtensionWriteStatus = match s5.code == EXT_OK {
-                            true -> write_plain_u64_list(output_bytes, s5.next_pos, frame_calls, frame.call_start, frame.call_len),
-                            false -> s5
-                        };
-                        let s7: ExtensionWriteStatus = match s6.code == EXT_OK {
-                            true -> write_u32_checked(output_bytes, s6.next_pos, unresolved_len as u32),
-                            false -> s6
-                        };
-                        let s8: ExtensionWriteStatus = match s7.code == EXT_OK {
-                            true -> write_unresolved_calls(output_bytes, s7.next_pos, unresolved_calls, unresolved_start, unresolved_len, 0u64),
-                            false -> s7
-                        };
-                        match s8.code == EXT_OK {
+                        match after_unresolved.code == EXT_OK {
                             true ->
                                 write_frames(
                                     output_bytes,
-                                    s8.next_pos,
+                                    after_unresolved.next_pos,
                                     frames,
                                     frame_states,
                                     resident_groups,
@@ -2930,7 +2835,7 @@ public machine encode_task_activation_demands_section(
                                     index + 1u64,
                                     frame.identity
                                 ),
-                            false -> s8
+                            false -> after_unresolved
                         }
                     }
                 }
@@ -2958,22 +2863,16 @@ public machine encode_task_activation_demands_section(
                 match carry.storage_tag < TASK_CARRY_PERSISTENT || carry.storage_tag > TASK_CARRY_CALL_ARGUMENT {
                     true -> ExtensionWriteStatus { code: EXT_ERR_INVALID_TAG, next_pos: cursor },
                     false -> {
-                        let s0: ExtensionWriteStatus = write_u64_checked(output_bytes, cursor, carry.place_id);
-                        let s1: ExtensionWriteStatus = match s0.code == EXT_OK {
-                            true -> write_u64_checked(output_bytes, s0.next_pos, carry.value_type_id),
-                            false -> s0
+                        let after_place: ExtensionWriteStatus = write_u64_checked(output_bytes, cursor, carry.place_id);
+                        let after_type: ExtensionWriteStatus = write_u64_if_ok(output_bytes, after_place, carry.value_type_id);
+                        let after_storage: ExtensionWriteStatus = write_byte_if_ok(output_bytes, after_type, carry.storage_tag);
+                        let after_claims: ExtensionWriteStatus = match after_storage.code == EXT_OK {
+                            true -> write_strictly_increasing_u64s(output_bytes, after_storage.next_pos, live_carry_claims, carry.claim_start, carry.claim_len),
+                            false -> after_storage
                         };
-                        let s2: ExtensionWriteStatus = match s1.code == EXT_OK {
-                            true -> write_byte_checked(output_bytes, s1.next_pos, carry.storage_tag),
-                            false -> s1
-                        };
-                        let s3: ExtensionWriteStatus = match s2.code == EXT_OK {
-                            true -> write_strictly_increasing_u64s(output_bytes, s2.next_pos, live_carry_claims, carry.claim_start, carry.claim_len),
-                            false -> s2
-                        };
-                        match s3.code == EXT_OK {
-                            true -> write_live_carries(output_bytes, s3.next_pos, live_carries, live_carry_claims, start, count, index + 1u64),
-                            false -> s3
+                        match after_claims.code == EXT_OK {
+                            true -> write_live_carries(output_bytes, after_claims.next_pos, live_carries, live_carry_claims, start, count, index + 1u64),
+                            false -> after_claims
                         }
                     }
                 }
@@ -3007,20 +2906,18 @@ public machine encode_task_activation_demands_section(
                     (live_carry_start > live_carries.length || live_carry_len > live_carries.length - live_carry_start || live_carry_len > 4294967295u64) ->
                         ExtensionWriteStatus { code: EXT_ERR_INVALID_SPAN, next_pos: cursor },
                     _ -> {
-                        let s0: ExtensionWriteStatus = write_u64_checked(output_bytes, cursor, crossing.identity);
-                        let s1: ExtensionWriteStatus = match s0.code == EXT_OK {
-                            true -> write_u32_checked(output_bytes, s0.next_pos, live_carry_len as u32),
-                            false -> s0
+                        let after_identity: ExtensionWriteStatus = write_u64_checked(output_bytes, cursor, crossing.identity);
+                        let after_count: ExtensionWriteStatus = write_u32_if_ok(output_bytes, after_identity, live_carry_len as u32);
+                        let after_carries: ExtensionWriteStatus = match after_count.code == EXT_OK {
+                            true ->
+                                write_live_carries(output_bytes, after_count.next_pos, live_carries, live_carry_claims, live_carry_start, live_carry_len, 0u64),
+                            false -> after_count
                         };
-                        let s2: ExtensionWriteStatus = match s1.code == EXT_OK {
-                            true -> write_live_carries(output_bytes, s1.next_pos, live_carries, live_carry_claims, live_carry_start, live_carry_len, 0u64),
-                            false -> s1
-                        };
-                        match s2.code == EXT_OK {
+                        match after_carries.code == EXT_OK {
                             true ->
                                 write_crossings(
                                     output_bytes,
-                                    s2.next_pos,
+                                    after_carries.next_pos,
                                     crossings,
                                     live_carries,
                                     live_carry_claims,
@@ -3029,7 +2926,7 @@ public machine encode_task_activation_demands_section(
                                     index + 1u64,
                                     crossing.identity
                                 ),
-                            false -> s2
+                            false -> after_carries
                         }
                     }
                 }
@@ -3073,72 +2970,33 @@ public machine encode_task_activation_demands_section(
                     (sig_arg_start > signature_values.length || sig_arg_len > signature_values.length - sig_arg_start || sig_arg_len > 4294967295u64) || (frame_start > frames.length || frame_len > frames.length - frame_start || frame_len > 4294967295u64) || (crossing_start > crossings.length || crossing_len > crossings.length - crossing_start || crossing_len > 4294967295u64) ->
                         ExtensionWriteStatus { code: EXT_ERR_INVALID_SPAN, next_pos: cursor },
                     _ -> {
-                        let s0: ExtensionWriteStatus = write_origin(output_bytes, cursor, demand);
-                        let s1: ExtensionWriteStatus = match s0.code == EXT_OK {
-                            true -> write_u64_checked(output_bytes, s0.next_pos, demand.report_fingerprint),
-                            false -> s0
+                        let after_origin: ExtensionWriteStatus = write_origin(output_bytes, cursor, demand);
+                        let after_report_fp: ExtensionWriteStatus = write_u64_if_ok(output_bytes, after_origin, demand.report_fingerprint);
+                        let after_callable: ExtensionWriteStatus = write_u32_if_ok(output_bytes, after_report_fp, demand.machine_callable_identity);
+                        let after_entry: ExtensionWriteStatus = write_u32_if_ok(output_bytes, after_callable, demand.entry_index);
+                        let after_entry_fp: ExtensionWriteStatus = write_u64_if_ok(output_bytes, after_entry, demand.entry_report_fingerprint);
+                        let after_contract_fp: ExtensionWriteStatus = write_u64_if_ok(output_bytes, after_entry_fp, demand.contract_report_fingerprint);
+                        let after_spec_commit: ExtensionWriteStatus = write_digest32_if_ok(output_bytes, after_contract_fp, demand.specialization_commitment);
+                        let after_spec_fp: ExtensionWriteStatus = write_u64_if_ok(output_bytes, after_spec_commit, demand.specialization_report_fingerprint);
+                        let after_suspend: ExtensionWriteStatus = write_bool_if_ok(output_bytes, after_spec_fp, demand.may_suspend);
+                        let after_block: ExtensionWriteStatus = write_bool_if_ok(output_bytes, after_suspend, demand.may_block);
+                        let after_cancel: ExtensionWriteStatus = write_bool_if_ok(output_bytes, after_block, demand.cancellation_required);
+                        let after_sig_arg_count: ExtensionWriteStatus = write_u32_if_ok(output_bytes, after_cancel, sig_arg_len as u32);
+                        let after_sig_args: ExtensionWriteStatus = match after_sig_arg_count.code == EXT_OK {
+                            true -> write_signature_arguments(output_bytes, after_sig_arg_count.next_pos, signature_values, sig_arg_start, sig_arg_len, 0u64),
+                            false -> after_sig_arg_count
                         };
-                        let s2: ExtensionWriteStatus = match s1.code == EXT_OK {
-                            true -> write_u32_checked(output_bytes, s1.next_pos, demand.machine_callable_identity),
-                            false -> s1
+                        let after_sig_outcome: ExtensionWriteStatus = match after_sig_args.code == EXT_OK {
+                            true -> write_task_signature_value(output_bytes, after_sig_args.next_pos, demand.signature_outcome),
+                            false -> after_sig_args
                         };
-                        let s3: ExtensionWriteStatus = match s2.code == EXT_OK {
-                            true -> write_u32_checked(output_bytes, s2.next_pos, demand.entry_index),
-                            false -> s2
-                        };
-                        let s4: ExtensionWriteStatus = match s3.code == EXT_OK {
-                            true -> write_u64_checked(output_bytes, s3.next_pos, demand.entry_report_fingerprint),
-                            false -> s3
-                        };
-                        let s5: ExtensionWriteStatus = match s4.code == EXT_OK {
-                            true -> write_u64_checked(output_bytes, s4.next_pos, demand.contract_report_fingerprint),
-                            false -> s4
-                        };
-                        let s6: ExtensionWriteStatus = match s5.code == EXT_OK {
-                            true -> write_digest32(output_bytes, s5.next_pos, demand.specialization_commitment),
-                            false -> s5
-                        };
-                        let s7: ExtensionWriteStatus = match s6.code == EXT_OK {
-                            true -> write_u64_checked(output_bytes, s6.next_pos, demand.specialization_report_fingerprint),
-                            false -> s6
-                        };
-                        let s8: ExtensionWriteStatus = match s7.code == EXT_OK {
-                            true -> write_bool_checked(output_bytes, s7.next_pos, demand.may_suspend),
-                            false -> s7
-                        };
-                        let s9: ExtensionWriteStatus = match s8.code == EXT_OK {
-                            true -> write_bool_checked(output_bytes, s8.next_pos, demand.may_block),
-                            false -> s8
-                        };
-                        let s10: ExtensionWriteStatus = match s9.code == EXT_OK {
-                            true -> write_bool_checked(output_bytes, s9.next_pos, demand.cancellation_required),
-                            false -> s9
-                        };
-                        let s11: ExtensionWriteStatus = match s10.code == EXT_OK {
-                            true -> write_u32_checked(output_bytes, s10.next_pos, sig_arg_len as u32),
-                            false -> s10
-                        };
-                        let s12: ExtensionWriteStatus = match s11.code == EXT_OK {
-                            true -> write_signature_arguments(output_bytes, s11.next_pos, signature_values, sig_arg_start, sig_arg_len, 0u64),
-                            false -> s11
-                        };
-                        let s13: ExtensionWriteStatus = match s12.code == EXT_OK {
-                            true -> write_task_signature_value(output_bytes, s12.next_pos, demand.signature_outcome),
-                            false -> s12
-                        };
-                        let s14: ExtensionWriteStatus = match s13.code == EXT_OK {
-                            true -> write_u64_checked(output_bytes, s13.next_pos, demand.root_frame),
-                            false -> s13
-                        };
-                        let s15: ExtensionWriteStatus = match s14.code == EXT_OK {
-                            true -> write_u32_checked(output_bytes, s14.next_pos, frame_len as u32),
-                            false -> s14
-                        };
-                        let s16: ExtensionWriteStatus = match s15.code == EXT_OK {
+                        let after_root_frame: ExtensionWriteStatus = write_u64_if_ok(output_bytes, after_sig_outcome, demand.root_frame);
+                        let after_frame_count: ExtensionWriteStatus = write_u32_if_ok(output_bytes, after_root_frame, frame_len as u32);
+                        let after_frames: ExtensionWriteStatus = match after_frame_count.code == EXT_OK {
                             true ->
                                 write_frames(
                                     output_bytes,
-                                    s15.next_pos,
+                                    after_frame_count.next_pos,
                                     frames,
                                     frame_states,
                                     resident_groups,
@@ -3150,17 +3008,14 @@ public machine encode_task_activation_demands_section(
                                     0u64,
                                     0u64
                                 ),
-                            false -> s15
+                            false -> after_frame_count
                         };
-                        let s17: ExtensionWriteStatus = match s16.code == EXT_OK {
-                            true -> write_u32_checked(output_bytes, s16.next_pos, crossing_len as u32),
-                            false -> s16
-                        };
-                        let s18: ExtensionWriteStatus = match s17.code == EXT_OK {
+                        let after_crossing_count: ExtensionWriteStatus = write_u32_if_ok(output_bytes, after_frames, crossing_len as u32);
+                        let after_crossings: ExtensionWriteStatus = match after_crossing_count.code == EXT_OK {
                             true ->
                                 write_crossings(
                                     output_bytes,
-                                    s17.next_pos,
+                                    after_crossing_count.next_pos,
                                     crossings,
                                     live_carries,
                                     live_carry_claims,
@@ -3169,13 +3024,13 @@ public machine encode_task_activation_demands_section(
                                     0u64,
                                     0u64
                                 ),
-                            false -> s17
+                            false -> after_crossing_count
                         };
-                        match s18.code == EXT_OK {
+                        match after_crossings.code == EXT_OK {
                             true ->
                                 write_demands(
                                     output_bytes,
-                                    s18.next_pos,
+                                    after_crossings.next_pos,
                                     demands,
                                     signature_values,
                                     frames,
@@ -3189,7 +3044,7 @@ public machine encode_task_activation_demands_section(
                                     live_carry_claims,
                                     index + 1u64
                                 ),
-                            false -> s18
+                            false -> after_crossings
                         }
                     }
                 }
@@ -3209,17 +3064,11 @@ public machine encode_package_openings_section(
     openings: @[PackageOpeningRow],
     witnesses: @[u64]
 ) -> ExtensionWriteStatus {
-    let outcome: ExtensionWriteStatus = match openings.length > 4294967295u64 {
-        true -> ExtensionWriteStatus { code: EXT_ERR_COUNT_OVERFLOW, next_pos: offset },
-        false -> {
-            let header_status: ExtensionWriteStatus = write_u32_checked(output_bytes, offset, openings.length as u32);
-            match header_status.code == EXT_OK {
-                true -> write_openings(output_bytes, header_status.next_pos, openings, witnesses, 0u64),
-                false -> header_status
-            }
-        }
-    };
-    outcome
+    let header_status: ExtensionWriteStatus = write_section_count_header(output_bytes, offset, openings.length);
+    transition header_status.code == EXT_OK {
+        true -> write_openings(output_bytes, header_status.next_pos, openings, witnesses, 0u64),
+        false -> header_status
+    }
 
     machine write_openings(
         output_bytes: @mutable [u8],
@@ -3240,16 +3089,13 @@ public machine encode_package_openings_section(
                     !access_ok -> ExtensionWriteStatus { code: EXT_ERR_INVALID_TAG, next_pos: cursor },
                     row.subject.place == 0u64 -> ExtensionWriteStatus { code: EXT_ERR_ZERO_IDENTITY, next_pos: cursor },
                     _ -> {
-                        let s0: ExtensionWriteStatus = write_id_checked(output_bytes, cursor, row.machine_id);
-                        let s1: ExtensionWriteStatus = match s0.code == EXT_OK {
-                            true -> write_id_checked(output_bytes, s0.next_pos, row.record_id),
-                            false -> s0
-                        };
-                        let s2: ExtensionWriteStatus = match s1.code == EXT_OK {
-                            false -> s1,
+                        let after_machine: ExtensionWriteStatus = write_id_checked(output_bytes, cursor, row.machine_id);
+                        let after_record: ExtensionWriteStatus = write_id_if_ok(output_bytes, after_machine, row.record_id);
+                        let after_subject: ExtensionWriteStatus = match after_record.code == EXT_OK {
+                            false -> after_record,
                             true -> {
                                 mutable writer: |decl_wire|::WireWriter = |decl_wire|::WireWriter {
-                                    offset: s1.next_pos,
+                                    offset: after_record.next_pos,
                                     role: |decl_wire|::ROLE_CLOSED_PUBLICATION
                                 };
                                 let arg_status: u8 = |spwire|::encode_structural_argument(@mutable writer, output_bytes, @row.subject);
@@ -3260,13 +3106,16 @@ public machine encode_package_openings_section(
                                 }
                             }
                         };
-                        let s3: ExtensionWriteStatus = match s2.code == EXT_OK {
-                            true -> write_nonzero_ids(output_bytes, s2.next_pos, witnesses, row.witness_start, row.witness_len),
-                            false -> s2
-                        };
-                        match s3.code == EXT_OK {
-                            true -> write_openings(output_bytes, s3.next_pos, openings, witnesses, index + 1u64),
-                            false -> s3
+                        let after_witnesses: ExtensionWriteStatus = write_nonzero_ids_if_ok(
+                            output_bytes,
+                            after_subject,
+                            witnesses,
+                            row.witness_start,
+                            row.witness_len
+                        );
+                        match after_witnesses.code == EXT_OK {
+                            true -> write_openings(output_bytes, after_witnesses.next_pos, openings, witnesses, index + 1u64),
+                            false -> after_witnesses
                         }
                     }
                 }
@@ -3282,17 +3131,11 @@ public machine encode_package_sites_section(
     sites: @[PackageSiteRow],
     witnesses: @[u64]
 ) -> ExtensionWriteStatus {
-    let outcome: ExtensionWriteStatus = match sites.length > 4294967295u64 {
-        true -> ExtensionWriteStatus { code: EXT_ERR_COUNT_OVERFLOW, next_pos: offset },
-        false -> {
-            let header_status: ExtensionWriteStatus = write_u32_checked(output_bytes, offset, sites.length as u32);
-            match header_status.code == EXT_OK {
-                true -> write_sites(output_bytes, header_status.next_pos, sites, witnesses, 0u64, 0u64, 0u64),
-                false -> header_status
-            }
-        }
-    };
-    outcome
+    let header_status: ExtensionWriteStatus = write_section_count_header(output_bytes, offset, sites.length);
+    transition header_status.code == EXT_OK {
+        true -> write_sites(output_bytes, header_status.next_pos, sites, witnesses, 0u64, 0u64, 0u64),
+        false -> header_status
+    }
 
     machine site_order_increases(
         prev_machine: u64,
@@ -3322,57 +3165,40 @@ public machine encode_package_sites_section(
                 match index > 0u64 && !site_order_increases(previous_machine, previous_operation, row.machine_id, row.operation_id) {
                     true -> ExtensionWriteStatus { code: EXT_ERR_NON_CANONICAL_ORDER, next_pos: cursor },
                     false -> {
-                        let s0: ExtensionWriteStatus = write_id_checked(output_bytes, cursor, row.machine_id);
-                        let s1: ExtensionWriteStatus = match s0.code == EXT_OK {
-                            true -> write_id_checked(output_bytes, s0.next_pos, row.operation_id),
-                            false -> s0
-                        };
-                        let s2: ExtensionWriteStatus = match s1.code == EXT_OK {
-                            false -> s1,
+                        let after_machine: ExtensionWriteStatus = write_id_checked(output_bytes, cursor, row.machine_id);
+                        let after_operation: ExtensionWriteStatus = write_id_if_ok(output_bytes, after_machine, row.operation_id);
+                        let after_event: ExtensionWriteStatus = match after_operation.code == EXT_OK {
+                            false -> after_operation,
                             true ->
                                 match row.event_tag {
                                     1u8 -> {
-                                        let tag_status: ExtensionWriteStatus = write_byte_checked(output_bytes, s1.next_pos, PACKAGE_EVENT_CONSTRUCT);
-                                        match tag_status.code == EXT_OK {
-                                            true -> write_nonzero_ids(output_bytes, tag_status.next_pos, witnesses, row.witness_start, row.witness_len),
-                                            false -> tag_status
-                                        }
+                                        let after_tag: ExtensionWriteStatus = write_byte_checked(
+                                            output_bytes,
+                                            after_operation.next_pos,
+                                            PACKAGE_EVENT_CONSTRUCT
+                                        );
+                                        write_nonzero_ids_if_ok(output_bytes, after_tag, witnesses, row.witness_start, row.witness_len)
                                     },
                                     2u8 -> {
-                                        let tag_status: ExtensionWriteStatus = write_byte_checked(output_bytes, s1.next_pos, PACKAGE_EVENT_PROJECT);
-                                        let opening_status: ExtensionWriteStatus = match tag_status.code == EXT_OK {
-                                            true -> write_u32_checked(output_bytes, tag_status.next_pos, row.opening_ordinal),
-                                            false -> tag_status
-                                        };
-                                        match opening_status.code == EXT_OK {
-                                            true -> write_id_checked(output_bytes, opening_status.next_pos, row.field_id),
-                                            false -> opening_status
-                                        }
+                                        let after_tag: ExtensionWriteStatus = write_byte_checked(output_bytes, after_operation.next_pos, PACKAGE_EVENT_PROJECT);
+                                        let after_opening: ExtensionWriteStatus = write_u32_if_ok(output_bytes, after_tag, row.opening_ordinal);
+                                        write_id_if_ok(output_bytes, after_opening, row.field_id)
                                     },
                                     3u8 -> {
-                                        let tag_status: ExtensionWriteStatus = write_byte_checked(output_bytes, s1.next_pos, PACKAGE_EVENT_INVOKE);
-                                        match tag_status.code == EXT_OK {
-                                            true -> write_u32_checked(output_bytes, tag_status.next_pos, row.opening_ordinal),
-                                            false -> tag_status
-                                        }
+                                        let after_tag: ExtensionWriteStatus = write_byte_checked(output_bytes, after_operation.next_pos, PACKAGE_EVENT_INVOKE);
+                                        write_u32_if_ok(output_bytes, after_tag, row.opening_ordinal)
                                     },
                                     4u8 -> {
-                                        let tag_status: ExtensionWriteStatus = write_byte_checked(output_bytes, s1.next_pos, PACKAGE_EVENT_STORE);
-                                        let opening_status: ExtensionWriteStatus = match tag_status.code == EXT_OK {
-                                            true -> write_u32_checked(output_bytes, tag_status.next_pos, row.opening_ordinal),
-                                            false -> tag_status
-                                        };
-                                        match opening_status.code == EXT_OK {
-                                            true -> write_id_checked(output_bytes, opening_status.next_pos, row.field_id),
-                                            false -> opening_status
-                                        }
+                                        let after_tag: ExtensionWriteStatus = write_byte_checked(output_bytes, after_operation.next_pos, PACKAGE_EVENT_STORE);
+                                        let after_opening: ExtensionWriteStatus = write_u32_if_ok(output_bytes, after_tag, row.opening_ordinal);
+                                        write_id_if_ok(output_bytes, after_opening, row.field_id)
                                     },
                                     _ -> ExtensionWriteStatus { code: EXT_ERR_INVALID_TAG, next_pos: cursor }
                                 }
                         };
-                        match s2.code == EXT_OK {
-                            true -> write_sites(output_bytes, s2.next_pos, sites, witnesses, index + 1u64, row.machine_id, row.operation_id),
-                            false -> s2
+                        match after_event.code == EXT_OK {
+                            true -> write_sites(output_bytes, after_event.next_pos, sites, witnesses, index + 1u64, row.machine_id, row.operation_id),
+                            false -> after_event
                         }
                     }
                 }
@@ -3407,30 +3233,30 @@ public machine write_declaration_tail(
     offset: u64,
     tables: DeclarationTailTables
 ) -> ExtensionWriteStatus {
-    let s0: ExtensionWriteStatus = encode_boundary_application_demands_section(
+    let after_demands: ExtensionWriteStatus = encode_boundary_application_demands_section(
         output_bytes,
         offset,
         tables.boundary_demands,
         tables.boundary_arguments,
         tables.byte_pool
     );
-    let s1: ExtensionWriteStatus = match s0.code == EXT_OK {
+    let after_callbacks: ExtensionWriteStatus = match after_demands.code == EXT_OK {
         true ->
             encode_callback_applications_section(
                 output_bytes,
-                s0.next_pos,
+                after_demands.next_pos,
                 tables.callback_applications,
                 tables.machine_declarations,
                 tables.machine_parameter_types,
                 tables.byte_pool
             ),
-        false -> s0
+        false -> after_demands
     };
-    let s2: ExtensionWriteStatus = match s1.code == EXT_OK {
+    let after_interrupts: ExtensionWriteStatus = match after_callbacks.code == EXT_OK {
         true ->
             encode_installed_interrupt_registrations_section(
                 output_bytes,
-                s1.next_pos,
+                after_callbacks.next_pos,
                 tables.installed_interrupts,
                 tables.interrupt_string_spans,
                 tables.interrupt_callbacks,
@@ -3438,26 +3264,26 @@ public machine write_declaration_tail(
                 tables.machine_parameter_types,
                 tables.byte_pool
             ),
-        false -> s1
+        false -> after_callbacks
     };
-    let s3: ExtensionWriteStatus = match s2.code == EXT_OK {
+    let after_candidates: ExtensionWriteStatus = match after_interrupts.code == EXT_OK {
         true ->
             encode_boundary_application_candidates_section(
                 output_bytes,
-                s2.next_pos,
+                after_interrupts.next_pos,
                 tables.boundary_candidates,
                 tables.boundary_arguments,
                 tables.machine_declarations,
                 tables.machine_parameter_types,
                 tables.byte_pool
             ),
-        false -> s2
+        false -> after_interrupts
     };
-    let s4: ExtensionWriteStatus = match s3.code == EXT_OK {
+    let after_tasks: ExtensionWriteStatus = match after_candidates.code == EXT_OK {
         true ->
             encode_task_activation_demands_section(
                 output_bytes,
-                s3.next_pos,
+                after_candidates.next_pos,
                 tables.task_demands,
                 tables.task_signature_values,
                 tables.task_frames,
@@ -3470,19 +3296,19 @@ public machine write_declaration_tail(
                 tables.task_live_carries,
                 tables.task_live_carry_claims
             ),
-        false -> s3
+        false -> after_candidates
     };
-    let s5: ExtensionWriteStatus = match s4.code == EXT_OK {
-        true -> encode_package_schemas_section(output_bytes, s4.next_pos, tables.package_schemas, tables.package_witnesses),
-        false -> s4
+    let after_schemas: ExtensionWriteStatus = match after_tasks.code == EXT_OK {
+        true -> encode_package_schemas_section(output_bytes, after_tasks.next_pos, tables.package_schemas, tables.package_witnesses),
+        false -> after_tasks
     };
-    let s6: ExtensionWriteStatus = match s5.code == EXT_OK {
-        true -> encode_package_openings_section(output_bytes, s5.next_pos, tables.package_openings, tables.package_witnesses),
-        false -> s5
+    let after_openings: ExtensionWriteStatus = match after_schemas.code == EXT_OK {
+        true -> encode_package_openings_section(output_bytes, after_schemas.next_pos, tables.package_openings, tables.package_witnesses),
+        false -> after_schemas
     };
-    transition s6.code == EXT_OK {
-        true -> encode_package_sites_section(output_bytes, s6.next_pos, tables.package_sites, tables.package_witnesses),
-        false -> s6
+    transition after_openings.code == EXT_OK {
+        true -> encode_package_sites_section(output_bytes, after_openings.next_pos, tables.package_sites, tables.package_witnesses),
+        false -> after_openings
     }
 }
 

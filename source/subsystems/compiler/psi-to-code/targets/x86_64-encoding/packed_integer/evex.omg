@@ -1,5 +1,8 @@
 // EVEX 128/256-bit VL and 512-bit ZMM instruction encoder and canonical decoder.
-// Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/x86_64-encoding/src/packed_integer/evex.rs` 1:1.
+//
+// Encodes EVEX-prefixed vector instructions (VL 128/256-bit promotions for high registers
+// `xmm16..31`/`ymm16..31` and 512-bit ZMM/mask forms) into canonical byte sequences and
+// decodes byte streams by round-trip verification against the encoder.
 
 use {wire}/codec_bytes.omg;
 use packed_types.omg;
@@ -36,24 +39,138 @@ data VlDecodeSpec [copy] {
     opcode_byte: u8;
 }
 
-machine invalid_evex_spec(
+machine evex_reg_spec_flags(
+    valid: bool8,
+    control_base: u8,
+    is_k_reg: bool8,
+    is_k_operand: bool8,
+    is_gpr_operand: bool8,
+    register_index: u8,
+    first_source_index: u8,
+    operand_index: u8,
+    opcode_map: u8,
+    prefix_and_wide: u8,
+    opcode_byte: u8
 ) -> EvexSpec {
     EvexSpec {
-        valid: false,
-        control_base: 0u8,
+        valid: valid,
+        control_base: control_base,
+        is_memory: false,
+        is_k_reg: is_k_reg,
+        is_k_operand: is_k_operand,
+        is_gpr_operand: is_gpr_operand,
+        has_immediate: false,
+        immediate_byte: 0u8,
+        register_index: register_index,
+        first_source_index: first_source_index,
+        operand_index: operand_index,
+        opcode_map: opcode_map,
+        prefix_and_wide: prefix_and_wide,
+        opcode_byte: opcode_byte,
+        displacement: 0i32
+    }
+}
+
+machine evex_reg_spec(
+    valid: bool8,
+    control_base: u8,
+    register_index: u8,
+    first_source_index: u8,
+    operand_index: u8,
+    opcode_map: u8,
+    prefix_and_wide: u8,
+    opcode_byte: u8
+) -> EvexSpec {
+    evex_reg_spec_flags(valid, control_base, false, false, false, register_index, first_source_index, operand_index, opcode_map, prefix_and_wide, opcode_byte)
+}
+
+machine evex_imm_spec(
+    valid: bool8,
+    control_base: u8,
+    register_index: u8,
+    first_source_index: u8,
+    operand_index: u8,
+    opcode_map: u8,
+    prefix_and_wide: u8,
+    opcode_byte: u8,
+    immediate_byte: u8
+) -> EvexSpec {
+    EvexSpec {
+        valid: valid,
+        control_base: control_base,
         is_memory: false,
         is_k_reg: false,
         is_k_operand: false,
         is_gpr_operand: false,
+        has_immediate: true,
+        immediate_byte: immediate_byte,
+        register_index: register_index,
+        first_source_index: first_source_index,
+        operand_index: operand_index,
+        opcode_map: opcode_map,
+        prefix_and_wide: prefix_and_wide,
+        opcode_byte: opcode_byte,
+        displacement: 0i32
+    }
+}
+
+machine evex_mem_spec(
+    valid: bool8,
+    control_base: u8,
+    register_index: u8,
+    operand_index: u8,
+    opcode_map: u8,
+    prefix_and_wide: u8,
+    opcode_byte: u8,
+    displacement: i32
+) -> EvexSpec {
+    EvexSpec {
+        valid: valid,
+        control_base: control_base,
+        is_memory: true,
+        is_k_reg: false,
+        is_k_operand: false,
+        is_gpr_operand: true,
         has_immediate: false,
         immediate_byte: 0u8,
-        register_index: 0u8,
+        register_index: register_index,
         first_source_index: 0u8,
-        operand_index: 0u8,
+        operand_index: operand_index,
+        opcode_map: opcode_map,
+        prefix_and_wide: prefix_and_wide,
+        opcode_byte: opcode_byte,
+        displacement: displacement
+    }
+}
+
+machine invalid_evex_spec(
+) -> EvexSpec {
+    evex_reg_spec(false, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8)
+}
+
+machine vl_spec(
+    opcode_id: u16,
+    opcode_map: u8,
+    prefix_and_wide: u8,
+    opcode_byte: u8
+) -> VlDecodeSpec {
+    VlDecodeSpec {
+        valid: true,
+        opcode_id: opcode_id,
+        opcode_map: opcode_map,
+        prefix_and_wide: prefix_and_wide,
+        opcode_byte: opcode_byte
+    }
+}
+
+machine invalid_vl_spec(
+) -> VlDecodeSpec {
+    VlDecodeSpec {
+        valid: false,
+        opcode_id: 0u16,
         opcode_map: 0u8,
         prefix_and_wide: 0u8,
-        opcode_byte: 0u8,
-        displacement: 0i32
+        opcode_byte: 0u8
     }
 }
 
@@ -304,433 +421,67 @@ machine vl_binary_xmm_encode(
     opcode_id: u16
 ) -> VlDecodeSpec {
     transition opcode_id {
-        |packed_types|::OP_VPADDB -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 252u8
-            },
-        |packed_types|::OP_VPSUBB -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 248u8
-            },
-        |packed_types|::OP_VPADDW -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 253u8
-            },
-        |packed_types|::OP_VPSUBW -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 249u8
-            },
-        |packed_types|::OP_VPADDD -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 254u8
-            },
-        |packed_types|::OP_VPSUBD -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 250u8
-            },
-        |packed_types|::OP_VPADDUSB -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 220u8
-            },
-        |packed_types|::OP_VPSUBUSB -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 216u8
-            },
-        |packed_types|::OP_VPADDSB -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 236u8
-            },
-        |packed_types|::OP_VPSUBSB -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 232u8
-            },
-        |packed_types|::OP_VPADDSW -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 237u8
-            },
-        |packed_types|::OP_VPSUBSW -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 233u8
-            },
-        |packed_types|::OP_VPADDUSW -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 221u8
-            },
-        |packed_types|::OP_VPSUBUSW -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 217u8
-            },
-        |packed_types|::OP_VPMINUB -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 218u8
-            },
-        |packed_types|::OP_VPMAXUB -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 222u8
-            },
-        |packed_types|::OP_VPAVGB -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 224u8
-            },
-        |packed_types|::OP_VPAVGW -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 227u8
-            },
-        |packed_types|::OP_VPMINSW -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 234u8
-            },
-        |packed_types|::OP_VPMAXSW -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 238u8
-            },
-        |packed_types|::OP_VPMINSD -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 2u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 57u8
-            },
-        |packed_types|::OP_VPMAXSD -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 2u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 61u8
-            },
-        |packed_types|::OP_VPMINUD -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 2u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 59u8
-            },
-        |packed_types|::OP_VPMAXUD -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 2u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 63u8
-            },
-        |packed_types|::OP_VPMINUW -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 2u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 58u8
-            },
-        |packed_types|::OP_VPMAXUW -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 2u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 62u8
-            },
-        |packed_types|::OP_VPMINSB -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 2u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 56u8
-            },
-        |packed_types|::OP_VPMAXSB -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 2u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 60u8
-            },
-        |packed_types|::OP_VPMULLW -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 213u8
-            },
-        |packed_types|::OP_VPMULHW -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 229u8
-            },
-        |packed_types|::OP_VPMULHUW -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 228u8
-            },
-        |packed_types|::OP_VPMULLD -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 2u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 64u8
-            },
-        |packed_types|::OP_VPMULHRSW -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 2u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 11u8
-            },
-        |packed_types|::OP_VPMADDWD -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 245u8
-            },
-        |packed_types|::OP_VPMADDUBSW -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 2u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 4u8
-            },
-        |packed_types|::OP_VPACKUSWB -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 103u8
-            },
-        |packed_types|::OP_VPACKSSDW -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 107u8
-            },
-        |packed_types|::OP_VPAND -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 219u8
-            },
-        |packed_types|::OP_VPANDN -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 223u8
-            },
-        |packed_types|::OP_VPOR -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 235u8
-            },
-        |packed_types|::OP_VPXOR -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 239u8
-            },
-        |packed_types|::OP_VPSHUFB -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 2u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 0u8
-            },
-        |packed_types|::OP_VPUNPCKLBW -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 96u8
-            },
-        |packed_types|::OP_VPUNPCKHBW -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 104u8
-            },
-        |packed_types|::OP_VPUNPCKLWD -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 97u8
-            },
-        |packed_types|::OP_VPUNPCKHWD -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 105u8
-            },
-        |packed_types|::OP_VPUNPCKLDQ -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 98u8
-            },
-        |packed_types|::OP_VPUNPCKHDQ -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 106u8
-            },
-        |packed_types|::OP_VPUNPCKLQDQ -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 129u8,
-                opcode_byte: 108u8
-            },
-        |packed_types|::OP_VPUNPCKHQDQ -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 129u8,
-                opcode_byte: 109u8
-            },
-        |packed_types|::OP_VPADDQ -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 129u8,
-                opcode_byte: 212u8
-            },
-        |packed_types|::OP_VPSUBQ -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 129u8,
-                opcode_byte: 251u8
-            },
-        |packed_types|::OP_VADDPS -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 0u8,
-                opcode_byte: 88u8
-            },
-        |packed_types|::OP_VMULPS -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 0u8,
-                opcode_byte: 89u8
-            },
-        |packed_types|::OP_VSUBPS -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 0u8,
-                opcode_byte: 92u8
-            },
-        |packed_types|::OP_VDIVPS -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 0u8,
-                opcode_byte: 94u8
-            },
-        |packed_types|::OP_VADDPD -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 129u8,
-                opcode_byte: 88u8
-            },
-        |packed_types|::OP_VMULPD -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 129u8,
-                opcode_byte: 89u8
-            },
-        |packed_types|::OP_VSUBPD -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 129u8,
-                opcode_byte: 92u8
-            },
-        |packed_types|::OP_VDIVPD -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 129u8,
-                opcode_byte: 94u8
-            },
-        _ -> VlDecodeSpec {
-                valid: false,
-                opcode_id: 0u16,
-                opcode_map: 0u8,
-                prefix_and_wide: 0u8,
-                opcode_byte: 0u8
-            }
+        |packed_types|::OP_VPADDB -> vl_spec(opcode_id, 1u8, 1u8, 252u8),
+        |packed_types|::OP_VPSUBB -> vl_spec(opcode_id, 1u8, 1u8, 248u8),
+        |packed_types|::OP_VPADDW -> vl_spec(opcode_id, 1u8, 1u8, 253u8),
+        |packed_types|::OP_VPSUBW -> vl_spec(opcode_id, 1u8, 1u8, 249u8),
+        |packed_types|::OP_VPADDD -> vl_spec(opcode_id, 1u8, 1u8, 254u8),
+        |packed_types|::OP_VPSUBD -> vl_spec(opcode_id, 1u8, 1u8, 250u8),
+        |packed_types|::OP_VPADDUSB -> vl_spec(opcode_id, 1u8, 1u8, 220u8),
+        |packed_types|::OP_VPSUBUSB -> vl_spec(opcode_id, 1u8, 1u8, 216u8),
+        |packed_types|::OP_VPADDSB -> vl_spec(opcode_id, 1u8, 1u8, 236u8),
+        |packed_types|::OP_VPSUBSB -> vl_spec(opcode_id, 1u8, 1u8, 232u8),
+        |packed_types|::OP_VPADDSW -> vl_spec(opcode_id, 1u8, 1u8, 237u8),
+        |packed_types|::OP_VPSUBSW -> vl_spec(opcode_id, 1u8, 1u8, 233u8),
+        |packed_types|::OP_VPADDUSW -> vl_spec(opcode_id, 1u8, 1u8, 221u8),
+        |packed_types|::OP_VPSUBUSW -> vl_spec(opcode_id, 1u8, 1u8, 217u8),
+        |packed_types|::OP_VPMINUB -> vl_spec(opcode_id, 1u8, 1u8, 218u8),
+        |packed_types|::OP_VPMAXUB -> vl_spec(opcode_id, 1u8, 1u8, 222u8),
+        |packed_types|::OP_VPAVGB -> vl_spec(opcode_id, 1u8, 1u8, 224u8),
+        |packed_types|::OP_VPAVGW -> vl_spec(opcode_id, 1u8, 1u8, 227u8),
+        |packed_types|::OP_VPMINSW -> vl_spec(opcode_id, 1u8, 1u8, 234u8),
+        |packed_types|::OP_VPMAXSW -> vl_spec(opcode_id, 1u8, 1u8, 238u8),
+        |packed_types|::OP_VPMINSD -> vl_spec(opcode_id, 2u8, 1u8, 57u8),
+        |packed_types|::OP_VPMAXSD -> vl_spec(opcode_id, 2u8, 1u8, 61u8),
+        |packed_types|::OP_VPMINUD -> vl_spec(opcode_id, 2u8, 1u8, 59u8),
+        |packed_types|::OP_VPMAXUD -> vl_spec(opcode_id, 2u8, 1u8, 63u8),
+        |packed_types|::OP_VPMINUW -> vl_spec(opcode_id, 2u8, 1u8, 58u8),
+        |packed_types|::OP_VPMAXUW -> vl_spec(opcode_id, 2u8, 1u8, 62u8),
+        |packed_types|::OP_VPMINSB -> vl_spec(opcode_id, 2u8, 1u8, 56u8),
+        |packed_types|::OP_VPMAXSB -> vl_spec(opcode_id, 2u8, 1u8, 60u8),
+        |packed_types|::OP_VPMULLW -> vl_spec(opcode_id, 1u8, 1u8, 213u8),
+        |packed_types|::OP_VPMULHW -> vl_spec(opcode_id, 1u8, 1u8, 229u8),
+        |packed_types|::OP_VPMULHUW -> vl_spec(opcode_id, 1u8, 1u8, 228u8),
+        |packed_types|::OP_VPMULLD -> vl_spec(opcode_id, 2u8, 1u8, 64u8),
+        |packed_types|::OP_VPMULHRSW -> vl_spec(opcode_id, 2u8, 1u8, 11u8),
+        |packed_types|::OP_VPMADDWD -> vl_spec(opcode_id, 1u8, 1u8, 245u8),
+        |packed_types|::OP_VPMADDUBSW -> vl_spec(opcode_id, 2u8, 1u8, 4u8),
+        |packed_types|::OP_VPACKUSWB -> vl_spec(opcode_id, 1u8, 1u8, 103u8),
+        |packed_types|::OP_VPACKSSDW -> vl_spec(opcode_id, 1u8, 1u8, 107u8),
+        |packed_types|::OP_VPAND -> vl_spec(opcode_id, 1u8, 1u8, 219u8),
+        |packed_types|::OP_VPANDN -> vl_spec(opcode_id, 1u8, 1u8, 223u8),
+        |packed_types|::OP_VPOR -> vl_spec(opcode_id, 1u8, 1u8, 235u8),
+        |packed_types|::OP_VPXOR -> vl_spec(opcode_id, 1u8, 1u8, 239u8),
+        |packed_types|::OP_VPSHUFB -> vl_spec(opcode_id, 2u8, 1u8, 0u8),
+        |packed_types|::OP_VPUNPCKLBW -> vl_spec(opcode_id, 1u8, 1u8, 96u8),
+        |packed_types|::OP_VPUNPCKHBW -> vl_spec(opcode_id, 1u8, 1u8, 104u8),
+        |packed_types|::OP_VPUNPCKLWD -> vl_spec(opcode_id, 1u8, 1u8, 97u8),
+        |packed_types|::OP_VPUNPCKHWD -> vl_spec(opcode_id, 1u8, 1u8, 105u8),
+        |packed_types|::OP_VPUNPCKLDQ -> vl_spec(opcode_id, 1u8, 1u8, 98u8),
+        |packed_types|::OP_VPUNPCKHDQ -> vl_spec(opcode_id, 1u8, 1u8, 106u8),
+        |packed_types|::OP_VPUNPCKLQDQ -> vl_spec(opcode_id, 1u8, 129u8, 108u8),
+        |packed_types|::OP_VPUNPCKHQDQ -> vl_spec(opcode_id, 1u8, 129u8, 109u8),
+        |packed_types|::OP_VPADDQ -> vl_spec(opcode_id, 1u8, 129u8, 212u8),
+        |packed_types|::OP_VPSUBQ -> vl_spec(opcode_id, 1u8, 129u8, 251u8),
+        |packed_types|::OP_VADDPS -> vl_spec(opcode_id, 1u8, 0u8, 88u8),
+        |packed_types|::OP_VMULPS -> vl_spec(opcode_id, 1u8, 0u8, 89u8),
+        |packed_types|::OP_VSUBPS -> vl_spec(opcode_id, 1u8, 0u8, 92u8),
+        |packed_types|::OP_VDIVPS -> vl_spec(opcode_id, 1u8, 0u8, 94u8),
+        |packed_types|::OP_VADDPD -> vl_spec(opcode_id, 1u8, 129u8, 88u8),
+        |packed_types|::OP_VMULPD -> vl_spec(opcode_id, 1u8, 129u8, 89u8),
+        |packed_types|::OP_VSUBPD -> vl_spec(opcode_id, 1u8, 129u8, 92u8),
+        |packed_types|::OP_VDIVPD -> vl_spec(opcode_id, 1u8, 129u8, 94u8),
+        _ -> invalid_vl_spec()
     }
 }
 
@@ -738,328 +489,52 @@ machine vl_binary_ymm_encode(
     opcode_id: u16
 ) -> VlDecodeSpec {
     transition opcode_id {
-        |packed_types|::OP_VPADDB_YMM -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 252u8
-            },
-        |packed_types|::OP_VPSUBB_YMM -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 248u8
-            },
-        |packed_types|::OP_VPADDW_YMM -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 253u8
-            },
-        |packed_types|::OP_VPSUBW_YMM -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 249u8
-            },
-        |packed_types|::OP_VPADDD_YMM -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 254u8
-            },
-        |packed_types|::OP_VPSUBD_YMM -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 250u8
-            },
-        |packed_types|::OP_VPADDUSB_YMM -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 220u8
-            },
-        |packed_types|::OP_VPSUBUSB_YMM -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 216u8
-            },
-        |packed_types|::OP_VPADDSW_YMM -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 237u8
-            },
-        |packed_types|::OP_VPSUBSW_YMM -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 233u8
-            },
-        |packed_types|::OP_VPMINUB_YMM -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 218u8
-            },
-        |packed_types|::OP_VPMAXUB_YMM -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 222u8
-            },
-        |packed_types|::OP_VPMINSW_YMM -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 234u8
-            },
-        |packed_types|::OP_VPMAXSW_YMM -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 238u8
-            },
-        |packed_types|::OP_VPMINSD_YMM -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 2u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 57u8
-            },
-        |packed_types|::OP_VPMAXSD_YMM -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 2u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 61u8
-            },
-        |packed_types|::OP_VPMINUD_YMM -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 2u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 59u8
-            },
-        |packed_types|::OP_VPMAXUD_YMM -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 2u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 63u8
-            },
-        |packed_types|::OP_VPMINUW_YMM -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 2u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 58u8
-            },
-        |packed_types|::OP_VPMAXUW_YMM -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 2u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 62u8
-            },
-        |packed_types|::OP_VPMULLW_YMM -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 213u8
-            },
-        |packed_types|::OP_VPMULHW_YMM -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 229u8
-            },
-        |packed_types|::OP_VPMULLD_YMM -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 2u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 64u8
-            },
-        |packed_types|::OP_VPMULHRSW_YMM -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 2u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 11u8
-            },
-        |packed_types|::OP_VPMADDWD_YMM -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 245u8
-            },
-        |packed_types|::OP_VPMADDUBSW_YMM -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 2u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 4u8
-            },
-        |packed_types|::OP_VPACKUSWB_YMM -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 103u8
-            },
-        |packed_types|::OP_VPACKSSDW_YMM -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 107u8
-            },
-        |packed_types|::OP_VPAND_YMM -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 219u8
-            },
-        |packed_types|::OP_VPANDN_YMM -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 223u8
-            },
-        |packed_types|::OP_VPOR_YMM -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 235u8
-            },
-        |packed_types|::OP_VPXOR_YMM -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 239u8
-            },
-        |packed_types|::OP_VPSHUFB_YMM -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 2u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 0u8
-            },
-        |packed_types|::OP_VPSADBW_YMM -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 246u8
-            },
-        |packed_types|::OP_VPUNPCKLBW_YMM -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 96u8
-            },
-        |packed_types|::OP_VPUNPCKHBW_YMM -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 104u8
-            },
-        |packed_types|::OP_VPUNPCKLWD_YMM -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 97u8
-            },
-        |packed_types|::OP_VPUNPCKHWD_YMM -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 105u8
-            },
-        |packed_types|::OP_VPUNPCKLDQ_YMM -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 98u8
-            },
-        |packed_types|::OP_VPUNPCKHDQ_YMM -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 106u8
-            },
-        |packed_types|::OP_VPUNPCKLQDQ_YMM -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 129u8,
-                opcode_byte: 108u8
-            },
-        |packed_types|::OP_VPUNPCKHQDQ_YMM -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 129u8,
-                opcode_byte: 109u8
-            },
-        |packed_types|::OP_VADDPS_YMM -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 0u8,
-                opcode_byte: 88u8
-            },
-        |packed_types|::OP_VMULPS_YMM -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 0u8,
-                opcode_byte: 89u8
-            },
-        |packed_types|::OP_VSUBPS_YMM -> VlDecodeSpec {
-                valid: true,
-                opcode_id: opcode_id,
-                opcode_map: 1u8,
-                prefix_and_wide: 0u8,
-                opcode_byte: 92u8
-            },
-        _ -> VlDecodeSpec {
-                valid: false,
-                opcode_id: 0u16,
-                opcode_map: 0u8,
-                prefix_and_wide: 0u8,
-                opcode_byte: 0u8
-            }
+        |packed_types|::OP_VPADDB_YMM -> vl_spec(opcode_id, 1u8, 1u8, 252u8),
+        |packed_types|::OP_VPSUBB_YMM -> vl_spec(opcode_id, 1u8, 1u8, 248u8),
+        |packed_types|::OP_VPADDW_YMM -> vl_spec(opcode_id, 1u8, 1u8, 253u8),
+        |packed_types|::OP_VPSUBW_YMM -> vl_spec(opcode_id, 1u8, 1u8, 249u8),
+        |packed_types|::OP_VPADDD_YMM -> vl_spec(opcode_id, 1u8, 1u8, 254u8),
+        |packed_types|::OP_VPSUBD_YMM -> vl_spec(opcode_id, 1u8, 1u8, 250u8),
+        |packed_types|::OP_VPADDUSB_YMM -> vl_spec(opcode_id, 1u8, 1u8, 220u8),
+        |packed_types|::OP_VPSUBUSB_YMM -> vl_spec(opcode_id, 1u8, 1u8, 216u8),
+        |packed_types|::OP_VPADDSW_YMM -> vl_spec(opcode_id, 1u8, 1u8, 237u8),
+        |packed_types|::OP_VPSUBSW_YMM -> vl_spec(opcode_id, 1u8, 1u8, 233u8),
+        |packed_types|::OP_VPMINUB_YMM -> vl_spec(opcode_id, 1u8, 1u8, 218u8),
+        |packed_types|::OP_VPMAXUB_YMM -> vl_spec(opcode_id, 1u8, 1u8, 222u8),
+        |packed_types|::OP_VPMINSW_YMM -> vl_spec(opcode_id, 1u8, 1u8, 234u8),
+        |packed_types|::OP_VPMAXSW_YMM -> vl_spec(opcode_id, 1u8, 1u8, 238u8),
+        |packed_types|::OP_VPMINSD_YMM -> vl_spec(opcode_id, 2u8, 1u8, 57u8),
+        |packed_types|::OP_VPMAXSD_YMM -> vl_spec(opcode_id, 2u8, 1u8, 61u8),
+        |packed_types|::OP_VPMINUD_YMM -> vl_spec(opcode_id, 2u8, 1u8, 59u8),
+        |packed_types|::OP_VPMAXUD_YMM -> vl_spec(opcode_id, 2u8, 1u8, 63u8),
+        |packed_types|::OP_VPMINUW_YMM -> vl_spec(opcode_id, 2u8, 1u8, 58u8),
+        |packed_types|::OP_VPMAXUW_YMM -> vl_spec(opcode_id, 2u8, 1u8, 62u8),
+        |packed_types|::OP_VPMULLW_YMM -> vl_spec(opcode_id, 1u8, 1u8, 213u8),
+        |packed_types|::OP_VPMULHW_YMM -> vl_spec(opcode_id, 1u8, 1u8, 229u8),
+        |packed_types|::OP_VPMULLD_YMM -> vl_spec(opcode_id, 2u8, 1u8, 64u8),
+        |packed_types|::OP_VPMULHRSW_YMM -> vl_spec(opcode_id, 2u8, 1u8, 11u8),
+        |packed_types|::OP_VPMADDWD_YMM -> vl_spec(opcode_id, 1u8, 1u8, 245u8),
+        |packed_types|::OP_VPMADDUBSW_YMM -> vl_spec(opcode_id, 2u8, 1u8, 4u8),
+        |packed_types|::OP_VPACKUSWB_YMM -> vl_spec(opcode_id, 1u8, 1u8, 103u8),
+        |packed_types|::OP_VPACKSSDW_YMM -> vl_spec(opcode_id, 1u8, 1u8, 107u8),
+        |packed_types|::OP_VPAND_YMM -> vl_spec(opcode_id, 1u8, 1u8, 219u8),
+        |packed_types|::OP_VPANDN_YMM -> vl_spec(opcode_id, 1u8, 1u8, 223u8),
+        |packed_types|::OP_VPOR_YMM -> vl_spec(opcode_id, 1u8, 1u8, 235u8),
+        |packed_types|::OP_VPXOR_YMM -> vl_spec(opcode_id, 1u8, 1u8, 239u8),
+        |packed_types|::OP_VPSHUFB_YMM -> vl_spec(opcode_id, 2u8, 1u8, 0u8),
+        |packed_types|::OP_VPSADBW_YMM -> vl_spec(opcode_id, 1u8, 1u8, 246u8),
+        |packed_types|::OP_VPUNPCKLBW_YMM -> vl_spec(opcode_id, 1u8, 1u8, 96u8),
+        |packed_types|::OP_VPUNPCKHBW_YMM -> vl_spec(opcode_id, 1u8, 1u8, 104u8),
+        |packed_types|::OP_VPUNPCKLWD_YMM -> vl_spec(opcode_id, 1u8, 1u8, 97u8),
+        |packed_types|::OP_VPUNPCKHWD_YMM -> vl_spec(opcode_id, 1u8, 1u8, 105u8),
+        |packed_types|::OP_VPUNPCKLDQ_YMM -> vl_spec(opcode_id, 1u8, 1u8, 98u8),
+        |packed_types|::OP_VPUNPCKHDQ_YMM -> vl_spec(opcode_id, 1u8, 1u8, 106u8),
+        |packed_types|::OP_VPUNPCKLQDQ_YMM -> vl_spec(opcode_id, 1u8, 129u8, 108u8),
+        |packed_types|::OP_VPUNPCKHQDQ_YMM -> vl_spec(opcode_id, 1u8, 129u8, 109u8),
+        |packed_types|::OP_VADDPS_YMM -> vl_spec(opcode_id, 1u8, 0u8, 88u8),
+        |packed_types|::OP_VMULPS_YMM -> vl_spec(opcode_id, 1u8, 0u8, 89u8),
+        |packed_types|::OP_VSUBPS_YMM -> vl_spec(opcode_id, 1u8, 0u8, 92u8),
+        _ -> invalid_vl_spec()
     }
 }
 
@@ -1249,23 +724,7 @@ machine evex_spec_of(
                 true -> 129u8,
                 false -> 1u8
             };
-            EvexSpec {
-                valid: operation_byte != 255u8,
-                control_base: 72u8,
-                is_memory: false,
-                is_k_reg: false,
-                is_k_operand: false,
-                is_gpr_operand: true,
-                has_immediate: false,
-                immediate_byte: 0u8,
-                register_index: instruction.r0,
-                first_source_index: 0u8,
-                operand_index: instruction.r1,
-                opcode_map: 2u8,
-                prefix_and_wide: prefix_byte,
-                opcode_byte: operation_byte,
-                displacement: 0i32
-            }
+            evex_reg_spec_flags(operation_byte != 255u8, 72u8, false, false, true, instruction.r0, 0u8, instruction.r1, 2u8, prefix_byte, operation_byte)
         },
         opcode_id == |packed_types|::OP_BINARY_ZMM -> {
             let info: MapOpcode = zmm_binary_encoding(instruction.imm8);
@@ -1275,23 +734,7 @@ machine evex_spec_of(
                 true -> 129u8,
                 false -> 1u8
             };
-            EvexSpec {
-                valid: info.valid,
-                control_base: 72u8,
-                is_memory: false,
-                is_k_reg: false,
-                is_k_operand: false,
-                is_gpr_operand: false,
-                has_immediate: false,
-                immediate_byte: 0u8,
-                register_index: instruction.r0,
-                first_source_index: instruction.r1,
-                operand_index: instruction.r2,
-                opcode_map: info.opcode_map,
-                prefix_and_wide: prefix_byte,
-                opcode_byte: info.opcode_byte,
-                displacement: 0i32
-            }
+            evex_reg_spec(info.valid, 72u8, instruction.r0, instruction.r1, instruction.r2, info.opcode_map, prefix_byte, info.opcode_byte)
         },
         opcode_id == |packed_types|::OP_COMPARE_ZMM_TO_MASK -> {
             let info: MapOpcode = zmm_compare_encoding(instruction.imm8);
@@ -1300,23 +743,19 @@ machine evex_spec_of(
                 true -> 129u8,
                 false -> 1u8
             };
-            EvexSpec {
-                valid: info.valid,
-                control_base: 72u8,
-                is_memory: false,
-                is_k_reg: true,
-                is_k_operand: false,
-                is_gpr_operand: false,
-                has_immediate: false,
-                immediate_byte: 0u8,
-                register_index: instruction.r0,
-                first_source_index: instruction.r1,
-                operand_index: instruction.r2,
-                opcode_map: info.opcode_map,
-                prefix_and_wide: prefix_byte,
-                opcode_byte: info.opcode_byte,
-                displacement: 0i32
-            }
+            evex_reg_spec_flags(
+                info.valid,
+                72u8,
+                true,
+                false,
+                false,
+                instruction.r0,
+                instruction.r1,
+                instruction.r2,
+                info.opcode_map,
+                prefix_byte,
+                info.opcode_byte
+            )
         },
         opcode_id == |packed_types|::OP_MASK_TO_ZMM -> {
             let lane: u8 = instruction.imm8;
@@ -1334,43 +773,23 @@ machine evex_spec_of(
                 |packed_types|::ZMM_LANE_QWORD -> 56u8,
                 _ -> 255u8
             };
-            EvexSpec {
-                valid: prefix_byte != 255u8 && operation_byte != 255u8,
-                control_base: 72u8,
-                is_memory: false,
-                is_k_reg: false,
-                is_k_operand: true,
-                is_gpr_operand: false,
-                has_immediate: false,
-                immediate_byte: 0u8,
-                register_index: instruction.r0,
-                first_source_index: 0u8,
-                operand_index: instruction.r1,
-                opcode_map: 2u8,
-                prefix_and_wide: prefix_byte,
-                opcode_byte: operation_byte,
-                displacement: 0i32
-            }
+            evex_reg_spec_flags(
+                prefix_byte != 255u8 && operation_byte != 255u8,
+                72u8,
+                false,
+                true,
+                false,
+                instruction.r0,
+                0u8,
+                instruction.r1,
+                2u8,
+                prefix_byte,
+                operation_byte
+            )
         },
         opcode_id == |packed_types|::OP_UNARY_ZMM -> {
             let info: MapOpcode = zmm_unary_encoding(instruction.imm8);
-            EvexSpec {
-                valid: info.valid,
-                control_base: 72u8,
-                is_memory: false,
-                is_k_reg: false,
-                is_k_operand: false,
-                is_gpr_operand: false,
-                has_immediate: false,
-                immediate_byte: 0u8,
-                register_index: instruction.r0,
-                first_source_index: 0u8,
-                operand_index: instruction.r1,
-                opcode_map: info.opcode_map,
-                prefix_and_wide: 1u8,
-                opcode_byte: info.opcode_byte,
-                displacement: 0i32
-            }
+            evex_reg_spec(info.valid, 72u8, instruction.r0, 0u8, instruction.r1, info.opcode_map, 1u8, info.opcode_byte)
         },
         opcode_id == |packed_types|::OP_SHIFT_ZMM -> {
             let shift_ok: bool8 = instruction.imm64 <= 5u64;
@@ -1379,99 +798,18 @@ machine evex_spec_of(
                 false -> 255u8
             };
             let info: MapOpcode = zmm_shift_encoding(shift_operation);
-            EvexSpec {
-                valid: shift_ok && info.valid,
-                control_base: 72u8,
-                is_memory: false,
-                is_k_reg: false,
-                is_k_operand: false,
-                is_gpr_operand: false,
-                has_immediate: true,
-                immediate_byte: instruction.imm8,
-                register_index: info.opcode_map,
-                first_source_index: instruction.r0,
-                operand_index: instruction.r1,
-                opcode_map: 1u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: info.opcode_byte,
-                displacement: 0i32
-            }
+            evex_imm_spec(shift_ok && info.valid, 72u8, info.opcode_map, instruction.r0, instruction.r1, 1u8, 1u8, info.opcode_byte, instruction.imm8)
         },
-        opcode_id == |packed_types|::OP_INSERT_I64X4 ->
-            EvexSpec {
-                valid: true,
-                control_base: 72u8,
-                is_memory: false,
-                is_k_reg: false,
-                is_k_operand: false,
-                is_gpr_operand: false,
-                has_immediate: true,
-                immediate_byte: 1u8,
-                register_index: instruction.r0,
-                first_source_index: instruction.r1,
-                operand_index: instruction.r2,
-                opcode_map: 3u8,
-                prefix_and_wide: 129u8,
-                opcode_byte: 58u8,
-                displacement: 0i32
-            },
+        opcode_id == |packed_types|::OP_INSERT_I64X4 -> evex_imm_spec(true, 72u8, instruction.r0, instruction.r1, instruction.r2, 3u8, 129u8, 58u8, 1u8),
         opcode_id == |packed_types|::OP_EXTRACT_I64X4 ->
-            EvexSpec {
-                valid: instruction.imm8 <= 1u8,
-                control_base: 72u8,
-                is_memory: false,
-                is_k_reg: false,
-                is_k_operand: false,
-                is_gpr_operand: false,
-                has_immediate: true,
-                immediate_byte: instruction.imm8,
-                register_index: instruction.r1,
-                first_source_index: 0u8,
-                operand_index: instruction.r0,
-                opcode_map: 3u8,
-                prefix_and_wide: 129u8,
-                opcode_byte: 59u8,
-                displacement: 0i32
-            },
+            evex_imm_spec(instruction.imm8 <= 1u8, 72u8, instruction.r1, 0u8, instruction.r0, 3u8, 129u8, 59u8, instruction.imm8),
         opcode_id == |packed_types|::OP_LOAD_INTEGER_ZMM -> {
             let prefix_byte: u8 = zmm_lane_mem_prefix(instruction.imm8);
-            EvexSpec {
-                valid: prefix_byte != 255u8,
-                control_base: 72u8,
-                is_memory: true,
-                is_k_reg: false,
-                is_k_operand: false,
-                is_gpr_operand: true,
-                has_immediate: false,
-                immediate_byte: 0u8,
-                register_index: instruction.r0,
-                first_source_index: 0u8,
-                operand_index: instruction.r1,
-                opcode_map: 1u8,
-                prefix_and_wide: prefix_byte,
-                opcode_byte: 111u8,
-                displacement: instruction.disp
-            }
+            evex_mem_spec(prefix_byte != 255u8, 72u8, instruction.r0, instruction.r1, 1u8, prefix_byte, 111u8, instruction.disp)
         },
         opcode_id == |packed_types|::OP_STORE_INTEGER_ZMM -> {
             let prefix_byte: u8 = zmm_lane_mem_prefix(instruction.imm8);
-            EvexSpec {
-                valid: prefix_byte != 255u8,
-                control_base: 72u8,
-                is_memory: true,
-                is_k_reg: false,
-                is_k_operand: false,
-                is_gpr_operand: true,
-                has_immediate: false,
-                immediate_byte: 0u8,
-                register_index: instruction.r0,
-                first_source_index: 0u8,
-                operand_index: instruction.r1,
-                opcode_map: 1u8,
-                prefix_and_wide: prefix_byte,
-                opcode_byte: 127u8,
-                displacement: instruction.disp
-            }
+            evex_mem_spec(prefix_byte != 255u8, 72u8, instruction.r0, instruction.r1, 1u8, prefix_byte, 127u8, instruction.disp)
         },
         opcode_id == |packed_types|::OP_VPTERNLOGD -> {
             let length_ok: bool8 = instruction.imm64 <= 2u64;
@@ -1479,320 +817,58 @@ machine evex_spec_of(
                 true -> instruction.imm64 as u8,
                 false -> 0u8
             };
-            EvexSpec {
-                valid: length_ok,
-                control_base: 8u8 | (length_code << 5u8),
-                is_memory: false,
-                is_k_reg: false,
-                is_k_operand: false,
-                is_gpr_operand: false,
-                has_immediate: true,
-                immediate_byte: instruction.imm8,
-                register_index: instruction.r0,
-                first_source_index: instruction.r1,
-                operand_index: instruction.r2,
-                opcode_map: 3u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 37u8,
-                displacement: 0i32
-            }
+            evex_imm_spec(length_ok, 8u8 | (length_code << 5u8), instruction.r0, instruction.r1, instruction.r2, 3u8, 1u8, 37u8, instruction.imm8)
         },
-        opcode_id == |packed_types|::OP_VFMADD231PS_ZMM ->
-            EvexSpec {
-                valid: true,
-                control_base: 72u8,
-                is_memory: false,
-                is_k_reg: false,
-                is_k_operand: false,
-                is_gpr_operand: false,
-                has_immediate: false,
-                immediate_byte: 0u8,
-                register_index: instruction.r0,
-                first_source_index: instruction.r1,
-                operand_index: instruction.r2,
-                opcode_map: 2u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 184u8,
-                displacement: 0i32
-            },
-        opcode_id == |packed_types|::OP_EVEX_VPDPBUSD_YMM ->
-            EvexSpec {
-                valid: true,
-                control_base: 40u8,
-                is_memory: false,
-                is_k_reg: false,
-                is_k_operand: false,
-                is_gpr_operand: false,
-                has_immediate: false,
-                immediate_byte: 0u8,
-                register_index: instruction.r0,
-                first_source_index: instruction.r1,
-                operand_index: instruction.r2,
-                opcode_map: 2u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 80u8,
-                displacement: 0i32
-            },
-        opcode_id == |packed_types|::OP_VPDPBUSD_ZMM ->
-            EvexSpec {
-                valid: true,
-                control_base: 72u8,
-                is_memory: false,
-                is_k_reg: false,
-                is_k_operand: false,
-                is_gpr_operand: false,
-                has_immediate: false,
-                immediate_byte: 0u8,
-                register_index: instruction.r0,
-                first_source_index: instruction.r1,
-                operand_index: instruction.r2,
-                opcode_map: 2u8,
-                prefix_and_wide: 1u8,
-                opcode_byte: 80u8,
-                displacement: 0i32
-            },
-        opcode_id == |packed_types|::OP_VADDPS_ZMM ->
-            EvexSpec {
-                valid: true,
-                control_base: 72u8,
-                is_memory: false,
-                is_k_reg: false,
-                is_k_operand: false,
-                is_gpr_operand: false,
-                has_immediate: false,
-                immediate_byte: 0u8,
-                register_index: instruction.r0,
-                first_source_index: instruction.r1,
-                operand_index: instruction.r2,
-                opcode_map: 1u8,
-                prefix_and_wide: 0u8,
-                opcode_byte: 88u8,
-                displacement: 0i32
-            },
-        opcode_id == |packed_types|::OP_VMULPS_ZMM ->
-            EvexSpec {
-                valid: true,
-                control_base: 72u8,
-                is_memory: false,
-                is_k_reg: false,
-                is_k_operand: false,
-                is_gpr_operand: false,
-                has_immediate: false,
-                immediate_byte: 0u8,
-                register_index: instruction.r0,
-                first_source_index: instruction.r1,
-                operand_index: instruction.r2,
-                opcode_map: 1u8,
-                prefix_and_wide: 0u8,
-                opcode_byte: 89u8,
-                displacement: 0i32
-            },
-        opcode_id == |packed_types|::OP_VMOVUPS_ZMM ->
-            EvexSpec {
-                valid: true,
-                control_base: 72u8,
-                is_memory: false,
-                is_k_reg: false,
-                is_k_operand: false,
-                is_gpr_operand: false,
-                has_immediate: false,
-                immediate_byte: 0u8,
-                register_index: instruction.r0,
-                first_source_index: 0u8,
-                operand_index: instruction.r1,
-                opcode_map: 1u8,
-                prefix_and_wide: 0u8,
-                opcode_byte: 16u8,
-                displacement: 0i32
-            },
-        opcode_id == |packed_types|::OP_VMOVUPS_LOAD_ZMM ->
-            EvexSpec {
-                valid: true,
-                control_base: 72u8,
-                is_memory: true,
-                is_k_reg: false,
-                is_k_operand: false,
-                is_gpr_operand: true,
-                has_immediate: false,
-                immediate_byte: 0u8,
-                register_index: instruction.r0,
-                first_source_index: 0u8,
-                operand_index: instruction.r1,
-                opcode_map: 1u8,
-                prefix_and_wide: 0u8,
-                opcode_byte: 16u8,
-                displacement: instruction.disp
-            },
-        opcode_id == |packed_types|::OP_VMOVUPS_STORE_ZMM ->
-            EvexSpec {
-                valid: true,
-                control_base: 72u8,
-                is_memory: true,
-                is_k_reg: false,
-                is_k_operand: false,
-                is_gpr_operand: true,
-                has_immediate: false,
-                immediate_byte: 0u8,
-                register_index: instruction.r0,
-                first_source_index: 0u8,
-                operand_index: instruction.r1,
-                opcode_map: 1u8,
-                prefix_and_wide: 0u8,
-                opcode_byte: 17u8,
-                displacement: instruction.disp
-            },
+        opcode_id == |packed_types|::OP_VFMADD231PS_ZMM -> evex_reg_spec(true, 72u8, instruction.r0, instruction.r1, instruction.r2, 2u8, 1u8, 184u8),
+        opcode_id == |packed_types|::OP_EVEX_VPDPBUSD_YMM -> evex_reg_spec(true, 40u8, instruction.r0, instruction.r1, instruction.r2, 2u8, 1u8, 80u8),
+        opcode_id == |packed_types|::OP_VPDPBUSD_ZMM -> evex_reg_spec(true, 72u8, instruction.r0, instruction.r1, instruction.r2, 2u8, 1u8, 80u8),
+        opcode_id == |packed_types|::OP_VADDPS_ZMM -> evex_reg_spec(true, 72u8, instruction.r0, instruction.r1, instruction.r2, 1u8, 0u8, 88u8),
+        opcode_id == |packed_types|::OP_VMULPS_ZMM -> evex_reg_spec(true, 72u8, instruction.r0, instruction.r1, instruction.r2, 1u8, 0u8, 89u8),
+        opcode_id == |packed_types|::OP_VMOVUPS_ZMM -> evex_reg_spec(true, 72u8, instruction.r0, 0u8, instruction.r1, 1u8, 0u8, 16u8),
+        opcode_id == |packed_types|::OP_VMOVUPS_LOAD_ZMM -> evex_mem_spec(true, 72u8, instruction.r0, instruction.r1, 1u8, 0u8, 16u8, instruction.disp),
+        opcode_id == |packed_types|::OP_VMOVUPS_STORE_ZMM -> evex_mem_spec(true, 72u8, instruction.r0, instruction.r1, 1u8, 0u8, 17u8, instruction.disp),
         opcode_id == |packed_types|::OP_VMOVDQU_LOAD && instruction.r0 >= 16u8 ->
-            EvexSpec {
-                valid: true,
-                control_base: 8u8,
-                is_memory: true,
-                is_k_reg: false,
-                is_k_operand: false,
-                is_gpr_operand: true,
-                has_immediate: false,
-                immediate_byte: 0u8,
-                register_index: instruction.r0,
-                first_source_index: 0u8,
-                operand_index: instruction.r1,
-                opcode_map: 1u8,
-                prefix_and_wide: 2u8,
-                opcode_byte: 111u8,
-                displacement: instruction.disp
-            },
+            evex_mem_spec(true, 8u8, instruction.r0, instruction.r1, 1u8, 2u8, 111u8, instruction.disp),
         opcode_id == |packed_types|::OP_VMOVDQU_STORE && instruction.r1 >= 16u8 ->
-            EvexSpec {
-                valid: true,
-                control_base: 8u8,
-                is_memory: true,
-                is_k_reg: false,
-                is_k_operand: false,
-                is_gpr_operand: true,
-                has_immediate: false,
-                immediate_byte: 0u8,
-                register_index: instruction.r1,
-                first_source_index: 0u8,
-                operand_index: instruction.r0,
-                opcode_map: 1u8,
-                prefix_and_wide: 2u8,
-                opcode_byte: 127u8,
-                displacement: instruction.disp
-            },
+            evex_mem_spec(true, 8u8, instruction.r1, instruction.r0, 1u8, 2u8, 127u8, instruction.disp),
         opcode_id == |packed_types|::OP_VMOVUPS_YMM_LOAD && instruction.r0 >= 16u8 ->
-            EvexSpec {
-                valid: true,
-                control_base: 40u8,
-                is_memory: true,
-                is_k_reg: false,
-                is_k_operand: false,
-                is_gpr_operand: true,
-                has_immediate: false,
-                immediate_byte: 0u8,
-                register_index: instruction.r0,
-                first_source_index: 0u8,
-                operand_index: instruction.r1,
-                opcode_map: 1u8,
-                prefix_and_wide: 2u8,
-                opcode_byte: 111u8,
-                displacement: instruction.disp
-            },
+            evex_mem_spec(true, 40u8, instruction.r0, instruction.r1, 1u8, 2u8, 111u8, instruction.disp),
         opcode_id == |packed_types|::OP_VMOVUPS_YMM_STORE && instruction.r1 >= 16u8 ->
-            EvexSpec {
-                valid: true,
-                control_base: 40u8,
-                is_memory: true,
-                is_k_reg: false,
-                is_k_operand: false,
-                is_gpr_operand: true,
-                has_immediate: false,
-                immediate_byte: 0u8,
-                register_index: instruction.r1,
-                first_source_index: 0u8,
-                operand_index: instruction.r0,
-                opcode_map: 1u8,
-                prefix_and_wide: 2u8,
-                opcode_byte: 127u8,
-                displacement: instruction.disp
-            },
+            evex_mem_spec(true, 40u8, instruction.r1, instruction.r0, 1u8, 2u8, 127u8, instruction.disp),
         opcode_id == |packed_types|::OP_COPY_PACKED && (instruction.r0 | instruction.r1) >= 16u8 ->
-            EvexSpec {
-                valid: true,
-                control_base: 8u8,
-                is_memory: false,
-                is_k_reg: false,
-                is_k_operand: false,
-                is_gpr_operand: false,
-                has_immediate: false,
-                immediate_byte: 0u8,
-                register_index: instruction.r0,
-                first_source_index: 0u8,
-                operand_index: instruction.r1,
-                opcode_map: 1u8,
-                prefix_and_wide: 2u8,
-                opcode_byte: 111u8,
-                displacement: 0i32
-            },
+            evex_reg_spec(true, 8u8, instruction.r0, 0u8, instruction.r1, 1u8, 2u8, 111u8),
         opcode_id == |packed_types|::OP_VMOVAPS_YMM_REG && (instruction.r0 | instruction.r1) >= 16u8 ->
-            EvexSpec {
-                valid: true,
-                control_base: 40u8,
-                is_memory: false,
-                is_k_reg: false,
-                is_k_operand: false,
-                is_gpr_operand: false,
-                has_immediate: false,
-                immediate_byte: 0u8,
-                register_index: instruction.r0,
-                first_source_index: 0u8,
-                operand_index: instruction.r1,
-                opcode_map: 1u8,
-                prefix_and_wide: 0u8,
-                opcode_byte: 40u8,
-                displacement: 0i32
-            },
+            evex_reg_spec(true, 40u8, instruction.r0, 0u8, instruction.r1, 1u8, 0u8, 40u8),
         _ -> {
             match (instruction.r0 | instruction.r1 | instruction.r2) >= 16u8 {
                 true -> {
                     let xmm_vl: VlDecodeSpec = vl_binary_xmm_encode(opcode_id);
                     match xmm_vl.valid {
                         true ->
-                            EvexSpec {
-                                valid: true,
-                                control_base: 8u8,
-                                is_memory: false,
-                                is_k_reg: false,
-                                is_k_operand: false,
-                                is_gpr_operand: false,
-                                has_immediate: false,
-                                immediate_byte: 0u8,
-                                register_index: instruction.r0,
-                                first_source_index: instruction.r1,
-                                operand_index: instruction.r2,
-                                opcode_map: xmm_vl.opcode_map,
-                                prefix_and_wide: xmm_vl.prefix_and_wide,
-                                opcode_byte: xmm_vl.opcode_byte,
-                                displacement: 0i32
-                            },
+                            evex_reg_spec(
+                                true,
+                                8u8,
+                                instruction.r0,
+                                instruction.r1,
+                                instruction.r2,
+                                xmm_vl.opcode_map,
+                                xmm_vl.prefix_and_wide,
+                                xmm_vl.opcode_byte
+                            ),
                         false -> {
                             let ymm_vl: VlDecodeSpec = vl_binary_ymm_encode(opcode_id);
                             match ymm_vl.valid {
                                 true ->
-                                    EvexSpec {
-                                        valid: true,
-                                        control_base: 40u8,
-                                        is_memory: false,
-                                        is_k_reg: false,
-                                        is_k_operand: false,
-                                        is_gpr_operand: false,
-                                        has_immediate: false,
-                                        immediate_byte: 0u8,
-                                        register_index: instruction.r0,
-                                        first_source_index: instruction.r1,
-                                        operand_index: instruction.r2,
-                                        opcode_map: ymm_vl.opcode_map,
-                                        prefix_and_wide: ymm_vl.prefix_and_wide,
-                                        opcode_byte: ymm_vl.opcode_byte,
-                                        displacement: 0i32
-                                    },
+                                    evex_reg_spec(
+                                        true,
+                                        40u8,
+                                        instruction.r0,
+                                        instruction.r1,
+                                        instruction.r2,
+                                        ymm_vl.opcode_map,
+                                        ymm_vl.prefix_and_wide,
+                                        ymm_vl.opcode_byte
+                                    ),
                                 false -> invalid_evex_spec()
                             }
                         }

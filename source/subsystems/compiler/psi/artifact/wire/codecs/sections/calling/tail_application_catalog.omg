@@ -289,6 +289,211 @@ data ReadTaskTotalsResult [copy] {
     total_crossings: u64;
 }
 
+machine fail_if_ok(
+    status: @mutable u8,
+    invalid: bool8,
+    error_code: u8
+) {
+    match $status == |codec|::CODEC_OK && invalid {
+        true -> {
+            $status = error_code;
+        },
+        false -> {}
+    };
+}
+
+machine read_u8_if_ok(
+    status: @mutable u8,
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    let outcome: u8 = match $status == |codec|::CODEC_OK {
+        false -> 0u8,
+        true -> {
+            let result: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+            $status = result.status;
+            result.value
+        }
+    };
+    outcome
+}
+
+machine read_u32_if_ok(
+    status: @mutable u8,
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u32 {
+    let outcome: u32 = match $status == |codec|::CODEC_OK {
+        false -> 0u32,
+        true -> {
+            let result: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
+            $status = result.status;
+            result.value
+        }
+    };
+    outcome
+}
+
+machine read_u64_if_ok(
+    status: @mutable u8,
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u64 {
+    let outcome: u64 = match $status == |codec|::CODEC_OK {
+        false -> 0u64,
+        true -> {
+            let result: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
+            $status = result.status;
+            result.value
+        }
+    };
+    outcome
+}
+
+machine read_id_if_ok(
+    status: @mutable u8,
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u64 {
+    let outcome: u64 = match $status == |codec|::CODEC_OK {
+        false -> 0u64,
+        true -> {
+            let result: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+            $status = result.status;
+            result.value
+        }
+    };
+    outcome
+}
+
+machine read_bool_if_ok(
+    status: @mutable u8,
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> bool8 {
+    let outcome: bool8 = match $status == |codec|::CODEC_OK {
+        false -> false,
+        true -> {
+            let result: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
+            $status = result.status;
+            result.value
+        }
+    };
+    outcome
+}
+
+machine read_string_span_if_ok(
+    status: @mutable u8,
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> |wire|::ReadSpanResult {
+    let outcome: |wire|::ReadSpanResult = match $status == |codec|::CODEC_OK {
+        false -> |wire|::ReadSpanResult { status: $status, start: 0u64, len: 0u64 },
+        true -> {
+            let result: |wire|::ReadSpanResult = |wire|::read_string_span(reader, bytes);
+            $status = result.status;
+            result
+        }
+    };
+    outcome
+}
+
+machine read_bytes_span_if_ok(
+    status: @mutable u8,
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> |wire|::ReadSpanResult {
+    let outcome: |wire|::ReadSpanResult = match $status == |codec|::CODEC_OK {
+        false -> |wire|::ReadSpanResult { status: $status, start: 0u64, len: 0u64 },
+        true -> {
+            let result: |wire|::ReadSpanResult = |wire|::read_bytes_span(reader, bytes);
+            $status = result.status;
+            result
+        }
+    };
+    outcome
+}
+
+machine read_optional_id_if_ok(
+    status: @mutable u8,
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> |wire|::ReadOptIdResult {
+    let outcome: |wire|::ReadOptIdResult = match $status == |codec|::CODEC_OK {
+        false -> |wire|::ReadOptIdResult { status: $status, present: false, value: 0u64 },
+        true -> {
+            let result: |wire|::ReadOptIdResult = |wire|::read_optional_id(reader, bytes);
+            $status = result.status;
+            result
+        }
+    };
+    outcome
+}
+
+machine read_digest_if_ok(
+    status: @mutable u8,
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> ReadDigestResult {
+    let outcome: ReadDigestResult = match $status == |codec|::CODEC_OK {
+        false -> ReadDigestResult { status: $status, start: 0u64, is_all_zero: false },
+        true -> {
+            let result: ReadDigestResult = read_digest(reader, bytes);
+            $status = result.status;
+            result
+        }
+    };
+    outcome
+}
+
+machine read_optional_package_if_ok(
+    status: @mutable u8,
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> ReadOptionalPackageResult {
+    let outcome: ReadOptionalPackageResult = match $status == |codec|::CODEC_OK {
+        false -> ReadOptionalPackageResult { status: $status, present: false, start: 0u64 },
+        true -> {
+            let result: ReadOptionalPackageResult = read_optional_nonzero_package(reader, bytes);
+            $status = result.status;
+            result
+        }
+    };
+    outcome
+}
+
+machine skip_ids_if_ok(
+    status: @mutable u8,
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u64 {
+    let outcome: u64 = match $status == |codec|::CODEC_OK {
+        false -> 0u64,
+        true -> {
+            let result: ReadCountResult = skip_ids(reader, bytes);
+            $status = result.status;
+            result.count
+        }
+    };
+    outcome
+}
+
+machine skip_strings_if_ok(
+    status: @mutable u8,
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u64 {
+    let outcome: u64 = match $status == |codec|::CODEC_OK {
+        false -> 0u64,
+        true -> {
+            let result: ReadCountResult = skip_strings(reader, bytes);
+            $status = result.status;
+            result.count
+        }
+    };
+    outcome
+}
+
 machine map_callable_status(
     callable_status: u8
 ) -> u8 {
@@ -329,8 +534,8 @@ machine read_digest(
     let outcome: ReadDigestResult = match start_offset <= bytes.length && 32u64 <= bytes.length - start_offset {
         false -> ReadDigestResult {
                 status: |codec|::CODEC_ERR_UNEXPECTED_END,
-                start: 0u64,
-                is_all_zero: true
+                is_all_zero: true,
+                ..
             },
         true -> {
             let end_offset: u64 = start_offset + 32u64;
@@ -354,17 +559,13 @@ machine read_optional_nonzero_package(
 ) -> ReadOptionalPackageResult {
     let present_flag: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
     let outcome: ReadOptionalPackageResult = match {
-        present_flag.status != |codec|::CODEC_OK -> ReadOptionalPackageResult { status: present_flag.status, present: false, start: 0u64 },
-        !present_flag.value -> ReadOptionalPackageResult { status: |codec|::CODEC_OK, present: false, start: 0u64 },
+        present_flag.status != |codec|::CODEC_OK -> ReadOptionalPackageResult { status: present_flag.status, .. },
+        !present_flag.value -> ReadOptionalPackageResult { status: |codec|::CODEC_OK, .. },
         _ -> {
             let digest: ReadDigestResult = read_digest(reader, bytes);
             match {
-                digest.status != |codec|::CODEC_OK -> ReadOptionalPackageResult { status: digest.status, present: false, start: 0u64 },
-                digest.is_all_zero -> ReadOptionalPackageResult {
-                        status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                        present: false,
-                        start: 0u64
-                    },
+                digest.status != |codec|::CODEC_OK -> ReadOptionalPackageResult { status: digest.status, .. },
+                digest.is_all_zero -> ReadOptionalPackageResult { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, .. },
                 _ -> ReadOptionalPackageResult {
                         status: |codec|::CODEC_OK,
                         present: true,
@@ -576,65 +777,23 @@ machine read_boundary_requirement(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) -> ReadBoundaryRequirementResult {
-    let declaration_result: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
-    let outcome: ReadBoundaryRequirementResult = match declaration_result.status == |codec|::CODEC_OK {
-        false ->
+    mutable status: u8 = |codec|::CODEC_OK;
+    let declaration: u32 = read_u32_if_ok(@mutable status, reader, bytes);
+    let overload: |wire|::ReadSpanResult = read_string_span_if_ok(@mutable status, reader, bytes);
+    let package: ReadOptionalPackageResult = read_optional_package_if_ok(@mutable status, reader, bytes);
+    fail_if_ok(@mutable status, overload.len == 0u64, |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    transition status == |codec|::CODEC_OK {
+        false -> ReadBoundaryRequirementResult { status: status, .. },
+        true ->
             ReadBoundaryRequirementResult {
-                status: declaration_result.status,
-                declaration: 0u32,
-                overload_start: 0u64,
-                overload_length: 0u64,
-                has_package: false,
-                package_start: 0u64
-            },
-        true -> {
-            let overload_result: |wire|::ReadSpanResult = |wire|::read_string_span(reader, bytes);
-            match overload_result.status == |codec|::CODEC_OK {
-                false ->
-                    ReadBoundaryRequirementResult {
-                        status: overload_result.status,
-                        declaration: 0u32,
-                        overload_start: 0u64,
-                        overload_length: 0u64,
-                        has_package: false,
-                        package_start: 0u64
-                    },
-                true -> {
-                    let package_result: ReadOptionalPackageResult = read_optional_nonzero_package(reader, bytes);
-                    match {
-                        package_result.status != |codec|::CODEC_OK ->
-                            ReadBoundaryRequirementResult {
-                                status: package_result.status,
-                                declaration: 0u32,
-                                overload_start: 0u64,
-                                overload_length: 0u64,
-                                has_package: false,
-                                package_start: 0u64
-                            },
-                        overload_result.len == 0u64 ->
-                            ReadBoundaryRequirementResult {
-                                status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                                declaration: 0u32,
-                                overload_start: 0u64,
-                                overload_length: 0u64,
-                                has_package: false,
-                                package_start: 0u64
-                            },
-                        _ ->
-                            ReadBoundaryRequirementResult {
-                                status: |codec|::CODEC_OK,
-                                declaration: declaration_result.value,
-                                overload_start: overload_result.start,
-                                overload_length: overload_result.len,
-                                has_package: package_result.present,
-                                package_start: package_result.start
-                            }
-                    }
-                }
+                status: |codec|::CODEC_OK,
+                declaration: declaration,
+                overload_start: overload.start,
+                overload_length: overload.len,
+                has_package: package.present,
+                package_start: package.start
             }
-        }
-    };
-    outcome
+    }
 }
 
 machine read_boundary_application(
@@ -656,7 +815,7 @@ machine read_boundary_application(
     outcome
 
     machine scan_arguments(
-        position: @mutable |wire|::WireReader,
+        reader: @mutable |wire|::WireReader,
         input: @[u8],
         argument_index: u64,
         argument_count: u64
@@ -667,36 +826,28 @@ machine read_boundary_application(
         let outcome: u8 = match argument_index == argument_count {
             true -> |codec|::CODEC_OK,
             false -> {
-                let tag_result: |wire|::ReadU8Result = |wire|::read_u8(position, input);
-                let ordinal_result: |wire|::ReadU32Result = match tag_result.status == |codec|::CODEC_OK {
-                    false -> |wire|::ReadU32Result { status: tag_result.status, value: 0u32 },
-                    true -> |wire|::read_u32(position, input)
-                };
+                mutable status: u8 = |codec|::CODEC_OK;
+                let tag: u8 = read_u8_if_ok(@mutable status, reader, input);
+                let ordinal: u32 = read_u32_if_ok(@mutable status, reader, input);
                 match {
-                    ordinal_result.status != |codec|::CODEC_OK -> ordinal_result.status,
-                    tag_result.value != BOUNDARY_ARG_TYPE && tag_result.value != BOUNDARY_ARG_CONST -> |codec|::CODEC_ERR_INVALID_TAG,
-                    (ordinal_result.value as u64) != argument_index -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                    tag_result.value == BOUNDARY_ARG_TYPE -> {
-                        let type_identity: |wire|::ReadU32Result = |wire|::read_u32(position, input);
-                        match type_identity.status == |codec|::CODEC_OK {
-                            false -> type_identity.status,
-                            true -> scan_arguments(position, input, argument_index + 1u64, argument_count)
+                    status != |codec|::CODEC_OK -> status,
+                    tag != BOUNDARY_ARG_TYPE && tag != BOUNDARY_ARG_CONST -> |codec|::CODEC_ERR_INVALID_TAG,
+                    (ordinal as u64) != argument_index -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                    tag == BOUNDARY_ARG_TYPE -> {
+                        let type_status: u8 = |wire|::read_u32(reader, input).status;
+                        match type_status == |codec|::CODEC_OK {
+                            false -> type_status,
+                            true -> scan_arguments(reader, input, argument_index + 1u64, argument_count)
                         }
                     },
                     _ -> {
-                        let carrier_result: |wire|::ReadU32Result = |wire|::read_u32(position, input);
-                        let value_type: |wire|::ReadSpanResult = match carrier_result.status == |codec|::CODEC_OK {
-                            false -> |wire|::ReadSpanResult { status: carrier_result.status, start: 0u64, len: 0u64 },
-                            true -> |wire|::read_string_span(position, input)
-                        };
-                        let value_encoding: |wire|::ReadSpanResult = match value_type.status == |codec|::CODEC_OK {
-                            false -> |wire|::ReadSpanResult { status: value_type.status, start: 0u64, len: 0u64 },
-                            true -> |wire|::read_string_span(position, input)
-                        };
+                        let carrier: u32 = read_u32_if_ok(@mutable status, reader, input);
+                        let value_type: |wire|::ReadSpanResult = read_string_span_if_ok(@mutable status, reader, input);
+                        let value_encoding: |wire|::ReadSpanResult = read_string_span_if_ok(@mutable status, reader, input);
                         match {
-                            value_encoding.status != |codec|::CODEC_OK -> value_encoding.status,
+                            status != |codec|::CODEC_OK -> status,
                             value_type.len == 0u64 || value_encoding.len == 0u64 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                            _ -> scan_arguments(position, input, argument_index + 1u64, argument_count)
+                            _ -> scan_arguments(reader, input, argument_index + 1u64, argument_count)
                         }
                     }
                 }
@@ -830,42 +981,19 @@ machine read_callback_application_row(
     row: @mutable CallbackApplicationRow,
     parameter_types_scratch: @mutable [u32]
 ) -> u8 {
-    let start_offset: u64 = reader.offset;
-    let application_index: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
-    let registrar_machine: |wire|::ReadU64Result = match application_index.status == |codec|::CODEC_OK {
-        false -> |wire|::ReadU64Result { status: application_index.status, value: 0u64 },
-        true -> |wire|::read_id(reader, bytes)
-    };
-    let registrar_operation: |wire|::ReadU64Result = match registrar_machine.status == |codec|::CODEC_OK {
-        false -> |wire|::ReadU64Result { status: registrar_machine.status, value: 0u64 },
-        true -> |wire|::read_id(reader, bytes)
-    };
-    let static_ordinal: |wire|::ReadU32Result = match registrar_operation.status == |codec|::CODEC_OK {
-        false -> |wire|::ReadU32Result { status: registrar_operation.status, value: 0u32 },
-        true -> |wire|::read_u32(reader, bytes)
-    };
-    let requirement_span: |wire|::ReadSpanResult = match static_ordinal.status == |codec|::CODEC_OK {
-        false -> |wire|::ReadSpanResult { status: static_ordinal.status, start: 0u64, len: 0u64 },
-        true -> |wire|::read_string_span(reader, bytes)
-    };
-    let owner_span: |wire|::ReadSpanResult = match requirement_span.status == |codec|::CODEC_OK {
-        false -> |wire|::ReadSpanResult { status: requirement_span.status, start: 0u64, len: 0u64 },
-        true -> |wire|::read_string_span(reader, bytes)
-    };
-    let boundary_id: |wire|::ReadOptIdResult = match owner_span.status == |codec|::CODEC_OK {
-        false -> |wire|::ReadOptIdResult { status: owner_span.status, present: false, value: 0u64 },
-        true -> |wire|::read_optional_id(reader, bytes)
-    };
-    let published_contract: ReadDigestResult = match boundary_id.status == |codec|::CODEC_OK {
-        false -> ReadDigestResult { status: boundary_id.status, start: 0u64, is_all_zero: false },
-        true -> read_digest(reader, bytes)
-    };
-    let entry_admitted: |wire|::ReadBoolResult = match published_contract.status == |codec|::CODEC_OK {
-        false -> |wire|::ReadBoolResult { status: published_contract.status, value: false },
-        true -> |wire|::read_bool(reader, bytes)
-    };
-    let outcome: u8 = match entry_admitted.status == |codec|::CODEC_OK {
-        false -> entry_admitted.status,
+    mutable status: u8 = |codec|::CODEC_OK;
+    row.start = reader.offset;
+    row.application_index = read_u32_if_ok(@mutable status, reader, bytes);
+    row.registrar_machine = read_id_if_ok(@mutable status, reader, bytes);
+    row.registrar_operation = read_id_if_ok(@mutable status, reader, bytes);
+    row.static_machine_ordinal = read_u32_if_ok(@mutable status, reader, bytes);
+    let requirement_span: |wire|::ReadSpanResult = read_string_span_if_ok(@mutable status, reader, bytes);
+    let owner_span: |wire|::ReadSpanResult = read_string_span_if_ok(@mutable status, reader, bytes);
+    let boundary_id: |wire|::ReadOptIdResult = read_optional_id_if_ok(@mutable status, reader, bytes);
+    let published_contract: ReadDigestResult = read_digest_if_ok(@mutable status, reader, bytes);
+    row.entry_admitted = read_bool_if_ok(@mutable status, reader, bytes);
+    let outcome: u8 = match status == |codec|::CODEC_OK {
+        false -> status,
         true -> {
             let body_start: u64 = reader.offset;
             let body_result: |machine_declarations|::DecodeMachineDeclResult = |machine_declarations|::decode_machine_declaration(
@@ -876,17 +1004,12 @@ machine read_callback_application_row(
             let body_status: u8 = map_callable_status(body_result.status);
             match {
                 body_status != |codec|::CODEC_OK -> body_status,
-                !boundary_id.present && entry_admitted.value -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                !boundary_id.present && row.entry_admitted -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 requirement_span.len == 0u64 || owner_span.len == 0u64 || published_contract.is_all_zero -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 _ -> {
                     let body_header: @|machine_declarations|::CheckedMachineDeclaration = @body_result.declaration;
                     reader.offset = body_result.next_offset;
-                    row.start = start_offset;
                     row.end = body_result.next_offset;
-                    row.application_index = application_index.value;
-                    row.registrar_machine = registrar_machine.value;
-                    row.registrar_operation = registrar_operation.value;
-                    row.static_machine_ordinal = static_ordinal.value;
                     row.requirement_start = requirement_span.start;
                     row.requirement_length = requirement_span.len;
                     row.calling_owner_start = owner_span.start;
@@ -894,7 +1017,6 @@ machine read_callback_application_row(
                     row.has_boundary = boundary_id.present;
                     row.boundary = boundary_id.value;
                     row.published_contract_start = published_contract.start;
-                    row.entry_admitted = entry_admitted.value;
                     row.body_start = body_start;
                     row.body_end = body_result.next_offset;
                     row.body_machine = body_header.
@@ -1044,92 +1166,38 @@ machine read_installed_interrupt_row(
     row: @mutable InstalledInterruptRow,
     parameter_types_scratch: @mutable [u32]
 ) -> u8 {
-    let start_offset: u64 = reader.offset;
-    let machine_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-    let operation_id: |wire|::ReadU64Result = match machine_id.status == |codec|::CODEC_OK {
-        false -> |wire|::ReadU64Result { status: machine_id.status, value: 0u64 },
-        true -> |wire|::read_id(reader, bytes)
-    };
-    let installer_id: |wire|::ReadU64Result = match operation_id.status == |codec|::CODEC_OK {
-        false -> |wire|::ReadU64Result { status: operation_id.status, value: 0u64 },
-        true -> |wire|::read_id(reader, bytes)
-    };
-    let service_id: |wire|::ReadU64Result = match installer_id.status == |codec|::CODEC_OK {
-        false -> |wire|::ReadU64Result { status: installer_id.status, value: 0u64 },
-        true -> |wire|::read_id(reader, bytes)
-    };
-    let registrar_boundary: |wire|::ReadU64Result = match service_id.status == |codec|::CODEC_OK {
-        false -> |wire|::ReadU64Result { status: service_id.status, value: 0u64 },
-        true -> |wire|::read_id(reader, bytes)
-    };
-    let registrar: |wire|::ReadU32Result = match registrar_boundary.status == |codec|::CODEC_OK {
-        false -> |wire|::ReadU32Result { status: registrar_boundary.status, value: 0u32 },
-        true -> |wire|::read_u32(reader, bytes)
-    };
-    let registrar_owner: |wire|::ReadU32Result = match registrar.status == |codec|::CODEC_OK {
-        false -> |wire|::ReadU32Result { status: registrar.status, value: 0u32 },
-        true -> |wire|::read_u32(reader, bytes)
-    };
-    let registrar_application: |wire|::ReadSpanResult = match registrar_owner.status == |codec|::CODEC_OK {
-        false -> |wire|::ReadSpanResult { status: registrar_owner.status, start: 0u64, len: 0u64 },
-        true -> |wire|::read_string_span(reader, bytes)
-    };
-    let declaring_application: |wire|::ReadSpanResult = match registrar_application.status == |codec|::CODEC_OK {
-        false -> |wire|::ReadSpanResult { status: registrar_application.status, start: 0u64, len: 0u64 },
-        true -> |wire|::read_string_span(reader, bytes)
-    };
-    let argument_texts: ReadCountResult = match declaring_application.status == |codec|::CODEC_OK {
-        false -> ReadCountResult { status: declaring_application.status, count: 0u64 },
-        true -> skip_strings(reader, bytes)
-    };
-    let lifetime_texts: ReadCountResult = match argument_texts.status == |codec|::CODEC_OK {
-        false -> ReadCountResult { status: argument_texts.status, count: 0u64 },
-        true -> skip_strings(reader, bytes)
-    };
-    let requirement_text: |wire|::ReadSpanResult = match lifetime_texts.status == |codec|::CODEC_OK {
-        false -> |wire|::ReadSpanResult { status: lifetime_texts.status, start: 0u64, len: 0u64 },
-        true -> |wire|::read_string_span(reader, bytes)
-    };
-    let slot_declaration: |wire|::ReadU32Result = match requirement_text.status == |codec|::CODEC_OK {
-        false -> |wire|::ReadU32Result { status: requirement_text.status, value: 0u32 },
-        true -> |wire|::read_u32(reader, bytes)
-    };
-    let slot_commitment: ReadDigestResult = match slot_declaration.status == |codec|::CODEC_OK {
-        false -> ReadDigestResult {
-                status: slot_declaration.status,
-                start: 0u64,
-                is_all_zero: false
-            },
-        true -> read_digest(reader, bytes)
-    };
-    let slot_encoding: |wire|::ReadSpanResult = match slot_commitment.status == |codec|::CODEC_OK {
-        false -> |wire|::ReadSpanResult { status: slot_commitment.status, start: 0u64, len: 0u64 },
-        true -> |wire|::read_bytes_span(reader, bytes)
-    };
-    let callbacks_result: ReadCountResult = match slot_encoding.status == |codec|::CODEC_OK {
-        false -> ReadCountResult { status: slot_encoding.status, count: 0u64 },
-        true -> read_interrupt_callbacks_list(reader, bytes, parameter_types_scratch)
-    };
-    let outcome: u8 = match callbacks_result.status == |codec|::CODEC_OK {
-        false -> callbacks_result.status,
+    mutable status: u8 = |codec|::CODEC_OK;
+    row.start = reader.offset;
+    row.machine_id = read_id_if_ok(@mutable status, reader, bytes);
+    row.operation_id = read_id_if_ok(@mutable status, reader, bytes);
+    row.installer_boundary = read_id_if_ok(@mutable status, reader, bytes);
+    row.service_id = read_id_if_ok(@mutable status, reader, bytes);
+    row.registrar_boundary = read_id_if_ok(@mutable status, reader, bytes);
+    row.registrar = read_u32_if_ok(@mutable status, reader, bytes);
+    row.registrar_owner = read_u32_if_ok(@mutable status, reader, bytes);
+    let registrar_application: |wire|::ReadSpanResult = read_string_span_if_ok(@mutable status, reader, bytes);
+    let declaring_application: |wire|::ReadSpanResult = read_string_span_if_ok(@mutable status, reader, bytes);
+    row.registrar_argument_count = skip_strings_if_ok(@mutable status, reader, bytes);
+    row.registrar_lifetime_count = skip_strings_if_ok(@mutable status, reader, bytes);
+    let requirement_text: |wire|::ReadSpanResult = read_string_span_if_ok(@mutable status, reader, bytes);
+    row.slot_declaration = read_u32_if_ok(@mutable status, reader, bytes);
+    let slot_commitment: ReadDigestResult = read_digest_if_ok(@mutable status, reader, bytes);
+    let slot_encoding: |wire|::ReadSpanResult = read_bytes_span_if_ok(@mutable status, reader, bytes);
+    let outcome: u8 = match status == |codec|::CODEC_OK {
+        false -> status,
         true -> {
-            row.start = start_offset;
-            row.end = reader.offset;
-            row.machine_id = machine_id.value;
-            row.operation_id = operation_id.value;
-            row.installer_boundary = installer_id.value;
-            row.service_id = service_id.value;
-            row.registrar_boundary = registrar_boundary.value;
-            row.registrar = registrar.value;
-            row.registrar_owner = registrar_owner.value;
-            row.registrar_argument_count = argument_texts.count;
-            row.registrar_lifetime_count = lifetime_texts.count;
-            row.slot_declaration = slot_declaration.value;
-            row.slot_commitment_start = slot_commitment.start;
-            row.slot_encoding_start = slot_encoding.start;
-            row.slot_encoding_length = slot_encoding.len;
-            row.callback_count = callbacks_result.count;
-            |codec|::CODEC_OK
+            let callbacks_result: ReadCountResult = read_interrupt_callbacks_list(reader, bytes, parameter_types_scratch);
+            match callbacks_result.status == |codec|::CODEC_OK {
+                false -> callbacks_result.status,
+                true -> {
+                    row.end = reader.offset;
+                    row.slot_commitment_start = slot_commitment.start;
+                    row.slot_encoding_start = slot_encoding.start;
+                    row.slot_encoding_length = slot_encoding.len;
+                    row.callback_count = callbacks_result.count;
+                    |codec|::CODEC_OK
+                }
+            }
         }
     };
     outcome
@@ -1144,22 +1212,13 @@ machine decode_installed_interrupts_stream(
 ) -> ReadInterruptTotalsResult {
     let count_result: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
     transition {
-        count_result.status != |codec|::CODEC_OK -> ReadInterruptTotalsResult {
-                status: count_result.status,
-                registration_count: 0u64,
-                total_callbacks: 0u64
-            },
-        record_rows && count_result.value > out_rows.length ->
-            ReadInterruptTotalsResult {
-                status: |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
-                registration_count: 0u64,
-                total_callbacks: 0u64
-            },
+        count_result.status != |codec|::CODEC_OK -> ReadInterruptTotalsResult { status: count_result.status, .. },
+        record_rows && count_result.value > out_rows.length -> ReadInterruptTotalsResult { status: |codec|::CODEC_ERR_COLLECTION_TOO_LONG, .. },
         _ -> scan_registrations(reader, bytes, record_rows, out_rows, parameter_types_scratch, 0u64, count_result.value, 0u64)
     }
 
     machine scan_registrations(
-        position: @mutable |wire|::WireReader,
+        reader: @mutable |wire|::WireReader,
         input: @[u8],
         should_record: bool8,
         destination: @mutable [InstalledInterruptRow],
@@ -1179,19 +1238,11 @@ machine decode_installed_interrupts_stream(
                 },
             false -> {
                 mutable parsed_row: InstalledInterruptRow;
-                let row_status: u8 = read_installed_interrupt_row(position, input, @mutable parsed_row, scratch);
+                let row_status: u8 = read_installed_interrupt_row(reader, input, @mutable parsed_row, scratch);
                 match {
-                    row_status != |codec|::CODEC_OK -> ReadInterruptTotalsResult {
-                            status: row_status,
-                            registration_count: 0u64,
-                            total_callbacks: 0u64
-                        },
+                    row_status != |codec|::CODEC_OK -> ReadInterruptTotalsResult { status: row_status, .. },
                     parsed_row.callback_count > 18446744073709551615u64 - accumulated_callbacks ->
-                        ReadInterruptTotalsResult {
-                            status: |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
-                            registration_count: 0u64,
-                            total_callbacks: 0u64
-                        },
+                        ReadInterruptTotalsResult { status: |codec|::CODEC_ERR_COLLECTION_TOO_LONG, .. },
                     _ -> {
                         // Keep a unique installation available to the report writer.
                         match (should_record || row_count == 1u64) && row_index < destination.length {
@@ -1201,7 +1252,7 @@ machine decode_installed_interrupts_stream(
                             false -> {}
                         };
                         scan_registrations(
-                            position,
+                            reader,
                             input,
                             should_record,
                             destination,
@@ -1234,12 +1285,7 @@ public machine decode_installed_interrupt_registrations(
                 callback_count: totals.total_callbacks,
                 next: reader.offset
             },
-        false -> InstalledInterruptCatalogResult {
-                status: totals.status,
-                registration_count: 0u64,
-                callback_count: 0u64,
-                next: offset
-            }
+        false -> InstalledInterruptCatalogResult { status: totals.status, next: offset, .. }
     }
 }
 
@@ -1253,44 +1299,26 @@ machine read_boundary_candidate_row(
     row: @mutable BoundaryCandidateRow,
     parameter_types_scratch: @mutable [u32]
 ) -> u8 {
-    let start_offset: u64 = reader.offset;
+    row.start = reader.offset;
     let requirement_result: ReadBoundaryRequirementResult = read_boundary_requirement(reader, bytes);
-    let application_result: ReadCountResult = match requirement_result.status == |codec|::CODEC_OK {
-        false -> ReadCountResult { status: requirement_result.status, count: 0u64 },
+    mutable status: u8 = requirement_result.status;
+    let application_result: ReadCountResult = match status == |codec|::CODEC_OK {
+        false -> ReadCountResult { status: status, count: 0u64 },
         true -> read_boundary_application(reader, bytes)
     };
-    let selection_identity: |wire|::ReadU32Result = match application_result.status == |codec|::CODEC_OK {
-        false -> |wire|::ReadU32Result { status: application_result.status, value: 0u32 },
-        true -> |wire|::read_u32(reader, bytes)
+    status = application_result.status;
+    row.selection_identity = read_u32_if_ok(@mutable status, reader, bytes);
+    fail_if_ok(@mutable status, row.selection_identity == 0u32, |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    let selection_package: ReadOptionalPackageResult = read_optional_package_if_ok(@mutable status, reader, bytes);
+    row.has_target = read_bool_if_ok(@mutable status, reader, bytes);
+    let target_span: |wire|::ReadSpanResult = match status == |codec|::CODEC_OK && row.has_target {
+        true -> read_string_span_if_ok(@mutable status, reader, bytes),
+        false -> |wire|::ReadSpanResult { status: status, start: 0u64, len: 0u64 }
     };
-    let sel_status: u8 = match selection_identity.status != |codec|::CODEC_OK {
-        true -> selection_identity.status,
-        false ->
-            match selection_identity.value != 0u32 {
-                true -> |codec|::CODEC_OK,
-                false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
-            }
-    };
-    let selection_package: ReadOptionalPackageResult = match sel_status == |codec|::CODEC_OK {
-        false -> ReadOptionalPackageResult { status: sel_status, present: false, start: 0u64 },
-        true -> read_optional_nonzero_package(reader, bytes)
-    };
-    let target_present: |wire|::ReadBoolResult = match selection_package.status == |codec|::CODEC_OK {
-        false -> |wire|::ReadBoolResult { status: selection_package.status, value: false },
-        true -> |wire|::read_bool(reader, bytes)
-    };
-    let target_span: |wire|::ReadSpanResult = match target_present.status == |codec|::CODEC_OK {
-        false -> |wire|::ReadSpanResult { status: target_present.status, start: 0u64, len: 0u64 },
-        true ->
-            match target_present.value {
-                true -> |wire|::read_string_span(reader, bytes),
-                false -> |wire|::ReadSpanResult { status: |codec|::CODEC_OK, start: 0u64, len: 0u64 }
-            }
-    };
-    let outcome: u8 = match {
-        target_span.status != |codec|::CODEC_OK -> target_span.status,
-        target_present.value && target_span.len == 0u64 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-        _ -> {
+    fail_if_ok(@mutable status, row.has_target && target_span.len == 0u64, |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    let outcome: u8 = match status == |codec|::CODEC_OK {
+        false -> status,
+        true -> {
             let body_start: u64 = reader.offset;
             let body_result: |machine_declarations|::DecodeMachineDeclResult = |machine_declarations|::decode_machine_declaration(
                 bytes,
@@ -1303,16 +1331,13 @@ machine read_boundary_candidate_row(
                 true -> {
                     let body_header: @|machine_declarations|::CheckedMachineDeclaration = @body_result.declaration;
                     reader.offset = body_result.next_offset;
-                    row.start = start_offset;
                     row.end = body_result.next_offset;
                     row.requirement_declaration = requirement_result.declaration;
                     row.overload_start = requirement_result.overload_start;
                     row.overload_length = requirement_result.overload_length;
                     row.has_requirement_package = requirement_result.has_package;
                     row.argument_count = application_result.count;
-                    row.selection_identity = selection_identity.value;
                     row.has_selection_package = selection_package.present;
-                    row.has_target = target_present.value;
                     row.target_start = target_span.start;
                     row.target_length = target_span.len;
                     row.body_start = body_start;
@@ -1408,100 +1433,56 @@ public machine decode_boundary_application_candidates(
 // Section 5: `task_activation_demands: List<task_activation_wire::Demand>`
 // ---------------------------------------------------------------------------
 
-machine read_task_storage(
+machine read_task_storage_if_ok(
+    status: @mutable u8,
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
-) -> |wire|::ReadU8Result {
-    let storage_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-    transition {
-        storage_tag.status != |codec|::CODEC_OK -> storage_tag,
-        storage_tag.value == TASK_STORAGE_FIXED || storage_tag.value == TASK_STORAGE_SPLIT -> storage_tag,
-        _ -> |wire|::ReadU8Result { status: |codec|::CODEC_ERR_INVALID_TAG, value: 0u8 }
-    }
+) -> u8 {
+    let storage_tag: u8 = read_u8_if_ok(status, reader, bytes);
+    fail_if_ok(status, storage_tag != TASK_STORAGE_FIXED && storage_tag != TASK_STORAGE_SPLIT, |codec|::CODEC_ERR_INVALID_TAG);
+    storage_tag
 }
 
 machine read_task_activation_origin(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) -> ReadTaskOriginResult {
-    let origin_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    mutable status: u8 = |codec|::CODEC_OK;
+    let origin_tag: u8 = read_u8_if_ok(@mutable status, reader, bytes);
     let outcome: ReadTaskOriginResult = match {
-        origin_tag.status != |codec|::CODEC_OK -> ReadTaskOriginResult { status: origin_tag.status, origin_tag: 0u8, storage_tag: 0u8 },
-        origin_tag.value == TASK_ORIGIN_RUNTIME -> {
-            let start_operation: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-            let start_status: u8 = match start_operation.status != |codec|::CODEC_OK {
-                true -> start_operation.status,
-                false ->
-                    match start_operation.value == TASK_START_START || start_operation.value == TASK_START_TRY_START {
-                        true -> |codec|::CODEC_OK,
-                        false -> |codec|::CODEC_ERR_INVALID_TAG
-                    }
-            };
-            let callable_identity: |wire|::ReadU32Result = match start_status == |codec|::CODEC_OK {
-                false -> |wire|::ReadU32Result { status: start_status, value: 0u32 },
-                true -> |wire|::read_u32(reader, bytes)
-            };
-            let owner_path: |wire|::ReadU32Result = match callable_identity.status == |codec|::CODEC_OK {
-                false -> |wire|::ReadU32Result { status: callable_identity.status, value: 0u32 },
-                true -> |wire|::read_u32(reader, bytes)
-            };
-            let owner_package: ReadOptionalPackageResult = match owner_path.status == |codec|::CODEC_OK {
-                false -> ReadOptionalPackageResult { status: owner_path.status, present: false, start: 0u64 },
-                true -> read_optional_nonzero_package(reader, bytes)
-            };
-            let in_scope: |wire|::ReadBoolResult = match owner_package.status == |codec|::CODEC_OK {
-                false -> |wire|::ReadBoolResult { status: owner_package.status, value: false },
-                true -> |wire|::read_bool(reader, bytes)
-            };
-            let authored_identity: |wire|::ReadU32Result = match in_scope.status == |codec|::CODEC_OK {
-                false -> |wire|::ReadU32Result { status: in_scope.status, value: 0u32 },
-                true -> |wire|::read_u32(reader, bytes)
-            };
-            let storage_tag: |wire|::ReadU8Result = match authored_identity.status == |codec|::CODEC_OK {
-                false -> |wire|::ReadU8Result { status: authored_identity.status, value: 0u8 },
-                true -> read_task_storage(reader, bytes)
-            };
-            match storage_tag.status == |codec|::CODEC_OK {
-                false -> ReadTaskOriginResult {
-                        status: storage_tag.status,
-                        origin_tag: 0u8,
-                        storage_tag: 0u8
-                    },
+        status != |codec|::CODEC_OK -> ReadTaskOriginResult { status: status, .. },
+        origin_tag == TASK_ORIGIN_RUNTIME -> {
+            let start_operation: u8 = read_u8_if_ok(@mutable status, reader, bytes);
+            fail_if_ok(@mutable status, start_operation != TASK_START_START && start_operation != TASK_START_TRY_START, |codec|::CODEC_ERR_INVALID_TAG);
+            let callable_identity: u32 = read_u32_if_ok(@mutable status, reader, bytes);
+            let owner_path: u32 = read_u32_if_ok(@mutable status, reader, bytes);
+            let owner_package: ReadOptionalPackageResult = read_optional_package_if_ok(@mutable status, reader, bytes);
+            let in_scope: bool8 = read_bool_if_ok(@mutable status, reader, bytes);
+            let authored_identity: u32 = read_u32_if_ok(@mutable status, reader, bytes);
+            let storage_tag: u8 = read_task_storage_if_ok(@mutable status, reader, bytes);
+            match status == |codec|::CODEC_OK {
+                false -> ReadTaskOriginResult { status: status, .. },
                 true -> ReadTaskOriginResult {
                         status: |codec|::CODEC_OK,
                         origin_tag: TASK_ORIGIN_RUNTIME,
-                        storage_tag: storage_tag.value
+                        storage_tag: storage_tag
                     }
             }
         },
-        origin_tag.value == TASK_ORIGIN_CALLER -> {
-            let preparation_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-            let entry_machine_id: |wire|::ReadU64Result = match preparation_id.status == |codec|::CODEC_OK {
-                false -> |wire|::ReadU64Result { status: preparation_id.status, value: 0u64 },
-                true -> |wire|::read_id(reader, bytes)
-            };
-            let storage_tag: |wire|::ReadU8Result = match entry_machine_id.status == |codec|::CODEC_OK {
-                false -> |wire|::ReadU8Result { status: entry_machine_id.status, value: 0u8 },
-                true -> read_task_storage(reader, bytes)
-            };
-            match storage_tag.status == |codec|::CODEC_OK {
-                false -> ReadTaskOriginResult {
-                        status: storage_tag.status,
-                        origin_tag: 0u8,
-                        storage_tag: 0u8
-                    },
+        origin_tag == TASK_ORIGIN_CALLER -> {
+            let preparation_id: u64 = read_id_if_ok(@mutable status, reader, bytes);
+            let entry_machine_id: u64 = read_id_if_ok(@mutable status, reader, bytes);
+            let storage_tag: u8 = read_task_storage_if_ok(@mutable status, reader, bytes);
+            match status == |codec|::CODEC_OK {
+                false -> ReadTaskOriginResult { status: status, .. },
                 true -> ReadTaskOriginResult {
                         status: |codec|::CODEC_OK,
                         origin_tag: TASK_ORIGIN_CALLER,
-                        storage_tag: storage_tag.value
+                        storage_tag: storage_tag
                     }
             }
         },
-        _ -> ReadTaskOriginResult {
-                status: |codec|::CODEC_ERR_INVALID_TAG,
-                origin_tag: 0u8,
-                storage_tag: 0u8
-            }
+        _ -> ReadTaskOriginResult { status: |codec|::CODEC_ERR_INVALID_TAG, .. }
     };
     outcome
 }
@@ -1740,7 +1721,7 @@ machine read_task_unresolved_calls(
     }
 
     machine scan_unresolved(
-        position: @mutable |wire|::WireReader,
+        reader: @mutable |wire|::WireReader,
         input: @[u8],
         unresolved_index: u64,
         unresolved_count: u64
@@ -1751,30 +1732,19 @@ machine read_task_unresolved_calls(
         let outcome: u8 = match unresolved_index == unresolved_count {
             true -> |codec|::CODEC_OK,
             false -> {
-                let state_index: |wire|::ReadU32Result = |wire|::read_u32(position, input);
-                match state_index.status == |codec|::CODEC_OK {
-                    false -> state_index.status,
-                    true -> {
-                        let statement_index: |wire|::ReadU32Result = |wire|::read_u32(position, input);
-                        match statement_index.status == |codec|::CODEC_OK {
-                            false -> statement_index.status,
-                            true -> {
-                                let call_ordinal: |wire|::ReadU32Result = |wire|::read_u32(position, input);
-                                match call_ordinal.status == |codec|::CODEC_OK {
-                                    false -> call_ordinal.status,
-                                    true -> {
-                                        let kind_tag: |wire|::ReadU8Result = |wire|::read_u8(position, input);
-                                        match {
-                                            kind_tag.status != |codec|::CODEC_OK -> kind_tag.status,
-                                            kind_tag.value != TASK_UNRESOLVED_TARGET && kind_tag.value != TASK_UNRESOLVED_NON_CHECKED_SUPPLY ->
-                                                |codec|::CODEC_ERR_INVALID_TAG,
-                                            _ -> scan_unresolved(position, input, unresolved_index + 1u64, unresolved_count)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                mutable status: u8 = |codec|::CODEC_OK;
+                let state_index: u32 = read_u32_if_ok(@mutable status, reader, input);
+                let statement_index: u32 = read_u32_if_ok(@mutable status, reader, input);
+                let call_ordinal: u32 = read_u32_if_ok(@mutable status, reader, input);
+                let kind_tag: u8 = read_u8_if_ok(@mutable status, reader, input);
+                fail_if_ok(
+                    @mutable status,
+                    kind_tag != TASK_UNRESOLVED_TARGET && kind_tag != TASK_UNRESOLVED_NON_CHECKED_SUPPLY,
+                    |codec|::CODEC_ERR_INVALID_TAG
+                );
+                match status == |codec|::CODEC_OK {
+                    false -> status,
+                    true -> scan_unresolved(reader, input, unresolved_index + 1u64, unresolved_count)
                 }
             }
         };
@@ -1786,34 +1756,32 @@ machine read_task_frame(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) -> ReadTaskIdentityResult {
-    let frame_identity: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
-    let callable_identity: |wire|::ReadU32Result = match frame_identity.status == |codec|::CODEC_OK {
-        false -> |wire|::ReadU32Result { status: frame_identity.status, value: 0u32 },
-        true -> |wire|::read_u32(reader, bytes)
+    mutable status: u8 = |codec|::CODEC_OK;
+    let frame_identity: u64 = read_u64_if_ok(@mutable status, reader, bytes);
+    let callable_identity: u32 = read_u32_if_ok(@mutable status, reader, bytes);
+    let entry_index: u32 = read_u32_if_ok(@mutable status, reader, bytes);
+    let may_suspend: bool8 = read_bool_if_ok(@mutable status, reader, bytes);
+    match status == |codec|::CODEC_OK {
+        true -> {
+            status = read_task_frame_states(reader, bytes);
+        },
+        false -> {}
     };
-    let entry_index: |wire|::ReadU32Result = match callable_identity.status == |codec|::CODEC_OK {
-        false -> |wire|::ReadU32Result { status: callable_identity.status, value: 0u32 },
-        true -> |wire|::read_u32(reader, bytes)
+    match status == |codec|::CODEC_OK {
+        true -> {
+            status = read_task_frame_calls(reader, bytes);
+        },
+        false -> {}
     };
-    let may_suspend: |wire|::ReadBoolResult = match entry_index.status == |codec|::CODEC_OK {
-        false -> |wire|::ReadBoolResult { status: entry_index.status, value: false },
-        true -> |wire|::read_bool(reader, bytes)
+    match status == |codec|::CODEC_OK {
+        true -> {
+            status = read_task_unresolved_calls(reader, bytes);
+        },
+        false -> {}
     };
-    let states_status: u8 = match may_suspend.status == |codec|::CODEC_OK {
-        false -> may_suspend.status,
-        true -> read_task_frame_states(reader, bytes)
-    };
-    let calls_status: u8 = match states_status == |codec|::CODEC_OK {
-        false -> states_status,
-        true -> read_task_frame_calls(reader, bytes)
-    };
-    let unresolved_status: u8 = match calls_status == |codec|::CODEC_OK {
-        false -> calls_status,
-        true -> read_task_unresolved_calls(reader, bytes)
-    };
-    transition unresolved_status == |codec|::CODEC_OK {
-        false -> ReadTaskIdentityResult { status: unresolved_status, identity: 0u64 },
-        true -> ReadTaskIdentityResult { status: |codec|::CODEC_OK, identity: frame_identity.value }
+    transition status == |codec|::CODEC_OK {
+        false -> ReadTaskIdentityResult { status: status, identity: 0u64 },
+        true -> ReadTaskIdentityResult { status: |codec|::CODEC_OK, identity: frame_identity }
     }
 }
 
@@ -1870,7 +1838,7 @@ machine read_task_live_carry_list(
     }
 
     machine scan_live_carries(
-        position: @mutable |wire|::WireReader,
+        reader: @mutable |wire|::WireReader,
         input: @[u8],
         carry_index: u64,
         carry_count: u64
@@ -1881,29 +1849,20 @@ machine read_task_live_carry_list(
         let outcome: u8 = match carry_index == carry_count {
             true -> |codec|::CODEC_OK,
             false -> {
-                let place_result: |wire|::ReadU64Result = |wire|::read_u64(position, input);
-                match place_result.status == |codec|::CODEC_OK {
-                    false -> place_result.status,
+                mutable status: u8 = |codec|::CODEC_OK;
+                let place: u64 = read_u64_if_ok(@mutable status, reader, input);
+                let value_type: u64 = read_u64_if_ok(@mutable status, reader, input);
+                let storage_tag: u8 = read_u8_if_ok(@mutable status, reader, input);
+                fail_if_ok(@mutable status, storage_tag < TASK_CARRY_PERSISTENT || storage_tag > TASK_CARRY_CALL_ARGUMENT, |codec|::CODEC_ERR_INVALID_TAG);
+                match status == |codec|::CODEC_OK {
                     true -> {
-                        let value_type_result: |wire|::ReadU64Result = |wire|::read_u64(position, input);
-                        match value_type_result.status == |codec|::CODEC_OK {
-                            false -> value_type_result.status,
-                            true -> {
-                                let storage_tag: |wire|::ReadU8Result = |wire|::read_u8(position, input);
-                                match {
-                                    storage_tag.status != |codec|::CODEC_OK -> storage_tag.status,
-                                    storage_tag.value < TASK_CARRY_PERSISTENT || storage_tag.value > TASK_CARRY_CALL_ARGUMENT -> |codec|::CODEC_ERR_INVALID_TAG,
-                                    _ -> {
-                                        let claims_status: u8 = read_strictly_increasing_u64_list(position, input);
-                                        match claims_status == |codec|::CODEC_OK {
-                                            false -> claims_status,
-                                            true -> scan_live_carries(position, input, carry_index + 1u64, carry_count)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                        status = read_strictly_increasing_u64_list(reader, input);
+                    },
+                    false -> {}
+                };
+                match status == |codec|::CODEC_OK {
+                    false -> status,
+                    true -> scan_live_carries(reader, input, carry_index + 1u64, carry_count)
                 }
             }
         };
@@ -1964,93 +1923,47 @@ machine read_task_activation_demand_row(
     bytes: @[u8],
     row: @mutable TaskActivationDemandRow
 ) -> u8 {
-    let start_offset: u64 = reader.offset;
+    row.start = reader.offset;
     let origin_result: ReadTaskOriginResult = read_task_activation_origin(reader, bytes);
-    let report_fingerprint: |wire|::ReadU64Result = match origin_result.status == |codec|::CODEC_OK {
-        false -> |wire|::ReadU64Result { status: origin_result.status, value: 0u64 },
-        true -> |wire|::read_u64(reader, bytes)
-    };
-    let machine_callable_identity: |wire|::ReadU32Result = match report_fingerprint.status == |codec|::CODEC_OK {
-        false -> |wire|::ReadU32Result { status: report_fingerprint.status, value: 0u32 },
-        true -> |wire|::read_u32(reader, bytes)
-    };
-    let entry_index: |wire|::ReadU32Result = match machine_callable_identity.status == |codec|::CODEC_OK {
-        false -> |wire|::ReadU32Result { status: machine_callable_identity.status, value: 0u32 },
-        true -> |wire|::read_u32(reader, bytes)
-    };
-    let entry_fingerprint: |wire|::ReadU64Result = match entry_index.status == |codec|::CODEC_OK {
-        false -> |wire|::ReadU64Result { status: entry_index.status, value: 0u64 },
-        true -> |wire|::read_u64(reader, bytes)
-    };
-    let contract_fingerprint: |wire|::ReadU64Result = match entry_fingerprint.status == |codec|::CODEC_OK {
-        false -> |wire|::ReadU64Result { status: entry_fingerprint.status, value: 0u64 },
-        true -> |wire|::read_u64(reader, bytes)
-    };
-    let specialization_commitment: ReadDigestResult = match contract_fingerprint.status == |codec|::CODEC_OK {
-        false -> ReadDigestResult {
-                status: contract_fingerprint.status,
-                start: 0u64,
-                is_all_zero: false
-            },
-        true -> read_digest(reader, bytes)
-    };
-    let specialization_fingerprint: |wire|::ReadU64Result = match specialization_commitment.status == |codec|::CODEC_OK {
-        false -> |wire|::ReadU64Result { status: specialization_commitment.status, value: 0u64 },
-        true -> |wire|::read_u64(reader, bytes)
-    };
-    let may_suspend: |wire|::ReadBoolResult = match specialization_fingerprint.status == |codec|::CODEC_OK {
-        false -> |wire|::ReadBoolResult { status: specialization_fingerprint.status, value: false },
-        true -> |wire|::read_bool(reader, bytes)
-    };
-    let may_block: |wire|::ReadBoolResult = match may_suspend.status == |codec|::CODEC_OK {
-        false -> |wire|::ReadBoolResult { status: may_suspend.status, value: false },
-        true -> |wire|::read_bool(reader, bytes)
-    };
-    let cancellation_required: |wire|::ReadBoolResult = match may_block.status == |codec|::CODEC_OK {
-        false -> |wire|::ReadBoolResult { status: may_block.status, value: false },
-        true -> |wire|::read_bool(reader, bytes)
-    };
-    let signature_arguments: ReadCountResult = match cancellation_required.status == |codec|::CODEC_OK {
-        false -> ReadCountResult { status: cancellation_required.status, count: 0u64 },
+    mutable status: u8 = origin_result.status;
+    row.origin_tag = origin_result.origin_tag;
+    row.storage_tag = origin_result.storage_tag;
+    row.report_fingerprint = read_u64_if_ok(@mutable status, reader, bytes);
+    row.machine_callable_identity = read_u32_if_ok(@mutable status, reader, bytes);
+    row.entry = read_u32_if_ok(@mutable status, reader, bytes);
+    let entry_fingerprint: u64 = read_u64_if_ok(@mutable status, reader, bytes);
+    let contract_fingerprint: u64 = read_u64_if_ok(@mutable status, reader, bytes);
+    let specialization_commitment: ReadDigestResult = read_digest_if_ok(@mutable status, reader, bytes);
+    let specialization_fingerprint: u64 = read_u64_if_ok(@mutable status, reader, bytes);
+    row.may_suspend = read_bool_if_ok(@mutable status, reader, bytes);
+    row.may_block = read_bool_if_ok(@mutable status, reader, bytes);
+    row.cancellation_required = read_bool_if_ok(@mutable status, reader, bytes);
+    let signature_arguments: ReadCountResult = match status == |codec|::CODEC_OK {
+        false -> ReadCountResult { status: status, count: 0u64 },
         true -> read_task_signature_arguments(reader, bytes)
     };
-    let signature_outcome_status: u8 = match signature_arguments.status == |codec|::CODEC_OK {
-        false -> signature_arguments.status,
-        true -> read_task_signature_value(reader, bytes)
+    status = signature_arguments.status;
+    match status == |codec|::CODEC_OK {
+        true -> {
+            status = read_task_signature_value(reader, bytes);
+        },
+        false -> {}
     };
-    let root_frame: |wire|::ReadU64Result = match signature_outcome_status == |codec|::CODEC_OK {
-        false -> |wire|::ReadU64Result { status: signature_outcome_status, value: 0u64 },
-        true -> |wire|::read_u64(reader, bytes)
-    };
-    let frames_result: ReadCountResult = match root_frame.status == |codec|::CODEC_OK {
-        false -> ReadCountResult { status: root_frame.status, count: 0u64 },
+    row.root_frame = read_u64_if_ok(@mutable status, reader, bytes);
+    let frames_result: ReadCountResult = match status == |codec|::CODEC_OK {
+        false -> ReadCountResult { status: status, count: 0u64 },
         true -> read_task_frames_list(reader, bytes)
     };
-    let crossings_result: ReadCountResult = match frames_result.status == |codec|::CODEC_OK {
-        false -> ReadCountResult { status: frames_result.status, count: 0u64 },
+    status = frames_result.status;
+    let crossings_result: ReadCountResult = match status == |codec|::CODEC_OK {
+        false -> ReadCountResult { status: status, count: 0u64 },
         true -> read_task_crossings_list(reader, bytes)
     };
-    let outcome: u8 = match crossings_result.status == |codec|::CODEC_OK {
-        false -> crossings_result.status,
-        true -> {
-            row.start = start_offset;
-            row.end = reader.offset;
-            row.origin_tag = origin_result.origin_tag;
-            row.storage_tag = origin_result.storage_tag;
-            row.report_fingerprint = report_fingerprint.value;
-            row.machine_callable_identity = machine_callable_identity.value;
-            row.entry = entry_index.value;
-            row.may_suspend = may_suspend.value;
-            row.may_block = may_block.value;
-            row.cancellation_required = cancellation_required.value;
-            row.signature_argument_count = signature_arguments.count;
-            row.root_frame = root_frame.value;
-            row.frame_count = frames_result.count;
-            row.crossing_count = crossings_result.count;
-            |codec|::CODEC_OK
-        }
-    };
-    outcome
+    row.end = reader.offset;
+    row.signature_argument_count = signature_arguments.count;
+    row.frame_count = frames_result.count;
+    row.crossing_count = crossings_result.count;
+    crossings_result.status
 }
 
 machine decode_task_activation_demands_stream(
@@ -2061,25 +1974,13 @@ machine decode_task_activation_demands_stream(
 ) -> ReadTaskTotalsResult {
     let count_result: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
     transition {
-        count_result.status != |codec|::CODEC_OK ->
-            ReadTaskTotalsResult {
-                status: count_result.status,
-                demand_count: 0u64,
-                total_frames: 0u64,
-                total_crossings: 0u64
-            },
-        record_rows && count_result.value > out_rows.length ->
-            ReadTaskTotalsResult {
-                status: |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
-                demand_count: 0u64,
-                total_frames: 0u64,
-                total_crossings: 0u64
-            },
+        count_result.status != |codec|::CODEC_OK -> ReadTaskTotalsResult { status: count_result.status, .. },
+        record_rows && count_result.value > out_rows.length -> ReadTaskTotalsResult { status: |codec|::CODEC_ERR_COLLECTION_TOO_LONG, .. },
         _ -> scan_task_demands(reader, bytes, record_rows, out_rows, 0u64, count_result.value, 0u64, 0u32, 0u32, 0u64, 0u64)
     }
 
     machine scan_task_demands(
-        position: @mutable |wire|::WireReader,
+        reader: @mutable |wire|::WireReader,
         input: @[u8],
         should_record: bool8,
         destination: @mutable [TaskActivationDemandRow],
@@ -2104,36 +2005,15 @@ machine decode_task_activation_demands_stream(
                 },
             false -> {
                 mutable parsed_row: TaskActivationDemandRow;
-                let row_status: u8 = read_task_activation_demand_row(position, input, @mutable parsed_row);
+                let row_status: u8 = read_task_activation_demand_row(reader, input, @mutable parsed_row);
                 match {
-                    row_status != |codec|::CODEC_OK ->
-                        ReadTaskTotalsResult {
-                            status: row_status,
-                            demand_count: 0u64,
-                            total_frames: 0u64,
-                            total_crossings: 0u64
-                        },
+                    row_status != |codec|::CODEC_OK -> ReadTaskTotalsResult { status: row_status, .. },
                     row_index > 0u64 && !task_demand_key_strictly_greater(previous_fingerprint, previous_machine, previous_entry, parsed_row.report_fingerprint, parsed_row.machine_callable_identity, parsed_row.entry) ->
-                        ReadTaskTotalsResult {
-                            status: |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
-                            demand_count: 0u64,
-                            total_frames: 0u64,
-                            total_crossings: 0u64
-                        },
+                        ReadTaskTotalsResult { status: |codec|::CODEC_ERR_NON_CANONICAL_ORDER, .. },
                     parsed_row.frame_count > 18446744073709551615u64 - accumulated_frames ->
-                        ReadTaskTotalsResult {
-                            status: |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
-                            demand_count: 0u64,
-                            total_frames: 0u64,
-                            total_crossings: 0u64
-                        },
+                        ReadTaskTotalsResult { status: |codec|::CODEC_ERR_COLLECTION_TOO_LONG, .. },
                     parsed_row.crossing_count > 18446744073709551615u64 - accumulated_crossings ->
-                        ReadTaskTotalsResult {
-                            status: |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
-                            demand_count: 0u64,
-                            total_frames: 0u64,
-                            total_crossings: 0u64
-                        },
+                        ReadTaskTotalsResult { status: |codec|::CODEC_ERR_COLLECTION_TOO_LONG, .. },
                     _ -> {
                         match should_record && row_index < destination.length {
                             true -> {
@@ -2142,7 +2022,7 @@ machine decode_task_activation_demands_stream(
                             false -> {}
                         };
                         scan_task_demands(
-                            position,
+                            reader,
                             input,
                             should_record,
                             destination,
@@ -2178,13 +2058,7 @@ public machine decode_task_activation_demands(
                 crossing_count: totals.total_crossings,
                 next: reader.offset
             },
-        false -> TaskActivationCatalogResult {
-                status: totals.status,
-                demand_count: 0u64,
-                frame_count: 0u64,
-                crossing_count: 0u64,
-                next: offset
-            }
+        false -> TaskActivationCatalogResult { status: totals.status, next: offset, .. }
     }
 }
 
@@ -2280,7 +2154,7 @@ machine decode_package_openings_stream(
     outcome
 
     machine scan_openings(
-        position: @mutable |wire|::WireReader,
+        reader: @mutable |wire|::WireReader,
         input: @[u8],
         should_record: bool8,
         destination: @mutable [PackageOpeningRow],
@@ -2293,55 +2167,38 @@ machine decode_package_openings_stream(
         let outcome: u8 = match opening_index == opening_count {
             true -> |codec|::CODEC_OK,
             false -> {
-                let start_offset: u64 = position.offset;
-                let machine_id: |wire|::ReadU64Result = |wire|::read_id(position, input);
-                let record_id: |wire|::ReadU64Result = match machine_id.status == |codec|::CODEC_OK {
-                    false -> |wire|::ReadU64Result { status: machine_id.status, value: 0u64 },
-                    true -> |wire|::read_id(position, input)
+                mutable status: u8 = |codec|::CODEC_OK;
+                let start_offset: u64 = reader.offset;
+                let machine_id: u64 = read_id_if_ok(@mutable status, reader, input);
+                let record_id: u64 = read_id_if_ok(@mutable status, reader, input);
+                let subject_place: u64 = read_id_if_ok(@mutable status, reader, input);
+                let access_tag: u8 = read_u8_if_ok(@mutable status, reader, input);
+                fail_if_ok(@mutable status, access_tag < ACCESS_OWNED || access_tag > ACCESS_WRITE_ONLY_BORROW, |codec|::CODEC_ERR_INVALID_TAG);
+                let path_result: ReadCountResult = match status == |codec|::CODEC_OK {
+                    false -> ReadCountResult { status: status, count: 0u64 },
+                    true -> read_operand_structural_path(reader, input)
                 };
-                let subject_place: |wire|::ReadU64Result = match record_id.status == |codec|::CODEC_OK {
-                    false -> |wire|::ReadU64Result { status: record_id.status, value: 0u64 },
-                    true -> |wire|::read_id(position, input)
-                };
-                let access_tag: |wire|::ReadU8Result = match subject_place.status == |codec|::CODEC_OK {
-                    false -> |wire|::ReadU8Result { status: subject_place.status, value: 0u8 },
-                    true -> |wire|::read_u8(position, input)
-                };
-                let access_status: u8 = match access_tag.status != |codec|::CODEC_OK {
-                    true -> access_tag.status,
-                    false ->
-                        match access_tag.value >= ACCESS_OWNED && access_tag.value <= ACCESS_WRITE_ONLY_BORROW {
-                            true -> |codec|::CODEC_OK,
-                            false -> |codec|::CODEC_ERR_INVALID_TAG
-                        }
-                };
-                let path_result: ReadCountResult = match access_status == |codec|::CODEC_OK {
-                    false -> ReadCountResult { status: access_status, count: 0u64 },
-                    true -> read_operand_structural_path(position, input)
-                };
-                let witnesses: ReadCountResult = match path_result.status == |codec|::CODEC_OK {
-                    false -> ReadCountResult { status: path_result.status, count: 0u64 },
-                    true -> skip_ids(position, input)
-                };
-                match witnesses.status == |codec|::CODEC_OK {
-                    false -> witnesses.status,
+                status = path_result.status;
+                let witness_count: u64 = skip_ids_if_ok(@mutable status, reader, input);
+                match status == |codec|::CODEC_OK {
+                    false -> status,
                     true -> {
                         match should_record && opening_index < destination.length {
                             true -> {
                                 destination[opening_index] = PackageOpeningRow {
                                     start: start_offset,
-                                    end: position.offset,
-                                    machine_id: machine_id.value,
-                                    record_type: record_id.value,
-                                    subject_place: subject_place.value,
-                                    subject_access: access_tag.value,
+                                    end: reader.offset,
+                                    machine_id: machine_id,
+                                    record_type: record_id,
+                                    subject_place: subject_place,
+                                    subject_access: access_tag,
                                     subject_path_length: path_result.count,
-                                    witness_count: witnesses.count
+                                    witness_count: witness_count
                                 };
                             },
                             false -> {}
                         };
-                        scan_openings(position, input, should_record, destination, opening_index + 1u64, opening_count)
+                        scan_openings(reader, input, should_record, destination, opening_index + 1u64, opening_count)
                     }
                 }
             }
@@ -2355,82 +2212,33 @@ machine read_package_site_row(
     bytes: @[u8],
     row: @mutable PackageSiteRow
 ) -> u8 {
-    let start_offset: u64 = reader.offset;
-    let machine_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-    let outcome: u8 = match machine_id.status == |codec|::CODEC_OK {
-        false -> machine_id.status,
-        true -> {
-            let operation_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-            match operation_id.status == |codec|::CODEC_OK {
-                false -> operation_id.status,
-                true -> {
-                    let event_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-                    match {
-                        event_tag.status != |codec|::CODEC_OK -> event_tag.status,
-                        event_tag.value == PACKAGE_EVENT_CONSTRUCT -> {
-                            let witnesses: ReadCountResult = skip_ids(reader, bytes);
-                            match witnesses.status == |codec|::CODEC_OK {
-                                false -> witnesses.status,
-                                true -> {
-                                    row.start = start_offset;
-                                    row.end = reader.offset;
-                                    row.machine_id = machine_id.value;
-                                    row.operation_id = operation_id.value;
-                                    row.event_tag = PACKAGE_EVENT_CONSTRUCT;
-                                    row.opening_ordinal = 0u32;
-                                    row.field_id = 0u64;
-                                    row.witness_count = witnesses.count;
-                                    |codec|::CODEC_OK
-                                }
-                            }
-                        },
-                        event_tag.value == PACKAGE_EVENT_PROJECT || event_tag.value == PACKAGE_EVENT_STORE -> {
-                            let opening_ordinal: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
-                            match opening_ordinal.status == |codec|::CODEC_OK {
-                                false -> opening_ordinal.status,
-                                true -> {
-                                    let field_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-                                    match field_id.status == |codec|::CODEC_OK {
-                                        false -> field_id.status,
-                                        true -> {
-                                            row.start = start_offset;
-                                            row.end = reader.offset;
-                                            row.machine_id = machine_id.value;
-                                            row.operation_id = operation_id.value;
-                                            row.event_tag = event_tag.value;
-                                            row.opening_ordinal = opening_ordinal.value;
-                                            row.field_id = field_id.value;
-                                            row.witness_count = 0u64;
-                                            |codec|::CODEC_OK
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                        event_tag.value == PACKAGE_EVENT_INVOKE -> {
-                            let opening_ordinal: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
-                            match opening_ordinal.status == |codec|::CODEC_OK {
-                                false -> opening_ordinal.status,
-                                true -> {
-                                    row.start = start_offset;
-                                    row.end = reader.offset;
-                                    row.machine_id = machine_id.value;
-                                    row.operation_id = operation_id.value;
-                                    row.event_tag = PACKAGE_EVENT_INVOKE;
-                                    row.opening_ordinal = opening_ordinal.value;
-                                    row.field_id = 0u64;
-                                    row.witness_count = 0u64;
-                                    |codec|::CODEC_OK
-                                }
-                            }
-                        },
-                        _ -> |codec|::CODEC_ERR_INVALID_TAG
-                    }
-                }
-            }
+    mutable status: u8 = |codec|::CODEC_OK;
+    row.start = reader.offset;
+    row.machine_id = read_id_if_ok(@mutable status, reader, bytes);
+    row.operation_id = read_id_if_ok(@mutable status, reader, bytes);
+    let event_tag: u8 = read_u8_if_ok(@mutable status, reader, bytes);
+    row.event_tag = event_tag;
+    row.opening_ordinal = 0u32;
+    row.field_id = 0u64;
+    row.witness_count = 0u64;
+    match {
+        status != |codec|::CODEC_OK -> {},
+        event_tag == PACKAGE_EVENT_CONSTRUCT -> {
+            row.witness_count = skip_ids_if_ok(@mutable status, reader, bytes);
+        },
+        event_tag == PACKAGE_EVENT_PROJECT || event_tag == PACKAGE_EVENT_STORE -> {
+            row.opening_ordinal = read_u32_if_ok(@mutable status, reader, bytes);
+            row.field_id = read_id_if_ok(@mutable status, reader, bytes);
+        },
+        event_tag == PACKAGE_EVENT_INVOKE -> {
+            row.opening_ordinal = read_u32_if_ok(@mutable status, reader, bytes);
+        },
+        _ -> {
+            status = |codec|::CODEC_ERR_INVALID_TAG;
         }
     };
-    outcome
+    row.end = reader.offset;
+    status
 }
 
 machine decode_package_sites_stream(
@@ -2501,49 +2309,25 @@ machine decode_package_catalog_stream(
 ) -> PackageCatalogResult {
     let start_offset: u64 = reader.offset;
     let schemas_result: ReadCountResult = decode_package_schemas_stream(reader, bytes, record_rows, out_schemas);
-    let outcome: PackageCatalogResult = match schemas_result.status == |codec|::CODEC_OK {
-        false -> PackageCatalogResult {
-                status: schemas_result.status,
-                schema_count: 0u64,
-                opening_count: 0u64,
-                site_count: 0u64,
-                next: start_offset
-            },
-        true -> {
-            let openings_result: ReadCountResult = decode_package_openings_stream(reader, bytes, record_rows, out_openings);
-            match openings_result.status == |codec|::CODEC_OK {
-                false -> PackageCatalogResult {
-                        status: openings_result.status,
-                        schema_count: 0u64,
-                        opening_count: 0u64,
-                        site_count: 0u64,
-                        next: start_offset
-                    },
-                true -> {
-                    let sites_result: ReadCountResult = decode_package_sites_stream(reader, bytes, record_rows, out_sites);
-                    match sites_result.status == |codec|::CODEC_OK {
-                        false ->
-                            PackageCatalogResult {
-                                status: sites_result.status,
-                                schema_count: 0u64,
-                                opening_count: 0u64,
-                                site_count: 0u64,
-                                next: start_offset
-                            },
-                        true ->
-                            PackageCatalogResult {
-                                status: |codec|::CODEC_OK,
-                                schema_count: schemas_result.count,
-                                opening_count: openings_result.count,
-                                site_count: sites_result.count,
-                                next: reader.offset
-                            }
-                    }
-                }
-            }
-        }
+    let openings_result: ReadCountResult = match schemas_result.status == |codec|::CODEC_OK {
+        false -> ReadCountResult { status: schemas_result.status, count: 0u64 },
+        true -> decode_package_openings_stream(reader, bytes, record_rows, out_openings)
     };
-    outcome
+    let sites_result: ReadCountResult = match openings_result.status == |codec|::CODEC_OK {
+        false -> ReadCountResult { status: openings_result.status, count: 0u64 },
+        true -> decode_package_sites_stream(reader, bytes, record_rows, out_sites)
+    };
+    transition sites_result.status == |codec|::CODEC_OK {
+        false -> PackageCatalogResult { status: sites_result.status, next: start_offset, .. },
+        true ->
+            PackageCatalogResult {
+                status: |codec|::CODEC_OK,
+                schema_count: schemas_result.count,
+                opening_count: openings_result.count,
+                site_count: sites_result.count,
+                next: reader.offset
+            }
+    }
 }
 
 public machine decode_package_catalog(
@@ -2557,13 +2341,7 @@ public machine decode_package_catalog(
     let decoded: PackageCatalogResult = decode_package_catalog_stream(@mutable reader, bytes, true, out_schemas, out_openings, out_sites);
     transition decoded.status == |codec|::CODEC_OK {
         true -> decoded,
-        false -> PackageCatalogResult {
-                status: decoded.status,
-                schema_count: 0u64,
-                opening_count: 0u64,
-                site_count: 0u64,
-                next: offset
-            }
+        false -> PackageCatalogResult { status: decoded.status, next: offset, .. }
     }
 }
 
@@ -2674,21 +2452,7 @@ machine failed_tail_catalogs(
     status: u8,
     offset: u64
 ) -> TailApplicationCatalogsResult {
-    TailApplicationCatalogsResult {
-        status: status,
-        boundary_demand_count: 0u64,
-        callback_application_count: 0u64,
-        installed_interrupt_count: 0u64,
-        single_installation_machine: 0u64,
-        single_installation_operation: 0u64,
-        boundary_candidate_count: 0u64,
-        task_activation_demand_count: 0u64,
-        package_schema_count: 0u64,
-        package_opening_count: 0u64,
-        package_site_count: 0u64,
-        assembly_linear_disposal_count: 0u64,
-        next: offset
-    }
+    TailApplicationCatalogsResult { status: status, next: offset, .. }
 }
 
 public machine decode_tail_application_catalogs(
