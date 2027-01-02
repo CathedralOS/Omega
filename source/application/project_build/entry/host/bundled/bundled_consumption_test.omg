@@ -506,3 +506,59 @@ public machine test_build_helpers_share_the_pinned_product_source_set(
         }
     };
 }
+
+public machine test_product_union_authenticates_compiler_namespace_and_refuses_tampering(
+    work: @mutable |consumed|::Workspace
+)
+    satisfies BundledConsumptionTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let rows: [|member|::Entry; 4] = inventory();
+    // Installed `{omega}/compiler/compiler.omg` (optional library slot 45)
+    // and `{omega}/compiler/psi.omg` (optional library slot 41) carry the
+    // `compiler/` toolchain namespace rather than `language/core/`.
+    let compiler_slot: u64 = |prelude|::PRELUDE_UNIT_COUNT + 45;
+    let psi_slot: u64 = |prelude|::PRELUDE_UNIT_COUNT + 41;
+    let compiler_name: @[u8] = |imports|::unit_path(compiler_slot);
+    let compiler_text: @[u8] = |imports|::unit_source(compiler_slot);
+    let psi_name: @[u8] = |imports|::unit_path(psi_slot);
+    let psi_text: @[u8] = |imports|::unit_source(psi_slot);
+    mutable pool: [u8; 65536];
+    mutable files: [|custody|::SourceFile; 3];
+    files[0] = product(0, 0, 5);
+    files[1].source_id.index = 1;
+    files[1].origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
+    files[1].dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
+    files[1].resolution_stratum = |custody|::STRATUM_BASE;
+    files[1].path = |custody|::TextSpan { start: 8, len: compiler_name.length };
+    let first: u64 = 8 +| compiler_name.length;
+    files[1].source = |custody|::TextSpan { start: first, len: compiler_text.length };
+    let second_name: u64 = first +| compiler_text.length;
+    let second_body: u64 = second_name +| psi_name.length;
+    files[2].source_id.index = 2;
+    files[2].origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
+    files[2].dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
+    files[2].resolution_stratum = |custody|::STRATUM_BASE;
+    files[2].path = |custody|::TextSpan { start: second_name, len: psi_name.length };
+    files[2].source = |custody|::TextSpan { start: second_body, len: psi_text.length };
+    check(copy("z.omg//z", @mutable pool[..]) && copy(compiler_name, @mutable pool[8..]));
+    match first < pool.length && second_name < pool.length && second_body < pool.length && compiler_text.length != 0 && psi_text.length != 0 {
+        false -> check(false),
+        true -> {
+            check(copy(compiler_text, @mutable pool[first..]));
+            check(copy(psi_name, @mutable pool[second_name..]));
+            check(copy(psi_text, @mutable pool[second_body..]));
+            check(start_union(work));
+            check(|consumed|::absorb(@files[..], @pool[..], work));
+            check(|consumed|::absorb(@files[..], @pool[..], work));
+            check(work.toolchain_files == |prelude|::PRELUDE_UNIT_COUNT + 2 && work.product_files == 1);
+            check(|consumed|::finish(extended(), @rows[..], work) in |consumed|::Seed::Captured);
+            // Negative twin: tampering with a byte in `compiler/compiler.omg` fails closed.
+            check(start_union(work));
+            pool[first] = 0;
+            check(!|consumed|::absorb(@files[..], @pool[..], work));
+            check(|consumed|::finish(extended(), @rows[..], work) in |consumed|::Seed::Invalid);
+        }
+    };
+}
