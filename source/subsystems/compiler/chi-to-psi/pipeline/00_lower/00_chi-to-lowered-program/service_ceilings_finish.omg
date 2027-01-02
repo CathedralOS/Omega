@@ -10,7 +10,24 @@ use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {lowered_program_names}/lowered_types.omg as frozen;
 use {lowered_program_names}/publication_facts.omg as publication;
 use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/page_run_pool.omg;
 use {system}/virtual_memory/virtual_memory.omg;
+
+public const SERVICE_CEILINGS_PAGE_POOL_CAP_BYTES: u64 = 4194304u64;
+public const SERVICE_CEILINGS_HIGH_WATER_TRIM_BYTES: u64 = 65536u64;
+
+machine recycle_or_trim_buffer<Item [copy]>(
+    pool: @mutable |page_run_pool|::PageRunPool,
+    buffer: |dynamic_buffer|::DynamicBuffer<Item>
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let backing_bytes: u64 = |dynamic_buffer|::capacity::<Item>(@buffer) *| size_of::<Item>();
+    match backing_bytes > SERVICE_CEILINGS_HIGH_WATER_TRIM_BYTES {
+        true -> |dynamic_buffer|::release::<Item>(move buffer),
+        false -> |page_run_pool|::recycle_dynamic_buffer::<Item>(pool, move buffer)
+    };
+}
 
 data CallsMeta [copy] {
     boundary_used: u64;
@@ -48,6 +65,7 @@ data DynamicCallsPartBCreate {
 // These are indexed tables, not append buffers. Reserving capacity alone
 // leaves every slice empty, including the mandatory offsets[0] sentinel.
 machine dynamic_calls_part_a_step2(
+    pool: @mutable |page_run_pool|::PageRunPool,
     machines: |dynamic_buffer|::DynamicBuffer<|reach|::MachineReachInput>,
     offsets: |dynamic_buffer|::DynamicBuffer<u32>,
     targets: |dynamic_buffer|::DynamicBuffer<u32>,
@@ -56,20 +74,20 @@ machine dynamic_calls_part_a_step2(
 ) -> DynamicCallsPartACreate
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: DynamicCallsPartACreate = match |dynamic_buffer|::allocate_zeroed::<|reach|::BoundaryReachInput>(req_n) {
+    let outcome: DynamicCallsPartACreate = match |page_run_pool|::acquire_dynamic_buffer_zeroed::<|reach|::BoundaryReachInput>(pool, req_n) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
-            |dynamic_buffer|::release::<u32>(move targets);
-            |dynamic_buffer|::release::<u32>(move offsets);
-            |dynamic_buffer|::release::<|reach|::MachineReachInput>(move machines);
+            recycle_or_trim_buffer::<u32>(pool, move targets);
+            recycle_or_trim_buffer::<u32>(pool, move offsets);
+            recycle_or_trim_buffer::<|reach|::MachineReachInput>(pool, move machines);
             DynamicCallsPartACreate::Failed
         },
         |dynamic_buffer|::CreateOutcome::Ok { buffer as requirements } ->
-            match |dynamic_buffer|::allocate_zeroed::<u64>(boundary_n) {
+            match |page_run_pool|::acquire_dynamic_buffer_zeroed::<u64>(pool, boundary_n) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
-                    |dynamic_buffer|::release::<|reach|::BoundaryReachInput>(move requirements);
-                    |dynamic_buffer|::release::<u32>(move targets);
-                    |dynamic_buffer|::release::<u32>(move offsets);
-                    |dynamic_buffer|::release::<|reach|::MachineReachInput>(move machines);
+                    recycle_or_trim_buffer::<|reach|::BoundaryReachInput>(pool, move requirements);
+                    recycle_or_trim_buffer::<u32>(pool, move targets);
+                    recycle_or_trim_buffer::<u32>(pool, move offsets);
+                    recycle_or_trim_buffer::<|reach|::MachineReachInput>(pool, move machines);
                     DynamicCallsPartACreate::Failed
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as boundary_calls } ->
@@ -88,6 +106,7 @@ machine dynamic_calls_part_a_step2(
 }
 
 machine dynamic_calls_part_a_create(
+    pool: @mutable |page_run_pool|::PageRunPool,
     n: u64,
     req_n: u64,
     direct_n: u64,
@@ -96,23 +115,23 @@ machine dynamic_calls_part_a_create(
     reaches |virtual_memory|::OsPageMemory
     requires n <= 4294967294u64
 {
-    let outcome: DynamicCallsPartACreate = match |dynamic_buffer|::allocate_zeroed::<|reach|::MachineReachInput>(n) {
+    let outcome: DynamicCallsPartACreate = match |page_run_pool|::acquire_dynamic_buffer_zeroed::<|reach|::MachineReachInput>(pool, n) {
         |dynamic_buffer|::CreateOutcome::Failed -> DynamicCallsPartACreate::Failed,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as machines } ->
-            match |dynamic_buffer|::allocate_zeroed::<u32>(n + 1u64) {
+            match |page_run_pool|::acquire_dynamic_buffer_zeroed::<u32>(pool, n + 1u64) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
-                    |dynamic_buffer|::release::<|reach|::MachineReachInput>(move machines);
+                    recycle_or_trim_buffer::<|reach|::MachineReachInput>(pool, move machines);
                     DynamicCallsPartACreate::Failed
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as offsets } ->
-                    match |dynamic_buffer|::allocate_zeroed::<u32>(direct_n) {
+                    match |page_run_pool|::acquire_dynamic_buffer_zeroed::<u32>(pool, direct_n) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
-                            |dynamic_buffer|::release::<u32>(move offsets);
-                            |dynamic_buffer|::release::<|reach|::MachineReachInput>(move machines);
+                            recycle_or_trim_buffer::<u32>(pool, move offsets);
+                            recycle_or_trim_buffer::<|reach|::MachineReachInput>(pool, move machines);
                             DynamicCallsPartACreate::Failed
                         },
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as targets } ->
-                            dynamic_calls_part_a_step2(move machines, move offsets, move targets, req_n, boundary_n)
+                            dynamic_calls_part_a_step2(pool, move machines, move offsets, move targets, req_n, boundary_n)
                     }
             }
     };
@@ -120,46 +139,48 @@ machine dynamic_calls_part_a_create(
 }
 
 machine dynamic_calls_part_a_release(
+    pool: @mutable |page_run_pool|::PageRunPool,
     part: DynamicCallsPartA
 )
     reaches |virtual_memory|::OsPageMemory
 {
     let { machines, offsets, targets, requirements, boundary_calls } = move part;
-    |dynamic_buffer|::release::<u64>(move boundary_calls);
-    |dynamic_buffer|::release::<|reach|::BoundaryReachInput>(move requirements);
-    |dynamic_buffer|::release::<u32>(move targets);
-    |dynamic_buffer|::release::<u32>(move offsets);
-    |dynamic_buffer|::release::<|reach|::MachineReachInput>(move machines);
+    recycle_or_trim_buffer::<u64>(pool, move boundary_calls);
+    recycle_or_trim_buffer::<|reach|::BoundaryReachInput>(pool, move requirements);
+    recycle_or_trim_buffer::<u32>(pool, move targets);
+    recycle_or_trim_buffer::<u32>(pool, move offsets);
+    recycle_or_trim_buffer::<|reach|::MachineReachInput>(pool, move machines);
 }
 
 machine dynamic_calls_part_b_create(
+    pool: @mutable |page_run_pool|::PageRunPool,
     n: u64,
     direct_n: u64,
     dense_cells: u64
 ) -> DynamicCallsPartBCreate
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: DynamicCallsPartBCreate = match |dynamic_buffer|::allocate_zeroed::<|reach|::ReachLink>(direct_n) {
+    let outcome: DynamicCallsPartBCreate = match |page_run_pool|::acquire_dynamic_buffer_zeroed::<|reach|::ReachLink>(pool, direct_n) {
         |dynamic_buffer|::CreateOutcome::Failed -> DynamicCallsPartBCreate::Failed,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as links } -> {
-            match |dynamic_buffer|::allocate_zeroed::<|reach|::ReachSlot>(n) {
+            match |page_run_pool|::acquire_dynamic_buffer_zeroed::<|reach|::ReachSlot>(pool, n) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
-                    |dynamic_buffer|::release::<|reach|::ReachLink>(move links);
+                    recycle_or_trim_buffer::<|reach|::ReachLink>(pool, move links);
                     DynamicCallsPartBCreate::Failed
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as slots } -> {
-                    match |dynamic_buffer|::allocate_zeroed::<u64>(dense_cells) {
+                    match |page_run_pool|::acquire_dynamic_buffer_zeroed::<u64>(pool, dense_cells) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
-                            |dynamic_buffer|::release::<|reach|::ReachSlot>(move slots);
-                            |dynamic_buffer|::release::<|reach|::ReachLink>(move links);
+                            recycle_or_trim_buffer::<|reach|::ReachSlot>(pool, move slots);
+                            recycle_or_trim_buffer::<|reach|::ReachLink>(pool, move links);
                             DynamicCallsPartBCreate::Failed
                         },
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as dense_rows } -> {
-                            match |dynamic_buffer|::allocate_zeroed::<u64>(n) {
+                            match |page_run_pool|::acquire_dynamic_buffer_zeroed::<u64>(pool, n) {
                                 |dynamic_buffer|::CreateOutcome::Failed -> {
-                                    |dynamic_buffer|::release::<u64>(move dense_rows);
-                                    |dynamic_buffer|::release::<|reach|::ReachSlot>(move slots);
-                                    |dynamic_buffer|::release::<|reach|::ReachLink>(move links);
+                                    recycle_or_trim_buffer::<u64>(pool, move dense_rows);
+                                    recycle_or_trim_buffer::<|reach|::ReachSlot>(pool, move slots);
+                                    recycle_or_trim_buffer::<|reach|::ReachLink>(pool, move links);
                                     DynamicCallsPartBCreate::Failed
                                 },
                                 |dynamic_buffer|::CreateOutcome::Ok { buffer as dense_counts } ->
@@ -182,15 +203,16 @@ machine dynamic_calls_part_b_create(
 }
 
 machine dynamic_calls_part_b_release(
+    pool: @mutable |page_run_pool|::PageRunPool,
     part: DynamicCallsPartB
 )
     reaches |virtual_memory|::OsPageMemory
 {
     let { links, slots, dense_rows, dense_counts } = move part;
-    |dynamic_buffer|::release::<u64>(move dense_counts);
-    |dynamic_buffer|::release::<u64>(move dense_rows);
-    |dynamic_buffer|::release::<|reach|::ReachSlot>(move slots);
-    |dynamic_buffer|::release::<|reach|::ReachLink>(move links);
+    recycle_or_trim_buffer::<u64>(pool, move dense_counts);
+    recycle_or_trim_buffer::<u64>(pool, move dense_rows);
+    recycle_or_trim_buffer::<|reach|::ReachSlot>(pool, move slots);
+    recycle_or_trim_buffer::<|reach|::ReachLink>(pool, move links);
 }
 
 data UnsafeAtomSymbols [copy] {
@@ -385,6 +407,18 @@ public machine finish_extracted(
 )
     reaches |virtual_memory|::OsPageMemory
 {
+    mutable pool: |page_run_pool|::PageRunPool = |page_run_pool|::create(SERVICE_CEILINGS_PAGE_POOL_CAP_BYTES);
+    finish_extracted_pooled(roots, program, @mutable pool);
+    |page_run_pool|::release(move pool);
+}
+
+public machine finish_extracted_pooled(
+    roots: |service_parents|::ServiceRoots,
+    program: @mutable |lowered_program|::LoweredProgram,
+    pool: @mutable |page_run_pool|::PageRunPool
+)
+    reaches |virtual_memory|::OsPageMemory
+{
     let machine_count: u64 = program.machine_count as u64;
     let derive: bool8 = |private_progress|::needed(|lowered_program|::machine_meta_slice(program), machine_count);
     match {
@@ -396,10 +430,10 @@ public machine finish_extracted(
             |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         !program.summarizing && !|hardware_reach|::seed_hardware_op_reach(program, 0u64, machine_count) ->
             |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
-        !|service_parents|::close_extracted(roots, program) ->
+        !|service_parents|::close_extracted_pooled(roots, program, pool) ->
             |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         !derive && program.requirement_count == 0 && !has_services(@program.reach, machine_count) && !has_services(@program.entries, machine_count) -> {},
-        machine_count <= 4294967294u64 -> finish_sized(program, machine_count, derive),
+        machine_count <= 4294967294u64 -> finish_sized(program, machine_count, derive, pool),
         _ -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0)
     };
 }
@@ -407,7 +441,8 @@ public machine finish_extracted(
 machine finish_sized(
     program: @mutable |lowered_program|::LoweredProgram,
     machine_count: u64,
-    derive: bool8
+    derive: bool8,
+    pool: @mutable |page_run_pool|::PageRunPool
 )
     reaches |virtual_memory|::OsPageMemory
     requires machine_count <= 4294967294u64
@@ -418,7 +453,7 @@ machine finish_sized(
     transition {
         boundary > program.service_edges.length || requirement > 4294967294u64 || direct > 4294967294u64 || boundary > 4294967294u64 ->
             |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
-        _ -> finish_dynamic(program, machine_count, requirement, direct, boundary, derive)
+        _ -> finish_dynamic(program, machine_count, requirement, direct, boundary, derive, pool)
     }
 }
 
@@ -428,7 +463,8 @@ machine finish_dynamic(
     requirement_count: u64,
     direct_count: u64,
     boundary_count: u64,
-    derive: bool8
+    derive: bool8,
+    pool: @mutable |page_run_pool|::PageRunPool
 )
     reaches |virtual_memory|::OsPageMemory
     requires machine_count <= 4294967294u64 && requirement_count <= 4294967294u64 && direct_count <= 4294967294u64 && boundary_count <= 4294967294u64
@@ -439,7 +475,7 @@ machine finish_dynamic(
         true -> 1u64,
         false -> program.service_closure_count
     };
-    match |dynamic_buffer|::allocate_zeroed::<u64>(width) {
+    match |page_run_pool|::acquire_dynamic_buffer_zeroed::<u64>(pool, width) {
         |dynamic_buffer|::CreateOutcome::Failed -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
         |dynamic_buffer|::CreateOutcome::Ok { buffer as created } -> {
             mutable scratch: |dynamic_buffer|::DynamicBuffer<u64> = move created;
@@ -450,9 +486,10 @@ machine finish_dynamic(
                 direct_count,
                 boundary_count,
                 derive,
-                |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch)
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch),
+                pool
             );
-            |dynamic_buffer|::release::<u64>(move scratch);
+            recycle_or_trim_buffer::<u64>(pool, move scratch);
         }
     };
 }
@@ -464,7 +501,8 @@ machine finish_allocated(
     direct_count: u64,
     boundary_count: u64,
     derive: bool8,
-    scratch: @mutable [u64]
+    scratch: @mutable [u64],
+    pool: @mutable |page_run_pool|::PageRunPool
 )
     reaches |virtual_memory|::OsPageMemory
     requires machine_count <= 4294967294u64 && requirement_count <= 4294967294u64 && direct_count <= 4294967294u64 && boundary_count <= 4294967294u64
@@ -472,13 +510,13 @@ machine finish_allocated(
     // A saturated length cannot be allocated for u64 cells. Allocation
     // failure is reported before any reach row is changed.
     let dense_cells: u64 = machine_count *| scratch.length;
-    match dynamic_calls_part_a_create(machine_count, requirement_count, direct_count, boundary_count) {
+    match dynamic_calls_part_a_create(pool, machine_count, requirement_count, direct_count, boundary_count) {
         DynamicCallsPartACreate::Failed -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
         DynamicCallsPartACreate::Ok { part as created_a } -> {
             mutable part_a: DynamicCallsPartA = move created_a;
-            match dynamic_calls_part_b_create(machine_count, direct_count, dense_cells) {
+            match dynamic_calls_part_b_create(pool, machine_count, direct_count, dense_cells) {
                 DynamicCallsPartBCreate::Failed -> {
-                    dynamic_calls_part_a_release(move part_a);
+                    dynamic_calls_part_a_release(pool, move part_a);
                     |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0);
                 },
                 DynamicCallsPartBCreate::Ok { part as created_b } -> {
@@ -499,14 +537,15 @@ machine finish_allocated(
                                 |dynamic_buffer|::as_mut_slice::<|reach|::ReachSlot>(@mutable part_b.slots),
                                 |dynamic_buffer|::as_mut_slice::<u64>(@mutable part_b.dense_rows),
                                 |dynamic_buffer|::as_mut_slice::<u64>(@mutable part_b.dense_counts),
-                                scratch
+                                scratch,
+                                pool
                             );
-                            dynamic_calls_part_b_release(move part_b);
-                            dynamic_calls_part_a_release(move part_a);
+                            dynamic_calls_part_b_release(pool, move part_b);
+                            dynamic_calls_part_a_release(pool, move part_a);
                         },
                         false -> {
-                            dynamic_calls_part_b_release(move part_b);
-                            dynamic_calls_part_a_release(move part_a);
+                            dynamic_calls_part_b_release(pool, move part_b);
+                            dynamic_calls_part_a_release(pool, move part_a);
                             |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0);
                         }
                     }
@@ -708,13 +747,14 @@ machine settle_machine_meta(
     program: @mutable |lowered_program|::LoweredProgram,
     n: u64,
     offsets: @[u32],
-    targets: @[u32]
+    targets: @[u32],
+    pool: @mutable |page_run_pool|::PageRunPool
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
     requires n <= 4294967294u64 && n <= program.machine_meta.length && offsets.length == n + 1 && targets.length <= 4294967294u64
 {
     let mutable_metadata: @mutable [|lowered_program|::MachineContractRow] = |lowered_program|::machine_meta_mut_slice(program);
-    |private_progress|::settle(@mutable mutable_metadata[..n], offsets, targets)
+    |private_progress|::settle_pooled(@mutable mutable_metadata[..n], offsets, targets, pool)
 }
 
 machine finish_with_buffers(
@@ -730,7 +770,8 @@ machine finish_with_buffers(
     slots: @mutable [|reach|::ReachSlot],
     dense_rows: @mutable [u64],
     dense_counts: @mutable [u64],
-    scratch: @mutable [u64]
+    scratch: @mutable [u64],
+    pool: @mutable |page_run_pool|::PageRunPool
 )
     reaches |virtual_memory|::OsPageMemory
     requires machine_count <= 4294967294u64
@@ -763,7 +804,7 @@ machine finish_with_buffers(
                             || req_n > requirements.length || b_used > boundary_calls.length) {
                         true -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
                         false -> {
-                            match (derive && !settle_machine_meta(program, machine_count, @offsets[..machine_count + 1], @targets[..used])) {
+                            match (derive && !settle_machine_meta(program, machine_count, @offsets[..machine_count + 1], @targets[..used], pool)) {
                                 true -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNRESOLVED_CALL, 0, 0, 0),
                                 false -> {
                                     match (!propagate(

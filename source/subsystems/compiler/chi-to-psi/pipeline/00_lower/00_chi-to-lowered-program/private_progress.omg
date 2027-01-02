@@ -4,7 +4,24 @@
 use {chi_lowering_components}/graph.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/page_run_pool.omg;
 use {system}/virtual_memory/virtual_memory.omg;
+
+public const PRIVATE_PROGRESS_PAGE_POOL_CAP_BYTES: u64 = 4194304u64;
+public const PRIVATE_PROGRESS_HIGH_WATER_TRIM_BYTES: u64 = 65536u64;
+
+machine recycle_or_trim_buffer<Item [copy]>(
+    pool: @mutable |page_run_pool|::PageRunPool,
+    buffer: |dynamic_buffer|::DynamicBuffer<Item>
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let backing_bytes: u64 = |dynamic_buffer|::capacity::<Item>(@buffer) *| size_of::<Item>();
+    match backing_bytes > PRIVATE_PROGRESS_HIGH_WATER_TRIM_BYTES {
+        true -> |dynamic_buffer|::release::<Item>(move buffer),
+        false -> |page_run_pool|::recycle_dynamic_buffer::<Item>(pool, move buffer)
+    };
+}
 
 public machine needed(
     meta: @[|lowered_program|::MachineContractRow],
@@ -26,11 +43,25 @@ public machine settle(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
+    mutable pool: |page_run_pool|::PageRunPool = |page_run_pool|::create(PRIVATE_PROGRESS_PAGE_POOL_CAP_BYTES);
+    let outcome: bool8 = settle_pooled(meta, offsets, targets, @mutable pool);
+    |page_run_pool|::release(move pool);
+    outcome
+}
+
+public machine settle_pooled(
+    meta: @mutable [|lowered_program|::MachineContractRow],
+    offsets: @[u32],
+    targets: @[u32],
+    pool: @mutable |page_run_pool|::PageRunPool
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
     let entry_count: u64 = meta.length;
     transition {
         entry_count > 4294967294u64 || offsets.length != entry_count + 1 || targets.length > 4294967294u64 -> false,
         offsets[0] != 0 || (offsets[entry_count] as u64) != targets.length -> false,
-        _ -> settle_dynamic(meta, offsets, targets, entry_count)
+        _ -> settle_dynamic(meta, offsets, targets, entry_count, pool)
     }
 }
 
@@ -62,6 +93,7 @@ data SettleDynamicPartBCreate {
 }
 
 machine settle_part_a_step2(
+    pool: @mutable |page_run_pool|::PageRunPool,
     ranks: |dynamic_buffer|::DynamicBuffer<|graph|::RankInput>,
     reverse: |dynamic_buffer|::DynamicBuffer<u32>,
     sites: |dynamic_buffer|::DynamicBuffer<|graph|::ReverseCallSite>,
@@ -69,20 +101,20 @@ machine settle_part_a_step2(
 ) -> SettleDynamicPartACreate
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: SettleDynamicPartACreate = match |dynamic_buffer|::allocate_zeroed::<u32>(n) {
+    let outcome: SettleDynamicPartACreate = match |page_run_pool|::acquire_dynamic_buffer_zeroed::<u32>(pool, n) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
-            |dynamic_buffer|::release::<|graph|::ReverseCallSite>(move sites);
-            |dynamic_buffer|::release::<u32>(move reverse);
-            |dynamic_buffer|::release::<|graph|::RankInput>(move ranks);
+            recycle_or_trim_buffer::<|graph|::ReverseCallSite>(pool, move sites);
+            recycle_or_trim_buffer::<u32>(pool, move reverse);
+            recycle_or_trim_buffer::<|graph|::RankInput>(pool, move ranks);
             SettleDynamicPartACreate::Failed
         },
         |dynamic_buffer|::CreateOutcome::Ok { buffer as owners } ->
-            match |dynamic_buffer|::allocate_zeroed::<|graph|::ComponentMeta>(n) {
+            match |page_run_pool|::acquire_dynamic_buffer_zeroed::<|graph|::ComponentMeta>(pool, n) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
-                    |dynamic_buffer|::release::<u32>(move owners);
-                    |dynamic_buffer|::release::<|graph|::ReverseCallSite>(move sites);
-                    |dynamic_buffer|::release::<u32>(move reverse);
-                    |dynamic_buffer|::release::<|graph|::RankInput>(move ranks);
+                    recycle_or_trim_buffer::<u32>(pool, move owners);
+                    recycle_or_trim_buffer::<|graph|::ReverseCallSite>(pool, move sites);
+                    recycle_or_trim_buffer::<u32>(pool, move reverse);
+                    recycle_or_trim_buffer::<|graph|::RankInput>(pool, move ranks);
                     SettleDynamicPartACreate::Failed
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as components } ->
@@ -101,28 +133,29 @@ machine settle_part_a_step2(
 }
 
 machine settle_part_a_create(
+    pool: @mutable |page_run_pool|::PageRunPool,
     n: u64,
     edge_count: u64
 ) -> SettleDynamicPartACreate
     reaches |virtual_memory|::OsPageMemory
     requires n <= 4294967294u64
 {
-    let outcome: SettleDynamicPartACreate = match |dynamic_buffer|::allocate_zeroed::<|graph|::RankInput>(n) {
+    let outcome: SettleDynamicPartACreate = match |page_run_pool|::acquire_dynamic_buffer_zeroed::<|graph|::RankInput>(pool, n) {
         |dynamic_buffer|::CreateOutcome::Failed -> SettleDynamicPartACreate::Failed,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as ranks } ->
-            match |dynamic_buffer|::allocate_zeroed::<u32>(n + 1u64) {
+            match |page_run_pool|::acquire_dynamic_buffer_zeroed::<u32>(pool, n + 1u64) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
-                    |dynamic_buffer|::release::<|graph|::RankInput>(move ranks);
+                    recycle_or_trim_buffer::<|graph|::RankInput>(pool, move ranks);
                     SettleDynamicPartACreate::Failed
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as reverse } ->
-                    match |dynamic_buffer|::allocate_zeroed::<|graph|::ReverseCallSite>(edge_count) {
+                    match |page_run_pool|::acquire_dynamic_buffer_zeroed::<|graph|::ReverseCallSite>(pool, edge_count) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
-                            |dynamic_buffer|::release::<u32>(move reverse);
-                            |dynamic_buffer|::release::<|graph|::RankInput>(move ranks);
+                            recycle_or_trim_buffer::<u32>(pool, move reverse);
+                            recycle_or_trim_buffer::<|graph|::RankInput>(pool, move ranks);
                             SettleDynamicPartACreate::Failed
                         },
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as sites } -> settle_part_a_step2(move ranks, move reverse, move sites, n)
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as sites } -> settle_part_a_step2(pool, move ranks, move reverse, move sites, n)
                     }
             }
     };
@@ -130,19 +163,21 @@ machine settle_part_a_create(
 }
 
 machine settle_part_a_release(
+    pool: @mutable |page_run_pool|::PageRunPool,
     part: SettleDynamicPartA
 )
     reaches |virtual_memory|::OsPageMemory
 {
     let { ranks, reverse, sites, owners, components } = move part;
-    |dynamic_buffer|::release::<|graph|::ComponentMeta>(move components);
-    |dynamic_buffer|::release::<u32>(move owners);
-    |dynamic_buffer|::release::<|graph|::ReverseCallSite>(move sites);
-    |dynamic_buffer|::release::<u32>(move reverse);
-    |dynamic_buffer|::release::<|graph|::RankInput>(move ranks);
+    recycle_or_trim_buffer::<|graph|::ComponentMeta>(pool, move components);
+    recycle_or_trim_buffer::<u32>(pool, move owners);
+    recycle_or_trim_buffer::<|graph|::ReverseCallSite>(pool, move sites);
+    recycle_or_trim_buffer::<u32>(pool, move reverse);
+    recycle_or_trim_buffer::<|graph|::RankInput>(pool, move ranks);
 }
 
 machine settle_part_b_step2(
+    pool: @mutable |page_run_pool|::PageRunPool,
     members: |dynamic_buffer|::DynamicBuffer<u32>,
     visited: |dynamic_buffer|::DynamicBuffer<bool8>,
     finished: |dynamic_buffer|::DynamicBuffer<u32>,
@@ -150,30 +185,30 @@ machine settle_part_b_step2(
 ) -> SettleDynamicPartBCreate
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: SettleDynamicPartBCreate = match |dynamic_buffer|::allocate_zeroed::<|graph|::DfsFrame>(n) {
+    let outcome: SettleDynamicPartBCreate = match |page_run_pool|::acquire_dynamic_buffer_zeroed::<|graph|::DfsFrame>(pool, n) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
-            |dynamic_buffer|::release::<u32>(move finished);
-            |dynamic_buffer|::release::<bool8>(move visited);
-            |dynamic_buffer|::release::<u32>(move members);
+            recycle_or_trim_buffer::<u32>(pool, move finished);
+            recycle_or_trim_buffer::<bool8>(pool, move visited);
+            recycle_or_trim_buffer::<u32>(pool, move members);
             SettleDynamicPartBCreate::Failed
         },
         |dynamic_buffer|::CreateOutcome::Ok { buffer as stack } ->
-            match |dynamic_buffer|::allocate_zeroed::<u32>(n) {
+            match |page_run_pool|::acquire_dynamic_buffer_zeroed::<u32>(pool, n) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
-                    |dynamic_buffer|::release::<|graph|::DfsFrame>(move stack);
-                    |dynamic_buffer|::release::<u32>(move finished);
-                    |dynamic_buffer|::release::<bool8>(move visited);
-                    |dynamic_buffer|::release::<u32>(move members);
+                    recycle_or_trim_buffer::<|graph|::DfsFrame>(pool, move stack);
+                    recycle_or_trim_buffer::<u32>(pool, move finished);
+                    recycle_or_trim_buffer::<bool8>(pool, move visited);
+                    recycle_or_trim_buffer::<u32>(pool, move members);
                     SettleDynamicPartBCreate::Failed
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as work } ->
-                    match |dynamic_buffer|::allocate_zeroed::<u32>(n) {
+                    match |page_run_pool|::acquire_dynamic_buffer_zeroed::<u32>(pool, n) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
-                            |dynamic_buffer|::release::<u32>(move work);
-                            |dynamic_buffer|::release::<|graph|::DfsFrame>(move stack);
-                            |dynamic_buffer|::release::<u32>(move finished);
-                            |dynamic_buffer|::release::<bool8>(move visited);
-                            |dynamic_buffer|::release::<u32>(move members);
+                            recycle_or_trim_buffer::<u32>(pool, move work);
+                            recycle_or_trim_buffer::<|graph|::DfsFrame>(pool, move stack);
+                            recycle_or_trim_buffer::<u32>(pool, move finished);
+                            recycle_or_trim_buffer::<bool8>(pool, move visited);
+                            recycle_or_trim_buffer::<u32>(pool, move members);
                             SettleDynamicPartBCreate::Failed
                         },
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as slots } ->
@@ -194,26 +229,27 @@ machine settle_part_b_step2(
 }
 
 machine settle_part_b_create(
+    pool: @mutable |page_run_pool|::PageRunPool,
     n: u64
 ) -> SettleDynamicPartBCreate
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: SettleDynamicPartBCreate = match |dynamic_buffer|::allocate_zeroed::<u32>(n) {
+    let outcome: SettleDynamicPartBCreate = match |page_run_pool|::acquire_dynamic_buffer_zeroed::<u32>(pool, n) {
         |dynamic_buffer|::CreateOutcome::Failed -> SettleDynamicPartBCreate::Failed,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as members } ->
-            match |dynamic_buffer|::allocate_zeroed::<bool8>(n) {
+            match |page_run_pool|::acquire_dynamic_buffer_zeroed::<bool8>(pool, n) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
-                    |dynamic_buffer|::release::<u32>(move members);
+                    recycle_or_trim_buffer::<u32>(pool, move members);
                     SettleDynamicPartBCreate::Failed
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as visited } ->
-                    match |dynamic_buffer|::allocate_zeroed::<u32>(n) {
+                    match |page_run_pool|::acquire_dynamic_buffer_zeroed::<u32>(pool, n) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
-                            |dynamic_buffer|::release::<bool8>(move visited);
-                            |dynamic_buffer|::release::<u32>(move members);
+                            recycle_or_trim_buffer::<bool8>(pool, move visited);
+                            recycle_or_trim_buffer::<u32>(pool, move members);
                             SettleDynamicPartBCreate::Failed
                         },
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as finished } -> settle_part_b_step2(move members, move visited, move finished, n)
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as finished } -> settle_part_b_step2(pool, move members, move visited, move finished, n)
                     }
             }
     };
@@ -221,17 +257,18 @@ machine settle_part_b_create(
 }
 
 machine settle_part_b_release(
+    pool: @mutable |page_run_pool|::PageRunPool,
     part: SettleDynamicPartB
 )
     reaches |virtual_memory|::OsPageMemory
 {
     let { members, visited, finished, stack, work, slots } = move part;
-    |dynamic_buffer|::release::<u32>(move slots);
-    |dynamic_buffer|::release::<u32>(move work);
-    |dynamic_buffer|::release::<|graph|::DfsFrame>(move stack);
-    |dynamic_buffer|::release::<u32>(move finished);
-    |dynamic_buffer|::release::<bool8>(move visited);
-    |dynamic_buffer|::release::<u32>(move members);
+    recycle_or_trim_buffer::<u32>(pool, move slots);
+    recycle_or_trim_buffer::<u32>(pool, move work);
+    recycle_or_trim_buffer::<|graph|::DfsFrame>(pool, move stack);
+    recycle_or_trim_buffer::<u32>(pool, move finished);
+    recycle_or_trim_buffer::<bool8>(pool, move visited);
+    recycle_or_trim_buffer::<u32>(pool, move members);
 }
 
 machine run_settle_dynamic(
@@ -279,25 +316,26 @@ machine settle_dynamic(
     meta: @mutable [|lowered_program|::MachineContractRow],
     offsets: @[u32],
     targets: @[u32],
-    n: u64
+    n: u64,
+    pool: @mutable |page_run_pool|::PageRunPool
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
     requires n <= 4294967294u64 && n == meta.length && offsets.length == n + 1 && targets.length <= 4294967294u64
 {
-    let outcome: bool8 = match settle_part_a_create(n, targets.length) {
+    let outcome: bool8 = match settle_part_a_create(pool, n, targets.length) {
         SettleDynamicPartACreate::Failed -> false,
         SettleDynamicPartACreate::Ok { part as created_a } -> {
             mutable part_a: SettleDynamicPartA = move created_a;
-            match settle_part_b_create(n) {
+            match settle_part_b_create(pool, n) {
                 SettleDynamicPartBCreate::Failed -> {
-                    settle_part_a_release(move part_a);
+                    settle_part_a_release(pool, move part_a);
                     false
                 },
                 SettleDynamicPartBCreate::Ok { part as created_b } -> {
                     mutable part_b: SettleDynamicPartB = move created_b;
                     let run_settle_dynamic_succeeded: bool8 = run_settle_dynamic(meta, offsets, targets, n, @mutable part_a, @mutable part_b);
-                    settle_part_b_release(move part_b);
-                    settle_part_a_release(move part_a);
+                    settle_part_b_release(pool, move part_b);
+                    settle_part_a_release(pool, move part_a);
                     run_settle_dynamic_succeeded
                 }
             }

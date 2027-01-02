@@ -607,16 +607,18 @@ machine push_place_table_path_into_log(
     reaches |virtual_memory|::OsPageMemory
 {
     let loc: |sb_loc|::Location = |sb_loc|::describe(table, exact_id);
+    let non_ref_len: u64 = count_non_referent_steps(table, exact_id, loc.depth, 0u64);
     let mark: u64 = store_log.segments.length;
-    let fits: bool8 = loc.root != 0u64 && mark <= STORAGE_HANDLE_LIMIT && loc.depth <= STORAGE_HANDLE_LIMIT - mark;
+    let fits: bool8 = loc.root != 0u64 && mark <= STORAGE_HANDLE_LIMIT && non_ref_len <= STORAGE_HANDLE_LIMIT - mark;
     let end: u64 = match fits {
-        true -> mark + loc.depth,
+        true -> mark + non_ref_len,
         false -> 0u64
     };
     let stored: bool8 = fits && |db|::resize_zeroed_in_place::<|s_log|::LoggedSegment>(@mutable store_log.segments, end) && fill_backwards(
         table,
         |db|::as_mut_slice::<|s_log|::LoggedSegment>(@mutable store_log.segments),
         exact_id,
+        loc.depth,
         mark,
         end
     );
@@ -624,7 +626,7 @@ machine push_place_table_path_into_log(
         true -> |s_log|::PlacePathSpan {
                 root_place: loc.root,
                 seg_start: |sb_terms|::handle(mark),
-                seg_len: |sb_terms|::handle(loc.depth)
+                seg_len: |sb_terms|::handle(non_ref_len)
             },
         false -> {
             |db|::truncate::<|s_log|::LoggedSegment>(@mutable store_log.segments, mark);
@@ -633,36 +635,170 @@ machine push_place_table_path_into_log(
     };
     outcome
 
-    machine fill_backwards(
+    machine count_non_referent_steps(
         places: @|lp_bind|::PlaceTable,
-        segments: @mutable [|s_log|::LoggedSegment],
         current: u32,
-        start: u64,
-        end_pos: u64
-    ) -> bool8
-        terminates by end_pos
+        remaining: u64,
+        count: u64
+    ) -> u64
+        terminates by remaining
         reaches none
     {
         let row: |lp_bind|::PlaceLookup = |lp_bind|::place_table_get(places, current);
         let parent: u32 = |sb_loc|::parent_of(places, current);
-        let wrote: bool8 = match row.found && parent != 0u32 && end_pos > start && end_pos <= segments.length {
-            true -> {
-                segments[end_pos - 1u64] = encode_place_segment_to_logged(row.node.segment);
-                true
-            },
-            false -> false
+        let next_count: u64 = match row.found && row.node.segment.kind == |lp_bind|::SEG_REFERENT {
+            true -> count,
+            false -> count +| 1u64
         };
         transition {
-            end_pos == start -> row.found && row.node.origin_kind == |lp_bind|::PLACE_ORIGIN_ROOT,
-            wrote && end_pos > 0u64 -> fill_backwards(places, segments, parent, start, end_pos - 1u64),
-            _ -> false
+            remaining == 0u64 -> count,
+            row.found && parent != 0u32 -> count_non_referent_steps(places, parent, remaining - 1u64, next_count),
+            _ -> count
         }
+    }
+
+    machine fill_backwards(
+        places: @|lp_bind|::PlaceTable,
+        segments: @mutable [|s_log|::LoggedSegment],
+        current: u32,
+        remaining: u64,
+        start: u64,
+        end_pos: u64
+    ) -> bool8
+        terminates by remaining
+        reaches none
+    {
+        let row: |lp_bind|::PlaceLookup = |lp_bind|::place_table_get(places, current);
+        let parent: u32 = |sb_loc|::parent_of(places, current);
+        let outcome: bool8 = match remaining == 0u64 {
+            true -> end_pos == start && row.found && row.node.origin_kind == |lp_bind|::PLACE_ORIGIN_ROOT,
+            false ->
+                match row.found && parent != 0u32 {
+                    false -> false,
+                    true ->
+                        match row.node.segment.kind == |lp_bind|::SEG_REFERENT {
+                            true -> fill_backwards(places, segments, parent, remaining - 1u64, start, end_pos),
+                            false ->
+                                match end_pos > start && end_pos <= segments.length {
+                                    false -> false,
+                                    true -> {
+                                        segments[end_pos - 1u64] = encode_place_segment_to_logged(row.node.segment);
+                                        fill_backwards(places, segments, parent, remaining - 1u64, start, end_pos - 1u64)
+                                    }
+                                }
+                        }
+                }
+        };
+        outcome
     }
 }
 
 // ---------------------------------------------------------------------------
-// Reference access & tracked-place helpers for accurate `StoreLog` derivation.
+// Reference access, record field symbol resolution, & tracked-place helpers.
 // ---------------------------------------------------------------------------
+
+machine peel_reference_type(
+    pool: @|lp_ty|::TypePool,
+    type_id: u32,
+    depth: u64
+) -> u32
+    reaches none
+    terminates by depth
+{
+    let kind: u8 = |lp_ty|::type_kind(pool, type_id);
+    let inner_id: u32 = match kind == |lp_ty|::TY_KIND_REFERENCE {
+        true -> |lp_ty|::type_data_a(pool, type_id),
+        false -> type_id
+    };
+    transition depth > 0u64 && kind == |lp_ty|::TY_KIND_REFERENCE {
+        true -> peel_reference_type(pool, inner_id, depth - 1u64),
+        false -> type_id
+    }
+}
+
+// Maps a 0-based `LoweredInst` field offset to the canonical `SourceField.symbol`
+// interned by Stage 05 `wave_obligations` into `PATH_SEG_FIELD.payload`. Falls
+// back to `field_offset` for synthetic unit-test programs with empty `records`.
+machine resolve_field_segment_id(
+    program: @|lp_ir|::LoweredProgram,
+    base_type_id: u32,
+    field_offset: u64
+) -> u64
+    reaches none
+{
+    let inner_ty: u32 = peel_reference_type(@program.types.pool, base_type_id, 4u64);
+    let kind: u8 = |lp_ty|::type_kind(@program.types.pool, inner_ty);
+    let rec_sym: u32 = match kind == |lp_ty|::TY_KIND_DATA || kind == |lp_ty|::TY_KIND_GENERIC_INSTANCE {
+        true -> |lp_ty|::type_data_a(@program.types.pool, inner_ty),
+        false -> 0u32
+    };
+    let outcome: u64 = match rec_sym == 0u32 {
+        true -> field_offset,
+        false ->
+            match |lp_ir|::record_for(program, rec_sym) {
+                |lp_ir|::SourceRecord::Fields { first, count } -> {
+                    let f_idx: u64 = (first as u64) +| field_offset;
+                    match field_offset < (count as u64) && f_idx < program.fields.length {
+                        true -> {
+                            let sym: u32 = |lp_ir|::fields_at(program, f_idx).symbol;
+                            match sym != 0u32 {
+                                true -> sym as u64,
+                                false -> field_offset
+                            }
+                        },
+                        false -> field_offset
+                    }
+                },
+                _ -> field_offset
+            }
+    };
+    outcome
+}
+
+machine inst_or_local_type_id(
+    program: @|lp_ir|::LoweredProgram,
+    inst_id: u32,
+    fallback_local_id: u64,
+    fallback_seg_len: u32
+) -> u32
+    reaches none
+{
+    let from_inst: u32 = match inst_id > 0u32 && ((inst_id - 1u32) as u64) < program.insts.length {
+        true -> |lp_ir|::insts_at(program, (inst_id - 1u32) as u64).type_id,
+        false -> 0u32
+    };
+    let outcome: u32 = match from_inst != 0u32 {
+        true -> from_inst,
+        false ->
+            match fallback_seg_len == 0u32 && fallback_local_id > 0u64 && (fallback_local_id - 1u64) < program.locals.length {
+                true -> |lp_ir|::locals_at(program, fallback_local_id - 1u64).type_id,
+                false -> 0u32
+            }
+    };
+    outcome
+}
+
+machine callee_param_type_id(
+    program: @|lp_ir|::LoweredProgram,
+    callee_spec: u32,
+    arg_index: u64
+) -> u32
+    reaches none
+{
+    let mid: u32 = |lp_ir|::find_machine_by_spec(program, callee_spec);
+    let outcome: u32 = match mid == |lp_ir|::MACHINE_NONE || ((mid - 1u32) as u64) >= program.machines.length {
+        true -> 0u32,
+        false -> {
+            let callee: |lp_ir|::LoweredMachine = |lp_ir|::machines_at(program, (mid - 1u32) as u64);
+            let l_idx: u64 = (callee.param_start as u64) +| arg_index;
+            match arg_index < (callee.param_count as u64) && l_idx < program.locals.length {
+                true -> |lp_ir|::locals_at(program, l_idx).type_id,
+                false -> 0u32
+            }
+        }
+    };
+    outcome
+}
 
 machine is_mutable_ref_type(
     program: @|lp_ir|::LoweredProgram,
@@ -704,6 +840,21 @@ machine is_shared_ref_type(
 {
     let kind: u8 = |lp_ty|::type_kind(@program.types.pool, type_id);
     kind == |lp_ty|::TY_KIND_REFERENCE && |lp_ty|::type_data_b(@program.types.pool, type_id) == |lp_ty|::REF_ACCESS_SHARED
+}
+
+// Pure non-address scalar value types passed by value to `OP_BOUNDARY_CALL` or
+// `OP_INDIRECT_CALL` carry zero write capability to the caller's record storage.
+machine is_pure_scalar_value_type(
+    program: @|lp_ir|::LoweredProgram,
+    type_id: u32
+) -> bool8
+    reaches none
+{
+    let kind: u8 = |lp_ty|::type_kind(@program.types.pool, type_id);
+    let non_addr_builtin: bool8 = type_id >= |lp_ty|::TYPE_UNIT && type_id <= |lp_ty|::TYPE_F64 && type_id != |lp_ty|::TYPE_STR && type_id != |lp_ty|::TYPE_ADDRESS;
+    let non_addr_kind: bool8 = kind == |lp_ty|::TY_KIND_UNIT || kind == |lp_ty|::TY_KIND_BOOL || kind == |lp_ty|::TY_KIND_INT || kind == |lp_ty|::TY_KIND_FLOAT
+        || kind == |lp_ty|::TY_KIND_POLICY_INTEGER;
+    type_id != |lp_ty|::TYPE_ADDRESS && (non_addr_builtin || non_addr_kind)
 }
 
 machine empty_tracked_place(
@@ -1086,7 +1237,88 @@ machine scalar_term_for_rhs_inst(
     outcome
 }
 
+// Returns `true` iff `raw_place_id` (a `PlaceId` when `places` is populated,
+// or a synthetic `local_id` when `places` is empty) resolves to `expected_local_id`
+// with zero non-referent projection segments (accepting both `Root(local_id)`
+// and `Project(Root(local_id), SEG_REFERENT)`).
+machine place_resolves_to_root_local(
+    places: @|lp_bind|::PlaceTable,
+    raw_place_id: u64,
+    expected_local_id: u64
+) -> bool8
+    reaches none
+{
+    let exact_id: u32 = |sb_terms|::handle(raw_place_id);
+    let has_entry: bool8 = exact_id != 0u32 && |lp_bind|::place_table_get(places, exact_id).found;
+    let outcome: bool8 = match has_entry {
+        false -> raw_place_id == expected_local_id,
+        true -> {
+            let loc: |sb_loc|::Location = |sb_loc|::describe(places, exact_id);
+            loc.root == expected_local_id && all_steps_referent(places, exact_id, loc.depth)
+        }
+    };
+    outcome
+
+    machine all_steps_referent(
+        table: @|lp_bind|::PlaceTable,
+        current: u32,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+        reaches none
+    {
+        let row: |lp_bind|::PlaceLookup = |lp_bind|::place_table_get(table, current);
+        let parent: u32 = |sb_loc|::parent_of(table, current);
+        transition {
+            remaining == 0u64 -> row.found && row.node.origin_kind == |lp_bind|::PLACE_ORIGIN_ROOT,
+            row.found && parent != 0u32 && row.node.segment.kind == |lp_bind|::SEG_REFERENT -> all_steps_referent(table, parent, remaining - 1u64),
+            _ -> false
+        }
+    }
+}
+
+machine scalar_field_term_matches_root_and_field(
+    places: @|lp_bind|::PlaceTable,
+    arena: @|sa|::SymbolicPropArena,
+    node_idx: u64,
+    expected_version: u8,
+    root_local_id: u64,
+    field_id: u64
+) -> bool8
+    reaches none
+{
+    let nodes: @[|sa|::ScalarTermNode] = |db|::as_slice::<|sa|::ScalarTermNode>(@arena.scalars.scalar_nodes);
+    let segs: @[|sa|::PathSegmentRow] = |db|::as_slice::<|sa|::PathSegmentRow>(@arena.scalars.path_segments);
+    let outcome: bool8 = match node_idx >= nodes.length {
+        true -> false,
+        false -> {
+            let n: |sa|::ScalarTermNode = nodes[node_idx];
+            let is_field: bool8 = n.kind == |st|::SCALAR_KIND_INTEGER_FIELD || n.kind == |st|::SCALAR_KIND_BOOLEAN_FIELD || n.kind == |st|::SCALAR_KIND_IEEE_FLOAT_FIELD;
+            match !is_field {
+                true -> false,
+                false -> {
+                    let cold: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, n.a);
+                    let start: u64 = cold.row.span_start as u64;
+                    let path_matches: bool8 = match {
+                        cold.row.span_len == 1u32 && start < segs.length -> segs[start].kind == |st|::PATH_SEG_FIELD && segs[start].payload == field_id,
+                        cold.row.span_len == 2u32 && segs.length >= 2u64 && start < segs.length - 1u64 ->
+                            segs[start].kind == |st|::PATH_SEG_REFERENT && segs[start + 1u64].kind == |st|::PATH_SEG_FIELD && segs[start + 1u64].payload == field_id,
+                        _ -> false
+                    };
+                    cold.found && cold.row.sub_tag == expected_version && path_matches && place_resolves_to_root_local(
+                        places,
+                        cold.row.primary_id,
+                        root_local_id
+                    )
+                }
+            }
+        }
+    };
+    outcome
+}
+
 machine find_current_field_term_in_arena(
+    places: @|lp_bind|::PlaceTable,
     arena: @|sa|::SymbolicPropArena,
     root_place: u64,
     field_id: u64,
@@ -1096,26 +1328,14 @@ machine find_current_field_term_in_arena(
     reaches none
     terminates by arena.scalars.scalar_nodes.length - cursor
 {
-    let nodes: @[|sa|::ScalarTermNode] = |db|::as_slice::<|sa|::ScalarTermNode>(@arena.scalars.scalar_nodes);
-    let segs: @[|sa|::PathSegmentRow] = |db|::as_slice::<|sa|::PathSegmentRow>(@arena.scalars.path_segments);
-    let outcome: u32 = match cursor == nodes.length {
+    let nodes_len: u64 = arena.scalars.scalar_nodes.length;
+    let outcome: u32 = match cursor == nodes_len {
         true -> 0u32,
-        false -> {
-            let n: |sa|::ScalarTermNode = nodes[cursor];
-            let is_field: bool8 = n.kind == |st|::SCALAR_KIND_INTEGER_FIELD || n.kind == |st|::SCALAR_KIND_BOOLEAN_FIELD || n.kind == |st|::SCALAR_KIND_IEEE_FLOAT_FIELD;
-            let matched: bool8 = match is_field {
-                false -> false,
-                true -> {
-                    let cold: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, n.a);
-                    cold.found && cold.row.sub_tag == |st|::PLACE_VERSION_CURRENT && cold.row.primary_id == root_place && cold.row.span_len == 1u32
-                        && (cold.row.span_start as u64) < segs.length && segs[cold.row.span_start as u64].kind == |st|::PATH_SEG_FIELD && segs[cold.row.span_start as u64].payload == field_id
-                }
-            };
-            match matched {
+        false ->
+            match scalar_field_term_matches_root_and_field(places, arena, cursor, |st|::PLACE_VERSION_CURRENT, root_place, field_id) {
                 true -> |sb_terms|::handle(cursor +| 1u64),
-                false -> find_current_field_term_in_arena(arena, root_place, field_id, cursor + 1u64)
+                false -> find_current_field_term_in_arena(places, arena, root_place, field_id, cursor + 1u64)
             }
-        }
     };
     outcome
 }
@@ -1231,11 +1451,27 @@ data CalleeParamEffect [copy] {
     ret_field: u64;
 }
 
+data SubcallWorkItem [copy] {
+    mid: u32;
+    param: u64;
+}
+
+data SingleMachineEffect [copy] {
+    whole_write: bool8;
+    field_mask: u64;
+    ret_kind: u8;
+    ret_field: u64;
+    subcalls: [SubcallWorkItem; 16];
+    subcall_count: u64;
+}
+
 data CalleeEffectAccum [copy] {
     whole_write: bool8;
     field_mask: u64;
     saw_ret: bool8;
     ret_tag: u8;
+    subcalls: [SubcallWorkItem; 16];
+    subcall_count: u64;
 }
 
 machine local_slot_of(
@@ -1311,6 +1547,12 @@ machine find_extracted_wave_for_slot(
 // wave-relative: the active wave lives in `program.insts`/`program.args`,
 // finished waves live in `cache`, and later sealed waves live in
 // `program.extracted_waves` (sliced zero-copy without rebasing).
+//
+// Follows transitive same-wave and sealed-wave direct calls through a bounded
+// 16-node fixed-point worklist (`(machine_id, param_idx)`), handling recursive
+// loops (`merge_loop <-> merge_one`) and non-leaf helpers (`commit_lane4 ->
+// push_chunk_cv -> merge_loop/store_cv`) while failing closed on any unknown
+// write, mixed/field-projected subcall, type mismatch, or worklist overflow.
 machine callee_param_effect(
     program: @|lp_ir|::LoweredProgram,
     cache: @CalleeParamEffectCache,
@@ -1319,52 +1561,246 @@ machine callee_param_effect(
 ) -> CalleeParamEffect
     reaches |virtual_memory|::OsPageMemory
 {
-    let machine_id: u32 = |lp_ir|::find_machine_by_spec(program, callee_spec);
-    let slot: u64 = (machine_id as u64) -| 1u64;
-    let effect: CalleeParamEffect = match {
-        machine_id == |lp_ir|::MACHINE_NONE || slot >= program.machines.length -> fail_closed_callee_effect(),
-        program.wave_end == 0u32 || (slot >= (program.wave_start as u64) && slot < (program.wave_end as u64)) ->
-            analyze_callee_param_effect(
-                program,
-                cache,
-                |db|::as_slice::<|lp_ir|::LoweredInst>(@program.insts),
-                |db|::as_slice::<u32>(@program.args),
-                program.arg_count as u64,
-                machine_id,
-                arg_index
-            ),
-        slot < (program.wave_start as u64) -> prior_effect(program, cache, callee_spec, arg_index),
-        !program.extracted_waves.sealed -> fail_closed_callee_effect(),
-        _ -> {
-            let waves: @[|lp_ir|::ExtractedWaveSpan] = |db|::as_slice::<|lp_ir|::ExtractedWaveSpan>(@program.extracted_waves.waves);
-            let hit: ExtractedWaveLookup = find_extracted_wave_for_slot(waves, slot, 0u64, waves.length);
-            match !hit.found {
-                true -> fail_closed_callee_effect(),
-                false -> {
-                    let all_insts: @[|lp_ir|::LoweredInst] = |db|::as_slice::<|lp_ir|::LoweredInst>(@program.extracted_waves.insts);
-                    let all_args: @[u32] = |db|::as_slice::<u32>(@program.extracted_waves.args);
-                    let i_start: u64 = hit.span.inst_start;
-                    let i_count: u64 = hit.span.inst_count as u64;
-                    let a_start: u64 = hit.span.arg_start;
-                    let a_count: u64 = hit.span.arg_count as u64;
-                    match i_start <= all_insts.length && i_count <= all_insts.length - i_start && a_start <= all_args.length && a_count <= all_args.length - a_start {
-                        false -> fail_closed_callee_effect(),
-                        true ->
-                            analyze_callee_param_effect(
-                                program,
-                                cache,
-                                @all_insts[i_start..i_start + i_count],
-                                @all_args[a_start..a_start + a_count],
-                                a_count,
-                                machine_id,
-                                arg_index
-                            )
-                    }
-                }
-            }
+    let root_mid: u32 = |lp_ir|::find_machine_by_spec(program, callee_spec);
+    let root_slot: u64 = (root_mid as u64) -| 1u64;
+    let effect: CalleeParamEffect = match root_mid == |lp_ir|::MACHINE_NONE || root_slot >= program.machines.length {
+        true -> fail_closed_callee_effect(),
+        false -> {
+            let root_ty: u32 = peel_reference_type(@program.types.pool, callee_param_type_id(program, callee_spec, arg_index), 4u64);
+            mutable work_items: [SubcallWorkItem; 16];
+            work_items[0u64] = SubcallWorkItem { mid: root_mid, param: arg_index };
+            bfs_callee_effects(program, cache, root_ty, @mutable work_items, 0u64, 1u64, 0u64, 0u8, 0u64)
         }
     };
     effect
+
+    machine work_contains(
+        items: @[SubcallWorkItem; 16],
+        count: u64,
+        mid: u32,
+        param: u64,
+        idx: u64
+    ) -> bool8
+        requires count <= 16u64 && idx <= count
+        terminates by count - idx
+        reaches none
+    {
+        transition {
+            idx == count -> false,
+            items[idx].mid == mid && items[idx].param == param -> true,
+            _ -> work_contains(items, count, mid, param, idx + 1u64)
+        }
+    }
+
+    machine enqueue_subcalls(
+        items: @mutable [SubcallWorkItem; 16],
+        work_len: @mutable u64,
+        subcalls: @[SubcallWorkItem; 16],
+        sub_count: u64,
+        idx: u64
+    ) -> bool8
+        requires sub_count <= 16u64 && idx <= sub_count && $work_len <= 16u64
+        terminates by sub_count - idx
+        reaches none
+    {
+        let ok: bool8 = match idx == sub_count {
+            true -> true,
+            false -> {
+                let item: SubcallWorkItem = subcalls[idx];
+                let cur_len: u64 = $work_len;
+                match work_contains(@$items, cur_len, item.mid, item.param, 0u64) {
+                    true -> enqueue_subcalls(items, work_len, subcalls, sub_count, idx + 1u64),
+                    false ->
+                        match cur_len >= 16u64 {
+                            true -> false,
+                            false -> {
+                                items[cur_len] = item;
+                                $work_len = cur_len + 1u64;
+                                enqueue_subcalls(items, work_len, subcalls, sub_count, idx + 1u64)
+                            }
+                        }
+                }
+            }
+        };
+        ok
+    }
+
+    machine single_fail_closed(
+    ) -> SingleMachineEffect
+        reaches none
+    {
+        let empty_subs: [SubcallWorkItem; 16];
+        SingleMachineEffect {
+            whole_write: true,
+            field_mask: 0u64,
+            ret_kind: 1u8,
+            ret_field: 0u64,
+            subcalls: empty_subs,
+            subcall_count: 0u64
+        }
+    }
+
+    machine analyze_from_sealed_wave(
+        prog: @|lp_ir|::LoweredProgram,
+        cache: @CalleeParamEffectCache,
+        root_inner_ty: u32,
+        slot: u64,
+        mid: u32,
+        param_idx: u64
+    ) -> SingleMachineEffect
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: SingleMachineEffect = match !prog.extracted_waves.sealed {
+            true -> single_fail_closed(),
+            false -> {
+                let waves: @[|lp_ir|::ExtractedWaveSpan] = |db|::as_slice::<|lp_ir|::ExtractedWaveSpan>(@prog.extracted_waves.waves);
+                let hit: ExtractedWaveLookup = find_extracted_wave_for_slot(waves, slot, 0u64, waves.length);
+                match !hit.found {
+                    true -> single_fail_closed(),
+                    false -> {
+                        let all_insts: @[|lp_ir|::LoweredInst] = |db|::as_slice::<|lp_ir|::LoweredInst>(@prog.extracted_waves.insts);
+                        let all_args: @[u32] = |db|::as_slice::<u32>(@prog.extracted_waves.args);
+                        let i_start: u64 = hit.span.inst_start;
+                        let i_count: u64 = hit.span.inst_count as u64;
+                        let a_start: u64 = hit.span.arg_start;
+                        let a_count: u64 = hit.span.arg_count as u64;
+                        match i_start <= all_insts.length && i_count <= all_insts.length - i_start && a_start <= all_args.length && a_count <= all_args.length - a_start {
+                            false -> single_fail_closed(),
+                            true ->
+                                analyze_callee_param_effect(
+                                    prog,
+                                    cache,
+                                    root_inner_ty,
+                                    @all_insts[i_start..i_start + i_count],
+                                    @all_args[a_start..a_start + a_count],
+                                    a_count,
+                                    mid,
+                                    param_idx
+                                )
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine analyze_work_item(
+        prog: @|lp_ir|::LoweredProgram,
+        cache: @CalleeParamEffectCache,
+        root_inner_ty: u32,
+        mid: u32,
+        param_idx: u64
+    ) -> SingleMachineEffect
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let slot: u64 = (mid as u64) -| 1u64;
+        let empty_subs: [SubcallWorkItem; 16];
+        let outcome: SingleMachineEffect = match {
+            mid == |lp_ir|::MACHINE_NONE || slot >= prog.machines.length -> single_fail_closed(),
+            prog.wave_end == 0u32 || (slot >= (prog.wave_start as u64) && slot < (prog.wave_end as u64)) ->
+                analyze_callee_param_effect(
+                    prog,
+                    cache,
+                    root_inner_ty,
+                    |db|::as_slice::<|lp_ir|::LoweredInst>(@prog.insts),
+                    |db|::as_slice::<u32>(@prog.args),
+                    prog.arg_count as u64,
+                    mid,
+                    param_idx
+                ),
+            slot < (prog.wave_start as u64) -> {
+                let spec_id: u32 = |lp_ir|::machines_at(prog, slot).spec_id;
+                let cached: CalleeParamEffect = prior_effect(prog, cache, spec_id, param_idx);
+                match cached.write_kind == 1u8 || cached.write_kind == 2u8 {
+                    true ->
+                        SingleMachineEffect {
+                            whole_write: false,
+                            field_mask: cached.write_field_mask,
+                            ret_kind: cached.ret_kind,
+                            ret_field: cached.ret_field,
+                            subcalls: empty_subs,
+                            subcall_count: 0u64
+                        },
+                    false -> analyze_from_sealed_wave(prog, cache, root_inner_ty, slot, mid, param_idx)
+                }
+            },
+            _ -> analyze_from_sealed_wave(prog, cache, root_inner_ty, slot, mid, param_idx)
+        };
+        outcome
+    }
+
+    machine bfs_callee_effects(
+        prog: @|lp_ir|::LoweredProgram,
+        cache: @CalleeParamEffectCache,
+        root_inner_ty: u32,
+        work_items: @mutable [SubcallWorkItem; 16],
+        cursor: u64,
+        work_len: u64,
+        combined_mask: u64,
+        root_ret_kind: u8,
+        root_ret_field: u64
+    ) -> CalleeParamEffect
+        requires cursor <= work_len && work_len <= 16u64
+        terminates by 16u64 - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: CalleeParamEffect = match cursor == work_len {
+            true -> {
+                let w_kind: u8 = match combined_mask == 0u64 {
+                    true -> 1u8,
+                    false -> 2u8
+                };
+                CalleeParamEffect {
+                    write_kind: w_kind,
+                    write_field_mask: combined_mask,
+                    ret_kind: root_ret_kind,
+                    ret_field: root_ret_field
+                }
+            },
+            false -> {
+                let cur: SubcallWorkItem = work_items[cursor];
+                let step: SingleMachineEffect = analyze_work_item(prog, cache, root_inner_ty, cur.mid, cur.param);
+                match step.whole_write {
+                    true -> fail_closed_callee_effect(),
+                    false -> {
+                        let next_ret_kind: u8 = match cursor == 0u64 {
+                            true -> step.ret_kind,
+                            false -> root_ret_kind
+                        };
+                        let next_ret_field: u64 = match cursor == 0u64 {
+                            true -> step.ret_field,
+                            false -> root_ret_field
+                        };
+                        mutable next_len: u64 = work_len;
+                        let enq_ok: bool8 = step.subcall_count <= 16u64 && enqueue_subcalls(
+                            work_items,
+                            @mutable next_len,
+                            @step.subcalls,
+                            step.subcall_count,
+                            0u64
+                        );
+                        match !enq_ok || next_len > 16u64 || cursor + 1u64 > next_len {
+                            true -> fail_closed_callee_effect(),
+                            false ->
+                                bfs_callee_effects(
+                                    prog,
+                                    cache,
+                                    root_inner_ty,
+                                    work_items,
+                                    cursor + 1u64,
+                                    next_len,
+                                    combined_mask | step.field_mask,
+                                    next_ret_kind,
+                                    next_ret_field
+                                )
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
 
     // Only finished waves have stable summaries. Never follow a recursive
     // call into the active wave or read recycled instructions from an old one.
@@ -1531,16 +1967,17 @@ machine callee_param_effect(
     machine analyze_callee_param_effect(
         program: @|lp_ir|::LoweredProgram,
         cache: @CalleeParamEffectCache,
+        root_inner_ty: u32,
         wave_insts: @[|lp_ir|::LoweredInst],
         wave_args: @[u32],
         wave_arg_count: u64,
         mid: u32,
         arg_index: u64
-    ) -> CalleeParamEffect
+    ) -> SingleMachineEffect
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: CalleeParamEffect = match mid == |lp_ir|::MACHINE_NONE || ((mid - 1u32) as u64) >= program.machines.length {
-            true -> fail_closed_callee_effect(),
+        let outcome: SingleMachineEffect = match mid == |lp_ir|::MACHINE_NONE || ((mid - 1u32) as u64) >= program.machines.length {
+            true -> single_fail_closed(),
             false -> {
                 let callee: |lp_ir|::LoweredMachine = |lp_ir|::machines_at(program, (mid - 1u32) as u64);
                 let b_start: u64 = callee.block_start as u64;
@@ -1551,26 +1988,27 @@ machine callee_param_effect(
                 match callee.assembly_verbatim || b_count == 0u64 || b_start > program.blocks.length || b_count > program.blocks.length - b_start
                         || arg_index >= (callee.param_count as u64) || l_count == 0u64 || l_start > program.locals.length || l_count > program.locals.length - l_start
                         || p_slot < l_start || (p_slot - l_start) >= l_count {
-                    true -> fail_closed_callee_effect(),
+                    true -> single_fail_closed(),
                     false -> {
                         let span: MachineInstSpan = compute_machine_inst_span(program, b_start, b_count, 0u64, false, 0u64, 0u64);
                         let m_start: u64 = span.start;
                         let m_count: u64 = span.count;
                         match m_count == 0u64 || m_count > 4096u64 || l_count > 1024u64 {
-                            true -> fail_closed_callee_effect(),
+                            true -> single_fail_closed(),
                             false ->
                                 match |db|::allocate_zeroed::<u8>(m_count) {
-                                    |db|::CreateOutcome::<u8>::Failed -> fail_closed_callee_effect(),
+                                    |db|::CreateOutcome::<u8>::Failed -> single_fail_closed(),
                                     |db|::CreateOutcome::<u8>::Ok { buffer as inst_orig_init } ->
                                         match |db|::allocate_zeroed::<u8>(l_count) {
                                             |db|::CreateOutcome::<u8>::Failed -> {
                                                 |db|::release::<u8>(move inst_orig_init);
-                                                fail_closed_callee_effect()
+                                                single_fail_closed()
                                             },
                                             |db|::CreateOutcome::<u8>::Ok { buffer as loc_orig_init } ->
                                                 run_callee_effect_analysis(
                                                     program,
                                                     cache,
+                                                    root_inner_ty,
                                                     wave_insts,
                                                     wave_args,
                                                     wave_arg_count,
@@ -1596,6 +2034,7 @@ machine callee_param_effect(
         machine run_callee_effect_analysis(
             prog: @|lp_ir|::LoweredProgram,
             cache: @CalleeParamEffectCache,
+            root_inner_ty: u32,
             wave_insts: @[|lp_ir|::LoweredInst],
             wave_args: @[u32],
             wave_arg_count: u64,
@@ -1608,7 +2047,7 @@ machine callee_param_effect(
             target_param_rel: u64,
             inst_orig_owned: |db|::DynamicBuffer<u8>,
             loc_orig_owned: |db|::DynamicBuffer<u8>
-        ) -> CalleeParamEffect
+        ) -> SingleMachineEffect
             requires b_start <= prog.
             blocks.length && b_count <= prog.
             blocks.length - b_start
@@ -1655,11 +2094,14 @@ machine callee_param_effect(
                 @mutable inst_orig,
                 @mutable loc_orig
             );
+            let empty_subs: [SubcallWorkItem; 16];
             let init_acc: CalleeEffectAccum = CalleeEffectAccum {
                 whole_write: !pass2_ok,
                 field_mask: 0u64,
                 saw_ret: false,
-                ret_tag: 0u8
+                ret_tag: 0u8,
+                subcalls: empty_subs,
+                subcall_count: 0u64
             };
             let final_acc: CalleeEffectAccum = match !pass2_ok {
                 true -> init_acc,
@@ -1667,6 +2109,7 @@ machine callee_param_effect(
                     collect_blocks(
                         prog,
                         cache,
+                        root_inner_ty,
                         wave_insts,
                         wave_args,
                         wave_arg_count,
@@ -1684,11 +2127,6 @@ machine callee_param_effect(
             };
             |db|::release::<u8>(move loc_orig);
             |db|::release::<u8>(move inst_orig);
-            let w_kind: u8 = match {
-                final_acc.whole_write -> 0u8,
-                final_acc.field_mask == 0u64 -> 1u8,
-                _ -> 2u8
-            };
             let r_kind: u8 = match {
                 !final_acc.saw_ret -> 0u8,
                 final_acc.ret_tag == 0u8 -> 0u8,
@@ -1699,11 +2137,13 @@ machine callee_param_effect(
                 true -> (final_acc.ret_tag - 2u8) as u64,
                 false -> 0u64
             };
-            CalleeParamEffect {
-                write_kind: w_kind,
-                write_field_mask: final_acc.field_mask,
+            SingleMachineEffect {
+                whole_write: final_acc.whole_write,
+                field_mask: final_acc.field_mask,
                 ret_kind: r_kind,
-                ret_field: r_field
+                ret_field: r_field,
+                subcalls: final_acc.subcalls,
+                subcall_count: final_acc.subcall_count
             }
         }
 
@@ -1943,20 +2383,26 @@ machine callee_param_effect(
             reaches none
         {
             let next: CalleeEffectAccum = match !acc.saw_ret {
-                true -> CalleeEffectAccum {
+                true ->
+                    CalleeEffectAccum {
                         whole_write: acc.whole_write,
                         field_mask: acc.field_mask,
                         saw_ret: true,
-                        ret_tag: tag
+                        ret_tag: tag,
+                        subcalls: acc.subcalls,
+                        subcall_count: acc.subcall_count
                     },
                 false ->
                     match acc.ret_tag == tag {
                         true -> acc,
-                        false -> CalleeEffectAccum {
+                        false ->
+                            CalleeEffectAccum {
                                 whole_write: acc.whole_write,
                                 field_mask: acc.field_mask,
                                 saw_ret: true,
-                                ret_tag: 1u8
+                                ret_tag: 1u8,
+                                subcalls: acc.subcalls,
+                                subcall_count: acc.subcall_count
                             }
                     }
             };
@@ -1976,21 +2422,60 @@ machine callee_param_effect(
                         whole_write: acc.whole_write,
                         field_mask: acc.field_mask | (1u64 << ((tag - 2u8) as u64)),
                         saw_ret: acc.saw_ret,
-                        ret_tag: acc.ret_tag
+                        ret_tag: acc.ret_tag,
+                        subcalls: acc.subcalls,
+                        subcall_count: acc.subcall_count
                     },
-                _ -> CalleeEffectAccum {
+                _ ->
+                    CalleeEffectAccum {
                         whole_write: true,
                         field_mask: acc.field_mask,
                         saw_ret: acc.saw_ret,
-                        ret_tag: acc.ret_tag
+                        ret_tag: acc.ret_tag,
+                        subcalls: acc.subcalls,
+                        subcall_count: acc.subcall_count
                     }
             };
             next
         }
 
+        machine record_pending_subcall(
+            acc: CalleeEffectAccum,
+            sub_mid: u32,
+            sub_param: u64
+        ) -> CalleeEffectAccum
+            reaches none
+        {
+            let outcome: CalleeEffectAccum = match acc.subcall_count >= 16u64 {
+                true ->
+                    CalleeEffectAccum {
+                        whole_write: true,
+                        field_mask: acc.field_mask,
+                        saw_ret: acc.saw_ret,
+                        ret_tag: acc.ret_tag,
+                        subcalls: acc.subcalls,
+                        subcall_count: acc.subcall_count
+                    },
+                false -> {
+                    mutable next_subs: [SubcallWorkItem; 16] = acc.subcalls;
+                    next_subs[acc.subcall_count] = SubcallWorkItem { mid: sub_mid, param: sub_param };
+                    CalleeEffectAccum {
+                        whole_write: acc.whole_write,
+                        field_mask: acc.field_mask,
+                        saw_ret: acc.saw_ret,
+                        ret_tag: acc.ret_tag,
+                        subcalls: next_subs,
+                        subcall_count: acc.subcall_count + 1u64
+                    }
+                }
+            };
+            outcome
+        }
+
         machine collect_subcall_args(
             prog: @|lp_ir|::LoweredProgram,
             cache: @CalleeParamEffectCache,
+            root_inner_ty: u32,
             wave_insts: @[|lp_ir|::LoweredInst],
             wave_args: @[u32],
             wave_arg_count: u64,
@@ -2026,7 +2511,9 @@ machine callee_param_effect(
                                                 true -> wave_insts[(arg_inst - 1u32) as u64].type_id,
                                                 false -> 0u32
                                             };
-                                            match is_shared_ref_type(prog, arg_ty) && !is_mutable_ref_type(prog, arg_ty) {
+                                            let read_only_arg: bool8 = (is_shared_ref_type(prog, arg_ty) && !is_mutable_ref_type(prog, arg_ty))
+                                                || is_pure_scalar_value_type(prog, arg_ty);
+                                            match read_only_arg {
                                                 true -> acc,
                                                 false -> record_write_tag(acc, arg_tag)
                                             }
@@ -2044,8 +2531,25 @@ machine callee_param_effect(
                                                                 whole_write: acc.whole_write,
                                                                 field_mask: acc.field_mask | effect.write_field_mask,
                                                                 saw_ret: acc.saw_ret,
-                                                                ret_tag: acc.ret_tag
+                                                                ret_tag: acc.ret_tag,
+                                                                subcalls: acc.subcalls,
+                                                                subcall_count: acc.subcall_count
                                                             },
+                                                        arg_tag == 1u8 -> {
+                                                            let sub_mid: u32 = |lp_ir|::find_machine_by_spec(prog, sub_spec);
+                                                            let sub_slot: u64 = (sub_mid as u64) -| 1u64;
+                                                            let in_active_or_later: bool8 = sub_mid != |lp_ir|::MACHINE_NONE && sub_slot < prog.machines.length
+                                                                && (prog.wave_end == 0u32 || sub_slot >= (prog.wave_start as u64));
+                                                            let sub_inner_ty: u32 = peel_reference_type(
+                                                                @prog.types.pool,
+                                                                callee_param_type_id(prog, sub_spec, cursor),
+                                                                4u64
+                                                            );
+                                                            match in_active_or_later && sub_inner_ty == root_inner_ty {
+                                                                true -> record_pending_subcall(acc, sub_mid, cursor),
+                                                                false -> record_write_tag(acc, arg_tag)
+                                                            }
+                                                        },
                                                         _ -> record_write_tag(acc, arg_tag)
                                                     }
                                                 },
@@ -2059,6 +2563,7 @@ machine callee_param_effect(
                     collect_subcall_args(
                         prog,
                         cache,
+                        root_inner_ty,
                         wave_insts,
                         wave_args,
                         wave_arg_count,
@@ -2080,6 +2585,7 @@ machine callee_param_effect(
         machine collect_insts(
             prog: @|lp_ir|::LoweredProgram,
             cache: @CalleeParamEffectCache,
+            root_inner_ty: u32,
             wave_insts: @[|lp_ir|::LoweredInst],
             wave_args: @[u32],
             wave_arg_count: u64,
@@ -2115,13 +2621,18 @@ machine callee_param_effect(
                                                 whole_write: acc.whole_write,
                                                 field_mask: acc.field_mask | (1u64 << inst.imm_u64),
                                                 saw_ret: acc.saw_ret,
-                                                ret_tag: acc.ret_tag
+                                                ret_tag: acc.ret_tag,
+                                                subcalls: acc.subcalls,
+                                                subcall_count: acc.subcall_count
                                             },
-                                        false -> CalleeEffectAccum {
+                                        false ->
+                                            CalleeEffectAccum {
                                                 whole_write: true,
                                                 field_mask: acc.field_mask,
                                                 saw_ret: acc.saw_ret,
-                                                ret_tag: acc.ret_tag
+                                                ret_tag: acc.ret_tag,
+                                                subcalls: acc.subcalls,
+                                                subcall_count: acc.subcall_count
                                             }
                                     },
                                 _ -> record_write_tag(acc, base_tag)
@@ -2153,6 +2664,7 @@ machine callee_param_effect(
                             collect_subcall_args(
                                 prog,
                                 cache,
+                                root_inner_ty,
                                 wave_insts,
                                 wave_args,
                                 wave_arg_count,
@@ -2170,6 +2682,7 @@ machine callee_param_effect(
                             collect_subcall_args(
                                 prog,
                                 cache,
+                                root_inner_ty,
                                 wave_insts,
                                 wave_args,
                                 wave_arg_count,
@@ -2188,6 +2701,7 @@ machine callee_param_effect(
                     collect_insts(
                         prog,
                         cache,
+                        root_inner_ty,
                         wave_insts,
                         wave_args,
                         wave_arg_count,
@@ -2210,6 +2724,7 @@ machine callee_param_effect(
         machine collect_blocks(
             prog: @|lp_ir|::LoweredProgram,
             cache: @CalleeParamEffectCache,
+            root_inner_ty: u32,
             wave_insts: @[|lp_ir|::LoweredInst],
             wave_args: @[u32],
             wave_arg_count: u64,
@@ -2237,16 +2752,20 @@ machine callee_param_effect(
                     let i_start: u64 = blk.inst_start as u64;
                     let i_count: u64 = blk.inst_count as u64;
                     let after_insts: CalleeEffectAccum = match i_start <= wave_insts.length && i_count <= wave_insts.length - i_start {
-                        false -> CalleeEffectAccum {
+                        false ->
+                            CalleeEffectAccum {
                                 whole_write: true,
                                 field_mask: acc.field_mask,
                                 saw_ret: true,
-                                ret_tag: 1u8
+                                ret_tag: 1u8,
+                                subcalls: acc.subcalls,
+                                subcall_count: acc.subcall_count
                             },
                         true ->
                             collect_insts(
                                 prog,
                                 cache,
+                                root_inner_ty,
                                 wave_insts,
                                 wave_args,
                                 wave_arg_count,
@@ -2268,6 +2787,7 @@ machine callee_param_effect(
                             let tc_acc: CalleeEffectAccum = collect_subcall_args(
                                 prog,
                                 cache,
+                                root_inner_ty,
                                 wave_insts,
                                 wave_args,
                                 wave_arg_count,
@@ -2302,6 +2822,7 @@ machine callee_param_effect(
                     collect_blocks(
                         prog,
                         cache,
+                        root_inner_ty,
                         wave_insts,
                         wave_args,
                         wave_arg_count,
@@ -2568,6 +3089,8 @@ machine derive_machine_stores_and_reads(
     }
 
     machine emit_field_mask_stores(
+        program: @|lp_ir|::LoweredProgram,
+        param_type_id: u32,
         ctx: @mutable MachineStorageContext,
         base_dest: |s_log|::PlacePathSpan,
         block_id: u32,
@@ -2588,12 +3111,13 @@ machine derive_machine_stores_and_reads(
                 let step_ok: bool8 = match !bit_set {
                     true -> true,
                     false -> {
+                        let field_seg_id: u64 = resolve_field_segment_id(program, param_type_id, field_idx);
                         let field_dest: |s_log|::PlacePathSpan = |s_log|::store_log_push_path_beneath_one(
                             @mutable ctx.store_log,
                             base_dest,
                             |s_log|::LoggedSegment {
                                 kind: |s_log|::LOG_SEG_FIELD,
-                                value: encode_logged_member_id(field_idx),
+                                value: encode_logged_member_id(field_seg_id),
                                 extra: 0u64
                             }
                         );
@@ -2602,7 +3126,19 @@ machine derive_machine_stores_and_reads(
                 };
                 match !step_ok {
                     true -> false,
-                    false -> emit_field_mask_stores(ctx, base_dest, block_id, block_slot, pos, op_id, field_mask & ~(1u64 << field_idx), field_idx + 1u64)
+                    false ->
+                        emit_field_mask_stores(
+                            program,
+                            param_type_id,
+                            ctx,
+                            base_dest,
+                            block_id,
+                            block_slot,
+                            pos,
+                            op_id,
+                            field_mask & ~(1u64 << field_idx),
+                            field_idx + 1u64
+                        )
                 }
             }
         };
@@ -2638,8 +3174,10 @@ machine derive_machine_stores_and_reads(
                 let eff: CalleeParamEffect = callee_param_effect(program, @ctx.callee_effects, call_inst.arg_a, arg_index);
                 match {
                     eff.write_kind == 1u8 -> true,
-                    eff.write_kind == 2u8 && !is_slice_elem_mut ->
-                        emit_field_mask_stores(ctx, base_dest, block_id, block_slot, pos, op_id, eff.write_field_mask, 0u64),
+                    eff.write_kind == 2u8 && !is_slice_elem_mut -> {
+                        let param_ty: u32 = callee_param_type_id(program, call_inst.arg_a, arg_index);
+                        emit_field_mask_stores(program, param_ty, ctx, base_dest, block_id, block_slot, pos, op_id, eff.write_field_mask, 0u64)
+                    },
                     _ -> record_store_row(ctx, fallback_dest, block_id, block_slot, pos, op_id, |s_log|::STORED_KIND_MAY_CHANGE, |s_log|::MUTATION_NONE, 0u64)
                 }
             }
@@ -2693,9 +3231,11 @@ machine derive_machine_stores_and_reads(
                                         match eff.ret_kind == 2u8 {
                                             false -> opaque,
                                             true -> {
+                                                let param_ty: u32 = callee_param_type_id(program, call_inst.arg_a, unique_ref_idx);
+                                                let field_seg_id: u64 = resolve_field_segment_id(program, param_ty, eff.ret_field);
                                                 let seg: |s_log|::LoggedSegment = |s_log|::LoggedSegment {
                                                     kind: |s_log|::LOG_SEG_FIELD,
-                                                    value: encode_logged_member_id(eff.ret_field),
+                                                    value: encode_logged_member_id(field_seg_id),
                                                     extra: 0u64
                                                 };
                                                 let proj: TrackedPlace = push_tracked_with_segment(scratch, base_tp, seg);
@@ -3119,9 +3659,11 @@ machine derive_machine_stores_and_reads(
                             op == |lp_ir|::OP_FIELD_READ -> {
                                 let base: TrackedPlace = lookup_inst_place(@$scratch, m_inst_start, m_inst_count, inst.arg_a);
                                 let field_idx: u64 = inst.arg_b as u64;
+                                let base_ty: u32 = inst_or_local_type_id(program, inst.arg_a, base.root, base.seg_len);
+                                let field_seg_id: u64 = resolve_field_segment_id(program, base_ty, field_idx);
                                 let seg: |s_log|::LoggedSegment = |s_log|::LoggedSegment {
                                     kind: |s_log|::LOG_SEG_FIELD,
-                                    value: encode_logged_member_id(field_idx),
+                                    value: encode_logged_member_id(field_seg_id),
                                     extra: 0u64
                                 };
                                 let next_tp: TrackedPlace = match base.root != 0u64 && !base.is_opaque {
@@ -3129,8 +3671,9 @@ machine derive_machine_stores_and_reads(
                                     false -> empty_tracked_place()
                                 };
                                 set_inst_place(scratch, m_slot, next_tp);
-                                // If this field read has a Wave ValueRow and a matching current field term in `work_arena`,
-                                // record an observed read fact `current(root.field) == read_val` at `(block_id, pos)`.
+                                // If this field read has a Wave ValueRow and at least one matching current field term
+                                // in `work_arena`, record an `ObservedRead` and seed `current(root.field) == read_val`
+                                // for every matching form (`[FIELD]` and `[REFERENT, FIELD]`) at `(block_id, pos)`.
                                 let val_start: u64 = wave_span.value_start as u64;
                                 let val_len: u64 = wave_span.value_len as u64;
                                 let vals: @[|lp_val|::ValueRow] = |db|::as_slice::<|lp_val|::ValueRow>(@program.wave_tables.values);
@@ -3139,7 +3682,7 @@ machine derive_machine_stores_and_reads(
                                     false -> 0u32
                                 };
                                 let field_term: u32 = match read_vid != 0u32 {
-                                    true -> find_current_field_term_in_arena(@$work_arena, next_tp.root, field_idx, 0u64),
+                                    true -> find_current_field_term_in_arena(@program.wave_tables.places, @$work_arena, next_tp.root, field_seg_id, 0u64),
                                     false -> 0u32
                                 };
                                 match field_term != 0u32 {
@@ -3148,10 +3691,6 @@ machine derive_machine_stores_and_reads(
                                         let sty_lk: |sa|::ScalarTypeLookup = |sb_terms|::term_type(@$work_arena, field_term);
                                         let val_term: u32 = match sty_lk.found {
                                             true -> |sb_terms|::value(work_arena, read_vid, sty_lk.row),
-                                            false -> 0u32
-                                        };
-                                        let eq_prop: u32 = match val_term != 0u32 {
-                                            true -> |sb_terms|::equal(work_arena, field_term, val_term),
                                             false -> 0u32
                                         };
                                         let dest_span: |s_log|::PlacePathSpan = intern_tracked_path_into_store_log(
@@ -3167,7 +3706,7 @@ machine derive_machine_stores_and_reads(
                                                 let coord_start: u64 = ctx.observed_coords.length;
                                                 let c_ok: bool8 = |db|::push_in_place::<|lp_bind|::PlaceSegment>(
                                                     @mutable ctx.observed_coords,
-                                                    |lp_bind|::PlaceSegment { kind: |lp_bind|::SEG_FIELD, value: field_idx }
+                                                    |lp_bind|::PlaceSegment { kind: |lp_bind|::SEG_FIELD, value: field_seg_id }
                                                 );
                                                 let w_ok: bool8 = c_ok && |db|::push_in_place::<|s_log|::BackingSpan>(@mutable ctx.observed_watched, bs);
                                                 let obs: |sr_obs|::ObservedRead = |sr_obs|::ObservedRead {
@@ -3188,20 +3727,19 @@ machine derive_machine_stores_and_reads(
                                                 w_ok && |db|::push_in_place::<|sr_obs|::ObservedRead>(@mutable ctx.observed_reads, obs)
                                             }
                                         };
-                                        match eq_prop != 0u32 {
+                                        match obs_ok && val_term != 0u32 {
                                             true ->
-                                                obs_ok && |db|::push_in_place::<SeededStorageFact>(
-                                                    @mutable ctx.write_and_read_facts,
-                                                    SeededStorageFact {
-                                                        prop_id: eq_prop,
-                                                        from_point: |sr_flow|::point(block_id, pos as u64),
-                                                        available_from: |lp_obl|::ProgramPoint {
-                                                            kind: |lp_obl|::PT_AFTER_OPERATION,
-                                                            primary_id: op_id as u64,
-                                                            action_ordinal: 0u32
-                                                        },
-                                                        is_axiom: false
-                                                    }
+                                                seed_matching_field_equalities(
+                                                    @program.wave_tables.places,
+                                                    work_arena,
+                                                    ctx,
+                                                    next_tp.root,
+                                                    field_seg_id,
+                                                    val_term,
+                                                    |sr_flow|::point(block_id, pos as u64),
+                                                    op_id,
+                                                    0u64,
+                                                    work_arena.scalars.scalar_nodes.length
                                                 ),
                                             false -> obs_ok
                                         }
@@ -3220,9 +3758,19 @@ machine derive_machine_stores_and_reads(
                             },
                             op == |lp_ir|::OP_FIELD_WRITE -> {
                                 let base_tracked: TrackedPlace = lookup_inst_place(@$scratch, m_inst_start, m_inst_count, inst.arg_a);
+                                let fallback_root: u64 = match base_tracked.root != 0u64 {
+                                    true -> base_tracked.root,
+                                    false -> inst.arg_a as u64
+                                };
+                                let fallback_seg_len: u32 = match base_tracked.root != 0u64 {
+                                    true -> base_tracked.seg_len,
+                                    false -> 0u32
+                                };
+                                let base_ty: u32 = inst_or_local_type_id(program, inst.arg_a, fallback_root, fallback_seg_len);
+                                let field_seg_id: u64 = resolve_field_segment_id(program, base_ty, inst.imm_u64);
                                 let seg: |s_log|::LoggedSegment = |s_log|::LoggedSegment {
                                     kind: |s_log|::LOG_SEG_FIELD,
-                                    value: encode_logged_member_id(inst.imm_u64),
+                                    value: encode_logged_member_id(field_seg_id),
                                     extra: 0u64
                                 };
                                 match base_tracked.is_opaque {
@@ -3268,31 +3816,33 @@ machine derive_machine_stores_and_reads(
                                                 );
                                                 // Seed post-write equality `current(root.field) == rhs_term` at `(block_id, pos)`.
                                                 let field_term: u32 = match resolved.seg_len == 1u32 {
-                                                    true -> find_current_field_term_in_arena(@$work_arena, resolved.root, inst.imm_u64, 0u64),
+                                                    true ->
+                                                        find_current_field_term_in_arena(
+                                                            @program.wave_tables.places,
+                                                            @$work_arena,
+                                                            resolved.root,
+                                                            field_seg_id,
+                                                            0u64
+                                                        ),
                                                     false -> 0u32
                                                 };
                                                 let rhs_term: u32 = match field_term != 0u32 {
                                                     true -> scalar_term_for_rhs_inst(program, wave_span, work_arena, inst.arg_b),
                                                     false -> 0u32
                                                 };
-                                                let eq_prop: u32 = match field_term != 0u32 && rhs_term != 0u32 {
-                                                    true -> |sb_terms|::equal(work_arena, field_term, rhs_term),
-                                                    false -> 0u32
-                                                };
-                                                match eq_prop != 0u32 {
+                                                match logged_ok && field_term != 0u32 && rhs_term != 0u32 {
                                                     true ->
-                                                        logged_ok && |db|::push_in_place::<SeededStorageFact>(
-                                                            @mutable ctx.write_and_read_facts,
-                                                            SeededStorageFact {
-                                                                prop_id: eq_prop,
-                                                                from_point: |sr_flow|::point(block_id, pos as u64),
-                                                                available_from: |lp_obl|::ProgramPoint {
-                                                                    kind: |lp_obl|::PT_AFTER_OPERATION,
-                                                                    primary_id: op_id as u64,
-                                                                    action_ordinal: 0u32
-                                                                },
-                                                                is_axiom: false
-                                                            }
+                                                        seed_matching_field_equalities(
+                                                            @program.wave_tables.places,
+                                                            work_arena,
+                                                            ctx,
+                                                            resolved.root,
+                                                            field_seg_id,
+                                                            rhs_term,
+                                                            |sr_flow|::point(block_id, pos as u64),
+                                                            op_id,
+                                                            0u64,
+                                                            work_arena.scalars.scalar_nodes.length
                                                         ),
                                                     false -> logged_ok
                                                 }
@@ -4721,6 +5271,373 @@ machine seed_projected_domain_clauses(
     }
 }
 
+// Seeds `cur_term == target_term` into `ctx.write_and_read_facts` for every
+// `PLACE_VERSION_CURRENT` field term in `work_arena` matching `(root_local_id, field_seg_id)`
+// (covering both `[PATH_SEG_FIELD]` and `[PATH_SEG_REFERENT, PATH_SEG_FIELD]` forms).
+machine seed_matching_field_equalities(
+    places: @|lp_bind|::PlaceTable,
+    work_arena: @mutable |sa|::SymbolicPropArena,
+    ctx: @mutable MachineStorageContext,
+    root_local_id: u64,
+    field_seg_id: u64,
+    target_term: u32,
+    from_pt: |sr_flow|::Point,
+    op_id: u32,
+    cursor: u64,
+    limit: u64
+) -> bool8
+    requires cursor <= limit
+    reaches |virtual_memory|::OsPageMemory
+    terminates by limit - cursor
+{
+    let ok: bool8 = match cursor == limit {
+        true -> true,
+        false -> {
+            let step_ok: bool8 = match scalar_field_term_matches_root_and_field(
+                    places,
+                    @$work_arena,
+                    cursor,
+                    |st|::PLACE_VERSION_CURRENT,
+                    root_local_id,
+                    field_seg_id
+                ) {
+                false -> true,
+                true -> {
+                    let cur_term: u32 = |sb_terms|::handle(cursor +| 1u64);
+                    let eq_prop: u32 = |sb_terms|::equal(work_arena, cur_term, target_term);
+                    match eq_prop == 0u32 {
+                        true -> true,
+                        false ->
+                            |db|::push_in_place::<SeededStorageFact>(
+                                @mutable ctx.write_and_read_facts,
+                                SeededStorageFact {
+                                    prop_id: eq_prop,
+                                    from_point: from_pt,
+                                    available_from: |lp_obl|::ProgramPoint {
+                                        kind: |lp_obl|::PT_AFTER_OPERATION,
+                                        primary_id: op_id as u64,
+                                        action_ordinal: 0u32
+                                    },
+                                    is_axiom: false
+                                }
+                            )
+                    }
+                }
+            };
+            match !step_ok {
+                true -> false,
+                false -> seed_matching_field_equalities(places, work_arena, ctx, root_local_id, field_seg_id, target_term, from_pt, op_id, cursor + 1u64, limit)
+            }
+        }
+    };
+    ok
+}
+
+// Clones entry-block knowledge (and entry domain predicates) onto immutable SSA
+// scalar snapshots (`obs.term`) for every `ObservedRead` whose watched field is
+// provably unmodified along all CFG paths from machine entry to `obs.read.at`
+// (mirroring Rust `storage/places/reads/read_premises.rs`: "The snapshot survives
+// later writes"). Fails closed if ANY overlapping write or unknown write reaches
+// `obs.read.at`, and verifies any remaining `PLACE_VERSION_CURRENT` cells in each
+// cloned proposition are unmodified between `entry_pt` and `obs.read.at`.
+machine seed_unchanged_entry_reads(
+    program: @|lp_ir|::LoweredProgram,
+    lowered_machine: |lp_ir|::LoweredMachine,
+    wave_span: |sym_tables|::MachineWaveSpan,
+    work_arena: @mutable |sa|::SymbolicPropArena,
+    ctx: @mutable MachineStorageContext
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let entry_pt: |sr_flow|::Point = |sr_flow|::point(lowered_machine.entry_block, 0u64);
+    let obs_count: u64 = ctx.observed_reads.length;
+    let dom_count: u64 = ctx.entry_domain_facts.length;
+    scan_obs(program, wave_span, work_arena, ctx, entry_pt, dom_count, 0u64, obs_count)
+
+    machine observed_read_unchanged_from_entry(
+        prog: @|lp_ir|::LoweredProgram,
+        storage_ctx: @mutable MachineStorageContext,
+        entry_pt: |sr_flow|::Point,
+        obs: |sr_obs|::ObservedRead
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let first: u64 = obs.read.first;
+        let count: u64 = obs.read.count;
+        let outcome: bool8 = match !storage_ctx.has_writes {
+            true -> true,
+            false ->
+                match count == 0u64 || first > storage_ctx.observed_watched.length || count > storage_ctx.observed_watched.length - first {
+                    true -> false,
+                    false -> {
+                        let view_safe: bool8 = storage_ctx.has_unknown_write && view_element_writes_preserve_watches(
+                            @storage_ctx.store_log,
+                            @|db|::as_slice::<|s_log|::BackingSpan>(@storage_ctx.observed_watched)[first..first + count],
+                            |lp_ir|::locals_slice(prog),
+                            0u64
+                        );
+                        match unknown_write_between(storage_ctx, entry_pt, obs.read.at, view_safe) {
+                            true -> false,
+                            false -> {
+                                let graph: |sr_flow|::Graph = |sr_flow|::Graph { program: prog, cfg: @storage_ctx.cfg };
+                                let watched: @[|s_log|::BackingSpan] = |db|::as_slice::<|s_log|::BackingSpan>(@storage_ctx.observed_watched);
+                                |sr_obs|::payloads_unchanged_at(@graph, @storage_ctx.store_log, @watched[first..first + count], entry_pt, obs.read.at)
+                            }
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+
+    machine push_cloned_if_unchanged(
+        prog: @|lp_ir|::LoweredProgram,
+        ar: @mutable |sa|::SymbolicPropArena,
+        storage_ctx: @mutable MachineStorageContext,
+        entry_pt: |sr_flow|::Point,
+        read_pt: |sr_flow|::Point,
+        avail_pt: |lp_obl|::ProgramPoint,
+        src_prop: u32,
+        cur_term: u32,
+        snap_term: u32
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let cloned: u32 = replace_single_scalar_in_prop(ar, src_prop, cur_term, snap_term);
+        let outcome: bool8 = match cloned == 0u32 {
+            true -> true,
+            false ->
+                match prop_storage_unchanged_at(prog, @$ar, storage_ctx, cloned, entry_pt, read_pt) {
+                    false -> true,
+                    true ->
+                        |db|::push_in_place::<SeededStorageFact>(
+                            @mutable storage_ctx.write_and_read_facts,
+                            SeededStorageFact {
+                                prop_id: cloned,
+                                from_point: read_pt,
+                                available_from: avail_pt,
+                                is_axiom: false
+                            }
+                        )
+                }
+        };
+        outcome
+    }
+
+    machine clone_entry_knowledge_for_read(
+        prog: @|lp_ir|::LoweredProgram,
+        span: |sym_tables|::MachineWaveSpan,
+        ar: @mutable |sa|::SymbolicPropArena,
+        storage_ctx: @mutable MachineStorageContext,
+        entry_pt: |sr_flow|::Point,
+        read_pt: |sr_flow|::Point,
+        avail_pt: |lp_obl|::ProgramPoint,
+        cur_term: u32,
+        snap_term: u32,
+        k_cursor: u64,
+        k_len: u64
+    ) -> bool8
+        requires k_cursor <= k_len
+        reaches |virtual_memory|::OsPageMemory
+        terminates by k_len - k_cursor
+    {
+        let ok: bool8 = match k_cursor == k_len {
+            true -> true,
+            false -> {
+                let k_rows: @[|lp_val|::KnowledgeRow] = |db|::as_slice::<|lp_val|::KnowledgeRow>(@prog.wave_tables.knowledge.rows);
+                let g_idx: u64 = (span.knowledge_start as u64) +| k_cursor;
+                let step_ok: bool8 = match g_idx >= k_rows.length {
+                    true -> true,
+                    false -> {
+                        let krow: |lp_val|::KnowledgeRow = k_rows[g_idx];
+                        let at_entry: bool8 = krow.available_from.kind == |lp_obl|::PT_BLOCK_ENTRY && krow.available_from.primary_id == (storage_ctx.entry_block_id as u64);
+                        match !at_entry {
+                            true -> true,
+                            false -> push_cloned_if_unchanged(prog, ar, storage_ctx, entry_pt, read_pt, avail_pt, krow.proposition, cur_term, snap_term)
+                        }
+                    }
+                };
+                match !step_ok {
+                    true -> false,
+                    false ->
+                        clone_entry_knowledge_for_read(prog, span, ar, storage_ctx, entry_pt, read_pt, avail_pt, cur_term, snap_term, k_cursor + 1u64, k_len)
+                }
+            }
+        };
+        ok
+    }
+
+    machine clone_entry_domains_for_read(
+        prog: @|lp_ir|::LoweredProgram,
+        ar: @mutable |sa|::SymbolicPropArena,
+        storage_ctx: @mutable MachineStorageContext,
+        entry_pt: |sr_flow|::Point,
+        read_pt: |sr_flow|::Point,
+        avail_pt: |lp_obl|::ProgramPoint,
+        cur_term: u32,
+        snap_term: u32,
+        d_cursor: u64,
+        d_len: u64
+    ) -> bool8
+        requires d_cursor <= d_len
+        reaches |virtual_memory|::OsPageMemory
+        terminates by d_len - d_cursor
+    {
+        let ok: bool8 = match d_cursor == d_len {
+            true -> true,
+            false -> {
+                let d_rows: @[SeededStorageFact] = |db|::as_slice::<SeededStorageFact>(@storage_ctx.entry_domain_facts);
+                let src_prop: u32 = match d_cursor < d_rows.length {
+                    true -> d_rows[d_cursor].prop_id,
+                    false -> 0u32
+                };
+                let step_ok: bool8 = match src_prop == 0u32 {
+                    true -> true,
+                    false -> push_cloned_if_unchanged(prog, ar, storage_ctx, entry_pt, read_pt, avail_pt, src_prop, cur_term, snap_term)
+                };
+                match !step_ok {
+                    true -> false,
+                    false -> clone_entry_domains_for_read(prog, ar, storage_ctx, entry_pt, read_pt, avail_pt, cur_term, snap_term, d_cursor + 1u64, d_len)
+                }
+            }
+        };
+        ok
+    }
+
+    machine scan_terms_for_obs(
+        prog: @|lp_ir|::LoweredProgram,
+        span: |sym_tables|::MachineWaveSpan,
+        ar: @mutable |sa|::SymbolicPropArena,
+        storage_ctx: @mutable MachineStorageContext,
+        entry_pt: |sr_flow|::Point,
+        obs: |sr_obs|::ObservedRead,
+        field_seg_id: u64,
+        avail_pt: |lp_obl|::ProgramPoint,
+        dom_count: u64,
+        t_cursor: u64,
+        t_limit: u64
+    ) -> bool8
+        requires t_cursor <= t_limit
+        reaches |virtual_memory|::OsPageMemory
+        terminates by t_limit - t_cursor
+    {
+        let ok: bool8 = match t_cursor == t_limit {
+            true -> true,
+            false -> {
+                let is_cur: bool8 = scalar_field_term_matches_root_and_field(
+                    @prog.wave_tables.places,
+                    @$ar,
+                    t_cursor,
+                    |st|::PLACE_VERSION_CURRENT,
+                    obs.key.root,
+                    field_seg_id
+                );
+                let is_entry: bool8 = !is_cur && scalar_field_term_matches_root_and_field(
+                    @prog.wave_tables.places,
+                    @$ar,
+                    t_cursor,
+                    |st|::PLACE_VERSION_ENTRY,
+                    obs.key.root,
+                    field_seg_id
+                );
+                let term_id: u32 = |sb_terms|::handle(t_cursor +| 1u64);
+                let step_ok: bool8 = match {
+                    is_cur ->
+                        clone_entry_knowledge_for_read(
+                            prog,
+                            span,
+                            ar,
+                            storage_ctx,
+                            entry_pt,
+                            obs.read.at,
+                            avail_pt,
+                            term_id,
+                            obs.term,
+                            0u64,
+                            span.knowledge_len as u64
+                        ) && clone_entry_domains_for_read(prog, ar, storage_ctx, entry_pt, obs.read.at, avail_pt, term_id, obs.term, 0u64, dom_count),
+                    is_entry -> {
+                        let eq_prop: u32 = |sb_terms|::equal(ar, obs.term, term_id);
+                        match eq_prop == 0u32 {
+                            true -> true,
+                            false ->
+                                |db|::push_in_place::<SeededStorageFact>(
+                                    @mutable storage_ctx.write_and_read_facts,
+                                    SeededStorageFact {
+                                        prop_id: eq_prop,
+                                        from_point: obs.read.at,
+                                        available_from: avail_pt,
+                                        is_axiom: false
+                                    }
+                                )
+                        }
+                    },
+                    _ -> true
+                };
+                match !step_ok {
+                    true -> false,
+                    false -> scan_terms_for_obs(prog, span, ar, storage_ctx, entry_pt, obs, field_seg_id, avail_pt, dom_count, t_cursor + 1u64, t_limit)
+                }
+            }
+        };
+        ok
+    }
+
+    machine scan_obs(
+        prog: @|lp_ir|::LoweredProgram,
+        span: |sym_tables|::MachineWaveSpan,
+        ar: @mutable |sa|::SymbolicPropArena,
+        storage_ctx: @mutable MachineStorageContext,
+        entry_pt: |sr_flow|::Point,
+        dom_count: u64,
+        obs_cursor: u64,
+        obs_count: u64
+    ) -> bool8
+        requires obs_cursor <= obs_count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by obs_count - obs_cursor
+    {
+        let ok: bool8 = match obs_cursor == obs_count {
+            true -> true,
+            false -> {
+                let obs_slice: @[|sr_obs|::ObservedRead] = |db|::as_slice::<|sr_obs|::ObservedRead>(@storage_ctx.observed_reads);
+                let step_ok: bool8 = match obs_cursor >= obs_slice.length {
+                    true -> true,
+                    false -> {
+                        let obs: |sr_obs|::ObservedRead = obs_slice[obs_cursor];
+                        let coords: @[|lp_bind|::PlaceSegment] = |db|::as_slice::<|lp_bind|::PlaceSegment>(@storage_ctx.observed_coords);
+                        let valid_field_obs: bool8 = obs.term != 0u32 && obs.read.count == 1u64 && obs.key.count == 1u64 && obs.key.start < coords.length
+                            && coords[obs.key.start].kind == |lp_bind|::SEG_FIELD;
+                        match !valid_field_obs {
+                            true -> true,
+                            false -> {
+                                let field_seg_id: u64 = coords[obs.key.start].value;
+                                match !observed_read_unchanged_from_entry(prog, storage_ctx, entry_pt, obs) {
+                                    true -> true,
+                                    false -> {
+                                        let avail_pt: |lp_obl|::ProgramPoint = |lp_obl|::ProgramPoint {
+                                            kind: |lp_obl|::PT_AFTER_OPERATION,
+                                            primary_id: obs.read.operation as u64,
+                                            action_ordinal: 0u32
+                                        };
+                                        let t_limit: u64 = ar.scalars.scalar_nodes.length;
+                                        scan_terms_for_obs(prog, span, ar, storage_ctx, entry_pt, obs, field_seg_id, avail_pt, dom_count, 0u64, t_limit)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                };
+                match !step_ok {
+                    true -> false,
+                    false -> scan_obs(prog, span, ar, storage_ctx, entry_pt, dom_count, obs_cursor + 1u64, obs_count)
+                }
+            }
+        };
+        ok
+    }
+}
+
 // Builds `MachineStorageContext` once per machine after Step 2 (`loan_phase`)
 // for consumption by BOTH Step 3 (`joins`) and Step 4 (`machine`).
 public machine machine_storage_context_build(
@@ -4745,7 +5662,8 @@ public machine machine_storage_context_build(
             let cfg_ok: bool8 = |s_reach|::reaching_cfg_build_from_lowered_machine(program, machine_slot, @empty_case_edges[..], @mutable ctx.cfg);
             let stores_ok: bool8 = cfg_ok && derive_machine_stores_and_reads(program, lowered_machine, wave_span, work_arena, ctx);
             let snap_ok: bool8 = stores_ok && seed_entry_snapshots_from_arena(program, lowered_machine, wave_span, work_arena, ctx);
-            snap_ok && seed_projected_domain_clauses(program, ctx.machine_id, work_arena, ctx)
+            let dom_ok: bool8 = snap_ok && seed_projected_domain_clauses(program, ctx.machine_id, work_arena, ctx);
+            dom_ok && seed_unchanged_entry_reads(program, lowered_machine, wave_span, work_arena, ctx)
         }
     };
     outcome
@@ -4839,14 +5757,11 @@ machine push_watched_extent_path_segments(
                         |s_log|::LoggedSegment { kind: |s_log|::LOG_SEG_EXTENT, value: 0u64, extra: 0u64 }
                     )
             };
-            let extra_len: u64 = match tail_extent {
-                true -> s_len,
-                false -> s_len +| 1u64
-            };
+            let total_seg_len: u64 = store_log.segments.length -| (base.seg_start as u64);
             let path: |s_log|::PlacePathSpan = |s_log|::PlacePathSpan {
                 root_place: base.root_place,
                 seg_start: base.seg_start,
-                seg_len: |sb_terms|::handle((base.seg_len as u64) +| extra_len)
+                seg_len: |sb_terms|::handle(total_seg_len)
             };
             let has_rt: bool8 = |s_log|::path_has_runtime_index(|db|::as_slice::<|s_log|::LoggedSegment>(@store_log.segments), path);
             pushed_ext && |db|::push_in_place::<|s_log|::BackingSpan>(out_watched, |s_log|::direct_backing(path, has_rt))
@@ -4868,10 +5783,14 @@ machine push_watched_extent_path_segments(
         let ok: bool8 = match offset == len {
             true -> true,
             false -> {
-                let enc: |s_log|::LoggedSegment = encode_path_segment_to_logged(segs[start + offset]);
-                match |db|::push_in_place::<|s_log|::LoggedSegment>(dst, enc) {
-                    false -> false,
-                    true -> copy_extent_loop(segs, start, len, offset + 1u64, dst)
+                let row: |sa|::PathSegmentRow = segs[start + offset];
+                let step_ok: bool8 = match row.kind == |st|::PATH_SEG_REFERENT {
+                    true -> true,
+                    false -> |db|::push_in_place::<|s_log|::LoggedSegment>(dst, encode_path_segment_to_logged(row))
+                };
+                match !step_ok {
+                    true -> false,
+                    false -> copy_extent_loop(segs, start, len, offset + 1u64, dst)
                 }
             }
         };
@@ -4898,10 +5817,11 @@ machine push_watched_path_segments(
         false -> {
             let base: |s_log|::PlacePathSpan = push_canonical_place_prefix(places, root_place, store_log);
             let pushed_segs: bool8 = copy_loop(src_segs, s_start, s_len, 0u64, @mutable store_log.segments);
+            let total_seg_len: u64 = store_log.segments.length -| (base.seg_start as u64);
             let path: |s_log|::PlacePathSpan = |s_log|::PlacePathSpan {
                 root_place: base.root_place,
                 seg_start: base.seg_start,
-                seg_len: |sb_terms|::handle((base.seg_len as u64) +| s_len)
+                seg_len: |sb_terms|::handle(total_seg_len)
             };
             let has_rt: bool8 = |s_log|::path_has_runtime_index(|db|::as_slice::<|s_log|::LoggedSegment>(@store_log.segments), path);
             pushed_segs && |db|::push_in_place::<|s_log|::BackingSpan>(out_watched, |s_log|::direct_backing(path, has_rt))
@@ -4923,10 +5843,14 @@ machine push_watched_path_segments(
         let ok: bool8 = match offset == len {
             true -> true,
             false -> {
-                let enc: |s_log|::LoggedSegment = encode_path_segment_to_logged(segs[start + offset]);
-                match |db|::push_in_place::<|s_log|::LoggedSegment>(dst, enc) {
-                    false -> false,
-                    true -> copy_loop(segs, start, len, offset + 1u64, dst)
+                let row: |sa|::PathSegmentRow = segs[start + offset];
+                let step_ok: bool8 = match row.kind == |st|::PATH_SEG_REFERENT {
+                    true -> true,
+                    false -> |db|::push_in_place::<|s_log|::LoggedSegment>(dst, encode_path_segment_to_logged(row))
+                };
+                match !step_ok {
+                    true -> false,
+                    false -> copy_loop(segs, start, len, offset + 1u64, dst)
                 }
             }
         };
@@ -4954,10 +5878,11 @@ machine push_watched_read_steps(
         false -> {
             let base: |s_log|::PlacePathSpan = push_canonical_place_prefix(places, root_place, store_log);
             let pushed_steps: bool8 = copy_steps(arena, src_steps, s_start, s_len, 0u64, @mutable store_log.segments, work);
+            let total_seg_len: u64 = store_log.segments.length -| (base.seg_start as u64);
             let path: |s_log|::PlacePathSpan = |s_log|::PlacePathSpan {
                 root_place: base.root_place,
                 seg_start: base.seg_start,
-                seg_len: |sb_terms|::handle((base.seg_len as u64) +| s_len)
+                seg_len: |sb_terms|::handle(total_seg_len)
             };
             let has_rt: bool8 = |s_log|::path_has_runtime_index(|db|::as_slice::<|s_log|::LoggedSegment>(@store_log.segments), path);
             pushed_steps && |db|::push_in_place::<|s_log|::BackingSpan>(out_watched, |s_log|::direct_backing(path, has_rt))
@@ -4982,14 +5907,15 @@ machine push_watched_read_steps(
             true -> true,
             false -> {
                 let row: |sa|::ReadStepRow = steps[start + offset];
-                let enc: |s_log|::LoggedSegment = encode_read_step_to_logged(a, row);
                 let idx_ok: bool8 = match row.proj_kind == |st|::PROJ_INDEX {
                     true -> push_walk_item(queue, WALK_ITEM_SCALAR, row.index_term_id),
                     false -> true
                 };
-                match idx_ok && |db|::push_in_place::<|s_log|::LoggedSegment>(dst, enc) {
-                    false -> false,
-                    true -> copy_steps(a, steps, start, len, offset + 1u64, dst, queue)
+                let is_ref: bool8 = row.proj_kind == |st|::PROJ_REFERENT || (row.proj_kind == |st|::PROJ_STATIC && row.path_seg_kind == |st|::PATH_SEG_REFERENT);
+                let step_ok: bool8 = idx_ok && (is_ref || |db|::push_in_place::<|s_log|::LoggedSegment>(dst, encode_read_step_to_logged(a, row)));
+                match !step_ok {
+                    true -> false,
+                    false -> copy_steps(a, steps, start, len, offset + 1u64, dst, queue)
                 }
             }
         };

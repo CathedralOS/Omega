@@ -4,8 +4,20 @@
 // `program.types.publication` alone.
 
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {system}/virtual_memory/page_run_pool.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use service_ceilings_finish.omg as service_ceilings;
 use service_parents.omg;
+
+public const LOWER_PAGE_POOL_CAP_BYTES: u64 = 4194304u64;
+public const LOWER_HIGH_WATER_TRIM_BYTES: u64 = 65536u64;
+
+public machine create_lower_page_pool(
+) -> |page_run_pool|::PageRunPool
+    reaches none
+{
+    |page_run_pool|::create(LOWER_PAGE_POOL_CAP_BYTES)
+}
 
 public machine finish_extracted_lowered_program(
     program: @mutable |lowered_program|::LoweredProgram
@@ -24,6 +36,38 @@ public machine finish_extracted(
     program: @mutable |lowered_program|::LoweredProgram
 ) {
     |service_ceilings|::finish_extracted(roots, program);
+    match |lowered_program|::is_ok(program) && !program.summarizing {
+        true -> |lowered_program|::index_local_stores(program),
+        false -> {}
+    };
+}
+
+public machine finish_extracted_lowered_program_pooled(
+    program: @mutable |lowered_program|::LoweredProgram,
+    pool: @mutable |page_run_pool|::PageRunPool
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    finish_extracted_pooled(|service_parents|::ServiceRoots::Module, program, pool);
+}
+
+public machine finish_extracted_callable_projection_pooled(
+    program: @mutable |lowered_program|::LoweredProgram,
+    pool: @mutable |page_run_pool|::PageRunPool
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    finish_extracted_pooled(|service_parents|::ServiceRoots::Callable, program, pool);
+}
+
+public machine finish_extracted_pooled(
+    roots: |service_parents|::ServiceRoots,
+    program: @mutable |lowered_program|::LoweredProgram,
+    pool: @mutable |page_run_pool|::PageRunPool
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |service_ceilings|::finish_extracted_pooled(roots, program, pool);
     match |lowered_program|::is_ok(program) && !program.summarizing {
         true -> |lowered_program|::index_local_stores(program),
         false -> {}
