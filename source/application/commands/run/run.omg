@@ -1,3 +1,4 @@
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 use {build_entry}/activation/decode_storage.omg as decode;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
@@ -933,7 +934,7 @@ machine compile_and_run(
     artifact_bytes: @mutable [u8],
     frontend_workspace: @mutable |frontend|::Stage06Workspace
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |time_host|::TimeHost
+    reaches |core_wait|::WaitWake + |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |time_host|::TimeHost
     blocks?
     terminates?
     crashes? Trap
@@ -1456,7 +1457,7 @@ machine run_source_with_workspaces(
     artifact_bytes: @mutable [u8],
     frontend_workspace: @mutable |frontend|::Stage06Workspace
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |time_host|::TimeHost
+    reaches |core_wait|::WaitWake + |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |time_host|::TimeHost
     blocks?
     terminates?
     crashes? Trap
@@ -1541,7 +1542,7 @@ machine run_build_with_slabs(
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     slabs: @mutable |page_slabs|::ProjectStorage
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |time_host|::TimeHost
+    reaches |core_wait|::WaitWake + |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |time_host|::TimeHost
     blocks?
     terminates?
     crashes? Trap
@@ -1609,7 +1610,7 @@ machine run_build_with_library_bytes(
     slabs: @mutable |page_slabs|::ProjectStorage,
     library_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |time_host|::TimeHost
+    reaches |core_wait|::WaitWake + |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |time_host|::TimeHost
     blocks?
     terminates?
     crashes? Trap
@@ -1800,7 +1801,7 @@ machine run_source_in_slots(
     slots: @mutable [SourceRunScratch],
     artifact_bytes: @mutable [u8]
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |time_host|::TimeHost
+    reaches |core_wait|::WaitWake + |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |time_host|::TimeHost
     blocks?
     terminates?
     crashes? Trap
@@ -1842,7 +1843,7 @@ machine run_source_with_buffer(
     tests: bool8,
     slots: @mutable [SourceRunScratch]
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |time_host|::TimeHost
+    reaches |core_wait|::WaitWake + |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |time_host|::TimeHost
     blocks?
     terminates?
     crashes? Trap
@@ -1879,7 +1880,7 @@ public machine run_source(
     product_run: @mutable ProductRun,
     tests: bool8
 )
-    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |time_host|::TimeHost
+    reaches |core_wait|::WaitWake + |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |time_host|::TimeHost
     blocks?
     terminates?
     crashes? Trap

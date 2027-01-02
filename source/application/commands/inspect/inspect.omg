@@ -1,3 +1,4 @@
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 use saved_program/identities.omg as index_pages;
 // Hosted console adapter for `omega psi inspect` (both `--artifact <file>` and source mode).
 // Mirrors `source-rust/application/src/commands/inspect/inspect.rs`:
@@ -924,7 +925,7 @@ machine inspect_build_with_slabs(
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     slabs: @mutable |page_slabs|::ProjectStorage
 ) -> bool8
-    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
+    reaches |core_wait|::WaitWake + |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
     blocks?
     terminates?
     crashes? Trap
@@ -996,7 +997,7 @@ machine inspect_build_with_library_bytes(
     slabs: @mutable |page_slabs|::ProjectStorage,
     library_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>
 ) -> bool8
-    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
+    reaches |core_wait|::WaitWake + |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
     blocks?
     terminates?
     crashes? Trap
@@ -1176,7 +1177,7 @@ machine compile_and_inspect_source(
     report_buffer: @mutable [u8],
     frontend_workspace: @mutable |frontend|::Stage06Workspace
 ) -> bool8
-    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
+    reaches |core_wait|::WaitWake + |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
     blocks?
     terminates?
     crashes? Trap
@@ -1286,7 +1287,7 @@ machine inspect_source_with_workspaces(
     report_buffer: @mutable [u8],
     frontend_workspace: @mutable |frontend|::Stage06Workspace
 ) -> bool8
-    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
+    reaches |core_wait|::WaitWake + |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
     blocks?
     terminates?
     crashes? Trap
@@ -1391,7 +1392,7 @@ machine inspect_source_in_slots(
     observation_buffer: @mutable [u8],
     report_buffer: @mutable [u8]
 ) -> bool8
-    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
+    reaches |core_wait|::WaitWake + |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
     blocks?
     terminates?
     crashes? Trap
@@ -1432,7 +1433,7 @@ machine run_source_with_rep_buf(
     artifact_bytes: @mutable [u8],
     observation_buffer: @mutable [u8]
 ) -> bool8
-    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
+    reaches |core_wait|::WaitWake + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -1466,7 +1467,7 @@ machine run_source_with_obs_buf(
     slots: @mutable [SourceInspectScratch],
     artifact_bytes: @mutable [u8]
 ) -> bool8
-    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
+    reaches |core_wait|::WaitWake + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -1492,7 +1493,7 @@ machine run_source_with_art_buf(
     request: |invocation|::InspectSourceRequest,
     slots: @mutable [SourceInspectScratch]
 ) -> bool8
-    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
+    reaches |core_wait|::WaitWake + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -1518,7 +1519,7 @@ public machine run_source(
     inventory: @|capture|::Inventory,
     request: |invocation|::InspectSourceRequest
 )
-    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
+    reaches |core_wait|::WaitWake + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
