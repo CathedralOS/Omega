@@ -1162,6 +1162,7 @@ public machine test_cfg_calls_boundaries_native_bindings_and_process_exit(
         |lowered_ir|::BoundaryProviderSelection {
             requirement_member: 501u32,
             receiver: 0u32,
+            member_arguments: 0u32,
             provider_machine: 2u32
         }
     ));

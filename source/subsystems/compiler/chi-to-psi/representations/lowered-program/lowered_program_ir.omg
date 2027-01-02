@@ -793,6 +793,7 @@ public data CaseTypeEquation [copy] {
 public data BoundaryProviderSelection [copy] {
     requirement_member: u32;
     receiver: u32;
+    member_arguments: u32;
     provider_machine: u32;
 }
 
@@ -6084,6 +6085,18 @@ public machine record_applied_boundary_provider_selection(
 )
     reaches |virtual_memory|::OsPageMemory
 {
+    record_specialized_boundary_provider_selection(program, requirement_member, receiver, 0u32, provider_machine);
+}
+
+public machine record_specialized_boundary_provider_selection(
+    program: @mutable LoweredProgram,
+    requirement_member: u32,
+    receiver: u32,
+    member_arguments: u32,
+    provider_machine: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+{
     let count: u64 = program.boundary_provider_selection_count;
     match requirement_member == 0u32 || provider_machine == 0u32 || !is_ok(@($program)) || count == 18446744073709551615u64 {
         true -> {},
@@ -6091,6 +6104,7 @@ public machine record_applied_boundary_provider_selection(
             let row: BoundaryProviderSelection = BoundaryProviderSelection {
                 requirement_member: requirement_member,
                 receiver: receiver,
+                member_arguments: member_arguments,
                 provider_machine: provider_machine
             };
             match column_set_growing::<BoundaryProviderSelection>(@mutable program.boundary_provider_selections, count, row) {

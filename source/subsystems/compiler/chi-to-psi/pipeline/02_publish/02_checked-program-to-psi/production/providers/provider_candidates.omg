@@ -232,7 +232,13 @@ machine emit(
                 |boundary_calls|::CallOrigin::Numeric ->
                     emit(name_buf, program, resolved, typed, numbering, applications, selections, boundaries, input, lookup, index + 1u64),
                 |boundary_calls|::CallOrigin::Declared { id as app_id, application as boundary_application } -> {
-                    let selection_index: u64 = |lookup|::find(lookup, boundary_application.symbol, boundary_application.receiver);
+                    let selection_index: u64 = |lookup|::find_specialized(
+                        lookup,
+                        selections,
+                        boundary_application.symbol,
+                        boundary_application.receiver,
+                        boundary_application.member_arguments
+                    );
                     match selection_index >= selections.length {
                         true -> emit(name_buf, program, resolved, typed, numbering, applications, selections, boundaries, input, lookup, index + 1u64),
                         false -> {
@@ -273,12 +279,23 @@ machine append(
     let member: u64 = (app.symbol as u64) -| 1u64;
     let body: u64 = (implementation as u64) -| 1u64;
     let expected_signature: u32 = |types|::applied_boundary_signature(typed, app_id);
+    let body_sig: u32 = match implementation != 0u32 && implementation <= resolved.symbol_count && body < typed.sym_types.length {
+        true -> |types|::sym_type_at(typed, body),
+        false -> |types|::TYPE_NONE
+    };
+    let sig_ok: bool8 = match app.member_arguments == 0u32 {
+        true -> |selected|::signatures_match(typed, body_sig, app.signature),
+        false ->
+            body_sig != |types|::TYPE_NONE && |types|::type_kind(@typed.pool, body_sig) == |types|::TY_KIND_MACHINE && |types|::type_kind(
+                @typed.pool,
+                app.signature
+            ) == |types|::TY_KIND_MACHINE && |types|::type_data_b(@typed.pool, body_sig) == |types|::type_data_b(@typed.pool, app.signature)
+    };
     let outcome: bool8 = match {
-        app.member_arguments != 0u32 || app.signature == 0u32 || app.signature != expected_signature -> false,
+        app.signature == 0u32 || app.signature != expected_signature -> false,
         implementation == 0u32 || implementation > resolved.symbol_count || body >= resolved.symbol_parent.length || body >= typed.sym_types.length -> false,
         member >= resolved.symbol_name.length || body >= resolved.symbol_name.length -> false,
-        !|selected|::signatures_match(typed, |types|::sym_type_at(typed, body), app.signature) || |symbols|::symbol_name_at(resolved, member) != |symbols|::symbol_name_at(resolved, body) ->
-            false,
+        !sig_ok || |symbols|::symbol_name_at(resolved, member) != |symbols|::symbol_name_at(resolved, body) -> false,
         candidate == 0u64 || candidate > input.machine_count || index >= input.boundary_machine_count -> false,
         _ -> {
             let owner: u32 = |types|::boundary_owner_at(typed, member);

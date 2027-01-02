@@ -558,6 +558,7 @@ machine provider_of(
     typed: @|types|::LoweredTypes,
     member: u32,
     receiver: u32,
+    member_arguments: u32,
     machine_id: u32,
     expected_signature: u32
 ) -> u32 {
@@ -573,6 +574,15 @@ machine provider_of(
             match {
                 implementation == 0 || implementation > resolved.symbol_count || body >= resolved.symbol_parent.length || body >= typed.sym_types.length -> 0,
                 body >= resolved.symbol_name.length || |syntax|::symbol_name_at(resolved, body) != |syntax|::symbol_name_at(resolved, slot) -> 0,
+                member_arguments != 0u32 ->
+                    match |types|::type_kind(@typed.pool, |types|::sym_type_at(typed, body)) == |types|::TY_KIND_MACHINE && (expected_signature == |types|::TYPE_NONE
+                            || (|types|::type_kind(@typed.pool, expected_signature) == |types|::TY_KIND_MACHINE && |types|::type_data_b(
+                            @typed.pool,
+                            |types|::sym_type_at(typed, body)
+                        ) == |types|::type_data_b(@typed.pool, expected_signature))) {
+                        true -> |syntax|::symbol_parent_at(resolved, body),
+                        false -> 0u32
+                    },
                 receiver == 0u32 && !signatures_match(typed, |types|::sym_type_at(typed, body), |types|::sym_type_at(typed, slot)) -> 0,
                 receiver != 0u32 && expected_signature != |types|::TYPE_NONE && !signatures_match(typed, |types|::sym_type_at(typed, body), expected_signature) ->
                     0,
@@ -629,12 +639,29 @@ machine members(
                 remaining - 1
             ),
         _ -> {
-            let selection_index: u64 = |lookup|::find(lookup, member, receiver);
-            let boundary_id: u64 = match selection_index < rows.length && selection_index < boundaries.length {
-                true -> boundaries[selection_index] as u64,
-                false -> 0u64
-            };
-            match boundary_id == 0u64 {
+            let chain_ok: bool8 = emit_member_selections(
+                program,
+                resolved,
+                typed,
+                rows,
+                lookup,
+                boundaries,
+                applications,
+                owner,
+                receiver,
+                service_name,
+                provider,
+                work,
+                decl_text,
+                decl_methods,
+                decl_params,
+                member,
+                slot,
+                |lookup|::first_selection(lookup, member, receiver),
+                rows.length
+            );
+            match chain_ok {
+                false -> false,
                 true ->
                     members(
                         program,
@@ -654,46 +681,129 @@ machine members(
                         decl_params,
                         |symbols|::next_sibling_symbol(resolved, member),
                         remaining - 1
-                    ),
-                false -> {
-                    let app_id: u32 = match boundary_id <= applications.length {
-                        true -> applications[boundary_id - 1u64],
-                        false -> 0u32
-                    };
-                    let application_signature: u32 = match receiver == 0u32 {
-                        true -> |types|::boundary_signature(typed, member),
-                        false -> |types|::applied_boundary_signature(typed, app_id)
-                    };
-                    match {
-                        |types|::boundary_owner_at(typed, slot) != owner || selection_index >= rows.length -> false,
-                        provider_of(program, resolved, typed, member, receiver, rows[selection_index].provider_machine, application_signature) != provider || !method(resolved, typed, member, service_name, application_signature, boundary_id, work, decl_text, decl_methods, decl_params) ->
-                            false,
-                        _ ->
-                            members(
-                                program,
-                                resolved,
-                                typed,
-                                rows,
-                                lookup,
-                                boundaries,
-                                applications,
-                                owner,
-                                receiver,
-                                service_name,
-                                provider,
-                                work,
-                                decl_text,
-                                decl_methods,
-                                decl_params,
-                                |symbols|::next_sibling_symbol(resolved, member),
-                                remaining - 1
-                            )
-                    }
-                }
+                    )
             }
         }
     };
     outcome
+
+    machine emit_member_selections(
+        program: @|lowered_program|::LoweredProgram,
+        resolved: @|symbols|::Publication,
+        typed: @|types|::LoweredTypes,
+        rows: @[|lowered_program|::BoundaryProviderSelection],
+        lookup: @|lookup|::Index,
+        boundaries: @[u32],
+        applications: @[u32],
+        owner: u32,
+        receiver: u32,
+        service_name: @[u8],
+        provider: u32,
+        work: @mutable Workspace,
+        decl_text: @mutable [u8],
+        decl_methods: @mutable [|surface|::Method],
+        decl_params: @mutable [|surface|::TextSpan],
+        member: u32,
+        slot: u64,
+        current_one_based: u64,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
+            current_one_based == 0u64 -> true,
+            remaining == 0u64 || current_one_based > rows.length -> false,
+            _ -> {
+                let selection_index: u64 = current_one_based - 1u64;
+                let next_one_based: u64 = |lookup|::next_selection(lookup, current_one_based);
+                let boundary_id: u64 = match selection_index < boundaries.length {
+                    true -> boundaries[selection_index] as u64,
+                    false -> 0u64
+                };
+                match boundary_id == 0u64 {
+                    true ->
+                        emit_member_selections(
+                            program,
+                            resolved,
+                            typed,
+                            rows,
+                            lookup,
+                            boundaries,
+                            applications,
+                            owner,
+                            receiver,
+                            service_name,
+                            provider,
+                            work,
+                            decl_text,
+                            decl_methods,
+                            decl_params,
+                            member,
+                            slot,
+                            next_one_based,
+                            remaining - 1u64
+                        ),
+                    false -> {
+                        let app_id: u32 = match boundary_id <= applications.length {
+                            true -> applications[boundary_id - 1u64],
+                            false -> 0u32
+                        };
+                        let row_member_args: u32 = rows[selection_index].member_arguments;
+                        let application_signature: u32 = match receiver == 0u32 && row_member_args == 0u32 {
+                            true -> |types|::boundary_signature(typed, member),
+                            false -> |types|::applied_boundary_signature(typed, app_id)
+                        };
+                        match |types|::boundary_owner_at(typed, slot) != owner || provider_of(
+                                program,
+                                resolved,
+                                typed,
+                                member,
+                                receiver,
+                                row_member_args,
+                                rows[selection_index].provider_machine,
+                                application_signature
+                            ) != provider || !method(
+                                resolved,
+                                typed,
+                                member,
+                                service_name,
+                                application_signature,
+                                boundary_id,
+                                work,
+                                decl_text,
+                                decl_methods,
+                                decl_params
+                            ) {
+                            true -> false,
+                            false ->
+                                emit_member_selections(
+                                    program,
+                                    resolved,
+                                    typed,
+                                    rows,
+                                    lookup,
+                                    boundaries,
+                                    applications,
+                                    owner,
+                                    receiver,
+                                    service_name,
+                                    provider,
+                                    work,
+                                    decl_text,
+                                    decl_methods,
+                                    decl_params,
+                                    member,
+                                    slot,
+                                    next_one_based,
+                                    remaining - 1u64
+                                )
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
 }
 
 const SMALL_TEXT_BYTES: u64 = 512u64;
@@ -816,7 +926,7 @@ machine publish_one(
                 let slot: u64 = (member as u64) -| 1u64;
                 let is_inherited_row: bool8 = member != 0u32 && row.receiver == receiver && slot < resolved.symbol_parent.length && slot < resolved.symbol_kind.length
                     && |syntax|::symbol_kind_at(resolved, slot) == |symbols|::KIND_STATE && |syntax|::symbol_parent_at(resolved, slot) != owner
-                    && |types|::boundary_owner_at(typed, slot) == owner && |lookup|::find(lookup, member, receiver) == row_index;
+                    && |types|::boundary_owner_at(typed, slot) == owner && |lookup|::find_specialized(lookup, rows, member, receiver, row.member_arguments) == row_index;
                 match !is_inherited_row {
                     true ->
                         inherited_members(
@@ -867,11 +977,11 @@ machine publish_one(
                                     true -> applications[boundary_id - 1u64],
                                     false -> 0u32
                                 };
-                                let application_signature: u32 = match receiver == 0u32 {
+                                let application_signature: u32 = match receiver == 0u32 && row.member_arguments == 0u32 {
                                     true -> |types|::boundary_signature(typed, member),
                                     false -> |types|::applied_boundary_signature(typed, app_id)
                                 };
-                                match provider_of(program, resolved, typed, member, receiver, row.provider_machine, application_signature) != provider
+                                match provider_of(program, resolved, typed, member, receiver, row.member_arguments, row.provider_machine, application_signature) != provider
                                         || !method(
                                         resolved,
                                         typed,
@@ -1201,7 +1311,16 @@ public machine publish(
                                     applications,
                                     owner,
                                     row.receiver,
-                                    provider_of(program, resolved, typed, row.requirement_member, row.receiver, row.provider_machine, |types|::TYPE_NONE),
+                                    provider_of(
+                                        program,
+                                        resolved,
+                                        typed,
+                                        row.requirement_member,
+                                        row.receiver,
+                                        row.member_arguments,
+                                        row.provider_machine,
+                                        |types|::TYPE_NONE
+                                    ),
                                     target,
                                     key,
                                     work,

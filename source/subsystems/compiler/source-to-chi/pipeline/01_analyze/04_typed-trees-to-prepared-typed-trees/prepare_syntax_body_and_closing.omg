@@ -593,9 +593,18 @@ public machine close_applications(
     typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
     prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
 ) {
-    match prepared.specs.count == 0u32 {
+    close_applications_from(resolved, typed, prepared, 0u64);
+}
+
+public machine close_applications_from(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    start_cursor: u64
+) {
+    match prepared.specs.count == 0u32 || start_cursor >= (prepared.specs.count as u64) || start_cursor > |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT {
         true -> {},
-        false -> drain(resolved, typed, prepared, 0)
+        false -> drain(resolved, typed, prepared, start_cursor)
     };
     match |prepared_syntax_side_table|::is_ok(prepared) {
         true -> close_specialized_types(resolved, typed, @prepared.specs),

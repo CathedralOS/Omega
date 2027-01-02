@@ -141,7 +141,12 @@ machine static_twins()
     expect(|contracts|::forwarded_at_site(@suppliers[..1], 3, 1) == 5);
     expect(|contracts|::forwarded_at_site(@suppliers[..], 3, 1) == 0);
     expect(|contracts|::forwarded_at_site(@suppliers[..1], 4, 1) == 0);
-    let selection: |lowered|::BoundaryProviderSelection = |lowered|::BoundaryProviderSelection { requirement_member: 5, receiver: 6, provider_machine: 1 };
+    let selection: |lowered|::BoundaryProviderSelection = |lowered|::BoundaryProviderSelection {
+        requirement_member: 5,
+        receiver: 6,
+        member_arguments: 0u32,
+        provider_machine: 1
+    };
     let bodies: [|lowered|::LoweredMachine; 1] = [|lowered|::LoweredMachine { sym_id: 7, block_count: 1,.. }];
     expect(|contracts|::provider_body(selection, 5, 6, @bodies[..]));
     expect(!|contracts|::provider_body(selection, 5, 8, @bodies[..]));
@@ -532,6 +537,7 @@ machine emitted_site_twins()
             let selected: |lowered|::BoundaryProviderSelection = |lowered|::BoundaryProviderSelection {
                 requirement_member: 5,
                 receiver: 6,
+                member_arguments: 0u32,
                 provider_machine: 1
             };
             |lowered|::record_applied_boundary_provider_selection(@mutable program, 5, 7, 2);
@@ -649,6 +655,74 @@ machine evidence_twins(
             |evidence|::trail_batch_clear(@mutable batch);
             expect(!|refinement|::finalize_callable_refinements(arena, @mutable batch, pool, 2, @obligations[..], @goals[..], @premises[..]));
             |evidence|::trail_batch_release(move batch);
+        }
+    };
+}
+
+machine specialized_provider_selection_twins()
+    satisfies CallsParityTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |lowered|::lowered_program_create() {
+        |lowered|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lowered|::LoweredProgramCreateOutcome::Ok { program as initial } -> {
+            mutable program: |lowered|::LoweredProgram = move initial;
+            expect(|lowered|::append_machine(
+                @mutable program,
+                |lowered|::LoweredMachine {
+                    sym_id: 1,
+                    spec_id: 1,
+                    return_type: 3,
+                    block_count: 1,
+                    entry_block: 1,
+                    ..
+                }
+            ) == 1);
+            expect(|lowered|::append_machine(
+                @mutable program,
+                |lowered|::LoweredMachine {
+                    sym_id: 1,
+                    spec_id: 2,
+                    return_type: 3,
+                    block_count: 1,
+                    entry_block: 1,
+                    ..
+                }
+            ) == 2);
+            let spec_first: |lowered|::BoundaryProviderSelection = |lowered|::BoundaryProviderSelection {
+                requirement_member: 9,
+                receiver: 0,
+                member_arguments: 101,
+                provider_machine: 1
+            };
+            let spec_second: |lowered|::BoundaryProviderSelection = |lowered|::BoundaryProviderSelection {
+                requirement_member: 9,
+                receiver: 0,
+                member_arguments: 102,
+                provider_machine: 2
+            };
+            let spec_missing: |lowered|::BoundaryProviderSelection = |lowered|::BoundaryProviderSelection {
+                requirement_member: 9,
+                receiver: 0,
+                member_arguments: 103,
+                provider_machine: 1
+            };
+            // Positive: distinct member_arguments on the same (member, receiver) bind independently.
+            |lowered|::record_specialized_boundary_provider_selection(@mutable program, 9, 0, 101, 1);
+            |lowered|::record_specialized_boundary_provider_selection(@mutable program, 9, 0, 102, 2);
+            expect(|contracts|::selected(@program, spec_first));
+            expect(|contracts|::selected(@program, spec_second));
+            // Negative: unrecorded member_arguments fails closed.
+            expect(!|contracts|::selected(@program, spec_missing));
+            // Negative: conflicting provider_machine for the same (member, receiver, member_arguments) fails closed
+            // without invalidating distinct specializations.
+            |lowered|::record_specialized_boundary_provider_selection(@mutable program, 9, 0, 101, 2);
+            expect(!|contracts|::selected(@program, spec_first));
+            expect(|contracts|::selected(@program, spec_second));
+            |lowered|::lowered_program_release(move program);
         }
     };
 }

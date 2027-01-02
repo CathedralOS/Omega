@@ -4055,19 +4055,44 @@ public machine prepare_provider_specs(
                             row.provider.arguments.length == 0 ->
                                 match provider_arity != 0u32 {
                                     true -> BIND_ERR_PROVIDER_APPLICATION,
-                                    false ->
-                                        prepare_rows(
-                                            retained,
-                                            provider_rows,
-                                            pages,
-                                            package_buffers,
-                                            additional_bindings,
-                                            product_pool,
-                                            resolved,
-                                            typed,
-                                            prepared,
-                                            row_index + 1u64
-                                        )
+                                    false -> {
+                                        let subject_receiver: u32 = match row.subject.arguments.length == 0 {
+                                            true -> 0u32,
+                                            false ->
+                                                find_matching_receiver_in_pool(
+                                                    retained,
+                                                    pages,
+                                                    package_buffers,
+                                                    additional_bindings,
+                                                    product_pool,
+                                                    limit,
+                                                    row,
+                                                    resolved,
+                                                    @($typed),
+                                                    subject
+                                                )
+                                        };
+                                        let generic_method_status: u8 = match row.subject.arguments.length != 0 && subject_receiver == |types|::TYPE_NONE {
+                                            true -> |members|::MEMBER_BIND_OK,
+                                            false -> |members|::prepare_generic_methods(resolved, @($typed), prepared, subject, subject_receiver, provider)
+                                        };
+                                        match generic_method_status != |members|::MEMBER_BIND_OK {
+                                            true -> 10u8 +| generic_method_status,
+                                            false ->
+                                                prepare_rows(
+                                                    retained,
+                                                    provider_rows,
+                                                    pages,
+                                                    package_buffers,
+                                                    additional_bindings,
+                                                    product_pool,
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    row_index + 1u64
+                                                )
+                                        }
+                                    }
                                 },
                             row.provider.arg_count == 0u32 || row.provider.arg_count != provider_arity -> BIND_ERR_PROVIDER_APPLICATION,
                             !check_formal_roles(retained, resolved, provider, row.provider.first_arg as u64, row.provider.arg_count as u64, 0u64) ->
@@ -5435,7 +5460,15 @@ public machine bind_single_provider_row(
                                             match matches {
                                                 false -> BoundProviderRow { status: BIND_ERR_PROVIDER_APPLICATION, .. },
                                                 true -> {
-                                                    let member_res: u8 = |members|::bind_applied_status(resolved, typed, program, subject, receiver, provider);
+                                                    let member_res: u8 = |members|::bind_applied_status_with_prepared(
+                                                        resolved,
+                                                        typed,
+                                                        prepared,
+                                                        program,
+                                                        subject,
+                                                        receiver,
+                                                        provider
+                                                    );
                                                     match member_res == |members|::MEMBER_BIND_OK {
                                                         true -> BoundProviderRow {
                                                                 status: BIND_OK,
@@ -5451,7 +5484,7 @@ public machine bind_single_provider_row(
                                     }
                                 },
                                 _ -> {
-                                    let member_res: u8 = |members|::bind_status(resolved, typed, program, subject, provider);
+                                    let member_res: u8 = |members|::bind_status_with_prepared(resolved, typed, prepared, program, subject, provider);
                                     match member_res == |members|::MEMBER_BIND_OK {
                                         true -> BoundProviderRow {
                                                 status: BIND_OK,

@@ -384,6 +384,7 @@ public machine test_parameterized_child_provider_positive_and_negative_twins()
     test_positive_reading_provider_and_dual_spec_disambiguation();
     test_positive_bare_trait_parameterized_provider();
     test_negative_fail_closed_refusal_twins();
+    test_generic_boundary_method_provider_positive_and_negative_twins();
     test_l4_per_entry_unsafe_admission_and_checked_bound_member_twins();
 }
 
@@ -1233,6 +1234,169 @@ machine test_negative_fail_closed_refusal_twins()
 
     |child_selections|::retained_release(move retained);
     |packages|::release_closure_buffers(move pkg_bufs);
+    |ir|::lowered_program_release(move program);
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+    |types|::typed_syntax_side_table_release(move typed);
+    |symbols|::resolved_syntax_side_table_release(move resolved);
+}
+
+machine intern_generic_two_args(
+    pool: @mutable |types|::TypePool,
+    owner: u32,
+    first_arg: u32,
+    second_arg: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let start: u64 = pool.args_count as u64;
+    require_true(start < 4294967294u64);
+    require_true(|types|::ensure_type_args(pool, start + 2u64));
+    |types|::pool_args_set(pool, start, first_arg);
+    |types|::pool_args_set(pool, start + 1u64, second_arg);
+    pool.args_count = (start + 2u64) as u32;
+    let inst: u32 = |types|::intern_type(pool, |types|::TY_KIND_GENERIC_INSTANCE, owner, start as u32, 2u32);
+    require_true(inst != |types|::TYPE_NONE);
+    inst
+}
+
+machine test_generic_boundary_method_provider_positive_and_negative_twins()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let owned_resolved: |symbols|::ResolvedSyntaxSideTable = match |symbols|::resolved_syntax_side_table_create() {
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as table } -> move table
+    };
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable = move owned_resolved;
+
+    let owned_typed: |types|::TypedSyntaxSideTable = match |types|::typed_syntax_side_table_create() {
+        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+            |symbols|::resolved_syntax_side_table_release(move resolved);
+            crash Trap;
+        },
+        |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as table } -> move table
+    };
+    mutable typed: |types|::TypedSyntaxSideTable = move owned_typed;
+
+    let owned_prepared: |prepared_table|::PreparedSyntaxSideTable = match |prepared_table|::prepared_syntax_side_table_create() {
+        |prepared_table|::PreparedCreateOutcome::Failed -> {
+            |types|::typed_syntax_side_table_release(move typed);
+            |symbols|::resolved_syntax_side_table_release(move resolved);
+            crash Trap;
+        },
+        |prepared_table|::PreparedCreateOutcome::Ok { prepared as table } -> move table
+    };
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = move owned_prepared;
+
+    let owned_program: |ir|::LoweredProgram = match |ir|::lowered_program_create() {
+        |ir|::LoweredProgramCreateOutcome::Failed -> {
+            |prepared_table|::prepared_syntax_side_table_release(move prepared);
+            |types|::typed_syntax_side_table_release(move typed);
+            |symbols|::resolved_syntax_side_table_release(move resolved);
+            crash Trap;
+        },
+        |ir|::LoweredProgramCreateOutcome::Ok { program } -> move program
+    };
+    mutable program: |ir|::LoweredProgram = move owned_program;
+
+    let mod_sym: u32 = add_sym(@mutable resolved, |symbols|::KIND_MODULE, |symbols|::ROOT_SYMBOL, "thread_test", 0u32);
+    let cb_trait: u32 = add_sym(@mutable resolved, |symbols|::KIND_TRAIT, mod_sym, "StartCallback", 1u32);
+    set_type_params_span(@mutable resolved, cb_trait, 1u32, 1u32);
+    let cb_ctx_param: u32 = add_sym(@mutable resolved, |symbols|::KIND_GENERIC_PARAM, cb_trait, "Context", 0u32);
+    |symbols|::parameter_role_set(@mutable resolved, (cb_ctx_param as u64) -| 1u64, |symbols|::PARAMETER_TYPE);
+
+    let start_trait: u32 = add_sym(@mutable resolved, |symbols|::KIND_TRAIT, mod_sym, "ThreadStart", 2u32);
+    |symbols|::symbol_is_boundary_trait_set(@mutable resolved, (start_trait as u64) -| 1u64, true);
+    let req_spawn: u32 = add_sym(@mutable resolved, |symbols|::KIND_STATE, start_trait, "spawn", 0u32);
+    set_type_params_span(@mutable resolved, req_spawn, 1u32, 2u32);
+    let req_ctx: u32 = add_sym(@mutable resolved, |symbols|::KIND_GENERIC_PARAM, req_spawn, "Context", 0u32);
+    |symbols|::parameter_role_set(@mutable resolved, (req_ctx as u64) -| 1u64, |symbols|::PARAMETER_TYPE);
+    let req_start: u32 = add_sym(@mutable resolved, |symbols|::KIND_GENERIC_PARAM, req_spawn, "Start", 1u32);
+    |symbols|::parameter_role_set(@mutable resolved, (req_start as u64) -| 1u64, |symbols|::PARAMETER_VALUE);
+
+    let pool_state: u32 = add_sym(@mutable resolved, |symbols|::KIND_DATA, mod_sym, "PoolState", 3u32);
+    let box_slot: u32 = add_sym(@mutable resolved, |symbols|::KIND_DATA, mod_sym, "BoxSlot", 4u32);
+    set_type_params_span(@mutable resolved, box_slot, 1u32, 1u32);
+    let box_t: u32 = add_sym(@mutable resolved, |symbols|::KIND_GENERIC_PARAM, box_slot, "T", 0u32);
+    |symbols|::parameter_role_set(@mutable resolved, (box_t as u64) -| 1u64, |symbols|::PARAMETER_TYPE);
+
+    let pool_start: u32 = add_sym(@mutable resolved, |symbols|::KIND_CONFORMANCE, mod_sym, "PoolStart", 5u32);
+    let slot_start: u32 = add_sym(@mutable resolved, |symbols|::KIND_CONFORMANCE, mod_sym, "SlotStart", 6u32);
+
+    let host_prov: u32 = add_sym(@mutable resolved, |symbols|::KIND_CONFORMANCE, mod_sym, "HostThreadStart", 7u32);
+    let impl_spawn: u32 = add_sym(@mutable resolved, |symbols|::KIND_MACHINE, host_prov, "spawn", 0u32);
+    set_type_params_span(@mutable resolved, impl_spawn, 1u32, 2u32);
+    let impl_ctx: u32 = add_sym(@mutable resolved, |symbols|::KIND_GENERIC_PARAM, impl_spawn, "Context", 0u32);
+    |symbols|::parameter_role_set(@mutable resolved, (impl_ctx as u64) -| 1u64, |symbols|::PARAMETER_TYPE);
+    let impl_start: u32 = add_sym(@mutable resolved, |symbols|::KIND_GENERIC_PARAM, impl_spawn, "Start", 1u32);
+    |symbols|::parameter_role_set(@mutable resolved, (impl_start as u64) -| 1u64, |symbols|::PARAMETER_VALUE);
+
+    let needed: u64 = resolved.symbol_count as u64;
+    require_true(|types|::ensure_symbol_len(@mutable typed, needed));
+    require_true(|dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable typed.boundary_owner, needed));
+
+    let req_ctx_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_PARAM, req_ctx, 0u32, 0u32);
+    let req_start_carrier: u32 = intern_generic_one_arg(@mutable typed.pool, cb_trait, req_ctx_ty);
+    |types|::sym_types_set(@mutable typed, (req_start as u64) -| 1u64, req_start_carrier);
+
+    let impl_ctx_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_PARAM, impl_ctx, 0u32, 0u32);
+    let impl_start_carrier: u32 = intern_generic_one_arg(@mutable typed.pool, cb_trait, impl_ctx_ty);
+    |types|::sym_types_set(@mutable typed, (impl_start as u64) -| 1u64, impl_start_carrier);
+
+    let req_sig: u32 = intern_machine_sig_u64(@mutable typed.pool);
+    |types|::boundary_owner_set(@mutable typed, (req_spawn as u64) -| 1u64, start_trait);
+    |types|::sym_types_set(@mutable typed, (req_spawn as u64) -| 1u64, req_sig);
+    |types|::sym_types_set(@mutable typed, (impl_spawn as u64) -| 1u64, req_sig);
+
+    let pool_state_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, pool_state, 0u32, 0u32);
+    |types|::sym_types_set(@mutable typed, (pool_state as u64) -| 1u64, pool_state_ty);
+    let box_u64_ty: u32 = intern_generic_one_arg(@mutable typed.pool, box_slot, |types|::TYPE_U64);
+    let pool_start_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_CONST_IMPLEMENTATION, pool_start, cb_trait, pool_state_ty);
+    let slot_start_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_CONST_IMPLEMENTATION, slot_start, cb_trait, box_u64_ty);
+
+    // Positive 1: unused generic boundary method succeeds cleanly with zero specs/selections.
+    require_true(|members|::prepare_generic_methods(@resolved, @typed, @mutable prepared, start_trait, 0u32, host_prov) == |members|::MEMBER_BIND_OK);
+    require_true(prepared.specs.count == 0u32);
+    require_true(|members|::bind_status_with_prepared(@resolved, @typed, @prepared, @mutable program, start_trait, host_prov) == |members|::MEMBER_BIND_OK);
+    require_true(program.boundary_provider_selection_count == 0u64);
+
+    // Positive 2: two distinct specializations (plain TY_KIND_DATA + structured TY_KIND_GENERIC_INSTANCE)
+    // plus one duplicate application register 2 specs and bind 2 distinct lowered machines.
+    let member_args_pool: u32 = intern_generic_two_args(@mutable typed.pool, req_spawn, pool_state_ty, pool_start_ty);
+    let member_args_slot: u32 = intern_generic_two_args(@mutable typed.pool, req_spawn, box_u64_ty, slot_start_ty);
+    require_true(|types|::retain_boundary_application(@mutable typed, req_spawn, 0u32, member_args_pool, req_sig, 0u64, 0u64) != 0u32);
+    require_true(|types|::retain_boundary_application(@mutable typed, req_spawn, 0u32, member_args_slot, req_sig, 0u64, 0u64) != 0u32);
+    require_true(|types|::retain_boundary_application(@mutable typed, req_spawn, 0u32, member_args_pool, req_sig, 0u64, 0u64) != 0u32);
+
+    require_true(|members|::prepare_generic_methods(@resolved, @typed, @mutable prepared, start_trait, 0u32, host_prov) == |members|::MEMBER_BIND_OK);
+    require_true(prepared.specs.count == 2u32);
+    // Plain TY_KIND_DATA must be stored in spec_type_args (not structured_types) so Stage 05 closed_instance accepts it.
+    let spec0_start: u64 = |prepared_table|::spec_arg_start_get(@prepared.specs, 0u64) as u64;
+    require_true(|prepared_table|::spec_type_args_get(@prepared.specs, spec0_start) == pool_state);
+    require_true(|prepared_table|::spec_structured_types_get(@prepared.specs, spec0_start) == |types|::TYPE_NONE);
+    require_true(|prepared_table|::spec_type_args_get(@prepared.specs, spec0_start + 1u64) == pool_start);
+    let spec1_start: u64 = |prepared_table|::spec_arg_start_get(@prepared.specs, 1u64) as u64;
+    require_true(|prepared_table|::spec_type_args_get(@prepared.specs, spec1_start) == 0u32);
+    require_true(|prepared_table|::spec_structured_types_get(@prepared.specs, spec1_start) == box_u64_ty);
+    require_true(|prepared_table|::spec_type_args_get(@prepared.specs, spec1_start + 1u64) == slot_start);
+
+    let mid1: u32 = append_lowered_machine_for_spec(@mutable program, impl_spawn, 1u32, req_spawn);
+    let mid2: u32 = append_lowered_machine_for_spec(@mutable program, impl_spawn, 2u32, req_spawn);
+    require_true(|members|::bind_status_with_prepared(@resolved, @typed, @prepared, @mutable program, start_trait, host_prov) == |members|::MEMBER_BIND_OK);
+    require_true(program.boundary_provider_selection_count == 2u64);
+    let sel0: |ir|::BoundaryProviderSelection = |ir|::boundary_provider_selections_at(@program, 0u64);
+    let sel1: |ir|::BoundaryProviderSelection = |ir|::boundary_provider_selections_at(@program, 1u64);
+    require_true(sel0.requirement_member == req_spawn && sel0.member_arguments == member_args_pool && sel0.provider_machine == mid1);
+    require_true(sel1.requirement_member == req_spawn && sel1.member_arguments == member_args_slot && sel1.provider_machine == mid2);
+
+    // Negative twin: uninstantiated member_arguments == 0 fails closed in both prepare and bind.
+    require_true(|types|::retain_boundary_application(@mutable typed, req_spawn, 0u32, 0u32, req_sig, 0u64, 0u64) != 0u32);
+    require_true(|members|::prepare_generic_methods(@resolved, @typed, @mutable prepared, start_trait, 0u32, host_prov) == |members|::MEMBER_BIND_ERR_IMPLEMENTATION);
+    require_true(|members|::bind_status_with_prepared(@resolved, @typed, @prepared, @mutable program, start_trait, host_prov) == |members|::MEMBER_BIND_ERR_IMPLEMENTATION);
+
     |ir|::lowered_program_release(move program);
     |prepared_table|::prepared_syntax_side_table_release(move prepared);
     |types|::typed_syntax_side_table_release(move typed);

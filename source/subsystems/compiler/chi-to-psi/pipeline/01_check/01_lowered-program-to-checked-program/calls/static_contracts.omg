@@ -480,7 +480,7 @@ public machine selected(
             _ -> {
                 let actual: |lowered|::BoundaryProviderSelection = |lowered|::boundary_provider_selections_at(program, remaining - 1);
                 match {
-                    actual.requirement_member != selection.requirement_member || actual.receiver != selection.receiver ->
+                    actual.requirement_member != selection.requirement_member || actual.receiver != selection.receiver || actual.member_arguments != selection.member_arguments ->
                         scan(program, selection, remaining - 1, found),
                     actual.provider_machine != selection.provider_machine || !provider_body(actual, selection.requirement_member, selection.receiver, |lowered|::machines_slice(program)) ->
                         false,
