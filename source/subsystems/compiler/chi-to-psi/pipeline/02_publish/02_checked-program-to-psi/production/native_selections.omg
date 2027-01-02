@@ -68,7 +68,13 @@ machine project(
         false -> {
             let row: |native|::Export = rows[index];
             let recorded: bool8 = match {
-                pool.length > 4294967295u64 || !|native|::valid_export_ranges(row, pool.length) || row.machine_id > machine_count -> false,
+                pool.length > 4294967295u64 || row.machine_id > machine_count -> false,
+                row.target.start > row.target.end || row.target.end > pool.length || row.target.start == row.target.end -> false,
+                row.declaration.start > row.declaration.end || row.declaration.end > pool.length || row.declaration.start == row.declaration.end -> false,
+                row.symbol.start > row.symbol.end || row.symbol.end > pool.length || row.symbol.start == row.symbol.end -> false,
+                row.section.start > row.section.end || row.section.end > pool.length || row.version.start > row.version.end || row.version.end > pool.length ->
+                    false,
+                row.initializer.start > row.initializer.end || row.initializer.end > pool.length -> false,
                 row.machine_id != 0 ->
                     row.initializer.start == row.initializer.end && row.alignment == 0 && |buffers|::push_in_place::<|publication|::ExportedMachine>(
                         @mutable records.exported_machines,
@@ -91,7 +97,10 @@ machine project(
                         }
                     )
             };
-            recorded && project(rows, pool, machine_count, records, index + 1)
+            match recorded {
+                false -> false,
+                true -> project(rows, pool, machine_count, records, index + 1)
+            }
         }
     };
     ok

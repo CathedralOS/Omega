@@ -40,12 +40,10 @@ public machine test_split_cross_byte_initializer()
 {
     let placements: [|layouts|::Placement; 2] = [piece(0, 6, 0, 5), piece(2, 2, 5, 3)];
     let scalar: |data_encoder|::Scalar = |data_encoder|::Scalar { raw: 181, width: 8 };
-    mutable little: [u8; 4];
-    mutable big: [u8; 4];
-    mutable little_used: [u8; 4];
-    mutable big_used: [u8; 4];
-    check(|data_encoder|::write_field(@placements[..], true, scalar, @mutable little[..], @mutable little_used[..]));
-    check(|data_encoder|::write_field(@placements[..], false, scalar, @mutable big[..], @mutable big_used[..]));
+    mutable little: [u8; 8];
+    mutable big: [u8; 8];
+    check(|data_encoder|::write_field(@placements[..], true, scalar, @mutable little[..]));
+    check(|data_encoder|::write_field(@placements[..], false, scalar, @mutable big[..]));
     check(little[0] == 64 && little[1] == 5 && little[2] == 20 && little[3] == 0);
     check(big[0] == 5 && big[1] == 64 && big[2] == 0 && big[3] == 20);
 }
@@ -72,13 +70,12 @@ machine header(
     let code: [|layouts|::Placement; 2] = [piece(0, 0, 0, 4), piece(0, 8, 4, 8)];
     let enabled: [|layouts|::Placement; 1] = [piece(0, 4, 0, 1)];
     let delta: [|layouts|::Placement; 2] = [piece(0, 5, 0, 3), piece(2, 12, 3, 2)];
-    mutable bytes: [u8; 4];
-    mutable used: [u8; 4];
-    check(|data_encoder|::write_field(@code[..], little, |data_encoder|::Scalar { raw: 2652, width: 12 }, @mutable bytes[..], @mutable used[..]));
-    check(|data_encoder|::write_field(@enabled[..], little, |data_encoder|::Scalar { raw: 1, width: 1 }, @mutable bytes[..], @mutable used[..]));
-    check(|data_encoder|::write_field(@delta[..], little, |data_encoder|::Scalar { raw: 29, width: 5 }, @mutable bytes[..], @mutable used[..]));
+    mutable bytes: [u8; 8];
+    check(|data_encoder|::write_field(@code[..], little, |data_encoder|::Scalar { raw: 2652, width: 12 }, @mutable bytes[..]));
+    check(|data_encoder|::write_field(@enabled[..], little, |data_encoder|::Scalar { raw: 1, width: 1 }, @mutable bytes[..]));
+    check(|data_encoder|::write_field(@delta[..], little, |data_encoder|::Scalar { raw: 29, width: 5 }, @mutable bytes[..]));
     check(bytes[0] == first && bytes[1] == second && bytes[2] == third && bytes[3] == fourth);
-    check(!|data_encoder|::write_field(@enabled[..], little, |data_encoder|::Scalar { raw: 0, width: 1 }, @mutable bytes[..], @mutable used[..]));
+    check(!|data_encoder|::write_field(@enabled[..], little, |data_encoder|::Scalar { raw: 0, width: 1 }, @mutable bytes[..]));
 }
 
 machine rejected(
@@ -86,9 +83,8 @@ machine rejected(
     second: |layouts|::Placement
 ) -> bool8 {
     let placements: [|layouts|::Placement; 2] = [first, second];
-    mutable bytes: [u8; 4];
-    mutable occupied: [u8; 4];
-    !|data_encoder|::write_field(@placements[..], true, |data_encoder|::Scalar { raw: 0, width: 8 }, @mutable bytes[..], @mutable occupied[..])
+    mutable bytes: [u8; 8];
+    !|data_encoder|::write_field(@placements[..], true, |data_encoder|::Scalar { raw: 0, width: 8 }, @mutable bytes[..])
 }
 
 public machine test_invalid_fragment_ranges()

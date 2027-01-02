@@ -314,10 +314,8 @@ machine bind(
 {
     let ok: bool8 = match {
         index == rows.length -> entry <= storage.machines.length,
-        !|native|::valid_export_ranges(rows[index], pool.length) -> false,
         _ -> {
             let row: |native|::Export = rows[index];
-            let name: @[u8] = @pool[row.symbol.start..row.symbol.end];
             let start: u64 = storage.names.length;
             let function: bool8 = row.machine_id != 0;
 
@@ -332,14 +330,21 @@ machine bind(
                     }
             };
             match {
+                row.symbol.start >= row.symbol.end || row.symbol.end > pool.length -> false,
+                row.target.start >= row.target.end || row.target.end > pool.length -> false,
+                row.section.start > row.section.end || row.section.end > pool.length -> false,
+                row.initializer.start > row.initializer.end || row.initializer.end > pool.length -> false,
+                row.declaration.start >= row.declaration.end || row.declaration.end > pool.length -> false,
+                row.version.start > row.version.end || row.version.end > pool.length -> false,
                 !|profile|::bytes_eq(@pool[row.target.start..row.target.end], |profile|::profile_target_name(target)) -> false,
                 !supports_section(target, function, @pool[row.section.start..row.section.end]) -> false,
                 function && (row.initializer.start != row.initializer.end || row.alignment != 0) -> false,
-                !|shared|::valid_name(name, 0) || row.machine_id > storage.machines.length -> false,
+                !|shared|::valid_name(@pool[row.symbol.start..row.symbol.end], 0) || row.machine_id > storage.machines.length -> false,
                 function && !has_function && row.machine_id != entry -> false,
                 !function && !define(storage, @pool[row.initializer.start..row.initializer.end], row.alignment, resolution.resolved_id) -> false,
-                !|buffers|::extend_bytes_in_place(@mutable storage.names, name) -> false,
-                !|buffers|::push_in_place::<|shared|::Export>(@mutable storage.exports, |shared|::Export { start: start, length: name.length,.. }) -> false,
+                !|buffers|::extend_bytes_in_place(@mutable storage.names, @pool[row.symbol.start..row.symbol.end]) -> false,
+                !|buffers|::push_in_place::<|shared|::Export>(@mutable storage.exports, |shared|::Export { start: start, length: row.symbol.end - row.symbol.start,.. }) ->
+                    false,
                 !|buffers|::push_in_place::<|published|::ExportResolution>(@mutable storage.resolutions, resolution) -> false,
                 _ -> bind(rows, pool, target, storage, entry, has_function || function, index + 1)
             }

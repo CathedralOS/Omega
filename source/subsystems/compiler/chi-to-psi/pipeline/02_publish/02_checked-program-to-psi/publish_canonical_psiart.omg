@@ -21,6 +21,7 @@ use production/publication/translation_arenas.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use production/machines/machine_order.omg;
 use production/native_selections.omg;
+use production/publication/structure/crash_routes.omg as export_crashes;
 use production/boundary_calls.omg;
 use production/build_requests.omg;
 use production/providers/provider_candidates.omg;
@@ -1046,22 +1047,87 @@ public machine shared_entry(
     let rows: @[|build_bindings|::Export] = |dynamic_buffer|::as_slice::<|build_bindings|::Export>(@program.native_exports);
     transition {
         rows.length == 0 || program.machine_count == 0 || program.machine_count > program.machines.length -> 0,
-        _ -> select_function(rows, program, 0)
+        _ -> select_function(rows, program, 0, 0)
     }
 
     machine select_function(
         rows: @[|build_bindings|::Export],
         program: @|lowered_ir|::LoweredProgram,
-        index: u64
+        index: u64,
+        first: u64
     ) -> u64
         requires index <= rows.length
         terminates by rows.length - index
     {
-        transition {
-            index == rows.length -> anchor(program, 0),
-            rows[index].machine_id != 0 -> rows[index].machine_id,
-            _ -> select_function(rows, program, index + 1)
-        }
+        let selected: u64 = match {
+            index == rows.length && first == 0 -> anchor(program, 0),
+            index == rows.length -> first,
+            rows[index].machine_id == 0 -> select_function(rows, program, index + 1, first),
+            rows[index].machine_id > program.machine_count || rows[index].machine_id > program.machines.length -> 0,
+            !foreign_callable(program, rows[index].machine_id) -> 0,
+            first == 0 -> select_function(rows, program, index + 1, rows[index].machine_id),
+            _ -> select_function(rows, program, index + 1, first)
+        };
+        selected
+    }
+
+    // An inbound foreign caller cannot receive an unwinding Trap or
+    // determine the width of an unsized Boolean.
+    machine foreign_callable(
+        program: @|lowered_ir|::LoweredProgram,
+        id: u64
+    ) -> bool8
+        requires id > 0 && id <= program.machines.length
+    {
+        let row: |lowered_ir|::LoweredMachine = |lowered_ir|::machines_at(program, id - 1);
+        let declared: |export_crashes|::DeclaredCrashes = |export_crashes|::effective_declared_crashes(program, id);
+        let valid: bool8 = match {
+            declared.invalid || (declared.mask & |scalar_body|::CRASH_MASK_TRAP) != 0 || id > 4294967295u64 -> false,
+            row.return_type == |typed_table|::TYPE_BOOL || !sized_parameters(program, row, row.param_count) -> false,
+            program.crash_route_count == 0 -> true,
+            !|lowered_ir|::crash_route_index_ready(program, false) -> false,
+            _ -> abort_only(program, id, |lowered_ir|::first_crash_route_for_machine(program, id as u32), program.crash_route_count)
+        };
+        valid
+    }
+
+    machine abort_only(
+        program: @|lowered_ir|::LoweredProgram,
+        id: u64,
+        cursor: u64,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let valid: bool8 = match {
+            cursor == 0 -> true,
+            remaining == 0 || cursor > program.crash_route_count || cursor > program.crash_routes.length -> false,
+            _ -> {
+                let route: |lowered_ir|::LoweredCrashRoute = |lowered_ir|::crash_routes_at(program, cursor - 1);
+                match route.machine_id != id || route.cause != |lowered_ir|::CRASH_ABORT {
+                    true -> false,
+                    false -> abort_only(program, id, |lowered_ir|::next_crash_route_for_machine(program, cursor), remaining - 1)
+                }
+            }
+        };
+        valid
+    }
+
+    machine sized_parameters(
+        program: @|lowered_ir|::LoweredProgram,
+        row: |lowered_ir|::LoweredMachine,
+        remaining: u32
+    ) -> bool8
+        terminates by remaining
+    {
+        let slot: u64 = (row.param_start as u64) +| ((remaining as u64) -| 1);
+        let valid: bool8 = match {
+            remaining == 0 -> true,
+            slot >= program.locals.length || slot >= program.local_count -> false,
+            |lowered_ir|::locals_at(program, slot).type_id == |typed_table|::TYPE_BOOL -> false,
+            _ -> sized_parameters(program, row, remaining - 1)
+        };
+        valid
     }
 
     machine anchor(
