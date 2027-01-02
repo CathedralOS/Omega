@@ -1,0 +1,82 @@
+use filesystem/live_directory.omg as live;
+
+public machine open_flags(
+    options: |live|::OpenOptions
+) -> i32
+    reaches none
+{
+    let access: i32 = match options.access {
+        |live|::OpenAccess::ReadOnly -> 0,
+        |live|::OpenAccess::WriteOnly -> 1,
+        |live|::OpenAccess::ReadWrite -> 2
+    };
+    let create: i32 = match options.create {
+        true -> 512,
+        false -> 0
+    };
+    let exclusive: i32 = match options.exclusive {
+        true -> 2048,
+        false -> 0
+    };
+    let truncate: i32 = match options.truncate {
+        true -> 1024,
+        false -> 0
+    };
+    let append: i32 = match options.append {
+        true -> 8,
+        false -> 0
+    };
+    let nonblocking: i32 = match options.nonblocking {
+        true -> 4,
+        false -> 0
+    };
+    let sync_data: i32 = match options.sync_data {
+        true -> 4194304,
+        false -> 0
+    };
+    let directory_only: i32 = match options.directory_only {
+        true -> 1048576,
+        false -> 0
+    };
+    let sync_metadata: i32 = match options.sync_metadata {
+        true -> 128,
+        false -> 0
+    };
+    // Force O_NOFOLLOW and O_CLOEXEC on the confined host handle.
+    access | create | exclusive | truncate | append | nonblocking | sync_data | directory_only | sync_metadata | 256 | 16777216
+}
+
+// Normalize a negative Darwin errno into the canonical Linux negative errno
+// expected by DirectoryHost callers.
+public machine canonical_errno(
+    value: i32
+) -> i32
+    reaches none
+{
+    let outcome: i32 = match value >= 0 {
+        true -> value,
+        false ->
+            match value {
+                -2 -> -2,
+                -9 -> -9,
+                -12 -> -12,
+                -13 -> -13,
+                -17 -> -17,
+                -18 -> -18,
+                -20 -> -20,
+                -21 -> -21,
+                -22 -> -22,
+                -24 -> -24,
+                -28 -> -28,
+                -30 -> -30,
+                -35 -> -11,
+                -45 -> -95,
+                -62 -> -40,
+                -63 -> -36,
+                -66 -> -39,
+                -70 -> -116,
+                _ -> value
+            }
+    };
+    outcome
+}

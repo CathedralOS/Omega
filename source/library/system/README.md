@@ -10,6 +10,12 @@ For example, import `{system}/window/window.omg` for automatic desktop selection
 Use `{system}/audio/pcm.omg` for portable streams or `{system}/audio/platforms/linux/alsa.omg` for ALSA.
 Application layout and startup preferences belong to the caller.
 
+For confined operations relative to a held directory, use
+[DirectoryHost](filesystem/live_directory.omg) with `OpenOptions` or the
+`read_directory()` preset. Each host translates the options locally.
+The [Linux guest decoder](filesystem/platforms/linux/directory_options.omg)
+rejects unknown flags before dispatch to a host.
+
 The [package plan](build.omg) connects each service to the selected target.
 Use the platform directory directly when you need a native API.
 

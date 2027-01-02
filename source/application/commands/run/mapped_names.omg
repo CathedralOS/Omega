@@ -172,8 +172,9 @@ public machine metadata(
     transition {
         path.status != |mounts|::MAP_OK || path.backing_id > 2147483647 -> (-13),
         path.rel_start > guest.length || path.rel_len > guest.length - path.rel_start -> (-22),
-        path.rel_len == 0 -> blocks? |live|::DirectoryHost::metadata_at(path.backing_id as i32, ".", flags, record),
-        _ -> blocks? |live|::DirectoryHost::metadata_at(path.backing_id as i32, @guest[path.rel_start..path.rel_start + path.rel_len], flags, record)
+        flags != 0 && flags != 256 -> (-22),
+        path.rel_len == 0 -> blocks? |live|::DirectoryHost::metadata_at(path.backing_id as i32, ".", flags == 256, record),
+        _ -> blocks? |live|::DirectoryHost::metadata_at(path.backing_id as i32, @guest[path.rel_start..path.rel_start + path.rel_len], flags == 256, record)
     }
 }
 
@@ -221,8 +222,8 @@ machine pin(
                         true -> {
                             name[size] = 0;
                             let parent_descriptor: i32 = match start > 0 && start <= relative.length {
-                                true -> blocks? |live|::DirectoryHost::open(path.backing_id as i32, @relative[..start - 1], 65536, 0),
-                                false -> blocks? |live|::DirectoryHost::open(path.backing_id as i32, ".", 65536, 0)
+                                true -> blocks? |live|::DirectoryHost::open(path.backing_id as i32, @relative[..start - 1], |live|::read_directory(), 0),
+                                false -> blocks? |live|::DirectoryHost::open(path.backing_id as i32, ".", |live|::read_directory(), 0)
                             };
                             Parent { fd: parent_descriptor, mount: entry.mount, size: size }
                         }
@@ -255,7 +256,7 @@ public machine change(
                 |filesystem_io|::NameRequest::CreateDirectory { mode } -> blocks? |live|::DirectoryHost::create_directory(parent.fd, @name, mode),
                 |filesystem_io|::NameRequest::Remove { flags } ->
                     match (flags == 0 || flags == 512) && parent.size < name.length {
-                        true -> blocks? |live|::DirectoryHost::remove_entry(parent.fd, @name[..parent.size], flags),
+                        true -> blocks? |live|::DirectoryHost::remove_entry(parent.fd, @name[..parent.size], flags == 512),
                         false -> (-22)
                     },
                 |filesystem_io|::NameRequest::Rename { destination } -> blocks? rename(mounted, table, parent, @name, destination, artifact, state),

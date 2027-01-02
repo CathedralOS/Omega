@@ -13,7 +13,7 @@ public boundary trait DirectoryHost {
     machine open(
         root: i32,
         relative: @[u8],
-        flags: u32,
+        options: OpenOptions,
         mode: u32
     ) -> i32
         blocks?
@@ -65,7 +65,7 @@ public boundary trait DirectoryHost {
     machine remove_entry(
         parent: i32,
         name: @[u8],
-        flags: i32
+        directory: bool8
     ) -> i32
         blocks?
         reaches |filesystem_authority|::FilesystemNamespaceMutation;
@@ -113,22 +113,36 @@ public boundary trait DirectoryHost {
     machine metadata_at(
         root: i32,
         relative: @[u8],
-        flags: i32,
+        no_follow: bool8,
         out: @mutable [u8; 144]
     ) -> i32
         blocks?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery;
 }
 
-public const LINUX_SUPPORTED_OPEN_FLAGS: u32 = 3u32 | 64u32 | 128u32 | 512u32 | 1024u32 | 2048u32 | 4096u32 | 32768u32 | 65536u32 | 131072u32 | 524288u32 | 1048576u32;
+// A confined open never follows an escape path or lets a new descriptor
+// survive process replacement. Providers impose those rules unconditionally.
+public data OpenAccess [copy] {
+    case ReadOnly;
+    case WriteOnly;
+    case ReadWrite;
+}
 
-public data WindowsOpenPlan [copy] {
-    error: i32;
-    desired_access: u32;
-    create_disposition: u32;
-    create_options: u32;
+public data OpenOptions [copy] {
+    access: OpenAccess;
+    create: bool8;
+    exclusive: bool8;
     truncate: bool8;
+    append: bool8;
+    nonblocking: bool8;
+    sync_data: bool8;
+    sync_metadata: bool8;
     directory_only: bool8;
+}
+
+public machine read_directory(
+) -> OpenOptions {
+    OpenOptions { access: OpenAccess::ReadOnly, directory_only: true, .. }
 }
 
 machine component_is_parent_escape(
@@ -147,7 +161,7 @@ machine component_is_parent_escape(
 
 machine scan_confined_components(
     path: @[u8],
-    reject_windows_separators: bool8,
+    reject_backslash_and_colon: bool8,
     component_start: u64,
     index: u64
 ) -> bool8
@@ -160,26 +174,24 @@ machine scan_confined_components(
             let byte: u8 = path[index];
             match {
                 byte == 0u8 -> false,
-                reject_windows_separators && (byte == 92u8 || byte == 58u8) -> false,
+                reject_backslash_and_colon && (byte == 92u8 || byte == 58u8) -> false,
                 byte == 47u8 ->
                     match index > component_start && !component_is_parent_escape(path, component_start, index) {
-                        true -> scan_confined_components(path, reject_windows_separators, index + 1u64, index + 1u64),
+                        true -> scan_confined_components(path, reject_backslash_and_colon, index + 1u64, index + 1u64),
                         false -> false
                     },
-                _ -> scan_confined_components(path, reject_windows_separators, component_start, index + 1u64)
+                _ -> scan_confined_components(path, reject_backslash_and_colon, component_start, index + 1u64)
             }
         }
     };
     outcome
 }
 
-// Confined relative path validator shared by non-Linux hosted DirectoryHost
-// providers. Refuses empty paths, overlong paths, embedded NUL, absolute paths,
-// empty components (`//` or trailing `/`), `..` traversal components, and on
-// Windows any backslash or colon (drive prefix / alternate data stream).
+// Refuse empty or absolute paths, embedded NUL, empty components and
+// parent traversal. Providers may also reject backslashes and colons.
 public machine is_confined_relative_path(
     path: @[u8],
-    reject_windows_separators: bool8
+    reject_backslash_and_colon: bool8
 ) -> bool8
     reaches none
 {
@@ -187,16 +199,16 @@ public machine is_confined_relative_path(
         path.length == 0u64 || path.length >= 4096u64 -> false,
         path[0u64] == 47u8 -> false,
         !|bytes|::no_nul(path) -> false,
-        _ -> scan_confined_components(path, reject_windows_separators, 0u64, 0u64)
+        _ -> scan_confined_components(path, reject_backslash_and_colon, 0u64, 0u64)
     };
     outcome
 }
 
 // Single-entry name validator for create_directory / rename_entry / remove_entry.
-// Refuses empty, overlong, NUL, `.`, `..`, `/`, and on Windows `\` or `:`.
+// Refuses empty, overlong, NUL, `.`, `..`, `/`, and optionally `\` or `:`.
 public machine is_single_confined_name(
     name: @[u8],
-    reject_windows_separators: bool8
+    reject_backslash_and_colon: bool8
 ) -> bool8
     reaches none
 {
@@ -204,13 +216,13 @@ public machine is_single_confined_name(
         name.length == 0u64 || name.length >= 4096u64 -> false,
         name.length == 1u64 && name[0u64] == 46u8 -> false,
         name.length == 2u64 && name[0u64] == 46u8 && name[1u64] == 46u8 -> false,
-        _ -> scan_single_name(name, reject_windows_separators, 0u64)
+        _ -> scan_single_name(name, reject_backslash_and_colon, 0u64)
     };
     outcome
 
     machine scan_single_name(
         slice: @[u8],
-        reject_windows: bool8,
+        reject_backslash_and_colon: bool8,
         index: u64
     ) -> bool8
         requires index <= slice.length
@@ -222,8 +234,8 @@ public machine is_single_confined_name(
                 let byte: u8 = slice[index];
                 match {
                     byte == 0u8 || byte == 47u8 -> false,
-                    reject_windows && (byte == 92u8 || byte == 58u8) -> false,
-                    _ -> scan_single_name(slice, reject_windows, index + 1u64)
+                    reject_backslash_and_colon && (byte == 92u8 || byte == 58u8) -> false,
+                    _ -> scan_single_name(slice, reject_backslash_and_colon, index + 1u64)
                 }
             }
         };
@@ -252,393 +264,4 @@ public machine terminated_length(
             _ -> scan_nul(slice, index + 1u64)
         }
     }
-}
-
-// Translate Linux `O_*` open flags used by DirectoryHost callers to Darwin
-// `O_*` flags, always forcing O_NOFOLLOW (0x0100) and O_CLOEXEC (0x01000000).
-// Returns negative Linux errno (-95 unsupported bit, -22 invalid access mode).
-public machine translate_linux_open_flags_to_darwin(
-    flags: u32
-) -> i32
-    reaches none
-{
-    let outcome: i32 = match {
-        (flags & LINUX_SUPPORTED_OPEN_FLAGS) != flags -> (-95),
-        (flags & 3u32) == 3u32 -> (-22),
-        _ -> {
-            let access: i32 = (flags & 3u32) as i32;
-            let o_creat: i32 = match (flags & 64u32) != 0u32 {
-                true -> 512,
-                false -> 0
-            };
-            let o_excl: i32 = match (flags & 128u32) != 0u32 {
-                true -> 2048,
-                false -> 0
-            };
-            let o_trunc: i32 = match (flags & 512u32) != 0u32 {
-                true -> 1024,
-                false -> 0
-            };
-            let o_append: i32 = match (flags & 1024u32) != 0u32 {
-                true -> 8,
-                false -> 0
-            };
-            let o_nonblock: i32 = match (flags & 2048u32) != 0u32 {
-                true -> 4,
-                false -> 0
-            };
-            let o_dsync: i32 = match (flags & 4096u32) != 0u32 {
-                true -> 4194304,
-                false -> 0
-            };
-            let o_directory: i32 = match (flags & 65536u32) != 0u32 {
-                true -> 1048576,
-                false -> 0
-            };
-            let o_sync: i32 = match (flags & 1048576u32) != 0u32 {
-                true -> 128,
-                false -> 0
-            };
-            // Always force Darwin O_NOFOLLOW (256) and O_CLOEXEC (16777216).
-            access | o_creat | o_excl | o_trunc | o_append | o_nonblock | o_dsync | o_directory | o_sync | 256 | 16777216
-        }
-    };
-    outcome
-}
-
-// Translate Linux `O_*` open flags used by DirectoryHost callers to NT
-// NtCreateFile access, disposition, and synchronous non-reparse options.
-public machine translate_linux_open_flags_to_windows(
-    flags: u32
-) -> WindowsOpenPlan
-    reaches none
-{
-    let outcome: WindowsOpenPlan = match {
-        (flags & LINUX_SUPPORTED_OPEN_FLAGS) != flags ->
-            WindowsOpenPlan {
-                error: -95,
-                desired_access: 0u32,
-                create_disposition: 0u32,
-                create_options: 0u32,
-                truncate: false,
-                directory_only: false
-            },
-        (flags & 3u32) == 3u32 ->
-            WindowsOpenPlan {
-                error: -22,
-                desired_access: 0u32,
-                create_disposition: 0u32,
-                create_options: 0u32,
-                truncate: false,
-                directory_only: false
-            },
-        _ -> {
-            let access_bits: u32 = flags & 3u32;
-            let creating: bool8 = (flags & 64u32) != 0u32;
-            let exclusive: bool8 = (flags & 128u32) != 0u32;
-            let truncating: bool8 = (flags & 512u32) != 0u32;
-            let appending: bool8 = (flags & 1024u32) != 0u32;
-            let directory_only: bool8 = (flags & 65536u32) != 0u32;
-            let write_through: bool8 = (flags & (4096u32 | 1048576u32)) != 0u32;
-            match directory_only && (access_bits != 0u32 || creating || truncating) {
-                true ->
-                    WindowsOpenPlan {
-                        error: -21,
-                        desired_access: 0u32,
-                        create_disposition: 0u32,
-                        create_options: 0u32,
-                        truncate: false,
-                        directory_only: false
-                    },
-                false -> {
-                    // SYNCHRONIZE (0x100000) | FILE_READ_ATTRIBUTES (0x80) | READ_CONTROL (0x20000)
-                    let base_access: u32 = 1179776u32;
-                    let read_access: u32 = match access_bits == 0u32 || access_bits == 2u32 {
-                        true -> 1u32 | 8u32,
-                        false -> 0u32
-                    };
-                    let write_access: u32 = match access_bits == 1u32 || access_bits == 2u32 {
-                        true ->
-                            match appending {
-                                true -> 4u32 | 16u32 | 256u32,
-                                false -> 2u32 | 4u32 | 16u32 | 256u32
-                            },
-                        false -> 0u32
-                    };
-                    let dir_access: u32 = match directory_only {
-                        true -> 1u32 | 32u32,
-                        false -> 0u32
-                    };
-                    let create_disposition: u32 = match {
-                        creating && exclusive -> 2u32,
-                        creating -> 3u32,
-                        _ -> 1u32
-                    };
-                    // FILE_SYNCHRONOUS_IO_NONALERT (0x20) | FILE_OPEN_REPARSE_POINT (0x200000)
-                    let base_options: u32 = 2097184u32;
-                    let dir_option: u32 = match directory_only {
-                        true -> 1u32,
-                        false -> 0u32
-                    };
-                    let sync_option: u32 = match write_through {
-                        true -> 2u32,
-                        false -> 0u32
-                    };
-                    WindowsOpenPlan {
-                        error: 0,
-                        desired_access: base_access | read_access | write_access | dir_access,
-                        create_disposition: create_disposition,
-                        create_options: base_options | dir_option | sync_option,
-                        truncate: truncating && !directory_only,
-                        directory_only: directory_only
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-// Normalize a negative Darwin errno into the canonical Linux negative errno
-// expected by DirectoryHost callers.
-public machine darwin_errno_to_linux(
-    value: i32
-) -> i32
-    reaches none
-{
-    let outcome: i32 = match value >= 0 {
-        true -> value,
-        false ->
-            match value {
-                -2 -> -2,
-                -9 -> -9,
-                -12 -> -12,
-                -13 -> -13,
-                -17 -> -17,
-                -18 -> -18,
-                -20 -> -20,
-                -21 -> -21,
-                -22 -> -22,
-                -24 -> -24,
-                -28 -> -28,
-                -30 -> -30,
-                -35 -> -11,
-                -45 -> -95,
-                -62 -> -40,
-                -63 -> -36,
-                -66 -> -39,
-                -70 -> -116,
-                _ -> value
-            }
-    };
-    outcome
-}
-
-// Normalize a positive Win32 DOS error code into a negative Linux errno.
-public machine windows_error_to_linux(
-    code: u32
-) -> i32
-    reaches none
-{
-    transition code {
-        0u32 -> -5,
-        2u32 -> -2,
-        3u32 -> -2,
-        4u32 -> -24,
-        5u32 -> -13,
-        6u32 -> -9,
-        8u32 -> -12,
-        14u32 -> -12,
-        17u32 -> -18,
-        19u32 -> -30,
-        32u32 -> -13,
-        33u32 -> -13,
-        39u32 -> -28,
-        50u32 -> -95,
-        80u32 -> -17,
-        87u32 -> -22,
-        112u32 -> -28,
-        123u32 -> -22,
-        145u32 -> -39,
-        183u32 -> -17,
-        206u32 -> -36,
-        267u32 -> -20,
-        1921u32 -> -40,
-        _ -> -5
-    }
-}
-
-machine put_le_u16(
-    out: @mutable [u8],
-    offset: u64,
-    value: u16
-)
-    requires out.length >= 2u64, offset <= out.length - 2u64
-{
-    out[offset] = (value & 255u16) as u8;
-    out[offset + 1u64] = ((value >> 8u16) & 255u16) as u8;
-}
-
-machine put_le_u32(
-    out: @mutable [u8],
-    offset: u64,
-    value: u32
-)
-    requires out.length >= 4u64, offset <= out.length - 4u64
-{
-    out[offset] = (value & 255u32) as u8;
-    out[offset + 1u64] = ((value >> 8u32) & 255u32) as u8;
-    out[offset + 2u64] = ((value >> 16u32) & 255u32) as u8;
-    out[offset + 3u64] = ((value >> 24u32) & 255u32) as u8;
-}
-
-machine put_le_u64(
-    out: @mutable [u8],
-    offset: u64,
-    value: u64
-)
-    requires out.length >= 8u64, offset <= out.length - 8u64
-{
-    out[offset] = (value & 255u64) as u8;
-    out[offset + 1u64] = ((value >> 8u64) & 255u64) as u8;
-    out[offset + 2u64] = ((value >> 16u64) & 255u64) as u8;
-    out[offset + 3u64] = ((value >> 24u64) & 255u64) as u8;
-    out[offset + 4u64] = ((value >> 32u64) & 255u64) as u8;
-    out[offset + 5u64] = ((value >> 40u64) & 255u64) as u8;
-    out[offset + 6u64] = ((value >> 48u64) & 255u64) as u8;
-    out[offset + 7u64] = ((value >> 56u64) & 255u64) as u8;
-}
-
-machine zero_bytes(
-    out: @mutable [u8],
-    index: u64,
-    end: u64
-) -> bool8
-    requires index <= end, end <= out.length
-    terminates by end - index
-{
-    let done: bool8 = match index == end {
-        true -> true,
-        false -> {
-            out[index] = 0u8;
-            zero_bytes(out, index + 1u64, end)
-        }
-    };
-    done
-}
-
-machine copy_name_bytes(
-    source: @[u8],
-    destination: @mutable [u8],
-    destination_offset: u64,
-    index: u64
-) -> bool8
-    requires index <= source.length, destination_offset <= destination.length, source.length <= destination.length - destination_offset
-    terminates by source.length - index
-{
-    let done: bool8 = match index == source.length {
-        true -> true,
-        false -> {
-            destination[destination_offset + index] = source[index];
-            copy_name_bytes(source, destination, destination_offset, index + 1u64)
-        }
-    };
-    done
-}
-
-machine write_nt_timestamp_to_stat(
-    out: @mutable [u8],
-    offset: u64,
-    ticks: u64
-)
-    requires out.length >= 16u64, offset <= out.length - 16u64
-{
-    // Windows FILETIME epoch (1601-01-01) to Unix epoch (1970-01-01) in 100ns ticks.
-    let epoch_ticks: u64 = 116444736000000000u64;
-    let unix_ticks: u64 = match ticks >= epoch_ticks {
-        true -> ticks - epoch_ticks,
-        false -> 0u64
-    };
-    let seconds: u64 = unix_ticks / 10000000u64;
-    let nanoseconds: u64 = (unix_ticks % 10000000u64) * 100u64;
-    put_le_u64(out, offset, seconds);
-    put_le_u64(out, offset + 8u64, nanoseconds);
-}
-
-// Encode Windows file metadata into the canonical 144-byte Linux x86_64 stat layout.
-public machine encode_canonical_stat_from_windows(
-    volume_serial: u64,
-    file_id_low: u64,
-    file_attributes: u32,
-    link_count: u32,
-    byte_length: i64,
-    access_ticks: u64,
-    write_ticks: u64,
-    change_ticks: u64,
-    out: @mutable [u8; 144]
-)
-    reaches none
-{
-    let slice: @mutable [u8] = @mutable out[..];
-    _ = zero_bytes(slice, 0u64, 144u64);
-    let is_directory: bool8 = (file_attributes & 16u32) != 0u32;
-    let is_readonly: bool8 = (file_attributes & 1u32) != 0u32;
-    let mode: u32 = match {
-        is_directory && is_readonly -> 16749u32,
-        is_directory -> 16877u32,
-        is_readonly -> 33060u32,
-        _ -> 33188u32
-    };
-    let non_negative_size: u64 = match byte_length >= 0 {
-        true -> byte_length as u64,
-        false -> 0u64
-    };
-    let blocks_count: u64 = (non_negative_size +| 511u64) / 512u64;
-    put_le_u64(slice, 0u64, volume_serial);
-    put_le_u64(slice, 8u64, file_id_low);
-    put_le_u64(slice, 16u64, link_count as u64);
-    put_le_u32(slice, 24u64, mode);
-    put_le_u64(slice, 48u64, non_negative_size);
-    put_le_u64(slice, 56u64, 4096u64);
-    put_le_u64(slice, 64u64, blocks_count);
-    write_nt_timestamp_to_stat(slice, 72u64, access_ticks);
-    write_nt_timestamp_to_stat(slice, 88u64, write_ticks);
-    write_nt_timestamp_to_stat(slice, 104u64, change_ticks);
-}
-
-// Encode one 8-byte aligned `linux_dirent64` entry at `offset` in `out`.
-// Returns the written record length (> 0) or 0 if `name` is invalid or does not fit.
-public machine encode_posix_dirent_entry(
-    inode: u64,
-    entry_type: u8,
-    name: @[u8],
-    out: @mutable [u8],
-    offset: u64
-) -> u64
-    requires offset <= out.length
-    ensures result <= 65535u64
-    reaches none
-{
-    let dest: @mutable [u8] = @mutable out[offset..];
-    let outcome: u64 = match {
-        name.length == 0u64 || name.length > 4095u64 || !|bytes|::no_nul(name) -> 0u64,
-        _ -> {
-            let unaligned: u64 = 19u64 + name.length + 1u64;
-            let reclen: u64 = (unaligned + 7u64) & 18446744073709551608u64;
-            match dest.length < 24u64 || reclen < 24u64 || reclen > 65535u64 || dest.length < reclen || 19u64 + name.length > reclen || 8u64 > dest.length - 8u64
-                    || 16u64 > dest.length - 2u64 || name.length > dest.length - 19u64 {
-                true -> 0u64,
-                false -> {
-                    put_le_u64(dest, 0u64, inode);
-                    put_le_u64(dest, 8u64, offset +| reclen);
-                    put_le_u16(dest, 16u64, reclen as u16);
-                    dest[18u64] = entry_type;
-                    _ = copy_name_bytes(name, dest, 19u64, 0u64);
-                    _ = zero_bytes(dest, 19u64 + name.length, reclen);
-                    reclen
-                }
-            }
-        }
-    };
-    outcome
 }
