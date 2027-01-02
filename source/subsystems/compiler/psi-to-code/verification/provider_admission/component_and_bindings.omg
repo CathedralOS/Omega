@@ -187,3 +187,74 @@ public machine verify_component_description(
     };
     decision
 }
+
+// Mirrors `psi-to-code/verification/native-bindings/function_field.rs` (PR #31174):
+// inductive structural provenance admission for sealed single-`address`
+// `InstalledEntry::Verified` tables issued by a checked machine (such as
+// `resolve_installed_entry(@CodePlacement, offset)`) over a sealed, write-denied
+// custody domain whose live root creators reach a Build-admitted native
+// `Import` or `Syscall` binding.
+public data InstalledEntryProvenanceSpec [copy] {
+    live_field_count: u64;
+    only_field_is_non_atomic_address: bool8;
+    entry_domain_id: u64;
+    entry_policy_denies_all_writes: bool8;
+    issuer_is_exact_machine: bool8;
+    issuer_inputs_contain_carrier: bool8;
+    issuer_has_borrowed_custody_param: bool8;
+    custody_domain_id: u64;
+    custody_policy_denies_all_writes: bool8;
+}
+
+public data CustodyIssuerRow [copy] {
+    is_exact_machine_route: bool8;
+    present_in_module: bool8;
+    preserves_existing_custody: bool8;
+    reaches_admitted_native_binding: bool8;
+}
+
+machine verify_custody_issuers_loop(
+    issuers: @[CustodyIssuerRow],
+    issuer_index: u64,
+    verified_root_creators: u64
+) -> u8
+    requires issuer_index <= issuers.length
+    terminates by issuers.length - issuer_index
+    reaches none
+{
+    let outcome: u8 = match issuer_index == issuers.length {
+        true ->
+            match verified_root_creators > 0u64 {
+                true -> STATUS_OK,
+                false -> STATUS_PROVENANCE
+            },
+        false -> {
+            let row: CustodyIssuerRow = issuers[issuer_index];
+            match {
+                !row.is_exact_machine_route -> STATUS_PROVENANCE,
+                !row.present_in_module -> verify_custody_issuers_loop(issuers, issuer_index + 1u64, verified_root_creators),
+                row.preserves_existing_custody -> verify_custody_issuers_loop(issuers, issuer_index + 1u64, verified_root_creators),
+                row.reaches_admitted_native_binding -> verify_custody_issuers_loop(issuers, issuer_index + 1u64, verified_root_creators +| 1u64),
+                _ -> STATUS_PROVENANCE
+            }
+        }
+    };
+    outcome
+}
+
+public machine verify_installed_entry_issuer_provenance(
+    spec: InstalledEntryProvenanceSpec,
+    custody_issuers: @[CustodyIssuerRow]
+) -> u8
+    reaches none
+{
+    let carrier_and_entry_ok: bool8 = spec.live_field_count == 1u64 && spec.only_field_is_non_atomic_address && spec.entry_domain_id != 0u64 && spec.entry_policy_denies_all_writes
+        && spec.issuer_is_exact_machine && !spec.issuer_inputs_contain_carrier;
+    let custody_header_ok: bool8 = spec.issuer_has_borrowed_custody_param && spec.custody_domain_id != 0u64 && spec.custody_domain_id != spec.entry_domain_id
+        && spec.custody_policy_denies_all_writes && custody_issuers.length > 0u64;
+    let outcome: u8 = match carrier_and_entry_ok && custody_header_ok {
+        false -> STATUS_PROVENANCE,
+        true -> verify_custody_issuers_loop(custody_issuers, 0u64, 0u64)
+    };
+    outcome
+}

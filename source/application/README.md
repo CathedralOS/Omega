@@ -28,6 +28,7 @@ Analysis uses that profile for both source and saved Psi inputs.
 | `build` and bare inputs | [compile](arguments/commands/compile.omg) | [run_build](commands/compile/compile.omg) | [Prepare the project](project_build/project_build.omg) or [load saved Psi](commands/compile/saved_psi.omg) |
 | `run` | [run](arguments/commands/run.omg) | [Source or artifact](commands/run/run.omg) | [Execution limits](execution/policy.omg) and the [interpreter](../subsystems/interpreter/engine.omg) |
 | `psi inspect` | [inspect](arguments/commands/inspect.omg) | [Source or artifact](commands/inspect/inspect.omg) | [Read or compile the artifact](saved_program/input.omg) and [report errors](commands/inspect/inspection_error.omg) |
+| `chi` | [chi](arguments/commands/chi.omg) | [chi](commands/chi/chi.omg) | [Admit or compile `CHI0`](../subsystems/compiler/chi-to-psi/chi_to_psi_envelope.omg) and [emit native image](../subsystems/compiler/facade/publication/native_image.omg) |
 | `source parse` | [source](arguments/commands/source.omg) | [parse](commands/parse.omg) | [Inspect one file](parsed_file.omg) |
 | `source format` | [source](arguments/commands/source.omg) → [format options](arguments/options/format.omg) | [format](commands/format.omg) | [Read source bytes](read_file.omg) |
 | `source analyze` | [analyze](arguments/commands/analyze.omg) | [Source or artifact](commands/analyze/analyze.omg) | [Render findings](commands/analyze/render.omg) |
@@ -171,6 +172,7 @@ execute it. To follow a refusal, start at the last decision below.
 | Request | Hosted behavior | Rust counterpart |
 | --- | --- | --- |
 | `source rewrite` | [The hosted writer](commands/rewrite/commit.omg) handles one root. Verification and rename are separate operations. Durable rollback across multiple files is still missing. | [Rewrite](../../source-rust/application/src/commands/rewrite.rs) |
+| `chi compile-provider` | [The hosted Chi adapter](commands/chi/chi.omg) runs full `CHI0` admission, Stage 06 checking, and Stage 07 `PSIART` publication, then fails closed until shared-library + `OMGCMPD` emission is wired into `source/application`. | [Chi](../../source-rust/application/src/commands/chi/chi.rs) |
 | `packages install` and `packages update` | [The package handler](commands/packages/packages.omg) starts or resumes a [transaction](commands/packages/recovery.omg). The [driver](../subsystems/package-manager/driver/transactions/transaction_driver.omg) verifies the generated root-role review before publication. The full Rust change set still needs to be wired in. | [Package commands](../../source-rust/application/src/commands/packages/packages.rs) |
 
 ## Source and saved inputs

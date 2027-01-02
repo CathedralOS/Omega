@@ -1157,3 +1157,113 @@ public machine test_closed_provider_packed_record_borrow_accesses_and_bounded_ou
     assert_true(!|boundary_access_permissions|::boundary_access_closed_provider_effects_admitted(false, false, true, true, true));
     assert_true(!|boundary_access_permissions|::boundary_access_closed_provider_effects_admitted(false, true, true, false, true));
 }
+
+// Mirrors PR #31174 (`boundary_accesses.rs` & `ungoverned_and_checks.rs`):
+// write-only-restricted domains permit shared reads, sealed read-only single-address
+// handles (`InstalledEntry::Verified`) are admitted on `SharedBorrow` formals, and
+// checked providers admit ungoverned `@mutable [u8]` operands while rejecting
+// governed/unchecked twins.
+public machine test_installed_entry_shared_read_and_checked_provider_mutable_byte_views()
+    satisfies BoundaryAccessPermissionsTests::run
+    crashes? Trap
+{
+    // 1. Write-only-restricted domain shared read positive + negative twins.
+    assert_true(|boundary_access_permissions|::boundary_access_permits_shared_read_for_policy(true, true, true, true, true));
+    assert_true(!|boundary_access_permissions|::boundary_access_permits_shared_read_for_policy(false, true, true, true, true));
+    assert_true(!|boundary_access_permissions|::boundary_access_permits_shared_read_for_policy(true, false, true, true, true));
+    assert_true(!|boundary_access_permissions|::boundary_access_permits_shared_read_for_policy(true, true, false, true, true));
+    assert_true(!|boundary_access_permissions|::boundary_access_permits_shared_read_for_policy(true, true, true, false, true));
+    assert_true(!|boundary_access_permissions|::boundary_access_permits_shared_read_for_policy(true, true, true, true, false));
+
+    // 2. Sealed read-only single-address handle positive + negative twins.
+    assert_true(|boundary_access_permissions|::boundary_access_sealed_read_only_address_handle_admitted(
+        |boundary_access_rules|::FORMAL_ACCESS_SHARED_BORROW,
+        1u64,
+        true,
+        true,
+        true
+    ));
+    assert_true(!|boundary_access_permissions|::boundary_access_sealed_read_only_address_handle_admitted(
+        |boundary_access_rules|::FORMAL_ACCESS_MUTABLE_BORROW,
+        1u64,
+        true,
+        true,
+        true
+    ));
+    assert_true(!|boundary_access_permissions|::boundary_access_sealed_read_only_address_handle_admitted(
+        |boundary_access_rules|::FORMAL_ACCESS_SHARED_BORROW,
+        2u64,
+        true,
+        true,
+        true
+    ));
+    assert_true(!|boundary_access_permissions|::boundary_access_sealed_read_only_address_handle_admitted(
+        |boundary_access_rules|::FORMAL_ACCESS_SHARED_BORROW,
+        1u64,
+        false,
+        true,
+        true
+    ));
+    assert_true(!|boundary_access_permissions|::boundary_access_sealed_read_only_address_handle_admitted(
+        |boundary_access_rules|::FORMAL_ACCESS_SHARED_BORROW,
+        1u64,
+        true,
+        false,
+        true
+    ));
+
+    // 3. Checked-provider `@mutable [u8]` positive + negative twins.
+    let admitted: |operation_permission_checks|::ProviderArgCheckOutcome = |boundary_access_permissions|::boundary_access_classify_checked_provider_mutable_byte_view_arg(
+        true,
+        |boundary_access_rules|::FORMAL_ACCESS_MUTABLE_BORROW,
+        |boundary_access_rules|::FORMAL_ACCESS_MUTABLE_BORROW,
+        |boundary_access_rules|::MULTIPLICITY_UNRESTRICTED,
+        false,
+        false,
+        true,
+        true
+    );
+    assert_true(admitted.admitted && admitted.route == |operation_permission_checks|::PROVIDER_ARG_DIRECT_MUTABLE_BYTE_VIEW && admitted.may_write);
+
+    // Unchecked foreign boundary (no checked body), governed scalar, operation rules, or missing query must fail closed.
+    assert_true(!|boundary_access_permissions|::boundary_access_classify_checked_provider_mutable_byte_view_arg(
+        false,
+        |boundary_access_rules|::FORMAL_ACCESS_MUTABLE_BORROW,
+        |boundary_access_rules|::FORMAL_ACCESS_MUTABLE_BORROW,
+        |boundary_access_rules|::MULTIPLICITY_UNRESTRICTED,
+        false,
+        false,
+        true,
+        true
+    ).admitted);
+    assert_true(!|boundary_access_permissions|::boundary_access_classify_checked_provider_mutable_byte_view_arg(
+        true,
+        |boundary_access_rules|::FORMAL_ACCESS_MUTABLE_BORROW,
+        |boundary_access_rules|::FORMAL_ACCESS_MUTABLE_BORROW,
+        |boundary_access_rules|::MULTIPLICITY_UNRESTRICTED,
+        true,
+        false,
+        true,
+        true
+    ).admitted);
+    assert_true(!|boundary_access_permissions|::boundary_access_classify_checked_provider_mutable_byte_view_arg(
+        true,
+        |boundary_access_rules|::FORMAL_ACCESS_MUTABLE_BORROW,
+        |boundary_access_rules|::FORMAL_ACCESS_MUTABLE_BORROW,
+        |boundary_access_rules|::MULTIPLICITY_UNRESTRICTED,
+        false,
+        true,
+        true,
+        true
+    ).admitted);
+    assert_true(!|boundary_access_permissions|::boundary_access_classify_checked_provider_mutable_byte_view_arg(
+        true,
+        |boundary_access_rules|::FORMAL_ACCESS_MUTABLE_BORROW,
+        |boundary_access_rules|::FORMAL_ACCESS_MUTABLE_BORROW,
+        |boundary_access_rules|::MULTIPLICITY_UNRESTRICTED,
+        false,
+        false,
+        false,
+        true
+    ).admitted);
+}

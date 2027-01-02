@@ -526,3 +526,77 @@ public machine compile_chi_bytes_to_psiart(
     };
     outcome
 }
+
+// Standalone `CHI\0` wire admission for `omega chi admit` using a fresh empty
+// receiving environment (zero ambient host bindings).
+public machine admit_chi_bytes_standalone(
+    chi_bytes: @[u8]
+) -> ChiCompileOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ChiCompileOutcome = match |chi_env|::allocate_receiving_environment(1u64) {
+        |chi_env|::ReceivingEnvironmentOutcome::Failed -> empty_outcome(CHI_COMPILE_ERR_CAPACITY),
+        |chi_env|::ReceivingEnvironmentOutcome::Ok { environment } -> {
+            let limits_cfg: |chi_limits|::ChiDecodeLimits = |chi_wire|::wire_default_limits();
+            let result: ChiCompileOutcome = match |chi_wire|::wire_decode_and_admit(chi_bytes, @limits_cfg, @environment) {
+                |chi_decoder|::ChiDecodeAndAdmitOutcome::DecodeFailed { error } -> {
+                    mutable err: ChiCompileOutcome = empty_outcome(CHI_COMPILE_ERR_DECODE);
+                    err.decode_status = error.status;
+                    err
+                },
+                |chi_decoder|::ChiDecodeAndAdmitOutcome::AdmissionRefused { refusal } -> {
+                    mutable err: ChiCompileOutcome = empty_outcome(CHI_COMPILE_ERR_ADMISSION);
+                    err.admission_code = refusal.code;
+                    err.has_origin = refusal.origin.kind != |chi_vocab|::ORIGIN_NONE;
+                    err.origin = refusal.origin;
+                    err
+                },
+                |chi_decoder|::ChiDecodeAndAdmitOutcome::Admitted { chi } -> {
+                    |chi_admission|::release_admitted_chi(move chi);
+                    empty_outcome(CHI_COMPILE_OK)
+                }
+            };
+            |chi_env|::release_receiving_environment(move environment);
+            result
+        }
+    };
+    outcome
+}
+
+// Standalone `CHI\0` -> `PSITERM\0` compilation for `omega chi compile-psi`.
+public machine compile_chi_bytes_to_psi_standalone(
+    chi_bytes: @[u8],
+    psi_output: @mutable [u8],
+    tag_output: @mutable [u8]
+) -> ChiCompileOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ChiCompileOutcome = match |chi_env|::allocate_receiving_environment(1u64) {
+        |chi_env|::ReceivingEnvironmentOutcome::Failed -> empty_outcome(CHI_COMPILE_ERR_CAPACITY),
+        |chi_env|::ReceivingEnvironmentOutcome::Ok { environment } -> {
+            let result: ChiCompileOutcome = compile_chi_bytes_to_psi(chi_bytes, @environment, psi_output, tag_output);
+            |chi_env|::release_receiving_environment(move environment);
+            result
+        }
+    };
+    outcome
+}
+
+// Standalone `CHI\0` -> `PSIART\0\0` v5 compilation for `omega chi`.
+public machine compile_chi_bytes_to_psiart_standalone(
+    chi_bytes: @[u8],
+    psiart_output: @mutable [u8],
+    tag_output: @mutable [u8]
+) -> ChiCompileOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ChiCompileOutcome = match |chi_env|::allocate_receiving_environment(1u64) {
+        |chi_env|::ReceivingEnvironmentOutcome::Failed -> empty_outcome(CHI_COMPILE_ERR_CAPACITY),
+        |chi_env|::ReceivingEnvironmentOutcome::Ok { environment } -> {
+            let result: ChiCompileOutcome = compile_chi_bytes_to_psiart(chi_bytes, @environment, psiart_output, tag_output);
+            |chi_env|::release_receiving_environment(move environment);
+            result
+        }
+    };
+    outcome
+}

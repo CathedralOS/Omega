@@ -532,8 +532,11 @@ machine index_requirements(
                 false -> false,
                 true -> {
                     let signature: |declarations|::Machine = |declarations|::mach_items_get(@roots.signatures, offset);
-                    match signature.bodyless && signature.boundary && signature.generics.type_parameters.count == 0 && signature.generics.lifetime_parameters.count == 0
-                            && signature.native_callback_parameters.count == 0 && signature.path.count == 1 {
+                    // Erased lifetime binders on boundary trait requirements
+                    // (e.g. `call_bytes_u8_u64<'bytes>(...)`) are closed for
+                    // Build reflection; uninstantiated type parameters remain refused.
+                    match signature.bodyless && signature.boundary && signature.generics.type_parameters.count == 0 && signature.native_callback_parameters.count == 0
+                            && signature.path.count == 1 {
                         false -> false,
                         true -> {
                             let symbol: u32 = |symbols|::find_child_by_decl_and_kind(table, owner, offset as u32, |symbols|::KIND_STATE);

@@ -976,3 +976,137 @@ public machine retire_owned_provider_with_facts(
     };
     outcome
 }
+
+// ---------------------------------------------------------------------------
+// Borrowed `@[u8]` / `@mutable [u8]` argument staging & write-back (PR #31147)
+// ---------------------------------------------------------------------------
+
+public const PROVIDER_SLICE_ARG_OK: u8 = 0u8;
+public const PROVIDER_SLICE_ARG_ERR_INACTIVE_ERA: u8 = 1u8;
+public const PROVIDER_SLICE_ARG_ERR_ACCESS_MISMATCH: u8 = 2u8;
+public const PROVIDER_SLICE_ARG_ERR_LENGTH_MISMATCH: u8 = 3u8;
+public const PROVIDER_SLICE_ARG_ERR_STAGE_FAILED: u8 = 4u8;
+
+machine era_is_live_and_pinned(
+    vm: @|storage|::InterpreterState,
+    era_pin: u64
+) -> bool8
+    reaches none
+{
+    let lookup: |storage|::IndexLookupResult = |storage|::find_owned_provider_by_era_pin(vm, era_pin);
+    let slots: @[|storage|::OwnedProviderSlot] = |storage|::opt_as_slice::<|storage|::OwnedProviderSlot>(@vm.owned_providers);
+    let outcome: bool8 = match lookup.found && lookup.index < slots.length {
+        false -> false,
+        true -> {
+            let slot: |storage|::OwnedProviderSlot = slots[lookup.index];
+            let phase: u8 = |storage|::owned_provider_placement_phase_at(vm, lookup.index);
+            !slot.retired && phase == |exec_install|::PHASE_INSTALLED && (slot.active_borrow_loans > 0u64 || slot.active_extracted_callable_loans > 0u64)
+        }
+    };
+    outcome
+}
+
+public data ProviderSliceStageOutcome [copy] {
+    status: u8;
+    length: u64;
+}
+
+machine copy_bytes_between_slices_loop(
+    destination: @mutable [u8],
+    destination_offset: u64,
+    source: @[u8],
+    source_offset: u64,
+    count: u64,
+    byte_index: u64
+)
+    requires destination_offset <= destination.length && count <= destination.length - destination_offset
+    requires source_offset <= source.length && count <= source.length - source_offset
+    requires byte_index <= count
+    terminates by count - byte_index
+    reaches none
+{
+    match byte_index < count {
+        true -> {
+            destination[destination_offset + byte_index] = source[source_offset + byte_index];
+        },
+        false -> {}
+    };
+    transition byte_index < count {
+        false -> {},
+        true -> copy_bytes_between_slices_loop(destination, destination_offset, source, source_offset, count, byte_index + 1u64)
+    }
+}
+
+// Stages a guest `@[u8]` or `@mutable [u8]` place into `staged_output` for dispatch
+// into a live, pinned owned provider era. Fails closed if the era is retired,
+// unpinned, or quarantined, if `mutable_required` is passed a non-mutable borrow,
+// or if the guest slice does not fit within `staged_output`.
+public machine stage_provider_borrowed_byte_slice(
+    semantic: @[u8],
+    vm: @|storage|::InterpreterState,
+    era_pin: u64,
+    binding: |storage|::PlaceBinding,
+    mutable_required: bool8,
+    staged_output: @mutable [u8]
+) -> ProviderSliceStageOutcome
+    reaches none
+{
+    let access_ok: bool8 = match mutable_required {
+        true -> binding.access == |tags|::ACCESS_MUTABLE_BORROW && binding.kind == |storage|::PLACE_BYTES_ARENA,
+        false -> binding.access == |tags|::ACCESS_SHARED_BORROW || binding.access == |tags|::ACCESS_MUTABLE_BORROW || binding.access == |tags|::ACCESS_OWNED
+    };
+    let outcome: ProviderSliceStageOutcome = match {
+        !era_is_live_and_pinned(vm, era_pin) -> ProviderSliceStageOutcome { status: PROVIDER_SLICE_ARG_ERR_INACTIVE_ERA, length: 0u64 },
+        !access_ok -> ProviderSliceStageOutcome { status: PROVIDER_SLICE_ARG_ERR_ACCESS_MISMATCH, length: 0u64 },
+        binding.len > staged_output.length -> ProviderSliceStageOutcome { status: PROVIDER_SLICE_ARG_ERR_STAGE_FAILED, length: 0u64 },
+        binding.kind == |storage|::PLACE_BYTES_SEMANTIC ->
+            match binding.offset <= semantic.length && binding.len <= semantic.length - binding.offset {
+                false -> ProviderSliceStageOutcome { status: PROVIDER_SLICE_ARG_ERR_STAGE_FAILED, length: 0u64 },
+                true -> {
+                    copy_bytes_between_slices_loop(staged_output, 0u64, semantic, binding.offset, binding.len, 0u64);
+                    ProviderSliceStageOutcome { status: PROVIDER_SLICE_ARG_OK, length: binding.len }
+                }
+            },
+        binding.kind == |storage|::PLACE_BYTES_ARENA -> {
+            let arena_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@vm.byte_arena);
+            match binding.offset <= arena_slice.length && binding.len <= arena_slice.length - binding.offset {
+                false -> ProviderSliceStageOutcome { status: PROVIDER_SLICE_ARG_ERR_STAGE_FAILED, length: 0u64 },
+                true -> {
+                    copy_bytes_between_slices_loop(staged_output, 0u64, arena_slice, binding.offset, binding.len, 0u64);
+                    ProviderSliceStageOutcome { status: PROVIDER_SLICE_ARG_OK, length: binding.len }
+                }
+            }
+        },
+        _ -> ProviderSliceStageOutcome { status: PROVIDER_SLICE_ARG_ERR_STAGE_FAILED, length: 0u64 }
+    };
+    outcome
+}
+
+// Writes mutated bytes from an owned provider invocation back into the caller's
+// `@mutable [u8]` arena slice. Fails closed unless the era is live & pinned, the
+// binding is an arena-backed `ACCESS_MUTABLE_BORROW`, and lengths match exactly.
+public machine commit_provider_mutable_byte_slice(
+    vm: @mutable |storage|::InterpreterState,
+    era_pin: u64,
+    binding: |storage|::PlaceBinding,
+    updated_bytes: @[u8]
+) -> u8
+    reaches none
+{
+    let outcome: u8 = match {
+        !era_is_live_and_pinned(vm, era_pin) -> PROVIDER_SLICE_ARG_ERR_INACTIVE_ERA,
+        binding.access != |tags|::ACCESS_MUTABLE_BORROW || binding.kind != |storage|::PLACE_BYTES_ARENA -> PROVIDER_SLICE_ARG_ERR_ACCESS_MISMATCH,
+        updated_bytes.length != binding.len -> PROVIDER_SLICE_ARG_ERR_LENGTH_MISMATCH,
+        _ -> {
+            let arena_slice: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable vm.byte_arena);
+            match binding.offset <= arena_slice.length && updated_bytes.length <= arena_slice.length - binding.offset {
+                false -> PROVIDER_SLICE_ARG_ERR_LENGTH_MISMATCH,
+                true -> {
+                    copy_bytes_between_slices_loop(arena_slice, binding.offset, updated_bytes, 0u64, updated_bytes.length, 0u64);
+                    PROVIDER_SLICE_ARG_OK
+                }
+            }
+        }
+    };
+    outcome
+}

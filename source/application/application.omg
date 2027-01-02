@@ -13,6 +13,7 @@ use arguments/invocation.omg;
 use arguments/usage.omg;
 use project_build/inputs/host_target.omg as hosted;
 use commands/analyze/analyze.omg as analyze_cmd;
+use commands/chi/chi.omg as chi_cmd;
 use commands/compile/compile.omg as compile_cmd;
 use commands/complexity/complexity.omg as complexity_cmd;
 use commands/format.omg as format_cmd;
@@ -53,6 +54,24 @@ machine inspect_usage_message(
         |invocation|::InspectUsageReason::MissingRootPath -> "missing root Omega source path",
         |invocation|::InspectUsageReason::SourceModeGivenPsiFile -> "inspect a saved .psi artifact with omega psi inspect --artifact <file>",
         |invocation|::InspectUsageReason::MissingMachine -> "missing --machine <qualified>"
+    }
+}
+
+machine chi_usage_message(
+    reason: |invocation|::ChiUsageReason
+) -> @[u8] {
+    transition reason {
+        |invocation|::ChiUsageReason::DuplicateHelp -> "duplicate --help",
+        |invocation|::ChiUsageReason::DuplicateTarget -> "duplicate --target",
+        |invocation|::ChiUsageReason::DuplicateOutput -> "duplicate --output",
+        |invocation|::ChiUsageReason::DuplicateWire -> "duplicate --wire",
+        |invocation|::ChiUsageReason::MissingValue -> "missing option value",
+        |invocation|::ChiUsageReason::UnexpectedPositional -> "unexpected extra argument",
+        |invocation|::ChiUsageReason::MissingInput -> "missing <file.chi>",
+        |invocation|::ChiUsageReason::MissingOutput -> "missing --output <path>",
+        |invocation|::ChiUsageReason::MissingWire -> "missing --wire <desc.bin>",
+        |invocation|::ChiUsageReason::OutputNotAllowedForAdmit -> "--output is not accepted by `omega chi admit`",
+        |invocation|::ChiUsageReason::WireOnlyForCompileProvider -> "--wire is only accepted by `omega chi compile-provider`"
     }
 }
 
@@ -408,6 +427,34 @@ machine execute(
         },
         |invocation|::Invocation::InspectSource { request } -> {
             blocks? |inspect_cmd|::run_source(@work.inputs, request);
+        },
+        |invocation|::Invocation::ChiHelp -> {
+            |usage|::chi(false);
+        },
+        |invocation|::Invocation::MissingChi -> {
+            |stderr|::ErrorConsole::write_line("omega chi requires an action (admit, compile-psi, compile-native, or compile-provider)");
+            |usage|::chi(true);
+            |process_exit|::ProcessExit::exit_process(|command_policies|::USAGE_ERROR_EXIT);
+        },
+        |invocation|::Invocation::UnknownChi { length } -> {
+            |stderr|::ErrorConsole::write("unknown omega chi action `");
+            match length <= work.argument.length {
+                true -> {
+                    |stderr|::ErrorConsole::write(@work.argument[0..length]);
+                },
+                false -> {}
+            };
+            |stderr|::ErrorConsole::write_line("`");
+            |usage|::chi(true);
+            |process_exit|::ProcessExit::exit_process(|command_policies|::USAGE_ERROR_EXIT);
+        },
+        |invocation|::Invocation::ChiUsage { reason } -> {
+            |stderr|::ErrorConsole::write_line(chi_usage_message(reason));
+            |usage|::chi(true);
+            |process_exit|::ProcessExit::exit_process(|command_policies|::USAGE_ERROR_EXIT);
+        },
+        |invocation|::Invocation::ChiRun { request } -> {
+            blocks? |chi_cmd|::run(request);
         },
         |invocation|::Invocation::RunHelp -> {
             |usage|::run(false);
