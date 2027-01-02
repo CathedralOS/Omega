@@ -3166,6 +3166,8 @@ machine load_group_2(
             false,
         entry.trees_retired_payload_fields_values.len > 0 && !|slice|::copy_range::<u64>(|dynamic_buffer|::as_slice::<u64>(@block.trees_retired_payload_fields_values), |trees|::retired_values_mut_slice(@mutable page.roots.tables.retired_payload_fields), entry.trees_retired_payload_fields_values.start, 0u64, entry.trees_retired_payload_fields_values.len) ->
             false,
+        entry.trees_generics_lifetimes.len > 0 && !|page_growth|::ensure_len::<|identifiers|::Identifier>(@mutable page.roots.tables.generics.lifetimes, entry.trees_generics_lifetimes.len) ->
+            false,
         entry.trees_generics_lifetimes.len > 0 && !|slice|::copy_range::<|identifiers|::Identifier>(|dynamic_buffer|::as_slice::<|identifiers|::Identifier>(@block.trees_generics_lifetimes), |decl|::gen_lifetimes_mut_slice(@mutable page.roots.tables.generics), entry.trees_generics_lifetimes.start, 0u64, entry.trees_generics_lifetimes.len) ->
             false,
         entry.trees_generics_types.len > 0 && !|slice|::copy_range::<|declarations|::TypeParameter>(|dynamic_buffer|::as_slice::<|declarations|::TypeParameter>(@block.trees_generics_types), |decl|::gen_types_mut_slice(@mutable page.roots.tables.generics), entry.trees_generics_types.start, 0u64, entry.trees_generics_types.len) ->
