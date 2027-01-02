@@ -41,6 +41,7 @@ use {stage06_storage_reads}/machine_storage.omg as sr_mach;
 use {stage06_storage_reads}/observations.omg as sr_obs;
 use {stage06_storage_reads}/selectors_and_extents.omg as sr_sel;
 use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/page_run_pool.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 // Join checking status codes (fail-closed).
@@ -788,6 +789,19 @@ public machine join_prop_atom_count(
 ) -> u32
     reaches |virtual_memory|::OsPageMemory
 {
+    mutable local_pool: |page_run_pool|::PageRunPool = |page_run_pool|::create(0u64);
+    let outcome: u32 = join_prop_atom_count_pooled(@mutable local_pool, arena, prop_id);
+    |page_run_pool|::release(move local_pool);
+    outcome
+}
+
+machine join_prop_atom_count_pooled(
+    pool: @mutable |page_run_pool|::PageRunPool,
+    arena: @|sa|::SymbolicPropArena,
+    prop_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
     // Leaves consume one walk step and have no children to push.
     let lookup: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, prop_id);
     let kind: u8 = lookup.node.kind;
@@ -795,7 +809,7 @@ public machine join_prop_atom_count(
         prop_id == |sa|::SYMBOLIC_NONE || !lookup.found || kind == |sa|::PROP_NODE_TRUTH -> 0u32,
         kind != |sa|::PROP_NODE_CONJUNCTION && kind != |sa|::PROP_NODE_DISJUNCTION && kind != |sa|::PROP_NODE_IMPLICATION -> 1u32,
         _ ->
-            match |dynamic_buffer|::allocate::<u32>(0u64) {
+            match |page_run_pool|::acquire_dynamic_buffer::<u32>(pool, 16u64) {
                 |dynamic_buffer|::CreateOutcome::Failed -> U32_UPPER_BOUND,
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as stack_init } -> {
                     mutable stack: |dynamic_buffer|::DynamicBuffer<u32> = move stack_init;
@@ -810,7 +824,7 @@ public machine join_prop_atom_count(
                         false -> U32_UPPER_BOUND,
                         true -> atom_count_loop(arena, @mutable stack, 0u32, step_budget)
                     };
-                    |dynamic_buffer|::release::<u32>(move stack);
+                    |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move stack);
                     count
                 }
             }
@@ -885,6 +899,39 @@ machine join_flatten_scratch_release(
     |dynamic_buffer|::release::<u32>(move stack);
 }
 
+machine join_flatten_scratch_create_pooled(
+    pool: @mutable |page_run_pool|::PageRunPool
+) -> JoinFlattenScratchOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let result: JoinFlattenScratchOutcome = match |dynamic_buffer|::allocate::<u32>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> JoinFlattenScratchOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as stack } ->
+            match |ridx|::node_ht_create_pooled(pool) {
+                |ridx|::JoinNodeHashTableCreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move stack);
+                    JoinFlattenScratchOutcome::Failed
+                },
+                |ridx|::JoinNodeHashTableCreateOutcome::Ok { table as seen } ->
+                    JoinFlattenScratchOutcome::Ok {
+                        scratch: JoinFlattenScratch { stack: move stack, seen: move seen }
+                    }
+            }
+    };
+    result
+}
+
+machine join_flatten_scratch_release_pooled(
+    pool: @mutable |page_run_pool|::PageRunPool,
+    scratch: JoinFlattenScratch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { stack, seen } = move scratch;
+    |ridx|::node_ht_release_pooled(pool, move seen);
+    |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move stack);
+}
+
 public data JoinScalarScratch [linear] {
     work: |dynamic_buffer|::DynamicBuffer<ScalarRewriteFrame>;
     results: |dynamic_buffer|::DynamicBuffer<u32>;
@@ -935,6 +982,18 @@ machine join_scalar_scratch_release(
     |dynamic_buffer|::release::<|sa|::ReadStepRow>(move steps);
     |dynamic_buffer|::release::<u32>(move results);
     |dynamic_buffer|::release::<ScalarRewriteFrame>(move work);
+}
+
+machine join_scalar_scratch_release_pooled(
+    pool: @mutable |page_run_pool|::PageRunPool,
+    scratch: JoinScalarScratch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { work, results, steps } = move scratch;
+    |page_run_pool|::recycle_dynamic_buffer::<|sa|::ReadStepRow>(pool, move steps);
+    |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move results);
+    |page_run_pool|::recycle_dynamic_buffer::<ScalarRewriteFrame>(pool, move work);
 }
 
 public data JoinTermScratch [linear] {
@@ -991,6 +1050,18 @@ machine join_term_scratch_release(
     |dynamic_buffer|::release::<u32>(move math_results);
     |dynamic_buffer|::release::<MathRewriteFrame>(move math_work);
     join_scalar_scratch_release(move scalar);
+}
+
+machine join_term_scratch_release_pooled(
+    pool: @mutable |page_run_pool|::PageRunPool,
+    scratch: JoinTermScratch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { scalar, math_work, math_results } = move scratch;
+    |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move math_results);
+    |page_run_pool|::recycle_dynamic_buffer::<MathRewriteFrame>(pool, move math_work);
+    join_scalar_scratch_release_pooled(pool, move scalar);
 }
 
 public data JoinRewriteScratch [linear] {
@@ -1086,6 +1157,88 @@ public machine join_rewrite_scratch_release(
     |dynamic_buffer|::release::<u32>(move values);
     |dynamic_buffer|::release::<u64>(move work);
     join_term_scratch_release(move terms);
+}
+
+machine join_rewrite_scratch_create_pooled(
+    pool: @mutable |page_run_pool|::PageRunPool
+) -> JoinRewriteScratchOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let result: JoinRewriteScratchOutcome = match join_term_scratch_create() {
+        JoinTermScratchOutcome::Failed -> JoinRewriteScratchOutcome::Failed,
+        JoinTermScratchOutcome::Ok { scratch as terms } ->
+            match |dynamic_buffer|::allocate::<u64>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    join_term_scratch_release_pooled(pool, move terms);
+                    JoinRewriteScratchOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as work } ->
+                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u64>(move work);
+                            join_term_scratch_release_pooled(pool, move terms);
+                            JoinRewriteScratchOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as values } ->
+                            match |dynamic_buffer|::allocate::<ScopeWalkItem>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u32>(move values);
+                                    |dynamic_buffer|::release::<u64>(move work);
+                                    join_term_scratch_release_pooled(pool, move terms);
+                                    JoinRewriteScratchOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as scope } ->
+                                    match join_flatten_scratch_create_pooled(pool) {
+                                        JoinFlattenScratchOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<ScopeWalkItem>(move scope);
+                                            |dynamic_buffer|::release::<u32>(move values);
+                                            |dynamic_buffer|::release::<u64>(move work);
+                                            join_term_scratch_release_pooled(pool, move terms);
+                                            JoinRewriteScratchOutcome::Failed
+                                        },
+                                        JoinFlattenScratchOutcome::Ok { scratch as flatten } ->
+                                            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                    join_flatten_scratch_release_pooled(pool, move flatten);
+                                                    |dynamic_buffer|::release::<ScopeWalkItem>(move scope);
+                                                    |dynamic_buffer|::release::<u32>(move values);
+                                                    |dynamic_buffer|::release::<u64>(move work);
+                                                    join_term_scratch_release_pooled(pool, move terms);
+                                                    JoinRewriteScratchOutcome::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as flat } ->
+                                                    JoinRewriteScratchOutcome::Ok {
+                                                        scratch: JoinRewriteScratch {
+                                                            terms: move terms,
+                                                            work: move work,
+                                                            values: move values,
+                                                            scope: move scope,
+                                                            flatten: move flatten,
+                                                            flat: move flat
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    result
+}
+
+machine join_rewrite_scratch_release_pooled(
+    pool: @mutable |page_run_pool|::PageRunPool,
+    scratch: JoinRewriteScratch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { terms, work, values, scope, flatten, flat } = move scratch;
+    |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move flat);
+    join_flatten_scratch_release_pooled(pool, move flatten);
+    |page_run_pool|::recycle_dynamic_buffer::<ScopeWalkItem>(pool, move scope);
+    |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move values);
+    |page_run_pool|::recycle_dynamic_buffer::<u64>(pool, move work);
+    join_term_scratch_release_pooled(pool, move terms);
 }
 
 machine flatten_conjuncts_loop(
@@ -1222,6 +1375,63 @@ public machine join_conjuncts_release(
     |dynamic_buffer|::release::<u32>(move remainder);
     |dynamic_buffer|::release::<u32>(move values);
     join_flatten_scratch_release(move flatten);
+}
+
+machine join_conjuncts_create_pooled(
+    pool: @mutable |page_run_pool|::PageRunPool
+) -> JoinConjunctsOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let result: JoinConjunctsOutcome = match join_flatten_scratch_create_pooled(pool) {
+        JoinFlattenScratchOutcome::Failed -> JoinConjunctsOutcome::Failed,
+        JoinFlattenScratchOutcome::Ok { scratch as flatten } ->
+            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    join_flatten_scratch_release_pooled(pool, move flatten);
+                    JoinConjunctsOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as values } ->
+                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u32>(move values);
+                            join_flatten_scratch_release_pooled(pool, move flatten);
+                            JoinConjunctsOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as remainder } ->
+                            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u32>(move remainder);
+                                    |dynamic_buffer|::release::<u32>(move values);
+                                    join_flatten_scratch_release_pooled(pool, move flatten);
+                                    JoinConjunctsOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as residuals } ->
+                                    JoinConjunctsOutcome::Ok {
+                                        scratch: JoinConjuncts {
+                                            flatten: move flatten,
+                                            values: move values,
+                                            remainder: move remainder,
+                                            residuals: move residuals
+                                        }
+                                    }
+                            }
+                    }
+            }
+    };
+    result
+}
+
+machine join_conjuncts_release_pooled(
+    pool: @mutable |page_run_pool|::PageRunPool,
+    scratch: JoinConjuncts
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { flatten, values, remainder, residuals } = move scratch;
+    |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move residuals);
+    |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move remainder);
+    |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move values);
+    join_flatten_scratch_release_pooled(pool, move flatten);
 }
 
 public machine join_collect_conjuncts(
@@ -1391,20 +1601,33 @@ public machine join_intern_disjunction(
 ) -> u32
     reaches |virtual_memory|::OsPageMemory
 {
-    let answer: u32 = match join_flatten_scratch_create() {
+    mutable local_pool: |page_run_pool|::PageRunPool = |page_run_pool|::create(0u64);
+    let outcome: u32 = join_intern_disjunction_pooled(@mutable local_pool, arena, members);
+    |page_run_pool|::release(move local_pool);
+    outcome
+}
+
+machine join_intern_disjunction_pooled(
+    pool: @mutable |page_run_pool|::PageRunPool,
+    arena: @mutable |sa|::SymbolicPropArena,
+    members: @[u32]
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let answer: u32 = match join_flatten_scratch_create_pooled(pool) {
         JoinFlattenScratchOutcome::Failed -> |sa|::SYMBOLIC_NONE,
         JoinFlattenScratchOutcome::Ok { scratch as initial } -> {
             mutable flatten: JoinFlattenScratch = move initial;
-            let result: u32 = match |dynamic_buffer|::allocate::<u32>(0u64) {
+            let result: u32 = match |page_run_pool|::acquire_dynamic_buffer::<u32>(pool, members.length) {
                 |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as flat_init } -> {
                     mutable flat: |dynamic_buffer|::DynamicBuffer<u32> = move flat_init;
                     let result_id: u32 = intern_disjunction_into(@mutable flatten, @mutable flat, arena, members);
-                    |dynamic_buffer|::release::<u32>(move flat);
+                    |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move flat);
                     result_id
                 }
             };
-            join_flatten_scratch_release(move flatten);
+            join_flatten_scratch_release_pooled(pool, move flatten);
             result
         }
     };
@@ -1717,18 +1940,19 @@ machine prop_values_in_scope_loop(
 }
 
 machine authored_values_in_scope(
+    pool: @mutable |page_run_pool|::PageRunPool,
     arena: @|sa|::SymbolicPropArena,
     prop_id: u32,
     allowed_values: @[u32]
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let result: bool8 = match |dynamic_buffer|::allocate::<ScopeWalkItem>(0u64) {
+    let result: bool8 = match |page_run_pool|::acquire_dynamic_buffer::<ScopeWalkItem>(pool, 8u64) {
         |dynamic_buffer|::CreateOutcome::Failed -> false,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as initial } -> {
             mutable stack: |dynamic_buffer|::DynamicBuffer<ScopeWalkItem> = move initial;
             let ok: bool8 = join_prop_values_in_scope(@mutable stack, arena, prop_id, allowed_values);
-            |dynamic_buffer|::release::<ScopeWalkItem>(move stack);
+            |page_run_pool|::recycle_dynamic_buffer::<ScopeWalkItem>(pool, move stack);
             ok
         }
     };
@@ -1791,6 +2015,7 @@ machine filter_u32_skip_step(
 }
 
 machine join_project_filtered_connective(
+    pool: @mutable |page_run_pool|::PageRunPool,
     arena: @mutable |sa|::SymbolicPropArena,
     parts: @[u32],
     identity_val: u32,
@@ -1798,7 +2023,7 @@ machine join_project_filtered_connective(
 ) -> u32
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: u32 = match |dynamic_buffer|::allocate::<u32>(parts.length) {
+    let outcome: u32 = match |page_run_pool|::acquire_dynamic_buffer::<u32>(pool, parts.length) {
         |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as buf_init } -> {
             mutable buf: |dynamic_buffer|::DynamicBuffer<u32> = move buf_init;
@@ -1811,11 +2036,11 @@ machine join_project_filtered_connective(
                         kept.length == 0u64 -> identity_val,
                         kept.length == 1u64 -> kept[0u64],
                         is_conj -> join_intern_conjunction(arena, kept),
-                        _ -> join_intern_disjunction(arena, kept)
+                        _ -> join_intern_disjunction_pooled(pool, arena, kept)
                     }
                 }
             };
-            |dynamic_buffer|::release::<u32>(move buf);
+            |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move buf);
             res
         }
     };
@@ -1879,7 +2104,21 @@ public machine join_project(
 ) -> u32
     reaches |virtual_memory|::OsPageMemory
 {
-    project_predicate(arena, prop_id, allowed_values, false)
+    mutable local_pool: |page_run_pool|::PageRunPool = |page_run_pool|::create(65536u64);
+    let outcome: u32 = project_predicate_pooled(@mutable local_pool, arena, prop_id, allowed_values, false);
+    |page_run_pool|::release(move local_pool);
+    outcome
+}
+
+machine join_project_pooled(
+    pool: @mutable |page_run_pool|::PageRunPool,
+    arena: @mutable |sa|::SymbolicPropArena,
+    prop_id: u32,
+    allowed_values: @[u32]
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    project_predicate_pooled(pool, arena, prop_id, allowed_values, false)
 }
 
 // As in joins/scope.rs::project, an unavailable atom weakens to Truth.
@@ -1975,26 +2214,41 @@ machine project_predicate(
 ) -> u32
     reaches |virtual_memory|::OsPageMemory
 {
+    mutable local_pool: |page_run_pool|::PageRunPool = |page_run_pool|::create(65536u64);
+    let outcome: u32 = project_predicate_pooled(@mutable local_pool, arena, prop_id, identities, exclude_atoms);
+    |page_run_pool|::release(move local_pool);
+    outcome
+}
+
+machine project_predicate_pooled(
+    pool: @mutable |page_run_pool|::PageRunPool,
+    arena: @mutable |sa|::SymbolicPropArena,
+    prop_id: u32,
+    identities: @[u32],
+    exclude_atoms: bool8
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
     let truth_id: u32 = |sa|::symbolic_arena_intern_truth(arena);
     let false_id: u32 = |sa|::symbolic_arena_intern_falsehood(arena);
     let outcome: u32 = match prop_id == |sa|::SYMBOLIC_NONE || truth_id == |sa|::SYMBOLIC_NONE || false_id == |sa|::SYMBOLIC_NONE {
         true -> |sa|::SYMBOLIC_NONE,
         false ->
-            match |dynamic_buffer|::allocate::<u64>(0u64) {
+            match |page_run_pool|::acquire_dynamic_buffer::<u64>(pool, 16u64) {
                 |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as work_init } ->
-                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                    match |page_run_pool|::acquire_dynamic_buffer::<u32>(pool, 16u64) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
-                            |dynamic_buffer|::release::<u64>(move work_init);
+                            |page_run_pool|::recycle_dynamic_buffer::<u64>(pool, move work_init);
                             |sa|::SYMBOLIC_NONE
                         },
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as eval_init } -> {
                             mutable work_stack: |dynamic_buffer|::DynamicBuffer<u64> = move work_init;
                             mutable eval_stack: |dynamic_buffer|::DynamicBuffer<u32> = move eval_init;
-                            match |dynamic_buffer|::allocate::<ScopeWalkItem>(0u64) {
+                            match |page_run_pool|::acquire_dynamic_buffer::<ScopeWalkItem>(pool, 16u64) {
                                 |dynamic_buffer|::CreateOutcome::Failed -> {
-                                    |dynamic_buffer|::release::<u32>(move eval_stack);
-                                    |dynamic_buffer|::release::<u64>(move work_stack);
+                                    |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move eval_stack);
+                                    |page_run_pool|::recycle_dynamic_buffer::<u64>(pool, move work_stack);
                                     |sa|::SYMBOLIC_NONE
                                 },
                                 |dynamic_buffer|::CreateOutcome::Ok { buffer as scope_init } -> {
@@ -2005,6 +2259,7 @@ machine project_predicate(
                                         false -> |sa|::SYMBOLIC_NONE,
                                         true ->
                                             run_join_project(
+                                                pool,
                                                 @mutable scope_stack,
                                                 arena,
                                                 identities,
@@ -2016,9 +2271,9 @@ machine project_predicate(
                                                 fuel
                                             )
                                     };
-                                    |dynamic_buffer|::release::<ScopeWalkItem>(move scope_stack);
-                                    |dynamic_buffer|::release::<u32>(move eval_stack);
-                                    |dynamic_buffer|::release::<u64>(move work_stack);
+                                    |page_run_pool|::recycle_dynamic_buffer::<ScopeWalkItem>(pool, move scope_stack);
+                                    |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move eval_stack);
+                                    |page_run_pool|::recycle_dynamic_buffer::<u64>(pool, move work_stack);
                                     res
                                 }
                             }
@@ -2045,6 +2300,7 @@ machine project_predicate(
     }
 
     machine run_join_project(
+        pool: @mutable |page_run_pool|::PageRunPool,
         scope_stack: @mutable |dynamic_buffer|::DynamicBuffer<ScopeWalkItem>,
         arena: @mutable |sa|::SymbolicPropArena,
         identities: @[u32],
@@ -2088,6 +2344,7 @@ machine project_predicate(
                                             true -> |sa|::SYMBOLIC_NONE,
                                             false ->
                                                 run_join_project(
+                                                    pool,
                                                     scope_stack,
                                                     arena,
                                                     identities,
@@ -2109,6 +2366,7 @@ machine project_predicate(
                                             true -> |sa|::SYMBOLIC_NONE,
                                             false ->
                                                 run_join_project(
+                                                    pool,
                                                     scope_stack,
                                                     arena,
                                                     identities,
@@ -2139,12 +2397,12 @@ machine project_predicate(
                                                     true ->
                                                         match u32_slice_contains(parts, false_id, 0u64) {
                                                             true -> false_id,
-                                                            false -> join_project_filtered_connective(arena, parts, truth_id, true)
+                                                            false -> join_project_filtered_connective(pool, arena, parts, truth_id, true)
                                                         },
                                                     false ->
                                                         match u32_slice_contains(parts, truth_id, 0u64) {
                                                             true -> truth_id,
-                                                            false -> join_project_filtered_connective(arena, parts, false_id, false)
+                                                            false -> join_project_filtered_connective(pool, arena, parts, false_id, false)
                                                         }
                                                 }
                                         };
@@ -2153,6 +2411,7 @@ machine project_predicate(
                                             true -> |sa|::SYMBOLIC_NONE,
                                             false ->
                                                 run_join_project(
+                                                    pool,
                                                     scope_stack,
                                                     arena,
                                                     identities,
@@ -2312,7 +2571,7 @@ public machine join_combine_arrivals(
                                             match any_truth {
                                                 true -> join_intern_conjunction(arena, |dynamic_buffer|::as_slice::<u32>(@common)),
                                                 false -> {
-                                                    let disj: u32 = join_intern_disjunction(arena, res_ro);
+                                                    let disj: u32 = intern_disjunction_into(@mutable scratch.flatten, @mutable scratch.remainder, arena, res_ro);
                                                     match |dynamic_buffer|::push_in_place::<u32>(@mutable common, disj) {
                                                         false -> |sa|::SYMBOLIC_NONE,
                                                         true -> join_intern_conjunction(arena, |dynamic_buffer|::as_slice::<u32>(@common))
@@ -2345,6 +2604,20 @@ public machine joined_predicate_with_arm_map(
 ) -> u32
     reaches |virtual_memory|::OsPageMemory
 {
+    mutable local_pool: |page_run_pool|::PageRunPool = |page_run_pool|::create(131072u64);
+    let outcome: u32 = joined_predicate_with_arm_map_pooled(@mutable local_pool, arena, arrivals, out_arm_map);
+    |page_run_pool|::release(move local_pool);
+    outcome
+}
+
+machine joined_predicate_with_arm_map_pooled(
+    pool: @mutable |page_run_pool|::PageRunPool,
+    arena: @mutable |sa|::SymbolicPropArena,
+    arrivals: @[u32],
+    out_arm_map: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
     |dynamic_buffer|::clear::<u32>(out_arm_map);
     let terminal_outcome: u32 = match {
         arrivals.length == 0u64 -> |sa|::symbolic_arena_intern_truth(arena),
@@ -2353,12 +2626,12 @@ public machine joined_predicate_with_arm_map(
             arrivals[0u64]
         },
         _ ->
-            match |dynamic_buffer|::allocate::<u32>(0u64) {
+            match |page_run_pool|::acquire_dynamic_buffer::<u32>(pool, 16u64) {
                 |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as common_init } ->
-                    match join_conjuncts_create() {
+                    match join_conjuncts_create_pooled(pool) {
                         JoinConjunctsOutcome::Failed -> {
-                            |dynamic_buffer|::release::<u32>(move common_init);
+                            |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move common_init);
                             |sa|::SYMBOLIC_NONE
                         },
                         JoinConjunctsOutcome::Ok { scratch as scratch_init } -> {
@@ -2388,7 +2661,7 @@ public machine joined_predicate_with_arm_map(
                                                     join_intern_conjunction(arena, |dynamic_buffer|::as_slice::<u32>(@common))
                                                 },
                                                 false -> {
-                                                    let disj: u32 = join_intern_disjunction(arena, res_ro);
+                                                    let disj: u32 = join_intern_disjunction_pooled(pool, arena, res_ro);
                                                     let disj_lk: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@$arena, disj);
                                                     _ = record_positional_arms(@$arena, res_ro, disj_lk, out_arm_map, 0u64);
                                                     match |dynamic_buffer|::push_in_place::<u32>(@mutable common, disj) {
@@ -2401,8 +2674,8 @@ public machine joined_predicate_with_arm_map(
                                     }
                                 }
                             };
-                            join_conjuncts_release(move scratch);
-                            |dynamic_buffer|::release::<u32>(move common);
+                            join_conjuncts_release_pooled(pool, move scratch);
+                            |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move common);
                             res
                         }
                     }
@@ -2862,6 +3135,7 @@ machine trim_drop_until_fit(
 // Replacing `A && B` with `A` strictly weakens `(A && B) || C` to `A || C` and
 // never turns an arm into `Truth`.
 machine trim_disjunction_to_budget(
+    pool: @mutable |page_run_pool|::PageRunPool,
     arena: @mutable |sa|::SymbolicPropArena,
     disj_prop_id: u32,
     max_atoms: u32
@@ -2872,27 +3146,27 @@ machine trim_disjunction_to_budget(
     let outcome: u32 = match !dl.found || dl.node.kind != |sa|::PROP_NODE_DISJUNCTION || dl.node.b == 0u32 || max_atoms == 0u32 {
         true -> |sa|::SYMBOLIC_NONE,
         false ->
-            match join_conjuncts_create() {
+            match join_conjuncts_create_pooled(pool) {
                 JoinConjunctsOutcome::Failed -> |sa|::SYMBOLIC_NONE,
                 JoinConjunctsOutcome::Ok { scratch as parts_init } ->
-                    match |dynamic_buffer|::allocate::<u32>(16u64) {
+                    match |page_run_pool|::acquire_dynamic_buffer::<u32>(pool, 16u64) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
-                            join_conjuncts_release(move parts_init);
+                            join_conjuncts_release_pooled(pool, move parts_init);
                             |sa|::SYMBOLIC_NONE
                         },
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as costs_init } ->
-                            match |dynamic_buffer|::allocate::<u8>(16u64) {
+                            match |page_run_pool|::acquire_dynamic_buffer::<u8>(pool, 16u64) {
                                 |dynamic_buffer|::CreateOutcome::Failed -> {
-                                    |dynamic_buffer|::release::<u32>(move costs_init);
-                                    join_conjuncts_release(move parts_init);
+                                    |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move costs_init);
+                                    join_conjuncts_release_pooled(pool, move parts_init);
                                     |sa|::SYMBOLIC_NONE
                                 },
                                 |dynamic_buffer|::CreateOutcome::Ok { buffer as active_init } ->
-                                    match |dynamic_buffer|::allocate::<TrimDisjArm>(dl.node.b as u64) {
+                                    match |page_run_pool|::acquire_dynamic_buffer::<TrimDisjArm>(pool, dl.node.b as u64) {
                                         |dynamic_buffer|::CreateOutcome::Failed -> {
-                                            |dynamic_buffer|::release::<u8>(move active_init);
-                                            |dynamic_buffer|::release::<u32>(move costs_init);
-                                            join_conjuncts_release(move parts_init);
+                                            |page_run_pool|::recycle_dynamic_buffer::<u8>(pool, move active_init);
+                                            |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move costs_init);
+                                            join_conjuncts_release_pooled(pool, move parts_init);
                                             |sa|::SYMBOLIC_NONE
                                         },
                                         |dynamic_buffer|::CreateOutcome::Ok { buffer as arms_init } -> {
@@ -2941,22 +3215,22 @@ machine trim_disjunction_to_budget(
                                                     );
                                                     let cand: u32 = match !ok_r {
                                                         true -> |sa|::SYMBOLIC_NONE,
-                                                        false -> join_intern_disjunction(arena, |dynamic_buffer|::as_slice::<u32>(@out_arms))
+                                                        false -> join_intern_disjunction_pooled(pool, arena, |dynamic_buffer|::as_slice::<u32>(@out_arms))
                                                     };
                                                     let truth_id: u32 = |sa|::symbolic_arena_intern_truth(arena);
-                                                    match cand != |sa|::SYMBOLIC_NONE && cand != truth_id && join_prop_atom_count(@$arena, cand) <= max_atoms {
+                                                    match cand != |sa|::SYMBOLIC_NONE && cand != truth_id && join_prop_atom_count_pooled(pool, @$arena, cand) <= max_atoms {
                                                         true -> cand,
                                                         false -> |sa|::SYMBOLIC_NONE
                                                     }
                                                 }
                                             };
-                                            |dynamic_buffer|::release::<TrimDisjArm>(move arms);
-                                            |dynamic_buffer|::release::<u8>(move active);
-                                            |dynamic_buffer|::release::<u32>(move costs);
-                                            |dynamic_buffer|::release::<u32>(move out_arms);
-                                            |dynamic_buffer|::release::<u32>(move arm_scratch);
-                                            |dynamic_buffer|::release::<u32>(move values);
-                                            join_flatten_scratch_release(move flatten);
+                                            |page_run_pool|::recycle_dynamic_buffer::<TrimDisjArm>(pool, move arms);
+                                            |page_run_pool|::recycle_dynamic_buffer::<u8>(pool, move active);
+                                            |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move costs);
+                                            |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move out_arms);
+                                            |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move arm_scratch);
+                                            |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move values);
+                                            join_flatten_scratch_release_pooled(pool, move flatten);
                                             rebuilt
                                         }
                                     }
@@ -2972,6 +3246,7 @@ machine trim_disjunction_to_budget(
 // priority ahead of inherited dominating disjunctions; oversized disjunctions are
 // soundly weakened via `trim_disjunction_to_budget` before dropping.
 machine keep_disj_within_budget(
+    pool: @mutable |page_run_pool|::PageRunPool,
     arena: @mutable |sa|::SymbolicPropArena,
     conjuncts: @[u32],
     remaining: u64,
@@ -2990,30 +3265,38 @@ machine keep_disj_within_budget(
             let lookup: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@$arena, item);
             let is_disj: bool8 = lookup.found && lookup.node.kind == |sa|::PROP_NODE_DISJUNCTION;
             match !is_disj {
-                true -> keep_disj_within_budget(arena, conjuncts, remaining - 1u64, used_atoms, atom_budget, out),
+                true -> keep_disj_within_budget(pool, arena, conjuncts, remaining - 1u64, used_atoms, atom_budget, out),
                 false -> {
-                    let cost: u32 = join_prop_atom_count(@$arena, item);
+                    let cost: u32 = join_prop_atom_count_pooled(pool, @$arena, item);
                     let next_used: u32 = sat_add_u32(used_atoms, cost);
                     match next_used <= atom_budget {
                         true ->
                             match |dynamic_buffer|::push_in_place::<u32>(out, item) {
                                 false -> false,
-                                true -> keep_disj_within_budget(arena, conjuncts, remaining - 1u64, next_used, atom_budget, out)
+                                true -> keep_disj_within_budget(pool, arena, conjuncts, remaining - 1u64, next_used, atom_budget, out)
                             },
                         false -> {
                             let rem_budget: u32 = match used_atoms < atom_budget {
                                 true -> atom_budget - used_atoms,
                                 false -> 0u32
                             };
-                            let trimmed: u32 = trim_disjunction_to_budget(arena, item, rem_budget);
+                            let trimmed: u32 = trim_disjunction_to_budget(pool, arena, item, rem_budget);
                             match trimmed == |sa|::SYMBOLIC_NONE {
-                                true -> keep_disj_within_budget(arena, conjuncts, remaining - 1u64, used_atoms, atom_budget, out),
+                                true -> keep_disj_within_budget(pool, arena, conjuncts, remaining - 1u64, used_atoms, atom_budget, out),
                                 false -> {
-                                    let trim_cost: u32 = join_prop_atom_count(@$arena, trimmed);
+                                    let trim_cost: u32 = join_prop_atom_count_pooled(pool, @$arena, trimmed);
                                     match |dynamic_buffer|::push_in_place::<u32>(out, trimmed) {
                                         false -> false,
                                         true ->
-                                            keep_disj_within_budget(arena, conjuncts, remaining - 1u64, sat_add_u32(used_atoms, trim_cost), atom_budget, out)
+                                            keep_disj_within_budget(
+                                                pool,
+                                                arena,
+                                                conjuncts,
+                                                remaining - 1u64,
+                                                sat_add_u32(used_atoms, trim_cost),
+                                                atom_budget,
+                                                out
+                                            )
                                     }
                                 }
                             }
@@ -3033,11 +3316,25 @@ public machine fit_inferred_predicate(
 ) -> u32
     reaches |virtual_memory|::OsPageMemory
 {
-    let total_atoms: u32 = join_prop_atom_count(@$arena, prop_id);
+    mutable local_pool: |page_run_pool|::PageRunPool = |page_run_pool|::create(131072u64);
+    let outcome: u32 = fit_inferred_predicate_pooled(@mutable local_pool, arena, prop_id, atom_budget);
+    |page_run_pool|::release(move local_pool);
+    outcome
+}
+
+machine fit_inferred_predicate_pooled(
+    pool: @mutable |page_run_pool|::PageRunPool,
+    arena: @mutable |sa|::SymbolicPropArena,
+    prop_id: u32,
+    atom_budget: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let total_atoms: u32 = join_prop_atom_count_pooled(pool, @$arena, prop_id);
     let outcome: u32 = match total_atoms <= atom_budget {
         true -> prop_id,
         false ->
-            match join_conjuncts_create() {
+            match join_conjuncts_create_pooled(pool) {
                 JoinConjunctsOutcome::Failed -> |sa|::SYMBOLIC_NONE,
                 JoinConjunctsOutcome::Ok { scratch as all_init } -> {
                     mutable all_buf: JoinConjuncts = move all_init;
@@ -3046,12 +3343,12 @@ public machine fit_inferred_predicate(
                     mutable kept: |dynamic_buffer|::DynamicBuffer<u32> = move remainder;
                     let res: u32 = match collected {
                         false -> |sa|::SYMBOLIC_NONE,
-                        true -> fit_collected_conjuncts(arena, |dynamic_buffer|::as_slice::<u32>(@values), atom_budget, @mutable kept)
+                        true -> fit_collected_conjuncts(pool, arena, |dynamic_buffer|::as_slice::<u32>(@values), atom_budget, @mutable kept)
                     };
-                    |dynamic_buffer|::release::<u32>(move kept);
-                    |dynamic_buffer|::release::<u32>(move residuals);
-                    |dynamic_buffer|::release::<u32>(move values);
-                    join_flatten_scratch_release(move flatten);
+                    |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move kept);
+                    |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move residuals);
+                    |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move values);
+                    join_flatten_scratch_release_pooled(pool, move flatten);
                     res
                 }
             }
@@ -3060,6 +3357,7 @@ public machine fit_inferred_predicate(
 }
 
 machine fit_collected_conjuncts(
+    pool: @mutable |page_run_pool|::PageRunPool,
     arena: @mutable |sa|::SymbolicPropArena,
     conjuncts: @[u32],
     atom_budget: u32,
@@ -3068,7 +3366,7 @@ machine fit_collected_conjuncts(
     reaches |virtual_memory|::OsPageMemory
 {
     let first: BudgetFitOutcome = keep_non_disj_within_budget(@$arena, conjuncts, 0u64, 0u32, atom_budget, kept);
-    let ok: bool8 = first.ok && keep_disj_within_budget(arena, conjuncts, conjuncts.length, first.used_atoms, atom_budget, kept);
+    let ok: bool8 = first.ok && keep_disj_within_budget(pool, arena, conjuncts, conjuncts.length, first.used_atoms, atom_budget, kept);
     let result: u32 = match ok {
         false -> |sa|::SYMBOLIC_NONE,
         true -> join_intern_conjunction(arena, |dynamic_buffer|::as_slice::<u32>(@$kept))
@@ -3285,12 +3583,29 @@ public machine weaken_recurrence_trial(
 ) -> u32
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: u32 = match join_check_scratch_create() {
+    mutable local_pool: |page_run_pool|::PageRunPool = |page_run_pool|::create(262144u64);
+    let outcome: u32 = weaken_recurrence_trial_pooled(@mutable local_pool, arena, pre_trial_pred, trial_bounds, substs, premises, arm_hint);
+    |page_run_pool|::release(move local_pool);
+    outcome
+}
+
+machine weaken_recurrence_trial_pooled(
+    pool: @mutable |page_run_pool|::PageRunPool,
+    arena: @mutable |sa|::SymbolicPropArena,
+    pre_trial_pred: u32,
+    trial_bounds: @[u32],
+    substs: @[ParamSubstitutionRow],
+    premises: @[u32],
+    arm_hint: EdgeArmHintLookup
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u32 = match join_check_scratch_create_pooled(pool) {
         JoinCheckScratchOutcome::Failed -> |sa|::SYMBOLIC_NONE,
         JoinCheckScratchOutcome::Ok { scratch as sc_init } -> {
             mutable sc: JoinCheckScratch = move sc_init;
             let combined: u32 = run_weaken_with_scratch(arena, pre_trial_pred, trial_bounds, substs, premises, arm_hint, @mutable sc);
-            join_check_scratch_release(move sc);
+            join_check_scratch_release_pooled(pool, move sc);
             combined
         }
     };
@@ -3325,6 +3640,7 @@ public machine weaken_recurrence_trial(
                     @mutable sc.extras_pool,
                     @mutable sc.splits_pool,
                     @mutable sc.frames,
+                    @mutable sc.escalation,
                     hint,
                     0u64,
                     @mutable sc.kept_buf,
@@ -4805,6 +5121,17 @@ machine definitions_release(
     |dynamic_buffer|::release::<JoinTermEntry>(move entries);
 }
 
+machine definitions_release_pooled(
+    pool: @mutable |page_run_pool|::PageRunPool,
+    defs: JoinDefinitions
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { entries, rows, epoch as _ } = move defs;
+    |page_run_pool|::recycle_dynamic_buffer::<JoinDefinition>(pool, move rows);
+    |page_run_pool|::recycle_dynamic_buffer::<JoinTermEntry>(pool, move entries);
+}
+
 machine definitions_clear(
     defs: @mutable JoinDefinitions
 )
@@ -6102,7 +6429,8 @@ machine join_finalize_expanded_arrival(
     outcome
 }
 
-machine expand_arrival_work_create(
+machine expand_arrival_work_create_pooled(
+    pool: @mutable |page_run_pool|::PageRunPool
 ) -> ExpandArrivalWorkOutcome
     reaches |virtual_memory|::OsPageMemory
 {
@@ -6124,7 +6452,7 @@ machine expand_arrival_work_create(
                         DefinitionsOutcome::Ok { buffer as defs } ->
                             match |dynamic_buffer|::allocate::<ParamSubstitutionRow>(0u64) {
                                 |dynamic_buffer|::CreateOutcome::Failed -> {
-                                    definitions_release(move defs);
+                                    definitions_release_pooled(pool, move defs);
                                     |dynamic_buffer|::release::<JoinTermBoolBinding>(move bools);
                                     |dynamic_buffer|::release::<u32>(move flat_facts);
                                     ExpandArrivalWorkOutcome::Failed
@@ -6133,28 +6461,28 @@ machine expand_arrival_work_create(
                                     match |dynamic_buffer|::allocate::<u32>(0u64) {
                                         |dynamic_buffer|::CreateOutcome::Failed -> {
                                             |dynamic_buffer|::release::<ParamSubstitutionRow>(move rev_substs);
-                                            definitions_release(move defs);
+                                            definitions_release_pooled(pool, move defs);
                                             |dynamic_buffer|::release::<JoinTermBoolBinding>(move bools);
                                             |dynamic_buffer|::release::<u32>(move flat_facts);
                                             ExpandArrivalWorkOutcome::Failed
                                         },
                                         |dynamic_buffer|::CreateOutcome::Ok { buffer as rewritten } ->
-                                            match join_rewrite_scratch_create() {
+                                            match join_rewrite_scratch_create_pooled(pool) {
                                                 JoinRewriteScratchOutcome::Failed -> {
                                                     |dynamic_buffer|::release::<u32>(move rewritten);
                                                     |dynamic_buffer|::release::<ParamSubstitutionRow>(move rev_substs);
-                                                    definitions_release(move defs);
+                                                    definitions_release_pooled(pool, move defs);
                                                     |dynamic_buffer|::release::<JoinTermBoolBinding>(move bools);
                                                     |dynamic_buffer|::release::<u32>(move flat_facts);
                                                     ExpandArrivalWorkOutcome::Failed
                                                 },
                                                 JoinRewriteScratchOutcome::Ok { scratch as rewrite } ->
-                                                    match |ridx|::node_ht_create() {
+                                                    match |ridx|::node_ht_create_pooled(pool) {
                                                         |ridx|::JoinNodeHashTableCreateOutcome::Failed -> {
-                                                            join_rewrite_scratch_release(move rewrite);
+                                                            join_rewrite_scratch_release_pooled(pool, move rewrite);
                                                             |dynamic_buffer|::release::<u32>(move rewritten);
                                                             |dynamic_buffer|::release::<ParamSubstitutionRow>(move rev_substs);
-                                                            definitions_release(move defs);
+                                                            definitions_release_pooled(pool, move defs);
                                                             |dynamic_buffer|::release::<JoinTermBoolBinding>(move bools);
                                                             |dynamic_buffer|::release::<u32>(move flat_facts);
                                                             ExpandArrivalWorkOutcome::Failed
@@ -6181,7 +6509,8 @@ machine expand_arrival_work_create(
     outcome
 }
 
-machine expand_arrival_work_release(
+machine expand_arrival_work_release_pooled(
+    pool: @mutable |page_run_pool|::PageRunPool,
     work: ExpandArrivalWork
 )
     reaches |virtual_memory|::OsPageMemory
@@ -6195,13 +6524,13 @@ machine expand_arrival_work_release(
         rev_substs,
         rewritten
     } = move work;
-    join_rewrite_scratch_release(move rewrite);
-    |ridx|::node_ht_release(move fact_index);
-    |dynamic_buffer|::release::<u32>(move rewritten);
-    |dynamic_buffer|::release::<ParamSubstitutionRow>(move rev_substs);
-    definitions_release(move defs);
-    |dynamic_buffer|::release::<JoinTermBoolBinding>(move bools);
-    |dynamic_buffer|::release::<u32>(move flat_facts);
+    join_rewrite_scratch_release_pooled(pool, move rewrite);
+    |ridx|::node_ht_release_pooled(pool, move fact_index);
+    |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move rewritten);
+    |page_run_pool|::recycle_dynamic_buffer::<ParamSubstitutionRow>(pool, move rev_substs);
+    definitions_release_pooled(pool, move defs);
+    |page_run_pool|::recycle_dynamic_buffer::<JoinTermBoolBinding>(pool, move bools);
+    |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move flat_facts);
 }
 
 machine run_expand_arrival_work(
@@ -6285,15 +6614,44 @@ public machine describe_edge_arrival_facts_with_substs(
 ) -> u32
     reaches |virtual_memory|::OsPageMemory
 {
+    mutable local_pool: |page_run_pool|::PageRunPool = |page_run_pool|::create(131072u64);
+    let outcome: u32 = describe_edge_arrival_facts_with_substs_pooled(
+        @mutable local_pool,
+        arena,
+        index,
+        preds,
+        source_block,
+        edge_id,
+        idom,
+        allowed_values,
+        substs
+    );
+    |page_run_pool|::release(move local_pool);
+    outcome
+}
+
+machine describe_edge_arrival_facts_with_substs_pooled(
+    pool: @mutable |page_run_pool|::PageRunPool,
+    arena: @mutable |sa|::SymbolicPropArena,
+    index: @DominanceRowIndex,
+    preds: @BlockPredicates,
+    source_block: u32,
+    edge_id: u32,
+    idom: @[u32],
+    allowed_values: @[u32],
+    substs: @[ParamSubstitutionRow]
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
     let outcome: u32 = match source_block == 0u32 {
         true -> |sa|::symbolic_arena_intern_truth(arena),
         false ->
-            match |dynamic_buffer|::allocate::<u32>(0u64) {
+            match |page_run_pool|::acquire_dynamic_buffer::<u32>(pool, 16u64) {
                 |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as facts_init } ->
-                    match expand_arrival_work_create() {
+                    match expand_arrival_work_create_pooled(pool) {
                         ExpandArrivalWorkOutcome::Failed -> {
-                            |dynamic_buffer|::release::<u32>(move facts_init);
+                            |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move facts_init);
                             |sa|::SYMBOLIC_NONE
                         },
                         ExpandArrivalWorkOutcome::Ok { work as work_init } -> {
@@ -6311,13 +6669,13 @@ public machine describe_edge_arrival_facts_with_substs(
                                 @mutable facts,
                                 @mutable work
                             );
-                            expand_arrival_work_release(move work);
-                            |dynamic_buffer|::release::<u32>(move facts);
+                            expand_arrival_work_release_pooled(pool, move work);
+                            |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move facts);
                             match raw_conj == |sa|::SYMBOLIC_NONE {
                                 true -> |sa|::SYMBOLIC_NONE,
                                 false -> {
-                                    let pruned_conj: u32 = prune_arrival_facts_with_literals(arena, raw_conj);
-                                    join_project(arena, pruned_conj, allowed_values)
+                                    let pruned_conj: u32 = prune_arrival_facts_with_literals_pooled(pool, arena, raw_conj);
+                                    join_project_pooled(pool, arena, pruned_conj, allowed_values)
                                 }
                             }
                         }
@@ -6336,22 +6694,35 @@ public machine prune_arrival_facts_with_literals(
 ) -> u32
     reaches |virtual_memory|::OsPageMemory
 {
+    mutable local_pool: |page_run_pool|::PageRunPool = |page_run_pool|::create(65536u64);
+    let outcome: u32 = prune_arrival_facts_with_literals_pooled(@mutable local_pool, arena, raw_conj);
+    |page_run_pool|::release(move local_pool);
+    outcome
+}
+
+machine prune_arrival_facts_with_literals_pooled(
+    pool: @mutable |page_run_pool|::PageRunPool,
+    arena: @mutable |sa|::SymbolicPropArena,
+    raw_conj: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
     let terminal_outcome: u32 = match raw_conj == |sa|::SYMBOLIC_NONE {
         true -> |sa|::SYMBOLIC_NONE,
         false ->
-            match join_conjuncts_create() {
+            match join_conjuncts_create_pooled(pool) {
                 JoinConjunctsOutcome::Failed -> raw_conj,
                 JoinConjunctsOutcome::Ok { scratch as conjs_init } ->
                     match |dynamic_buffer|::allocate::<|dhelp|::LiteralEqualityRow>(0u64) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
-                            join_conjuncts_release(move conjs_init);
+                            join_conjuncts_release_pooled(pool, move conjs_init);
                             raw_conj
                         },
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as lits_init } ->
                             match |dynamic_buffer|::allocate::<u32>(0u64) {
                                 |dynamic_buffer|::CreateOutcome::Failed -> {
                                     |dynamic_buffer|::release::<|dhelp|::LiteralEqualityRow>(move lits_init);
-                                    join_conjuncts_release(move conjs_init);
+                                    join_conjuncts_release_pooled(pool, move conjs_init);
                                     raw_conj
                                 },
                                 |dynamic_buffer|::CreateOutcome::Ok { buffer as out_init } -> {
@@ -6365,6 +6736,7 @@ public machine prune_arrival_facts_with_literals(
                                         false -> {
                                             let false_id: u32 = |sa|::symbolic_arena_intern_falsehood(arena);
                                             let has_false: bool8 = prune_all(
+                                                pool,
                                                 arena,
                                                 |dynamic_buffer|::as_slice::<u32>(@conjs.values),
                                                 |dynamic_buffer|::as_slice::<|dhelp|::LiteralEqualityRow>(@lits),
@@ -6378,9 +6750,9 @@ public machine prune_arrival_facts_with_literals(
                                             }
                                         }
                                     };
-                                    |dynamic_buffer|::release::<u32>(move out);
-                                    |dynamic_buffer|::release::<|dhelp|::LiteralEqualityRow>(move lits);
-                                    join_conjuncts_release(move conjs);
+                                    |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move out);
+                                    |page_run_pool|::recycle_dynamic_buffer::<|dhelp|::LiteralEqualityRow>(pool, move lits);
+                                    join_conjuncts_release_pooled(pool, move conjs);
                                     res
                                 }
                             }
@@ -6423,6 +6795,7 @@ public machine prune_arrival_facts_with_literals(
     }
 
     machine prune_all(
+        pool: @mutable |page_run_pool|::PageRunPool,
         arena: @mutable |sa|::SymbolicPropArena,
         conjs: @[u32],
         lits: @[|dhelp|::LiteralEqualityRow],
@@ -6436,10 +6809,11 @@ public machine prune_arrival_facts_with_literals(
     {
         transition cursor == conjs.length {
             true -> false,
-            false -> step(arena, conjs, lits, false_id, out, cursor)
+            false -> step(pool, arena, conjs, lits, false_id, out, cursor)
         }
 
         machine step(
+            pool: @mutable |page_run_pool|::PageRunPool,
             arena: @mutable |sa|::SymbolicPropArena,
             conjs: @[u32],
             lits: @[|dhelp|::LiteralEqualityRow],
@@ -6451,12 +6825,12 @@ public machine prune_arrival_facts_with_literals(
             terminates by conjs.length - cursor
             reaches |virtual_memory|::OsPageMemory
         {
-            let pruned: u32 = |dhelp|::prune_disjunction_with_literals(arena, lits, conjs[cursor]);
+            let pruned: u32 = |dhelp|::prune_disjunction_with_literals_pooled(pool, arena, lits, conjs[cursor]);
             let is_false: bool8 = pruned == false_id && false_id != |sa|::SYMBOLIC_NONE;
             _ = |dynamic_buffer|::push_in_place::<u32>(out, pruned);
             transition is_false {
                 true -> true,
-                false -> prune_all(arena, conjs, lits, false_id, out, cursor + 1u64)
+                false -> prune_all(pool, arena, conjs, lits, false_id, out, cursor + 1u64)
             }
         }
     }
@@ -6765,7 +7139,7 @@ machine join_rel_state_create(
                 JoinRelStateOutcome::Failed
             },
             |dynamic_buffer|::CreateOutcome::Ok { buffer as struct_reads } ->
-                match |ridx|::node_ht_create() {
+                match |ridx|::node_ht_create_empty() {
                     |ridx|::JoinNodeHashTableCreateOutcome::Failed -> {
                         |dynamic_buffer|::release::<JoinReadEntry>(move struct_reads);
                         |dynamic_buffer|::release::<u32>(move lt_rel_idxs);
@@ -6783,7 +7157,7 @@ machine join_rel_state_create(
                         JoinRelStateOutcome::Failed
                     },
                     |ridx|::JoinNodeHashTableCreateOutcome::Ok { table as node_ht } ->
-                        match |ridx|::comp_ht_create() {
+                        match |ridx|::comp_ht_create_empty() {
                             |ridx|::JoinCompoundHashTableCreateOutcome::Failed -> {
                                 |ridx|::node_ht_release(move node_ht);
                                 |dynamic_buffer|::release::<JoinReadEntry>(move struct_reads);
@@ -6916,6 +7290,51 @@ machine join_rel_state_release(
     definitions_release(move defs);
     |dynamic_buffer|::release::<JoinTermBoolBinding>(move bools);
     |dynamic_buffer|::release::<u32>(move atoms);
+}
+
+machine join_rel_state_release_pooled(
+    pool: @mutable |page_run_pool|::PageRunPool,
+    state: JoinRelState
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        edges,
+        atoms,
+        bools,
+        defs,
+        rels,
+        nodes,
+        eq_comp,
+        const_lits,
+        unsigned_nodes,
+        struct_reads,
+        compounds,
+        merged_rels_scratch,
+        ne_rel_idxs,
+        lt_rel_idxs,
+        node_ht,
+        comp_ht,
+        am_idx,
+        has_contradiction as _
+    } = move state;
+    |ridx|::atom_math_index_release_pooled(pool, move am_idx);
+    join_edge_index_release_pooled(pool, move edges);
+    |ridx|::comp_ht_release_pooled(pool, move comp_ht);
+    |ridx|::node_ht_release_pooled(pool, move node_ht);
+    |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move lt_rel_idxs);
+    |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move ne_rel_idxs);
+    |page_run_pool|::recycle_dynamic_buffer::<JoinRelRow>(pool, move merged_rels_scratch);
+    |page_run_pool|::recycle_dynamic_buffer::<JoinCompoundNode>(pool, move compounds);
+    |page_run_pool|::recycle_dynamic_buffer::<JoinReadEntry>(pool, move struct_reads);
+    |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move unsigned_nodes);
+    |page_run_pool|::recycle_dynamic_buffer::<|ridx|::JoinConstNodeRow>(pool, move const_lits);
+    |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move eq_comp);
+    |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move nodes);
+    |page_run_pool|::recycle_dynamic_buffer::<JoinRelRow>(pool, move rels);
+    definitions_release_pooled(pool, move defs);
+    |page_run_pool|::recycle_dynamic_buffer::<JoinTermBoolBinding>(pool, move bools);
+    |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move atoms);
 }
 
 machine join_rel_state_clear(
@@ -7669,6 +8088,17 @@ machine join_edge_index_release(
     let { heads, links, epoch as _, shared_idx as _ } = move scratch;
     |dynamic_buffer|::release::<JoinEdgeLink>(move links);
     |dynamic_buffer|::release::<JoinEdgeHeads>(move heads);
+}
+
+machine join_edge_index_release_pooled(
+    pool: @mutable |page_run_pool|::PageRunPool,
+    scratch: JoinEdgeIndex
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { heads, links, epoch as _, shared_idx as _ } = move scratch;
+    |page_run_pool|::recycle_dynamic_buffer::<JoinEdgeLink>(pool, move links);
+    |page_run_pool|::recycle_dynamic_buffer::<JoinEdgeHeads>(pool, move heads);
 }
 
 machine link_join_edge(
@@ -10091,63 +10521,86 @@ data JoinWorkspaceOutcome {
     case Failed;
 }
 
-machine join_workspace_create(
+machine join_workspace_release(
+    scratch: JoinWorkspace
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        reach_epoch as _,
+        flatten,
+        subsumption,
+        subsumption_goal_cache,
+        scope,
+        candidates,
+        query,
+        pending
+    } = move scratch;
+    |dynamic_buffer|::release::<u64>(move pending);
+    |ridx|::join_query_scratch_release(move query);
+    |dynamic_buffer|::release::<u32>(move candidates);
+    |dynamic_buffer|::release::<ScopeWalkItem>(move scope);
+    |ridx|::node_ht_release(move subsumption_goal_cache);
+    |dynamic_buffer|::release::<JoinSubsumptionFrame>(move subsumption);
+    join_flatten_scratch_release(move flatten);
+}
+
+machine join_workspace_create_pooled(
+    pool: @mutable |page_run_pool|::PageRunPool
 ) -> JoinWorkspaceOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let result: JoinWorkspaceOutcome = match join_flatten_scratch_create() {
-        JoinFlattenScratchOutcome::Failed -> {
-            JoinWorkspaceOutcome::Failed
-        },
+    let result: JoinWorkspaceOutcome = match join_flatten_scratch_create_pooled(pool) {
+        JoinFlattenScratchOutcome::Failed -> JoinWorkspaceOutcome::Failed,
         JoinFlattenScratchOutcome::Ok { scratch as flatten } ->
             match |dynamic_buffer|::allocate::<JoinSubsumptionFrame>(0u64) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
-                    join_flatten_scratch_release(move flatten);
+                    join_flatten_scratch_release_pooled(pool, move flatten);
                     JoinWorkspaceOutcome::Failed
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as subsumption } ->
                     match |ridx|::node_ht_create_empty() {
                         |ridx|::JoinNodeHashTableCreateOutcome::Failed -> {
                             |dynamic_buffer|::release::<JoinSubsumptionFrame>(move subsumption);
-                            join_flatten_scratch_release(move flatten);
+                            join_flatten_scratch_release_pooled(pool, move flatten);
                             JoinWorkspaceOutcome::Failed
                         },
                         |ridx|::JoinNodeHashTableCreateOutcome::Ok { table as subsumption_goal_cache } ->
                             match |dynamic_buffer|::allocate::<ScopeWalkItem>(0u64) {
                                 |dynamic_buffer|::CreateOutcome::Failed -> {
-                                    |ridx|::node_ht_release(move subsumption_goal_cache);
+                                    |ridx|::node_ht_release_pooled(pool, move subsumption_goal_cache);
                                     |dynamic_buffer|::release::<JoinSubsumptionFrame>(move subsumption);
-                                    join_flatten_scratch_release(move flatten);
+                                    join_flatten_scratch_release_pooled(pool, move flatten);
                                     JoinWorkspaceOutcome::Failed
                                 },
                                 |dynamic_buffer|::CreateOutcome::Ok { buffer as scope } ->
                                     match |dynamic_buffer|::allocate::<u32>(0u64) {
                                         |dynamic_buffer|::CreateOutcome::Failed -> {
                                             |dynamic_buffer|::release::<ScopeWalkItem>(move scope);
-                                            |ridx|::node_ht_release(move subsumption_goal_cache);
+                                            |ridx|::node_ht_release_pooled(pool, move subsumption_goal_cache);
                                             |dynamic_buffer|::release::<JoinSubsumptionFrame>(move subsumption);
-                                            join_flatten_scratch_release(move flatten);
+                                            join_flatten_scratch_release_pooled(pool, move flatten);
                                             JoinWorkspaceOutcome::Failed
                                         },
                                         |dynamic_buffer|::CreateOutcome::Ok { buffer as candidates } ->
-                                            match |ridx|::join_query_scratch_create() {
+                                            match |ridx|::join_query_scratch_create_pooled(pool) {
                                                 |ridx|::JoinQueryScratchCreateOutcome::Failed -> {
                                                     |dynamic_buffer|::release::<u32>(move candidates);
                                                     |dynamic_buffer|::release::<ScopeWalkItem>(move scope);
-                                                    |ridx|::node_ht_release(move subsumption_goal_cache);
+                                                    |ridx|::node_ht_release_pooled(pool, move subsumption_goal_cache);
                                                     |dynamic_buffer|::release::<JoinSubsumptionFrame>(move subsumption);
-                                                    join_flatten_scratch_release(move flatten);
+                                                    join_flatten_scratch_release_pooled(pool, move flatten);
                                                     JoinWorkspaceOutcome::Failed
                                                 },
                                                 |ridx|::JoinQueryScratchCreateOutcome::Ok { scratch as query } ->
                                                     match |dynamic_buffer|::allocate::<u64>(0u64) {
                                                         |dynamic_buffer|::CreateOutcome::Failed -> {
-                                                            |ridx|::join_query_scratch_release(move query);
+                                                            |ridx|::join_query_scratch_release_pooled(pool, move query);
                                                             |dynamic_buffer|::release::<u32>(move candidates);
                                                             |dynamic_buffer|::release::<ScopeWalkItem>(move scope);
-                                                            |ridx|::node_ht_release(move subsumption_goal_cache);
+                                                            |ridx|::node_ht_release_pooled(pool, move subsumption_goal_cache);
                                                             |dynamic_buffer|::release::<JoinSubsumptionFrame>(move subsumption);
-                                                            join_flatten_scratch_release(move flatten);
+                                                            join_flatten_scratch_release_pooled(pool, move flatten);
                                                             JoinWorkspaceOutcome::Failed
                                                         },
                                                         |dynamic_buffer|::CreateOutcome::Ok { buffer as pending } ->
@@ -10173,7 +10626,8 @@ machine join_workspace_create(
     result
 }
 
-machine join_workspace_release(
+machine join_workspace_release_pooled(
+    pool: @mutable |page_run_pool|::PageRunPool,
     scratch: JoinWorkspace
 )
     reaches |virtual_memory|::OsPageMemory
@@ -10188,13 +10642,13 @@ machine join_workspace_release(
         query,
         pending
     } = move scratch;
-    |dynamic_buffer|::release::<u64>(move pending);
-    |ridx|::join_query_scratch_release(move query);
-    |dynamic_buffer|::release::<u32>(move candidates);
-    |dynamic_buffer|::release::<ScopeWalkItem>(move scope);
-    |ridx|::node_ht_release(move subsumption_goal_cache);
-    |dynamic_buffer|::release::<JoinSubsumptionFrame>(move subsumption);
-    join_flatten_scratch_release(move flatten);
+    |page_run_pool|::recycle_dynamic_buffer::<u64>(pool, move pending);
+    |ridx|::join_query_scratch_release_pooled(pool, move query);
+    |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move candidates);
+    |page_run_pool|::recycle_dynamic_buffer::<ScopeWalkItem>(pool, move scope);
+    |ridx|::node_ht_release_pooled(pool, move subsumption_goal_cache);
+    |page_run_pool|::recycle_dynamic_buffer::<JoinSubsumptionFrame>(pool, move subsumption);
+    join_flatten_scratch_release_pooled(pool, move flatten);
 }
 
 machine join_state_terms_equiv_base(
@@ -14595,177 +15049,12 @@ data JoinCheckScratch [linear] {
     extras_pool: |dynamic_buffer|::DynamicBuffer<u32>;
     splits_pool: |dynamic_buffer|::DynamicBuffer<u32>;
     frames: |dynamic_buffer|::DynamicBuffer<JoinSplitFrame>;
+    escalation: |weak|::JoinEscalationScratch;
 }
 
 data JoinCheckScratchOutcome {
     case Ok(scratch: JoinCheckScratch);
     case Failed;
-}
-
-machine join_check_scratch_create(
-) -> JoinCheckScratchOutcome
-    reaches |virtual_memory|::OsPageMemory
-{
-    let outcome: JoinCheckScratchOutcome = match |dynamic_buffer|::allocate::<u32>(32u64) {
-        |dynamic_buffer|::CreateOutcome::Failed -> JoinCheckScratchOutcome::Failed,
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as premises_buf } ->
-            match |dynamic_buffer|::allocate::<u32>(16u64) {
-                |dynamic_buffer|::CreateOutcome::Failed -> {
-                    |dynamic_buffer|::release::<u32>(move premises_buf);
-                    JoinCheckScratchOutcome::Failed
-                },
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as conj_buf } ->
-                    match |dynamic_buffer|::allocate::<u32>(16u64) {
-                        |dynamic_buffer|::CreateOutcome::Failed -> {
-                            |dynamic_buffer|::release::<u32>(move conj_buf);
-                            |dynamic_buffer|::release::<u32>(move premises_buf);
-                            JoinCheckScratchOutcome::Failed
-                        },
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as kept_buf } ->
-                            match join_rel_state_create() {
-                                JoinRelStateOutcome::Failed -> {
-                                    |dynamic_buffer|::release::<u32>(move kept_buf);
-                                    |dynamic_buffer|::release::<u32>(move conj_buf);
-                                    |dynamic_buffer|::release::<u32>(move premises_buf);
-                                    JoinCheckScratchOutcome::Failed
-                                },
-                                JoinRelStateOutcome::Ok { state as base_state } -> create_s2(move premises_buf, move conj_buf, move kept_buf, move base_state)
-                            }
-                    }
-            }
-    };
-    outcome
-
-    machine create_s2(
-        premises_buf: |dynamic_buffer|::DynamicBuffer<u32>,
-        conj_buf: |dynamic_buffer|::DynamicBuffer<u32>,
-        kept_buf: |dynamic_buffer|::DynamicBuffer<u32>,
-        base_state: JoinRelState
-    ) -> JoinCheckScratchOutcome
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let outcome: JoinCheckScratchOutcome = match join_rel_state_create() {
-            JoinRelStateOutcome::Failed -> {
-                join_rel_state_release(move base_state);
-                |dynamic_buffer|::release::<u32>(move kept_buf);
-                |dynamic_buffer|::release::<u32>(move conj_buf);
-                |dynamic_buffer|::release::<u32>(move premises_buf);
-                JoinCheckScratchOutcome::Failed
-            },
-            JoinRelStateOutcome::Ok { state as split_state } ->
-                match join_workspace_create() {
-                    JoinWorkspaceOutcome::Failed -> {
-                        join_rel_state_release(move split_state);
-                        join_rel_state_release(move base_state);
-                        |dynamic_buffer|::release::<u32>(move kept_buf);
-                        |dynamic_buffer|::release::<u32>(move conj_buf);
-                        |dynamic_buffer|::release::<u32>(move premises_buf);
-                        JoinCheckScratchOutcome::Failed
-                    },
-                    JoinWorkspaceOutcome::Ok { scratch as qscratch } ->
-                        create_s3(move premises_buf, move conj_buf, move kept_buf, move base_state, move split_state, move qscratch)
-                }
-        };
-        outcome
-    }
-
-    machine create_s3(
-        premises_buf: |dynamic_buffer|::DynamicBuffer<u32>,
-        conj_buf: |dynamic_buffer|::DynamicBuffer<u32>,
-        kept_buf: |dynamic_buffer|::DynamicBuffer<u32>,
-        base_state: JoinRelState,
-        split_state: JoinRelState,
-        qscratch: JoinWorkspace
-    ) -> JoinCheckScratchOutcome
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let outcome: JoinCheckScratchOutcome = match |dynamic_buffer|::allocate::<u32>(16u64) {
-            |dynamic_buffer|::CreateOutcome::Failed -> {
-                join_workspace_release(move qscratch);
-                join_rel_state_release(move split_state);
-                join_rel_state_release(move base_state);
-                |dynamic_buffer|::release::<u32>(move kept_buf);
-                |dynamic_buffer|::release::<u32>(move conj_buf);
-                |dynamic_buffer|::release::<u32>(move premises_buf);
-                JoinCheckScratchOutcome::Failed
-            },
-            |dynamic_buffer|::CreateOutcome::Ok { buffer as goal_values_buf } ->
-                match |dynamic_buffer|::allocate::<u32>(16u64) {
-                    |dynamic_buffer|::CreateOutcome::Failed -> {
-                        |dynamic_buffer|::release::<u32>(move goal_values_buf);
-                        join_workspace_release(move qscratch);
-                        join_rel_state_release(move split_state);
-                        join_rel_state_release(move base_state);
-                        |dynamic_buffer|::release::<u32>(move kept_buf);
-                        |dynamic_buffer|::release::<u32>(move conj_buf);
-                        |dynamic_buffer|::release::<u32>(move premises_buf);
-                        JoinCheckScratchOutcome::Failed
-                    },
-                    |dynamic_buffer|::CreateOutcome::Ok { buffer as extras_pool } ->
-                        match |dynamic_buffer|::allocate::<u32>(16u64) {
-                            |dynamic_buffer|::CreateOutcome::Failed -> {
-                                |dynamic_buffer|::release::<u32>(move extras_pool);
-                                |dynamic_buffer|::release::<u32>(move goal_values_buf);
-                                join_workspace_release(move qscratch);
-                                join_rel_state_release(move split_state);
-                                join_rel_state_release(move base_state);
-                                |dynamic_buffer|::release::<u32>(move kept_buf);
-                                |dynamic_buffer|::release::<u32>(move conj_buf);
-                                |dynamic_buffer|::release::<u32>(move premises_buf);
-                                JoinCheckScratchOutcome::Failed
-                            },
-                            |dynamic_buffer|::CreateOutcome::Ok { buffer as splits_pool } ->
-                                match |dynamic_buffer|::allocate::<JoinSplitFrame>(16u64) {
-                                    |dynamic_buffer|::CreateOutcome::Failed -> {
-                                        |dynamic_buffer|::release::<u32>(move splits_pool);
-                                        |dynamic_buffer|::release::<u32>(move extras_pool);
-                                        |dynamic_buffer|::release::<u32>(move goal_values_buf);
-                                        join_workspace_release(move qscratch);
-                                        join_rel_state_release(move split_state);
-                                        join_rel_state_release(move base_state);
-                                        |dynamic_buffer|::release::<u32>(move kept_buf);
-                                        |dynamic_buffer|::release::<u32>(move conj_buf);
-                                        |dynamic_buffer|::release::<u32>(move premises_buf);
-                                        JoinCheckScratchOutcome::Failed
-                                    },
-                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as frames } ->
-                                        match join_rewrite_scratch_create() {
-                                            JoinRewriteScratchOutcome::Failed -> {
-                                                |dynamic_buffer|::release::<JoinSplitFrame>(move frames);
-                                                |dynamic_buffer|::release::<u32>(move splits_pool);
-                                                |dynamic_buffer|::release::<u32>(move extras_pool);
-                                                |dynamic_buffer|::release::<u32>(move goal_values_buf);
-                                                join_workspace_release(move qscratch);
-                                                join_rel_state_release(move split_state);
-                                                join_rel_state_release(move base_state);
-                                                |dynamic_buffer|::release::<u32>(move kept_buf);
-                                                |dynamic_buffer|::release::<u32>(move conj_buf);
-                                                |dynamic_buffer|::release::<u32>(move premises_buf);
-                                                JoinCheckScratchOutcome::Failed
-                                            },
-                                            JoinRewriteScratchOutcome::Ok { scratch as rewrite } ->
-                                                JoinCheckScratchOutcome::Ok {
-                                                    scratch: JoinCheckScratch {
-                                                        rewrite: move rewrite,
-                                                        premises_buf: move premises_buf,
-                                                        conj_buf: move conj_buf,
-                                                        kept_buf: move kept_buf,
-                                                        base_state: move base_state,
-                                                        split_state: move split_state,
-                                                        qscratch: move qscratch,
-                                                        goal_values_buf: move goal_values_buf,
-                                                        extras_pool: move extras_pool,
-                                                        splits_pool: move splits_pool,
-                                                        frames: move frames
-                                                    }
-                                                }
-                                        }
-                                }
-                        }
-                }
-        };
-        outcome
-    }
 }
 
 machine join_check_scratch_release(
@@ -14784,8 +15073,10 @@ machine join_check_scratch_release(
         goal_values_buf,
         extras_pool,
         splits_pool,
-        frames
+        frames,
+        escalation
     } = move scratch;
+    |weak|::join_escalation_scratch_release(move escalation);
     |dynamic_buffer|::release::<JoinSplitFrame>(move frames);
     join_rewrite_scratch_release(move rewrite);
     |dynamic_buffer|::release::<u32>(move splits_pool);
@@ -14797,6 +15088,286 @@ machine join_check_scratch_release(
     |dynamic_buffer|::release::<u32>(move kept_buf);
     |dynamic_buffer|::release::<u32>(move conj_buf);
     |dynamic_buffer|::release::<u32>(move premises_buf);
+}
+
+machine join_check_scratch_create_pooled(
+    pool: @mutable |page_run_pool|::PageRunPool
+) -> JoinCheckScratchOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: JoinCheckScratchOutcome = match |page_run_pool|::acquire_dynamic_buffer::<u32>(pool, 32u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> JoinCheckScratchOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as premises_buf } ->
+            match |page_run_pool|::acquire_dynamic_buffer::<u32>(pool, 16u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move premises_buf);
+                    JoinCheckScratchOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as conj_buf } ->
+                    match |page_run_pool|::acquire_dynamic_buffer::<u32>(pool, 16u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move conj_buf);
+                            |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move premises_buf);
+                            JoinCheckScratchOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as kept_buf } ->
+                            match join_rel_state_create() {
+                                JoinRelStateOutcome::Failed -> {
+                                    |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move kept_buf);
+                                    |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move conj_buf);
+                                    |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move premises_buf);
+                                    JoinCheckScratchOutcome::Failed
+                                },
+                                JoinRelStateOutcome::Ok { state as base_state } ->
+                                    create_s2_pooled(pool, move premises_buf, move conj_buf, move kept_buf, move base_state)
+                            }
+                    }
+            }
+    };
+    outcome
+
+    machine create_s2_pooled(
+        pool: @mutable |page_run_pool|::PageRunPool,
+        premises_buf: |dynamic_buffer|::DynamicBuffer<u32>,
+        conj_buf: |dynamic_buffer|::DynamicBuffer<u32>,
+        kept_buf: |dynamic_buffer|::DynamicBuffer<u32>,
+        base_state: JoinRelState
+    ) -> JoinCheckScratchOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: JoinCheckScratchOutcome = match join_rel_state_create() {
+            JoinRelStateOutcome::Failed -> {
+                join_rel_state_release_pooled(pool, move base_state);
+                |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move kept_buf);
+                |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move conj_buf);
+                |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move premises_buf);
+                JoinCheckScratchOutcome::Failed
+            },
+            JoinRelStateOutcome::Ok { state as split_state } ->
+                match join_workspace_create_pooled(pool) {
+                    JoinWorkspaceOutcome::Failed -> {
+                        join_rel_state_release_pooled(pool, move split_state);
+                        join_rel_state_release_pooled(pool, move base_state);
+                        |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move kept_buf);
+                        |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move conj_buf);
+                        |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move premises_buf);
+                        JoinCheckScratchOutcome::Failed
+                    },
+                    JoinWorkspaceOutcome::Ok { scratch as qscratch } ->
+                        create_s3_pooled(pool, move premises_buf, move conj_buf, move kept_buf, move base_state, move split_state, move qscratch)
+                }
+        };
+        outcome
+    }
+
+    machine create_s3_pooled(
+        pool: @mutable |page_run_pool|::PageRunPool,
+        premises_buf: |dynamic_buffer|::DynamicBuffer<u32>,
+        conj_buf: |dynamic_buffer|::DynamicBuffer<u32>,
+        kept_buf: |dynamic_buffer|::DynamicBuffer<u32>,
+        base_state: JoinRelState,
+        split_state: JoinRelState,
+        qscratch: JoinWorkspace
+    ) -> JoinCheckScratchOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: JoinCheckScratchOutcome = match |dynamic_buffer|::allocate::<u32>(0u64) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                join_workspace_release_pooled(pool, move qscratch);
+                join_rel_state_release_pooled(pool, move split_state);
+                join_rel_state_release_pooled(pool, move base_state);
+                |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move kept_buf);
+                |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move conj_buf);
+                |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move premises_buf);
+                JoinCheckScratchOutcome::Failed
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as goal_values_buf } ->
+                match |dynamic_buffer|::allocate::<u32>(0u64) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                        |dynamic_buffer|::release::<u32>(move goal_values_buf);
+                        join_workspace_release_pooled(pool, move qscratch);
+                        join_rel_state_release_pooled(pool, move split_state);
+                        join_rel_state_release_pooled(pool, move base_state);
+                        |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move kept_buf);
+                        |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move conj_buf);
+                        |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move premises_buf);
+                        JoinCheckScratchOutcome::Failed
+                    },
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as extras_pool } ->
+                        match |dynamic_buffer|::allocate::<u32>(0u64) {
+                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                |dynamic_buffer|::release::<u32>(move extras_pool);
+                                |dynamic_buffer|::release::<u32>(move goal_values_buf);
+                                join_workspace_release_pooled(pool, move qscratch);
+                                join_rel_state_release_pooled(pool, move split_state);
+                                join_rel_state_release_pooled(pool, move base_state);
+                                |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move kept_buf);
+                                |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move conj_buf);
+                                |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move premises_buf);
+                                JoinCheckScratchOutcome::Failed
+                            },
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as splits_pool } ->
+                                match |dynamic_buffer|::allocate::<JoinSplitFrame>(0u64) {
+                                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                                        |dynamic_buffer|::release::<u32>(move splits_pool);
+                                        |dynamic_buffer|::release::<u32>(move extras_pool);
+                                        |dynamic_buffer|::release::<u32>(move goal_values_buf);
+                                        join_workspace_release_pooled(pool, move qscratch);
+                                        join_rel_state_release_pooled(pool, move split_state);
+                                        join_rel_state_release_pooled(pool, move base_state);
+                                        |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move kept_buf);
+                                        |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move conj_buf);
+                                        |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move premises_buf);
+                                        JoinCheckScratchOutcome::Failed
+                                    },
+                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as frames } ->
+                                        match join_rewrite_scratch_create_pooled(pool) {
+                                            JoinRewriteScratchOutcome::Failed -> {
+                                                |dynamic_buffer|::release::<JoinSplitFrame>(move frames);
+                                                |dynamic_buffer|::release::<u32>(move splits_pool);
+                                                |dynamic_buffer|::release::<u32>(move extras_pool);
+                                                |dynamic_buffer|::release::<u32>(move goal_values_buf);
+                                                join_workspace_release_pooled(pool, move qscratch);
+                                                join_rel_state_release_pooled(pool, move split_state);
+                                                join_rel_state_release_pooled(pool, move base_state);
+                                                |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move kept_buf);
+                                                |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move conj_buf);
+                                                |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move premises_buf);
+                                                JoinCheckScratchOutcome::Failed
+                                            },
+                                            JoinRewriteScratchOutcome::Ok { scratch as rewrite } ->
+                                                JoinCheckScratchOutcome::Ok {
+                                                    scratch: JoinCheckScratch {
+                                                        rewrite: move rewrite,
+                                                        premises_buf: move premises_buf,
+                                                        conj_buf: move conj_buf,
+                                                        kept_buf: move kept_buf,
+                                                        base_state: move base_state,
+                                                        split_state: move split_state,
+                                                        qscratch: move qscratch,
+                                                        goal_values_buf: move goal_values_buf,
+                                                        extras_pool: move extras_pool,
+                                                        splits_pool: move splits_pool,
+                                                        frames: move frames,
+                                                        escalation: |weak|::join_escalation_scratch_create()
+                                                    }
+                                                }
+                                        }
+                                }
+                        }
+                }
+        };
+        outcome
+    }
+}
+
+machine join_check_scratch_release_pooled(
+    pool: @mutable |page_run_pool|::PageRunPool,
+    scratch: JoinCheckScratch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        rewrite,
+        premises_buf,
+        conj_buf,
+        kept_buf,
+        base_state,
+        split_state,
+        qscratch,
+        goal_values_buf,
+        extras_pool,
+        splits_pool,
+        frames,
+        escalation
+    } = move scratch;
+    |weak|::join_escalation_scratch_release(move escalation);
+    |page_run_pool|::recycle_dynamic_buffer::<JoinSplitFrame>(pool, move frames);
+    join_rewrite_scratch_release_pooled(pool, move rewrite);
+    |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move splits_pool);
+    |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move extras_pool);
+    |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move goal_values_buf);
+    join_workspace_release_pooled(pool, move qscratch);
+    join_rel_state_release_pooled(pool, move split_state);
+    join_rel_state_release_pooled(pool, move base_state);
+    |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move kept_buf);
+    |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move conj_buf);
+    |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move premises_buf);
+}
+
+data EmptyScratchToken [linear] {}
+
+data JoinCheckScratchSlot [linear] {
+    case Empty(token: EmptyScratchToken);
+    case Ready(scratch: JoinCheckScratch);
+}
+
+machine empty_check_scratch_slot(
+) -> JoinCheckScratchSlot
+    reaches none
+{
+    JoinCheckScratchSlot::Empty { token: EmptyScratchToken { } }
+}
+
+machine swap_check_scratch_slot(
+    slot: @mutable JoinCheckScratchSlot,
+    replacement: JoinCheckScratchSlot
+) -> JoinCheckScratchSlot
+    reaches none
+{
+    let previous: JoinCheckScratchSlot = move $slot;
+    $slot = move replacement;
+    move previous
+}
+
+machine consume_empty_scratch_token(
+    token: EmptyScratchToken
+)
+    reaches none
+{
+    let {} = move token;
+}
+
+machine take_check_scratch(
+    slot: @mutable JoinCheckScratchSlot,
+    pool: @mutable |page_run_pool|::PageRunPool
+) -> JoinCheckScratchOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let taken: JoinCheckScratchSlot = swap_check_scratch_slot(slot, empty_check_scratch_slot());
+    let outcome: JoinCheckScratchOutcome = match move taken {
+        JoinCheckScratchSlot::Ready { scratch } -> JoinCheckScratchOutcome::Ok { scratch: move scratch },
+        JoinCheckScratchSlot::Empty { token } -> {
+            consume_empty_scratch_token(move token);
+            join_check_scratch_create_pooled(pool)
+        }
+    };
+    move outcome
+}
+
+machine return_check_scratch(
+    slot: @mutable JoinCheckScratchSlot,
+    pool: @mutable |page_run_pool|::PageRunPool,
+    scratch: JoinCheckScratch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let displaced: JoinCheckScratchSlot = swap_check_scratch_slot(slot, JoinCheckScratchSlot::Ready { scratch: move scratch });
+    match move displaced {
+        JoinCheckScratchSlot::Empty { token } -> consume_empty_scratch_token(move token),
+        JoinCheckScratchSlot::Ready { scratch as old_scratch } -> join_check_scratch_release_pooled(pool, move old_scratch)
+    };
+}
+
+machine release_check_scratch_slot(
+    slot: JoinCheckScratchSlot
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    match move slot {
+        JoinCheckScratchSlot::Empty { token } -> consume_empty_scratch_token(move token),
+        JoinCheckScratchSlot::Ready { scratch } -> join_check_scratch_release(move scratch)
+    };
 }
 
 // ---------------------------------------------------------------------------
@@ -14826,6 +15397,8 @@ public data JoinPlan [linear] {
     arrivals: |dynamic_buffer|::DynamicBuffer<JoinArrivalEdgeRow>;
     subst_pool: |dynamic_buffer|::DynamicBuffer<ParamSubstitutionRow>;
     allowed_val_pool: |dynamic_buffer|::DynamicBuffer<u32>;
+    page_pool: |page_run_pool|::PageRunPool;
+    check_scratch: JoinCheckScratchSlot;
 }
 
 public data JoinPlanCreateOutcome {
@@ -14886,7 +15459,9 @@ public machine join_plan_create(
                                                     blocks: move blocks,
                                                     arrivals: move arrivals,
                                                     subst_pool: move subst_pool,
-                                                    allowed_val_pool: move allowed_val_pool
+                                                    allowed_val_pool: move allowed_val_pool,
+                                                    page_pool: |page_run_pool|::create(4194304u64),
+                                                    check_scratch: empty_check_scratch_slot()
                                                 }
                                             }
                                     }
@@ -14902,7 +15477,17 @@ public machine join_plan_release(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let { predicates, blocks, arrivals, subst_pool, allowed_val_pool } = move plan;
+    let {
+        predicates,
+        blocks,
+        arrivals,
+        subst_pool,
+        allowed_val_pool,
+        page_pool,
+        check_scratch
+    } = move plan;
+    release_check_scratch_slot(move check_scratch);
+    |page_run_pool|::release(move page_pool);
     |dynamic_buffer|::release::<u32>(move allowed_val_pool);
     |dynamic_buffer|::release::<ParamSubstitutionRow>(move subst_pool);
     |dynamic_buffer|::release::<JoinArrivalEdgeRow>(move arrivals);
@@ -15048,7 +15633,7 @@ public machine join_plan_admit_authored(
     let outcome: u8 = match header_block == 0u32 || header_block == entry_block {
         true -> JOIN_ERR_INVALID_HEADER,
         false ->
-            match !authored_values_in_scope(arena, authored_prop_id, allowed_values) {
+            match !authored_values_in_scope(@mutable plan.page_pool, arena, authored_prop_id, allowed_values) {
                 true -> JOIN_ERR_OUT_OF_SCOPE,
                 false ->
                     match incoming_edges.length == 0u64 || incoming_edges.length != arrival_obligations.length {
@@ -15107,7 +15692,8 @@ machine collect_block_arrival_descriptions(
                         true -> {
                             let allowed: @[u32] = @av_pool[av_start..(av_start + av_len)];
                             let substs_slice: @[ParamSubstitutionRow] = @subst_pool_ro[subst_start..(subst_start + subst_len)];
-                            let desc: u32 = describe_edge_arrival_facts_with_substs(
+                            let desc: u32 = describe_edge_arrival_facts_with_substs_pooled(
+                                @mutable plan.page_pool,
                                 arena,
                                 dom_index,
                                 @plan.predicates,
@@ -15157,6 +15743,7 @@ machine collect_block_arrival_descriptions(
 // never drops shared parameter bounds under disjunction budget pressure), and
 // fits within `atom_budget`.
 machine combine_and_fit_block_arrivals(
+    pool: @mutable |page_run_pool|::PageRunPool,
     arena: @mutable |sa|::SymbolicPropArena,
     arrivals: @[u32],
     param_value_ids: @[u32],
@@ -15165,20 +15752,21 @@ machine combine_and_fit_block_arrivals(
 ) -> u32
     reaches |virtual_memory|::OsPageMemory
 {
-    let raw_joined: u32 = joined_predicate_with_arm_map(arena, arrivals, out_arm_map);
+    let raw_joined: u32 = joined_predicate_with_arm_map_pooled(pool, arena, arrivals, out_arm_map);
     let terminal_outcome: u32 = match raw_joined == |sa|::SYMBOLIC_NONE {
         true -> |sa|::SYMBOLIC_NONE,
         false -> {
             let enriched: u32 = match arrivals.length >= 2u64 && param_value_ids.length > 0u64 {
                 false -> raw_joined,
-                true -> attach_common_param_bounds(arena, arrivals, param_value_ids, raw_joined)
+                true -> attach_common_param_bounds(pool, arena, arrivals, param_value_ids, raw_joined)
             };
-            fit_inferred_predicate(arena, enriched, atom_budget)
+            fit_inferred_predicate_pooled(pool, arena, enriched, atom_budget)
         }
     };
     terminal_outcome
 
     machine attach_common_param_bounds(
+        pool: @mutable |page_run_pool|::PageRunPool,
         arena: @mutable |sa|::SymbolicPropArena,
         arrivals: @[u32],
         param_value_ids: @[u32],
@@ -15189,7 +15777,7 @@ machine combine_and_fit_block_arrivals(
         let terminal_outcome: u32 = match |dynamic_buffer|::allocate::<|rec_args|::ParamLiteralIntervalRow>(0u64) {
             |dynamic_buffer|::CreateOutcome::Failed -> base_prop,
             |dynamic_buffer|::CreateOutcome::Ok { buffer as all_iv_init } ->
-                match |dynamic_buffer|::allocate::<|rec_args|::ArrivalIntervalSpan>(arrivals.length) {
+                match |page_run_pool|::acquire_dynamic_buffer::<|rec_args|::ArrivalIntervalSpan>(pool, arrivals.length) {
                     |dynamic_buffer|::CreateOutcome::Failed -> {
                         |dynamic_buffer|::release::<|rec_args|::ParamLiteralIntervalRow>(move all_iv_init);
                         base_prop
@@ -15197,7 +15785,7 @@ machine combine_and_fit_block_arrivals(
                     |dynamic_buffer|::CreateOutcome::Ok { buffer as spans_init } ->
                         match |dynamic_buffer|::allocate::<u32>(0u64) {
                             |dynamic_buffer|::CreateOutcome::Failed -> {
-                                |dynamic_buffer|::release::<|rec_args|::ArrivalIntervalSpan>(move spans_init);
+                                |page_run_pool|::recycle_dynamic_buffer::<|rec_args|::ArrivalIntervalSpan>(pool, move spans_init);
                                 |dynamic_buffer|::release::<|rec_args|::ParamLiteralIntervalRow>(move all_iv_init);
                                 base_prop
                             },
@@ -15205,7 +15793,7 @@ machine combine_and_fit_block_arrivals(
                                 mutable all_iv: |dynamic_buffer|::DynamicBuffer<|rec_args|::ParamLiteralIntervalRow> = move all_iv_init;
                                 mutable spans: |dynamic_buffer|::DynamicBuffer<|rec_args|::ArrivalIntervalSpan> = move spans_init;
                                 mutable extra: |dynamic_buffer|::DynamicBuffer<u32> = move extra_init;
-                                let ok_g: bool8 = match join_conjuncts_create() {
+                                let ok_g: bool8 = match join_conjuncts_create_pooled(pool) {
                                     JoinConjunctsOutcome::Failed -> false,
                                     JoinConjunctsOutcome::Ok { scratch as initial } -> {
                                         mutable facts: JoinConjuncts = move initial;
@@ -15218,7 +15806,7 @@ machine combine_and_fit_block_arrivals(
                                             @mutable spans,
                                             0u64
                                         );
-                                        join_conjuncts_release(move facts);
+                                        join_conjuncts_release_pooled(pool, move facts);
                                         gathered
                                     }
                                 };
@@ -15240,9 +15828,9 @@ machine combine_and_fit_block_arrivals(
                                         }
                                     }
                                 };
-                                |dynamic_buffer|::release::<u32>(move extra);
-                                |dynamic_buffer|::release::<|rec_args|::ArrivalIntervalSpan>(move spans);
-                                |dynamic_buffer|::release::<|rec_args|::ParamLiteralIntervalRow>(move all_iv);
+                                |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move extra);
+                                |page_run_pool|::recycle_dynamic_buffer::<|rec_args|::ArrivalIntervalSpan>(pool, move spans);
+                                |page_run_pool|::recycle_dynamic_buffer::<|rec_args|::ParamLiteralIntervalRow>(pool, move all_iv);
                                 merged
                             }
                         }
@@ -15378,7 +15966,7 @@ machine infer_blocks_step(
                                 false -> JOIN_ERR_ALLOC
                             },
                         false ->
-                            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                            match |page_run_pool|::acquire_dynamic_buffer::<u32>(@mutable plan.page_pool, 16u64) {
                                 |dynamic_buffer|::CreateOutcome::Failed -> JOIN_ERR_ALLOC,
                                 |dynamic_buffer|::CreateOutcome::Ok { buffer as arr_init } ->
                                     infer_one_block_plain(arena, plan, dom_index, idom, spec, atom_budget, move arr_init)
@@ -15407,7 +15995,7 @@ machine infer_blocks_step(
     {
         mutable arr_descs: |dynamic_buffer|::DynamicBuffer<u32> = move arr_init;
         let combined: u32 = compute_combined_plain(ar, pl, d_idx, idoms, spec, budget, @mutable arr_descs);
-        |dynamic_buffer|::release::<u32>(move arr_descs);
+        |page_run_pool|::recycle_dynamic_buffer::<u32>(@mutable pl.page_pool, move arr_descs);
         finish_record_plain(pl, spec.block_id, combined)
     }
 
@@ -15444,7 +16032,7 @@ machine infer_blocks_step(
         let outcome: u32 = match !collected {
             true -> |sa|::SYMBOLIC_NONE,
             false ->
-                match |dynamic_buffer|::allocate::<u32>(arr_descs.length) {
+                match |page_run_pool|::acquire_dynamic_buffer::<u32>(@mutable pl.page_pool, arr_descs.length) {
                     |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
                     |dynamic_buffer|::CreateOutcome::Ok { buffer as am_init } -> {
                         mutable arm_map: |dynamic_buffer|::DynamicBuffer<u32> = move am_init;
@@ -15456,6 +16044,7 @@ machine infer_blocks_step(
                             false -> @pool_ro[0u64..0u64]
                         };
                         let fitted: u32 = combine_and_fit_block_arrivals(
+                            @mutable pl.page_pool,
                             ar,
                             |dynamic_buffer|::as_slice::<u32>(@$arr_descs),
                             allowed_ro,
@@ -15470,7 +16059,7 @@ machine infer_blocks_step(
                             0u64,
                             0u64
                         );
-                        |dynamic_buffer|::release::<u32>(move arm_map);
+                        |page_run_pool|::recycle_dynamic_buffer::<u32>(@mutable pl.page_pool, move arm_map);
                         fitted
                     }
                 }
@@ -15693,6 +16282,7 @@ machine filter_provable_conjuncts_step(
     extras_pool: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
     splits_pool: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
     frames: @mutable |dynamic_buffer|::DynamicBuffer<JoinSplitFrame>,
+    escalation: @mutable |weak|::JoinEscalationScratch,
     arm_hint: EdgeArmHintLookup,
     cursor: u64,
     out_kept: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
@@ -15736,7 +16326,7 @@ machine filter_provable_conjuncts_step(
                     };
                     let proved: bool8 = match local_ok {
                         true -> true,
-                        false -> |weak|::escalate_goal_to_prover(arena, premises, goal)
+                        false -> |weak|::escalate_goal_to_prover_with_scratch(escalation, arena, premises, goal)
                     };
                     match proved {
                         false ->
@@ -15756,6 +16346,7 @@ machine filter_provable_conjuncts_step(
                                         extras_pool,
                                         splits_pool,
                                         frames,
+                                        escalation,
                                         arm_hint,
                                         cursor + 1u64,
                                         out_kept,
@@ -15780,6 +16371,7 @@ machine filter_provable_conjuncts_step(
                                         extras_pool,
                                         splits_pool,
                                         frames,
+                                        escalation,
                                         arm_hint,
                                         cursor + 1u64,
                                         out_kept,
@@ -15850,7 +16442,7 @@ machine collect_subst_formal_params(
 // `check_single_arrival_step_with_storage` (Matrix 6B.16).
 machine compute_weakened_predicate_for_arrival(
     arena: @mutable |sa|::SymbolicPropArena,
-    plan: @JoinPlan,
+    plan: @mutable JoinPlan,
     target_row: BlockPredicateRow,
     arr: JoinArrivalEdgeRow,
     top_conjs: @[u32],
@@ -15868,22 +16460,31 @@ machine compute_weakened_predicate_for_arrival(
         true -> @sub_pool[s_start..(s_start + s_len)],
         false -> @sub_pool[0u64..0u64]
     };
-    // Stage 1: when a recurrence trial is active, first try `weaken_recurrence_trial`
+    // Stage 1: when a recurrence trial is active, first try `weaken_recurrence_trial_pooled`
     // keeping only surviving trial bounds over `trial_previous_prop_id`.
     let stage1_trial: u32 = match target_row.trial_active && target_row.trial_previous_prop_id != |sa|::SYMBOLIC_NONE {
         false -> |sa|::SYMBOLIC_NONE,
         true -> {
-            let narrowed: u32 = weaken_recurrence_trial(arena, target_row.trial_previous_prop_id, top_conjs, substs_ro, premises_ro, arm_hint);
+            let narrowed: u32 = weaken_recurrence_trial_pooled(
+                @mutable plan.page_pool,
+                arena,
+                target_row.trial_previous_prop_id,
+                top_conjs,
+                substs_ro,
+                premises_ro,
+                arm_hint
+            );
             match narrowed != |sa|::SYMBOLIC_NONE && narrowed != target_row.predicate_prop_id {
                 true -> narrowed,
                 false -> target_row.trial_previous_prop_id
             }
         }
     };
-    let terminal_outcome: u32 = match |dynamic_buffer|::allocate::<u32>(substs_ro.length) {
+    let terminal_outcome: u32 = match |page_run_pool|::acquire_dynamic_buffer::<u32>(@mutable plan.page_pool, substs_ro.length) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             let empty_p: [u32; 0] = [];
-            |weak|::select_weakened_inferred_predicate(
+            |weak|::select_weakened_inferred_predicate_pooled(
+                @mutable plan.page_pool,
                 arena,
                 top_conjs,
                 surviving_conjs,
@@ -15898,7 +16499,8 @@ machine compute_weakened_predicate_for_arrival(
         |dynamic_buffer|::CreateOutcome::Ok { buffer as p_init } -> {
             mutable params_buf: |dynamic_buffer|::DynamicBuffer<u32> = move p_init;
             _ = collect_subst_formal_params(substs_ro, @mutable params_buf, 0u64);
-            let res: u32 = |weak|::select_weakened_inferred_predicate(
+            let res: u32 = |weak|::select_weakened_inferred_predicate_pooled(
+                @mutable plan.page_pool,
                 arena,
                 top_conjs,
                 surviving_conjs,
@@ -15909,7 +16511,7 @@ machine compute_weakened_predicate_for_arrival(
                 target_row.predicate_prop_id,
                 target_row.required_prop_id
             );
-            |dynamic_buffer|::release::<u32>(move params_buf);
+            |page_run_pool|::recycle_dynamic_buffer::<u32>(@mutable plan.page_pool, move params_buf);
             res
         }
     };
@@ -16020,6 +16622,7 @@ machine check_single_arrival_step(
                             @mutable sc.extras_pool,
                             @mutable sc.splits_pool,
                             @mutable sc.frames,
+                            @mutable sc.escalation,
                             hint,
                             0u64,
                             @mutable sc.kept_buf,
@@ -16063,7 +16666,7 @@ machine check_single_arrival_step(
             _ -> {
                 let weakened_prop: u32 = compute_weakened_predicate_for_arrival(
                     ar,
-                    @$pl,
+                    pl,
                     target_row,
                     arr,
                     |dynamic_buffer|::as_slice::<u32>(@sc.conj_buf),
@@ -16179,7 +16782,7 @@ public machine check_joins_fixed_point(
 ) -> JoinCheckOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: JoinCheckOutcome = match join_check_scratch_create() {
+    let outcome: JoinCheckOutcome = match take_check_scratch(@mutable plan.check_scratch, @mutable plan.page_pool) {
         JoinCheckScratchOutcome::Failed ->
             JoinCheckOutcome {
                 ok: false,
@@ -16194,7 +16797,7 @@ public machine check_joins_fixed_point(
             mutable scratch: JoinCheckScratch = move sc_init;
             let pass_bound: u64 = sat_add_u64(sat_add_u64(|sa|::symbolic_arena_prop_len(@$arena), plan.blocks.length), 8u64);
             let res: JoinCheckOutcome = fixed_point_loop(arena, plan, dom_index, idom, @mutable scratch, 0u32, 0u32, pass_bound);
-            join_check_scratch_release(move scratch);
+            return_check_scratch(@mutable plan.check_scratch, @mutable plan.page_pool, move scratch);
             res
         }
     };
@@ -16447,6 +17050,7 @@ machine collect_node_chain_with_storage(
 }
 
 machine walk_dominator_chain_facts_with_storage(
+    pool: @mutable |page_run_pool|::PageRunPool,
     program: @|lp_ir|::LoweredProgram,
     arena: @mutable |sa|::SymbolicPropArena,
     storage_ctx: @mutable |sr_mach|::MachineStorageContext,
@@ -16463,15 +17067,29 @@ machine walk_dominator_chain_facts_with_storage(
     let outcome: bool8 = match source_block == 0u32 {
         true -> true,
         false ->
-            match join_conjuncts_create() {
+            match join_conjuncts_create_pooled(pool) {
                 JoinConjunctsOutcome::Failed -> false,
                 JoinConjunctsOutcome::Ok { scratch as conj_init } ->
-                    run_walk_with_conj_buf(program, arena, storage_ctx, index, preds, idom, source_block, target_block, edge_id, move conj_init, out_props)
+                    run_walk_with_conj_buf(
+                        pool,
+                        program,
+                        arena,
+                        storage_ctx,
+                        index,
+                        preds,
+                        idom,
+                        source_block,
+                        target_block,
+                        edge_id,
+                        move conj_init,
+                        out_props
+                    )
             }
     };
     outcome
 
     machine run_walk_with_conj_buf(
+        pool: @mutable |page_run_pool|::PageRunPool,
         prog: @|lp_ir|::LoweredProgram,
         ar: @mutable |sa|::SymbolicPropArena,
         sctx: @mutable |sr_mach|::MachineStorageContext,
@@ -16489,7 +17107,7 @@ machine walk_dominator_chain_facts_with_storage(
     {
         mutable conj_scratch: JoinConjuncts = move conj_init;
         let walked: bool8 = run_walk_body(prog, ar, sctx, idx, bp, idoms, src_blk, dst_blk, eid, @mutable conj_scratch, out);
-        join_conjuncts_release(move conj_scratch);
+        join_conjuncts_release_pooled(pool, move conj_scratch);
         walked
     }
 
@@ -16585,6 +17203,7 @@ machine walk_dominator_chain_facts_with_storage(
 }
 
 machine run_expand_arrival_work_with_storage(
+    pool: @mutable |page_run_pool|::PageRunPool,
     program: @|lp_ir|::LoweredProgram,
     arena: @mutable |sa|::SymbolicPropArena,
     storage_ctx: @mutable |sr_mach|::MachineStorageContext,
@@ -16602,7 +17221,19 @@ machine run_expand_arrival_work_with_storage(
     requires source_block > 0u32
     reaches |virtual_memory|::OsPageMemory
 {
-    let walked: bool8 = walk_dominator_chain_facts_with_storage(program, arena, storage_ctx, index, preds, idom, source_block, target_block, edge_id, facts);
+    let walked: bool8 = walk_dominator_chain_facts_with_storage(
+        pool,
+        program,
+        arena,
+        storage_ctx,
+        index,
+        preds,
+        idom,
+        source_block,
+        target_block,
+        edge_id,
+        facts
+    );
     let flat_ok: bool8 = walked && join_flatten_fact_list(
         @mutable work.rewrite.flatten,
         @$arena,
@@ -16664,19 +17295,55 @@ public machine describe_edge_arrival_facts_with_storage(
 ) -> u32
     reaches |virtual_memory|::OsPageMemory
 {
+    mutable local_pool: |page_run_pool|::PageRunPool = |page_run_pool|::create(131072u64);
+    let outcome: u32 = describe_edge_arrival_facts_with_storage_pooled(
+        @mutable local_pool,
+        program,
+        arena,
+        storage_ctx,
+        index,
+        preds,
+        source_block,
+        target_block,
+        edge_id,
+        idom,
+        allowed_values,
+        substs
+    );
+    |page_run_pool|::release(move local_pool);
+    outcome
+}
+
+machine describe_edge_arrival_facts_with_storage_pooled(
+    pool: @mutable |page_run_pool|::PageRunPool,
+    program: @|lp_ir|::LoweredProgram,
+    arena: @mutable |sa|::SymbolicPropArena,
+    storage_ctx: @mutable |sr_mach|::MachineStorageContext,
+    index: @DominanceRowIndex,
+    preds: @BlockPredicates,
+    source_block: u32,
+    target_block: u32,
+    edge_id: u32,
+    idom: @[u32],
+    allowed_values: @[u32],
+    substs: @[ParamSubstitutionRow]
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
     let outcome: u32 = match source_block == 0u32 {
         true -> |sa|::symbolic_arena_intern_truth(arena),
         false ->
-            match |dynamic_buffer|::allocate::<u32>(0u64) {
+            match |page_run_pool|::acquire_dynamic_buffer::<u32>(pool, 16u64) {
                 |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as facts_init } ->
-                    match expand_arrival_work_create() {
+                    match expand_arrival_work_create_pooled(pool) {
                         ExpandArrivalWorkOutcome::Failed -> {
-                            |dynamic_buffer|::release::<u32>(move facts_init);
+                            |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move facts_init);
                             |sa|::SYMBOLIC_NONE
                         },
                         ExpandArrivalWorkOutcome::Ok { work as work_init } ->
                             run_describe_with_buffers(
+                                pool,
                                 program,
                                 arena,
                                 storage_ctx,
@@ -16697,6 +17364,7 @@ public machine describe_edge_arrival_facts_with_storage(
     outcome
 
     machine run_describe_with_buffers(
+        pool: @mutable |page_run_pool|::PageRunPool,
         prog: @|lp_ir|::LoweredProgram,
         ar: @mutable |sa|::SymbolicPropArena,
         sctx: @mutable |sr_mach|::MachineStorageContext,
@@ -16717,6 +17385,7 @@ public machine describe_edge_arrival_facts_with_storage(
         mutable facts: |dynamic_buffer|::DynamicBuffer<u32> = move facts_init;
         mutable work: ExpandArrivalWork = move work_init;
         let raw_conj: u32 = run_expand_arrival_work_with_storage(
+            pool,
             prog,
             ar,
             sctx,
@@ -16731,12 +17400,13 @@ public machine describe_edge_arrival_facts_with_storage(
             @mutable facts,
             @mutable work
         );
-        expand_arrival_work_release(move work);
-        |dynamic_buffer|::release::<u32>(move facts);
-        finish_project(ar, raw_conj, allowed)
+        expand_arrival_work_release_pooled(pool, move work);
+        |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move facts);
+        finish_project(pool, ar, raw_conj, allowed)
     }
 
     machine finish_project(
+        pool: @mutable |page_run_pool|::PageRunPool,
         ar: @mutable |sa|::SymbolicPropArena,
         raw_conj: u32,
         allowed: @[u32]
@@ -16746,8 +17416,8 @@ public machine describe_edge_arrival_facts_with_storage(
         let out: u32 = match raw_conj == |sa|::SYMBOLIC_NONE {
             true -> |sa|::SYMBOLIC_NONE,
             false -> {
-                let pruned_conj: u32 = prune_arrival_facts_with_literals(ar, raw_conj);
-                join_project(ar, pruned_conj, allowed)
+                let pruned_conj: u32 = prune_arrival_facts_with_literals_pooled(pool, ar, raw_conj);
+                join_project_pooled(pool, ar, pruned_conj, allowed)
             }
         };
         out
@@ -16803,7 +17473,8 @@ machine collect_block_arrival_descriptions_with_storage(
                         true -> {
                             let allowed: @[u32] = @av_pool[av_start..(av_start + av_len)];
                             let substs_slice: @[ParamSubstitutionRow] = @subst_pool_ro[subst_start..(subst_start + subst_len)];
-                            let desc: u32 = describe_edge_arrival_facts_with_storage(
+                            let desc: u32 = describe_edge_arrival_facts_with_storage_pooled(
+                                @mutable plan.page_pool,
                                 program,
                                 arena,
                                 storage_ctx,
@@ -16883,7 +17554,7 @@ machine infer_blocks_step_with_storage(
                                 false -> JOIN_ERR_ALLOC
                             },
                         false ->
-                            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                            match |page_run_pool|::acquire_dynamic_buffer::<u32>(@mutable plan.page_pool, 16u64) {
                                 |dynamic_buffer|::CreateOutcome::Failed -> JOIN_ERR_ALLOC,
                                 |dynamic_buffer|::CreateOutcome::Ok { buffer as arr_init } ->
                                     infer_one_block_with_buf(program, arena, storage_ctx, plan, dom_index, idom, spec, atom_budget, move arr_init)
@@ -16915,7 +17586,7 @@ machine infer_blocks_step_with_storage(
     {
         mutable arr_descs: |dynamic_buffer|::DynamicBuffer<u32> = move arr_init;
         let combined: u32 = compute_combined(prog, ar, sctx, pl, d_idx, idoms, spec, budget, @mutable arr_descs);
-        |dynamic_buffer|::release::<u32>(move arr_descs);
+        |page_run_pool|::recycle_dynamic_buffer::<u32>(@mutable pl.page_pool, move arr_descs);
         finish_record_inferred(pl, spec.block_id, combined)
     }
 
@@ -16954,7 +17625,7 @@ machine infer_blocks_step_with_storage(
         let outcome: u32 = match !collected {
             true -> |sa|::SYMBOLIC_NONE,
             false ->
-                match |dynamic_buffer|::allocate::<u32>(arr_descs.length) {
+                match |page_run_pool|::acquire_dynamic_buffer::<u32>(@mutable pl.page_pool, arr_descs.length) {
                     |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
                     |dynamic_buffer|::CreateOutcome::Ok { buffer as am_init } -> {
                         mutable arm_map: |dynamic_buffer|::DynamicBuffer<u32> = move am_init;
@@ -16966,6 +17637,7 @@ machine infer_blocks_step_with_storage(
                             false -> @pool_ro[0u64..0u64]
                         };
                         let fitted: u32 = combine_and_fit_block_arrivals(
+                            @mutable pl.page_pool,
                             ar,
                             |dynamic_buffer|::as_slice::<u32>(@$arr_descs),
                             allowed_ro,
@@ -16980,7 +17652,7 @@ machine infer_blocks_step_with_storage(
                             0u64,
                             0u64
                         );
-                        |dynamic_buffer|::release::<u32>(move arm_map);
+                        |page_run_pool|::recycle_dynamic_buffer::<u32>(@mutable pl.page_pool, move arm_map);
                         fitted
                     }
                 }
@@ -17109,6 +17781,7 @@ machine check_single_arrival_step_with_storage(
         |dynamic_buffer|::clear::<u32>(@mutable sc.conj_buf);
         |dynamic_buffer|::clear::<u32>(@mutable sc.kept_buf);
         let walked: bool8 = walk_dominator_chain_facts_with_storage(
+            @mutable pl.page_pool,
             prog,
             ar,
             sctx,
@@ -17147,6 +17820,7 @@ machine check_single_arrival_step_with_storage(
                             @mutable sc.extras_pool,
                             @mutable sc.splits_pool,
                             @mutable sc.frames,
+                            @mutable sc.escalation,
                             hint,
                             0u64,
                             @mutable sc.kept_buf,
@@ -17190,7 +17864,7 @@ machine check_single_arrival_step_with_storage(
             _ -> {
                 let weakened_prop: u32 = compute_weakened_predicate_for_arrival(
                     ar,
-                    @$pl,
+                    pl,
                     target_row,
                     arr,
                     |dynamic_buffer|::as_slice::<u32>(@sc.conj_buf),
@@ -17331,7 +18005,7 @@ public machine check_joins_fixed_point_with_storage(
 ) -> JoinCheckOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: JoinCheckOutcome = match join_check_scratch_create() {
+    let outcome: JoinCheckOutcome = match take_check_scratch(@mutable plan.check_scratch, @mutable plan.page_pool) {
         JoinCheckScratchOutcome::Failed ->
             JoinCheckOutcome {
                 ok: false,
@@ -17357,7 +18031,7 @@ public machine check_joins_fixed_point_with_storage(
                 0u32,
                 pass_bound
             );
-            join_check_scratch_release(move scratch);
+            return_check_scratch(@mutable plan.check_scratch, @mutable plan.page_pool, move scratch);
             res
         }
     };
