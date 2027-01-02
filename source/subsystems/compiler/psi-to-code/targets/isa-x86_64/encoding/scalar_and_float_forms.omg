@@ -1,4 +1,4 @@
-// Selected-form x86-64 scalar integer and VEX scalar floating-point register encoders.
+// Selected-form x86-64 scalar integer and SSE2 scalar floating-point register encoders.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/isa-x86_64/src/selected_form_encoding/{scalar_forms.rs,float_forms/scalar_float_reg.rs}`.
 
 use {wire}/codec_bytes.omg;
@@ -2112,36 +2112,33 @@ public machine encode_div_rem_mulhi(
 
 // ---- Scalar float register encoders (`float_forms/scalar_float_reg.rs`) ----
 
-public machine emit_vex_0f_xmm_xmm(
+// Legacy register-register 0F forms. REX follows the mandatory prefix (`prefix == 0u8` means none).
+public machine emit_sse_0f_rr(
     out: @mutable [u8],
     position: u64,
-    pp: u8,
+    prefix: u8,
+    wide: bool8,
     opcode: u8,
     register: u8,
-    vvvv: u8,
-    rm: u8,
-    wide: bool8
+    source: u8
 ) -> |selected_form_encoding|::AppendResult
-    requires position <= out.length && register < 16u8 && vvvv < 16u8 && rm < 16u8
+    requires position <= out.length && register < 16u8 && source < 16u8
     ensures result.next_len <= out.length
 {
-    let r_bar: u8 = match register < 8u8 {
-        true -> 128u8,
+    let wide_bit: u8 = match wide {
+        true -> 8u8,
         false -> 0u8
     };
-    let b_bar: u8 = match rm < 8u8 {
-        true -> 32u8,
-        false -> 0u8
+    let rex: u8 = 64u8 | wide_bit | ((register >> 3u8) << 2u8) | (source >> 3u8);
+    let modrm_byte: u8 = 192u8 | ((register & 7u8) << 3u8) | (source & 7u8);
+    let after_prefix: |selected_form_encoding|::AppendResult = match prefix != 0u8 {
+        true -> p1(out, position, prefix),
+        false -> |selected_form_encoding|::AppendResult { ok: true, next_len: position }
     };
-    let vvvv_inv: u8 = (15u8 - vvvv) << 3u8;
-    let mask: u8 = 192u8 | ((register & 7u8) << 3u8) | (rm & 7u8);
-    let wbit: u8 = match wide {
-        true -> 128u8,
-        false -> 0u8
-    };
-    transition !wide && rm < 8u8 {
-        true -> p4(out, position, 197u8, r_bar | vvvv_inv | (pp & 3u8), opcode, mask),
-        false -> p5(out, position, 196u8, r_bar | 64u8 | b_bar | 1u8, wbit | vvvv_inv | (pp & 3u8), opcode, mask)
+    transition {
+        !after_prefix.ok -> after_prefix,
+        rex != 64u8 -> p4(out, after_prefix.next_len, rex, 15u8, opcode, modrm_byte),
+        _ -> p3(out, after_prefix.next_len, 15u8, opcode, modrm_byte)
     }
 }
 
@@ -2155,7 +2152,7 @@ public machine encode_copy_float64(
 {
     transition destination == source {
         true -> |selected_form_encoding|::AppendResult { ok: true, next_len: 0u64 },
-        false -> emit_vex_0f_xmm_xmm(out, 0u64, 0u8, 40u8, destination, 0u8, source, false)
+        false -> emit_sse_0f_rr(out, 0u64, 0u8, false, 40u8, destination, source)
     }
 }
 
@@ -2170,7 +2167,8 @@ public machine encode_scalar_float_binary(
     requires lhs < 16u8 && rhs < 16u8 && destination < 16u8
     ensures result.next_len <= out.length
 {
-    let outcome: |selected_form_encoding|::AppendResult = match operation <= FOP_MAX {
+    // SSE2 overwrites the left operand; require destination == lhs (fail closed otherwise).
+    let outcome: |selected_form_encoding|::AppendResult = match operation <= FOP_MAX && destination == lhs {
         true -> {
             let opc: u8 = match operation == FOP_ADD {
                 true -> 88u8,
@@ -2196,11 +2194,11 @@ public machine encode_scalar_float_binary(
                     }
                 }
             };
-            let pp: u8 = match is_f32 {
-                true -> 2u8,
-                false -> 3u8
+            let prefix: u8 = match is_f32 {
+                true -> 243u8,
+                false -> 242u8
             };
-            emit_vex_0f_xmm_xmm(out, 0u64, pp, opc, destination, lhs, rhs, false)
+            emit_sse_0f_rr(out, 0u64, prefix, false, opc, destination, rhs)
         },
         false -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 }
     };
@@ -2217,17 +2215,17 @@ public machine encode_scalar_float_unary(
     requires source < 16u8 && destination < 16u8
     ensures result.next_len <= out.length
 {
-    let pp: u8 = match is_convert {
+    let prefix: u8 = match is_convert {
         true -> {
             match is_f32 {
-                true -> 3u8,
-                false -> 2u8
+                true -> 242u8,
+                false -> 243u8
             }
         },
         false -> {
             match is_f32 {
-                true -> 2u8,
-                false -> 3u8
+                true -> 243u8,
+                false -> 242u8
             }
         }
     };
@@ -2235,7 +2233,7 @@ public machine encode_scalar_float_unary(
         true -> 90u8,
         false -> 81u8
     };
-    emit_vex_0f_xmm_xmm(out, 0u64, pp, opc, destination, source, source, false)
+    emit_sse_0f_rr(out, 0u64, prefix, false, opc, destination, source)
 }
 
 machine emit_setcc_gpr8(
@@ -2272,9 +2270,9 @@ public machine encode_scalar_float_compare(
 {
     let outcome: |selected_form_encoding|::AppendResult = match rel <= FREL_NE {
         true -> {
-            let ucomi_pp: u8 = match is_f32 {
+            let ucomi_prefix: u8 = match is_f32 {
                 true -> 0u8,
-                false -> 1u8
+                false -> 102u8
             };
             let setcc_length: u8 = match dst_gpr >= 4u8 {
                 true -> 4u8,
@@ -2306,22 +2304,21 @@ public machine encode_scalar_float_compare(
                         true -> lhs,
                         false -> rhs
                     };
-                    let after_vex_0f_xmm_xmm: |selected_form_encoding|::AppendResult = emit_vex_0f_xmm_xmm(
+                    let after_ucomi: |selected_form_encoding|::AppendResult = emit_sse_0f_rr(
                         out,
                         byte_append_0.next_len,
-                        ucomi_pp,
+                        ucomi_prefix,
+                        false,
                         46u8,
                         first_byte,
-                        0u8,
-                        byte,
-                        false
+                        byte
                     );
-                    match !after_vex_0f_xmm_xmm.ok {
-                        true -> after_vex_0f_xmm_xmm,
+                    match !after_ucomi.ok {
+                        true -> after_ucomi,
                         false -> {
                             let byte_append_2: |selected_form_encoding|::AppendResult = match rel == FREL_EQ || rel == FREL_NE {
-                                true -> p2(out, after_vex_0f_xmm_xmm.next_len, 122u8, setcc_length),
-                                false -> after_vex_0f_xmm_xmm
+                                true -> p2(out, after_ucomi.next_len, 122u8, setcc_length),
+                                false -> after_ucomi
                             };
                             match byte_append_2.ok && byte_append_2.next_len <= out.length {
                                 true -> emit_setcc_gpr8(out, byte_append_2.next_len, float_rel_cc_op(rel), dst_gpr),
@@ -2356,7 +2353,7 @@ public machine encode_materialize_float_zero(
     requires destination < 16u8
     ensures result.next_len <= out.length
 {
-    emit_vex_0f_xmm_xmm(out, 0u64, 1u8, 239u8, destination, destination, destination, false)
+    emit_sse_0f_rr(out, 0u64, 102u8, false, 239u8, destination, destination)
 }
 
 public machine encode_scalar_float_compare_flags(
@@ -2368,9 +2365,9 @@ public machine encode_scalar_float_compare_flags(
     requires lhs < 16u8 && rhs < 16u8
     ensures result.next_len <= out.length
 {
-    let pp: u8 = match is_f32 {
+    let prefix: u8 = match is_f32 {
         true -> 0u8,
-        false -> 1u8
+        false -> 102u8
     };
-    emit_vex_0f_xmm_xmm(out, 0u64, pp, 46u8, lhs, 0u8, rhs, false)
+    emit_sse_0f_rr(out, 0u64, prefix, false, 46u8, lhs, rhs)
 }
