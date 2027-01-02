@@ -1,5 +1,4 @@
-use {stage06_discharge_knowledge_index}/discharge.omg;
-use {stage06_discharge_knowledge_index}/machine.omg as checking;
+use {compiler_chi_to_psi}/driver/wave_checking.omg as wave_check;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {system}/arguments/arguments.omg as argv;
 use {lowered_program_names}/control_flow/edges.omg;
@@ -7,7 +6,6 @@ use {lowered_program_names}/proofs/symbolic_tables.omg as tables;
 use {wave_team}/wave_team.omg as team;
 use {lowered_program_names}/lowered_program_ir.omg as lowered;
 use {checked_program}/checked_program_verdict.omg as verdict;
-use {lowered_program_to_checked_program}/check_lowered.omg as stage;
 use {system}/virtual_memory/virtual_memory.omg as memory;
 use {system}/virtual_memory/dynamic_buffer.omg as buffer;
 use {omega}/language/core/concurrency/wait_wake.omg as wait;
@@ -183,10 +181,10 @@ machine verify(
     terminates?
     reaches |memory|::OsPageMemory + |wait|::WaitWake
 {
-    let accepted: bool8 = match |stage|::machine_check_scratch_create() {
-        |stage|::MachineCheckScratchCreateOutcome::Failed -> false,
-        |stage|::MachineCheckScratchCreateOutcome::Ok { scratch } -> {
-            mutable checker: |stage|::MachineCheckScratch = move scratch;
+    let accepted: bool8 = match |wave_check|::scratch_create() {
+        |wave_check|::ScratchAllocation::Failed -> false,
+        |wave_check|::ScratchAllocation::Ok { scratch } -> {
+            mutable checker: |wave_check|::MachineCheckScratch = move scratch;
             let result: bool8 = match |verdict|::verdict_create() {
                 |verdict|::VerdictCreateOutcome::Failed -> false,
                 |verdict|::VerdictCreateOutcome::Ok { verdict as initial } -> {
@@ -197,8 +195,8 @@ machine verify(
                             mutable workers: |team|::Team = move allocated;
                             let checked_wave: bool8 = blocks? |team|::check(@mutable workers, program, @mutable checker, 4u64, @mutable checked);
                             |team|::release(move workers);
-                            |stage|::finish_waves(program, @mutable checker, @mutable checked);
-                            checked_wave && |stage|::is_admitted(@checked) && checked.checked_machine_count == program.machine_count && (!compare
+                            |wave_check|::finish_checking_waves(program, @mutable checker, @mutable checked);
+                            checked_wave && |wave_check|::is_admitted(@checked) && checked.checked_machine_count == program.machine_count && (!compare
                                 || compare_serial(program, @checked, true))
                         }
                     };
@@ -206,7 +204,7 @@ machine verify(
                     success
                 }
             };
-            |stage|::machine_check_scratch_release(move checker);
+            |wave_check|::scratch_release(move checker);
             result
         }
     };
@@ -220,19 +218,19 @@ machine compare_serial(
 ) -> bool8
     reaches |memory|::OsPageMemory
 {
-    let matched: bool8 = match |stage|::machine_check_scratch_create() {
-        |stage|::MachineCheckScratchCreateOutcome::Failed -> false,
-        |stage|::MachineCheckScratchCreateOutcome::Ok { scratch } -> {
-            mutable checker: |stage|::MachineCheckScratch = move scratch;
+    let matched: bool8 = match |wave_check|::scratch_create() {
+        |wave_check|::ScratchAllocation::Failed -> false,
+        |wave_check|::ScratchAllocation::Ok { scratch } -> {
+            mutable checker: |wave_check|::MachineCheckScratch = move scratch;
             let result: bool8 = match |verdict|::verdict_create() {
                 |verdict|::VerdictCreateOutcome::Failed -> false,
                 |verdict|::VerdictCreateOutcome::Ok { verdict as initial } -> {
                     mutable serial: |verdict|::CheckedProgramVerdict = move initial;
-                    |stage|::check_wave(program, @mutable checker, 4u64, 0u64, program.machine_count as u64, @mutable serial);
-                    |stage|::finish_waves(program, @mutable checker, @mutable serial);
+                    |wave_check|::check_wave(program, @mutable checker, 4u64, 0u64, program.machine_count as u64, @mutable serial);
+                    |wave_check|::finish_checking_waves(program, @mutable checker, @mutable serial);
                     let expected: bool8 = match should_admit {
                         true ->
-                            |stage|::is_admitted(@serial) && serial.checked_machine_count == program.machine_count && serial.checked_inst_count == program.inst_count
+                            |wave_check|::is_admitted(@serial) && serial.checked_machine_count == program.machine_count && serial.checked_inst_count == program.inst_count
                                 && serial.checked_block_count == program.block_count,
                         false -> !serial.admitted && serial.refusal.kind == |verdict|::CHECK_REFUSAL_CAPACITY && serial.refusal.machine_index == 4u32
                     };
@@ -241,7 +239,7 @@ machine compare_serial(
                     same
                 }
             };
-            |stage|::machine_check_scratch_release(move checker);
+            |wave_check|::scratch_release(move checker);
             result
         }
     };
@@ -321,22 +319,22 @@ machine verify_serial(
     terminates?
     reaches |memory|::OsPageMemory + |wait|::WaitWake
 {
-    let accepted: bool8 = match |stage|::machine_check_scratch_create() {
-        |stage|::MachineCheckScratchCreateOutcome::Failed -> false,
-        |stage|::MachineCheckScratchCreateOutcome::Ok { scratch } -> {
-            mutable checker: |stage|::MachineCheckScratch = move scratch;
+    let accepted: bool8 = match |wave_check|::scratch_create() {
+        |wave_check|::ScratchAllocation::Failed -> false,
+        |wave_check|::ScratchAllocation::Ok { scratch } -> {
+            mutable checker: |wave_check|::MachineCheckScratch = move scratch;
             let result: bool8 = match |verdict|::verdict_create() {
                 |verdict|::VerdictCreateOutcome::Failed -> false,
                 |verdict|::VerdictCreateOutcome::Ok { verdict as initial } -> {
                     mutable checked: |verdict|::CheckedProgramVerdict = move initial;
-                    |stage|::check_wave(program, @mutable checker, 4u64, 0u64, program.machine_count as u64, @mutable checked);
-                    |stage|::finish_waves(program, @mutable checker, @mutable checked);
-                    let success: bool8 = |stage|::is_admitted(@checked) && checked.checked_machine_count == program.machine_count;
+                    |wave_check|::check_wave(program, @mutable checker, 4u64, 0u64, program.machine_count as u64, @mutable checked);
+                    |wave_check|::finish_checking_waves(program, @mutable checker, @mutable checked);
+                    let success: bool8 = |wave_check|::is_admitted(@checked) && checked.checked_machine_count == program.machine_count;
                     |verdict|::verdict_release(move checked);
                     success
                 }
             };
-            |stage|::machine_check_scratch_release(move checker);
+            |wave_check|::scratch_release(move checker);
             result
         }
     };
@@ -379,10 +377,10 @@ machine verify_strips(
     terminates?
     reaches |memory|::OsPageMemory
 {
-    let accepted: bool8 = match |stage|::machine_check_scratch_create() {
-        |stage|::MachineCheckScratchCreateOutcome::Failed -> false,
-        |stage|::MachineCheckScratchCreateOutcome::Ok { scratch } -> {
-            mutable checker: |stage|::MachineCheckScratch = move scratch;
+    let accepted: bool8 = match |wave_check|::scratch_create() {
+        |wave_check|::ScratchAllocation::Failed -> false,
+        |wave_check|::ScratchAllocation::Ok { scratch } -> {
+            mutable checker: |wave_check|::MachineCheckScratch = move scratch;
             let result: bool8 = match |verdict|::verdict_create() {
                 |verdict|::VerdictCreateOutcome::Failed -> false,
                 |verdict|::VerdictCreateOutcome::Ok { verdict as initial } -> {
@@ -393,7 +391,7 @@ machine verify_strips(
                             mutable workers: |team|::Team = move allocated;
                             let checked_wave: bool8 = inline_strips(@mutable workers, program, @mutable checker, 4u64, @mutable checked);
                             |team|::release(move workers);
-                            |stage|::finish_waves(program, @mutable checker, @mutable checked);
+                            |wave_check|::finish_checking_waves(program, @mutable checker, @mutable checked);
                             let same: bool8 = compare_serial(program, @checked, should_admit);
                             checked_wave == should_admit && same
                         }
@@ -402,7 +400,7 @@ machine verify_strips(
                     success
                 }
             };
-            |stage|::machine_check_scratch_release(move checker);
+            |wave_check|::scratch_release(move checker);
             result
         }
     };
@@ -414,24 +412,19 @@ machine verify_strips(
 machine inline_strips(
     workers: @mutable |team|::Team,
     program: @|lowered|::LoweredProgram,
-    checker: @mutable |stage|::MachineCheckScratch,
+    checker: @mutable |wave_check|::MachineCheckScratch,
     terms: u64,
     checked: @mutable |verdict|::CheckedProgramVerdict
 ) -> bool8
     reaches |memory|::OsPageMemory
 {
-    checker.session.dispatch = |discharge|::WaveDispatch::Prepare;
-    |stage|::check_wave(program, checker, terms, 0u64, 8u64, checked);
-    let dispatch: |discharge|::WaveDispatch = checker.session.dispatch;
-    checker.session.dispatch = |discharge|::WaveDispatch::Serial;
-    let result: bool8 = match dispatch {
-        |discharge|::WaveDispatch::Serial -> false,
-        |discharge|::WaveDispatch::Prepare -> false,
-        |discharge|::WaveDispatch::Ready { policy } ->
+    let result: bool8 = match |wave_check|::prepare_parallel_wave(program, checker, terms, 0u64, 8u64, checked) {
+        |wave_check|::ParallelWavePreparation::Unavailable -> false,
+        |wave_check|::ParallelWavePreparation::Ready { policy } ->
             match program.machine_count == 8u32 {
                 false -> false,
                 true -> {
-                    let fourth: |discharge|::StripCheckOutcome = |discharge|::check_worker_strip(
+                    let fourth: |wave_check|::StripCheckOutcome = |wave_check|::check_worker_strip(
                         program,
                         @mutable workers.fourth.session,
                         @mutable workers.fourth.checked,
@@ -440,7 +433,7 @@ machine inline_strips(
                         6u64,
                         8u64
                     );
-                    let third: |discharge|::StripCheckOutcome = |discharge|::check_worker_strip(
+                    let third: |wave_check|::StripCheckOutcome = |wave_check|::check_worker_strip(
                         program,
                         @mutable workers.third.session,
                         @mutable workers.third.checked,
@@ -449,7 +442,7 @@ machine inline_strips(
                         4u64,
                         6u64
                     );
-                    let second: |discharge|::StripCheckOutcome = |discharge|::check_worker_strip(
+                    let second: |wave_check|::StripCheckOutcome = |wave_check|::check_worker_strip(
                         program,
                         @mutable workers.second.session,
                         @mutable workers.second.checked,
@@ -458,16 +451,7 @@ machine inline_strips(
                         2u64,
                         4u64
                     );
-                    mutable rows: [|checking|::MachineCheckOutcome; 0] = [];
-                    let first: |discharge|::StripCheckOutcome = |discharge|::check_strip_symbolic(
-                        program,
-                        @mutable checker.session,
-                        policy,
-                        checked,
-                        0u64,
-                        2u64,
-                        @mutable rows[..]
-                    );
+                    let first: |wave_check|::StripCheckOutcome = |wave_check|::check_strip_inline(program, checker, policy, checked, 0u64, 2u64);
                     |team|::reduce(workers, program, checker, checked, first, 2u64, 4u64, second, 4u64, 6u64, third, 6u64, 8u64, fourth)
                 }
             }

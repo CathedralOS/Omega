@@ -5,7 +5,7 @@
 // Zero syntax, parser, or Stage 02-04 side-table imports are allowed here.
 
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
-use {chi_to_lowered_program}/wave_obligations/builder.omg as wave_obligations_builder;
+use {lowered_program_names}/wave_obligations/builder.omg as wave_obligations_builder;
 use {system}/virtual_memory/virtual_memory.omg;
 
 public data ExtractedChiHandoff [linear] {

@@ -454,7 +454,11 @@ public machine forbidden_path(
                     "|source/subsystems/source|source/subsystems/compiler/source-to-chi|source/subsystems/compiler/chi-to-psi|source/subsystems/compiler/psi-to-code|source/subsystems/interpreter|"
                 ),
             |support|::under(consumer, interp_root) ->
-                |support|::pipe_under_any(
+                !(|support|::pipe_contains("|source/subsystems/interpreter/host|source/subsystems/interpreter/host/native_sponsor|", consumer)
+                    && |support|::pipe_contains(
+                    "|source/subsystems/compiler/psi-to-code/driver/foreign_adapters|source/subsystems/compiler/psi-to-code/targets/calling-conventions|source/subsystems/compiler/psi-to-code/targets/target|",
+                    provider
+                )) && |support|::pipe_under_any(
                     provider,
                     "|source/subsystems/source|source/subsystems/compiler/source-to-chi|source/subsystems/compiler/chi-to-psi|source/subsystems/compiler/psi-to-code|"
                 ),
@@ -473,7 +477,10 @@ machine shared_input_permits(
         |byte_buffer|::bytes_equal(dependency, "source/subsystems/compiler/psi/semantics/proofs/mathematical/term/arena") ->
             |support|::under(file_path, "source/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic"),
         |byte_buffer|::bytes_equal(dependency, "source/subsystems/compiler/psi/layouts/geometry") ->
-            |support|::pipe_under_any(file_path, "|source/subsystems/compiler/source-to-chi|source/subsystems/compiler/chi-to-psi|source/subsystems/compiler/psi-to-code|"),
+            |support|::pipe_under_any(
+                file_path,
+                "|source/subsystems/compiler/source-to-chi|source/subsystems/compiler/chi-to-psi|source/subsystems/compiler/psi-to-code|"
+            ),
         |byte_buffer|::bytes_equal(dependency, "source/subsystems/compiler/psi/semantics/default-integer-layouts") ->
             |support|::pipe_under_any(
                 file_path,

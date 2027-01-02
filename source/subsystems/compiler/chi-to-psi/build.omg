@@ -28,6 +28,11 @@ machine build(
         |dependency|::from_source(Source::Path { location: "pipeline/01_check/01_lowered-program-to-checked-program" }),
         @vm_reach[..]
     );
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "pipeline/01_check/01_lowered-program-to-checked-program/discharge" }),
+        @vm_reach[..]
+    );
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "pipeline/02_publish/02_checked-program-to-psi" }), @vm_reach[..]);
     _ = builder.tests.group::<|handoff_tests|::ExtractedHandoffContractTests::run>();
     _ = builder.tests.group::<|external_chi_tests|::ExternalChiTests::run>();

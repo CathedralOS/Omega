@@ -1,11 +1,10 @@
 use {lowered_program_names}/lowered_program_ir.omg as lowered;
 use {checked_program}/checked_program_verdict.omg as verdict;
-use {stage06_discharge_knowledge_index}/discharge.omg;
-use {stage06_discharge_knowledge_index}/machine.omg as checking;
+use {compiler_chi_to_psi}/driver/wave_checking.omg as wave_check;
 use {system}/virtual_memory/virtual_memory.omg as memory;
 
 public data Worker [linear] {
-    session: |discharge|::SymbolicDischargeSession;
+    session: |wave_check|::SymbolicDischargeSession;
     checked: |verdict|::CheckedProgramVerdict;
 }
 
@@ -18,12 +17,12 @@ public machine create(
 ) -> Allocation
     reaches |memory|::OsPageMemory
 {
-    let result: Allocation = match |discharge|::symbolic_discharge_session_create() {
-        |discharge|::SymbolicDischargeSessionCreateOutcome::Failed -> Allocation::Failed,
-        |discharge|::SymbolicDischargeSessionCreateOutcome::Ok { session } ->
+    let result: Allocation = match |wave_check|::worker_session_create() {
+        |wave_check|::WorkerSessionAllocation::Failed -> Allocation::Failed,
+        |wave_check|::WorkerSessionAllocation::Ok { session } ->
             match |verdict|::verdict_create() {
                 |verdict|::VerdictCreateOutcome::Failed -> {
-                    |discharge|::symbolic_discharge_session_release(move session);
+                    |wave_check|::worker_session_release(move session);
                     Allocation::Failed
                 },
                 |verdict|::VerdictCreateOutcome::Ok { verdict as checked } ->
@@ -41,7 +40,7 @@ public machine release(
     reaches |memory|::OsPageMemory
 {
     let { session, checked } = move worker;
-    |discharge|::symbolic_discharge_session_release(move session);
+    |wave_check|::worker_session_release(move session);
     |verdict|::verdict_release(move checked);
 }
 
@@ -49,11 +48,11 @@ public machine release(
 public data StripWorkerSlot<'wave> {
     program: @'wave |lowered|::LoweredProgram;
     worker: @'wave mutable Worker;
-    policy: |checking|::MachineCheckPolicy;
+    policy: |wave_check|::MachineCheckPolicy;
     terms: u64;
     first: u64;
     limit: u64;
-    result: |discharge|::StripCheckOutcome;
+    result: |wave_check|::StripCheckOutcome;
 }
 
 public machine run_strip_worker(
@@ -67,12 +66,12 @@ public machine run_strip_worker(
 machine run_owned(
     program: @|lowered|::LoweredProgram,
     worker: @mutable Worker,
-    policy: |checking|::MachineCheckPolicy,
+    policy: |wave_check|::MachineCheckPolicy,
     terms: u64,
     first: u64,
     limit: u64
-) -> |discharge|::StripCheckOutcome
+) -> |wave_check|::StripCheckOutcome
     reaches |memory|::OsPageMemory
 {
-    |discharge|::check_worker_strip(program, @mutable worker.session, @mutable worker.checked, policy, terms, first, limit)
+    |wave_check|::check_worker_strip(program, @mutable worker.session, @mutable worker.checked, policy, terms, first, limit)
 }

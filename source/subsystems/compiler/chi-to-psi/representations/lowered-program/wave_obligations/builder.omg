@@ -8,15 +8,15 @@
 // strict fail-closed error reporting aligned 1:1 with Stage 06 `minted.omg`.
 
 use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
-use {lowered_program_names}/control_flow/edges.omg as lp_edges;
-use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
-use {lowered_program_names}/lowered_types.omg;
-use {lowered_program_names}/proofs/knowledge.omg as lp_know;
-use {lowered_program_names}/proofs/obligations.omg as lp_obl;
-use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
-use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
-use {lowered_program_names}/values/bindings.omg as lp_bind;
-use {lowered_program_names}/values/values.omg as lp_val;
+use control_flow/edges.omg as lp_edges;
+use lowered_program_ir.omg as lowered_program;
+use lowered_types.omg;
+use proofs/knowledge.omg as lp_know;
+use proofs/obligations.omg as lp_obl;
+use proofs/symbolic_arena.omg as sa;
+use proofs/symbolic_tables.omg as sym_tables;
+use values/bindings.omg as lp_bind;
+use values/values.omg as lp_val;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 

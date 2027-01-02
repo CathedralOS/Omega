@@ -37,7 +37,6 @@ machine build(
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "storage/places/reaching" }), @vm_services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "verdict" }), @vm_services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "verdict/verdict_checks" }), @vm_services[..]);
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../00_lower/00_chi-to-lowered-program" }), @vm_services[..]);
     _ = builder.tests.group::<|walk_test|::GuardStoreTests::run>();
     _ = builder.tests.group::<|index_guard_test|::IndexGuardTests::run>();
     _ = builder.tests.group::<|loan_tests|::FrameLoanTests::run>();

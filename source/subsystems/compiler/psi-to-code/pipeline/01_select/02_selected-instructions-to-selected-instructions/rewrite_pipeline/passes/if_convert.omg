@@ -1,6 +1,6 @@
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
 use {native_selected_instructions}/conditions.omg;
-use licm.omg;
+use passes/licm.omg;
 
 // A pair of edge-copy lists with matching destinations is a parallel
 // sequence of selects. Validate the entire pair before consuming either arm.

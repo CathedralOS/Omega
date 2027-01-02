@@ -32,7 +32,7 @@ use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {prepared_typed_trees_to_chi}/lower/symbolic_contracts/scope.omg as symbolic_scope;
 use {prepared_typed_trees_to_chi}/lower/symbolic_contracts/catalog.omg as symbolic_catalog_lower;
-use {chi_to_lowered_program}/wave_obligations/builder.omg as wave_obligations_builder;
+use {lowered_program_names}/wave_obligations/builder.omg as wave_obligations_builder;
 use {system}/virtual_memory/virtual_memory.omg as vmem;
 use source-syntax/scalar_syntax.omg as syntax;
 use {psi_tokens}/compact.omg as tokens;

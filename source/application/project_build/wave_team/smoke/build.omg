@@ -32,20 +32,7 @@ public machine build(
         |dependency|::from_source(Source::Path { location: "../../../../subsystems/compiler/chi-to-psi/representations/checked-program" }),
         @memory_services[..]
     );
-    _ = |dependency|::add(
-        builder,
-        |dependency|::from_source(Source::Path {
-            location: "../../../../subsystems/compiler/chi-to-psi/pipeline/01_check/01_lowered-program-to-checked-program"
-        }),
-        @memory_services[..]
-    );
-    _ = |dependency|::add(
-        builder,
-        |dependency|::from_source(Source::Path {
-            location: "../../../../subsystems/compiler/chi-to-psi/pipeline/01_check/01_lowered-program-to-checked-program/discharge"
-        }),
-        @memory_services[..]
-    );
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../../subsystems/compiler/chi-to-psi" }), @memory_services[..]);
     _ = builder.tests.group::<|app|::WaveTests::run>();
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
 }

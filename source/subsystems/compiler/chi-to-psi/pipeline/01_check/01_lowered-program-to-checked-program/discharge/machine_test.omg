@@ -3,7 +3,7 @@
 // running `check_wave_symbolic` + `finish_waves_symbolic` over real `W1-1`
 // `LoweredProgram` + `WaveCheckTables` + `SymbolicCatalog` + `CheckedProgramVerdict`.
 
-use {chi_to_lowered_program}/wave_obligations/builder.omg as wave_builder;
+use {lowered_program_names}/wave_obligations/builder.omg as wave_builder;
 use {checked_program}/checked_facts.omg as cfacts;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
