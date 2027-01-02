@@ -910,3 +910,52 @@ public machine law_entry_matches_existing_statement(
 {
     same_machine && clause_index == 0u64 && !is_internal_helper
 }
+
+// Fast first-pass citation admission constants and escalation state machine,
+// matching `citations.rs::Cited::evidence`.
+public const FAST_CITATION_STEPS: u64 = 256u64;
+public const FAST_CITATION_COMPUTING: u64 = 16384u64;
+
+public const CITATION_PASS_FAST: u8 = 0u8;
+public const CITATION_PASS_ESCALATE_FULL: u8 = 1u8;
+public const CITATION_PASS_STOP_REFUSE: u8 = 2u8;
+
+public data CitationRoundBudget [copy] {
+    search_steps: u64;
+    computing_steps: u64;
+}
+
+public machine citation_round_budget(
+    full_budget_pass: bool8
+) -> CitationRoundBudget
+    reaches none
+{
+    let budget: CitationRoundBudget = match full_budget_pass {
+        false -> CitationRoundBudget {
+                search_steps: FAST_CITATION_STEPS,
+                computing_steps: FAST_CITATION_COMPUTING
+            },
+        true -> CitationRoundBudget {
+                search_steps: |judg|::SEARCH_STEPS,
+                computing_steps: |judg|::SEARCH_COMPUTING
+            }
+    };
+    budget
+}
+
+public machine citation_round_next_pass(
+    made_progress: bool8,
+    full_budget_pass: bool8
+) -> u8
+    reaches none
+{
+    let next_action: u8 = match made_progress {
+        true -> CITATION_PASS_FAST,
+        false ->
+            match full_budget_pass {
+                false -> CITATION_PASS_ESCALATE_FULL,
+                true -> CITATION_PASS_STOP_REFUSE
+            }
+    };
+    next_action
+}

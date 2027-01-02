@@ -1884,3 +1884,48 @@ public machine concat_count_additive(left: ComponentList, right: ComponentList)
     );
     assert!(!accepted && report.contains("cannot prove"), "{report}");
 }
+
+#[test]
+fn out_of_order_real_citation_fast_first_admission_and_refusal() {
+    const VALID: &str = r#"
+use {omega}/language/core/math/real.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
+
+public machine out_of_order_real_chain(
+    lower: |real|::Real,
+    middle: |real|::Real,
+    upper: |real|::Real,
+    scalar: |real|::Real,
+    scale: |real|::Real
+)
+    requires |real|::Le(lower, middle), |real|::Le(middle, upper), |proof|::Identity::<|real|::Real>(scalar, |real|::add(|real|::add(|real|::add(lower, middle), upper), |real|::add(|real|::add(lower, middle), upper))), |real|::Le(|real|::negate(|real|::multiply(scale, scalar)), lower)
+    ensures |real|::Le(|real|::negate(|real|::multiply(scale, scalar)), upper)
+{
+    let scaled: |real|::Real = |real|::multiply(scale, scalar);
+    let neg_scaled: |real|::Real = |real|::negate(scaled);
+    |real|::negate_add(scaled, scaled);
+    |real|::add_comm(|real|::negate(|real|::add(scaled, scaled)), upper);
+    |real|::add_assoc(upper, |real|::negate(|real|::add(scaled, scaled)), |real|::add(scaled, scaled));
+    |real|::add_neg_right(|real|::add(scaled, scaled));
+    |real|::add_zero_right(upper);
+    // Downstream citation appears before the upstream citation establishing its premise.
+    |real|::le_trans(neg_scaled, middle, upper);
+    |real|::le_trans(neg_scaled, lower, middle);
+}
+"#;
+    let (accepted, report) = project::check(
+        "out_of_order_real_citation_valid",
+        &[("main.omg", VALID)],
+        &["--check", "--verify", "main.omg"],
+    );
+    assert!(accepted, "{report}");
+
+    // Fail-closed twin: dropping the upstream `le_trans` must be refused after full-budget escalation.
+    let missing_upstream = VALID.replace("    |real|::le_trans(neg_scaled, lower, middle);\n", "");
+    let (accepted, report) = project::check(
+        "out_of_order_real_citation_missing_upstream",
+        &[("main.omg", &missing_upstream)],
+        &["--check", "--verify", "main.omg"],
+    );
+    assert!(!accepted && report.contains("cannot prove"), "{report}");
+}

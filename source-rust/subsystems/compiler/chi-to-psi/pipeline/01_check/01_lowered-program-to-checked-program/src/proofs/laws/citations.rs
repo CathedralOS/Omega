@@ -318,28 +318,48 @@ impl<H: Fn(u32) -> Option<TermHandle>> Cited<'_, H> {
                 waiting.push((term, goals, citation.descent));
             }
         }
-        // Each round admits every waiting citation whose premises the
-        // evidence so far proves, until none waits or a round admits none.
+        /// Fast first-pass budget for waiting-citation admission rounds so a
+        /// citation waiting on a later citation fails fast instead of burning
+        /// the full `SEARCH_STEPS` / `SEARCH_COMPUTING` budget on every
+        /// intermediate round.
+        const FAST_CITATION_STEPS: usize = 256;
+        const FAST_CITATION_COMPUTING: u32 = 16_384;
+
+        let mut waiting = waiting
+            .into_iter()
+            .map(|(term, goals, descent)| {
+                let capacity = goals.len();
+                (term, goals, Vec::with_capacity(capacity), descent)
+            })
+            .collect::<Vec<_>>();
+        // Drain citations provable under a small budget first; only escalate
+        // to the full search budget when a fast round makes no progress, and
+        // reset to fast rounds whenever new evidence unlocks waiting entries.
+        let mut full_budget_pass = false;
         while !waiting.is_empty() {
             let mut refused = Vec::new();
             let before = evidence.len();
             let mut exhausted: Option<BudgetLimit> = None;
-            for (mut term, goals, descent) in waiting {
-                let mut proofs = Vec::with_capacity(goals.len());
+            let (step_limit, computing_limit) = if full_budget_pass {
+                (SEARCH_STEPS, SEARCH_COMPUTING)
+            } else {
+                (FAST_CITATION_STEPS, FAST_CITATION_COMPUTING)
+            };
+            for (mut term, goals, mut proofs, descent) in waiting {
                 let mut spent = None;
-                for &goal in &goals {
+                for &goal in &goals[proofs.len()..] {
                     // A premise that waits on a later citation may run out
                     // of budget before it runs out of rewrites. Each search
                     // has a budget of its own, so that one cannot starve the
                     // premises after it.
-                    let mut budget = Budget::new(SEARCH_COMPUTING);
+                    let mut budget = Budget::new(computing_limit);
                     let mut env = crate::equality::EqualitySearchEnv {
                         arena: self.arena,
                         context: self.context,
                         definitions: self.definitions,
                         conversion: &mut budget,
                     };
-                    match prove_licensed(&mut env, goal, &evidence, self.licenses, SEARCH_STEPS) {
+                    match prove_licensed(&mut env, goal, &evidence, self.licenses, step_limit) {
                         Ok(proof) => proofs.push(proof),
                         Err(SearchError::NoProof) => break,
                         Err(SearchError::Budget(limit)) => {
@@ -351,7 +371,7 @@ impl<H: Fn(u32) -> Option<TermHandle>> Cited<'_, H> {
                     }
                 }
                 if proofs.len() < goals.len() {
-                    refused.push((term, goals, descent.map(|call| (call, spent))));
+                    refused.push((term, goals, proofs, descent.map(|call| (call, spent))));
                     continue;
                 }
                 for proof in proofs {
@@ -363,6 +383,16 @@ impl<H: Fn(u32) -> Option<TermHandle>> Cited<'_, H> {
                 evidence.push(term);
             }
             if evidence.len() == before {
+                if !full_budget_pass {
+                    full_budget_pass = true;
+                    waiting = refused
+                        .into_iter()
+                        .map(|(term, goals, proofs, descent)| {
+                            (term, goals, proofs, descent.map(|(call, _)| call))
+                        })
+                        .collect();
+                    continue;
+                }
                 // A refused descent is reported at its call, ahead of any
                 // other citation it leaves waiting.
                 if let Some((call, spent)) = refused.iter().find_map(|(.., descent)| *descent) {
@@ -373,9 +403,12 @@ impl<H: Fn(u32) -> Option<TermHandle>> Cited<'_, H> {
                     None => Uncited::Premise,
                 });
             }
+            full_budget_pass = false;
             waiting = refused
                 .into_iter()
-                .map(|(term, goals, descent)| (term, goals, descent.map(|(call, _)| call)))
+                .map(|(term, goals, proofs, descent)| {
+                    (term, goals, proofs, descent.map(|(call, _)| call))
+                })
                 .collect();
         }
         Ok(evidence)
