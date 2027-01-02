@@ -967,3 +967,23 @@ public machine test_secret_citations_quotient_scheme_and_named_exports_twins()
     );
     assert_true(!neg_dup.ok && neg_dup.status == |judgment|::EXPORT_STATUS_DUPLICATE_ROOT);
 }
+
+public machine test_citation_round_fast_first_escalation_parity()
+    satisfies LawsTests::run
+    crashes? Trap
+{
+    let fast_budget: |citations|::CitationRoundBudget = |citations|::citation_round_budget(false);
+    let full_budget: |citations|::CitationRoundBudget = |citations|::citation_round_budget(true);
+    assert_true(fast_budget.search_steps == |citations|::FAST_CITATION_STEPS);
+    assert_true(fast_budget.computing_steps == |citations|::FAST_CITATION_COMPUTING);
+    assert_true(full_budget.search_steps == |judgment|::SEARCH_STEPS);
+    assert_true(full_budget.computing_steps == |judgment|::SEARCH_COMPUTING);
+    assert_true(fast_budget.search_steps < full_budget.search_steps);
+    assert_true(fast_budget.computing_steps < full_budget.computing_steps);
+
+    // Any admitted citation resets to fast rounds; zero progress escalates once, then fails closed.
+    assert_true(|citations|::citation_round_next_pass(true, false) == |citations|::CITATION_PASS_FAST);
+    assert_true(|citations|::citation_round_next_pass(true, true) == |citations|::CITATION_PASS_FAST);
+    assert_true(|citations|::citation_round_next_pass(false, false) == |citations|::CITATION_PASS_ESCALATE_FULL);
+    assert_true(|citations|::citation_round_next_pass(false, true) == |citations|::CITATION_PASS_STOP_REFUSE);
+}
