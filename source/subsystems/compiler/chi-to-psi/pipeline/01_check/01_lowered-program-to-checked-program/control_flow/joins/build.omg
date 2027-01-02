@@ -17,6 +17,7 @@ machine build(
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../storage/places/reaching" }), @services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../storage/places/bindings" }), @services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../storage/places/reads" }), @services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../proofs/known" }), @services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../proofs/prove" }), @services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../proofs/search" }), @services[..]);
     _ = builder.tests.group::<|symbolic_test_mod|::SymbolicJoinsTests::run>();
