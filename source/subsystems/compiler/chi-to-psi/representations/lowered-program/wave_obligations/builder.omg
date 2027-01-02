@@ -9944,7 +9944,7 @@ machine build_machine_with_scratch(
                         }
                     },
                     op == |lowered_program|::OP_CASE_TEST -> {
-                        let subj_place: u32 = read_u32_map(@scratch.inst_place_ids, inst.arg_a);
+                        let subj_place: u32 = eff_place_for_inst(@$scratch, inst.arg_a);
                         let p_id: u64 = match subj_place != 0u32 {
                             true -> subj_place as u64,
                             false -> inst.arg_a as u64
@@ -14123,6 +14123,10 @@ machine build_machine_with_scratch(
                     true -> read_u32_map(@scratch.extra.mut_state.block_local_place, inst.arg_a),
                     false -> 0u32
                 };
+                let eff_mapped: bool8 = match mapped && ver_load_place != 0u32 {
+                    true -> write_u32_map(@mutable scratch.extra.mut_state.inst_eff_place, inst_id, ver_load_place),
+                    false -> mapped
+                };
                 let eff_load_place: u32 = match ver_load_place != 0u32 {
                     true -> ver_load_place,
                     false -> resolved_place
@@ -14160,8 +14164,8 @@ machine build_machine_with_scratch(
                                 }
                         }
                 };
-                let eq_ok: bool8 = match mapped && known_term != |sa|::SYMBOLIC_NONE && val_term != |sa|::SYMBOLIC_NONE {
-                    false -> mapped,
+                let eq_ok: bool8 = match eff_mapped && known_term != |sa|::SYMBOLIC_NONE && val_term != |sa|::SYMBOLIC_NONE {
+                    false -> eff_mapped,
                     true -> {
                         let eq_p: u32 = intern_value_eq_for_type(
                             @program.types.pool,
@@ -14501,7 +14505,21 @@ machine build_machine_with_scratch(
                             _ -> true
                         }
                 };
-                rec_fwd_ok && push_active_obligation(
+                let rhs_is_unestablished: bool8 = match inst.arg_b > 0u32 && (inst.arg_b as u64) <= program.insts.length {
+                    true -> {
+                        let rhs_op: u8 = |lowered_program|::insts_at(@$program, (inst.arg_b - 1u32) as u64).op;
+                        rhs_op == |lowered_program|::OP_ESTABLISH_ZEROED_STRUCTURAL || rhs_op == |lowered_program|::OP_DECOMPOSE
+                    },
+                    false -> false
+                };
+                let store_inv_ok: bool8 = match rec_fwd_ok && rec_sym != 0u32 && dst_store_place != 0u32 && !is_mut_or_write_ref_type(
+                        @program.types.pool,
+                        inst.type_id
+                    ) && !rhs_is_unestablished {
+                    true -> assume_data_invariants_at_point(program, pt_after, dst_store_place, inst.type_id, 0u64),
+                    false -> rec_fwd_ok
+                };
+                store_inv_ok && push_active_obligation(
                     program,
                     scratch,
                     |lp_obl|::ObligationRow {
@@ -15670,6 +15688,19 @@ machine build_machine_with_scratch(
                                 let dst_bits: u16 = int_type_bits_in_pool(@program.types.pool, inst.type_id);
                                 let is_widen: bool8 = (src_signed == dst_signed && dst_bits > src_bits) || (!src_signed && dst_signed && dst_bits > src_bits);
                                 match {
+                                    src_ity == dst_ity && src_ity != |sa|::SYMBOLIC_NONE -> {
+                                        let eq_same: u32 = intern_value_eq_for_type(
+                                            @program.types.pool,
+                                            @mutable program.wave_tables.body_props,
+                                            inst.type_id,
+                                            val_term,
+                                            src_term
+                                        );
+                                        match eq_same == |sa|::SYMBOLIC_NONE {
+                                            true -> true,
+                                            false -> emit_op_semantics_fact(program, @$scratch, inst_id, pt_after, eq_same)
+                                        }
+                                    },
                                     inst.imm_u64 == 0u64 || is_widen -> {
                                         let cast_kind: u8 = match is_widen {
                                             true -> |st|::SCALAR_KIND_INTEGER_WIDEN,
@@ -17812,7 +17843,11 @@ machine build_machine_with_scratch(
                         ),
                     _ -> emit_array_init_element_facts(program, scratch, inst_id, init_place, inst.type_id, inst.arg_a as u64, inst.arg_b as u64, before, 0u64)
                 };
-                fields_ok && emit_data_invariants_for_type(program, inst_id, init_place, inst.type_id, op, before, 0u64)
+                let init_obl_ok: bool8 = fields_ok && emit_data_invariants_for_type(program, inst_id, init_place, inst.type_id, op, before, 0u64);
+                match init_obl_ok && (op == |lowered_program|::OP_STRUCT_INIT || op == |lowered_program|::OP_CASE_INIT) && init_place != 0u32 {
+                    true -> assume_data_invariants_at_point(program, pt_after, init_place, inst.type_id, 0u64),
+                    false -> init_obl_ok
+                }
             },
             op == |lowered_program|::OP_ESTABLISH_ZEROED_STRUCTURAL || op == |lowered_program|::OP_DECOMPOSE -> {
                 let zero_ok: bool8 = match op == |lowered_program|::OP_ESTABLISH_ZEROED_STRUCTURAL {
@@ -17847,7 +17882,7 @@ machine build_machine_with_scratch(
                 ) != 0u32
             },
             op == |lowered_program|::OP_CASE_TEST -> {
-                let subj_place: u32 = read_u32_map(@scratch.inst_place_ids, inst.arg_a);
+                let subj_place: u32 = eff_place_for_inst(@$scratch, inst.arg_a);
                 let case_place: u32 = match subj_place != 0u32 {
                     true ->
                         |lp_bind|::place_table_intern_projection(

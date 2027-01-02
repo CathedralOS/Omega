@@ -9,6 +9,7 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 use {system}/virtual_memory/dynamic_buffer.omg;
 
 use {lowered_program_names}/wave_obligations/builder.omg as wave;
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
 use {compiler_foundation}/semantic-records/scalars/scalars.omg;
 use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
 use {lowered_program_names}/proofs/symbolic_tables.omg as contracts;
@@ -184,6 +185,344 @@ public machine test_writer_preserves_index_bound_across_emit()
     // upper bound passed to need_le changes, from end to the old index.
     check_walk(WalkCase::Advance, true);
     check_walk(WalkCase::PastBound, false);
+}
+
+public machine test_policy_cast_wrapping_add_postcondition_twins()
+    satisfies GuardStoreTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    check_policy_wrapping_add(true);
+    check_policy_wrapping_add(false);
+}
+
+machine check_policy_wrapping_add(
+    use_wrapping_sum: bool8
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lpir|::LoweredProgram = make_program();
+    mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
+    |lpir|::init_lowered_program(@mutable program);
+    |fixture_types|::seed(@mutable program.types);
+    init_symbols(@mutable program, 12u64);
+
+    let wrap_i32_ty: u32 = |fixture_types|::intern_type(
+        @mutable program.types.pool,
+        |lowered_types|::TY_KIND_POLICY_INTEGER,
+        |lowered_types|::TYPE_I32,
+        8u32,
+        0u32
+    );
+    let left_local: u32 = |lpir|::append_local(@mutable program, 1u32, wrap_i32_ty, true, false);
+    let right_local: u32 = |lpir|::append_local(@mutable program, 2u32, wrap_i32_ty, true, false);
+
+    let entry: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, entry);
+    let left_val: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_PARAM, wrap_i32_ty, left_local, 0u32, 0u64);
+    let right_val: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_PARAM, wrap_i32_ty, right_local, 0u32, 0u64);
+    let left_raw: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_CAST, |lowered_types|::TYPE_I32, left_val, 0u32, 0u64);
+    let right_raw: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_CAST, |lowered_types|::TYPE_I32, right_val, 0u32, 0u64);
+    let sum_raw: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_ADD, |lowered_types|::TYPE_I32, left_raw, right_raw, 1u64);
+    let wrapped_ret: u32 = match use_wrapping_sum {
+        true -> |lpir|::append_inst(@mutable program, entry, |lpir|::OP_CAST, wrap_i32_ty, sum_raw, 0u32, 0u64),
+        false -> left_val
+    };
+    |lpir|::set_block_terminator(@mutable program, entry, |lpir|::TERM_RETURN, wrapped_ret, 0u32, 0u32, 0u32);
+    _ = |lpir|::append_machine(
+        @mutable program,
+        |fixture|::row(5u32, wrap_i32_ty, |fixture|::frame(0u32, 2u32, 2u32), |fixture|::block_range(0u32, entry, 1u32))
+    );
+
+    let i32_sty: u32 = |sa|::symbolic_arena_intern_scalar_type(
+        @mutable program.symbolic_catalog.contract_props,
+        |sa|::ScalarTypeRow {
+            kind: |scalars|::SCALAR_TYPE_INTEGER,
+            int_carrier: |scalars|::INT_CARRIER_FIXED,
+            int_sign: |values|::SYMBOLIC_INT_SIGN_SIGNED,
+            int_bits: 32u16,
+            ..
+        }
+    );
+    let i32_ity: u32 = |sa|::symbolic_arena_intern_int_type(
+        @mutable program.symbolic_catalog.contract_props,
+        |sa|::IntTypeRow {
+            carrier: |scalars|::INT_CARRIER_FIXED,
+            sign: |values|::SYMBOLIC_INT_SIGN_SIGNED,
+            bits: 32u16
+        }
+    );
+    let t_left: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable program.symbolic_catalog.contract_props, 1u32, i32_sty);
+    let t_right: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable program.symbolic_catalog.contract_props, 2u32, i32_sty);
+    let t_res: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable program.symbolic_catalog.contract_props, 2147483640u32, i32_sty);
+    let t_wadd: u32 = |sa|::symbolic_arena_intern_scalar_binary(
+        @mutable program.symbolic_catalog.contract_props,
+        |st|::SCALAR_KIND_WRAPPING_ADD,
+        t_left,
+        t_right,
+        i32_ity
+    );
+    let ens_prop: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable program.symbolic_catalog.contract_props, |sa|::PROP_NODE_EQUAL, t_res, t_wadd);
+    require_ok(|contracts|::symbolic_catalog_push_machine_ensures(
+        @mutable program.symbolic_catalog,
+        |contracts|::ContractClauseRow {
+            machine_id: 1u32,
+            clause_index: 0u32,
+            prop_id: ens_prop,
+            flags: 0u32
+        }
+    ) != 0u32);
+    require_ok(|dynamic_buffer|::push_in_place::<|contracts|::MachineContractSpan>(
+        @mutable program.symbolic_catalog.machine_spans,
+        |contracts|::MachineContractSpan { machine_id: 1u32, ensures_len: 1u32, .. }
+    ));
+
+    let built: |wave|::WaveBuildOutcome = |wave|::build_wave_tables(@mutable program, 0u64, program.machines.length);
+    require_ok(built.ok);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict) == use_wrapping_sum);
+    require_ok(use_wrapping_sum || verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
+    |cverdict|::verdict_release(move verdict);
+    |lpir|::lowered_program_release(move program);
+}
+
+data CommandMatchScenario [copy] {
+    case VersionedFieldValid;
+    case VersionedFieldBadFactor;
+    case VersionedFieldBadCtor;
+    case StoredLocalValid;
+}
+
+public machine test_case_test_versioned_field_and_stored_local_invariants_twins()
+    satisfies GuardStoreTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    check_command_match_scenario(CommandMatchScenario::VersionedFieldValid, true, |cverdict|::CHECK_REFUSAL_NONE);
+    check_command_match_scenario(CommandMatchScenario::VersionedFieldBadFactor, false, |cverdict|::CHECK_REFUSAL_PRECONDITION);
+    check_command_match_scenario(CommandMatchScenario::VersionedFieldBadCtor, false, |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+    check_command_match_scenario(CommandMatchScenario::StoredLocalValid, true, |cverdict|::CHECK_REFUSAL_NONE);
+}
+
+machine check_command_match_scenario(
+    scenario: CommandMatchScenario,
+    expect_admit: bool8,
+    expected_refusal: u8
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lpir|::LoweredProgram = make_program();
+    mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
+    |lpir|::init_lowered_program(@mutable program);
+    |fixture_types|::seed(@mutable program.types);
+    init_symbols(@mutable program, 30u64);
+
+    // Sum `Command` (sym 10): SetLevel(sym 11, level sym 14), Dim(sym 12, amount sym 15), Off(sym 13).
+    // Struct `Main` (sym 20): brightness (sym 21: i32), command (sym 22: Command).
+    let cmd_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 10u32, 0u32, 0u32);
+    let main_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 20u32, 0u32, 0u32);
+    let main_mut_ref_ty: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, main_ty);
+    require_ok(|lpir|::append_field(@mutable program, |lpir|::SourceField { symbol: 14u32, type_id: |lowered_types|::TYPE_I32,.. }));
+    require_ok(|lpir|::append_field(@mutable program, |lpir|::SourceField { symbol: 15u32, type_id: |lowered_types|::TYPE_I32,.. }));
+    require_ok(|lpir|::append_field(@mutable program, |lpir|::SourceField { symbol: 21u32, type_id: |lowered_types|::TYPE_I32,.. }));
+    require_ok(|lpir|::append_field(@mutable program, |lpir|::SourceField { symbol: 22u32, type_id: cmd_ty,.. }));
+    require_ok(|lpir|::append_case(@mutable program, |lpir|::SourceCase { symbol: 11u32, first: 0u32, count: 1u32,.. }));
+    require_ok(|lpir|::append_case(@mutable program, |lpir|::SourceCase { symbol: 12u32, first: 1u32, count: 1u32,.. }));
+    require_ok(|lpir|::append_case(@mutable program, |lpir|::SourceCase { symbol: 13u32, first: 2u32, count: 0u32,.. }));
+    |lpir|::set_record_at(@mutable program, 9u64, |lpir|::SourceRecord::Cases { first: 0u32, count: 3u32 });
+    |lpir|::set_record_at(@mutable program, 19u64, |lpir|::SourceRecord::Fields { first: 2u32, count: 2u32 });
+
+    // `Command` invariant:
+    //   ((self in SetLevel) && self.level >= 0 && self.level <= 100)
+    //   || ((self in Dim) && self.amount >= 0 && self.amount <= 10)
+    //   || (self in Off)
+    let i32_ity: u32 = |sa|::symbolic_arena_intern_int_type(
+        @mutable program.symbolic_catalog.contract_props,
+        |sa|::IntTypeRow {
+            carrier: |scalars|::INT_CARRIER_FIXED,
+            sign: |values|::SYMBOLIC_INT_SIGN_SIGNED,
+            bits: 32u16
+        }
+    );
+    let i32_sty: u32 = |sa|::symbolic_arena_intern_scalar_type(
+        @mutable program.symbolic_catalog.contract_props,
+        |sa|::ScalarTypeRow {
+            kind: |scalars|::SCALAR_TYPE_INTEGER,
+            int_carrier: |scalars|::INT_CARRIER_FIXED,
+            int_sign: |values|::SYMBOLIC_INT_SIGN_SIGNED,
+            int_bits: 32u16,
+            ..
+        }
+    );
+    let zero_t: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable program.symbolic_catalog.contract_props, i32_ity, 0u64, false);
+    let ten_t: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable program.symbolic_catalog.contract_props, i32_ity, 10u64, false);
+    let hundred_t: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable program.symbolic_catalog.contract_props, i32_ity, 100u64, false);
+    let empty_segs: [|sa|::PathSegmentRow; 0] = [];
+    let self_subj: u32 = |sa|::symbolic_arena_intern_case_subject(@mutable program.symbolic_catalog.contract_props, 2147483641u64, @empty_segs[..]);
+    let in_set: u32 = |sa|::symbolic_arena_intern_case_membership(@mutable program.symbolic_catalog.contract_props, self_subj, 11u64);
+    let in_dim: u32 = |sa|::symbolic_arena_intern_case_membership(@mutable program.symbolic_catalog.contract_props, self_subj, 12u64);
+    let in_off: u32 = |sa|::symbolic_arena_intern_case_membership(@mutable program.symbolic_catalog.contract_props, self_subj, 13u64);
+    let level_seg: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: 14u64 }];
+    let amount_seg: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: 15u64 }];
+    let self_level: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+        @mutable program.symbolic_catalog.contract_props,
+        |st|::SCALAR_KIND_INTEGER_FIELD,
+        |st|::PLACE_VERSION_CURRENT,
+        0u8,
+        2147483641u64,
+        i32_ity,
+        @level_seg[..]
+    );
+    let self_amount: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+        @mutable program.symbolic_catalog.contract_props,
+        |st|::SCALAR_KIND_INTEGER_FIELD,
+        |st|::PLACE_VERSION_CURRENT,
+        0u8,
+        2147483641u64,
+        i32_ity,
+        @amount_seg[..]
+    );
+    let set_lo: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+        @mutable program.symbolic_catalog.contract_props,
+        |sa|::PROP_NODE_LESS_OR_EQUAL,
+        zero_t,
+        self_level
+    );
+    let set_hi: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+        @mutable program.symbolic_catalog.contract_props,
+        |sa|::PROP_NODE_LESS_OR_EQUAL,
+        self_level,
+        hundred_t
+    );
+    let set_conj_items: [u32; 3] = [in_set, set_lo, set_hi];
+    let set_arm: u32 = |sa|::symbolic_arena_intern_conjunction(@mutable program.symbolic_catalog.contract_props, @set_conj_items[..]);
+    let dim_lo: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+        @mutable program.symbolic_catalog.contract_props,
+        |sa|::PROP_NODE_LESS_OR_EQUAL,
+        zero_t,
+        self_amount
+    );
+    let dim_hi: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+        @mutable program.symbolic_catalog.contract_props,
+        |sa|::PROP_NODE_LESS_OR_EQUAL,
+        self_amount,
+        ten_t
+    );
+    let dim_conj_items: [u32; 3] = [in_dim, dim_lo, dim_hi];
+    let dim_arm: u32 = |sa|::symbolic_arena_intern_conjunction(@mutable program.symbolic_catalog.contract_props, @dim_conj_items[..]);
+    let cmd_disj_items: [u32; 3] = [set_arm, dim_arm, in_off];
+    let cmd_inv_prop: u32 = |sa|::symbolic_arena_intern_disjunction(@mutable program.symbolic_catalog.contract_props, @cmd_disj_items[..]);
+    require_ok(|dynamic_buffer|::push_in_place::<|contracts|::DataInvariantRow>(
+        @mutable program.symbolic_catalog.data_invariants,
+        |contracts|::DataInvariantRow {
+            type_id: 10u32,
+            clause_index: 0u32,
+            prop_id: cmd_inv_prop,
+            flags: 0u32
+        }
+    ));
+
+    // Machine 1: `apply(target: i32) requires target >= 0 && target <= 100`.
+    let apply_target: u32 = |lpir|::append_local(@mutable program, 1u32, |lowered_types|::TYPE_I32, true, false);
+    let apply_blk: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, apply_blk);
+    _ = |lpir|::append_inst(@mutable program, apply_blk, |lpir|::OP_PARAM, |lowered_types|::TYPE_I32, apply_target, 0u32, 0u64);
+    |lpir|::set_block_terminator(@mutable program, apply_blk, |lpir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+    _ = |lpir|::append_machine(
+        @mutable program,
+        |fixture|::row(25u32, |lowered_types|::TYPE_UNIT, |fixture|::frame(0u32, 1u32, 1u32), |fixture|::block_range(0u32, apply_blk, 1u32))
+    );
+    let target_t: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable program.symbolic_catalog.contract_props, 1u32, i32_sty);
+    let req_lo: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+        @mutable program.symbolic_catalog.contract_props,
+        |sa|::PROP_NODE_LESS_OR_EQUAL,
+        zero_t,
+        target_t
+    );
+    let req_hi: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+        @mutable program.symbolic_catalog.contract_props,
+        |sa|::PROP_NODE_LESS_OR_EQUAL,
+        target_t,
+        hundred_t
+    );
+    let req_items: [u32; 2] = [req_lo, req_hi];
+    let req_prop: u32 = |sa|::symbolic_arena_intern_conjunction(@mutable program.symbolic_catalog.contract_props, @req_items[..]);
+    require_ok(|contracts|::symbolic_catalog_push_machine_requires(
+        @mutable program.symbolic_catalog,
+        |contracts|::ContractClauseRow {
+            machine_id: 1u32,
+            clause_index: 0u32,
+            prop_id: req_prop,
+            flags: 0u32
+        }
+    ) != 0u32);
+    require_ok(|dynamic_buffer|::push_in_place::<|contracts|::MachineContractSpan>(
+        @mutable program.symbolic_catalog.machine_spans,
+        |contracts|::MachineContractSpan { machine_id: 1u32, requires_len: 1u32, .. }
+    ));
+
+    // Machine 2: `run(main: @mutable Main)` exercising either versioned `OP_FIELD_WRITE`
+    // or `OP_STORE_LOCAL` + `OP_LOAD_LOCAL` followed by `OP_CASE_TEST(Dim)` + `apply(amount * factor)`.
+    let main_param: u32 = |lpir|::append_local(@mutable program, 2u32, main_mut_ref_ty, true, false);
+    let cmd_local: u32 = |lpir|::append_local(@mutable program, 3u32, cmd_ty, false, false);
+    let run_entry: u32 = |lpir|::append_block(@mutable program);
+    let dim_blk: u32 = |lpir|::append_block(@mutable program);
+    let other_blk: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, run_entry);
+    let main_ref: u32 = |lpir|::append_inst(@mutable program, run_entry, |lpir|::OP_PARAM, main_mut_ref_ty, main_param, 0u32, 0u64);
+    let init_level_val: u64 = match scenario in CommandMatchScenario::VersionedFieldBadCtor {
+        true -> 150u64,
+        false -> 65u64
+    };
+    let level_lit: u32 = |lpir|::append_inst(@mutable program, run_entry, |lpir|::OP_CONST_INT, |lowered_types|::TYPE_I32, 0u32, 0u32, init_level_val);
+    let init_args: u32 = program.arg_count;
+    require_ok(|lpir|::append_arg(@mutable program, level_lit));
+    let cmd_init: u32 = |lpir|::append_inst(@mutable program, run_entry, |lpir|::OP_CASE_INIT, cmd_ty, init_args, 1u32, 11u64);
+    let subject_cmd: u32 = match scenario in CommandMatchScenario::StoredLocalValid {
+        true -> {
+            _ = |lpir|::append_inst(@mutable program, run_entry, |lpir|::OP_STORE_LOCAL, cmd_ty, cmd_local, cmd_init, 0u64);
+            |lpir|::append_inst(@mutable program, run_entry, |lpir|::OP_LOAD_LOCAL, cmd_ty, cmd_local, 0u32, 0u64)
+        },
+        false -> {
+            let main_deref_w: u32 = |lpir|::append_inst(@mutable program, run_entry, |lpir|::OP_DEREF, main_ty, main_ref, 0u32, 0u64);
+            _ = |lpir|::append_inst(@mutable program, run_entry, |lpir|::OP_FIELD_WRITE, cmd_ty, main_deref_w, cmd_init, 1u64);
+            let main_reloaded: u32 = |lpir|::append_inst(@mutable program, run_entry, |lpir|::OP_LOAD_LOCAL, main_mut_ref_ty, main_param, 0u32, 0u64);
+            let main_deref_r: u32 = |lpir|::append_inst(@mutable program, run_entry, |lpir|::OP_DEREF, main_ty, main_reloaded, 0u32, 0u64);
+            |lpir|::append_inst(@mutable program, run_entry, |lpir|::OP_FIELD_READ, cmd_ty, main_deref_r, 1u32, 0u64)
+        }
+    };
+    let is_dim: u32 = |lpir|::append_inst(@mutable program, run_entry, |lpir|::OP_CASE_TEST, |lowered_types|::TYPE_BOOL, subject_cmd, 0u32, 12u64);
+    |lpir|::set_block_terminator(@mutable program, run_entry, |lpir|::TERM_BRANCH, is_dim, 0u32, dim_blk, other_blk);
+
+    |lpir|::begin_block_insts(@mutable program, dim_blk);
+    let amount_val: u32 = |lpir|::append_inst(@mutable program, dim_blk, |lpir|::OP_FIELD_READ, |lowered_types|::TYPE_I32, subject_cmd, 0u32, 12u64);
+    let mul_factor: u64 = match scenario in CommandMatchScenario::VersionedFieldBadFactor {
+        true -> 11u64,
+        false -> 10u64
+    };
+    let factor_lit: u32 = |lpir|::append_inst(@mutable program, dim_blk, |lpir|::OP_CONST_INT, |lowered_types|::TYPE_I32, 0u32, 0u32, mul_factor);
+    let scaled: u32 = |lpir|::append_inst(@mutable program, dim_blk, |lpir|::OP_MUL, |lowered_types|::TYPE_I32, amount_val, factor_lit, 0u64);
+    let call_args: u32 = program.arg_count;
+    require_ok(|lpir|::append_arg(@mutable program, scaled));
+    _ = |lpir|::append_inst(@mutable program, dim_blk, |lpir|::OP_CALL, |lowered_types|::TYPE_UNIT, 25u32, call_args, 1u64);
+    |lpir|::set_block_terminator(@mutable program, dim_blk, |lpir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+
+    |lpir|::begin_block_insts(@mutable program, other_blk);
+    |lpir|::set_block_terminator(@mutable program, other_blk, |lpir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+    _ = |lpir|::append_machine(
+        @mutable program,
+        |fixture|::row(26u32, |lowered_types|::TYPE_UNIT, |fixture|::frame(1u32, 1u32, 2u32), |fixture|::block_range(1u32, run_entry, 3u32))
+    );
+
+    let built: |wave|::WaveBuildOutcome = |wave|::build_wave_tables(@mutable program, 0u64, program.machines.length);
+    require_ok(built.ok);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict) == expect_admit);
+    require_ok(expect_admit || verdict.refusal.kind == expected_refusal);
+    |cverdict|::verdict_release(move verdict);
+    |lpir|::lowered_program_release(move program);
 }
 
 data WalkCase [copy] {

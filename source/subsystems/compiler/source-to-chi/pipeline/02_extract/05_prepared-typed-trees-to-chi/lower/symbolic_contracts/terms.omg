@@ -1343,7 +1343,7 @@ public machine lower_scalar_term(
                         match slot == 4294967295u64 {
                             true -> scalar_err(|sc|::SYM_LOWER_ERR_INVALID_HANDLE),
                             false -> {
-                                let expr_type: u32 = |sc|::expr_type_at(typed, slot);
+                                let expr_type: u32 = |sc|::resolve_scoped_type(resolved, typed, prepared, @$scope, |sc|::expr_type_at(typed, slot));
                                 // Fast path: prepared folded constant for literal/const expressions.
                                 let expr_const: |prepared_side|::ConstValue = match slot < prepared.expr_const.length {
                                     true -> |prepared_side|::expr_const_get(prepared, slot),
@@ -1859,7 +1859,7 @@ public machine lower_scalar_term(
                                     |exprs|::ExpressionNode::Binary { expression as bin_expr } -> {
                                         let left_slot: u64 = |sc|::valid_expr_slot(tables, bin_expr.left, scope.generation);
                                         let left_type: u32 = match left_slot != 4294967295u64 {
-                                            true -> |sc|::expr_type_at(typed, left_slot),
+                                            true -> |sc|::resolve_scoped_type(resolved, typed, prepared, @$scope, |sc|::expr_type_at(typed, left_slot)),
                                             false -> expr_type
                                         };
                                         let op_kind: u8 = scalar_binary_kind(bin_expr.operator, bin_expr.policy, |sc|::is_bool_type(@typed.pool, left_type));
@@ -2709,7 +2709,7 @@ public machine lower_integer_math_term(
                         match slot == 4294967295u64 {
                             true -> math_err(|sc|::SYM_LOWER_ERR_INVALID_HANDLE),
                             false -> {
-                                let expr_type: u32 = |sc|::expr_type_at(typed, slot);
+                                let expr_type: u32 = |sc|::resolve_scoped_type(resolved, typed, prepared, @$scope, |sc|::expr_type_at(typed, slot));
                                 let expr_const: |prepared_side|::ConstValue = match slot < prepared.expr_const.length {
                                     true -> |prepared_side|::expr_const_get(prepared, slot),
                                     false -> |prepared_side|::const_none()
@@ -2857,7 +2857,14 @@ public machine lower_integer_math_term(
                                                         let arg_handle: |reloc|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, arg_idx);
                                                         let arg_slot: u64 = |sc|::valid_expr_slot(tables, arg_handle, scope.generation);
                                                         let arg_type: u32 = match arg_slot != 4294967295u64 {
-                                                            true -> |sc|::expr_type_at(typed, arg_slot),
+                                                            true ->
+                                                                |sc|::resolve_scoped_type(
+                                                                    resolved,
+                                                                    typed,
+                                                                    prepared,
+                                                                    @$scope,
+                                                                    |sc|::expr_type_at(typed, arg_slot)
+                                                                ),
                                                             false -> |typed_side|::TYPE_NONE
                                                         };
                                                         // Fail closed if `embed(...)` receives a non-integer operand!

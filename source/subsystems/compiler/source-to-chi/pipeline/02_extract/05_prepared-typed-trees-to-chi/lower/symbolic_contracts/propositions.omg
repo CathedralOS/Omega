@@ -2623,8 +2623,8 @@ machine lower_comparison_proposition_flat(
     let outcome: PropLowerResult = match left_slot == 4294967295u64 || right_slot == 4294967295u64 {
         true -> prop_err(|sc|::SYM_LOWER_ERR_INVALID_HANDLE),
         false -> {
-            let left_type: u32 = |sc|::expr_type_at(typed, left_slot);
-            let right_type: u32 = |sc|::expr_type_at(typed, right_slot);
+            let left_type: u32 = |sc|::resolve_scoped_type(resolved, typed, prepared, @$scope, |sc|::expr_type_at(typed, left_slot));
+            let right_type: u32 = |sc|::resolve_scoped_type(resolved, typed, prepared, @$scope, |sc|::expr_type_at(typed, right_slot));
             let is_math_cmp: bool8 = |sc|::is_math_integer_type(@typed.pool, left_type) || |sc|::is_math_integer_type(@typed.pool, right_type)
                 || expr_uses_embed(tables, resolved, left_slot) || expr_uses_embed(tables, resolved, right_slot);
             let is_float_cmp: bool8 = !is_math_cmp && (|sc|::is_float_type(@typed.pool, left_type) || |sc|::is_float_type(@typed.pool, right_type));
@@ -4194,7 +4194,7 @@ public machine lower_proposition(
                                             false -> 0u64
                                         };
                                         let expr_sym_u64: u64 = |sc|::expr_symbol_at(resolved, slot) as u64;
-                                        let call_expr_type: u32 = |sc|::expr_type_at(typed, slot);
+                                        let call_expr_type: u32 = |sc|::resolve_scoped_type(resolved, typed, prepared, @$scope, |sc|::expr_type_at(typed, slot));
                                         let is_math_sort: bool8 = |typed_side|::type_kind(@typed.pool, call_expr_type) == |typed_side|::TY_KIND_MATHEMATICAL_SORT;
                                         let targets_identity: bool8 = first_core != 0u64 && identity_ord.found && (call_target_u64 == identity_sym
                                             || expr_sym_u64 == identity_sym);
@@ -8569,7 +8569,10 @@ machine eval_projection_nat_expr(
                         };
                         let rec_slot: u64 = (rec_sym as u64) -| 1u64;
                         let field_sym: u32 = |sc|::expr_symbol_at(resolved, arg_slot);
-                        let field_ty: u32 = |sc|::unwrap_policy_type(@typed.pool, |sc|::expr_type_at(typed, arg_slot));
+                        let field_ty: u32 = |sc|::unwrap_policy_type(
+                            @typed.pool,
+                            |sc|::resolve_scoped_type(resolved, typed, prepared, scope, |sc|::expr_type_at(typed, arg_slot))
+                        );
                         let subj_slot: u64 = |sc|::valid_expr_slot(tables, subj_target, scope.generation);
                         let subj_sym: u32 = match subj_slot != 4294967295u64 {
                             true -> |sc|::expr_symbol_at(resolved, subj_slot),
@@ -9014,11 +9017,11 @@ machine eval_content_projection_leaf(
                                 _ -> {
                                     let target_slot: u64 = |sc|::valid_expr_slot(tables, subj_target, scope.generation);
                                     let raw_subj_ty: u32 = match target_slot != 4294967295u64 {
-                                        true -> |sc|::expr_type_at(typed, target_slot),
+                                        true -> |sc|::resolve_scoped_type(resolved, typed, prepared, scope, |sc|::expr_type_at(typed, target_slot)),
                                         false -> |typed_side|::TYPE_NONE
                                     };
                                     let fallback_ref_ty: u32 = match raw_subj_ty == |typed_side|::TYPE_NONE && after_old_slot != 4294967295u64 {
-                                        true -> |sc|::expr_type_at(typed, after_old_slot),
+                                        true -> |sc|::resolve_scoped_type(resolved, typed, prepared, scope, |sc|::expr_type_at(typed, after_old_slot)),
                                         false -> raw_subj_ty
                                     };
                                     let unwrapped_subj_ty: u32 = match |typed_side|::type_kind(@typed.pool, fallback_ref_ty) == |typed_side|::TY_KIND_REFERENCE {
