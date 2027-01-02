@@ -1,4 +1,5 @@
 use {omega}/build/dependency.omg;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 use {system}/virtual_memory/virtual_memory.omg;
 use source_to_native_test.omg as tests;
 
@@ -7,8 +8,18 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "application_source_to_native" };
     let vm_reach: [BoundaryServiceReference; 1] = [Build::service::<|virtual_memory|::OsPageMemory>(builder)];
+    let wave_reach: [BoundaryServiceReference; 2] = [
+        Build::service::<|virtual_memory|::OsPageMemory>(builder),
+        Build::service::<|core_wait|::WaitWake>(builder)
+    ];
     let system_dependency: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     _ = |dependency|::add(builder, system_dependency, @vm_reach[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../native_team" }), @wave_reach[..]);
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/psi-to-code/driver/canonical_native_pipeline" }),
+        @vm_reach[..]
+    );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/publication" }));
     let facade_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/facade" });
     _ = |dependency|::add(builder, facade_dependency, @vm_reach[..]);

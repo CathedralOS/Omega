@@ -39,6 +39,8 @@ machine build(
         Build::service::<|core_wait|::WaitWake>(builder)
     ];
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "project_build/wave_team" }), @wave_services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "project_build/parse_team" }), @wave_services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "project_build/native_team" }), @wave_services[..]);
     _ = Build::dependency(
         builder,
         |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/inputs/declarations/build-declarations-and-library" })
@@ -144,8 +146,7 @@ machine build(
         |dependency|::from_source(Source::Path { location: "../subsystems/compiler/source-to-chi/driver/compile_product/policy/product_declarations" })
     );
     let source_to_native_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "project_build/source_to_native" });
-    let source_to_native_reach: [BoundaryServiceReference; 1] = [Build::service::<|virtual_memory|::OsPageMemory>(builder)];
-    _ = |dependency|::add(builder, source_to_native_dependency, @source_to_native_reach[..]);
+    _ = |dependency|::add(builder, source_to_native_dependency, @wave_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/psi/semantics/work" }));
     let interpreter_reach: [BoundaryServiceReference; 1] = [Build::service::<|virtual_memory|::OsPageMemory>(builder)];
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../subsystems/interpreter/host/filesystem" }), @interpreter_reach[..]);

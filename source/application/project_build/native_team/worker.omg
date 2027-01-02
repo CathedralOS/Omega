@@ -1,0 +1,142 @@
+use {canonical_native_pipeline}/canonical_native_pipeline.omg as pipeline;
+use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+use {native_machine_forms}/entry.omg as publication;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg as memory;
+
+// Private reusable per-worker scratch, output arena, and compiled slot array.
+// Each OS thread owns its own `Worker` exclusively so zero mutable state is
+// shared across cores during strip compilation.
+public data Worker [linear] {
+    scratch: |pipeline|::NativeStripWorkerScratch;
+    arena: |pipeline|::NativeStripOutputArena;
+    slots: |dynamic_buffer|::DynamicBuffer<|pipeline|::CompiledFunctionSlot>;
+}
+
+public data Allocation {
+    case Failed;
+    case Ready(worker: Worker);
+}
+
+public machine create(
+    plan: @|pipeline|::NativeStripPlan,
+    slot_capacity: u64
+) -> Allocation
+    reaches |memory|::OsPageMemory
+{
+    let initial_slots: u64 = match slot_capacity == 0u64 {
+        true -> 1u64,
+        false -> slot_capacity
+    };
+    let result: Allocation = match |pipeline|::create_native_strip_worker_scratch(plan) {
+        |pipeline|::NativeStripWorkerScratchOutcome::Failed { .. } -> Allocation::Failed,
+        |pipeline|::NativeStripWorkerScratchOutcome::Ready { scratch } ->
+            match |pipeline|::create_native_strip_output_arena() {
+                |pipeline|::NativeStripOutputArenaOutcome::Failed -> {
+                    |pipeline|::release_native_strip_worker_scratch(move scratch);
+                    Allocation::Failed
+                },
+                |pipeline|::NativeStripOutputArenaOutcome::Ready { arena } ->
+                    match |dynamic_buffer|::allocate_zeroed::<|pipeline|::CompiledFunctionSlot>(initial_slots) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |pipeline|::release_native_strip_output_arena(move arena);
+                            |pipeline|::release_native_strip_worker_scratch(move scratch);
+                            Allocation::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as slots } ->
+                            Allocation::Ready {
+                                worker: Worker { scratch: move scratch, arena: move arena, slots: move slots }
+                            }
+                    }
+            }
+    };
+    move result
+}
+
+public machine release(
+    worker: Worker
+)
+    reaches |memory|::OsPageMemory
+{
+    let { scratch, arena, slots } = move worker;
+    |dynamic_buffer|::release::<|pipeline|::CompiledFunctionSlot>(move slots);
+    |pipeline|::release_native_strip_output_arena(move arena);
+    |pipeline|::release_native_strip_worker_scratch(move scratch);
+}
+
+// Per-thread work descriptor passed exclusively across `ThreadStart::spawn_exclusive`.
+public data StripWorkerSlot<'wave> {
+    plan: @'wave |pipeline|::NativeStripPlan;
+    literal_bytes: @'wave [u8];
+    input: @'wave |abstract_ir|::AdmittedNativeInputProgram;
+    import_entries: @'wave [|publication|::ExternalImportEntry];
+    import_names: @'wave [u8];
+    import_params: @'wave [u8];
+    admitted_types: @'wave [u8];
+    admitted_bindings: @'wave [|abstract_ir|::ScalarBinding];
+    admitted_arguments: @'wave [u32];
+    admitted_evidence_index: @'wave [u32];
+    admitted_evidence_rows: @'wave [|abstract_ir|::IntegerEvidence];
+    admitted_functions: @'wave [|abstract_ir|::AdmittedFunctionInput];
+    admitted_blocks: @'wave [|abstract_ir|::AdmittedBlockInput];
+    admitted_operations: @'wave [|abstract_ir|::AdmittedOpInput];
+    worker: @'wave mutable Worker;
+    first_fn: u64;
+    end_fn: u64;
+    result: |pipeline|::NativeStripResult;
+}
+
+public machine empty_strip_result(
+) -> |pipeline|::NativeStripResult {
+    |pipeline|::NativeStripResult { .. }
+}
+
+public machine run_strip_worker(
+    slot: @mutable StripWorkerSlot
+)
+    reaches |memory|::OsPageMemory
+{
+    let count: u64 = match slot.first_fn <= slot.end_fn {
+        true -> slot.end_fn - slot.first_fn,
+        false -> 0u64
+    };
+    let grown_ok: bool8 = match count == 0u64 {
+        true -> true,
+        false -> |dynamic_buffer|::ensure_len_zeroed_in_place::<|pipeline|::CompiledFunctionSlot>(@mutable slot.worker.slots, count)
+    };
+    slot.result = match !grown_ok {
+        true ->
+            |pipeline|::NativeStripResult {
+                ok: false,
+                failed_stage: |pipeline|::STAGE_EMIT,
+                status_code: |pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
+                refusal_site: slot.first_fn,
+                compiled_functions: 0u64,
+                totals: |pipeline|::NativeStripTotals { .. }
+            },
+        false -> {
+            let slot_slice: @mutable [|pipeline|::CompiledFunctionSlot] = |dynamic_buffer|::as_mut_slice::<|pipeline|::CompiledFunctionSlot>(@mutable slot.worker.slots);
+            |pipeline|::compile_native_strip(
+                slot.plan,
+                slot.literal_bytes,
+                slot.input,
+                slot.import_entries,
+                slot.import_names,
+                slot.import_params,
+                slot.admitted_types,
+                slot.admitted_bindings,
+                slot.admitted_arguments,
+                slot.admitted_evidence_index,
+                slot.admitted_evidence_rows,
+                slot.admitted_functions,
+                slot.admitted_blocks,
+                slot.admitted_operations,
+                @mutable slot.worker.scratch,
+                slot.first_fn,
+                slot.end_fn,
+                slot_slice,
+                @mutable slot.worker.arena
+            )
+        }
+    };
+}
