@@ -244,6 +244,7 @@ public machine begin_local_bindings(
 )
     reaches |virtual_memory|::OsPageMemory
 {
+    _ = |arenas_mod|::trim_per_machine_high_water(arenas);
     |dynamic_buffer|::clear::<|projection|::Place>(@mutable arenas.local_places);
     |dynamic_buffer|::clear::<u64>(@mutable arenas.local_val);
     |dynamic_buffer|::clear::<u16>(@mutable arenas.local_types);

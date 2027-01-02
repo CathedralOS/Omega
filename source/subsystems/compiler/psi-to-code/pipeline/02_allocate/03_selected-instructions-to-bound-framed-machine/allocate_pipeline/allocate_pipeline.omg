@@ -10449,7 +10449,7 @@ machine allocate_with_session(
                                                     },
                                                     false -> {}
                                                 };
-                                                let vec_res: |vec128_alloc|::Vec128AllocationResult = |vec128_alloc|::allocate_vec128_for_function(
+                                                let vec_res: |vec128_alloc|::Vec128AllocationResult = |vec128_alloc|::allocate_vec128_for_function_pooled(
                                                     source,
                                                     selected_abi,
                                                     function,
@@ -10460,7 +10460,8 @@ machine allocate_with_session(
                                                     dimensions.registers,
                                                     b_defined,
                                                     b_assigned_preg,
-                                                    b_assigned_spill
+                                                    b_assigned_spill,
+                                                    @mutable calls.page_pool
                                                 );
                                                 let block_result: AllocStepResult = match {
                                                     vec_res.status != |bound_ir|::ALLOC_OK -> AllocStepResult { status: vec_res.status, site: vec_res.site },

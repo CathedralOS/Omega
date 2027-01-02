@@ -3,6 +3,7 @@ use solver/exact_home_solver.omg as solver;
 use solver/recolor.omg;
 use production.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/page_run_pool.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 public trait SolverStorageTests {
@@ -237,4 +238,98 @@ public machine test_place_homes_scales_beyond_legacy_domain_and_copy_limits()
     |dynamic_buffer|::release::<|solver|::SolverEdge>(move interf_buf);
     |dynamic_buffer|::release::<u64>(move masks_buf);
     check(valid_homes && rejected);
+}
+
+public machine test_pooled_solver_and_place_homes_reuse_and_drain_twins()
+    satisfies SolverStorageTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable pool: |page_run_pool|::PageRunPool = |page_run_pool|::create(4194304u64);
+    let views: [|solver|::ViewSpec; 4] = [
+        |solver|::ViewSpec { read_mask: 1u64, write_mask: 1u64, saved_mask: 0u64 },
+        |solver|::ViewSpec { read_mask: 2u64, write_mask: 2u64, saved_mask: 0u64 },
+        |solver|::ViewSpec { read_mask: 4u64, write_mask: 4u64, saved_mask: 0u64 },
+        |solver|::ViewSpec { read_mask: 8u64, write_mask: 8u64, saved_mask: 0u64 }
+    ];
+    let masks: [u64; 4] = [15u64, 15u64, 15u64, 15u64];
+    let interf: [|solver|::SolverEdge; 3] = [
+        |solver|::SolverEdge { left_domain: 0u64, right_domain: 1u64 },
+        |solver|::SolverEdge { left_domain: 1u64, right_domain: 2u64 },
+        |solver|::SolverEdge { left_domain: 2u64, right_domain: 3u64 }
+    ];
+    let no_early: [|solver|::SolverEdge; 0] = [];
+    let copies: [|solver|::SolverEdge; 1] = [|solver|::SolverEdge { left_domain: 0u64, right_domain: 2u64 }];
+    mutable homes_first: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable homes_second: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+
+    // Positive twin 1: repeated `place_homes_pooled` reuses pooled page runs.
+    let ok_first: bool8 = |production|::place_homes_pooled(
+        @views[..],
+        @masks[..],
+        @interf[..],
+        @no_early[..],
+        @copies[..],
+        false,
+        @mutable homes_first[..],
+        @mutable pool
+    );
+    let ok_second: bool8 = |production|::place_homes_pooled(
+        @views[..],
+        @masks[..],
+        @interf[..],
+        @no_early[..],
+        @copies[..],
+        false,
+        @mutable homes_second[..],
+        @mutable pool
+    );
+    let st_after_place: |page_run_pool|::PoolStats = |page_run_pool|::stats(@pool);
+    check(ok_first && ok_second && homes_first[0] == homes_second[0] && homes_first[1] == homes_second[1]);
+    check(st_after_place.recycled > 0u64 && st_after_place.hits > 0u64 && st_after_place.pooled_bytes <= 4194304u64);
+
+    // Positive twin 2: pooled `SolverProblem` lifecycle + `solve_prepared_homes_pooled`.
+    let prob_ok: bool8 = match |solver|::create_solver_problem_pooled(2u64, 2u64, 1u64, 0u64, 0u64, @mutable pool) {
+        |solver|::SolverProblemOutcome::Failed -> false,
+        |solver|::SolverProblemOutcome::Ready { storage as raw_prob } -> {
+            mutable prob: |solver|::SolverProblem = move raw_prob;
+            |inputs|::update_view(@mutable prob, 0u64, 1u64, 1u64, 0u64);
+            |inputs|::update_view(@mutable prob, 1u64, 2u64, 2u64, 0u64);
+            |inputs|::put::<u64>(@mutable prob.domain_masks, 0u64, 3u64);
+            |inputs|::put::<u64>(@mutable prob.domain_masks, 1u64, 3u64);
+            |inputs|::put::<|solver|::SolverEdge>(@mutable prob.interference, 0u64, |solver|::SolverEdge { left_domain: 0u64, right_domain: 1u64 });
+            mutable ws: |solver|::ExactSolverWorkspace;
+            let sol: |solver|::SolveResult = |production|::solve_prepared_homes_pooled(@prob, |solver|::DEFAULT_MAX_TRIALS, @mutable ws, @mutable pool);
+            |solver|::release_solver_problem_pooled(move prob, @mutable pool);
+            sol.has_optimum && ws.assigned_homes[0] != ws.assigned_homes[1]
+        }
+    };
+    check(prob_ok);
+
+    // Negative twins: invalid domain_count (> SEARCH_DOMAINS) and mismatched homes slice fail closed.
+    let bad_prob_rejected: bool8 = match |solver|::create_solver_problem_pooled(|solver|::SEARCH_DOMAINS + 1u64, 2u64, 0u64, 0u64, 0u64, @mutable pool) {
+        |solver|::SolverProblemOutcome::Failed -> true,
+        |solver|::SolverProblemOutcome::Ready { storage as unexpected } -> {
+            |solver|::release_solver_problem_pooled(move unexpected, @mutable pool);
+            false
+        }
+    };
+    mutable short_homes: [u64; 2] = [0u64, 0u64];
+    let bad_place_rejected: bool8 = !|production|::place_homes_pooled(
+        @views[..],
+        @masks[..],
+        @interf[..],
+        @no_early[..],
+        @copies[..],
+        false,
+        @mutable short_homes[..],
+        @mutable pool
+    );
+    check(bad_prob_rejected && bad_place_rejected);
+
+    // Drain resets pooled occupancy to 0 cleanly.
+    |page_run_pool|::drain(@mutable pool);
+    let st_drained: |page_run_pool|::PoolStats = |page_run_pool|::stats(@pool);
+    check(st_drained.pooled_bytes == 0u64 && st_drained.pooled_runs == 0u64);
+    |page_run_pool|::release(move pool);
 }

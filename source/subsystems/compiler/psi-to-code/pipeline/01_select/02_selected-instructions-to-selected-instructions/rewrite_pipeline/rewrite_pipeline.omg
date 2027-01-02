@@ -5839,6 +5839,68 @@ public machine alloc_rewrite_buffers(
     outcome
 }
 
+public const REWRITE_HIGH_WATER_TRIM_BYTES: u64 = 65536u64;
+
+machine trim_rewrite_buffer_high_water<T [copy]>(
+    slot: @mutable |dynamic_buffer|::DynamicBuffer<T>
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    let cap: u64 = |dynamic_buffer|::capacity::<T>(@$slot);
+    let stride: u64 = size_of::<T>();
+    let exceeds: bool8 = cap > 0u64 && stride > 0u64 && cap > REWRITE_HIGH_WATER_TRIM_BYTES / stride;
+    let trimmed: u64 = match exceeds {
+        false -> 0u64,
+        true ->
+            match |dynamic_buffer|::allocate::<T>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> 0u64,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as empty } -> {
+                    let old: |dynamic_buffer|::DynamicBuffer<T> = move $slot;
+                    $slot = move empty;
+                    |dynamic_buffer|::release::<T>(move old);
+                    1u64
+                }
+            }
+    };
+    trimmed
+}
+
+// Releases any backing page run exceeding `REWRITE_HIGH_WATER_TRIM_BYTES` (64 KiB)
+// across `RewriteTables` and `AddressCseScratch`. Preserves the equal-length
+// invariant across all 16 register-indexed tables by clearing any untrimmed
+// sibling register tables to length 0 whenever at least one register table trims.
+public machine trim_rewrite_buffers_high_water(
+    bufs: @mutable RewriteBuffers
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    let reg_trimmed: u64 = trim_rewrite_buffer_high_water::<|ctrack|::VregTrack>(@mutable bufs.tables.values.tracks) +| trim_rewrite_buffer_high_water::<u16>(@mutable bufs.tables.values.dirty_virtual_registers) +| trim_rewrite_buffer_high_water::<u64>(@mutable bufs.tables.values.bv_expressions) +| trim_rewrite_buffer_high_water::<u64>(@mutable bufs.tables.values.bv_accesses) +| trim_rewrite_buffer_high_water::<u64>(@mutable bufs.tables.values.bv_defined) +| trim_rewrite_buffer_high_water::<bool8>(@mutable bufs.tables.uses.u_used) +| trim_rewrite_buffer_high_water::<u64>(@mutable bufs.tables.uses.u_head) +| trim_rewrite_buffer_high_water::<u16>(@mutable bufs.tables.uses.u_pend) +| trim_rewrite_buffer_high_water::<|available|::Definition>(@mutable bufs.tables.comparisons.a_defs) +| trim_rewrite_buffer_high_water::<u64>(@mutable bufs.tables.stores.dso_last) +| trim_rewrite_buffer_high_water::<u16>(@mutable bufs.tables.stores.dso_dirty) +| trim_rewrite_buffer_high_water::<bool8>(@mutable bufs.tables.stores.dso_is_dirty) +| trim_rewrite_buffer_high_water::<u8>(@mutable bufs.tables.counts.uc_instruction) +| trim_rewrite_buffer_high_water::<u8>(@mutable bufs.tables.counts.uc_term) +| trim_rewrite_buffer_high_water::<u16>(@mutable bufs.tables.counts.uc_dirty) +| trim_rewrite_buffer_high_water::<bool8>(@mutable bufs.tables.counts.uc_mark);
+    match reg_trimmed > 0u64 {
+        true -> {
+            |dynamic_buffer|::clear::<|ctrack|::VregTrack>(@mutable bufs.tables.values.tracks);
+            |dynamic_buffer|::clear::<u16>(@mutable bufs.tables.values.dirty_virtual_registers);
+            |dynamic_buffer|::clear::<u64>(@mutable bufs.tables.values.bv_expressions);
+            |dynamic_buffer|::clear::<u64>(@mutable bufs.tables.values.bv_accesses);
+            |dynamic_buffer|::clear::<u64>(@mutable bufs.tables.values.bv_defined);
+            |dynamic_buffer|::clear::<bool8>(@mutable bufs.tables.uses.u_used);
+            |dynamic_buffer|::clear::<u64>(@mutable bufs.tables.uses.u_head);
+            |dynamic_buffer|::clear::<u16>(@mutable bufs.tables.uses.u_pend);
+            |dynamic_buffer|::clear::<|available|::Definition>(@mutable bufs.tables.comparisons.a_defs);
+            |dynamic_buffer|::clear::<u64>(@mutable bufs.tables.stores.dso_last);
+            |dynamic_buffer|::clear::<u16>(@mutable bufs.tables.stores.dso_dirty);
+            |dynamic_buffer|::clear::<bool8>(@mutable bufs.tables.stores.dso_is_dirty);
+            |dynamic_buffer|::clear::<u8>(@mutable bufs.tables.counts.uc_instruction);
+            |dynamic_buffer|::clear::<u8>(@mutable bufs.tables.counts.uc_term);
+            |dynamic_buffer|::clear::<u16>(@mutable bufs.tables.counts.uc_dirty);
+            |dynamic_buffer|::clear::<bool8>(@mutable bufs.tables.counts.uc_mark);
+        },
+        false -> {}
+    };
+    let span_trimmed: u64 = trim_rewrite_buffer_high_water::<u64>(@mutable bufs.tables.values.bv_previous) +| trim_rewrite_buffer_high_water::<|operands|::Definition>(@mutable bufs.tables.uses.u_defs) +| trim_rewrite_buffer_high_water::<|available|::ConstantFlags>(@mutable bufs.tables.comparisons.incoming) +| trim_rewrite_buffer_high_water::<bool8>(@mutable bufs.tables.comparisons.a_reached) +| trim_rewrite_buffer_high_water::<|available|::Condition>(@mutable bufs.tables.comparisons.a_input) +| trim_rewrite_buffer_high_water::<u32>(@mutable bufs.tables.comparisons.a_queue) +| trim_rewrite_buffer_high_water::<|flags|::Block>(@mutable bufs.tables.flags.f_blocks) +| trim_rewrite_buffer_high_water::<u64>(@mutable bufs.tables.flags.f_prev) +| trim_rewrite_buffer_high_water::<u32>(@mutable bufs.tables.flags.f_queue) +| trim_rewrite_buffer_high_water::<|reachability|::BlockSuccessorSpan>(@mutable bufs.tables.flow.succ_spans) +| trim_rewrite_buffer_high_water::<u32>(@mutable bufs.tables.flow.succ_targets) +| trim_rewrite_buffer_high_water::<bool8>(@mutable bufs.tables.flow.fw_reach) +| trim_rewrite_buffer_high_water::<u32>(@mutable bufs.tables.flow.fw_work) +| trim_rewrite_buffer_high_water::<|jumps|::Route>(@mutable bufs.tables.flow.fw_routes) +| trim_rewrite_buffer_high_water::<bool8>(@mutable bufs.tables.flow.fw_threaded);
+    let cse_trimmed: u64 = |addr_cse_pass|::trim_address_cse_scratch_high_water(@mutable bufs.addr_cse);
+    reg_trimmed +| span_trimmed +| cse_trimmed
+}
+
 public machine release_rewrite_buffers(
     bufs: RewriteBuffers
 )
@@ -5991,6 +6053,7 @@ public machine rewrite_with_buffers(
                 }
             }
     };
+    _ = trim_rewrite_buffers_high_water(bufs);
     status
 }
 

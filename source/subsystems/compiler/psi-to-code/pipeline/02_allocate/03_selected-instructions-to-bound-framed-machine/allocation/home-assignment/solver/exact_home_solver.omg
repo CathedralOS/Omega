@@ -5,6 +5,7 @@
 // and unavoidable copy-break accounting.
 
 use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/page_run_pool.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 // solver.rs bounds exponential search at 128 domains. Two words hold
@@ -47,6 +48,20 @@ public data SolverProblemOutcome {
     case Ready(storage: SolverProblem);
 }
 
+public machine release_solver_problem_pooled(
+    storage: SolverProblem,
+    pool: @mutable |page_run_pool|::PageRunPool
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let SolverProblem { views, domain_masks, interference, early, copies, .. } = move storage;
+    |page_run_pool|::recycle_dynamic_buffer::<SolverEdge>(pool, move copies);
+    |page_run_pool|::recycle_dynamic_buffer::<SolverEdge>(pool, move early);
+    |page_run_pool|::recycle_dynamic_buffer::<SolverEdge>(pool, move interference);
+    |page_run_pool|::recycle_dynamic_buffer::<u64>(pool, move domain_masks);
+    |page_run_pool|::recycle_dynamic_buffer::<ViewSpec>(pool, move views);
+}
+
 public machine release_solver_problem(
     storage: SolverProblem
 )
@@ -60,12 +75,13 @@ public machine release_solver_problem(
     |dynamic_buffer|::release::<ViewSpec>(move views);
 }
 
-public machine create_solver_problem(
+public machine create_solver_problem_pooled(
     domain_count: u64,
     view_count: u64,
     interference_count: u64,
     early_count: u64,
-    copy_count: u64
+    copy_count: u64,
+    pool: @mutable |page_run_pool|::PageRunPool
 ) -> SolverProblemOutcome
     reaches |virtual_memory|::OsPageMemory
 {
@@ -74,38 +90,38 @@ public machine create_solver_problem(
     let outcome: SolverProblemOutcome = match domain_count <= SEARCH_DOMAINS && (domain_count == 0u64 || word_count / domain_count == stride) {
         false -> SolverProblemOutcome::Failed,
         true ->
-            match |dynamic_buffer|::allocate_zeroed::<ViewSpec>(view_count) {
+            match |page_run_pool|::acquire_dynamic_buffer_zeroed::<ViewSpec>(pool, view_count) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     SolverProblemOutcome::Failed
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as views } ->
-                    match |dynamic_buffer|::allocate_zeroed::<u64>(word_count) {
+                    match |page_run_pool|::acquire_dynamic_buffer_zeroed::<u64>(pool, word_count) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
-                            |dynamic_buffer|::release::<ViewSpec>(move views);
+                            |page_run_pool|::recycle_dynamic_buffer::<ViewSpec>(pool, move views);
                             SolverProblemOutcome::Failed
                         },
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as domain_masks } ->
-                            match |dynamic_buffer|::allocate_zeroed::<SolverEdge>(interference_count) {
+                            match |page_run_pool|::acquire_dynamic_buffer_zeroed::<SolverEdge>(pool, interference_count) {
                                 |dynamic_buffer|::CreateOutcome::Failed -> {
-                                    |dynamic_buffer|::release::<u64>(move domain_masks);
-                                    |dynamic_buffer|::release::<ViewSpec>(move views);
+                                    |page_run_pool|::recycle_dynamic_buffer::<u64>(pool, move domain_masks);
+                                    |page_run_pool|::recycle_dynamic_buffer::<ViewSpec>(pool, move views);
                                     SolverProblemOutcome::Failed
                                 },
                                 |dynamic_buffer|::CreateOutcome::Ok { buffer as interference } ->
-                                    match |dynamic_buffer|::allocate_zeroed::<SolverEdge>(early_count) {
+                                    match |page_run_pool|::acquire_dynamic_buffer_zeroed::<SolverEdge>(pool, early_count) {
                                         |dynamic_buffer|::CreateOutcome::Failed -> {
-                                            |dynamic_buffer|::release::<SolverEdge>(move interference);
-                                            |dynamic_buffer|::release::<u64>(move domain_masks);
-                                            |dynamic_buffer|::release::<ViewSpec>(move views);
+                                            |page_run_pool|::recycle_dynamic_buffer::<SolverEdge>(pool, move interference);
+                                            |page_run_pool|::recycle_dynamic_buffer::<u64>(pool, move domain_masks);
+                                            |page_run_pool|::recycle_dynamic_buffer::<ViewSpec>(pool, move views);
                                             SolverProblemOutcome::Failed
                                         },
                                         |dynamic_buffer|::CreateOutcome::Ok { buffer as early } ->
-                                            match |dynamic_buffer|::allocate_zeroed::<SolverEdge>(copy_count) {
+                                            match |page_run_pool|::acquire_dynamic_buffer_zeroed::<SolverEdge>(pool, copy_count) {
                                                 |dynamic_buffer|::CreateOutcome::Failed -> {
-                                                    |dynamic_buffer|::release::<SolverEdge>(move early);
-                                                    |dynamic_buffer|::release::<SolverEdge>(move interference);
-                                                    |dynamic_buffer|::release::<u64>(move domain_masks);
-                                                    |dynamic_buffer|::release::<ViewSpec>(move views);
+                                                    |page_run_pool|::recycle_dynamic_buffer::<SolverEdge>(pool, move early);
+                                                    |page_run_pool|::recycle_dynamic_buffer::<SolverEdge>(pool, move interference);
+                                                    |page_run_pool|::recycle_dynamic_buffer::<u64>(pool, move domain_masks);
+                                                    |page_run_pool|::recycle_dynamic_buffer::<ViewSpec>(pool, move views);
                                                     SolverProblemOutcome::Failed
                                                 },
                                                 |dynamic_buffer|::CreateOutcome::Ok { buffer as copies } ->
@@ -128,6 +144,21 @@ public machine create_solver_problem(
                     }
             }
     };
+    outcome
+}
+
+public machine create_solver_problem(
+    domain_count: u64,
+    view_count: u64,
+    interference_count: u64,
+    early_count: u64,
+    copy_count: u64
+) -> SolverProblemOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable zero_pool: |page_run_pool|::PageRunPool = |page_run_pool|::create(0u64);
+    let outcome: SolverProblemOutcome = create_solver_problem_pooled(domain_count, view_count, interference_count, early_count, copy_count, @mutable zero_pool);
+    |page_run_pool|::release(move zero_pool);
     outcome
 }
 
@@ -1633,10 +1664,11 @@ machine branch_and_bound_loop(
 
 // The search budget bounds the DFS stack, independently of the number
 // of views per domain or the multiplicity of weighted copy edges.
-public machine solve_exact_homes(
+public machine solve_exact_homes_pooled(
     problem: @SolverProblem,
     max_trials: u64,
-    workspace: @mutable ExactSolverWorkspace
+    workspace: @mutable ExactSolverWorkspace,
+    pool: @mutable |page_run_pool|::PageRunPool
 ) -> SolveResult
     reaches |virtual_memory|::OsPageMemory
 {
@@ -1645,13 +1677,13 @@ public machine solve_exact_homes(
     let outcome: SolveResult = match problem.domain_count <= SEARCH_DOMAINS && problem_is_valid(problem) && (problem.domain_count == 0u64 || needed / problem.domain_count == problem.views.length) {
         false -> unsupported,
         true ->
-            match |dynamic_buffer|::allocate_zeroed::<u64>(needed) {
+            match |page_run_pool|::acquire_dynamic_buffer_zeroed::<u64>(pool, needed) {
                 |dynamic_buffer|::CreateOutcome::Failed -> unsupported,
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_candidates } -> {
                     mutable candidates: |dynamic_buffer|::DynamicBuffer<u64> = move raw_candidates;
-                    match |dynamic_buffer|::allocate_zeroed::<u64>(problem.copies_len) {
+                    match |page_run_pool|::acquire_dynamic_buffer_zeroed::<u64>(pool, problem.copies_len) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
-                            |dynamic_buffer|::release::<u64>(move candidates);
+                            |page_run_pool|::recycle_dynamic_buffer::<u64>(pool, move candidates);
                             unsupported
                         },
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_peers } -> {
@@ -1663,14 +1695,27 @@ public machine solve_exact_homes(
                                 |dynamic_buffer|::as_mut_slice::<u64>(@mutable candidates),
                                 |dynamic_buffer|::as_mut_slice::<u64>(@mutable peers)
                             );
-                            |dynamic_buffer|::release::<u64>(move peers);
-                            |dynamic_buffer|::release::<u64>(move candidates);
+                            |page_run_pool|::recycle_dynamic_buffer::<u64>(pool, move peers);
+                            |page_run_pool|::recycle_dynamic_buffer::<u64>(pool, move candidates);
                             result
                         }
                     }
                 }
             }
     };
+    outcome
+}
+
+public machine solve_exact_homes(
+    problem: @SolverProblem,
+    max_trials: u64,
+    workspace: @mutable ExactSolverWorkspace
+) -> SolveResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable zero_pool: |page_run_pool|::PageRunPool = |page_run_pool|::create(0u64);
+    let outcome: SolveResult = solve_exact_homes_pooled(problem, max_trials, workspace, @mutable zero_pool);
+    |page_run_pool|::release(move zero_pool);
     outcome
 }
 
