@@ -1333,6 +1333,9 @@ pub(super) fn lower<'syntax>(
                     .any(|(kind, _)| *kind == CapabilityContractKind::Ensures)
             })
         {
+            if quotient_induct::contains_quotient(context, symbol) {
+                return Ok(true);
+            }
             context.structural_laws.push((machine, owner, id, symbol));
             return Ok(true);
         }
