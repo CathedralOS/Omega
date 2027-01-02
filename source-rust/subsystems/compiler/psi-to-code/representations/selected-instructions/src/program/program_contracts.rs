@@ -34,6 +34,8 @@ pub struct SelectedProgramContracts {
     allow_auto_vectorization: bool,
     x86_deployment_features: target::X86FeatureSet,
     x86_disabled_features: target::X86FeatureSet,
+    aarch64_features: target::Aarch64FeatureSet,
+    aarch64_disabled_features: target::Aarch64FeatureSet,
     microarch_profile: Option<target::MicroarchProfile>,
     pgo_profile: optimization_core::PgoProfile,
     proved_value_ranges: operation_evidence::value_ranges::ProvedValueRanges,
@@ -159,6 +161,8 @@ impl SelectedProgramContracts {
             allow_auto_vectorization: false,
             x86_deployment_features: target::X86FeatureSet::EMPTY,
             x86_disabled_features: target::X86FeatureSet::EMPTY,
+            aarch64_features: target::Aarch64FeatureSet::EMPTY,
+            aarch64_disabled_features: target::Aarch64FeatureSet::EMPTY,
             microarch_profile: None,
             pgo_profile: optimization_core::PgoProfile::empty(),
             proved_value_ranges: operation_evidence::value_ranges::ProvedValueRanges::empty(),
@@ -378,6 +382,8 @@ impl SelectedProgramContracts {
         updated.allow_auto_vectorization = self.allow_auto_vectorization;
         updated.x86_deployment_features = self.x86_deployment_features;
         updated.x86_disabled_features = self.x86_disabled_features;
+        updated.aarch64_features = self.aarch64_features;
+        updated.aarch64_disabled_features = self.aarch64_disabled_features;
         updated.microarch_profile = self.microarch_profile;
         updated.pgo_profile = self.pgo_profile.clone();
         updated.proved_value_ranges = self.proved_value_ranges.clone();
@@ -509,6 +515,27 @@ impl SelectedProgramContracts {
         self.x86_disabled_features
     }
 
+    pub const fn with_aarch64_features(mut self, features: target::Aarch64FeatureSet) -> Self {
+        self.aarch64_features = features;
+        self
+    }
+
+    pub const fn aarch64_features(&self) -> target::Aarch64FeatureSet {
+        self.aarch64_features
+    }
+
+    pub const fn with_aarch64_disabled_features(
+        mut self,
+        features: target::Aarch64FeatureSet,
+    ) -> Self {
+        self.aarch64_disabled_features = features;
+        self
+    }
+
+    pub const fn aarch64_disabled_features(&self) -> target::Aarch64FeatureSet {
+        self.aarch64_disabled_features
+    }
+
     /// Effective per-target CPU feature policies combining baseline, guaranteed
     /// deployment features, and explicitly disabled features.
     pub fn x86_feature_policies(
@@ -633,6 +660,14 @@ impl SelectedProgramContracts {
         }
         digest.byte(0xff);
         for feature in self.x86_disabled_features.iter() {
+            digest.byte(feature.tag());
+        }
+        digest.byte(0xff);
+        for feature in self.aarch64_features.iter() {
+            digest.byte(feature.tag());
+        }
+        digest.byte(0xff);
+        for feature in self.aarch64_disabled_features.iter() {
             digest.byte(feature.tag());
         }
         match self.microarch_profile {

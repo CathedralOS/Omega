@@ -46,6 +46,7 @@ pub struct Aarch64FrameProtocolPlan {
     slots: Vec<Aarch64FrameSlot>,
     split_lower_bytes: u64, // Lower SP sub-allocation (0 if unsplit) keeping saves within 504 bytes.
     scratch: Option<u8>,    // IP0 (`x16`) or IP1 (`x17`) when a save offset exceeds 32760 bytes.
+    dit_save_offset_bytes: Option<u64>, // 8-byte aligned `sp`-relative slot saving incoming `PSTATE.DIT`.
 }
 
 impl Aarch64FrameProtocolPlan {
@@ -55,6 +56,31 @@ impl Aarch64FrameProtocolPlan {
 
     pub fn split_lower_bytes(&self) -> u64 {
         self.split_lower_bytes
+    }
+
+    pub fn dit_save_offset_bytes(&self) -> Option<u64> {
+        self.dit_save_offset_bytes
+    }
+
+    pub fn with_dit_save_offset(
+        mut self,
+        offset: Option<u64>,
+    ) -> Result<Self, Aarch64FrameProtocolError> {
+        if let Some(slot_offset) = offset {
+            let end = slot_offset
+                .checked_add(8)
+                .ok_or(Aarch64FrameProtocolError::OffsetOutOfRange)?;
+            if !slot_offset.is_multiple_of(8) || end > self.frame_size_bytes {
+                return Err(Aarch64FrameProtocolError::NonCanonicalSlots);
+            }
+            if self.slots.iter().any(|slot| {
+                slot_offset < slot.offset_bytes + slot.size_bytes && end > slot.offset_bytes
+            }) {
+                return Err(Aarch64FrameProtocolError::NonCanonicalSlots);
+            }
+        }
+        self.dit_save_offset_bytes = offset;
+        Ok(self)
     }
 }
 
@@ -79,6 +105,7 @@ pub fn plan_aapcs64_frame_protocol(
         slots: slots.to_vec(),
         split_lower_bytes,
         scratch,
+        dit_save_offset_bytes: None,
     })
 }
 

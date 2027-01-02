@@ -1636,6 +1636,7 @@ mod tests {
                 },
                 allocated_facts: Default::default(),
                 use_vex_xmm_saves: false,
+                aarch64_dit_save_offset_bytes: None,
             }]);
         let instruction = EditableInstruction {
             instruction: SelectedInstructionId(1),
@@ -2397,6 +2398,7 @@ mod tests {
                 },
                 allocated_facts: Default::default(),
                 use_vex_xmm_saves: false,
+                aarch64_dit_save_offset_bytes: None,
             }]);
         frame.post_allocation_machine =
             post_allocation_machine::PostAllocationMachinePlanHandle::of(&machine);

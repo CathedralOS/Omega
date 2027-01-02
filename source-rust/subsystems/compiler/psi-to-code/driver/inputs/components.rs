@@ -20,6 +20,8 @@ pub struct ComponentSourcePublication {
     pub optimizations: optimization_core::OptimizationSelections,
     pub x86_features: target::X86FeatureSet,
     pub x86_disabled_features: target::X86FeatureSet,
+    pub aarch64_features: target::Aarch64FeatureSet,
+    pub aarch64_disabled_features: target::Aarch64FeatureSet,
     pub x86_scalar_fma_provider: Option<target::AdmittedX86ScalarFmaProvider>,
     pub semantic_bindings: Arc<[build_providers::acceptance::AcceptedSemanticBinding]>,
 }
@@ -48,6 +50,8 @@ pub(crate) struct Supplier {
     pub optimizations: optimization_core::OptimizationSelections,
     pub x86_features: target::X86FeatureSet,
     pub x86_disabled_features: target::X86FeatureSet,
+    pub aarch64_features: target::Aarch64FeatureSet,
+    pub aarch64_disabled_features: target::Aarch64FeatureSet,
     pub x86_scalar_fma_provider: Option<target::AdmittedX86ScalarFmaProvider>,
 }
 
@@ -196,6 +200,8 @@ fn verify_publication(
         optimizations: component.optimizations,
         x86_features: component.x86_features,
         x86_disabled_features: component.x86_disabled_features,
+        aarch64_features: component.aarch64_features,
+        aarch64_disabled_features: component.aarch64_disabled_features,
         x86_scalar_fma_provider: component.x86_scalar_fma_provider,
     })
 }

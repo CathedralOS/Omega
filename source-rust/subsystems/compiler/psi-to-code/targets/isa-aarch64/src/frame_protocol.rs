@@ -59,6 +59,34 @@ pub fn encode_planned_aapcs64_frame_protocol(
     }
     if lower_bytes != 0 {
         append_frame_allocation(&mut prologue, &mut prologue_steps, lower_bytes, probe)?;
+    }
+    if let Some(dit_offset) = plan.dit_save_offset_bytes() {
+        let offset =
+            u32::try_from(dit_offset).map_err(|_| Aarch64FrameProtocolError::OffsetOutOfRange)?;
+        let enter_bytes = crate::encode_enter_dit_to_sp_displacement(offset)
+            .map_err(|_| Aarch64FrameProtocolError::OffsetOutOfRange)?;
+        let start = prologue.len();
+        prologue.extend_from_slice(&enter_bytes);
+        for word in 1..=(enter_bytes.len() / 4) {
+            record(
+                &mut prologue_steps,
+                &prologue[..start + 4 * word],
+                FrameProtocolEffect::Unchanged,
+            )?;
+        }
+        let restore_bytes = crate::encode_restore_dit_from_sp_displacement(offset)
+            .map_err(|_| Aarch64FrameProtocolError::OffsetOutOfRange)?;
+        let epi_start = epilogue.len();
+        epilogue.extend_from_slice(&restore_bytes);
+        for word in 1..=(restore_bytes.len() / 4) {
+            record(
+                &mut epilogue_steps,
+                &epilogue[..epi_start + 4 * word],
+                FrameProtocolEffect::Unchanged,
+            )?;
+        }
+    }
+    if lower_bytes != 0 {
         append_stack_adjust(&mut epilogue, &mut epilogue_steps, lower_bytes, false)?;
     }
     for transfer in transfers.iter().rev() {

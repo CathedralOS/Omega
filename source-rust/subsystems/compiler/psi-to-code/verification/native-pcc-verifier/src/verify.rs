@@ -2558,6 +2558,9 @@ fn verify_aarch64_function(
     let mut prologue_saved_gpr = 0u32;
     let mut prologue_saved_vec = 0u32;
     let mut prologue_probe_touches = 0u32;
+    // Compiler-emitted AArch64 DIT prologue state machine:
+    // 0 = no DIT prologue, 1 = `mrs x9, DIT`, 2 = `msr DIT, #1`, 3 = `sb` (synchronized).
+    let mut prologue_dit_stage = 0u8;
     let emitted_psi_ops = &mut scratch.emitted_psi_ops;
     emitted_psi_ops.clear();
     emitted_psi_ops.reserve(psi_summary.operations.len());
@@ -2565,8 +2568,15 @@ fn verify_aarch64_function(
     let mut epi_sp_delta = 0i64;
     let mut epi_restored_gpr = 0u32;
     let mut epi_restored_vec = 0u32;
+    let mut epi_dit_restored = false;
     let mut current_body_span: Option<usize> = None;
     let mut body_span_sp_delta = 0i64;
+
+    let read_word = |offset: u32| -> Option<u32> {
+        let start = offset as usize;
+        let bytes = code_bytes.get(start..start + 4)?;
+        Some(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+    };
 
     for record in decoded_insns.iter() {
         let span = op_spans[record.span_index];
@@ -2609,6 +2619,13 @@ fn verify_aarch64_function(
                         actual_vec_mask: epi_restored_vec,
                     });
                 }
+                if (prologue_dit_stage == 3) != epi_dit_restored {
+                    return Err(NativePccError::EpilogueInvariantViolation {
+                        machine_id,
+                        offset: op_spans[prev_epi].code_offset,
+                        detail: "AArch64 epilogue DIT restoration does not match prologue DIT entry",
+                    });
+                }
             }
             current_epi_span = None;
         }
@@ -2617,8 +2634,15 @@ fn verify_aarch64_function(
             prologue_sp_delta += i64::from(insn.stack_delta);
             match insn.kind {
                 Aarch64InsnKind::SaveCalleeRegs { gpr_mask, vec_mask } => {
-                    prologue_saved_gpr |= gpr_mask;
-                    prologue_saved_vec |= vec_mask;
+                    if prologue_dit_stage == 1
+                        && gpr_mask == crate::aarch64_decode::xreg_bit(9)
+                        && vec_mask == 0
+                    {
+                        // `str x9, [sp, #dit_slot]` saving incoming PSTATE.DIT.
+                    } else {
+                        prologue_saved_gpr |= gpr_mask;
+                        prologue_saved_vec |= vec_mask;
+                    }
                 }
                 Aarch64InsnKind::StackProbeTouch => {
                     prologue_probe_touches = prologue_probe_touches.saturating_add(1);
@@ -2629,6 +2653,33 @@ fn verify_aarch64_function(
                 | Aarch64InsnKind::Store
                 | Aarch64InsnKind::VectorOrFloat
                 | Aarch64InsnKind::Move => {}
+                Aarch64InsnKind::SystemOrBarrier => {
+                    let timing_op = read_word(record.offset)
+                        .and_then(crate::aarch64_decode::decode_aarch64_timing_state_op);
+                    match (prologue_dit_stage, timing_op) {
+                        (
+                            0,
+                            Some(crate::aarch64_decode::Aarch64TimingStateOp::ReadDit { rt: 9 }),
+                        ) => {
+                            prologue_dit_stage = 1;
+                        }
+                        (1, Some(crate::aarch64_decode::Aarch64TimingStateOp::EnableDitImm1)) => {
+                            prologue_dit_stage = 2;
+                        }
+                        (
+                            2,
+                            Some(crate::aarch64_decode::Aarch64TimingStateOp::SpeculationBarrier),
+                        ) => {
+                            prologue_dit_stage = 3;
+                        }
+                        _ => {
+                            return Err(NativePccError::PrologueInvariantViolation {
+                                machine_id,
+                                detail: "illegal system or timing-state instruction inside AArch64 prologue",
+                            });
+                        }
+                    }
+                }
                 Aarch64InsnKind::Trap
                 | Aarch64InsnKind::RestoreCalleeRegs { .. }
                 | Aarch64InsnKind::Load
@@ -2637,8 +2688,7 @@ fn verify_aarch64_function(
                 | Aarch64InsnKind::BranchIndirect
                 | Aarch64InsnKind::CallRel
                 | Aarch64InsnKind::CallIndirect
-                | Aarch64InsnKind::Return
-                | Aarch64InsnKind::SystemOrBarrier => {
+                | Aarch64InsnKind::Return => {
                     return Err(NativePccError::PrologueInvariantViolation {
                         machine_id,
                         detail: "illegal instruction kind inside AArch64 prologue",
@@ -2648,17 +2698,70 @@ fn verify_aarch64_function(
             continue;
         }
 
+        if !is_checked_assembly && prologue_dit_stage != 0 && prologue_dit_stage != 3 {
+            return Err(NativePccError::PrologueInvariantViolation {
+                machine_id,
+                detail: "AArch64 prologue entered DIT without completing `mrs`/`msr DIT, #1`/`sb` sequence",
+            });
+        }
+
         if (span.flags & OP_SPAN_FLAG_EPILOGUE) != 0 {
             if current_epi_span.is_none() {
                 current_epi_span = Some(record.span_index);
                 epi_sp_delta = 0;
                 epi_restored_gpr = 0;
                 epi_restored_vec = 0;
+                epi_dit_restored = false;
             }
             epi_sp_delta += i64::from(insn.stack_delta);
-            if let Aarch64InsnKind::RestoreCalleeRegs { gpr_mask, vec_mask } = insn.kind {
-                epi_restored_gpr |= gpr_mask;
-                epi_restored_vec |= vec_mask;
+            match insn.kind {
+                Aarch64InsnKind::RestoreCalleeRegs { gpr_mask, vec_mask } => {
+                    if prologue_dit_stage == 3
+                        && !epi_dit_restored
+                        && gpr_mask == crate::aarch64_decode::xreg_bit(9)
+                        && vec_mask == 0
+                    {
+                        // `ldr x9, [sp, #dit_slot]` reloading saved PSTATE.DIT.
+                    } else {
+                        epi_restored_gpr |= gpr_mask;
+                        epi_restored_vec |= vec_mask;
+                    }
+                }
+                Aarch64InsnKind::SystemOrBarrier => {
+                    let timing_op = read_word(record.offset)
+                        .and_then(crate::aarch64_decode::decode_aarch64_timing_state_op);
+                    match timing_op {
+                        Some(crate::aarch64_decode::Aarch64TimingStateOp::RestoreDit { rt: 9 })
+                            if prologue_dit_stage == 3 && !epi_dit_restored =>
+                        {
+                            epi_dit_restored = true;
+                        }
+                        Some(_) => {
+                            return Err(NativePccError::EpilogueInvariantViolation {
+                                machine_id,
+                                offset: record.offset,
+                                detail: "illegal timing-state instruction inside AArch64 epilogue",
+                            });
+                        }
+                        None => {}
+                    }
+                }
+                Aarch64InsnKind::Nop
+                | Aarch64InsnKind::Trap
+                | Aarch64InsnKind::StackAdjust { .. }
+                | Aarch64InsnKind::StackProbeTouch
+                | Aarch64InsnKind::SaveCalleeRegs { .. }
+                | Aarch64InsnKind::Move
+                | Aarch64InsnKind::Alu
+                | Aarch64InsnKind::Load
+                | Aarch64InsnKind::Store
+                | Aarch64InsnKind::VectorOrFloat
+                | Aarch64InsnKind::BranchRel
+                | Aarch64InsnKind::CondBranchRel
+                | Aarch64InsnKind::BranchIndirect
+                | Aarch64InsnKind::CallRel
+                | Aarch64InsnKind::CallIndirect
+                | Aarch64InsnKind::Return => {}
             }
             continue;
         }
@@ -2759,6 +2862,21 @@ fn verify_aarch64_function(
     }
 
     if !is_checked_assembly {
+        if prologue_dit_stage != 0 && prologue_dit_stage != 3 {
+            return Err(NativePccError::PrologueInvariantViolation {
+                machine_id,
+                detail: "AArch64 prologue entered DIT without completing `mrs`/`msr DIT, #1`/`sb` sequence",
+            });
+        }
+        if let Some(prev_epi) = current_epi_span
+            && (prologue_dit_stage == 3) != epi_dit_restored
+        {
+            return Err(NativePccError::EpilogueInvariantViolation {
+                machine_id,
+                offset: op_spans[prev_epi].code_offset,
+                detail: "AArch64 epilogue DIT restoration does not match prologue DIT entry",
+            });
+        }
         if prologue_sp_delta != -i64::from(function.committed_frame_bytes) {
             return Err(NativePccError::StackPointerUnbalanced {
                 machine_id,

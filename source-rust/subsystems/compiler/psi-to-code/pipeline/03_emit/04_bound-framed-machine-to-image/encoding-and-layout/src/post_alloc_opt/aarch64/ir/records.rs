@@ -1144,6 +1144,7 @@ mod tests {
                 },
             },
             use_vex_xmm_saves: false,
+            aarch64_dit_save_offset_bytes: None,
         };
         let edges = SuccessorGraph::from_edges(&[&[1], &[3, 2], &[1], &[]]);
         let gprs = 0x0000_ffff;

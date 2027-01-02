@@ -44,6 +44,8 @@ impl super::AdmittedLoweringFacts {
             self.x86_features,
         )
         .with_x86_disabled_features(self.x86_disabled_features)
+        .with_aarch64_features(self.aarch64_features)
+        .with_aarch64_disabled_features(self.aarch64_disabled_features)
         .with_calls(self.boundary_calls.clone())
         .with_program_entry(self.settled_entry.clone())
         .with_crypto_rounds(

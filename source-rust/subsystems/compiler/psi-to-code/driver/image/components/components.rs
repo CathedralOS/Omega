@@ -151,6 +151,8 @@ pub(crate) fn bind<'a>(
                         optimizations: &supplier.optimizations,
                         x86_features: supplier.x86_features,
                         x86_disabled_features: supplier.x86_disabled_features,
+                        aarch64_features: supplier.aarch64_features,
+                        aarch64_disabled_features: supplier.aarch64_disabled_features,
                         x86_scalar_fma_provider: supplier.x86_scalar_fma_provider,
                     },
                     behavior_exclusions: &effective_exclusions,

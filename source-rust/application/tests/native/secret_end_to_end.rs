@@ -774,3 +774,227 @@ machine build(builder: @mutable BuildPlan) {
         }
     }
 }
+
+#[test]
+fn aarch64_automatic_dit_and_sb_lowering_and_policy_controls() {
+    let secret_source = r#"use {omega}/language/core/secret.omg as secret;
+
+public machine mix<const S: |secret|::Secrecy>(
+    left: |secret|::Classified<u32, S>,
+    right: |secret|::Classified<u32, S>
+) -> |secret|::Classified<u32, S>
+    reaches none
+{
+    (left ^ right) +% (42u32 as |secret|::Classified<u32, S>)
+}
+
+public machine main()
+    reaches |secret|::Declassification
+    crashes? Trap
+{
+    let pub_res: u32 = mix::<|secret|::Secrecy::Public>(0x1234_5678u32, 0x9abc_def0u32);
+    let sec_a: |secret|::Secret<u32> = 0x1234_5678u32 as |secret|::Secret<u32>;
+    let sec_b: |secret|::Secret<u32> = 0x9abc_def0u32 as |secret|::Secret<u32>;
+    let sec_res: u32 = |secret|::declassify(mix::<|secret|::Secrecy::Secret>(sec_a, sec_b));
+    match pub_res == sec_res && sec_res == ((0x1234_5678u32 ^ 0x9abc_def0u32) +% 42u32) {
+        true -> {},
+        false -> fail()
+    };
+
+    machine fail()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
+"#;
+
+    let public_only_source = r#"public machine mix_pub(
+    left: u32,
+    right: u32
+) -> u32
+    reaches none
+{
+    (left ^ right) +% 42u32
+}
+
+public machine main()
+    crashes? Trap
+{
+    let pub_res: u32 = mix_pub(0x1234_5678u32, 0x9abc_def0u32);
+    match pub_res == ((0x1234_5678u32 ^ 0x9abc_def0u32) +% 42u32) {
+        true -> {},
+        false -> fail()
+    };
+
+    machine fail()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
+"#;
+
+    let make_build = |policies: &[(&str, &str)], disable_all_opts: bool| -> String {
+        let mut s = String::from(
+            r#"use {omega}/language/core/hardware/aarch64.omg as arm;
+use main.omg as app;
+
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Application { name: "dit_test" };
+"#,
+        );
+        if disable_all_opts {
+            s.push_str("    Optimizations::disable_all(@mutable plan.optimizations);\n");
+        }
+        for (idx, (feat, pol)) in policies.iter().enumerate() {
+            s.push_str(&format!(
+                "    plan.cpu_features.macos_arm64[{idx}] = CpuFeatureSetting::<|arm|::Feature>::Set {{ feature: |arm|::Feature::{feat}, policy: CpuFeaturePolicy::{pol} }};\n"
+            ));
+            s.push_str(&format!(
+                "    plan.cpu_features.linux_arm64[{idx}] = CpuFeatureSetting::<|arm|::Feature>::Set {{ feature: |arm|::Feature::{feat}, policy: CpuFeaturePolicy::{pol} }};\n"
+            ));
+        }
+        s.push_str("    Build::bind(plan, macos_arm64::ProgramEntry, |app|::main);\n");
+        s.push_str("    Build::bind(plan, linux_arm64::ProgramEntry, |app|::main);\n");
+        s.push_str("}\n");
+        s
+    };
+
+    let contains_word =
+        |bytes: &[u8], word: u32| -> bool { bytes.windows(4).any(|w| w == word.to_le_bytes()) };
+
+    // 1. Positive controls (both default optimizations and Optimizations::disable_all):
+    //    Guaranteed Dit + Sb emits mrs x9, DIT / msr DIT, #1 / sb / msr DIT, x9
+    //    and never msr DIT, #0, passing --every-validator across macos_arm64 & linux_arm64.
+    for disable_all_opts in [false, true] {
+        let build_src = make_build(
+            &[("Dit", "Guaranteed"), ("Sb", "Guaranteed")],
+            disable_all_opts,
+        );
+        let dir = project::stage(
+            if disable_all_opts {
+                "aarch64-dit-guaranteed-noopt"
+            } else {
+                "aarch64-dit-guaranteed"
+            },
+            &[("main.omg", secret_source), ("build.omg", &build_src)],
+        );
+        for target in ["macos_arm64", "linux_arm64"] {
+            let out_dir = format!("out_{target}");
+            let out = run_omega_with_lib(
+                dir.path(),
+                &[
+                    "build",
+                    "--offline",
+                    "--every-validator",
+                    "--target",
+                    target,
+                    "--build-dir",
+                    &out_dir,
+                    "build.omg",
+                ],
+            );
+            let text = project::combined_output(&out);
+            assert!(
+                out.status.success(),
+                "AArch64 guaranteed Dit+Sb build failed for `{target}` (disable_all={disable_all_opts}):\n{text}"
+            );
+            let bin = dir.path().join(&out_dir).join("dit_test");
+            let bytes = fs::read(&bin).unwrap();
+            assert!(
+                contains_word(&bytes, 0xd53b_42a9),
+                "expected `mrs x9, DIT` in emitted `{target}` secret binary"
+            );
+            assert!(
+                contains_word(&bytes, 0xd503_415f),
+                "expected `msr DIT, #1` in emitted `{target}` secret binary"
+            );
+            assert!(
+                contains_word(&bytes, 0xd503_30ff),
+                "expected `sb` barrier in emitted `{target}` secret binary"
+            );
+            assert!(
+                contains_word(&bytes, 0xd51b_42a9),
+                "expected `msr DIT, x9` restore in emitted `{target}` secret binary"
+            );
+            assert!(
+                !contains_word(&bytes, 0xd503_405f),
+                "secret binary must never emit `msr DIT, #0`"
+            );
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            if target == "macos_arm64" {
+                let run_out = Command::new(&bin)
+                    .stdin(Stdio::null())
+                    .output()
+                    .expect("run native Apple Silicon DIT secret binary");
+                assert!(
+                    run_out.status.success(),
+                    "native Apple Silicon DIT secret binary failed:\n{}",
+                    project::combined_output(&run_out)
+                );
+            }
+        }
+    }
+
+    // 2. Public-only twin under the same Guaranteed Dit+Sb build emits ZERO DIT/SB transitions.
+    let pub_build = make_build(&[("Dit", "Guaranteed"), ("Sb", "Guaranteed")], false);
+    let pub_dir = project::stage(
+        "aarch64-dit-public-twin",
+        &[("main.omg", public_only_source), ("build.omg", &pub_build)],
+    );
+    let pub_out = run_omega_with_lib(
+        pub_dir.path(),
+        &[
+            "build",
+            "--offline",
+            "--target",
+            "macos_arm64",
+            "--build-dir",
+            "out_macos_arm64",
+            "build.omg",
+        ],
+    );
+    assert!(
+        pub_out.status.success(),
+        "public twin build failed:\n{}",
+        project::combined_output(&pub_out)
+    );
+    let pub_bytes = fs::read(pub_dir.path().join("out_macos_arm64/dit_test")).unwrap();
+    assert!(!contains_word(&pub_bytes, 0xd53b_42a9));
+    assert!(!contains_word(&pub_bytes, 0xd503_415f));
+    assert!(!contains_word(&pub_bytes, 0xd503_30ff));
+    assert!(!contains_word(&pub_bytes, 0xd51b_42a9));
+
+    // 3. Negative controls: Disabled Dit, Disabled Sb, or partial Dit/Sb guarantees
+    //    must fail closed on AArch64 secret functions.
+    for (label, policies) in [
+        ("dit-disabled", &[("Dit", "Disabled")][..]),
+        ("sb-disabled", &[("Sb", "Disabled")][..]),
+        ("dit-only", &[("Dit", "Guaranteed")][..]),
+        ("sb-only", &[("Sb", "Guaranteed")][..]),
+    ] {
+        let neg_build = make_build(policies, false);
+        let neg_dir = project::stage(
+            &format!("aarch64-dit-neg-{label}"),
+            &[("main.omg", secret_source), ("build.omg", &neg_build)],
+        );
+        let neg_out = run_omega_with_lib(
+            neg_dir.path(),
+            &[
+                "build",
+                "--offline",
+                "--target",
+                "macos_arm64",
+                "--build-dir",
+                "out",
+                "build.omg",
+            ],
+        );
+        assert!(
+            !neg_out.status.success(),
+            "expected AArch64 secret build `{label}` to fail closed, but it succeeded:\n{}",
+            project::combined_output(&neg_out)
+        );
+    }
+}

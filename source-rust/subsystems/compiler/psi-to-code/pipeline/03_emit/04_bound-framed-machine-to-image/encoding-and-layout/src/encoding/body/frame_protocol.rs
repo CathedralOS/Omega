@@ -23,8 +23,13 @@ pub(crate) fn encode_single_frame_protocol(
                 .map_err(TargetFrameProtocolEncodingError::X86)?
         }
         FrameRecipe::Aarch64(recipe) => {
-            isa_aarch64::encode_planned_aapcs64_frame_protocol(environment.physical(), recipe)
-                .map_err(TargetFrameProtocolEncodingError::Aarch64)?
+            let encoded =
+                isa_aarch64::encode_planned_aapcs64_frame_protocol(environment.physical(), recipe)
+                    .map_err(TargetFrameProtocolEncodingError::Aarch64)?;
+            if let Some(dit_offset) = recipe.dit_save_offset_bytes() {
+                verify_emitted_aarch64_dit_frame(&encoded.prologue, &encoded.epilogue, dit_offset)?;
+            }
+            encoded
         }
     };
     Ok(EncodedFunctionFrameProtocol {
@@ -33,6 +38,103 @@ pub(crate) fn encode_single_frame_protocol(
         prologue_steps: encoded.prologue_steps,
         epilogue_steps: encoded.epilogue_steps,
     })
+}
+
+/// Mandatory final-emission timing-state check (`wiki/spec/build/optimizations.md#timing-state-verification`):
+/// independently decodes the emitted AArch64 prologue and epilogue instruction
+/// words and drives `target::TimingStateTracker` to prove that:
+/// - the prologue saves incoming `PSTATE.DIT` (`mrs x9, DIT`), spills it to
+///   `[sp, #dit_offset]`, enables `PSTATE.DIT = 1` (`msr DIT, #1`), and completes
+///   synchronization (`sb`) before the body begins;
+/// - every epilogue reloads `[sp, #dit_offset]` into `x9` and unconditionally
+///   restores `msr DIT, x9`, consuming the owned obligation cleanly; and
+/// - neither prologue nor epilogue ever emits `msr DIT, #0`.
+fn verify_emitted_aarch64_dit_frame(
+    prologue: &[u8],
+    epilogue: &[u8],
+    dit_offset: u64,
+) -> Result<(), TargetFrameProtocolEncodingError> {
+    use target::{
+        Architecture, SaveCarrier, TimingFeatureEvidence, TimingStateEvent, TimingStateTracker,
+    };
+    if !prologue.len().is_multiple_of(4) || !epilogue.len().is_multiple_of(4) {
+        return Err(TargetFrameProtocolEncodingError::NonCanonicalEncoding);
+    }
+    let offset = u32::try_from(dit_offset)
+        .map_err(|_| TargetFrameProtocolEncodingError::NonCanonicalEncoding)?;
+    let expected_enter = isa_aarch64::encode_enter_dit_to_sp_displacement(offset)
+        .map_err(|_| TargetFrameProtocolEncodingError::NonCanonicalEncoding)?;
+    let expected_restore = isa_aarch64::encode_restore_dit_from_sp_displacement(offset)
+        .map_err(|_| TargetFrameProtocolEncodingError::NonCanonicalEncoding)?;
+    if !prologue.ends_with(&expected_enter) || !epilogue.starts_with(&expected_restore) {
+        return Err(TargetFrameProtocolEncodingError::NonCanonicalEncoding);
+    }
+    let mut tracker = TimingStateTracker::new(
+        Architecture::Aarch64,
+        TimingFeatureEvidence::aarch64_full(),
+        false,
+    );
+    let slot = SaveCarrier::FrameSlot(offset);
+    let feed_words = |tracker: &mut TimingStateTracker,
+                      bytes: &[u8],
+                      is_prologue: bool|
+     -> Result<(), TargetFrameProtocolEncodingError> {
+        for chunk in bytes.as_chunks::<4>().0 {
+            let word = u32::from_le_bytes(*chunk);
+            if word == isa_aarch64::MSR_DIT_IMM0 {
+                return Err(TargetFrameProtocolEncodingError::NonCanonicalEncoding);
+            }
+            if (word & 0xffff_ffe0) == isa_aarch64::MRS_DIT_BASE {
+                let rt = u16::from((word & 31) as u8);
+                tracker
+                    .apply(TimingStateEvent::ReadState {
+                        dest: SaveCarrier::Register(rt),
+                    })
+                    .map_err(|_| TargetFrameProtocolEncodingError::NonCanonicalEncoding)?;
+                if is_prologue {
+                    tracker
+                        .apply(TimingStateEvent::MoveSave {
+                            src: SaveCarrier::Register(rt),
+                            dst: slot,
+                        })
+                        .map_err(|_| TargetFrameProtocolEncodingError::NonCanonicalEncoding)?;
+                }
+            } else if word == isa_aarch64::MSR_DIT_IMM1 {
+                tracker
+                    .apply(TimingStateEvent::EnableFromSave { save_source: slot })
+                    .map_err(|_| TargetFrameProtocolEncodingError::NonCanonicalEncoding)?;
+            } else if word == isa_aarch64::SB_BARRIER {
+                tracker
+                    .apply(TimingStateEvent::Synchronize)
+                    .map_err(|_| TargetFrameProtocolEncodingError::NonCanonicalEncoding)?;
+            } else if (word & 0xffff_ffe0) == isa_aarch64::MSR_DIT_REG_BASE {
+                let rt = u16::from((word & 31) as u8);
+                if !is_prologue {
+                    tracker
+                        .apply(TimingStateEvent::MoveSave {
+                            src: slot,
+                            dst: SaveCarrier::Register(rt),
+                        })
+                        .map_err(|_| TargetFrameProtocolEncodingError::NonCanonicalEncoding)?;
+                }
+                tracker
+                    .apply(TimingStateEvent::RestoreFromSave {
+                        save_source: SaveCarrier::Register(rt),
+                    })
+                    .map_err(|_| TargetFrameProtocolEncodingError::NonCanonicalEncoding)?;
+            }
+        }
+        Ok(())
+    };
+    feed_words(&mut tracker, prologue, true)?;
+    tracker
+        .apply(TimingStateEvent::RequireProtectedUse)
+        .map_err(|_| TargetFrameProtocolEncodingError::NonCanonicalEncoding)?;
+    feed_words(&mut tracker, epilogue, false)?;
+    tracker
+        .apply(TimingStateEvent::NonTerminalExit)
+        .map_err(|_| TargetFrameProtocolEncodingError::NonCanonicalEncoding)?;
+    Ok(())
 }
 
 pub(crate) fn append_steps(

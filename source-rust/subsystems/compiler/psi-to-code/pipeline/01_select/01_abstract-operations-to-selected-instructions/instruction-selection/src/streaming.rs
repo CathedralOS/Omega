@@ -55,6 +55,8 @@ struct BoundSelectionFlags {
     target_scalar_cleanup: bool,
     x86_deployment_features: target::X86FeatureSet,
     x86_disabled_features: target::X86FeatureSet,
+    aarch64_features: target::Aarch64FeatureSet,
+    aarch64_disabled_features: target::Aarch64FeatureSet,
     microarch_profile: Option<target::MicroarchProfile>,
     vnni_encoding: Option<selected_instructions::instructions::VnniEncoding>,
     x86_aes_ni: bool,
@@ -274,6 +276,8 @@ pub struct SelectionPreparation<Publication> {
     pub(crate) installation_facts: Arc<crate::input::BoundInstallations>,
     pub(crate) features: target::X86FeatureSet,
     pub(crate) disabled_features: target::X86FeatureSet,
+    pub(crate) aarch64_features: target::Aarch64FeatureSet,
+    pub(crate) aarch64_disabled_features: target::Aarch64FeatureSet,
     pub(crate) permits_vectors: bool,
     pub(crate) crypto_rounds: Vec<(MachineId, terminal_psi::CheckedCryptoRound)>,
     pub(crate) publication: Publication,
@@ -299,6 +303,8 @@ impl TryFrom<SelectionInput> for SelectionPreparation<SelectionPublication> {
         .map_err(OptimizedSelectionPipelineError::Installation)?;
         let features = semantic.admission.x86_features();
         let disabled_features = semantic.admission.x86_disabled_features();
+        let aarch64_features = semantic.admission.aarch64_features();
+        let aarch64_disabled_features = semantic.admission.aarch64_disabled_features();
         let permits_vectors = installations.permits_opportunistic_vector_registers();
         let facts = Arc::clone(installations.facts());
         let publication = SelectionPublication {
@@ -317,6 +323,8 @@ impl TryFrom<SelectionInput> for SelectionPreparation<SelectionPublication> {
             installation_facts: facts,
             features,
             disabled_features,
+            aarch64_features,
+            aarch64_disabled_features,
             permits_vectors,
             publication,
             crypto_rounds,
@@ -352,6 +360,8 @@ impl<Publication: Sync> PreparedSelectionSession<Publication> {
             installation_facts,
             features,
             disabled_features,
+            aarch64_features,
+            aarch64_disabled_features,
             permits_vectors,
             publication,
             mut crypto_rounds,
@@ -455,6 +465,15 @@ impl<Publication: Sync> PreparedSelectionSession<Publication> {
                     None,
                 )
             };
+        let (aarch64_features, aarch64_disabled_features) =
+            if target.target.architecture == target::Architecture::Aarch64 {
+                (aarch64_features, aarch64_disabled_features)
+            } else {
+                (
+                    target::Aarch64FeatureSet::EMPTY,
+                    target::Aarch64FeatureSet::EMPTY,
+                )
+            };
         let x86_wide_compare_exchange =
             features.contains(target::X86TargetFeature::CompareExchange16Bytes);
         let (allow_opportunistic_vector_registers, allow_vector128_copy) =
@@ -484,6 +503,8 @@ impl<Publication: Sync> PreparedSelectionSession<Publication> {
             target_scalar_cleanup,
             x86_deployment_features,
             x86_disabled_features,
+            aarch64_features,
+            aarch64_disabled_features,
             microarch_profile,
             vnni_encoding,
             x86_aes_ni,
@@ -617,6 +638,8 @@ impl<Publication: Sync> PreparedSelectionSession<Publication> {
         .with_opportunistic_vector_registers(bound.allow_opportunistic_vector_registers)
         .with_x86_deployment_features(bound.x86_deployment_features)
         .with_x86_disabled_features(flags.x86_disabled_features)
+        .with_aarch64_features(flags.aarch64_features)
+        .with_aarch64_disabled_features(flags.aarch64_disabled_features)
         .with_optional_microarch_profile(bound.microarch_profile)
         .with_pgo_profile(pgo_profile)
         .with_auto_vectorization(bound.allow_auto_vectorize)

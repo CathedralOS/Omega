@@ -196,14 +196,33 @@ pub enum RegisterAllocationError {
 ///
 /// Runs unconditionally (even under `disable_all` and without `--validator`)
 /// whenever a function carries live secret registers, checking every
-/// instruction and terminator against the target's admitted DIT/DOIT rules
+/// instruction and terminator against the target's admitted DIT/DOIT rules,
+/// enforcing independent AArch64 `Feature::Dit` and `Feature::Sb` policies,
 /// and failing closed on any target without an admitted timing model.
 pub fn verify_selected_function_data_oblivious(
     architecture: target::Architecture,
     function: &selected_instructions::SelectedFunction,
 ) -> Result<(), RegisterAllocationError> {
+    let _ = verify_selected_function_data_oblivious_with_features(
+        architecture,
+        target::Aarch64FeatureSet::EMPTY,
+        target::Aarch64FeatureSet::EMPTY,
+        function,
+    )?;
+    Ok(())
+}
+
+/// Mandatory data-oblivious timing verifier returning `Ok(true)` when the
+/// compiler must establish and restore an automatic AArch64 `PSTATE.DIT` + `sb`
+/// frame interval around `function`.
+pub fn verify_selected_function_data_oblivious_with_features(
+    architecture: target::Architecture,
+    aarch64_features: target::Aarch64FeatureSet,
+    aarch64_disabled_features: target::Aarch64FeatureSet,
+    function: &selected_instructions::SelectedFunction,
+) -> Result<bool, RegisterAllocationError> {
     if !function.payloads.has_secret_registers() {
-        return Ok(());
+        return Ok(false);
     }
     match target::DataObliviousTimingModel::for_architecture(architecture) {
         target::DataObliviousTimingModel::X86_64Doit => {
@@ -216,7 +235,8 @@ pub fn verify_selected_function_data_oblivious(
                         detail: violation.detail,
                     },
                 )
-            })
+            })?;
+            Ok(false)
         }
         target::DataObliviousTimingModel::Aarch64Dit => {
             target_aarch64::verify_aarch64_dit_function(function).map_err(|violation| {
@@ -228,7 +248,64 @@ pub fn verify_selected_function_data_oblivious(
                         detail: violation.detail,
                     },
                 )
-            })
+            })?;
+            let dit_disabled =
+                aarch64_disabled_features.contains(target::Aarch64TargetFeature::Dit);
+            let sb_disabled = aarch64_disabled_features.contains(target::Aarch64TargetFeature::Sb);
+            if dit_disabled || sb_disabled {
+                return Err(RegisterAllocationError::Admission(
+                    AllocationAdmissionError::DataObliviousTimingViolation {
+                        machine: function.machine,
+                        instruction: None,
+                        kind: target::SecretTimingViolationKind::MissingTimingFeature,
+                        detail: if dit_disabled {
+                            "AArch64 `Feature::Dit` is disabled by target policy and cannot supply DIT timing protection"
+                        } else {
+                            "AArch64 `Feature::Sb` is disabled by target policy and cannot supply DIT synchronization"
+                        },
+                    },
+                ));
+            }
+            let has_dit = aarch64_features.contains(target::Aarch64TargetFeature::Dit);
+            let has_sb = aarch64_features.contains(target::Aarch64TargetFeature::Sb);
+            if has_dit != has_sb {
+                return Err(RegisterAllocationError::Admission(
+                    AllocationAdmissionError::DataObliviousTimingViolation {
+                        machine: function.machine,
+                        instruction: None,
+                        kind: target::SecretTimingViolationKind::MissingTimingFeature,
+                        detail: if has_dit {
+                            "AArch64 DIT timing protection requires `Feature::Sb` to be admitted independently alongside `Feature::Dit`"
+                        } else {
+                            "AArch64 DIT timing protection requires `Feature::Dit` to be admitted independently alongside `Feature::Sb`"
+                        },
+                    },
+                ));
+            }
+            if has_dit && has_sb {
+                // Opaque calls lacking a timing-preservation contract cannot execute
+                // inside an open compiler-owned prologue/epilogue DIT interval.
+                for block in &function.blocks {
+                    for instruction in &block.instructions {
+                        let opaque_call = matches!(
+                            instruction.kind,
+                            selected_instructions::SelectedInstructionKind::NormalizedForeignCall { .. }
+                        );
+                        if opaque_call {
+                            return Err(RegisterAllocationError::Admission(
+                                AllocationAdmissionError::DataObliviousTimingViolation {
+                                    machine: function.machine,
+                                    instruction: Some(instruction.id),
+                                    kind: target::SecretTimingViolationKind::UnrestoredTimingState,
+                                    detail: "opaque foreign/runtime call cannot execute inside an open AArch64 DIT timing interval without closing and re-establishing protection",
+                                },
+                            ));
+                        }
+                    }
+                }
+                return Ok(true);
+            }
+            Ok(false)
         }
         target::DataObliviousTimingModel::Unsupported => {
             let kind =

@@ -2039,6 +2039,7 @@ fn streamed_returns_match_direct_encoding_and_reject_misplaced_exits() {
                 },
             },
             use_vex_xmm_saves: false,
+            aarch64_dit_save_offset_bytes: None,
         };
         for batched in [false, true] {
             worker
