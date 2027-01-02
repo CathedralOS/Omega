@@ -2407,3 +2407,243 @@ public machine test_foreign_isa_cpu_supports_not_eq_cross_block_and_verbatim_twi
     );
     require_ok(optional_stats.cpu_probes_and_branches_folded == 0u64 && bufs.ab_functions[0u64].row.blocks_len == 4u32 && bufs.ab_terminators[1u64].terminator_kind == |abstract_ir|::ADMIT_TERM_BRANCH);
 }
+
+machine init_secret_inline_program(
+    bufs: @mutable FrontHalfTestBufs,
+    caller_extra_op_kind: u8,
+    callee_has_checked_asm: bool8
+) {
+    let caller_op_count: u32 = match caller_extra_op_kind != 0u8 {
+        true -> 3u32,
+        false -> 2u32
+    };
+    let callee_start: u32 = caller_op_count;
+    bufs.abstract_program.admitted = true;
+    bufs.abstract_program.target_arch = |abstract_ir|::TARGET_ARCH_AARCH64;
+    bufs.abstract_program.entry_machine_id = 1u64;
+    bufs.abstract_program.function_count = 2u64;
+    bufs.abstract_program.block_count = 2u64;
+    bufs.abstract_program.operation_count = (callee_start as u64) + 2u64;
+    bufs.abstract_program.arguments.count = 1u64;
+    bufs.abstract_program.bindings.count = 0u64;
+    bufs.ab_arguments[0u64] = 1u32;
+
+    // Function 1 (caller): v1 = 7; v2 = call_machine(2, v1); [optional boundary/checked_asm op]; return v2
+    bufs.ab_functions[0u64] = |abstract_ir|::AbstractFunctionEntry {
+        row: |control_defs|::AbstractFunctionRow {
+            machine_id: 1u64,
+            entry_block_id: 1u32,
+            struct_params_start: 0u32,
+            struct_params_len: 0u32,
+            blocks_start: 0u32,
+            blocks_len: 1u32
+        },
+        signature: |call_defs|::AbstractCallSignature {
+            kind: 0u8,
+            result_kind: 1u8,
+            result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+            ..
+        },
+        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+        assembly_verbatim: false
+    };
+    // Function 2 (secret leaf callee): v2 = scalar_classify(v1); v3 = copy(v2) [packed_result_secret = true]; return v3
+    bufs.ab_functions[1u64] = |abstract_ir|::AbstractFunctionEntry {
+        row: |control_defs|::AbstractFunctionRow {
+            machine_id: 2u64,
+            entry_block_id: 2u32,
+            struct_params_start: 0u32,
+            struct_params_len: 0u32,
+            blocks_start: 1u32,
+            blocks_len: 1u32
+        },
+        signature: |call_defs|::AbstractCallSignature {
+            kind: 0u8,
+            scalar_params: |call_defs|::ScalarTypeSpan { start: 0u32, count: 1u32 },
+            result_kind: 1u8,
+            result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+            ..
+        },
+        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+        assembly_verbatim: false
+    };
+    bufs.ab_blocks[0u64] = |abstract_ir|::AbstractBlockEntry {
+        row: |control_defs|::AbstractBlockRow { block_id: 1u32, op_count: caller_op_count, .. },
+        operations_start: 0u32,
+        operations_len: caller_op_count,
+        ..
+    };
+    bufs.ab_terminators[0u64] = |abstract_ir|::AbstractTerminatorEntry {
+        value_id: 2u32,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        return_kind: 1u8,
+        ..
+    };
+    bufs.ab_blocks[1u64] = |abstract_ir|::AbstractBlockEntry {
+        row: |control_defs|::AbstractBlockRow { block_id: 2u32, op_count: 2u32, .. },
+        operations_start: callee_start,
+        operations_len: 2u32,
+        ..
+    };
+    bufs.ab_terminators[1u64] = |abstract_ir|::AbstractTerminatorEntry {
+        value_id: 3u32,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        return_kind: 1u8,
+        ..
+    };
+
+    bufs.ab_operations[0u64] = |abstract_ir|::AbstractOperationEntry {
+        psi_machine: 1u64,
+        psi_operation: 700u64,
+        result_value_id: 1u64,
+        immediate_magnitude: 7u64,
+        has_immediate: true,
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    bufs.ab_operations[1u64] = |abstract_ir|::AbstractOperationEntry {
+        psi_machine: 1u64,
+        psi_operation: 701u64,
+        result_value_id: 2u64,
+        call_target_id: 2u64,
+        arguments: |abstract_ir|::CallArgumentSpan { start: 0u32, count: 1u32 },
+        operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    match caller_extra_op_kind != 0u8 {
+        true -> {
+            bufs.ab_operations[2u64] = |abstract_ir|::AbstractOperationEntry {
+                psi_machine: 1u64,
+                psi_operation: 702u64,
+                operation_kind: caller_extra_op_kind,
+                result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+                register_class: |abstract_ir|::REG_CLASS_GPR64,
+                ..
+            };
+        },
+        false -> {}
+    };
+    let callee_base: u64 = callee_start as u64;
+    let first_callee_kind: u8 = match callee_has_checked_asm {
+        true -> |abstract_ir|::ADMIT_OP_CHECKED_ASSEMBLY,
+        false -> |abstract_ir|::ADMIT_OP_SCALAR_CLASSIFY
+    };
+    bufs.ab_operations[callee_base] = |abstract_ir|::AbstractOperationEntry {
+        psi_machine: 2u64,
+        psi_operation: 710u64,
+        result_value_id: 2u64,
+        left_value_id: 1u64,
+        operation_kind: first_callee_kind,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    bufs.ab_operations[callee_base + 1u64] = |abstract_ir|::AbstractOperationEntry {
+        packed_result_secret: true,
+        psi_machine: 2u64,
+        psi_operation: 711u64,
+        result_value_id: 3u64,
+        left_value_id: 2u64,
+        operation_kind: |abstract_ir|::ADMIT_OP_COPY_VALUE,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+}
+
+machine block_has_secret_result_value(
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    start: u64,
+    length: u64,
+    index: u64,
+    target_value_id: u64
+) -> bool8
+    requires start <= operations.length && length <= operations.length - start && index <= length
+    terminates by length - index
+{
+    let done: bool8 = index == length;
+    let hit: bool8 = match done {
+        true -> false,
+        false -> operations[start + index].result_value_id == target_value_id && operations[start + index].packed_result_secret
+    };
+    transition {
+        done -> false,
+        hit -> true,
+        _ -> block_has_secret_result_value(operations, start, length, index + 1u64, target_value_id)
+    }
+}
+
+public machine test_acyclic_inline_secret_taint_and_boundary_caller_isolation_twins(
+    bufs: @mutable FrontHalfTestBufs
+)
+    satisfies FrontHalfPipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let inline_only: |selections|::OptimizationSelections = |selections|::OptimizationSelections {
+        mask: 1u128 << (|catalog|::OPT_SELECTED_ACYCLIC_CALL_INLINING as u128)
+    };
+
+    // Positive twin: pure caller inlines secret leaf helper and preserves packed_result_secret on spliced return copy.
+    init_secret_inline_program(bufs, 0u8, false);
+    let pure_stats: |driver|::MidEndStats = |driver|::optimize_program(
+        @mutable bufs.abstract_program,
+        inline_only,
+        @mutable bufs.ab_functions[..],
+        @mutable bufs.ab_blocks[..],
+        @mutable bufs.ab_terminators[..],
+        @mutable bufs.ab_operations[..],
+        @mutable bufs.ab_arguments[..],
+        @mutable bufs.ab_bindings[..]
+    );
+    let spliced_start: u64 = bufs.ab_blocks[0u64].operations_start as u64;
+    let spliced_len: u64 = bufs.ab_blocks[0u64].operations_len as u64;
+    require_ok(pure_stats.calls_inlined == 1u64 && spliced_start <= bufs.ab_operations.length && spliced_len <= bufs.ab_operations.length - spliced_start
+        && block_has_secret_result_value(@bufs.ab_operations[..], spliced_start, spliced_len, 0u64, 2u64));
+
+    // Negative twin 1: caller containing opaque ADMIT_OP_CALL_EXTERNAL refuses secret callee inlining.
+    init_secret_inline_program(bufs, |abstract_ir|::ADMIT_OP_CALL_EXTERNAL, false);
+    let ext_stats: |driver|::MidEndStats = |driver|::optimize_program(
+        @mutable bufs.abstract_program,
+        inline_only,
+        @mutable bufs.ab_functions[..],
+        @mutable bufs.ab_blocks[..],
+        @mutable bufs.ab_terminators[..],
+        @mutable bufs.ab_operations[..],
+        @mutable bufs.ab_arguments[..],
+        @mutable bufs.ab_bindings[..]
+    );
+    require_ok(ext_stats.calls_inlined == 0u64 && bufs.ab_operations[1u64].operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE);
+
+    // Negative twin 2: caller containing ADMIT_OP_CHECKED_ASSEMBLY refuses secret callee inlining.
+    init_secret_inline_program(bufs, |abstract_ir|::ADMIT_OP_CHECKED_ASSEMBLY, false);
+    let asm_caller_stats: |driver|::MidEndStats = |driver|::optimize_program(
+        @mutable bufs.abstract_program,
+        inline_only,
+        @mutable bufs.ab_functions[..],
+        @mutable bufs.ab_blocks[..],
+        @mutable bufs.ab_terminators[..],
+        @mutable bufs.ab_operations[..],
+        @mutable bufs.ab_arguments[..],
+        @mutable bufs.ab_bindings[..]
+    );
+    require_ok(asm_caller_stats.calls_inlined == 0u64 && bufs.ab_operations[1u64].operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE);
+
+    // Negative twin 3: callee containing ADMIT_OP_CHECKED_ASSEMBLY is refused even for a pure caller.
+    init_secret_inline_program(bufs, 0u8, true);
+    let asm_callee_stats: |driver|::MidEndStats = |driver|::optimize_program(
+        @mutable bufs.abstract_program,
+        inline_only,
+        @mutable bufs.ab_functions[..],
+        @mutable bufs.ab_blocks[..],
+        @mutable bufs.ab_terminators[..],
+        @mutable bufs.ab_operations[..],
+        @mutable bufs.ab_arguments[..],
+        @mutable bufs.ab_bindings[..]
+    );
+    require_ok(asm_callee_stats.calls_inlined == 0u64 && bufs.ab_operations[1u64].operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE);
+}

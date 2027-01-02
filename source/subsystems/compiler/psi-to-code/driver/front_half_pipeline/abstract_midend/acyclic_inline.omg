@@ -34,6 +34,7 @@ data VregMapTable [copy] {
 data CalleeCheckResult [copy] {
     eligible: bool8;
     result_vreg_count: u64;
+    has_secret: bool8;
 }
 
 data InlineSiteResult [copy] {
@@ -384,25 +385,136 @@ machine max_vreg_in_function_blocks(
     outcome
 }
 
+machine operation_is_secret(
+    operation: @|abstract_ir|::AbstractOperationEntry
+) -> bool8 {
+    let kind: u8 = operation.operation_kind;
+    operation.packed_result_secret || kind == |abstract_ir|::ADMIT_OP_SCALAR_CLASSIFY || kind == |abstract_ir|::ADMIT_OP_SCALAR_DECLASSIFY || kind == |abstract_ir|::ADMIT_OP_RECLASSIFY_STORAGE
+}
+
+machine block_forbids_secret_inlining(
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    operation_cursor: u64,
+    operation_end: u64
+) -> bool8
+    requires operation_cursor <= operation_end && operation_end <= operations.length
+    terminates by operation_end - operation_cursor
+{
+    let done: bool8 = operation_cursor == operation_end;
+    let forbidden: bool8 = match done {
+        true -> false,
+        false -> {
+            let kind: u8 = operations[operation_cursor].operation_kind;
+            kind == |abstract_ir|::ADMIT_OP_CALL_EXTERNAL || |abstract_ir|::is_system_privilege_op(kind)
+        }
+    };
+    transition {
+        done -> false,
+        forbidden -> true,
+        _ -> block_forbids_secret_inlining(operations, operation_cursor + 1u64, operation_end)
+    }
+}
+
+machine caller_blocks_forbid_secret_inlining(
+    blocks: @[|abstract_ir|::AbstractBlockEntry],
+    terminators: @[|abstract_ir|::AbstractTerminatorEntry],
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    active_operation_count: u64,
+    block_cursor: u64,
+    block_end: u64
+) -> bool8
+    requires block_cursor <= block_end && block_end <=
+    blocks.length && block_end <= terminators.length && active_operation_count <= operations.length
+    terminates by block_end - block_cursor
+{
+    let done: bool8 = block_cursor == block_end;
+    let forbidden: bool8 = match done {
+        true -> false,
+        false -> {
+            let operations_start: u64 = blocks[block_cursor].operations_start as u64;
+            let operations_length: u64 = blocks[block_cursor].operations_len as u64;
+            match terminators[block_cursor].terminator_kind == |abstract_ir|::ADMIT_TERM_TAIL || operations_start > active_operation_count || operations_length > active_operation_count - operations_start {
+                true -> true,
+                false -> block_forbids_secret_inlining(operations, operations_start, operations_start + operations_length)
+            }
+        }
+    };
+    transition {
+        done -> false,
+        forbidden -> true,
+        _ -> caller_blocks_forbid_secret_inlining(blocks, terminators, operations, active_operation_count, block_cursor + 1u64, block_end)
+    }
+}
+
+// Mirrors `abstract_inlining/compatibility.rs::caller_forbids_secret_inlining`:
+// refuse inlining a secret callee into any caller containing opaque external
+// calls, checked assembly / authored DIT-SB / privilege ops, or tail transfers.
+machine caller_forbids_secret_inlining(
+    caller: @|abstract_ir|::AbstractFunctionEntry,
+    blocks: @[|abstract_ir|::AbstractBlockEntry],
+    terminators: @[|abstract_ir|::AbstractTerminatorEntry],
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    active_operation_count: u64
+) -> bool8
+    requires active_operation_count <= operations.length
+{
+    let blocks_start: u64 = caller.row.blocks_start as u64;
+    let blocks_length: u64 = caller.row.blocks_len as u64;
+    transition {
+        caller.assembly_verbatim || blocks_start > blocks.length || blocks_length > blocks.length - blocks_start || blocks_start > terminators.length || blocks_length > terminators.length - blocks_start ->
+            true,
+        _ -> caller_blocks_forbid_secret_inlining(blocks, terminators, operations, active_operation_count, blocks_start, blocks_start + blocks_length)
+    }
+}
+
+machine callee_return_is_secret(
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    callee_start: u64,
+    callee_length: u64,
+    index: u64,
+    return_value_id: u64
+) -> bool8
+    requires callee_start <= operations.length && callee_length <= operations.length - callee_start && index <= callee_length
+    terminates by callee_length - index
+{
+    let done: bool8 = index == callee_length || return_value_id == 0u64;
+    let matched_secret: bool8 = match done {
+        true -> false,
+        false -> operations[callee_start + index].result_value_id == return_value_id && operations[callee_start + index].packed_result_secret
+    };
+    transition {
+        done -> false,
+        matched_secret -> true,
+        _ -> callee_return_is_secret(operations, callee_start, callee_length, index + 1u64, return_value_id)
+    }
+}
+
 machine check_callee_operations(
     operations: @[|abstract_ir|::AbstractOperationEntry],
     start: u64,
     count: u64,
     index: u64,
     defined_set: @mutable DefinedVregSet,
-    result_vreg_count: u64
+    result_vreg_count: u64,
+    has_secret: bool8
 ) -> CalleeCheckResult
     requires start <= operations.length && count <= operations.length - start && index <= count && result_vreg_count <= index
     ensures result.result_vreg_count <= count
     terminates by count - index
 {
     let outcome: CalleeCheckResult = match index >= count {
-        true -> CalleeCheckResult { eligible: true, result_vreg_count: result_vreg_count },
+        true -> CalleeCheckResult {
+                eligible: true,
+                result_vreg_count: result_vreg_count,
+                has_secret: has_secret
+            },
         false -> {
             let operation: @|abstract_ir|::AbstractOperationEntry = @operations[start + index];
             let kind: u8 = operation.operation_kind;
             let pure_leaf: bool8 = kind != |abstract_ir|::ADMIT_OP_CALL_MACHINE && kind != |abstract_ir|::ADMIT_OP_CALL_EXTERNAL && kind != |abstract_ir|::ADMIT_OP_FRAME_ADDRESS
-                && operation.obligation == 0u64 && operation.arguments.count == 0u32 && operation.local_storage_bytes == 0u32 && operation.result_field_count <= 1u32;
+                && !|abstract_ir|::is_system_privilege_op(kind) && operation.obligation == 0u64 && operation.arguments.count == 0u32 && operation.local_storage_bytes == 0u32
+                && operation.result_field_count <= 1u32;
+            let next_has_secret: bool8 = has_secret || operation_is_secret(operation);
             let set_valid: bool8 = defined_set.count <= defined_set.vregs.length;
             let left_ok: bool8 = operation.left_value_id == 0u64 || (set_valid && defined_set_contains_slice(
                 @defined_set.vregs[..],
@@ -423,15 +535,15 @@ machine check_callee_operations(
                 0u64
             ));
             match !pure_leaf || !left_ok || !right_ok || !third_ok {
-                true -> CalleeCheckResult { eligible: false, result_vreg_count: 0u64 },
+                true -> CalleeCheckResult { eligible: false, result_vreg_count: 0u64, has_secret: false },
                 false -> {
                     let result_vreg: u64 = operation.result_value_id;
                     match result_vreg == 0u64 {
-                        true -> check_callee_operations(operations, start, count, index + 1u64, defined_set, result_vreg_count),
+                        true -> check_callee_operations(operations, start, count, index + 1u64, defined_set, result_vreg_count, next_has_secret),
                         false ->
                             match result_vreg < |abstract_ir|::VALUE_ID_END && defined_set_insert(defined_set, result_vreg) {
-                                true -> check_callee_operations(operations, start, count, index + 1u64, defined_set, result_vreg_count + 1u64),
-                                false -> CalleeCheckResult { eligible: false, result_vreg_count: 0u64 }
+                                true -> check_callee_operations(operations, start, count, index + 1u64, defined_set, result_vreg_count + 1u64, next_has_secret),
+                                false -> CalleeCheckResult { eligible: false, result_vreg_count: 0u64, has_secret: false }
                             }
                     }
                 }
@@ -620,12 +732,28 @@ machine try_inline_call_site(
                                                 callee_length,
                                                 0u64,
                                                 @mutable defined_set,
-                                                0u64
+                                                0u64,
+                                                false
                                             );
                                             let return_value_defined: bool8 = !is_return_value || defined_set_contains(
                                                 @defined_set,
                                                 callee_terminator.value_id as u64
                                             );
+                                            let introduces_secret: bool8 = callee_check.has_secret || call_operation.packed_result_secret;
+                                            let secret_boundary_ok: bool8 = !introduces_secret || !caller_forbids_secret_inlining(
+                                                @functions[caller_index],
+                                                @blocks[..],
+                                                terminators,
+                                                @operations[..],
+                                                active_operation_count
+                                            );
+                                            let return_copy_secret: bool8 = call_operation.packed_result_secret || (is_return_value && callee_return_is_secret(
+                                                @operations[..],
+                                                callee_start,
+                                                callee_length,
+                                                0u64,
+                                                callee_terminator.value_id as u64
+                                            ));
                                             let extra_copy: u64 = match is_return_value && call_operation.result_value_id != 0u64 {
                                                 true -> 1u64,
                                                 false -> 0u64
@@ -633,7 +761,7 @@ machine try_inline_call_site(
                                             let inserted_ops: u64 = callee_length + extra_copy;
                                             let new_block_length: u64 = (caller_length - 1u64) + inserted_ops;
                                             let current_max_vreg: u64 = $caller_max_vreg;
-                                            let capacity_ok: bool8 = callee_check.eligible && return_value_defined && active_operation_count <= U32_SPAN_MAX
+                                            let capacity_ok: bool8 = callee_check.eligible && secret_boundary_ok && return_value_defined && active_operation_count <= U32_SPAN_MAX
                                                 && new_block_length <= U32_SPAN_MAX && new_block_length <= operations.length - active_operation_count
                                                 && current_max_vreg < |abstract_ir|::VALUE_ID_END && callee_check.result_vreg_count < |abstract_ir|::VALUE_ID_END - current_max_vreg;
                                             match !capacity_ok {
@@ -664,6 +792,7 @@ machine try_inline_call_site(
                                                                     match mapped_return < |abstract_ir|::VALUE_ID_END && copy_slot < operations.length {
                                                                         true -> {
                                                                             operations[copy_slot] = |abstract_ir|::AbstractOperationEntry {
+                                                                                packed_result_secret: return_copy_secret,
                                                                                 operation_kind: |abstract_ir|::ADMIT_OP_COPY_VALUE,
                                                                                 psi_machine: call_operation.psi_machine,
                                                                                 psi_operation: call_operation.psi_operation,
