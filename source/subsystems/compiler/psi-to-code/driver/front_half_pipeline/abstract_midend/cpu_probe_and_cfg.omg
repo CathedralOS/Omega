@@ -132,51 +132,304 @@ machine fold_block_cpu_probes(
     outcome
 }
 
-machine find_block_const_bool_definition(
+const CONST_BOOL_PROPAGATION_PASS_LIMIT: u64 = 16u64;
+
+data ConstBoolScan [copy] {
+    definitions_found: u64;
+    is_const_bool: bool8;
+    truth_value: bool8;
+}
+
+machine write_folded_const_bool(
+    operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+    operation_index: u64,
+    truth_value: bool8
+)
+    requires operation_index < operations.length
+{
+    let magnitude: u64 = match truth_value {
+        true -> 1u64,
+        false -> 0u64
+    };
+    operations[operation_index].operation_kind = |abstract_ir|::ADMIT_OP_CONST_BOOL;
+    operations[operation_index].left_value_id = 0u64;
+    operations[operation_index].right_value_id = 0u64;
+    operations[operation_index].third_value_id = 0u64;
+    operations[operation_index].has_immediate = true;
+    operations[operation_index].immediate_negative = false;
+    operations[operation_index].immediate_magnitude = magnitude;
+    operations[operation_index].auxiliary_kind = 0u8;
+    operations[operation_index].result_scalar_type = |abstract_ir|::SCALAR_TYPE_BOOL;
+    operations[operation_index].register_class = |abstract_ir|::REG_CLASS_GPR64;
+}
+
+machine scan_block_const_bool_definitions(
     operations: @[|abstract_ir|::AbstractOperationEntry],
     operation_cursor: u64,
     operation_end: u64,
-    condition_value_id: u64
-) -> ConstBoolLookup
+    target_value_id: u64,
+    state: ConstBoolScan
+) -> ConstBoolScan
     requires operation_cursor <= operation_end && operation_end <= operations.length
     terminates by operation_end - operation_cursor
 {
-    let outcome: ConstBoolLookup = match operation_cursor < operation_end {
-        false -> ConstBoolLookup { found: false, truth_value: false },
-        true -> {
+    let done: bool8 = operation_cursor == operation_end || state.definitions_found > 1u64;
+    let next_state: ConstBoolScan = match done {
+        true -> state,
+        false -> {
             let operation: |abstract_ir|::AbstractOperationEntry = operations[operation_cursor];
-            match operation.result_value_id == condition_value_id {
-                false -> find_block_const_bool_definition(operations, operation_cursor + 1u64, operation_end, condition_value_id),
-                true ->
-                    match operation.operation_kind == |abstract_ir|::ADMIT_OP_CONST_BOOL && operation.obligation == 0u64 && operation.has_immediate
-                            && !operation.immediate_negative {
-                        true -> ConstBoolLookup {
-                                found: true,
-                                truth_value: operation.immediate_magnitude != 0u64
-                            },
-                        false -> ConstBoolLookup { found: false, truth_value: false }
+            match operation.result_value_id == target_value_id {
+                false -> state,
+                true -> {
+                    let next_count: u64 = state.definitions_found +| 1u64;
+                    let valid_const: bool8 = next_count == 1u64 && operation.operation_kind == |abstract_ir|::ADMIT_OP_CONST_BOOL && operation.obligation == 0u64
+                        && operation.has_immediate && !operation.immediate_negative && operation.result_scalar_type == |abstract_ir|::SCALAR_TYPE_BOOL;
+                    ConstBoolScan {
+                        definitions_found: next_count,
+                        is_const_bool: valid_const,
+                        truth_value: valid_const && operation.immediate_magnitude != 0u64
                     }
+                }
+            }
+        }
+    };
+    transition done {
+        true -> state,
+        false -> scan_block_const_bool_definitions(operations, operation_cursor + 1u64, operation_end, target_value_id, next_state)
+    }
+}
+
+machine scan_function_const_bool_definitions(
+    blocks: @[|abstract_ir|::AbstractBlockEntry],
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    block_cursor: u64,
+    block_end: u64,
+    target_value_id: u64,
+    state: ConstBoolScan
+) -> ConstBoolScan
+    requires block_cursor <= block_end && block_end <=
+    blocks.length
+    terminates by block_end - block_cursor
+{
+    let done: bool8 = block_cursor == block_end || state.definitions_found > 1u64;
+    let next_state: ConstBoolScan = match done {
+        true -> state,
+        false -> {
+            let operations_start: u64 = blocks[block_cursor].operations_start as u64;
+            let operations_length: u64 = blocks[block_cursor].operations_len as u64;
+            match operations_start <= operations.length && operations_length <= operations.length - operations_start {
+                false -> state,
+                true -> scan_block_const_bool_definitions(operations, operations_start, operations_start + operations_length, target_value_id, state)
+            }
+        }
+    };
+    transition done {
+        true -> state,
+        false -> scan_function_const_bool_definitions(blocks, operations, block_cursor + 1u64, block_end, target_value_id, next_state)
+    }
+}
+
+machine find_function_const_bool_definition(
+    blocks: @[|abstract_ir|::AbstractBlockEntry],
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    blocks_start: u64,
+    blocks_end: u64,
+    target_value_id: u64
+) -> ConstBoolLookup
+    requires blocks_start <= blocks_end && blocks_end <=
+    blocks.length
+{
+    let outcome: ConstBoolLookup = match target_value_id == 0u64 {
+        true -> ConstBoolLookup { found: false, truth_value: false },
+        false -> {
+            let scan: ConstBoolScan = scan_function_const_bool_definitions(
+                blocks,
+                operations,
+                blocks_start,
+                blocks_end,
+                target_value_id,
+                ConstBoolScan {
+                    definitions_found: 0u64,
+                    is_const_bool: false,
+                    truth_value: false
+                }
+            );
+            match scan.definitions_found == 1u64 && scan.is_const_bool {
+                true -> ConstBoolLookup { found: true, truth_value: scan.truth_value },
+                false -> ConstBoolLookup { found: false, truth_value: false }
             }
         }
     };
     outcome
 }
 
+machine fold_function_cpu_probes(
+    target_arch: u8,
+    blocks: @[|abstract_ir|::AbstractBlockEntry],
+    operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+    block_cursor: u64,
+    block_end: u64,
+    folded_count: u64
+) -> u64
+    requires block_cursor <= block_end && block_end <=
+    blocks.length
+    terminates by block_end - block_cursor
+{
+    let outcome: u64 = match block_cursor < block_end {
+        false -> folded_count,
+        true -> {
+            let operations_start: u64 = blocks[block_cursor].operations_start as u64;
+            let operations_length: u64 = blocks[block_cursor].operations_len as u64;
+            let probe_folds: u64 = match operations_start <= operations.length && operations_length <= operations.length - operations_start {
+                false -> 0u64,
+                true -> fold_block_cpu_probes(target_arch, operations, operations_start, operations_start + operations_length, 0u64)
+            };
+            fold_function_cpu_probes(target_arch, blocks, operations, block_cursor + 1u64, block_end, folded_count +| probe_folds)
+        }
+    };
+    outcome
+}
+
+machine fold_block_const_bool_ops(
+    blocks: @[|abstract_ir|::AbstractBlockEntry],
+    blocks_start: u64,
+    blocks_end: u64,
+    operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+    operation_cursor: u64,
+    operation_end: u64,
+    folded_count: u64
+) -> u64
+    requires blocks_start <= blocks_end && blocks_end <=
+    blocks.length && operation_cursor <= operation_end && operation_end <= operations.length
+    terminates by operation_end - operation_cursor
+{
+    let outcome: u64 = match operation_cursor < operation_end {
+        false -> folded_count,
+        true -> {
+            let operation: |abstract_ir|::AbstractOperationEntry = operations[operation_cursor];
+            let eligible_plain_bool: bool8 = operation.obligation == 0u64 && !operation.has_immediate && !operation.packed_result_secret && operation.result_value_id != 0u64
+                && operation.result_scalar_type == |abstract_ir|::SCALAR_TYPE_BOOL;
+            let folded_lookup: ConstBoolLookup = match !eligible_plain_bool {
+                true -> ConstBoolLookup { found: false, truth_value: false },
+                false ->
+                    match {
+                        operation.operation_kind == |abstract_ir|::ADMIT_OP_NOT && operation.right_value_id == 0u64 && operation.left_value_id != 0u64 -> {
+                            let operand: ConstBoolLookup = find_function_const_bool_definition(
+                                blocks,
+                                @operations[..],
+                                blocks_start,
+                                blocks_end,
+                                operation.left_value_id
+                            );
+                            ConstBoolLookup {
+                                found: operand.found,
+                                truth_value: operand.found && !operand.truth_value
+                            }
+                        },
+                        operation.operation_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE && operation.right_value_id == 0u64 && operation.left_value_id != 0u64 ->
+                            find_function_const_bool_definition(blocks, @operations[..], blocks_start, blocks_end, operation.left_value_id),
+                        operation.operation_kind == |abstract_ir|::ADMIT_OP_COMPARE && operation.comparison.predicate == |abstract_ir|::COMPARE_EQUAL && operation.comparison.left_type == |abstract_ir|::SCALAR_TYPE_BOOL && operation.comparison.right_type == |abstract_ir|::SCALAR_TYPE_BOOL && operation.left_value_id != 0u64 && operation.right_value_id != 0u64 -> {
+                            let left: ConstBoolLookup = find_function_const_bool_definition(
+                                blocks,
+                                @operations[..],
+                                blocks_start,
+                                blocks_end,
+                                operation.left_value_id
+                            );
+                            let right: ConstBoolLookup = find_function_const_bool_definition(
+                                blocks,
+                                @operations[..],
+                                blocks_start,
+                                blocks_end,
+                                operation.right_value_id
+                            );
+                            ConstBoolLookup {
+                                found: left.found && right.found,
+                                truth_value: left.found && right.found && left.truth_value == right.truth_value
+                            }
+                        },
+                        _ -> ConstBoolLookup { found: false, truth_value: false }
+                    }
+            };
+            let next_folded: u64 = match folded_lookup.found {
+                true -> {
+                    write_folded_const_bool(operations, operation_cursor, folded_lookup.truth_value);
+                    folded_count +| 1u64
+                },
+                false -> folded_count
+            };
+            fold_block_const_bool_ops(blocks, blocks_start, blocks_end, operations, operation_cursor + 1u64, operation_end, next_folded)
+        }
+    };
+    outcome
+}
+
+machine fold_function_const_bool_ops_pass(
+    blocks: @[|abstract_ir|::AbstractBlockEntry],
+    blocks_start: u64,
+    blocks_end: u64,
+    operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+    block_cursor: u64,
+    folded_count: u64
+) -> u64
+    requires blocks_start <= block_cursor && block_cursor <= blocks_end && blocks_end <=
+    blocks.length
+    terminates by blocks_end - block_cursor
+{
+    let outcome: u64 = match block_cursor < blocks_end {
+        false -> folded_count,
+        true -> {
+            let operations_start: u64 = blocks[block_cursor].operations_start as u64;
+            let operations_length: u64 = blocks[block_cursor].operations_len as u64;
+            let block_folds: u64 = match operations_start <= operations.length && operations_length <= operations.length - operations_start {
+                false -> 0u64,
+                true -> fold_block_const_bool_ops(blocks, blocks_start, blocks_end, operations, operations_start, operations_start + operations_length, 0u64)
+            };
+            fold_function_const_bool_ops_pass(blocks, blocks_start, blocks_end, operations, block_cursor + 1u64, folded_count +| block_folds)
+        }
+    };
+    outcome
+}
+
+machine fold_function_const_bool_fixed_point(
+    blocks: @[|abstract_ir|::AbstractBlockEntry],
+    blocks_start: u64,
+    blocks_end: u64,
+    operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+    remaining_passes: u64,
+    folded_count: u64
+) -> u64
+    requires blocks_start <= blocks_end && blocks_end <=
+    blocks.length
+    terminates by remaining_passes
+{
+    let pass_folds: u64 = match remaining_passes > 0u64 {
+        true -> fold_function_const_bool_ops_pass(blocks, blocks_start, blocks_end, operations, blocks_start, 0u64),
+        false -> 0u64
+    };
+    transition remaining_passes > 0u64 && pass_folds > 0u64 {
+        false -> folded_count +| pass_folds,
+        true -> fold_function_const_bool_fixed_point(blocks, blocks_start, blocks_end, operations, remaining_passes - 1u64, folded_count +| pass_folds)
+    }
+}
+
 machine fold_block_const_branch(
+    blocks: @[|abstract_ir|::AbstractBlockEntry],
+    blocks_start: u64,
+    blocks_end: u64,
     terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
     block_index: u64,
-    operations: @[|abstract_ir|::AbstractOperationEntry],
-    operations_start: u64,
-    operations_end: u64
+    operations: @[|abstract_ir|::AbstractOperationEntry]
 ) -> u64
-    requires block_index < terminators.length && operations_start <= operations_end && operations_end <= operations.length
+    requires blocks_start <= blocks_end && blocks_end <=
+    blocks.length && block_index < terminators.length
 {
     let terminator: |abstract_ir|::AbstractTerminatorEntry = terminators[block_index];
     let outcome: u64 = match terminator.terminator_kind == |abstract_ir|::ADMIT_TERM_BRANCH && terminator.value_id != 0u32 {
         false -> 0u64,
         true -> {
             let condition_value_id: u64 = terminator.value_id as u64;
-            let lookup: ConstBoolLookup = find_block_const_bool_definition(operations, operations_start, operations_end, condition_value_id);
+            let lookup: ConstBoolLookup = find_function_const_bool_definition(blocks, operations, blocks_start, blocks_end, condition_value_id);
             match lookup.found {
                 false -> 0u64,
                 true -> {
@@ -209,37 +462,44 @@ machine fold_block_const_branch(
     outcome
 }
 
+machine fold_function_const_branches(
+    blocks: @[|abstract_ir|::AbstractBlockEntry],
+    blocks_start: u64,
+    blocks_end: u64,
+    terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    block_cursor: u64,
+    folded_count: u64
+) -> u64
+    requires blocks_start <= block_cursor && block_cursor <= blocks_end && blocks_end <=
+    blocks.length && blocks_end <= terminators.length
+    terminates by blocks_end - block_cursor
+{
+    let outcome: u64 = match block_cursor < blocks_end {
+        false -> folded_count,
+        true -> {
+            let branch_folds: u64 = fold_block_const_branch(blocks, blocks_start, blocks_end, terminators, block_cursor, operations);
+            fold_function_const_branches(blocks, blocks_start, blocks_end, terminators, operations, block_cursor + 1u64, folded_count +| branch_folds)
+        }
+    };
+    outcome
+}
+
 machine fold_function_blocks(
     target_arch: u8,
     blocks: @[|abstract_ir|::AbstractBlockEntry],
     terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
     operations: @mutable [|abstract_ir|::AbstractOperationEntry],
-    block_cursor: u64,
-    block_end: u64,
-    folded_count: u64
+    blocks_start: u64,
+    blocks_end: u64
 ) -> u64
-    requires block_cursor <= block_end && block_end <=
-    blocks.length && block_end <= terminators.length
-    terminates by block_end - block_cursor
+    requires blocks_start <= blocks_end && blocks_end <=
+    blocks.length && blocks_end <= terminators.length
 {
-    let outcome: u64 = match block_cursor < block_end {
-        false -> folded_count,
-        true -> {
-            let operations_start: u64 = blocks[block_cursor].operations_start as u64;
-            let operations_length: u64 = blocks[block_cursor].operations_len as u64;
-            let block_folds: u64 = match operations_start <= operations.length && operations_length <= operations.length - operations_start {
-                false -> 0u64,
-                true -> {
-                    let operations_end: u64 = operations_start + operations_length;
-                    let probe_folds: u64 = fold_block_cpu_probes(target_arch, operations, operations_start, operations_end, 0u64);
-                    let branch_folds: u64 = fold_block_const_branch(terminators, block_cursor, @operations[..], operations_start, operations_end);
-                    probe_folds +| branch_folds
-                }
-            };
-            fold_function_blocks(target_arch, blocks, terminators, operations, block_cursor + 1u64, block_end, folded_count +| block_folds)
-        }
-    };
-    outcome
+    let probe_folds: u64 = fold_function_cpu_probes(target_arch, blocks, operations, blocks_start, blocks_end, 0u64);
+    let bool_folds: u64 = fold_function_const_bool_fixed_point(blocks, blocks_start, blocks_end, operations, CONST_BOOL_PROPAGATION_PASS_LIMIT, 0u64);
+    let branch_folds: u64 = fold_function_const_branches(blocks, blocks_start, blocks_end, terminators, @operations[..], blocks_start, 0u64);
+    probe_folds +| bool_folds +| branch_folds
 }
 
 machine fold_all_functions(
@@ -260,10 +520,10 @@ machine fold_all_functions(
         true -> {
             let blocks_start: u64 = functions[function_cursor].row.blocks_start as u64;
             let blocks_length: u64 = functions[function_cursor].row.blocks_len as u64;
-            let function_folds: u64 = match blocks_start <= blocks.length && blocks_length <= blocks.length - blocks_start && blocks_start <= terminators.length
-                    && blocks_length <= terminators.length - blocks_start {
+            let function_folds: u64 = match !functions[function_cursor].assembly_verbatim && blocks_start <= blocks.length && blocks_length <= blocks.length - blocks_start
+                    && blocks_start <= terminators.length && blocks_length <= terminators.length - blocks_start {
                 false -> 0u64,
-                true -> fold_function_blocks(target_arch, blocks, terminators, operations, blocks_start, blocks_start + blocks_length, 0u64)
+                true -> fold_function_blocks(target_arch, blocks, terminators, operations, blocks_start, blocks_start + blocks_length)
             };
             fold_all_functions(target_arch, functions, function_cursor + 1u64, function_limit, blocks, terminators, operations, folded_count +| function_folds)
         }
@@ -272,9 +532,11 @@ machine fold_all_functions(
 }
 
 // Folds statically-determined `ADMIT_OP_CPU_SUPPORTS` probes into
-// `ADMIT_OP_CONST_BOOL` and folds intra-block `ADMIT_TERM_BRANCH` terminators
-// driven by `ADMIT_OP_CONST_BOOL` into `ADMIT_TERM_JUMP`.
-// Returns the total count of folded probes plus folded branches.
+// `ADMIT_OP_CONST_BOOL`, propagates known constant booleans through
+// `ADMIT_OP_NOT`, Boolean `COMPARE_EQUAL`, and `ADMIT_OP_COPY_VALUE`, and folds
+// function-wide `ADMIT_TERM_BRANCH` terminators into `ADMIT_TERM_JUMP`.
+// Verbatim assembly functions are left untouched.
+// Returns the total count of folded probes, boolean ops, and folded branches.
 public machine fold_cpu_feature_probes_and_const_branches(
     target_arch: u8,
     functions: @[|abstract_ir|::AbstractFunctionEntry],
@@ -860,8 +1122,8 @@ machine normalize_single_function(
     let blocks_start: u64 = functions[function_index].row.blocks_start as u64;
     let blocks_length: u64 = functions[function_index].row.blocks_len as u64;
     let entry_block_id: u64 = functions[function_index].row.entry_block_id as u64;
-    let eligible: bool8 = blocks_length > 1u64 && blocks_length <= RPO_FUNCTION_BLOCK_LIMIT && entry_block_id != 0u64 && blocks_start <= blocks.length
-        && blocks_length <= blocks.length - blocks_start && blocks_start <= terminators.length && blocks_length <= terminators.length - blocks_start
+    let eligible: bool8 = !functions[function_index].assembly_verbatim && blocks_length > 1u64 && blocks_length <= RPO_FUNCTION_BLOCK_LIMIT && entry_block_id != 0u64
+        && blocks_start <= blocks.length && blocks_length <= blocks.length - blocks_start && blocks_start <= terminators.length && blocks_length <= terminators.length - blocks_start
         && blocks_start <= U32_LIMIT - blocks_length;
     let outcome: u64 = match !eligible {
         true -> 0u64,

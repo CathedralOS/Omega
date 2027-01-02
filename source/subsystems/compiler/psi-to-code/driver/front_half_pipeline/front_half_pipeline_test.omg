@@ -2228,3 +2228,182 @@ public machine test_frame_sroa_preserves_observable_stores_and_loads_with_negati
     );
     require_ok(non_observable_stats.frame_sroa_rewrites_and_elisions >= 2u64 && bufs.ab_blocks[0u64].operations_len == 0u32);
 }
+
+machine init_foreign_isa_probe_cfg(
+    bufs: @mutable FrontHalfTestBufs,
+    encoded_feature: u64,
+    assembly_verbatim: bool8
+) {
+    bufs.abstract_program.admitted = true;
+    bufs.abstract_program.target_arch = |abstract_ir|::TARGET_ARCH_X86_64;
+    bufs.abstract_program.entry_machine_id = 1u64;
+    bufs.abstract_program.function_count = 1u64;
+    bufs.abstract_program.block_count = 4u64;
+    bufs.abstract_program.operation_count = 4u64;
+    bufs.abstract_program.arguments.count = 0u64;
+    bufs.abstract_program.bindings.count = 0u64;
+    bufs.ab_functions[0u64] = |abstract_ir|::AbstractFunctionEntry {
+        row: |control_defs|::AbstractFunctionRow {
+            machine_id: 1u64,
+            entry_block_id: 1u32,
+            struct_params_start: 0u32,
+            struct_params_len: 0u32,
+            blocks_start: 0u32,
+            blocks_len: 4u32
+        },
+        signature: |call_defs|::AbstractCallSignature {
+            kind: 0u8,
+            result_kind: 0u8,
+            result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+            ..
+        },
+        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+        assembly_verbatim: assembly_verbatim
+    };
+    // Block 1 (entry): v1 = cpu_supports(feature); v2 = !v1; v3 = true; v4 = (v2 == v3); jump Block 2
+    bufs.ab_blocks[0u64] = |abstract_ir|::AbstractBlockEntry {
+        row: |control_defs|::AbstractBlockRow { block_id: 1u32, op_count: 4u32, .. },
+        operations_start: 0u32,
+        operations_len: 4u32,
+        ..
+    };
+    bufs.ab_terminators[0u64] = |abstract_ir|::AbstractTerminatorEntry {
+        true_target_block: 2u64,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_JUMP,
+        ..
+    };
+    // Block 2: cross-block branch on v4 (true -> Block 3 live, false -> Block 4 dead foreign arm)
+    bufs.ab_blocks[1u64] = |abstract_ir|::AbstractBlockEntry {
+        row: |control_defs|::AbstractBlockRow { block_id: 2u32, op_count: 0u32, .. },
+        operations_start: 4u32,
+        operations_len: 0u32,
+        ..
+    };
+    bufs.ab_terminators[1u64] = |abstract_ir|::AbstractTerminatorEntry {
+        value_id: 4u32,
+        true_target_block: 3u64,
+        false_target_block: 4u64,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_BRANCH,
+        ..
+    };
+    // Block 3 (taken when !foreign_isa == true)
+    bufs.ab_blocks[2u64] = |abstract_ir|::AbstractBlockEntry {
+        row: |control_defs|::AbstractBlockRow { block_id: 3u32, op_count: 0u32, .. },
+        operations_start: 4u32,
+        operations_len: 0u32,
+        ..
+    };
+    bufs.ab_terminators[2u64] = |abstract_ir|::AbstractTerminatorEntry { terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_UNIT, .. };
+    // Block 4 (dead arm pruned when condition folds to true)
+    bufs.ab_blocks[3u64] = |abstract_ir|::AbstractBlockEntry {
+        row: |control_defs|::AbstractBlockRow { block_id: 4u32, op_count: 0u32, .. },
+        operations_start: 4u32,
+        operations_len: 0u32,
+        ..
+    };
+    bufs.ab_terminators[3u64] = |abstract_ir|::AbstractTerminatorEntry { terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_UNIT, .. };
+    bufs.ab_operations[0u64] = |abstract_ir|::AbstractOperationEntry {
+        psi_machine: 1u64,
+        psi_operation: 600u64,
+        result_value_id: 1u64,
+        immediate_magnitude: encoded_feature,
+        has_immediate: false,
+        operation_kind: |abstract_ir|::ADMIT_OP_CPU_SUPPORTS,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    bufs.ab_operations[1u64] = |abstract_ir|::AbstractOperationEntry {
+        psi_machine: 1u64,
+        psi_operation: 601u64,
+        result_value_id: 2u64,
+        left_value_id: 1u64,
+        operation_kind: |abstract_ir|::ADMIT_OP_NOT,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    bufs.ab_operations[2u64] = |abstract_ir|::AbstractOperationEntry {
+        psi_machine: 1u64,
+        psi_operation: 602u64,
+        result_value_id: 3u64,
+        immediate_magnitude: 1u64,
+        has_immediate: true,
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_BOOL,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    bufs.ab_operations[3u64] = |abstract_ir|::AbstractOperationEntry {
+        psi_machine: 1u64,
+        psi_operation: 603u64,
+        result_value_id: 4u64,
+        left_value_id: 2u64,
+        right_value_id: 3u64,
+        operation_kind: |abstract_ir|::ADMIT_OP_COMPARE,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        comparison: |abstract_ir|::ScalarComparison {
+            predicate: |abstract_ir|::COMPARE_EQUAL,
+            left_type: |abstract_ir|::SCALAR_TYPE_BOOL,
+            right_type: |abstract_ir|::SCALAR_TYPE_BOOL
+        },
+        ..
+    };
+}
+
+public machine test_foreign_isa_cpu_supports_not_eq_cross_block_and_verbatim_twins(
+    bufs: @mutable FrontHalfTestBufs
+)
+    satisfies FrontHalfPipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let arm64_dit: u64 = ((|machine_forms|::CPU_FEATURE_ARCH_AARCH64 as u64) << 8u64) | (|cpu_features|::AARCH64_TAG_DIT as u64);
+    let x86_avx2: u64 = ((|machine_forms|::CPU_FEATURE_ARCH_X86_64 as u64) << 8u64) | (|cpu_features|::X86_TAG_AVX2 as u64);
+
+    // Positive twin: foreign-ISA AArch64::Dit on x86_64 folds through NOT + COMPARE_EQUAL
+    // across blocks into ADMIT_TERM_JUMP and prunes the dead false arm (4 blocks -> 3 blocks).
+    init_foreign_isa_probe_cfg(bufs, arm64_dit, false);
+    let folded_stats: |driver|::MidEndStats = |driver|::optimize_program(
+        @mutable bufs.abstract_program,
+        all_opt_selections(),
+        @mutable bufs.ab_functions[..],
+        @mutable bufs.ab_blocks[..],
+        @mutable bufs.ab_terminators[..],
+        @mutable bufs.ab_operations[..],
+        @mutable bufs.ab_arguments[..],
+        @mutable bufs.ab_bindings[..]
+    );
+    require_ok(folded_stats.cpu_probes_and_branches_folded >= 4u64 && folded_stats.blocks_normalized_or_pruned >= 1u64 && bufs.ab_functions[0u64].row.blocks_len == 3u32
+        && bufs.ab_terminators[1u64].terminator_kind == |abstract_ir|::ADMIT_TERM_JUMP && bufs.ab_terminators[1u64].true_target_block == 3u64);
+
+    // Negative twin 1: verbatim assembly function retains all 4 blocks and leaves probe/branch untouched.
+    init_foreign_isa_probe_cfg(bufs, arm64_dit, true);
+    let verbatim_stats: |driver|::MidEndStats = |driver|::optimize_program(
+        @mutable bufs.abstract_program,
+        all_opt_selections(),
+        @mutable bufs.ab_functions[..],
+        @mutable bufs.ab_blocks[..],
+        @mutable bufs.ab_terminators[..],
+        @mutable bufs.ab_operations[..],
+        @mutable bufs.ab_arguments[..],
+        @mutable bufs.ab_bindings[..]
+    );
+    require_ok(verbatim_stats.cpu_probes_and_branches_folded == 0u64 && verbatim_stats.blocks_normalized_or_pruned == 0u64 && bufs.ab_functions[0u64].row.blocks_len == 4u32
+        && bufs.ab_terminators[1u64].terminator_kind == |abstract_ir|::ADMIT_TERM_BRANCH && bufs.ab_operations[0u64].operation_kind == |abstract_ir|::ADMIT_OP_CPU_SUPPORTS);
+
+    // Negative twin 2: optional same-ISA probe (x86_64::Avx2 on x86_64) stays live and keeps both arms.
+    init_foreign_isa_probe_cfg(bufs, x86_avx2, false);
+    let optional_stats: |driver|::MidEndStats = |driver|::optimize_program(
+        @mutable bufs.abstract_program,
+        all_opt_selections(),
+        @mutable bufs.ab_functions[..],
+        @mutable bufs.ab_blocks[..],
+        @mutable bufs.ab_terminators[..],
+        @mutable bufs.ab_operations[..],
+        @mutable bufs.ab_arguments[..],
+        @mutable bufs.ab_bindings[..]
+    );
+    require_ok(optional_stats.cpu_probes_and_branches_folded == 0u64 && bufs.ab_functions[0u64].row.blocks_len == 4u32 && bufs.ab_terminators[1u64].terminator_kind == |abstract_ir|::ADMIT_TERM_BRANCH);
+}
