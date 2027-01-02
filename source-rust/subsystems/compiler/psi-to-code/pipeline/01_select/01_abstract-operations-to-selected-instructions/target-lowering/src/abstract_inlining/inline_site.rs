@@ -678,6 +678,7 @@ pub(super) fn inline_call_site_with_scratch(
         }
 
         let spliced_len = spliced_ops.len();
+        merge_inlined_secret_values(caller, callee, &remapper);
         allocator.next_obligation = remapper.next_obligation.get();
         let emitted_obligations = remapper.emitted_obligation_origins.into_inner();
         caller
@@ -1132,6 +1133,7 @@ pub(super) fn inline_call_site_with_scratch(
         });
     }
 
+    merge_inlined_secret_values(caller, callee, &remapper);
     allocator.next_obligation = remapper.next_obligation.get();
     let emitted_obligations = remapper.emitted_obligation_origins.into_inner();
     for (copy_place, copy_root) in pending_copy_roots {
@@ -1215,6 +1217,32 @@ pub(super) fn inline_call_site_with_scratch(
             .insert(old_producer.get(), new_root);
     }
     Some(op_delta)
+}
+
+fn merge_inlined_secret_values(
+    caller: &mut AbstractFunction,
+    callee: &AbstractFunction,
+    remapper: &Remapper<'_>,
+) {
+    if !callee.secret_values.scalars.is_empty() {
+        let mut scalars: Vec<ValueId> = caller.secret_values.scalars.to_vec();
+        scalars.reserve(callee.secret_values.scalars.len());
+        for &value in callee.secret_values.scalars.iter() {
+            if let Some(raw) = remapper.value_map.get(FastId(value.get())) {
+                scalars.push(ValueId::new(raw).expect("remapped value id must be nonzero"));
+            }
+        }
+        scalars.sort_unstable();
+        scalars.dedup();
+        caller.secret_values.scalars = scalars.into();
+    }
+    if !callee.secret_values.packed_types.is_empty() {
+        let mut packed_types: Vec<StructuralTypeId> = caller.secret_values.packed_types.to_vec();
+        packed_types.extend_from_slice(&callee.secret_values.packed_types);
+        packed_types.sort_unstable();
+        packed_types.dedup();
+        caller.secret_values.packed_types = packed_types.into();
+    }
 }
 
 fn cleanup_mentions_place(actions: &[TerminalAffineCleanupAction], target: PlaceId) -> bool {
@@ -2052,6 +2080,15 @@ fn substitute_caller_values_with_map(
                 | AbstractOperation::Crash { .. } => {}
             }
         }
+    }
+    if !caller.secret_values.scalars.is_empty() {
+        let mut scalars: Vec<ValueId> = caller.secret_values.scalars.to_vec();
+        for value in &mut scalars {
+            *value = resolve_pending_value(pending_values, *value);
+        }
+        scalars.sort_unstable();
+        scalars.dedup();
+        caller.secret_values.scalars = scalars.into();
     }
 }
 
