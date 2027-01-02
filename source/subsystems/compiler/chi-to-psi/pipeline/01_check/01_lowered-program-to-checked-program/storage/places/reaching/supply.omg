@@ -3242,6 +3242,28 @@ machine lookup_call_boundary_value(
     found
 }
 
+machine has_call_boundary_value_for_op(
+    boundaries: @[CallBoundaryEntry],
+    operation_id: u32,
+    entry_index: u64
+) -> bool8
+    requires entry_index <= boundaries.length
+    reaches none
+    terminates by boundaries.length - entry_index
+{
+    let found: bool8 = match entry_index == boundaries.length {
+        true -> false,
+        false -> {
+            let entry: CallBoundaryEntry = boundaries[entry_index];
+            match entry.operation_id == operation_id && !entry.has_case {
+                true -> true,
+                false -> has_call_boundary_value_for_op(boundaries, operation_id, entry_index + 1u64)
+            }
+        }
+    };
+    found
+}
+
 machine is_extent_producing_op(
     op: u8
 ) -> bool8
@@ -3439,9 +3461,19 @@ public machine supplied_row_step(
                                         }
                                 }
                             },
-                            false ->
-                                // 3. ViewPayload / UnknownPayloadWrite -> Unknown.
-                                match row.stored_kind == |sl|::STORED_KIND_VIEW_PAYLOAD || row.stored_kind == |sl|::STORED_KIND_UNKNOWN_PAYLOAD_WRITE {
+                            false -> {
+                                // 3. UnknownPayloadWrite -> Unknown; ViewPayload -> Unknown unless
+                                // querying observed contents on an exact single-place view whose
+                                // call established postcondition boundary values.
+                                let view_payload_single_exact: bool8 = row.backing.alt_len == 0u32 && !row.backing.is_native_address && !row.backing.has_runtime_index
+                                    && path_spans_equal(all_segs, row.backing.place, row.destination);
+                                let view_payload_unknown: bool8 = row.stored_kind == |sl|::STORED_KIND_VIEW_PAYLOAD && (asked_q.kind != |lat|::ASKED_CONTENTS
+                                    || obs_mode == |lat|::OBS_NONE || !view_payload_single_exact || !has_call_boundary_value_for_op(
+                                    call_bnds,
+                                    row.operation_id,
+                                    0u64
+                                ));
+                                match row.stored_kind == |sl|::STORED_KIND_UNKNOWN_PAYLOAD_WRITE || view_payload_unknown {
                                     true -> step_direct(|lat|::reached_unknown()),
                                     false ->
                                         // 4. Window queries answered by the row alone.
@@ -3554,6 +3586,20 @@ public machine supplied_row_step(
                                                                     beneath_len,
                                                                     weakened
                                                                 ),
+                                                            |sl|::STORED_KIND_VIEW_PAYLOAD ->
+                                                                eval_established(
+                                                                    prog,
+                                                                    all_segs,
+                                                                    call_bnds,
+                                                                    rk_entries,
+                                                                    row,
+                                                                    asked_q,
+                                                                    obs_mode,
+                                                                    exact_place,
+                                                                    beneath_start,
+                                                                    beneath_len,
+                                                                    weakened
+                                                                ),
                                                             |sl|::STORED_KIND_IDENTITY_TRANSFER -> {
                                                                 let pure_ok: bool8 = beneath_start <= all_segs.length && beneath_len <= all_segs.length - beneath_start
                                                                     && is_pure_value_suffix(all_segs, beneath_start, beneath_len, 0u64);
@@ -3614,6 +3660,7 @@ public machine supplied_row_step(
                                             }
                                         }
                                 }
+                            }
                         }
                     }
                 }
@@ -3637,28 +3684,33 @@ public machine supplied_row_step(
     ) -> SuppliedStepOutcome
         reaches none
     {
+        let is_established: bool8 = row.stored_kind == |sl|::STORED_KIND_ESTABLISHED;
         let inst_op: u8 = match row.operation_id > 0u32 && ((row.operation_id - 1u32) as u64) < prog.insts.length {
             true -> |lp_ir|::insts_at(prog, (row.operation_id - 1u32) as u64).op,
             false -> |lp_ir|::OP_NONE
         };
-        let is_extent_ask: bool8 = asked_q.kind == |lat|::ASKED_CONTENTS && beneath_len == 1u64 && beneath_start < all_segs.length && all_segs[beneath_start].kind == |sl|::LOG_SEG_EXTENT
-            && is_extent_producing_op(inst_op);
+        let is_extent_ask: bool8 = is_established && asked_q.kind == |lat|::ASKED_CONTENTS && beneath_len == 1u64 && beneath_start < all_segs.length
+            && all_segs[beneath_start].kind == |sl|::LOG_SEG_EXTENT && is_extent_producing_op(inst_op);
         let outcome: SuppliedStepOutcome = match is_extent_ask {
             true -> step_direct(apply_weakened(|lat|::reached_simple(|lat|::REACHED_EXTENT, row.operation_id as u64), weakened)),
             false ->
                 match asked_q.kind == |lat|::ASKED_CASE {
-                    true -> {
-                        let case_bnd_idx: u64 = match exact_place != 0u64 {
-                            true -> lookup_call_boundary_value(call_bnds, row.operation_id, exact_place, true, 0u64),
-                            false -> |lat|::NO_ID
-                        };
-                        match case_bnd_idx < call_bnds.length {
-                            true -> step_direct(apply_weakened(|lat|::reached_named_case(exact_place, row.operation_id as u64), weakened)),
-                            false -> step_direct(|lat|::reached_unknown())
-                        }
-                    },
+                    true ->
+                        match is_established {
+                            false -> step_direct(|lat|::reached_unknown()),
+                            true -> {
+                                let case_bnd_idx: u64 = match exact_place != 0u64 {
+                                    true -> lookup_call_boundary_value(call_bnds, row.operation_id, exact_place, true, 0u64),
+                                    false -> |lat|::NO_ID
+                                };
+                                match case_bnd_idx < call_bnds.length {
+                                    true -> step_direct(apply_weakened(|lat|::reached_named_case(exact_place, row.operation_id as u64), weakened)),
+                                    false -> step_direct(|lat|::reached_unknown())
+                                }
+                            }
+                        },
                     false ->
-                        match obs_mode == |lat|::OBS_WHOLE_INPUT && row.destination.seg_len == 0u32 {
+                        match is_established && obs_mode == |lat|::OBS_WHOLE_INPUT && row.destination.seg_len == 0u32 {
                             true ->
                                 match beneath_len == 0u64 {
                                     true -> step_direct(apply_weakened(|lat|::reached_simple(|lat|::REACHED_INPUT, row.destination.root_place), weakened)),
@@ -3697,8 +3749,8 @@ public machine supplied_row_step(
                                         },
                                     false -> {
                                         let rk_idx: u64 = lookup_root_kind(rk_entries, row.destination.root_place, 0u64);
-                                        let is_call_result: bool8 = row.backing.place.seg_len == 0u32 && is_invocation_op(inst_op) && rk_idx < rk_entries.length
-                                            && rk_entries[rk_idx].kind == ROOT_KIND_OPERATION_RESULT && rk_entries[rk_idx].producer_op == row.operation_id;
+                                        let is_call_result: bool8 = is_established && row.backing.place.seg_len == 0u32 && is_invocation_op(inst_op)
+                                            && rk_idx < rk_entries.length && rk_entries[rk_idx].kind == ROOT_KIND_OPERATION_RESULT && rk_entries[rk_idx].producer_op == row.operation_id;
                                         match is_call_result {
                                             true -> step_direct(apply_weakened(|lat|::reached_established(beneath_len), weakened)),
                                             false -> step_direct(|lat|::reached_unknown())

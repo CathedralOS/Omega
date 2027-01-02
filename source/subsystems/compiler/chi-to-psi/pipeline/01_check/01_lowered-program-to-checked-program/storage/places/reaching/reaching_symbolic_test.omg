@@ -885,3 +885,247 @@ public machine test_reaching_walk_diamond_moves_and_solved_init()
         }
     };
 }
+
+// 4. `STORED_KIND_VIEW_PAYLOAD` call postcondition propagation (#30739 parity):
+//    - Positive: exact single-place `ViewPayload` (`row.backing.place == row.destination`)
+//      with matching non-case `CallBoundaryEntry` propagates `STEP_OUTCOME_BOUNDARY` for
+//      an indexed element beneath the view (`beneath_len == 1`).
+//    - Negative twins: omitted callee postcondition (must stay `Unknown`, never `Established`
+//      even for an operation result root), displayed/subslice mismatch (`destination != backing`),
+//      unmatched slot (`exact_place`), `OBS_NONE`, `ASKED_CASE`, and `STORED_KIND_UNKNOWN_PAYLOAD_WRITE`.
+public machine test_view_payload_call_postcondition_propagation_twins()
+    satisfies ReachingSymbolicTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    match |lp_ir|::lowered_program_create() {
+        |lp_ir|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lp_ir|::LoweredProgramCreateOutcome::Ok { program as initial_prog } -> {
+            mutable program: |lp_ir|::LoweredProgram = move initial_prog;
+            let i1: bool8 = |dynamic_buffer|::push_in_place::<|lp_ir|::LoweredInst>(@mutable program.insts, make_inst(|lp_ir|::OP_CALL, 0u32, 0u32, 0u64));
+            let i2: bool8 = |dynamic_buffer|::push_in_place::<|lp_ir|::LoweredInst>(@mutable program.insts, make_inst(|lp_ir|::OP_CALL, 0u32, 0u32, 0u64));
+            let inner_ok: bool8 = match |sl|::store_log_create() {
+                |sl|::StoreLogCreateOutcome::Failed -> false,
+                |sl|::StoreLogCreateOutcome::Ok { store_log as raw_log } -> {
+                    mutable store_log: |sl|::StoreLog = move raw_log;
+                    // Push one runtime-index segment for `buffer[slot]` at index 0.
+                    let seg_ok: bool8 = |dynamic_buffer|::push_in_place::<|sl|::LoggedSegment>(
+                        @mutable store_log.segments,
+                        |sl|::LoggedSegment { kind: |sl|::LOG_SEG_RUNTIME_INDEX, value: 9u64, extra: 0u64 }
+                    );
+                    let buffer_path: |sl|::PlacePathSpan = |sl|::direct_place_path(10u64);
+                    let subslice_path: |sl|::PlacePathSpan = |sl|::direct_place_path(11u64);
+                    let indexed_leaf_path: |sl|::PlacePathSpan = |sl|::PlacePathSpan { root_place: 10u64, seg_start: 0u32, seg_len: 1u32 };
+                    let watched_leaf: |sl|::BackingSpan = |sl|::direct_backing(indexed_leaf_path, false);
+
+                    // Row 0: exact ViewPayload on buffer (op 1, backing == destination).
+                    let row_exact_ok: bool8 = |sl|::store_log_push_row(
+                        @mutable store_log,
+                        |sl|::LoggedStore {
+                            destination: buffer_path,
+                            backing: |sl|::direct_backing(buffer_path, false),
+                            block_id: 1u32,
+                            block_slot: 0u32,
+                            position: 1u32,
+                            operation_id: 1u32,
+                            stored_kind: |sl|::STORED_KIND_VIEW_PAYLOAD,
+                            mutation_source: |sl|::MUTATION_NONE,
+                            mutation_block_id: 0u32,
+                            mutation_position: 0u32,
+                            value_or_case_or_erased: 0u64,
+                            source_path: |sl|::empty_place_path()
+                        }
+                    );
+                    // Row 1: subslice ViewPayload (`destination` != `backing.place`).
+                    let row_subslice_ok: bool8 = |sl|::store_log_push_row(
+                        @mutable store_log,
+                        |sl|::LoggedStore {
+                            destination: subslice_path,
+                            backing: |sl|::direct_backing(buffer_path, false),
+                            block_id: 1u32,
+                            block_slot: 0u32,
+                            position: 2u32,
+                            operation_id: 1u32,
+                            stored_kind: |sl|::STORED_KIND_VIEW_PAYLOAD,
+                            mutation_source: |sl|::MUTATION_NONE,
+                            mutation_block_id: 0u32,
+                            mutation_position: 0u32,
+                            value_or_case_or_erased: 0u64,
+                            source_path: |sl|::empty_place_path()
+                        }
+                    );
+                    // Row 2: UnknownPayloadWrite on exact buffer (op 1).
+                    let row_unknown_ok: bool8 = |sl|::store_log_push_row(
+                        @mutable store_log,
+                        |sl|::LoggedStore {
+                            destination: buffer_path,
+                            backing: |sl|::direct_backing(buffer_path, false),
+                            block_id: 1u32,
+                            block_slot: 0u32,
+                            position: 3u32,
+                            operation_id: 1u32,
+                            stored_kind: |sl|::STORED_KIND_UNKNOWN_PAYLOAD_WRITE,
+                            mutation_source: |sl|::MUTATION_NONE,
+                            mutation_block_id: 0u32,
+                            mutation_position: 0u32,
+                            value_or_case_or_erased: 0u64,
+                            source_path: |sl|::empty_place_path()
+                        }
+                    );
+                    // Row 3: exact ViewPayload on op 2 (no call boundaries for op 2).
+                    let row_no_contract_ok: bool8 = |sl|::store_log_push_row(
+                        @mutable store_log,
+                        |sl|::LoggedStore {
+                            destination: buffer_path,
+                            backing: |sl|::direct_backing(buffer_path, false),
+                            block_id: 1u32,
+                            block_slot: 0u32,
+                            position: 4u32,
+                            operation_id: 2u32,
+                            stored_kind: |sl|::STORED_KIND_VIEW_PAYLOAD,
+                            mutation_source: |sl|::MUTATION_NONE,
+                            mutation_block_id: 0u32,
+                            mutation_position: 0u32,
+                            value_or_case_or_erased: 0u64,
+                            source_path: |sl|::empty_place_path()
+                        }
+                    );
+
+                    let call_bnds: [|sup|::CallBoundaryEntry; 2] = [
+                        |sup|::CallBoundaryEntry {
+                            operation_id: 1u32,
+                            place_id: 100u64,
+                            value_id: 42u64,
+                            has_case: false,
+                            case_id: 0u64
+                        },
+                        |sup|::CallBoundaryEntry {
+                            operation_id: 1u32,
+                            place_id: 100u64,
+                            value_id: 0u64,
+                            has_case: true,
+                            case_id: 3u64
+                        }
+                    ];
+                    let root_kinds: [|sup|::RootKindEntry; 1] = [|sup|::RootKindEntry { root_place: 10u64, kind: |sup|::ROOT_KIND_OPERATION_RESULT, owner_block_slot: 0u32, param_position: 0u32, producer_op: 1u32, is_write_only_borrow: false, is_borrowed_arrival: false }];
+                    let ask_contents: |lat|::AskedQuery = |lat|::AskedQuery {
+                        kind: |lat|::ASKED_CONTENTS,
+                        has_excluded_case: false,
+                        excluded_case_id: 0u64,
+                        window_by_op: 0u64
+                    };
+                    let ask_case: |lat|::AskedQuery = |lat|::AskedQuery {
+                        kind: |lat|::ASKED_CASE,
+                        has_excluded_case: false,
+                        excluded_case_id: 0u64,
+                        window_by_op: 0u64
+                    };
+
+                    // Positive: exact ViewPayload + matching CallBoundaryEntry -> STEP_OUTCOME_BOUNDARY (val 42, depth 1).
+                    let pos: |sup|::SuppliedStepOutcome = |sup|::supplied_row_step(
+                        @program,
+                        @store_log,
+                        @call_bnds[..],
+                        @root_kinds[..],
+                        0u64,
+                        ask_contents,
+                        watched_leaf,
+                        |lat|::INIT_NOT_ASKED,
+                        |lat|::OBS_ALL,
+                        100u64
+                    );
+                    // Negative 1: wrong slot (exact_place = 101 != 100) -> Unknown (not Established even with OperationResult root).
+                    let neg_wrong_slot: |sup|::SuppliedStepOutcome = |sup|::supplied_row_step(
+                        @program,
+                        @store_log,
+                        @call_bnds[..],
+                        @root_kinds[..],
+                        0u64,
+                        ask_contents,
+                        watched_leaf,
+                        |lat|::INIT_NOT_ASKED,
+                        |lat|::OBS_ALL,
+                        101u64
+                    );
+                    // Negative 2: subslice mismatch (`destination` != `backing.place`) -> Unknown.
+                    let neg_subslice: |sup|::SuppliedStepOutcome = |sup|::supplied_row_step(
+                        @program,
+                        @store_log,
+                        @call_bnds[..],
+                        @root_kinds[..],
+                        1u64,
+                        ask_contents,
+                        watched_leaf,
+                        |lat|::INIT_NOT_ASKED,
+                        |lat|::OBS_ALL,
+                        100u64
+                    );
+                    // Negative 3: UnknownPayloadWrite -> Unknown even with matching boundary entry.
+                    let neg_unknown_kind: |sup|::SuppliedStepOutcome = |sup|::supplied_row_step(
+                        @program,
+                        @store_log,
+                        @call_bnds[..],
+                        @root_kinds[..],
+                        2u64,
+                        ask_contents,
+                        watched_leaf,
+                        |lat|::INIT_NOT_ASKED,
+                        |lat|::OBS_ALL,
+                        100u64
+                    );
+                    // Negative 4: omitted callee contract (op 2 has no boundaries) -> Unknown.
+                    let neg_omitted: |sup|::SuppliedStepOutcome = |sup|::supplied_row_step(
+                        @program,
+                        @store_log,
+                        @call_bnds[..],
+                        @root_kinds[..],
+                        3u64,
+                        ask_contents,
+                        watched_leaf,
+                        |lat|::INIT_NOT_ASKED,
+                        |lat|::OBS_ALL,
+                        100u64
+                    );
+                    // Negative 5: OBS_NONE -> Unknown.
+                    let neg_obs_none: |sup|::SuppliedStepOutcome = |sup|::supplied_row_step(
+                        @program,
+                        @store_log,
+                        @call_bnds[..],
+                        @root_kinds[..],
+                        0u64,
+                        ask_contents,
+                        watched_leaf,
+                        |lat|::INIT_NOT_ASKED,
+                        |lat|::OBS_NONE,
+                        100u64
+                    );
+                    // Negative 6: ASKED_CASE on ViewPayload -> Unknown (even though case boundary entry exists).
+                    let neg_case: |sup|::SuppliedStepOutcome = |sup|::supplied_row_step(
+                        @program,
+                        @store_log,
+                        @call_bnds[..],
+                        @root_kinds[..],
+                        0u64,
+                        ask_case,
+                        watched_leaf,
+                        |lat|::INIT_NOT_ASKED,
+                        |lat|::OBS_ALL,
+                        100u64
+                    );
+
+                    |sl|::store_log_release(move store_log);
+                    seg_ok && row_exact_ok && row_subslice_ok && row_unknown_ok && row_no_contract_ok && pos.kind == |sup|::STEP_OUTCOME_BOUNDARY
+                        && pos.boundary_value_id == 42u64 && pos.boundary_depth == 1u64 && neg_wrong_slot.kind == |sup|::STEP_OUTCOME_DIRECT && neg_wrong_slot.reached.kind == |lat|::REACHED_UNKNOWN
+                        && neg_subslice.kind == |sup|::STEP_OUTCOME_DIRECT && neg_subslice.reached.kind == |lat|::REACHED_UNKNOWN && neg_unknown_kind.kind == |sup|::STEP_OUTCOME_DIRECT
+                        && neg_unknown_kind.reached.kind == |lat|::REACHED_UNKNOWN && neg_omitted.kind == |sup|::STEP_OUTCOME_DIRECT && neg_omitted.reached.kind == |lat|::REACHED_UNKNOWN
+                        && neg_obs_none.kind == |sup|::STEP_OUTCOME_DIRECT && neg_obs_none.reached.kind == |lat|::REACHED_UNKNOWN && neg_case.kind == |sup|::STEP_OUTCOME_DIRECT
+                        && neg_case.reached.kind == |lat|::REACHED_UNKNOWN
+                }
+            };
+            |lp_ir|::lowered_program_release(move program);
+            assert_true(i1 && i2 && inner_ok);
+        }
+    };
+}
