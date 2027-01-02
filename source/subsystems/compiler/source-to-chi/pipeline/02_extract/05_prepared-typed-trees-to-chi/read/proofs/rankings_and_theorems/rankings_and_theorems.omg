@@ -258,6 +258,12 @@ public machine should_skip_nested_proof_steps(
     |quotient_relations|::should_skip_nested_proof_steps(input)
 }
 
+public machine should_route_law_or_helper_to_pass2(
+    input: |quotient_relations|::Pass2CarrierRoutingInput
+) -> bool8 {
+    |quotient_relations|::should_route_law_or_helper_to_pass2(input)
+}
+
 // mathematical_definitions.omg
 
 public machine plan_eligible_mathematical_definition_groups(

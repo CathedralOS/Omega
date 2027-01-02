@@ -991,7 +991,10 @@ pub(super) fn law_carrier(context: &SideTableContext<'_>, machine: &Machine) -> 
                 .iter()
                 .any(|&handle| {
                     data_symbol(context, syntax.items.state_parameter(handle).type_reference)
-                        .is_some_and(|sym| quotient_induct::requires_pass2_carrier(context, sym))
+                        .is_some_and(|sym| {
+                            quotient_induct::requires_pass2_carrier(context, sym)
+                                || quotient_induct::is_non_recursive_variant_data(context, sym)
+                        })
                 })
         {
             return None;
@@ -1356,7 +1359,10 @@ pub(super) fn lower<'syntax>(
                             context,
                             context.syntax.items.state_parameter(handle).type_reference,
                         )
-                        .is_some_and(|sym| quotient_induct::requires_pass2_carrier(context, sym))
+                        .is_some_and(|sym| {
+                            quotient_induct::requires_pass2_carrier(context, sym)
+                                || quotient_induct::is_non_recursive_variant_data(context, sym)
+                        })
                     })
             {
                 return Ok(true);

@@ -179,11 +179,22 @@ pub(super) fn is_direct_quotient_law(context: &SideTableContext<'_>, machine: &M
     if has_pass2_formal {
         return true;
     }
+    let has_non_recursive_variant_formal = syntax
+        .items
+        .state_parameters(state.parameters)
+        .iter()
+        .any(|&param_h| {
+            let param = syntax.items.state_parameter(param_h);
+            data_symbol(context, param.type_reference)
+                .is_some_and(|sym| is_non_recursive_variant_data(context, sym))
+        });
     // Also claim representative-level and nullary theorems whose `ensures`
     // clause targets a quotient, a record containing a quotient, or a
     // payload-recursive `PlainData` carrier with a non-directly-recursive
     // carrier, or invokes a predicate on such arguments (such as
-    // `|real|::Nonneg(...)` or `|real|::Le(...)`), which `law_carrier` declines.
+    // `|real|::Nonneg(...)` or `|real|::Le(...)`), which `law_carrier` declines,
+    // as well as theorems over non-recursive variant sums targeting a
+    // recursive or record mathematical carrier.
     facts.iter().any(|(kind, expression)| {
         if *kind != CapabilityContractKind::Ensures {
             return false;
@@ -198,7 +209,11 @@ pub(super) fn is_direct_quotient_law(context: &SideTableContext<'_>, machine: &M
                 if !is_recursive(context, row.1.raw()) {
                     return true;
                 }
-            } else if requires_pass2_carrier(context, sym) {
+            } else if requires_pass2_carrier(context, sym)
+                || (has_non_recursive_variant_formal
+                    && (is_recursive(context, sym)
+                        || nested_record_carrier(context, sym, &mut Vec::new()).is_some()))
+            {
                 return true;
             }
         }
@@ -393,6 +408,29 @@ fn is_payload_recursive_data(context: &SideTableContext<'_>, sym: u32) -> bool {
     has_payload_field
 }
 
+pub(super) fn is_non_recursive_variant_data(context: &SideTableContext<'_>, sym: u32) -> bool {
+    if is_stored_integer_quotient_carrier(context, sym) || is_recursive(context, sym) {
+        return false;
+    }
+    let Some(item_h) = context.item_for_symbol(sym) else {
+        return false;
+    };
+    let Item::Data(def) = context.syntax.items.item(item_h) else {
+        return false;
+    };
+    if !def.type_parameters.is_empty() || def.quotient.is_some() {
+        return false;
+    }
+    let members = context.syntax.items.data_members(def.members);
+    !members.is_empty()
+        && members.iter().all(|member| {
+            matches!(
+                member,
+                DataMember::Variant(variant) if variant.requires_facts.is_empty()
+            )
+        })
+}
+
 fn symbol_requires_pass2_carrier(
     context: &SideTableContext<'_>,
     sym: u32,
@@ -413,6 +451,7 @@ fn symbol_requires_pass2_carrier(
     if !def.type_parameters.is_empty() {
         return false;
     }
+    let non_recursive_variant = is_non_recursive_variant_data(context, sym);
     active.push(sym);
     let found = context
         .syntax
@@ -436,6 +475,10 @@ fn symbol_requires_pass2_carrier(
                 .any(|field| {
                     data_symbol(context, field.type_reference).is_some_and(|field_sym| {
                         symbol_requires_pass2_carrier(context, field_sym, active)
+                            || (non_recursive_variant
+                                && (is_recursive(context, field_sym)
+                                    || nested_record_carrier(context, field_sym, &mut Vec::new())
+                                        .is_some()))
                     })
                 }),
             DataMember::Retired(_) => false,
@@ -1923,9 +1966,12 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
             data_symbol(self.context, state.return_type)
                 .and_then(|s| nested_record_carrier(self.context, s, &mut Vec::new()))
         }) && !requires_pass2_carrier(self.context, carrier_sym)
-            && param_syms
-                .iter()
-                .all(|sym| sym.is_none_or(|s| !requires_pass2_carrier(self.context, s)))
+            && param_syms.iter().all(|sym| {
+                sym.is_none_or(|s| {
+                    !requires_pass2_carrier(self.context, s)
+                        && !is_non_recursive_variant_data(self.context, s)
+                })
+            })
             && let Some(inductive) = Inductive::declare(self.context, carrier_sym, self.signature)
             && let Some(decl) = declare_carrier_function(
                 self.context,
@@ -5559,6 +5605,7 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
                 let param = syntax.items.state_parameter(param_h);
                 data_symbol(self.context, param.type_reference).is_some_and(|sym| {
                     !requires_pass2_carrier(self.context, sym)
+                        && !is_non_recursive_variant_data(self.context, sym)
                         && (sym == carrier_sym
                             || is_recursive(self.context, sym)
                             || nested_record_carrier(self.context, sym, &mut Vec::new())
