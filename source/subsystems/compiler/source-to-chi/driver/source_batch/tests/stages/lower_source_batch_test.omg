@@ -7175,6 +7175,57 @@ public machine test_alpha_entry_and_line_span_source_twins()
     };
 }
 
+public trait ClearCellSignedIndexWriteTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_signed_index_write_domain_cast_and_mut_ref_call_restore_twins()
+    satisfies ClearCellSignedIndexWriteTests::run
+    crashes? Trap
+{
+    match |envelope|::stage06_workspace_create() {
+        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
+            mutable work: |envelope|::Stage06Workspace = move work_init;
+
+            // Positive twin 1: `multiplication_table::clear_cell` shape — signed `i32` index write through a
+            // domain-stripped field borrow `(@mutable main.line as - Tag)[main.k] = 32u8`, sibling field
+            // update `main.k = main.k + 1`, and recursive transition `clear(main)` with `data Main` invariant.
+            let positive_clear_cell: @[u8] = "public domain[u8; 28]::Tag requires true; public data Main requires self.k >= 0 && self.k <= 28 { line: [u8; 28] in Tag; k: i32; } machine clear(main: @mutable Main) terminates? reaches none { transition main.k >= 0 && main.k < 28 { true -> clear_cell(main), _ -> {} } } machine clear_cell(main: @mutable Main) requires main.k >= 0 && main.k < 28 terminates? reaches none { (@mutable main.line as - Tag)[main.k] = 32u8; main.k = main.k + 1; transition { _ -> clear(main) } } public machine driver(main: @mutable Main) terminates? reaches none { main.k = 0; clear(main); }";
+            check(|envelope|::parse_through_check_text(positive_clear_cell, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+
+            // Positive twin 2: post-call data invariant holds on `@mutable Main` after callee returns.
+            let positive_post_call_inv: @[u8] = "public data Main requires self.k >= 0 && self.k <= 28 { k: i32; } machine touch(main: @mutable Main) reaches none { main.k = 0; } public machine driver(main: @mutable Main) -> i32 ensures result >= 0 && result <= 28 reaches none { touch(main); main.k }";
+            check(|envelope|::parse_through_check_text(positive_post_call_inv, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+
+            // Negative twin 1: signed `i32` index write without `main.k >= 0` -> refused ARITHMETIC_OVERFLOW (exact cast to u64).
+            let negative_signed_no_nonneg: @[u8] = "public data Main { line: [u8; 28]; k: i32; } public machine bad_clear_cell(main: @mutable Main) requires main.k < 28 reaches none { main.line[main.k] = 32u8; }";
+            check(|envelope|::parse_through_check_text(negative_signed_no_nonneg, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
+            check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
+
+            // Negative twin 2: signed `i32` index write with upper bound `<= 28` -> refused INDEX_OUT_OF_BOUNDS.
+            let negative_signed_oob: @[u8] = "public data Main { line: [u8; 28]; k: i32; } public machine bad_clear_cell_oob(main: @mutable Main) requires main.k >= 0 && main.k <= 28 reaches none { main.line[main.k] = 32u8; }";
+            check(|envelope|::parse_through_check_text(negative_signed_oob, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
+            check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+
+            // Negative twin 3: passing a `@mutable Main` with a broken data invariant into a callee -> refused DOMAIN_RESTORATION.
+            let negative_dirty_call_broken: @[u8] = "public data Main requires self.k >= 0 && self.k <= 28 { k: i32; } machine touch(main: @mutable Main) reaches none { main.k = 0; } public machine bad_call_broken_inv(main: @mutable Main) reaches none { main.k = 29; touch(main); }";
+            check(|envelope|::parse_through_check_text(negative_dirty_call_broken, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
+            check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+
+            // Negative twin 4: incrementing `main.k` when `main.k <= 28` violates `data Main` invariant at call -> refused DOMAIN_RESTORATION.
+            let negative_inc_over_bound: @[u8] = "public domain[u8; 28]::Tag requires true; public data Main requires self.k >= 0 && self.k <= 28 { line: [u8; 28] in Tag; k: i32; } machine clear(main: @mutable Main) terminates? reaches none { } public machine bad_clear_cell_inc(main: @mutable Main) requires main.k >= 0 && main.k <= 28 terminates? reaches none { (@mutable main.line as - Tag)[0] = 32u8; main.k = main.k + 1; clear(main); }";
+            check(|envelope|::parse_through_check_text(negative_inc_over_bound, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
+            check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+
+            |envelope|::stage06_workspace_release(move work);
+        }
+    };
+}
+
 public trait DeferredLowerBatchTests {
     machine run()
         crashes? Trap;
