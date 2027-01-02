@@ -31,6 +31,7 @@ pub(crate) enum LoweredTypeKind {
     Unit,
     Scalar {
         chi_scalar: ChiScalarType,
+        chi_policy: ChiOverflowPolicy,
         scalar_type: ScalarType,
         qualification: Qualification,
     },
@@ -322,9 +323,16 @@ impl ExternalTypeContext {
         policy: ChiOverflowPolicy,
     ) -> Result<ExternalTypeId, String> {
         let scalar_type = lower_scalar_type(chi_scalar)?;
-        let qualification = lower_qualification(secrecy, policy, chi_scalar)?;
+        // Validate policy compatibility, but keep Chi overflow policy separate
+        // from Psi scalar qualification domains so wrapping/saturating
+        // arithmetic lowers directly to `WrappingInteger*` /
+        // `SaturatingInteger*` ops without splitting a coercion block on every
+        // constant, expression, and cast (matching Omega source `+%`/`-%`/%).
+        let _ = lower_overflow_policy(policy, chi_scalar)?;
+        let qualification = Qualification::NONE.with_secrecy(lower_secrecy(secrecy));
         Ok(self.intern_kind(LoweredTypeKind::Scalar {
             chi_scalar,
+            chi_policy: policy,
             scalar_type,
             qualification,
         }))
@@ -1383,18 +1391,17 @@ pub(crate) const fn lower_secrecy(secrecy: ChiSecrecy) -> ScalarSecrecy {
     }
 }
 
-pub(crate) fn lower_qualification(
-    secrecy: ChiSecrecy,
+pub(crate) fn lower_overflow_policy(
     policy: ChiOverflowPolicy,
     scalar: ChiScalarType,
-) -> Result<Qualification, String> {
-    let lowered_policy = match policy {
-        ChiOverflowPolicy::Exact => None,
+) -> Result<Option<Policy>, String> {
+    match policy {
+        ChiOverflowPolicy::Exact => Ok(None),
         ChiOverflowPolicy::Wrapping => {
             if !scalar.is_integer() {
                 return Err("Wrapping overflow policy is valid only on integer scalars".to_owned());
             }
-            Some(Policy::Wrapping)
+            Ok(Some(Policy::Wrapping))
         }
         ChiOverflowPolicy::Saturating => {
             if !scalar.is_integer() {
@@ -1402,9 +1409,18 @@ pub(crate) fn lower_qualification(
                     "Saturating overflow policy is valid only on integer scalars".to_owned(),
                 );
             }
-            Some(Policy::Saturating)
+            Ok(Some(Policy::Saturating))
         }
-    };
+    }
+}
+
+#[allow(dead_code)]
+pub(crate) fn lower_qualification(
+    secrecy: ChiSecrecy,
+    policy: ChiOverflowPolicy,
+    scalar: ChiScalarType,
+) -> Result<Qualification, String> {
+    let lowered_policy = lower_overflow_policy(policy, scalar)?;
     Ok(Qualification {
         secrecy: lower_secrecy(secrecy),
         policy: lowered_policy,

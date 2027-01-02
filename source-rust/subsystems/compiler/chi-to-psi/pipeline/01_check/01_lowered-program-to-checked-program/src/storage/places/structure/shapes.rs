@@ -1454,6 +1454,12 @@ impl<'a> Storage<'a> {
                         length,
                         obligation: owned,
                         ..
+                    }
+                    | OperationKind::ElementViewWrite {
+                        index,
+                        length,
+                        obligation: owned,
+                        ..
                     } if *owned == obligation => {
                         if contract.collection_length != Some(*length)
                             || contract.scalar_actuals != [*index]
@@ -1794,7 +1800,10 @@ impl<'a> Storage<'a> {
             semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 8)
                 .expect("u8 is valid"),
         );
-        let element_read = matches!(operation.kind, OperationKind::ElementViewRead { .. });
+        let element_read = matches!(
+            operation.kind,
+            OperationKind::ElementViewRead { .. } | OperationKind::ElementViewWrite { .. }
+        );
         let (source, index, length) = match &operation.kind {
             OperationKind::ByteSequenceRead {
                 source,
@@ -1884,6 +1893,37 @@ impl<'a> Storage<'a> {
                 }
                 (source.clone(), *index, *length)
             }
+            OperationKind::ElementViewWrite {
+                destination,
+                index,
+                value,
+                length,
+                path,
+                ..
+            } => {
+                self.writable_element_view(operation, destination)?;
+                let root = self.root_type(destination.place, concerns)?;
+                let Some(terminal_psi::StructuralTypeShape::ElementView { element, .. }) =
+                    terminal_semantics::runtime_structural_path_tip(
+                        self.type_index,
+                        root,
+                        &destination.path,
+                    )
+                    .map(|declaration| &declaration.shape)
+                else {
+                    return Err(self.foreign(concerns, "an element write needs a declared view"));
+                };
+                if !matches!(operation.result, terminal_psi::OperationResult::Unit)
+                    || types.get(*value).copied()
+                        != terminal_semantics::element_view_read_scalar(self.types, *element, path)
+                {
+                    return Err(self.foreign(
+                        concerns,
+                        "an element write requires a matching scalar leaf value and Unit result",
+                    ));
+                }
+                (destination.clone(), *index, *length)
+            }
             OperationKind::CpuSupports { .. }
             | OperationKind::ActivateTaskRegister { .. }
             | OperationKind::PackedIntegerUnary { .. }
@@ -1946,7 +1986,6 @@ impl<'a> Storage<'a> {
             | OperationKind::ElementViewLength { .. }
             | OperationKind::ElementViewSubslice { .. }
             | OperationKind::ElementViewFixedArray { .. }
-            | OperationKind::ElementViewWrite { .. }
             | OperationKind::EstablishTrivialAffineLocal { .. }
             | OperationKind::EstablishRecord { .. }
             | OperationKind::SelectMachine { .. }

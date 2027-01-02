@@ -1317,3 +1317,117 @@ fn contract_postcondition_and_term_arithmetic_lower_through_stage_06() {
         )
     });
 }
+
+#[test]
+fn wrapping_arithmetic_and_mutable_slice_store_lower_directly_without_splits() {
+    let environment = ReceivingEnvironment::new();
+    let mut storage = ChiModule::new();
+    let mut builder = ChiBuilder::new(&mut storage);
+
+    let u64_wrap = builder.ty_scalar(
+        ChiScalarType::U64,
+        ChiSecrecy::Public,
+        ChiOverflowPolicy::Wrapping,
+    );
+    let u64_exact = builder.ty_scalar(
+        ChiScalarType::U64,
+        ChiSecrecy::Public,
+        ChiOverflowPolicy::Exact,
+    );
+    let mut_u64_slice = builder.ty_mutable_slice(u64_wrap);
+
+    let regs_param = builder.make_param("regs", mut_u64_slice, ChiBorrowMode::MutableBorrow);
+    let idx_param = builder.make_param("idx", u64_exact, ChiBorrowMode::Owned);
+
+    let t_idx = builder.term_param(1, ChiOrigin::None);
+    let t_regs = builder.term_param(0, ChiOrigin::None);
+    let t_regs_len = builder.term_slice_length(t_regs, ChiOrigin::None);
+    let req_idx = builder.prop_compare(ChiCompareOp::Lt, t_idx, t_regs_len, ChiOrigin::None);
+
+    // regs[idx] = (regs[idx] +% 4) ^ (regs[idx] +% 1); return regs[idx];
+    let p_regs0 = builder.expr_param(0, ChiOrigin::None);
+    let p_idx0 = builder.expr_param(1, ChiOrigin::None);
+    let r0 = builder.expr_index_load(p_regs0, p_idx0, ChiOrigin::None);
+    let c4 = builder.expr_const_int(
+        4,
+        ChiScalarType::U64,
+        ChiSecrecy::Public,
+        ChiOverflowPolicy::Wrapping,
+        ChiOrigin::None,
+    );
+    let sum = builder.expr_binary(ChiBinaryOp::Add, r0, c4, ChiOrigin::None);
+    let c1 = builder.expr_const_int(
+        1,
+        ChiScalarType::U64,
+        ChiSecrecy::Public,
+        ChiOverflowPolicy::Wrapping,
+        ChiOrigin::None,
+    );
+    let p_regs1 = builder.expr_param(0, ChiOrigin::None);
+    let p_idx1 = builder.expr_param(1, ChiOrigin::None);
+    let r1 = builder.expr_index_load(p_regs1, p_idx1, ChiOrigin::None);
+    let sum2 = builder.expr_binary(ChiBinaryOp::Add, r1, c1, ChiOrigin::None);
+    let xored = builder.expr_binary(ChiBinaryOp::BitXor, sum, sum2, ChiOrigin::None);
+
+    let p_regs2 = builder.expr_param(0, ChiOrigin::None);
+    let p_idx2 = builder.expr_param(1, ChiOrigin::None);
+    let store_stmt = builder.stmt_index_store(p_regs2, p_idx2, xored, ChiOrigin::None);
+    let p_regs3 = builder.expr_param(0, ChiOrigin::None);
+    let p_idx3 = builder.expr_param(1, ChiOrigin::None);
+    let final_read = builder.expr_index_load(p_regs3, p_idx3, ChiOrigin::None);
+    let ret_stmt = builder.stmt_return(Some(final_read), ChiOrigin::None);
+
+    let machine_index = builder.add_machine(MachineSpec {
+        name: "step_reg",
+        is_public: true,
+        parent_machine: None,
+        parameters: &[regs_param, idx_param],
+        return_type: u64_wrap,
+        requires: &[req_idx],
+        ensures: &[],
+        reaches: &[],
+        crashes: &[],
+        ranking: ChiRanking::None,
+        body_stmts: &[store_stmt, ret_stmt],
+        origin: ChiOrigin::None,
+    });
+    builder.set_entry_machine(machine_index);
+
+    let admitted = admit_external_chi(storage.view(), &environment).expect("admit step_reg");
+    let lowered = chi_to_psi::lower::external_chi::lower_admitted_chi(&admitted, &environment)
+        .expect("lower step_reg");
+    let machine = lowered
+        .elaboration
+        .module
+        .machines
+        .iter()
+        .find(|m| m.id == lowered.entry)
+        .expect("entry machine");
+    // Straight-line wrapping arithmetic + scalar mutable slice write must stay
+    // in a single basic block with zero coercion join blocks and direct
+    // ElementViewWrite lowering (no forward_borrow split).
+    assert_eq!(
+        machine.blocks.len(),
+        1,
+        "expected 1 basic block without coercion/borrow splits, got {}",
+        machine.blocks.len()
+    );
+    assert!(
+        machine.blocks[0].operations.iter().any(|op| matches!(
+            op.kind,
+            terminal_psi::OperationKind::ElementViewWrite { .. }
+        )),
+        "expected direct OperationKind::ElementViewWrite in lowered block"
+    );
+
+    let compiled = compile_admitted_chi(&admitted, &environment).unwrap_or_else(|errors| {
+        panic!(
+            "step_reg should pass Stage 06 checking and Stage 07 publication:\n{}",
+            format_diagnostics(&errors)
+        )
+    });
+    assert!(
+        compiled.psi().published_evidence().is_some(),
+        "published Chi artifact should retain in-memory evidence seals"
+    );
+}

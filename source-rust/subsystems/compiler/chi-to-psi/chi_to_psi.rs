@@ -250,13 +250,15 @@ impl CheckedChiProgram {
             }
         }
 
-        let artifact = produced.into_portable_publication().map_err(|error| {
-            vec![ChiCompileDiagnostic::from_parts(
-                format!("failed to seal PublishedPsi publication metadata: {error}"),
-                None,
-                None,
-            )]
-        })?;
+        let artifact = produced
+            .into_portable_publication_retaining_evidence()
+            .map_err(|error| {
+                vec![ChiCompileDiagnostic::from_parts(
+                    format!("failed to seal PublishedPsi publication metadata: {error}"),
+                    None,
+                    None,
+                )]
+            })?;
 
         Ok(ChiCompiledProgram {
             psi: Arc::new(artifact),

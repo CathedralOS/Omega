@@ -196,6 +196,128 @@ impl<'a> Lowering<'a> {
             continuing!(self.capture_place_as(destination, opened_type));
         self.require_path_access(root, &steps, source, StructuralAccess::WriteOnlyBorrow)?;
         let (root, steps, place) = self.capture_stored_referent(root, steps, place, source)?;
+        // Direct scalar element writes on an exclusive scalar ElementView (`slice[i] = val`)
+        // lower directly to `OperationKind::ElementViewWrite` without splitting a new basic
+        // block + structural parameter + Loan via `capture_view_element` / `forward_borrow`
+        // (mirroring `store_byte_element` and `read_element_view`). Nested field/array writes
+        // into record elements (`rows[i].field = val`) keep the element-capture path so
+        // field-granular loan tracking and default-requirement checks stay intact.
+        if !streaming
+            && projected.is_none()
+            && let ValueType::Scalar(carrier, qualification) = expected
+            && !matches!(carrier, ScalarType::Callable(_))
+            && qualification.domains.is_empty()
+            && let [
+                Step::Index {
+                    owner,
+                    selector,
+                    fixed: None,
+                    collection_place,
+                    contract,
+                    ..
+                },
+            ] = steps.as_slice()
+            && match self.record_type(*owner)?.shape {
+                StorageShape::ElementView {
+                    access: Some(StructuralAccess::MutableBorrow),
+                    ..
+                } => true,
+                StorageShape::ElementView { access: None, .. } => {
+                    self.root_loan_access(root) == Some(StructuralAccess::MutableBorrow)
+                }
+                _ => false,
+            }
+            && self.root_store_memberships(root).is_some_and(
+                |(root_type, quals, proj_quals, add_quals)| {
+                    quals.is_empty()
+                        && proj_quals.is_empty()
+                        && add_quals.is_empty()
+                        && self.record_type(root_type).is_ok_and(|record| {
+                            record.requires.is_empty()
+                                && (self.root_loan_access(root).is_some()
+                                    || record.multiplicity
+                                        == terminal_psi::StructuralMultiplicity::Affine)
+                        })
+                },
+            )
+            && !self.primitive_store_has_restriction(root, &steps, &[], expected)?
+        {
+            if value.result.map(ValueType::erased) != Some(expected.erased()) {
+                return Err(self.internal("a replacement has another type than its destination"));
+            }
+            let owner = *owner;
+            let selector = *selector;
+            let collection_place = *collection_place;
+            let contract_index = *contract;
+            self.require_path_access(root, &steps, source, StructuralAccess::MutableBorrow)?;
+            self.name_passed_clauses(root, &steps)?;
+            self.name_contents(collection_place, ValueType::record(owner))?;
+            let stored = continuing!(self.scalar(value));
+            let count = ScalarType::Integer(
+                semantic_vocabulary::IntegerType::new(
+                    semantic_vocabulary::IntegerSign::Unsigned,
+                    64,
+                )
+                .expect("u64 is valid"),
+            );
+            let measurement = self.operation_identity(source);
+            let Value::Scalar(length) = self.emit(
+                measurement,
+                Some(count),
+                OperationKind::ElementViewLength {
+                    source: StructuralArgument {
+                        place: root,
+                        path: terminal_psi::ThinList::new(),
+                        access: StructuralAccess::SharedBorrow,
+                    },
+                },
+            )?
+            else {
+                return Err(self.internal("an element view extent produced no scalar"));
+            };
+            let operation = self.operation_identity(source);
+            let site = ExecutionSite::Operation(operation);
+            let before = self.here()?;
+            let element_path = Vec::new();
+            let contract = self
+                .pending_collection_contracts
+                .get(contract_index)
+                .cloned()
+                .ok_or_else(|| {
+                    self.internal("an element view write lost its collection contract")
+                })?;
+            let obligation = self
+                .collection_requirement(
+                    contract,
+                    site,
+                    before,
+                    collection_place,
+                    Some(length),
+                    vec![selector],
+                    None,
+                    source,
+                )?
+                .ok_or_else(|| {
+                    self.internal("element view write contract owes no bound requirement")
+                })?;
+            self.emit(
+                operation,
+                None,
+                OperationKind::ElementViewWrite {
+                    destination: StructuralArgument {
+                        place: root,
+                        path: terminal_psi::ThinList::new(),
+                        access: StructuralAccess::MutableBorrow,
+                    },
+                    path: element_path,
+                    index: selector,
+                    value: stored,
+                    length,
+                    obligation,
+                },
+            )?;
+            return Ok(Reached::Value(()));
+        }
         // An incoming exclusive slice keeps its descriptor for the entire loan.
         // Retain the evaluated selector on the store itself: forwarding the
         // element as a new mutable loan would require it to be occupied even

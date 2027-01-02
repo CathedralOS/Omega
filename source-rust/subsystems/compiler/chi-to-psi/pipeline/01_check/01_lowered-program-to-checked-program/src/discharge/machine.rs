@@ -1576,12 +1576,12 @@ fn check_prepared_machine(
             }
             let eligible_for_trail = matches!(
                 item.mode,
-                EvidenceMode::None | EvidenceMode::OperationSafety
+                EvidenceMode::None
+                    | EvidenceMode::OperationSafety
+                    | EvidenceMode::CollectionRequirement
             ) && !matches!(
                 item.point,
                 ProgramPoint::BeforeCleanup { .. } | ProgramPoint::AfterCleanup { .. }
-            ) && tables.obligations.get(item.obligation).is_some_and(
-                |row| !matches!(row.kind, ObligationKind::CollectionRequirement { .. }),
             ) && !proofs_ref.is_some_and(|proofs| {
                 proofs.candidate(id, item.obligation, &item.goal).is_some()
                     || proofs
@@ -1598,7 +1598,10 @@ fn check_prepared_machine(
                 .iter()
                 .map(|&pos| {
                     let item = &deferred_unique[pos];
-                    let needs_proof = item.mode == EvidenceMode::OperationSafety || records_output;
+                    let needs_proof = matches!(
+                        item.mode,
+                        EvidenceMode::OperationSafety | EvidenceMode::CollectionRequirement
+                    ) || records_output;
                     (item.point, &item.goal, None, needs_proof)
                 })
                 .collect();
@@ -1714,8 +1717,74 @@ fn check_prepared_machine(
                         .map(|seal| Discharged::OperationSeal(std::sync::Arc::new(seal)));
                         decided[item.index] = Some(sealed);
                     }
-                    EvidenceMode::CollectionRequirement | EvidenceMode::Retained => {
-                        unreachable!("trail pass only selects None and OperationSafety")
+                    EvidenceMode::CollectionRequirement => {
+                        let (Some(proof_node), Some(batch_route)) = (hit.proof, hit.route) else {
+                            continue;
+                        };
+                        let Some(identity) =
+                            semantic_vocabulary::EvidenceIdentity::new(item.obligation.get())
+                        else {
+                            continue;
+                        };
+                        let envelope = proof_admission::ProofEvidenceEnvelope {
+                            identity,
+                            proof_system_marker: proof_admission::ProofSystemMarker::CURRENT,
+                            proof: proof_node,
+                        };
+                        let route = match batch_route {
+                            proof_admission::AcceptedFactRoute::ProofEvidenceDerived {
+                                proof_system_marker,
+                                acceptance,
+                                ..
+                            } => proof_admission::AcceptedFactRoute::ProofEvidenceDerived {
+                                identity,
+                                proof_system_marker,
+                                acceptance,
+                            },
+                            other @ (proof_admission::AcceptedFactRoute::KernelDerived(_)
+                            | proof_admission::AcceptedFactRoute::Admitted(_)) => other,
+                        };
+                        if let Some(proofs) = proofs_ref {
+                            proofs.search();
+                            proofs.record(
+                                id,
+                                item.obligation,
+                                &item.goal,
+                                &hit.assumptions,
+                                &hit.axioms,
+                                &envelope,
+                            );
+                        }
+                        verified_goals.insert(item.goal.clone(), hit.assumptions, hit.axioms);
+                        let assumption_rows: Vec<KnowledgeId> = hit
+                            .assumption_rows
+                            .into_iter()
+                            .map(|row| shared.row_id(row))
+                            .collect();
+                        let axiom_rows: Vec<KnowledgeId> = hit
+                            .axiom_rows
+                            .into_iter()
+                            .map(|row| shared.row_id(row))
+                            .collect();
+                        let proposition = item.goal.clone();
+                        let evidence = Evidence {
+                            goal: item.goal.clone(),
+                            assumptions: std::sync::Arc::from(assumption_rows),
+                            axioms: std::sync::Arc::from(axiom_rows),
+                            proof_evidence: envelope,
+                            fact: proof_admission::AcceptedFact {
+                                obligation: item.obligation,
+                                proposition,
+                                route,
+                            },
+                        };
+                        decided[item.index] =
+                            Some(Ok(Discharged::ProofEvidence(std::sync::Arc::new(evidence))));
+                    }
+                    EvidenceMode::Retained => {
+                        unreachable!(
+                            "trail pass only selects None, OperationSafety, and CollectionRequirement"
+                        )
                     }
                 }
             }

@@ -777,6 +777,11 @@ impl<'a> Storage<'a> {
                 // Payload writes are tracked by descriptor backing analysis.
                 // The descriptor itself retains its extent and initialization.
             }
+            OperationKind::ElementViewWrite { destination, .. } => {
+                self.writable_element_view(operation, destination)?;
+                // Payload writes are tracked by descriptor backing analysis.
+                // The descriptor itself retains its extent and initialization.
+            }
             // A checked decomposition ends the wrapper role, not its bytes.
             // Shared affine replay authenticates the complete component roster.
             OperationKind::DecomposeStructuralValue { .. } => {}
@@ -1395,7 +1400,6 @@ impl<'a> Storage<'a> {
             | OperationKind::MoveStructuralValue { .. }
             | OperationKind::TransformContent { .. }
             | OperationKind::EstablishByteSequenceConcatenation { .. }
-            | OperationKind::ElementViewWrite { .. }
             | OperationKind::EstablishTrivialAffineLocal { .. }
             | OperationKind::CallMachine { .. }
             | OperationKind::Call { .. }

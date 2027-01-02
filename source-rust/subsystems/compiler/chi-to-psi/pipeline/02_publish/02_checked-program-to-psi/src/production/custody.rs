@@ -109,6 +109,21 @@ impl ProducedTerminalProgram {
     pub fn into_portable_publication(
         self,
     ) -> Result<CanonicalTerminalArtifact, CanonicalTerminalArtifactError> {
+        self.into_portable_publication_inner(false)
+    }
+
+    /// Seal publication metadata and `PSIOEVD\0` evidence while retaining the
+    /// in-memory `EncodedOperationEvidence` for immediate native emission.
+    pub fn into_portable_publication_retaining_evidence(
+        self,
+    ) -> Result<CanonicalTerminalArtifact, CanonicalTerminalArtifactError> {
+        self.into_portable_publication_inner(true)
+    }
+
+    fn into_portable_publication_inner(
+        self,
+        retain_evidence: bool,
+    ) -> Result<CanonicalTerminalArtifact, CanonicalTerminalArtifactError> {
         let artifact = self.program.into_portable()?;
         let evidence = self.evidence.as_ref().map(|rows| Arc::clone(rows.bound()));
         let view = artifact.view().into();
@@ -128,7 +143,11 @@ impl ProducedTerminalProgram {
         )
         .with_exported_data(self.exported_data)
         .with_exported_machines(self.exported_machines);
-        artifact.with_publication(Arc::new(entry_metadata), evidence)
+        if retain_evidence {
+            artifact.with_publication_retaining_evidence(Arc::new(entry_metadata), evidence)
+        } else {
+            artifact.with_publication(Arc::new(entry_metadata), evidence)
+        }
     }
 
     /// Opt-in Stage 06 -> Stage 07 boundary accounting against an actually

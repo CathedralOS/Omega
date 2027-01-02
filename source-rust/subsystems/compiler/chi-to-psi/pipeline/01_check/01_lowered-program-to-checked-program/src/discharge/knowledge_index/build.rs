@@ -696,6 +696,9 @@ impl SharedKnowledgeIndex {
             .take_while(move |row| row.0 == edge)
             .map(|row| row.1)
     }
+    pub(in crate::discharge) fn row_id(&self, index: u32) -> KnowledgeId {
+        self.rows[index as usize].id
+    }
     pub(in crate::discharge) fn row_fact(&self, index: u32) -> terminal_check_tables::PropId {
         self.rows[index as usize].fact
     }

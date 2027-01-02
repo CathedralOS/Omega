@@ -5130,7 +5130,10 @@ pub(crate) struct Verified {
     pub(crate) index: usize,
     pub(crate) assumptions: Vec<Proposition>,
     pub(crate) axioms: Vec<Proposition>,
+    pub(crate) assumption_rows: Vec<u32>,
+    pub(crate) axiom_rows: Vec<u32>,
     pub(crate) proof: Option<ProofNode>,
+    pub(crate) route: Option<proof_admission::AcceptedFactRoute>,
 }
 
 /// Reconstructs a single standalone `ProofNode` tree from a kernel-verified
@@ -5550,7 +5553,10 @@ impl TrailBatch {
                 index: item.index,
                 assumptions: Vec::new(),
                 axioms: Vec::new(),
+                assumption_rows: Vec::new(),
+                axiom_rows: Vec::new(),
                 proof: None,
+                route: None,
             };
             let mut valid = true;
             self.slots.clear();
@@ -5568,12 +5574,17 @@ impl TrailBatch {
                         break;
                     };
 
-                    let list = if axiom {
-                        &mut verified.axioms
+                    let (list, row_list) = if axiom {
+                        (&mut verified.axioms, &mut verified.axiom_rows)
                     } else {
-                        &mut verified.assumptions
+                        (&mut verified.assumptions, &mut verified.assumption_rows)
                     };
-                    *local = (axiom, premise_slot(&mut self.slots, list, axiom, prop));
+                    let before = list.len();
+                    let slot = premise_slot(&mut self.slots, list, axiom, prop);
+                    if list.len() > before {
+                        row_list.push(row);
+                    }
+                    *local = (axiom, slot);
                 }
             }
             if !valid || verified.assumptions.len() + verified.axioms.len() > 1024 {
@@ -5674,7 +5685,7 @@ impl TrailBatch {
                 derived: &self.derived,
                 goals: parts,
             };
-            let accepted = verify_online_proof_stream(
+            let accepted_route = verify_online_proof_stream(
                 context,
                 root,
                 &assumptions,
@@ -5683,10 +5694,10 @@ impl TrailBatch {
                 ProofSystemMarker::CURRENT,
                 &mut stream,
             )
-            .is_ok();
+            .ok();
             for item in chunk {
                 let mut entry = premises[item.index].take().expect("unique item");
-                if accepted {
+                if let Some(ref batch_route) = accepted_route {
                     if needs_proof(entry.index) {
                         let materialized = materialize_item_proof_node(
                             &self.tokens[item.start..item.end],
@@ -5698,6 +5709,7 @@ impl TrailBatch {
                         );
                         if let Some(proof_node) = materialized {
                             entry.proof = Some(proof_node);
+                            entry.route = Some(batch_route.clone());
                             results.push(Ok(entry));
                         } else {
                             results.push(Err(entry.index));

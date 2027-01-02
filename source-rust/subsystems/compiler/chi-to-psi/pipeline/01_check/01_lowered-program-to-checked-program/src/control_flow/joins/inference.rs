@@ -526,9 +526,14 @@ pub(super) fn infer<'a>(
         } else {
             None
         };
+        // A single-predecessor non-scope-resetting block is strictly dominated
+        // by its sole incoming edge: `describe` binds each parameter directly
+        // to its dominating argument (`param == arg`), so every fact and
+        // definition on `arg` already dominates the destination without
+        // re-proving literal bounds per coercion/continuation edge.
         let need_knowledge = !skip
             && has_int_parameters
-            && !incoming.is_empty()
+            && (incoming.len() > 1 || (incoming.len() == 1 && dominating_facts.is_none()))
             && join.parameters.iter().any(|parameter| {
                 matches!(parameter.scalar_type, ScalarType::Integer(_))
                     && !used.is_some_and(|values| !values.contains(parameter.id.get() as usize))

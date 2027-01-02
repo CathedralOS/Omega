@@ -34,7 +34,7 @@ use super::contracts::{
 };
 use super::origins::ChiOriginTable;
 use super::types::{
-    ExternalTypeContext, ExternalTypeId, LoweredTypeKind, lower_qualification, lower_scalar_type,
+    ExternalTypeContext, ExternalTypeId, LoweredTypeKind, lower_overflow_policy, lower_scalar_type,
     scalar_home_identity, u64_integer_type, u64_scalar_type,
 };
 use super::{ExternalChiLowerError, LoweredExternalChi};
@@ -1522,26 +1522,11 @@ impl MachineBodyBuilder<'_> {
                     Some(ValueType::plain(plain_scalar)),
                     source,
                 );
-                let target_qual = lower_qualification(secrecy, policy, scalar)
-                    .map_err(|msg| self.fail(msg, source))?;
-                if target_qual.policy.is_some() {
-                    expr = Expression::new(
-                        ExpressionKind::Requalify(Arc::new(expr)),
-                        Some(ValueType::Scalar(
-                            plain_scalar,
-                            Qualification {
-                                secrecy: semantic_vocabulary::ScalarSecrecy::Public,
-                                policy: target_qual.policy,
-                                domains: crate::body::DomainSet::EMPTY,
-                            },
-                        )),
-                        source,
-                    );
-                }
                 if secrecy == ChiSecrecy::Secret {
+                    let target_vt = self.types.value_type(int_ty);
                     expr = Expression::new(
                         ExpressionKind::ScalarClassify(Arc::new(expr)),
-                        Some(ValueType::Scalar(plain_scalar, target_qual)),
+                        target_vt,
                         source,
                     );
                 }
@@ -1896,6 +1881,7 @@ impl MachineBodyBuilder<'_> {
         let (
             LoweredTypeKind::Scalar {
                 chi_scalar: left_scalar,
+                chi_policy,
                 qualification: left_qual,
                 ..
             },
@@ -1911,12 +1897,6 @@ impl MachineBodyBuilder<'_> {
             ChiSecrecy::Secret
         } else {
             ChiSecrecy::Public
-        };
-        let chi_policy = match left_qual.policy {
-            None => ChiOverflowPolicy::Exact,
-            Some(Policy::Wrapping) => ChiOverflowPolicy::Wrapping,
-            Some(Policy::Saturating) => ChiOverflowPolicy::Saturating,
-            Some(Policy::Trapping) => ChiOverflowPolicy::Exact,
         };
 
         // Short-circuit boolean operators.
@@ -2032,7 +2012,11 @@ impl MachineBodyBuilder<'_> {
                 | ChiBinaryOp::Shl
                 | ChiBinaryOp::Shr
         );
-        let effective_policy = if is_policy_op { left_qual.policy } else { None };
+        let effective_policy = if is_policy_op {
+            lower_overflow_policy(chi_policy, left_scalar).map_err(|msg| self.fail(msg, source))?
+        } else {
+            None
+        };
         let res_ty = if is_comparison {
             self.types
                 .intern_scalar(
@@ -2245,6 +2229,7 @@ impl MachineBodyBuilder<'_> {
         let (operand_expr, operand_ty) = self.lower_expr(operand_id, out)?;
         let LoweredTypeKind::Scalar {
             chi_scalar,
+            chi_policy,
             scalar_type,
             qualification,
         } = self.types.kind(operand_ty)
@@ -2299,6 +2284,8 @@ impl MachineBodyBuilder<'_> {
                         out,
                     );
                 }
+                let neg_policy = lower_overflow_policy(chi_policy, chi_scalar)
+                    .map_err(|msg| self.fail(msg, source))?;
                 let zero = Expression::new(
                     ExpressionKind::Integer(IntegerValue::Signed(0)),
                     result_vt,
@@ -2307,7 +2294,7 @@ impl MachineBodyBuilder<'_> {
                 Expression::new(
                     ExpressionKind::Strict {
                         operation: Strict::Subtract,
-                        policy: qualification.policy,
+                        policy: neg_policy,
                         left: Arc::new(zero),
                         right: Arc::new(operand_expr),
                     },
@@ -2409,15 +2396,10 @@ impl MachineBodyBuilder<'_> {
         match self.types.kind(operand_ty) {
             LoweredTypeKind::Scalar {
                 chi_scalar,
+                chi_policy,
                 scalar_type,
                 qualification,
             } => {
-                let chi_policy = match qualification.policy {
-                    None => ChiOverflowPolicy::Exact,
-                    Some(Policy::Wrapping) => ChiOverflowPolicy::Wrapping,
-                    Some(Policy::Saturating) => ChiOverflowPolicy::Saturating,
-                    Some(Policy::Trapping) => ChiOverflowPolicy::Exact,
-                };
                 let secret_ty = self
                     .types
                     .intern_scalar(chi_scalar, ChiSecrecy::Secret, chi_policy)
@@ -2518,15 +2500,10 @@ impl MachineBodyBuilder<'_> {
         match self.types.kind(operand_ty) {
             LoweredTypeKind::Scalar {
                 chi_scalar,
+                chi_policy,
                 scalar_type,
                 qualification,
             } => {
-                let chi_policy = match qualification.policy {
-                    None => ChiOverflowPolicy::Exact,
-                    Some(Policy::Wrapping) => ChiOverflowPolicy::Wrapping,
-                    Some(Policy::Saturating) => ChiOverflowPolicy::Saturating,
-                    Some(Policy::Trapping) => ChiOverflowPolicy::Exact,
-                };
                 let pub_ty = self
                     .types
                     .intern_scalar(chi_scalar, ChiSecrecy::Public, chi_policy)
@@ -2626,6 +2603,7 @@ impl MachineBodyBuilder<'_> {
             (
                 LoweredTypeKind::Scalar {
                     chi_scalar,
+                    chi_policy,
                     qualification: true_qual,
                     ..
                 },
@@ -2641,12 +2619,6 @@ impl MachineBodyBuilder<'_> {
                     ChiSecrecy::Secret
                 } else {
                     ChiSecrecy::Public
-                };
-                let chi_policy = match true_qual.policy {
-                    None => ChiOverflowPolicy::Exact,
-                    Some(Policy::Wrapping) => ChiOverflowPolicy::Wrapping,
-                    Some(Policy::Saturating) => ChiOverflowPolicy::Saturating,
-                    Some(Policy::Trapping) => ChiOverflowPolicy::Exact,
                 };
                 let res_ty = self
                     .types

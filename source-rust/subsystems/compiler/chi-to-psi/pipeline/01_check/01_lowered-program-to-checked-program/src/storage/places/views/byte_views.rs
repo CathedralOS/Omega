@@ -1473,6 +1473,65 @@ impl<'a> Storage<'a> {
         Ok(())
     }
 
+    pub(in crate::storage::places) fn writable_element_view(
+        &self,
+        operation: &Operation,
+        destination: &StructuralArgument,
+    ) -> Checked<()> {
+        let concerns = Construct::Operation(operation.id);
+        let root = destination.place;
+        let path = &destination.path;
+        let source = terminal_semantics::structural_argument_source(self.lowered, root, 0)
+            .ok_or_else(|| {
+                self.foreign(
+                    concerns,
+                    "an element view store lost its descriptor declaration",
+                )
+            })?;
+        let mutable = match self.byte_shape(root, path, concerns)? {
+            StructuralTypeShape::ElementView {
+                access: Some(StructuralAccess::MutableBorrow),
+                ..
+            } => true,
+            StructuralTypeShape::ElementView { access: None, .. } => path.is_empty(),
+            StructuralTypeShape::Opaque
+            | StructuralTypeShape::BorrowingOpaque { .. }
+            | StructuralTypeShape::Reference { .. }
+            | StructuralTypeShape::PrimitiveScalar(_)
+            | StructuralTypeShape::ByteSequence(_)
+            | StructuralTypeShape::ElementView { .. }
+            | StructuralTypeShape::Record { .. }
+            | StructuralTypeShape::FixedArray { .. }
+            | StructuralTypeShape::Sum { .. }
+            | StructuralTypeShape::Mixed { .. }
+            | StructuralTypeShape::TargetSum { .. }
+            | StructuralTypeShape::AtomicCell(_)
+            | StructuralTypeShape::TypeParameter => false,
+        };
+        let has_overlapping_projected_qual = source.projected_qualifications.iter().any(|qual| {
+            path.is_empty() || qual.path.starts_with(path) || path.starts_with(&qual.path)
+        });
+        let has_blocking_requires = !self
+            .declared_requires(source.structural_type)
+            .is_some_and(<[_]>::is_empty);
+        if destination.access != StructuralAccess::MutableBorrow
+            || !mutable
+            || !self.storage_access(root, path, concerns, StructuralAccess::MutableBorrow)?
+            || source.access == StructuralAccess::Owned
+                && source.multiplicity != StructuralMultiplicity::Affine
+            || !source.qualifications.is_empty()
+            || has_overlapping_projected_qual
+            || !source.additional_input_qualifications.is_empty()
+            || has_blocking_requires
+        {
+            return Err(self.violation(
+                concerns,
+                "an element view store without an unqualified exclusive descriptor",
+            ));
+        }
+        Ok(())
+    }
+
     pub(in crate::storage::places) fn subslice(
         &self,
         references: &mut super::super::DescriptorAnalysis<'a>,

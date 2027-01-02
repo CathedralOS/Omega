@@ -518,9 +518,29 @@ impl CanonicalTerminalArtifact {
     }
 
     pub fn with_publication(
+        self,
+        metadata: std::sync::Arc<psi_publication_records::PublishedEntryMetadata>,
+        evidence: Option<std::sync::Arc<crate::EvidenceSeals>>,
+    ) -> Result<Self, CanonicalTerminalArtifactError> {
+        self.with_publication_inner(metadata, evidence, false)
+    }
+
+    /// Seal publication metadata and `PSIOEVD\0` evidence while retaining the
+    /// in-memory [`EncodedOperationEvidence`] for immediate downstream native
+    /// emission without an encode->decode roundtrip.
+    pub fn with_publication_retaining_evidence(
+        self,
+        metadata: std::sync::Arc<psi_publication_records::PublishedEntryMetadata>,
+        evidence: Option<std::sync::Arc<crate::EvidenceSeals>>,
+    ) -> Result<Self, CanonicalTerminalArtifactError> {
+        self.with_publication_inner(metadata, evidence, true)
+    }
+
+    fn with_publication_inner(
         mut self,
         metadata: std::sync::Arc<psi_publication_records::PublishedEntryMetadata>,
         evidence: Option<std::sync::Arc<crate::EvidenceSeals>>,
+        retain_evidence: bool,
     ) -> Result<Self, CanonicalTerminalArtifactError> {
         if self.publication.is_some()
             || !self.validate_publication_metadata(&metadata)
@@ -539,35 +559,45 @@ impl CanonicalTerminalArtifact {
         let seals_origin = evidence.as_ref().map(|ev| ev.seals.downgrade());
         // Keep the serial path single-buffered. Parallel encoders own separate
         // buffers and commit in wire order, with metadata errors taking precedence.
-        let (metadata_bytes, bytes) = if worker_budget::current_workers() > 1
+        let (metadata_bytes, bytes, retained_evidence) = if worker_budget::current_workers() > 1
             && let Some(evidence) = evidence
         {
             let (metadata_result, evidence_result) = worker_budget::join(encode_metadata, || {
                 let mut encoded = Vec::new();
-                crate::EncodedOperationEvidence::encode_into_bytes(evidence, &mut encoded)?;
-                Ok::<_, CodecError>(encoded)
+                let encoded_evidence =
+                    crate::EncodedOperationEvidence::encode_into_bytes(evidence, &mut encoded)?;
+                Ok::<_, CodecError>((encoded, encoded_evidence))
             });
             let metadata_bytes = metadata_result?;
-            let encoded = evidence_result.map_err(CanonicalTerminalArtifactError::Semantic)?;
+            let (encoded, encoded_evidence) =
+                evidence_result.map_err(CanonicalTerminalArtifactError::Semantic)?;
             let mut bytes = Vec::with_capacity(8 + metadata_bytes.len() + encoded.len());
             encode_section_len(&mut bytes, metadata_bytes.len());
             bytes.extend_from_slice(&metadata_bytes);
             bytes.extend_from_slice(&encoded);
-            (metadata_bytes, bytes)
+            (metadata_bytes, bytes, Some(encoded_evidence))
         } else {
             let metadata_bytes = encode_metadata()?;
             let mut bytes = Vec::with_capacity(8 + metadata_bytes.len());
             encode_section_len(&mut bytes, metadata_bytes.len());
             bytes.extend_from_slice(&metadata_bytes);
-            if let Some(evidence) = evidence {
-                crate::EncodedOperationEvidence::encode_into_bytes(evidence, &mut bytes)
-                    .map_err(CanonicalTerminalArtifactError::Semantic)?;
-            }
-            (metadata_bytes, bytes)
+            let encoded_evidence = if let Some(evidence) = evidence {
+                Some(
+                    crate::EncodedOperationEvidence::encode_into_bytes(evidence, &mut bytes)
+                        .map_err(CanonicalTerminalArtifactError::Semantic)?,
+                )
+            } else {
+                None
+            };
+            (metadata_bytes, bytes, encoded_evidence)
         };
         let metadata_bytes: std::sync::Arc<[u8]> = metadata_bytes.into();
         let wire_bytes = std::sync::OnceLock::new();
         let _ = wire_bytes.set(bytes);
+        let evidence_cell = std::sync::OnceLock::new();
+        if retain_evidence && let Some(encoded_evidence) = retained_evidence {
+            let _ = evidence_cell.set(encoded_evidence);
+        }
         self.published_manifest = std::sync::Arc::new(std::sync::OnceLock::new());
         self.ledger = None;
         self.ledger_bytes = None;
@@ -576,7 +606,7 @@ impl CanonicalTerminalArtifact {
             metadata_bytes,
             has_evidence,
             seals_origin,
-            evidence: std::sync::Arc::new(std::sync::OnceLock::new()),
+            evidence: std::sync::Arc::new(evidence_cell),
             wire_bytes: std::sync::Arc::new(wire_bytes),
             rebind_seed: None,
         });
