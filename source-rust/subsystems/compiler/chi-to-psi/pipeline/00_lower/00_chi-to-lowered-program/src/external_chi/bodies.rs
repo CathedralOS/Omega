@@ -756,9 +756,7 @@ pub(super) fn lower_parameter_carrier(
             } else {
                 ReferenceAccess::Shared
             };
-            let slice_vt = types
-                .value_type(ext_type)
-                .ok_or_else(|| "slice parameter has no structural type".to_owned())?;
+            let slice_vt = types.slice_parameter_value_type(ext_type)?;
             Ok((
                 slice_vt,
                 Some(Borrowed {

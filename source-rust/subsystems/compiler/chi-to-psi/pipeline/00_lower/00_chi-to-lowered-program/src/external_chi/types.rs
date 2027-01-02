@@ -111,11 +111,11 @@ pub(crate) struct ExternalTypeContext {
     local_nominal_meta: Vec<Option<LoweredNominalMeta>>,
     host_nominal_meta: Vec<(ResolvedHostNominalId, LoweredNominalMeta)>,
     primitive_scalar_records: Vec<(ScalarType, Qualification, StructuralTypeId)>,
-    byte_slice_records: Vec<(StructuralAccess, StructuralTypeId)>,
+    byte_slice_records: Vec<(Option<StructuralAccess>, StructuralTypeId)>,
     element_view_records: Vec<(
         StructuralTypeId,
         Qualification,
-        StructuralAccess,
+        Option<StructuralAccess>,
         StructuralTypeId,
     )>,
     fixed_array_records: Vec<(StructuralTypeId, Qualification, u64, StructuralTypeId)>,
@@ -195,9 +195,7 @@ impl ExternalTypeContext {
                         primitive_scalar_records.push((*scalar_type, *qualification, record_id));
                     }
                 }
-                StorageShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
-                    access: Some(access),
-                }) => {
+                StorageShape::ByteSequence(ByteSequenceCarrier::BorrowedView { access }) => {
                     if !byte_slice_records
                         .iter()
                         .any(|(existing_access, _)| *existing_access == *access)
@@ -208,7 +206,7 @@ impl ExternalTypeContext {
                 StorageShape::ElementView {
                     element,
                     qualification,
-                    access: Some(access),
+                    access,
                 } => {
                     if !element_view_records.iter().any(
                         |(existing_elem, existing_qual, existing_access, _)| {
@@ -248,7 +246,6 @@ impl ExternalTypeContext {
                 StorageShape::Opaque
                 | StorageShape::BorrowingOpaque { .. }
                 | StorageShape::ByteSequence(_)
-                | StorageShape::ElementView { access: None, .. }
                 | StorageShape::FixedArray {
                     length: ArrayExtent::Application(_) | ArrayExtent::Parameter { .. },
                     ..
@@ -375,10 +372,10 @@ impl ExternalTypeContext {
             } if qualification.is_none()
         );
         let record_id = if is_byte_slice {
-            self.intern_byte_slice_record(access)
+            self.intern_byte_slice_record(Some(access))
         } else {
             let (elem_record, elem_qual) = self.storage_record_for_element(element_type)?;
-            self.intern_element_view_record(elem_record, elem_qual, access)
+            self.intern_element_view_record(elem_record, elem_qual, Some(access), None)
         };
         Ok(self.intern_kind(LoweredTypeKind::Slice {
             record_id,
@@ -1105,9 +1102,52 @@ impl ExternalTypeContext {
         id
     }
 
+    /// Canonical parameter carrier for a borrowed slice formal parameter.
+    /// Matches `source-to-chi`'s `parameter_carrier_type`: for `@mutable [T]`
+    /// parameters, the formal's `ValueType` carries the canonical inner `[T]`
+    /// view (`access: None`, `Unrestricted`) while `BorrowedReferent::Slice`
+    /// carries the mutable loan authority so `is_canonical_view_descriptor()`
+    /// holds across block-parameter joins and tail transitions.
+    pub(crate) fn slice_parameter_value_type(
+        &mut self,
+        ext_type: ExternalTypeId,
+    ) -> Result<ValueType, String> {
+        match self.kind(ext_type) {
+            LoweredTypeKind::Slice {
+                mutable: true,
+                is_byte_slice: true,
+                ..
+            } => Ok(ValueType::record(self.intern_byte_slice_record(None))),
+            LoweredTypeKind::Slice {
+                mutable: true,
+                is_byte_slice: false,
+                element_type,
+                ..
+            } => {
+                let (elem_record, elem_qual) = self.storage_record_for_element(element_type)?;
+                let elem_mult = self.multiplicity_of_type(element_type);
+                let id =
+                    self.intern_element_view_record(elem_record, elem_qual, None, Some(elem_mult));
+                Ok(ValueType::record(id))
+            }
+            LoweredTypeKind::Slice { mutable: false, .. } => self
+                .value_type(ext_type)
+                .ok_or_else(|| "slice parameter has no structural type".to_owned()),
+            LoweredTypeKind::Unit
+            | LoweredTypeKind::Scalar { .. }
+            | LoweredTypeKind::FixedArray { .. }
+            | LoweredTypeKind::Reference { .. }
+            | LoweredTypeKind::LocalNominal { .. }
+            | LoweredTypeKind::HostNominal { .. }
+            | LoweredTypeKind::PackedVector { .. } => {
+                Err("slice_parameter_value_type called on non-slice type".to_owned())
+            }
+        }
+    }
+
     pub(crate) fn intern_byte_slice_record(
         &mut self,
-        access: StructuralAccess,
+        access: Option<StructuralAccess>,
     ) -> StructuralTypeId {
         if let Some((_, existing)) = self
             .byte_slice_records
@@ -1117,17 +1157,20 @@ impl ExternalTypeContext {
             return *existing;
         }
         let (identity, multiplicity) = match access {
-            StructuralAccess::MutableBorrow => ("@mutable [u8]", StructuralMultiplicity::Affine),
-            StructuralAccess::SharedBorrow
-            | StructuralAccess::Owned
-            | StructuralAccess::WriteOnlyBorrow => ("@[u8]", StructuralMultiplicity::Unrestricted),
+            Some(StructuralAccess::MutableBorrow) => {
+                ("@mutable [u8]", StructuralMultiplicity::Affine)
+            }
+            Some(
+                StructuralAccess::SharedBorrow
+                | StructuralAccess::Owned
+                | StructuralAccess::WriteOnlyBorrow,
+            ) => ("@[u8]", StructuralMultiplicity::Unrestricted),
+            None => ("[u8]", StructuralMultiplicity::Unrestricted),
         };
         let id = self.records.push(RecordType::structural(
             Arc::from(identity),
             multiplicity,
-            StorageShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
-                access: Some(access),
-            }),
+            StorageShape::ByteSequence(ByteSequenceCarrier::BorrowedView { access }),
         ));
         self.byte_slice_records.push((access, id));
         id
@@ -1137,7 +1180,8 @@ impl ExternalTypeContext {
         &mut self,
         element: StructuralTypeId,
         qualification: Qualification,
-        access: StructuralAccess,
+        access: Option<StructuralAccess>,
+        canonical_multiplicity: Option<StructuralMultiplicity>,
     ) -> StructuralTypeId {
         let elem_carries_qual = matches!(
             self.records.get(element).map(|row| &row.shape),
@@ -1162,10 +1206,16 @@ impl ExternalTypeContext {
             .map(|row| row.identity.as_ref())
             .unwrap_or("element");
         let (prefix, multiplicity) = match access {
-            StructuralAccess::MutableBorrow => ("@mutable ", StructuralMultiplicity::Affine),
-            StructuralAccess::SharedBorrow
-            | StructuralAccess::Owned
-            | StructuralAccess::WriteOnlyBorrow => ("@", StructuralMultiplicity::Unrestricted),
+            Some(StructuralAccess::MutableBorrow) => ("@mutable ", StructuralMultiplicity::Affine),
+            Some(
+                StructuralAccess::SharedBorrow
+                | StructuralAccess::Owned
+                | StructuralAccess::WriteOnlyBorrow,
+            ) => ("@", StructuralMultiplicity::Unrestricted),
+            None => (
+                "",
+                canonical_multiplicity.unwrap_or(StructuralMultiplicity::Unrestricted),
+            ),
         };
         let identity: Arc<str> = Arc::from(format!("{prefix}[{elem_identity}]"));
         let id = self.records.push(RecordType::structural(
@@ -1174,7 +1224,7 @@ impl ExternalTypeContext {
             StorageShape::ElementView {
                 element,
                 qualification,
-                access: Some(access),
+                access,
             },
         ));
         self.element_view_records

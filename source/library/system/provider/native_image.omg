@@ -10,15 +10,65 @@ use {omega}/language/core/cryptography/blake3_portable.omg as blake3;
 // Enforces:
 // 1. Schema-4 `OMGCMPD\0` header and cryptographic BLAKE3 `realization_identity`
 //    binding (`DomainDigestEncoder("omega.component-shared-image.v1")`).
-// 2. Self-contained ELF64 (`ET_DYN`) container checks: zero `PT_INTERP`, zero
-//    `PT_TLS`, zero RWX segments, zero executable `PT_GNU_STACK`, zero
-//    `DT_NEEDED`, zero `DT_INIT`/`DT_FINI`/`DT_*_ARRAY`, zero relocations.
+// 2. Self-contained ELF64 (`ET_DYN`) and Mach-O64 (`MH_DYLIB` / `MH_BUNDLE`)
+//    container checks: zero ambient imports (except Apple's single unreferenced
+//    `/usr/lib/libSystem.B.dylib` structural anchor in Mach-O64), zero
+//    constructors/destructors/TLS, zero RWX segments, zero executable stack,
+//    zero undefined symbols, and zero relocations.
 // 3. Linear W^X `CodePlacement` installation (`admit -> new_writable ->
 //    materialize -> freeze -> validate -> install`) with zero leaked pages on
 //    any rejection path.
 
 public const ELF_MACHINE_X86_64: u16 = 0x003eu16;
 public const ELF_MACHINE_AARCH64: u16 = 0x00b7u16;
+public const MACHO_CPU_TYPE_X86_64: u32 = 0x01000007u32;
+public const MACHO_CPU_TYPE_ARM64: u32 = 0x0100000cu32;
+
+const MACHO_MAGIC_64: u32 = 0xfeedfacfu32;
+const MACHO_FILETYPE_DYLIB: u32 = 6u32;
+const MACHO_FILETYPE_BUNDLE: u32 = 8u32;
+
+const MACHO_LC_SYMTAB: u32 = 0x02u32;
+const MACHO_LC_UNIXTHREAD: u32 = 0x05u32;
+const MACHO_LC_DYSYMTAB: u32 = 0x0bu32;
+const MACHO_LC_LOAD_DYLIB: u32 = 0x0cu32;
+const MACHO_LC_ID_DYLIB: u32 = 0x0du32;
+const MACHO_LC_LOAD_DYLINKER: u32 = 0x0eu32;
+const MACHO_LC_ROUTINES: u32 = 0x11u32;
+const MACHO_LC_LOAD_WEAK_DYLIB: u32 = 0x80000018u32;
+const MACHO_LC_SEGMENT_64: u32 = 0x19u32;
+const MACHO_LC_ROUTINES_64: u32 = 0x1au32;
+const MACHO_LC_UUID: u32 = 0x1bu32;
+const MACHO_LC_RPATH: u32 = 0x8000001cu32;
+const MACHO_LC_CODE_SIGNATURE: u32 = 0x1du32;
+const MACHO_LC_REEXPORT_DYLIB: u32 = 0x8000001fu32;
+const MACHO_LC_LAZY_LOAD_DYLIB: u32 = 0x20u32;
+const MACHO_LC_DYLD_INFO: u32 = 0x22u32;
+const MACHO_LC_DYLD_INFO_ONLY: u32 = 0x80000022u32;
+const MACHO_LC_LOAD_UPWARD_DYLIB: u32 = 0x80000023u32;
+const MACHO_LC_VERSION_MIN_MACOSX: u32 = 0x24u32;
+const MACHO_LC_FUNCTION_STARTS: u32 = 0x26u32;
+const MACHO_LC_MAIN: u32 = 0x80000028u32;
+const MACHO_LC_DATA_IN_CODE: u32 = 0x29u32;
+const MACHO_LC_SOURCE_VERSION: u32 = 0x2au32;
+const MACHO_LC_DYLIB_CODE_SIGN_DRS: u32 = 0x2bu32;
+const MACHO_LC_BUILD_VERSION: u32 = 0x32u32;
+const MACHO_LC_DYLD_EXPORTS_TRIE: u32 = 0x80000033u32;
+const MACHO_LC_DYLD_CHAINED_FIXUPS: u32 = 0x80000034u32;
+
+const MACHO_VM_PROT_READ: u32 = 1u32;
+const MACHO_VM_PROT_WRITE: u32 = 2u32;
+const MACHO_VM_PROT_EXECUTE: u32 = 4u32;
+
+const MACHO_SECTION_TYPE_MASK: u32 = 0xffu32;
+const MACHO_S_MOD_INIT_FUNC_POINTERS: u32 = 0x09u32;
+const MACHO_S_MOD_TERM_FUNC_POINTERS: u32 = 0x0au32;
+const MACHO_S_THREAD_LOCAL_REGULAR: u32 = 0x11u32;
+const MACHO_S_THREAD_LOCAL_ZEROFILL: u32 = 0x12u32;
+const MACHO_S_THREAD_LOCAL_VARIABLES: u32 = 0x13u32;
+const MACHO_S_THREAD_LOCAL_VARIABLE_POINTERS: u32 = 0x14u32;
+const MACHO_S_THREAD_LOCAL_INIT_FUNCTION_POINTERS: u32 = 0x15u32;
+const MACHO_S_INIT_FUNC_OFFSETS: u32 = 0x16u32;
 
 const ELF_TYPE_DYN: u16 = 3u16;
 const ELF_PT_LOAD: u32 = 1u32;
@@ -64,7 +114,7 @@ public data NativeImageError [copy] {
     case PlacementFailed(error: |install|::CodePlacementError);
 }
 
-public data DecodedElfLayout [copy] {
+public data DecodedNativeLayout [copy] {
     base_vaddr: u64;
     flat_size: u64;
     code_start: u64;
@@ -72,7 +122,7 @@ public data DecodedElfLayout [copy] {
 }
 
 public data NativeImageDecodeResult [copy] {
-    case Ok(layout: DecodedElfLayout);
+    case Ok(layout: DecodedNativeLayout);
     case Rejected(error: NativeImageError);
 }
 
@@ -82,7 +132,7 @@ public data NativeExportLookupResult [copy] {
 }
 
 public data VerifiedNativeInstallResult {
-    case Ok(placement: |install|::CodePlacement, layout: DecodedElfLayout);
+    case Ok(placement: |install|::CodePlacement, layout: DecodedNativeLayout);
     case Rejected(error: NativeImageError);
 }
 
@@ -549,7 +599,7 @@ machine finish_elf64_load(
                 false -> NativeImageDecodeResult::Rejected { error: NativeImageError::InvalidHeader },
                 true ->
                     NativeImageDecodeResult::Ok {
-                        layout: DecodedElfLayout {
+                        layout: DecodedNativeLayout {
                             base_vaddr: base_vaddr,
                             flat_size: layout.flat_size,
                             code_start: layout.code_start,
@@ -725,7 +775,7 @@ machine copy_load_segments(
 // and is 4-byte aligned.
 public machine find_elf64_export(
     image_bytes: @[u8],
-    layout: DecodedElfLayout,
+    layout: DecodedNativeLayout,
     export_name: @[u8]
 ) -> NativeExportLookupResult
     reaches none
@@ -749,7 +799,7 @@ machine search_dynsym_sections(
     image_bytes: @[u8],
     shoff: u64,
     shnum: u64,
-    layout: DecodedElfLayout,
+    layout: DecodedNativeLayout,
     export_name: @[u8],
     section_index: u64
 ) -> NativeExportLookupResult
@@ -766,7 +816,7 @@ machine search_dynsym_sections(
         image_bytes: @[u8],
         shoff: u64,
         shnum: u64,
-        layout: DecodedElfLayout,
+        layout: DecodedNativeLayout,
         export_name: @[u8],
         section_index: u64
     ) -> NativeExportLookupResult
@@ -788,7 +838,7 @@ machine scan_dynsym_table(
     shoff: u64,
     shnum: u64,
     section_offset: u64,
-    layout: DecodedElfLayout,
+    layout: DecodedNativeLayout,
     export_name: @[u8]
 ) -> NativeExportLookupResult
     requires shnum <= 4096u64 && shoff <= image_bytes.length && shnum * 64u64 <= image_bytes.length - shoff
@@ -831,7 +881,7 @@ machine scan_dynsym_table(
 machine find_symbol_in_dynsym(
     dynsym_bytes: @[u8],
     dynstr_bytes: @[u8],
-    layout: DecodedElfLayout,
+    layout: DecodedNativeLayout,
     export_name: @[u8],
     cursor: u64
 ) -> NativeExportLookupResult
@@ -848,7 +898,7 @@ machine find_symbol_in_dynsym(
     machine check_symbol(
         dynsym_bytes: @[u8],
         dynstr_bytes: @[u8],
-        layout: DecodedElfLayout,
+        layout: DecodedNativeLayout,
         export_name: @[u8],
         cursor: u64
     ) -> NativeExportLookupResult
@@ -876,7 +926,7 @@ machine find_symbol_in_dynsym(
 
 machine validate_symbol_offset(
     st_value: u64,
-    layout: DecodedElfLayout
+    layout: DecodedNativeLayout
 ) -> NativeExportLookupResult
     reaches none
 {
@@ -930,7 +980,1447 @@ machine cstring_equals(
 }
 
 // ---------------------------------------------------------------------------
-// One-shot verified W^X installation over `OMGCMPD\0` + ELF64
+// Self-contained Mach-O64 decoder, verifier & export lookup
+// ---------------------------------------------------------------------------
+
+data MachoScanState [copy] {
+    ok: bool8;
+    error: NativeImageError;
+    seen_darwin_dyld_anchor: bool8;
+    has_text_segment: bool8;
+    text_vmaddr: u64;
+    has_text_section: bool8;
+    text_section_addr: u64;
+    text_section_size: u64;
+    loadable_segment_count: u64;
+    has_export_trie: bool8;
+    export_trie_offset: u64;
+    export_trie_size: u64;
+    has_dyld_export: bool8;
+    dyld_export_offset: u64;
+    dyld_export_size: u64;
+    has_symtab: bool8;
+    symoff: u64;
+    nsyms: u64;
+    stroff: u64;
+    strsize: u64;
+}
+
+data MachoLayoutState [copy] {
+    ok: bool8;
+    error: NativeImageError;
+    flat_size: u64;
+}
+
+data Uleb128Result [copy] {
+    ok: bool8;
+    value: u64;
+    next_cursor: u64;
+}
+
+machine fixed_name_equals(
+    raw: @[u8],
+    expected: @[u8]
+) -> bool8
+    requires raw.length == 16u64 && expected.length <= 16u64
+    reaches none
+{
+    compare_fixed(raw, expected, 0u64)
+
+    machine compare_fixed(
+        raw: @[u8],
+        expected: @[u8],
+        byte_index: u64
+    ) -> bool8
+        requires raw.length == 16u64 && expected.length <= 16u64 && byte_index <= expected.length
+        reaches none
+        terminates by expected.length - byte_index
+    {
+        transition byte_index == expected.length {
+            true -> expected.length == 16u64 || raw[expected.length] == 0u8,
+            false -> check_fixed_byte(raw, expected, byte_index)
+        }
+    }
+
+    machine check_fixed_byte(
+        raw: @[u8],
+        expected: @[u8],
+        byte_index: u64
+    ) -> bool8
+        requires raw.length == 16u64 && expected.length <= 16u64 && byte_index < expected.length
+        reaches none
+        terminates by expected.length - byte_index
+    {
+        transition raw[byte_index] == expected[byte_index] {
+            false -> false,
+            true -> compare_fixed(raw, expected, byte_index + 1u64)
+        }
+    }
+}
+
+machine is_forbidden_macho_section_type(
+    section_type: u32
+) -> bool8
+    reaches none
+{
+    section_type == MACHO_S_MOD_INIT_FUNC_POINTERS || section_type == MACHO_S_MOD_TERM_FUNC_POINTERS || section_type == MACHO_S_INIT_FUNC_OFFSETS
+        || section_type == MACHO_S_THREAD_LOCAL_REGULAR || section_type == MACHO_S_THREAD_LOCAL_ZEROFILL || section_type == MACHO_S_THREAD_LOCAL_VARIABLES
+        || section_type == MACHO_S_THREAD_LOCAL_VARIABLE_POINTERS || section_type == MACHO_S_THREAD_LOCAL_INIT_FUNCTION_POINTERS
+}
+
+machine is_forbidden_macho_section_name(
+    section_name: @[u8]
+) -> bool8
+    requires section_name.length == 16u64
+    reaches none
+{
+    fixed_name_equals(section_name, "__mod_init_func") || fixed_name_equals(section_name, "__mod_term_func") || fixed_name_equals(section_name, "__thread_vars")
+        || fixed_name_equals(section_name, "__thread_data") || fixed_name_equals(section_name, "__thread_bss")
+}
+
+// Validates a self-contained Mach-O64 (`MH_DYLIB` or `MH_BUNDLE`) shared
+// provider image, zero-fills and materializes its loadable `LC_SEGMENT_64`
+// segments into `flat_output`, and returns the verified virtual layout.
+public machine decode_self_contained_macho64(
+    image_bytes: @[u8],
+    expected_cpu_type: u32,
+    flat_output: @mutable [u8]
+) -> NativeImageDecodeResult
+    reaches none
+{
+    let outcome: NativeImageDecodeResult = match image_bytes.length >= 32u64 {
+        false -> NativeImageDecodeResult::Rejected { error: NativeImageError::InvalidHeader },
+        true -> {
+            let magic: u32 = read_u32_le(image_bytes, 0u64);
+            let cpu_type: u32 = read_u32_le(image_bytes, 4u64);
+            let file_type: u32 = read_u32_le(image_bytes, 12u64);
+            let command_count: u64 = read_u32_le(image_bytes, 16u64) as u64;
+            let commands_size: u64 = read_u32_le(image_bytes, 20u64) as u64;
+            match {
+                magic != MACHO_MAGIC_64 -> NativeImageDecodeResult::Rejected { error: NativeImageError::TargetMismatch },
+                cpu_type != expected_cpu_type -> NativeImageDecodeResult::Rejected { error: NativeImageError::TargetMismatch },
+                file_type != MACHO_FILETYPE_DYLIB && file_type != MACHO_FILETYPE_BUNDLE ->
+                    NativeImageDecodeResult::Rejected { error: NativeImageError::InvalidHeader },
+                command_count == 0u64 || command_count > 1024u64 || commands_size > image_bytes.length - 32u64 ->
+                    NativeImageDecodeResult::Rejected { error: NativeImageError::InvalidHeader },
+                _ -> decode_macho64_commands(image_bytes, @image_bytes[32u64..32u64 + commands_size], command_count, flat_output)
+            }
+        }
+    };
+    outcome
+}
+
+machine decode_macho64_commands(
+    image_bytes: @[u8],
+    commands_bytes: @[u8],
+    command_count: u64,
+    flat_output: @mutable [u8]
+) -> NativeImageDecodeResult
+    requires command_count > 0u64 && command_count <= 1024u64
+    reaches none
+{
+    mutable scan: MachoScanState = MachoScanState {
+        ok: true,
+        error: NativeImageError::InvalidHeader,
+        seen_darwin_dyld_anchor: false,
+        has_text_segment: false,
+        text_vmaddr: 0u64,
+        has_text_section: false,
+        text_section_addr: 0u64,
+        text_section_size: 0u64,
+        loadable_segment_count: 0u64,
+        has_export_trie: false,
+        export_trie_offset: 0u64,
+        export_trie_size: 0u64,
+        has_dyld_export: false,
+        dyld_export_offset: 0u64,
+        dyld_export_size: 0u64,
+        has_symtab: false,
+        symoff: 0u64,
+        nsyms: 0u64,
+        stroff: 0u64,
+        strsize: 0u64
+    };
+    let final_cursor: u64 = scan_macho_commands(image_bytes, commands_bytes, command_count, 0u64, 0u64, @mutable scan);
+    let outcome: NativeImageDecodeResult = match {
+        !scan.ok -> NativeImageDecodeResult::Rejected { error: scan.error },
+        final_cursor != commands_bytes.length -> NativeImageDecodeResult::Rejected { error: NativeImageError::InvalidHeader },
+        !scan.has_text_segment || !scan.has_text_section || scan.text_section_size == 0u64 ->
+            NativeImageDecodeResult::Rejected { error: NativeImageError::MissingCodeSegment },
+        scan.has_export_trie && (scan.export_trie_offset > image_bytes.length || scan.export_trie_size > image_bytes.length - scan.export_trie_offset) ->
+            NativeImageDecodeResult::Rejected { error: NativeImageError::InvalidHeader },
+        scan.has_dyld_export && (scan.dyld_export_offset > image_bytes.length || scan.dyld_export_size > image_bytes.length - scan.dyld_export_offset) ->
+            NativeImageDecodeResult::Rejected { error: NativeImageError::InvalidHeader },
+        _ -> {
+            let symtab_status: NativeImageError = match scan.has_symtab && scan.nsyms > 0u64 {
+                false -> NativeImageError::ExportNotFound,
+                true -> verify_macho_symtab_defined(image_bytes, scan.symoff, scan.nsyms, scan.stroff, scan.strsize)
+            };
+            match symtab_status {
+                NativeImageError::ExportNotFound ->
+                    finish_macho64_load(
+                        image_bytes,
+                        commands_bytes,
+                        command_count,
+                        scan.text_vmaddr,
+                        scan.text_section_addr,
+                        scan.text_section_size,
+                        scan.loadable_segment_count,
+                        flat_output
+                    ),
+                other -> NativeImageDecodeResult::Rejected { error: other }
+            }
+        }
+    };
+    outcome
+}
+
+machine scan_macho_commands(
+    image_bytes: @[u8],
+    commands_bytes: @[u8],
+    command_count: u64,
+    command_index: u64,
+    cursor: u64,
+    scan: @mutable MachoScanState
+) -> u64
+    requires command_count <= 1024u64 && command_index <= command_count && cursor <= commands_bytes.length
+    reaches none
+    terminates by command_count - command_index
+{
+    let keep_going: bool8 = command_index < command_count && scan.ok;
+    transition keep_going {
+        false -> cursor,
+        true -> inspect_macho_command(image_bytes, commands_bytes, command_count, command_index, cursor, scan)
+    }
+
+    machine inspect_macho_command(
+        image_bytes: @[u8],
+        commands_bytes: @[u8],
+        command_count: u64,
+        command_index: u64,
+        cursor: u64,
+        scan: @mutable MachoScanState
+    ) -> u64
+        requires command_count <= 1024u64 && command_index < command_count && cursor <= commands_bytes.length
+        reaches none
+        terminates by command_count - command_index
+    {
+        let next_cursor: u64 = match 8u64 <= commands_bytes.length - cursor {
+            false -> {
+                scan.ok = false;
+                scan.error = NativeImageError::InvalidHeader;
+                cursor
+            },
+            true -> {
+                let command_id: u32 = read_u32_le(commands_bytes, cursor);
+                let command_size: u64 = read_u32_le(commands_bytes, cursor + 4u64) as u64;
+                match command_size >= 8u64 && (command_size & 7u64) == 0u64 && command_size <= commands_bytes.length - cursor {
+                    false -> {
+                        scan.ok = false;
+                        scan.error = NativeImageError::InvalidHeader;
+                        cursor
+                    },
+                    true -> {
+                        let command: @[u8] = @commands_bytes[cursor..cursor + command_size];
+                        validate_macho_load_command(image_bytes, command_id, command, scan);
+                        cursor + command_size
+                    }
+                }
+            }
+        };
+        transition next_cursor <= commands_bytes.length {
+            false -> cursor,
+            true -> scan_macho_commands(image_bytes, commands_bytes, command_count, command_index + 1u64, next_cursor, scan)
+        }
+    }
+}
+
+machine validate_macho_load_command(
+    image_bytes: @[u8],
+    command_id: u32,
+    command: @[u8],
+    scan: @mutable MachoScanState
+)
+    requires command.length >= 8u64
+    reaches none
+{
+    match {
+        command_id == MACHO_LC_LOAD_DYLIB ->
+            match command.length >= 24u64 && !scan.seen_darwin_dyld_anchor {
+                false -> {
+                    scan.ok = false;
+                    scan.error = NativeImageError::ForbiddenAmbientImport;
+                },
+                true -> {
+                    let name_offset: u64 = read_u32_le(command, 8u64) as u64;
+                    let is_anchor: bool8 = name_offset >= 24u64 && name_offset < command.length && cstring_equals(
+                        command,
+                        name_offset,
+                        command.length,
+                        "/usr/lib/libSystem.B.dylib",
+                        0u64
+                    );
+                    match is_anchor {
+                        true -> {
+                            scan.seen_darwin_dyld_anchor = true;
+                        },
+                        false -> {
+                            scan.ok = false;
+                            scan.error = NativeImageError::ForbiddenAmbientImport;
+                        }
+                    };
+                }
+            },
+        command_id == MACHO_LC_LOAD_WEAK_DYLIB || command_id == MACHO_LC_REEXPORT_DYLIB || command_id == MACHO_LC_LAZY_LOAD_DYLIB || command_id == MACHO_LC_LOAD_UPWARD_DYLIB || command_id == MACHO_LC_LOAD_DYLINKER || command_id == MACHO_LC_RPATH -> {
+            scan.ok = false;
+            scan.error = NativeImageError::ForbiddenAmbientImport;
+        },
+        command_id == MACHO_LC_ROUTINES || command_id == MACHO_LC_ROUTINES_64 || command_id == MACHO_LC_MAIN || command_id == MACHO_LC_UNIXTHREAD -> {
+            scan.ok = false;
+            scan.error = NativeImageError::ForbiddenConstructorOrTls;
+        },
+        command_id == MACHO_LC_DYLD_CHAINED_FIXUPS -> {
+            scan.ok = false;
+            scan.error = NativeImageError::ForbiddenRelocation;
+        },
+        command_id == MACHO_LC_DYLD_INFO || command_id == MACHO_LC_DYLD_INFO_ONLY ->
+            match command.length == 48u64 {
+                false -> {
+                    scan.ok = false;
+                    scan.error = NativeImageError::InvalidHeader;
+                },
+                true -> {
+                    let rebase_size: u32 = read_u32_le(command, 12u64);
+                    let bind_size: u32 = read_u32_le(command, 20u64);
+                    let weak_bind_size: u32 = read_u32_le(command, 28u64);
+                    let lazy_bind_size: u32 = read_u32_le(command, 36u64);
+                    let export_offset: u64 = read_u32_le(command, 40u64) as u64;
+                    let export_size: u64 = read_u32_le(command, 44u64) as u64;
+                    match {
+                        bind_size != 0u32 || weak_bind_size != 0u32 || lazy_bind_size != 0u32 -> {
+                            scan.ok = false;
+                            scan.error = NativeImageError::ForbiddenAmbientImport;
+                        },
+                        rebase_size != 0u32 -> {
+                            scan.ok = false;
+                            scan.error = NativeImageError::ForbiddenRelocation;
+                        },
+                        export_size != 0u64 -> {
+                            scan.has_dyld_export = true;
+                            scan.dyld_export_offset = export_offset;
+                            scan.dyld_export_size = export_size;
+                        },
+                        _ -> {}
+                    };
+                }
+            },
+        command_id == MACHO_LC_DYLD_EXPORTS_TRIE ->
+            match command.length == 16u64 {
+                false -> {
+                    scan.ok = false;
+                    scan.error = NativeImageError::InvalidHeader;
+                },
+                true -> {
+                    let data_offset: u64 = read_u32_le(command, 8u64) as u64;
+                    let data_size: u64 = read_u32_le(command, 12u64) as u64;
+                    match data_size == 0u64 {
+                        true -> {},
+                        false ->
+                            match scan.has_export_trie {
+                                true -> {
+                                    scan.ok = false;
+                                    scan.error = NativeImageError::InvalidHeader;
+                                },
+                                false -> {
+                                    scan.has_export_trie = true;
+                                    scan.export_trie_offset = data_offset;
+                                    scan.export_trie_size = data_size;
+                                }
+                            }
+                    };
+                }
+            },
+        command_id == MACHO_LC_SYMTAB ->
+            match command.length == 24u64 && !scan.has_symtab {
+                false -> {
+                    scan.ok = false;
+                    scan.error = NativeImageError::InvalidHeader;
+                },
+                true -> {
+                    scan.has_symtab = true;
+                    scan.symoff = read_u32_le(command, 8u64) as u64;
+                    scan.nsyms = read_u32_le(command, 12u64) as u64;
+                    scan.stroff = read_u32_le(command, 16u64) as u64;
+                    scan.strsize = read_u32_le(command, 20u64) as u64;
+                }
+            },
+        command_id == MACHO_LC_DYSYMTAB ->
+            match command.length == 80u64 {
+                false -> {
+                    scan.ok = false;
+                    scan.error = NativeImageError::InvalidHeader;
+                },
+                true -> {
+                    let undefined_count: u32 = read_u32_le(command, 28u64);
+                    let ext_reloc_count: u32 = read_u32_le(command, 68u64);
+                    let loc_reloc_count: u32 = read_u32_le(command, 76u64);
+                    match {
+                        undefined_count != 0u32 -> {
+                            scan.ok = false;
+                            scan.error = NativeImageError::ForbiddenAmbientImport;
+                        },
+                        ext_reloc_count != 0u32 || loc_reloc_count != 0u32 -> {
+                            scan.ok = false;
+                            scan.error = NativeImageError::ForbiddenRelocation;
+                        },
+                        _ -> {}
+                    };
+                }
+            },
+        command_id == MACHO_LC_SEGMENT_64 -> validate_macho_segment64(image_bytes, command, scan),
+        command_id == MACHO_LC_ID_DYLIB || command_id == MACHO_LC_UUID || command_id == MACHO_LC_BUILD_VERSION || command_id == MACHO_LC_VERSION_MIN_MACOSX || command_id == MACHO_LC_SOURCE_VERSION || command_id == MACHO_LC_CODE_SIGNATURE || command_id == MACHO_LC_FUNCTION_STARTS || command_id == MACHO_LC_DATA_IN_CODE || command_id == MACHO_LC_DYLIB_CODE_SIGN_DRS -> {},
+        _ -> {
+            scan.ok = false;
+            scan.error = NativeImageError::InvalidHeader;
+        }
+    };
+}
+
+machine validate_macho_segment64(
+    image_bytes: @[u8],
+    command: @[u8],
+    scan: @mutable MachoScanState
+)
+    reaches none
+{
+    match command.length >= 72u64 {
+        false -> {
+            scan.ok = false;
+            scan.error = NativeImageError::InvalidHeader;
+        },
+        true -> {
+            let segment_name: @[u8] = @command[8u64..24u64];
+            let vmaddr: u64 = read_u64_le(command, 24u64);
+            let vmsize: u64 = read_u64_le(command, 32u64);
+            let fileoff: u64 = read_u64_le(command, 40u64);
+            let filesize: u64 = read_u64_le(command, 48u64);
+            let maxprot: u32 = read_u32_le(command, 56u64);
+            let initprot: u32 = read_u32_le(command, 60u64);
+            let section_count: u64 = read_u32_le(command, 64u64) as u64;
+            let init_wx: bool8 = (initprot & MACHO_VM_PROT_WRITE) != 0u32 && (initprot & MACHO_VM_PROT_EXECUTE) != 0u32;
+            let max_wx: bool8 = (maxprot & MACHO_VM_PROT_WRITE) != 0u32 && (maxprot & MACHO_VM_PROT_EXECUTE) != 0u32;
+            match {
+                section_count > 1024u64 || command.length != 72u64 + section_count * 80u64 -> {
+                    scan.ok = false;
+                    scan.error = NativeImageError::InvalidHeader;
+                },
+                init_wx || max_wx -> {
+                    scan.ok = false;
+                    scan.error = NativeImageError::ForbiddenWritableExecutableSegment;
+                },
+                filesize > vmsize || vmsize > U64_MAX - vmaddr || fileoff > image_bytes.length || filesize > image_bytes.length - fileoff -> {
+                    scan.ok = false;
+                    scan.error = NativeImageError::InvalidHeader;
+                },
+                _ -> {
+                    let is_text_segment: bool8 = fixed_name_equals(segment_name, "__TEXT");
+                    scan_macho_sections(image_bytes, command, section_count, 0u64, vmaddr, vmaddr + vmsize, is_text_segment, scan);
+                    match scan.ok {
+                        false -> {},
+                        true -> {
+                            let is_linkedit: bool8 = fixed_name_equals(segment_name, "__LINKEDIT");
+                            let is_pagezero: bool8 = fixed_name_equals(segment_name, "__PAGEZERO");
+                            match {
+                                is_linkedit -> {},
+                                is_pagezero -> {
+                                    scan.ok = false;
+                                    scan.error = NativeImageError::InvalidHeader;
+                                },
+                                is_text_segment -> {
+                                    let rx_mask: u32 = MACHO_VM_PROT_READ | MACHO_VM_PROT_EXECUTE;
+                                    match (initprot & rx_mask) != rx_mask || scan.has_text_segment || scan.loadable_segment_count >= 1024u64 {
+                                        true -> {
+                                            scan.ok = false;
+                                            scan.error = NativeImageError::InvalidHeader;
+                                        },
+                                        false -> {
+                                            scan.has_text_segment = true;
+                                            scan.text_vmaddr = vmaddr;
+                                            scan.loadable_segment_count = scan.loadable_segment_count + 1u64;
+                                        }
+                                    };
+                                },
+                                _ ->
+                                    match scan.loadable_segment_count >= 1024u64 {
+                                        true -> {
+                                            scan.ok = false;
+                                            scan.error = NativeImageError::InvalidHeader;
+                                        },
+                                        false -> {
+                                            scan.loadable_segment_count = scan.loadable_segment_count + 1u64;
+                                        }
+                                    }
+                            };
+                        }
+                    };
+                }
+            };
+        }
+    };
+}
+
+machine scan_macho_sections(
+    image_bytes: @[u8],
+    command: @[u8],
+    section_count: u64,
+    section_index: u64,
+    segment_start: u64,
+    segment_end: u64,
+    is_text_segment: bool8,
+    scan: @mutable MachoScanState
+)
+    requires section_count <= 1024u64 && command.length == 72u64 + section_count * 80u64 && section_index <= section_count
+    reaches none
+    terminates by section_count - section_index
+{
+    let keep_going: bool8 = section_index < section_count && scan.ok;
+    transition keep_going {
+        false -> {},
+        true -> inspect_macho_section(image_bytes, command, section_count, section_index, segment_start, segment_end, is_text_segment, scan)
+    }
+
+    machine inspect_macho_section(
+        image_bytes: @[u8],
+        command: @[u8],
+        section_count: u64,
+        section_index: u64,
+        segment_start: u64,
+        segment_end: u64,
+        is_text_segment: bool8,
+        scan: @mutable MachoScanState
+    )
+        requires section_count <= 1024u64 && command.length == 72u64 + section_count * 80u64 && section_index < section_count
+        reaches none
+        terminates by section_count - section_index
+    {
+        let section_start: u64 = 72u64 + section_index * 80u64;
+        match section_start <= command.length && 80u64 <= command.length - section_start {
+            false -> {
+                scan.ok = false;
+                scan.error = NativeImageError::InvalidHeader;
+            },
+            true -> {
+                let section: @[u8] = @command[section_start..section_start + 80u64];
+                let section_name: @[u8] = @section[0u64..16u64];
+                let section_addr: u64 = read_u64_le(section, 32u64);
+                let section_size: u64 = read_u64_le(section, 40u64);
+                let section_offset: u64 = read_u32_le(section, 48u64) as u64;
+                let relocation_count: u32 = read_u32_le(section, 60u64);
+                let section_flags: u32 = read_u32_le(section, 64u64);
+                let section_type: u32 = section_flags & MACHO_SECTION_TYPE_MASK;
+                match {
+                    relocation_count != 0u32 -> {
+                        scan.ok = false;
+                        scan.error = NativeImageError::ForbiddenRelocation;
+                    },
+                    is_forbidden_macho_section_type(section_type) || is_forbidden_macho_section_name(section_name) -> {
+                        scan.ok = false;
+                        scan.error = NativeImageError::ForbiddenConstructorOrTls;
+                    },
+                    section_size > U64_MAX - section_addr || section_addr < segment_start || section_addr + section_size > segment_end -> {
+                        scan.ok = false;
+                        scan.error = NativeImageError::InvalidHeader;
+                    },
+                    is_text_segment && fixed_name_equals(section_name, "__text") ->
+                        match scan.has_text_section || section_offset > image_bytes.length || section_size > image_bytes.length - section_offset {
+                            true -> {
+                                scan.ok = false;
+                                scan.error = NativeImageError::InvalidHeader;
+                            },
+                            false -> {
+                                scan.has_text_section = true;
+                                scan.text_section_addr = section_addr;
+                                scan.text_section_size = section_size;
+                            }
+                        },
+                    _ -> {}
+                };
+            }
+        };
+        scan_macho_sections(image_bytes, command, section_count, section_index + 1u64, segment_start, segment_end, is_text_segment, scan);
+    }
+}
+
+machine verify_macho_symtab_defined(
+    image_bytes: @[u8],
+    symoff: u64,
+    nsyms: u64,
+    stroff: u64,
+    strsize: u64
+) -> NativeImageError
+    reaches none
+{
+    let outcome: NativeImageError = match nsyms <= 65536u64 && symoff <= image_bytes.length && nsyms * 16u64 <= image_bytes.length - symoff && stroff <= image_bytes.length
+            && strsize <= image_bytes.length - stroff {
+        false -> NativeImageError::InvalidHeader,
+        true -> check_macho_nlist(@image_bytes[symoff..symoff + nsyms * 16u64], 0u64)
+    };
+    outcome
+
+    machine check_macho_nlist(
+        symtab_bytes: @[u8],
+        cursor: u64
+    ) -> NativeImageError
+        requires cursor <= symtab_bytes.length
+        reaches none
+        terminates by symtab_bytes.length - cursor
+    {
+        let has_entry: bool8 = 16u64 <= symtab_bytes.length - cursor;
+        transition has_entry {
+            false -> NativeImageError::ExportNotFound,
+            true -> inspect_nlist_entry(symtab_bytes, cursor)
+        }
+    }
+
+    machine inspect_nlist_entry(
+        symtab_bytes: @[u8],
+        cursor: u64
+    ) -> NativeImageError
+        requires cursor <= symtab_bytes.length && 16u64 <= symtab_bytes.length - cursor
+        reaches none
+        terminates by symtab_bytes.length - cursor
+    {
+        let n_type: u8 = symtab_bytes[cursor + 4u64];
+        let is_stab: bool8 = (n_type & 0xe0u8) != 0u8;
+        let is_undefined: bool8 = !is_stab && (n_type & 0x0eu8) == 0u8;
+        transition is_undefined {
+            true -> NativeImageError::ForbiddenAmbientImport,
+            false -> check_macho_nlist(symtab_bytes, cursor + 16u64)
+        }
+    }
+}
+
+machine finish_macho64_load(
+    image_bytes: @[u8],
+    commands_bytes: @[u8],
+    command_count: u64,
+    base_vmaddr: u64,
+    text_section_addr: u64,
+    text_section_size: u64,
+    loadable_segment_count: u64,
+    flat_output: @mutable [u8]
+) -> NativeImageDecodeResult
+    requires command_count <= 1024u64
+    reaches none
+{
+    mutable layout: MachoLayoutState = MachoLayoutState {
+        ok: true,
+        error: NativeImageError::InvalidHeader,
+        flat_size: 0u64
+    };
+    measure_macho_segments(commands_bytes, command_count, 0u64, 0u64, base_vmaddr, loadable_segment_count, @mutable layout);
+    let outcome: NativeImageDecodeResult = match {
+        !layout.ok -> NativeImageDecodeResult::Rejected { error: layout.error },
+        layout.flat_size == 0u64 || text_section_addr < base_vmaddr -> NativeImageDecodeResult::Rejected { error: NativeImageError::MissingCodeSegment },
+        text_section_addr - base_vmaddr > layout.flat_size || text_section_size > layout.flat_size - (text_section_addr - base_vmaddr) ->
+            NativeImageDecodeResult::Rejected { error: NativeImageError::InvalidHeader },
+        layout.flat_size > flat_output.length -> NativeImageDecodeResult::Rejected { error: NativeImageError::OutputBufferTooSmall },
+        _ -> {
+            let code_start: u64 = text_section_addr - base_vmaddr;
+            let code_end: u64 = code_start + text_section_size;
+            zero_slice(flat_output, 0u64, layout.flat_size);
+            let copied: bool8 = copy_macho_segments(image_bytes, commands_bytes, command_count, 0u64, 0u64, base_vmaddr, layout.flat_size, flat_output);
+            match copied {
+                false -> NativeImageDecodeResult::Rejected { error: NativeImageError::InvalidHeader },
+                true ->
+                    NativeImageDecodeResult::Ok {
+                        layout: DecodedNativeLayout {
+                            base_vaddr: base_vmaddr,
+                            flat_size: layout.flat_size,
+                            code_start: code_start,
+                            code_end: code_end
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine measure_macho_segments(
+    commands_bytes: @[u8],
+    command_count: u64,
+    command_index: u64,
+    cursor: u64,
+    base_vmaddr: u64,
+    loadable_segment_count: u64,
+    layout: @mutable MachoLayoutState
+)
+    requires command_count <= 1024u64 && command_index <= command_count && cursor <= commands_bytes.length
+    reaches none
+    terminates by command_count - command_index
+{
+    let keep_going: bool8 = command_index < command_count && layout.ok;
+    transition keep_going {
+        false -> {},
+        true -> step_measure_macho_segment(commands_bytes, command_count, command_index, cursor, base_vmaddr, loadable_segment_count, layout)
+    }
+
+    machine step_measure_macho_segment(
+        commands_bytes: @[u8],
+        command_count: u64,
+        command_index: u64,
+        cursor: u64,
+        base_vmaddr: u64,
+        loadable_segment_count: u64,
+        layout: @mutable MachoLayoutState
+    )
+        requires command_count <= 1024u64 && command_index < command_count && cursor <= commands_bytes.length
+        reaches none
+        terminates by command_count - command_index
+    {
+        let next_cursor: u64 = match 8u64 <= commands_bytes.length - cursor {
+            false -> {
+                layout.ok = false;
+                layout.error = NativeImageError::InvalidHeader;
+                cursor
+            },
+            true -> {
+                let command_id: u32 = read_u32_le(commands_bytes, cursor);
+                let command_size: u64 = read_u32_le(commands_bytes, cursor + 4u64) as u64;
+                match command_size >= 8u64 && command_size <= commands_bytes.length - cursor {
+                    false -> {
+                        layout.ok = false;
+                        layout.error = NativeImageError::InvalidHeader;
+                        cursor
+                    },
+                    true -> {
+                        match command_id == MACHO_LC_SEGMENT_64 && command_size >= 72u64 {
+                            false -> {},
+                            true -> {
+                                let command: @[u8] = @commands_bytes[cursor..cursor + command_size];
+                                let segment_name: @[u8] = @command[8u64..24u64];
+                                match fixed_name_equals(segment_name, "__LINKEDIT") {
+                                    true -> {},
+                                    false -> {
+                                        let vmaddr: u64 = read_u64_le(command, 24u64);
+                                        let vmsize: u64 = read_u64_le(command, 32u64);
+                                        let filesize: u64 = read_u64_le(command, 48u64);
+                                        match vmaddr < base_vmaddr || filesize > vmsize || vmsize > U64_MAX - (vmaddr - base_vmaddr) {
+                                            true -> {
+                                                layout.ok = false;
+                                                layout.error = NativeImageError::InvalidHeader;
+                                            },
+                                            false -> {
+                                                let rel_start: u64 = vmaddr - base_vmaddr;
+                                                let rel_end: u64 = rel_start + vmsize;
+                                                let no_overlap: bool8 = check_no_prior_macho_overlap(
+                                                    commands_bytes,
+                                                    command_index,
+                                                    0u64,
+                                                    0u64,
+                                                    base_vmaddr,
+                                                    rel_start,
+                                                    rel_end
+                                                );
+                                                match no_overlap {
+                                                    false -> {
+                                                        layout.ok = false;
+                                                        layout.error = NativeImageError::InvalidHeader;
+                                                    },
+                                                    true -> {
+                                                        let is_single_text: bool8 = fixed_name_equals(segment_name, "__TEXT") && loadable_segment_count == 1u64;
+                                                        let effective_end: u64 = match is_single_text {
+                                                            true -> rel_start + filesize,
+                                                            false -> rel_end
+                                                        };
+                                                        match effective_end > layout.flat_size {
+                                                            true -> {
+                                                                layout.flat_size = effective_end;
+                                                            },
+                                                            false -> {}
+                                                        };
+                                                    }
+                                                };
+                                            }
+                                        };
+                                    }
+                                };
+                            }
+                        };
+                        cursor + command_size
+                    }
+                }
+            }
+        };
+        transition next_cursor <= commands_bytes.length {
+            false -> {},
+            true -> measure_macho_segments(commands_bytes, command_count, command_index + 1u64, next_cursor, base_vmaddr, loadable_segment_count, layout)
+        }
+    }
+}
+
+machine check_no_prior_macho_overlap(
+    commands_bytes: @[u8],
+    stop_index: u64,
+    prior_index: u64,
+    cursor: u64,
+    base_vmaddr: u64,
+    target_start: u64,
+    target_end: u64
+) -> bool8
+    requires stop_index <= 1024u64 && prior_index <= stop_index && cursor <= commands_bytes.length
+    reaches none
+    terminates by stop_index - prior_index
+{
+    transition prior_index == stop_index {
+        true -> true,
+        false -> inspect_prior_segment(commands_bytes, stop_index, prior_index, cursor, base_vmaddr, target_start, target_end)
+    }
+
+    machine inspect_prior_segment(
+        commands_bytes: @[u8],
+        stop_index: u64,
+        prior_index: u64,
+        cursor: u64,
+        base_vmaddr: u64,
+        target_start: u64,
+        target_end: u64
+    ) -> bool8
+        requires stop_index <= 1024u64 && prior_index < stop_index && cursor <= commands_bytes.length
+        reaches none
+        terminates by stop_index - prior_index
+    {
+        let header_ok: bool8 = 8u64 <= commands_bytes.length - cursor;
+        transition header_ok {
+            false -> false,
+            true -> check_prior_bounds(commands_bytes, stop_index, prior_index, cursor, base_vmaddr, target_start, target_end)
+        }
+    }
+
+    machine check_prior_bounds(
+        commands_bytes: @[u8],
+        stop_index: u64,
+        prior_index: u64,
+        cursor: u64,
+        base_vmaddr: u64,
+        target_start: u64,
+        target_end: u64
+    ) -> bool8
+        requires stop_index <= 1024u64 && prior_index < stop_index && cursor <= commands_bytes.length && 8u64 <= commands_bytes.length - cursor
+        reaches none
+        terminates by stop_index - prior_index
+    {
+        let command_id: u32 = read_u32_le(commands_bytes, cursor);
+        let command_size: u64 = read_u32_le(commands_bytes, cursor + 4u64) as u64;
+        let size_ok: bool8 = command_size >= 8u64 && command_size <= commands_bytes.length - cursor;
+        let disjoint: bool8 = match size_ok {
+            false -> false,
+            true ->
+                match command_id == MACHO_LC_SEGMENT_64 && command_size >= 72u64 {
+                    false -> true,
+                    true -> {
+                        let command: @[u8] = @commands_bytes[cursor..cursor + command_size];
+                        match fixed_name_equals(@command[8u64..24u64], "__LINKEDIT") {
+                            true -> true,
+                            false -> {
+                                let prior_vmaddr: u64 = read_u64_le(command, 24u64);
+                                let prior_vmsize: u64 = read_u64_le(command, 32u64);
+                                match prior_vmaddr < base_vmaddr || prior_vmsize > U64_MAX - (prior_vmaddr - base_vmaddr) {
+                                    true -> false,
+                                    false -> {
+                                        let prior_start: u64 = prior_vmaddr - base_vmaddr;
+                                        let prior_end: u64 = prior_start + prior_vmsize;
+                                        prior_end <= target_start || target_end <= prior_start
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        };
+        transition size_ok && disjoint {
+            false -> false,
+            true -> check_no_prior_macho_overlap(commands_bytes, stop_index, prior_index + 1u64, cursor + command_size, base_vmaddr, target_start, target_end)
+        }
+    }
+}
+
+machine copy_macho_segments(
+    image_bytes: @[u8],
+    commands_bytes: @[u8],
+    command_count: u64,
+    command_index: u64,
+    cursor: u64,
+    base_vmaddr: u64,
+    flat_size: u64,
+    flat_output: @mutable [u8]
+) -> bool8
+    requires command_count <= 1024u64 && command_index <= command_count && cursor <= commands_bytes.length && flat_size <= flat_output.length
+    reaches none
+    terminates by command_count - command_index
+{
+    transition command_index == command_count {
+        true -> true,
+        false -> copy_one_macho_segment(image_bytes, commands_bytes, command_count, command_index, cursor, base_vmaddr, flat_size, flat_output)
+    }
+
+    machine copy_one_macho_segment(
+        image_bytes: @[u8],
+        commands_bytes: @[u8],
+        command_count: u64,
+        command_index: u64,
+        cursor: u64,
+        base_vmaddr: u64,
+        flat_size: u64,
+        flat_output: @mutable [u8]
+    ) -> bool8
+        requires command_count <= 1024u64 && command_index < command_count && cursor <= commands_bytes.length && flat_size <= flat_output.length
+        reaches none
+        terminates by command_count - command_index
+    {
+        let header_ok: bool8 = 8u64 <= commands_bytes.length - cursor;
+        transition header_ok {
+            false -> false,
+            true -> copy_one_macho_segment_body(image_bytes, commands_bytes, command_count, command_index, cursor, base_vmaddr, flat_size, flat_output)
+        }
+    }
+
+    machine copy_one_macho_segment_body(
+        image_bytes: @[u8],
+        commands_bytes: @[u8],
+        command_count: u64,
+        command_index: u64,
+        cursor: u64,
+        base_vmaddr: u64,
+        flat_size: u64,
+        flat_output: @mutable [u8]
+    ) -> bool8
+        requires command_count <= 1024u64
+            && command_index < command_count
+            && cursor <= commands_bytes.length
+            && 8u64 <= commands_bytes.length - cursor
+            && flat_size <= flat_output.length
+        reaches none
+        terminates by command_count - command_index
+    {
+        let command_id: u32 = read_u32_le(commands_bytes, cursor);
+        let command_size: u64 = read_u32_le(commands_bytes, cursor + 4u64) as u64;
+        let size_ok: bool8 = command_size >= 8u64 && command_size <= commands_bytes.length - cursor;
+        let segment_ok: bool8 = match size_ok {
+            false -> false,
+            true ->
+                match command_id == MACHO_LC_SEGMENT_64 && command_size >= 72u64 {
+                    false -> true,
+                    true -> {
+                        let command: @[u8] = @commands_bytes[cursor..cursor + command_size];
+                        match fixed_name_equals(@command[8u64..24u64], "__LINKEDIT") {
+                            true -> true,
+                            false -> {
+                                let vmaddr: u64 = read_u64_le(command, 24u64);
+                                let fileoff: u64 = read_u64_le(command, 40u64);
+                                let filesize: u64 = read_u64_le(command, 48u64);
+                                match vmaddr >= base_vmaddr && fileoff <= image_bytes.length && filesize <= image_bytes.length - fileoff {
+                                    false -> false,
+                                    true -> {
+                                        let rel_start: u64 = vmaddr - base_vmaddr;
+                                        match rel_start <= flat_size && filesize <= flat_size - rel_start {
+                                            false -> false,
+                                            true -> |slices|::copy_bytes_range(image_bytes, flat_output, fileoff, rel_start, filesize)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        };
+        transition size_ok && segment_ok {
+            false -> false,
+            true ->
+                copy_macho_segments(
+                    image_bytes,
+                    commands_bytes,
+                    command_count,
+                    command_index + 1u64,
+                    cursor + command_size,
+                    base_vmaddr,
+                    flat_size,
+                    flat_output
+                )
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Mach-O64 export lookup (`LC_DYLD_EXPORTS_TRIE`, `LC_DYLD_INFO_ONLY`, `LC_SYMTAB`)
+// ---------------------------------------------------------------------------
+
+machine read_uleb128(
+    bytes: @[u8],
+    start_cursor: u64
+) -> Uleb128Result
+    requires start_cursor <= bytes.length
+    ensures result.next_cursor <= bytes.length
+    reaches none
+{
+    decode_uleb(bytes, start_cursor, 0u64, 0u64)
+
+    machine decode_uleb(
+        bytes: @[u8],
+        cursor: u64,
+        accumulated: u64,
+        step_index: u64
+    ) -> Uleb128Result
+        requires cursor <= bytes.length && step_index <= 10u64
+        ensures result.next_cursor <= bytes.length
+        reaches none
+        terminates by 10u64 - step_index
+    {
+        let can_read: bool8 = step_index < 10u64 && cursor < bytes.length;
+        transition can_read {
+            false -> Uleb128Result { ok: false, value: 0u64, next_cursor: cursor },
+            true -> step_uleb(bytes, cursor, accumulated, step_index)
+        }
+    }
+
+    machine step_uleb(
+        bytes: @[u8],
+        cursor: u64,
+        accumulated: u64,
+        step_index: u64
+    ) -> Uleb128Result
+        requires cursor < bytes.length && step_index < 10u64
+        ensures result.next_cursor <= bytes.length
+        reaches none
+        terminates by 10u64 - step_index
+    {
+        let byte_value: u8 = bytes[cursor];
+        let shift: u64 = step_index * 7u64;
+        let overflowed: bool8 = step_index == 9u64 && (byte_value & 0x7eu8) != 0u8;
+        let next_value: u64 = accumulated | (((byte_value & 0x7fu8) as u64) <<% shift);
+        let has_more: bool8 = (byte_value & 0x80u8) != 0u8;
+        transition {
+            overflowed -> Uleb128Result { ok: false, value: 0u64, next_cursor: cursor + 1u64 },
+            !has_more -> Uleb128Result { ok: true, value: next_value, next_cursor: cursor + 1u64 },
+            _ -> decode_uleb(bytes, cursor + 1u64, next_value, step_index + 1u64)
+        }
+    }
+}
+
+// Looks up an exported Mach-O64 function symbol by exact name (including the
+// leading `_` Mach-O C-ABI prefix, e.g. `"_find_byte"`) using
+// `LC_DYLD_EXPORTS_TRIE` (or `LC_DYLD_INFO_ONLY` export trie, falling back to
+// `LC_SYMTAB` external defined symbols) and validates its flat code offset.
+public machine find_macho64_export(
+    image_bytes: @[u8],
+    layout: DecodedNativeLayout,
+    export_name: @[u8]
+) -> NativeExportLookupResult
+    reaches none
+{
+    let outcome: NativeExportLookupResult = match image_bytes.length >= 32u64 && export_name.length > 0u64 && export_name.length <= 4096u64 {
+        false -> NativeExportLookupResult::Rejected { error: NativeImageError::InvalidHeader },
+        true -> {
+            let magic: u32 = read_u32_le(image_bytes, 0u64);
+            let command_count: u64 = read_u32_le(image_bytes, 16u64) as u64;
+            let commands_size: u64 = read_u32_le(image_bytes, 20u64) as u64;
+            match magic == MACHO_MAGIC_64 && command_count > 0u64 && command_count <= 1024u64 && commands_size <= image_bytes.length - 32u64 {
+                false -> NativeExportLookupResult::Rejected { error: NativeImageError::InvalidHeader },
+                true -> {
+                    mutable scan: MachoScanState = MachoScanState {
+                        ok: true,
+                        error: NativeImageError::InvalidHeader,
+                        seen_darwin_dyld_anchor: false,
+                        has_text_segment: false,
+                        text_vmaddr: 0u64,
+                        has_text_section: false,
+                        text_section_addr: 0u64,
+                        text_section_size: 0u64,
+                        loadable_segment_count: 0u64,
+                        has_export_trie: false,
+                        export_trie_offset: 0u64,
+                        export_trie_size: 0u64,
+                        has_dyld_export: false,
+                        dyld_export_offset: 0u64,
+                        dyld_export_size: 0u64,
+                        has_symtab: false,
+                        symoff: 0u64,
+                        nsyms: 0u64,
+                        stroff: 0u64,
+                        strsize: 0u64
+                    };
+                    let _end_cursor: u64 = scan_macho_commands(
+                        image_bytes,
+                        @image_bytes[32u64..32u64 + commands_size],
+                        command_count,
+                        0u64,
+                        0u64,
+                        @mutable scan
+                    );
+                    match scan.ok {
+                        false -> NativeExportLookupResult::Rejected { error: scan.error },
+                        true ->
+                            match {
+                                scan.has_export_trie && scan.export_trie_offset <= image_bytes.length && scan.export_trie_size <= image_bytes.length - scan.export_trie_offset ->
+                                    lookup_macho_export_trie(
+                                        @image_bytes[scan.export_trie_offset..scan.export_trie_offset + scan.export_trie_size],
+                                        layout,
+                                        export_name,
+                                        0u64,
+                                        0u64
+                                    ),
+                                scan.has_dyld_export && scan.dyld_export_offset <= image_bytes.length && scan.dyld_export_size <= image_bytes.length - scan.dyld_export_offset ->
+                                    lookup_macho_export_trie(
+                                        @image_bytes[scan.dyld_export_offset..scan.dyld_export_offset + scan.dyld_export_size],
+                                        layout,
+                                        export_name,
+                                        0u64,
+                                        0u64
+                                    ),
+                                scan.has_symtab && scan.nsyms > 0u64 && scan.nsyms <= 65536u64 && scan.symoff <= image_bytes.length && scan.nsyms * 16u64 <= image_bytes.length - scan.symoff && scan.stroff <= image_bytes.length && scan.strsize <= image_bytes.length - scan.stroff ->
+                                    find_symbol_in_macho_symtab(
+                                        @image_bytes[scan.symoff..scan.symoff + scan.nsyms * 16u64],
+                                        @image_bytes[scan.stroff..scan.stroff + scan.strsize],
+                                        layout,
+                                        export_name,
+                                        0u64
+                                    ),
+                                _ -> NativeExportLookupResult::Rejected { error: NativeImageError::ExportNotFound }
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+data TrieEdgeMatchResult [copy] {
+    valid: bool8;
+    found: bool8;
+    child_offset: u64;
+    edge_len: u64;
+}
+
+machine find_matching_trie_edge(
+    trie_bytes: @[u8],
+    export_name: @[u8],
+    matched_len: u64,
+    child_count: u64,
+    child_index: u64,
+    cursor: u64
+) -> TrieEdgeMatchResult
+    requires matched_len < export_name.length && child_index <= child_count && cursor <= trie_bytes.length
+    reaches none
+    terminates by child_count - child_index
+{
+    transition child_index == child_count {
+        true -> TrieEdgeMatchResult {
+                valid: true,
+                found: false,
+                child_offset: 0u64,
+                edge_len: 0u64
+            },
+        false -> inspect_trie_edge(trie_bytes, export_name, matched_len, child_count, child_index, cursor)
+    }
+
+    machine inspect_trie_edge(
+        trie_bytes: @[u8],
+        export_name: @[u8],
+        matched_len: u64,
+        child_count: u64,
+        child_index: u64,
+        cursor: u64
+    ) -> TrieEdgeMatchResult
+        requires matched_len < export_name.length && child_index < child_count && cursor <= trie_bytes.length
+        reaches none
+        terminates by child_count - child_index
+    {
+        let nul_offset: u64 = find_nul_byte(trie_bytes, cursor);
+        let edge_ok: bool8 = nul_offset > cursor && nul_offset < trie_bytes.length;
+        transition edge_ok {
+            false -> TrieEdgeMatchResult {
+                    valid: false,
+                    found: false,
+                    child_offset: 0u64,
+                    edge_len: 0u64
+                },
+            true -> match_trie_edge_prefix(trie_bytes, export_name, matched_len, child_count, child_index, cursor, nul_offset)
+        }
+    }
+
+    machine match_trie_edge_prefix(
+        trie_bytes: @[u8],
+        export_name: @[u8],
+        matched_len: u64,
+        child_count: u64,
+        child_index: u64,
+        edge_start: u64,
+        nul_offset: u64
+    ) -> TrieEdgeMatchResult
+        requires matched_len < export_name.length && child_index < child_count && edge_start < nul_offset && nul_offset < trie_bytes.length
+        reaches none
+        terminates by child_count - child_index
+    {
+        let edge_len: u64 = nul_offset - edge_start;
+        let child_off_res: Uleb128Result = read_uleb128(trie_bytes, nul_offset + 1u64);
+        let edge_matches: bool8 = child_off_res.ok && edge_len <= export_name.length - matched_len && slice_range_equals(
+            trie_bytes,
+            edge_start,
+            export_name,
+            matched_len,
+            edge_len,
+            0u64
+        );
+        transition {
+            !child_off_res.ok -> TrieEdgeMatchResult {
+                    valid: false,
+                    found: false,
+                    child_offset: 0u64,
+                    edge_len: 0u64
+                },
+            edge_matches -> TrieEdgeMatchResult {
+                    valid: true,
+                    found: true,
+                    child_offset: child_off_res.value,
+                    edge_len: edge_len
+                },
+            _ -> find_matching_trie_edge(trie_bytes, export_name, matched_len, child_count, child_index + 1u64, child_off_res.next_cursor)
+        }
+    }
+}
+
+machine lookup_macho_export_trie(
+    trie_bytes: @[u8],
+    layout: DecodedNativeLayout,
+    export_name: @[u8],
+    node_offset: u64,
+    matched_len: u64
+) -> NativeExportLookupResult
+    requires export_name.length <= 4096u64 && matched_len <= export_name.length
+    reaches none
+    terminates by export_name.length - matched_len
+{
+    let valid_node: bool8 = node_offset < trie_bytes.length;
+    transition valid_node {
+        false -> NativeExportLookupResult::Rejected { error: NativeImageError::InvalidHeader },
+        true -> inspect_trie_node(trie_bytes, layout, export_name, node_offset, matched_len)
+    }
+
+    machine inspect_trie_node(
+        trie_bytes: @[u8],
+        layout: DecodedNativeLayout,
+        export_name: @[u8],
+        node_offset: u64,
+        matched_len: u64
+    ) -> NativeExportLookupResult
+        requires export_name.length <= 4096u64 && node_offset < trie_bytes.length && matched_len <= export_name.length
+        reaches none
+        terminates by export_name.length - matched_len
+    {
+        let term_size_res: Uleb128Result = read_uleb128(trie_bytes, node_offset);
+        let term_ok: bool8 = term_size_res.ok && term_size_res.next_cursor <= trie_bytes.length && term_size_res.value <= trie_bytes.length - term_size_res.next_cursor;
+        transition {
+            !term_ok -> NativeExportLookupResult::Rejected { error: NativeImageError::InvalidHeader },
+            matched_len == export_name.length -> decode_trie_terminal(trie_bytes, term_size_res.next_cursor, term_size_res.value, layout),
+            _ -> follow_trie_children(trie_bytes, layout, export_name, term_size_res.next_cursor + term_size_res.value, matched_len)
+        }
+    }
+
+    machine decode_trie_terminal(
+        trie_bytes: @[u8],
+        terminal_start: u64,
+        terminal_size: u64,
+        layout: DecodedNativeLayout
+    ) -> NativeExportLookupResult
+        requires terminal_start <= trie_bytes.length && terminal_size <= trie_bytes.length - terminal_start
+        reaches none
+    {
+        let outcome: NativeExportLookupResult = match terminal_size == 0u64 {
+            true -> NativeExportLookupResult::Rejected { error: NativeImageError::ExportNotFound },
+            false -> {
+                let terminal_slice: @[u8] = @trie_bytes[terminal_start..terminal_start + terminal_size];
+                let flags_res: Uleb128Result = read_uleb128(terminal_slice, 0u64);
+                match {
+                    !flags_res.ok -> NativeExportLookupResult::Rejected { error: NativeImageError::InvalidHeader },
+                    flags_res.value != 0u64 -> NativeExportLookupResult::Rejected { error: NativeImageError::ForbiddenAmbientImport },
+                    _ -> {
+                        let offset_res: Uleb128Result = read_uleb128(terminal_slice, flags_res.next_cursor);
+                        match offset_res.ok && offset_res.next_cursor == terminal_slice.length {
+                            false -> NativeExportLookupResult::Rejected { error: NativeImageError::InvalidHeader },
+                            true ->
+                                match offset_res.value >= layout.code_start && offset_res.value < layout.code_end && (offset_res.value & 3u64) == 0u64 {
+                                    false -> NativeExportLookupResult::Rejected { error: NativeImageError::ExportOutOfCodeRange },
+                                    true -> NativeExportLookupResult::Ok { offset: offset_res.value }
+                                }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine follow_trie_children(
+        trie_bytes: @[u8],
+        layout: DecodedNativeLayout,
+        export_name: @[u8],
+        child_count_offset: u64,
+        matched_len: u64
+    ) -> NativeExportLookupResult
+        requires export_name.length <= 4096u64 && matched_len < export_name.length && child_count_offset <= trie_bytes.length
+        reaches none
+        terminates by export_name.length - matched_len
+    {
+        let has_count: bool8 = child_count_offset < trie_bytes.length;
+        transition has_count {
+            false -> NativeExportLookupResult::Rejected { error: NativeImageError::InvalidHeader },
+            true -> step_trie_child(trie_bytes, layout, export_name, trie_bytes[child_count_offset] as u64, child_count_offset + 1u64, matched_len)
+        }
+    }
+
+    machine step_trie_child(
+        trie_bytes: @[u8],
+        layout: DecodedNativeLayout,
+        export_name: @[u8],
+        child_count: u64,
+        edges_start: u64,
+        matched_len: u64
+    ) -> NativeExportLookupResult
+        requires export_name.length <= 4096u64 && matched_len < export_name.length && edges_start <= trie_bytes.length
+        reaches none
+        terminates by export_name.length - matched_len
+    {
+        let edge_res: TrieEdgeMatchResult = find_matching_trie_edge(trie_bytes, export_name, matched_len, child_count, 0u64, edges_start);
+        transition {
+            !edge_res.valid -> NativeExportLookupResult::Rejected { error: NativeImageError::InvalidHeader },
+            !edge_res.found -> NativeExportLookupResult::Rejected { error: NativeImageError::ExportNotFound },
+            edge_res.edge_len == 0u64 || edge_res.edge_len > export_name.length - matched_len ->
+                NativeExportLookupResult::Rejected { error: NativeImageError::InvalidHeader },
+            _ -> lookup_macho_export_trie(trie_bytes, layout, export_name, edge_res.child_offset, matched_len + edge_res.edge_len)
+        }
+    }
+}
+
+machine find_nul_byte(
+    bytes: @[u8],
+    cursor: u64
+) -> u64
+    requires cursor <= bytes.length
+    reaches none
+    terminates by bytes.length - cursor
+{
+    transition cursor == bytes.length {
+        true -> bytes.length,
+        false -> inspect_nul_byte(bytes, cursor)
+    }
+
+    machine inspect_nul_byte(
+        bytes: @[u8],
+        cursor: u64
+    ) -> u64
+        requires cursor < bytes.length
+        reaches none
+        terminates by bytes.length - cursor
+    {
+        transition bytes[cursor] == 0u8 {
+            true -> cursor,
+            false -> find_nul_byte(bytes, cursor + 1u64)
+        }
+    }
+}
+
+machine slice_range_equals(
+    left: @[u8],
+    left_start: u64,
+    right: @[u8],
+    right_start: u64,
+    count: u64,
+    byte_index: u64
+) -> bool8
+    requires left_start <= left.length
+        && count <= left.length - left_start
+        && right_start <= right.length
+        && count <= right.length - right_start
+        && byte_index <= count
+    reaches none
+    terminates by count - byte_index
+{
+    transition byte_index == count {
+        true -> true,
+        false -> check_equal_byte(left, left_start, right, right_start, count, byte_index)
+    }
+
+    machine check_equal_byte(
+        left: @[u8],
+        left_start: u64,
+        right: @[u8],
+        right_start: u64,
+        count: u64,
+        byte_index: u64
+    ) -> bool8
+        requires left_start <= left.length
+            && count <= left.length - left_start
+            && right_start <= right.length
+            && count <= right.length - right_start
+            && byte_index < count
+        reaches none
+        terminates by count - byte_index
+    {
+        transition left[left_start + byte_index] == right[right_start + byte_index] {
+            false -> false,
+            true -> slice_range_equals(left, left_start, right, right_start, count, byte_index + 1u64)
+        }
+    }
+}
+
+machine find_symbol_in_macho_symtab(
+    symtab_bytes: @[u8],
+    strtab_bytes: @[u8],
+    layout: DecodedNativeLayout,
+    export_name: @[u8],
+    cursor: u64
+) -> NativeExportLookupResult
+    requires cursor <= symtab_bytes.length
+    reaches none
+    terminates by symtab_bytes.length - cursor
+{
+    let has_symbol: bool8 = 16u64 <= symtab_bytes.length - cursor;
+    transition has_symbol {
+        false -> NativeExportLookupResult::Rejected { error: NativeImageError::ExportNotFound },
+        true -> check_macho_symbol(symtab_bytes, strtab_bytes, layout, export_name, cursor)
+    }
+
+    machine check_macho_symbol(
+        symtab_bytes: @[u8],
+        strtab_bytes: @[u8],
+        layout: DecodedNativeLayout,
+        export_name: @[u8],
+        cursor: u64
+    ) -> NativeExportLookupResult
+        requires cursor <= symtab_bytes.length && 16u64 <= symtab_bytes.length - cursor
+        reaches none
+        terminates by symtab_bytes.length - cursor
+    {
+        let entry: @[u8] = @symtab_bytes[cursor..cursor + 16u64];
+        let strx: u64 = read_u32_le(entry, 0u64) as u64;
+        let n_type: u8 = entry[4u64];
+        let n_value: u64 = read_u64_le(entry, 8u64);
+        let is_exported: bool8 = (n_type & 0xe0u8) == 0u8 && (n_type & 0x0fu8) == 0x0fu8 && strx < strtab_bytes.length;
+        let name_matches: bool8 = match is_exported {
+            false -> false,
+            true -> cstring_equals(strtab_bytes, strx, strtab_bytes.length, export_name, 0u64)
+        };
+        transition name_matches {
+            false -> find_symbol_in_macho_symtab(symtab_bytes, strtab_bytes, layout, export_name, cursor + 16u64),
+            true -> validate_symbol_offset(n_value, layout)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// One-shot verified W^X installation over `OMGCMPD\0` + ELF64 / Mach-O64
 // ---------------------------------------------------------------------------
 
 // Verifies `description_bytes` against `(target_name, image_bytes)`, decodes
@@ -953,27 +2443,65 @@ public machine install_verified_elf64_provider(
         true ->
             match decode_self_contained_elf64(image_bytes, expected_machine, flat_scratch) {
                 NativeImageDecodeResult::Rejected { error } -> VerifiedNativeInstallResult::Rejected { error: error },
-                NativeImageDecodeResult::Ok { layout } ->
-                    match layout.flat_size > 0u64 && layout.flat_size <= flat_scratch.length {
-                        false -> VerifiedNativeInstallResult::Rejected { error: NativeImageError::InvalidHeader },
-                        true -> {
-                            let flat_bytes: @[u8] = @flat_scratch[0u64..layout.flat_size];
-                            let final_digest: [u8; 32] = |install|::compute_digest(flat_bytes);
-                            let evidence_digest: [u8; 32] = compute_realization_identity(target_name, image_bytes);
-                            match |install|::admit_executable_artifact(placement_id, flat_bytes, evidence_digest, 0u32) {
-                                |install|::AdmittedExecutableResult::Rejected { error } ->
-                                    VerifiedNativeInstallResult::Rejected { error: NativeImageError::PlacementFailed { error: error } },
-                                |install|::AdmittedExecutableResult::Ok { artifact } ->
-                                    match |install|::new_writable(placement_id, layout.flat_size) {
-                                        |install|::PlacementAllocationResult::Failed { error } ->
-                                            VerifiedNativeInstallResult::Rejected { error: NativeImageError::PlacementFailed { error: error } },
-                                        |install|::PlacementAllocationResult::Ok { placement as writable } ->
-                                            run_wx_install(move writable, @artifact, flat_bytes, final_digest, layout)
-                                    }
-                            }
-                        }
+                NativeImageDecodeResult::Ok { layout } -> install_decoded_layout(placement_id, target_name, image_bytes, layout, flat_scratch)
+            }
+    };
+    move outcome
+}
+
+// Verifies `description_bytes` against `(target_name, image_bytes)`, decodes
+// the self-contained Mach-O64 container into `flat_scratch`, and runs the full
+// linear W^X `CodePlacement` lifecycle (`admit -> new_writable -> materialize
+// -> freeze -> validate -> install`). Releases all OS pages on any error.
+public machine install_verified_macho64_provider(
+    placement_id: u64,
+    target_name: @[u8],
+    expected_cpu_type: u32,
+    image_bytes: @[u8],
+    description_bytes: @[u8],
+    flat_scratch: @mutable [u8]
+) -> VerifiedNativeInstallResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let digest_ok: bool8 = verify_description_realization(description_bytes, target_name, image_bytes);
+    let outcome: VerifiedNativeInstallResult = match digest_ok {
+        false -> VerifiedNativeInstallResult::Rejected { error: NativeImageError::DescriptionDigestMismatch },
+        true ->
+            match decode_self_contained_macho64(image_bytes, expected_cpu_type, flat_scratch) {
+                NativeImageDecodeResult::Rejected { error } -> VerifiedNativeInstallResult::Rejected { error: error },
+                NativeImageDecodeResult::Ok { layout } -> install_decoded_layout(placement_id, target_name, image_bytes, layout, flat_scratch)
+            }
+    };
+    move outcome
+}
+
+machine install_decoded_layout(
+    placement_id: u64,
+    target_name: @[u8],
+    image_bytes: @[u8],
+    layout: DecodedNativeLayout,
+    flat_scratch: @[u8]
+) -> VerifiedNativeInstallResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: VerifiedNativeInstallResult = match layout.flat_size > 0u64 && layout.flat_size <= flat_scratch.length {
+        false -> VerifiedNativeInstallResult::Rejected { error: NativeImageError::InvalidHeader },
+        true -> {
+            let flat_bytes: @[u8] = @flat_scratch[0u64..layout.flat_size];
+            let final_digest: [u8; 32] = |install|::compute_digest(flat_bytes);
+            let evidence_digest: [u8; 32] = compute_realization_identity(target_name, image_bytes);
+            match |install|::admit_executable_artifact(placement_id, flat_bytes, evidence_digest, 0u32) {
+                |install|::AdmittedExecutableResult::Rejected { error } ->
+                    VerifiedNativeInstallResult::Rejected { error: NativeImageError::PlacementFailed { error: error } },
+                |install|::AdmittedExecutableResult::Ok { artifact } ->
+                    match |install|::new_writable(placement_id, layout.flat_size) {
+                        |install|::PlacementAllocationResult::Failed { error } ->
+                            VerifiedNativeInstallResult::Rejected { error: NativeImageError::PlacementFailed { error: error } },
+                        |install|::PlacementAllocationResult::Ok { placement as writable } ->
+                            run_wx_install(move writable, @artifact, flat_bytes, final_digest, layout)
                     }
             }
+        }
     };
     move outcome
 }
@@ -983,7 +2511,7 @@ machine run_wx_install(
     artifact: @|install|::AdmittedExecutable,
     flat_bytes: @[u8],
     final_digest: [u8; 32],
-    layout: DecodedElfLayout
+    layout: DecodedNativeLayout
 ) -> VerifiedNativeInstallResult
     reaches |virtual_memory|::OsPageMemory
 {

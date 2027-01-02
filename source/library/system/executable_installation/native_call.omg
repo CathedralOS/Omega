@@ -26,6 +26,10 @@ public data MutableBytesArg<'bytes> {
     bytes: @'bytes mutable [u8];
 }
 
+public data MutableU64Arg<'words> {
+    words: @'words mutable [u64];
+}
+
 // Target-selected runtime dispatcher over verified `InstalledEntry` pointers.
 public boundary trait InstalledEntryCallHost {
     machine call_u64_0(
@@ -49,6 +53,50 @@ public boundary trait InstalledEntryCallHost {
     machine call_u64_3(
         arg0: u64,
         arg1: u64,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_u64_6(
+        arg0: u64,
+        arg1: u64,
+        arg2: u64,
+        arg3: u64,
+        arg4: u64,
+        arg5: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_u64_5_mut_bytes(
+        arg0: u64,
+        arg1: u64,
+        arg2: u64,
+        arg3: u64,
+        arg4: u64,
+        buffer: @mutable [u8],
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_mut_bytes(
+        buffer: @mutable [u8],
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_mut_bytes_mut_bytes_u64(
+        first: @mutable [u8],
+        second: @mutable [u8],
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_mut_u64_mut_bytes_u64(
+        first: @mutable [u64],
+        second: @mutable [u8],
         arg2: u64,
         entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
     ) -> u64
@@ -146,6 +194,65 @@ public machine invoke_u64_3(
     reaches |virtual_memory|::OsPageMemory
 {
     InstalledEntryCallHost::call_u64_3(arg0, arg1, arg2, entry)
+}
+
+public machine invoke_u64_6(
+    entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified,
+    arg0: u64,
+    arg1: u64,
+    arg2: u64,
+    arg3: u64,
+    arg4: u64,
+    arg5: u64
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    InstalledEntryCallHost::call_u64_6(arg0, arg1, arg2, arg3, arg4, arg5, entry)
+}
+
+public machine invoke_u64_5_mut_bytes(
+    entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified,
+    arg0: u64,
+    arg1: u64,
+    arg2: u64,
+    arg3: u64,
+    arg4: u64,
+    buffer: @mutable [u8]
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    InstalledEntryCallHost::call_u64_5_mut_bytes(arg0, arg1, arg2, arg3, arg4, buffer, entry)
+}
+
+public machine invoke_mut_bytes(
+    entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified,
+    buffer: @mutable [u8]
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    InstalledEntryCallHost::call_mut_bytes(buffer, entry)
+}
+
+public machine invoke_mut_bytes_mut_bytes_u64(
+    entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified,
+    first: @mutable [u8],
+    second: @mutable [u8],
+    arg2: u64
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    InstalledEntryCallHost::call_mut_bytes_mut_bytes_u64(first, second, arg2, entry)
+}
+
+public machine invoke_mut_u64_mut_bytes_u64(
+    entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified,
+    first: @mutable [u64],
+    second: @mutable [u8],
+    arg2: u64
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    InstalledEntryCallHost::call_mut_u64_mut_bytes_u64(first, second, arg2, entry)
 }
 
 public machine invoke_bytes_u64(
@@ -334,6 +441,50 @@ boundary trait LinuxX64InstalledCalls: |abi|::Calling<LinuxX64InstalledCalling> 
     ) -> u64
         reaches |virtual_memory|::OsPageMemory;
 
+    machine call_u64_6(
+        arg0: u64,
+        arg1: u64,
+        arg2: u64,
+        arg3: u64,
+        arg4: u64,
+        arg5: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_u64_5_mut_bytes<'bytes>(
+        arg0: u64,
+        arg1: u64,
+        arg2: u64,
+        arg3: u64,
+        arg4: u64,
+        buffer: @mutable MutableBytesArg<'bytes>,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_mut_bytes<'bytes>(
+        buffer: @mutable MutableBytesArg<'bytes>,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_mut_bytes_mut_bytes_u64<'first, 'second>(
+        first: @mutable MutableBytesArg<'first>,
+        second: @mutable MutableBytesArg<'second>,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_mut_u64_mut_bytes_u64<'first, 'second>(
+        first: @mutable MutableU64Arg<'first>,
+        second: @mutable MutableBytesArg<'second>,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
     machine call_bytes_u64<'bytes>(
         haystack: @SharedBytesArg<'bytes>,
         arg1: u64,
@@ -410,6 +561,50 @@ boundary trait LinuxArm64InstalledCalls: |abi|::Calling<LinuxArm64InstalledCalli
     machine call_u64_3(
         arg0: u64,
         arg1: u64,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_u64_6(
+        arg0: u64,
+        arg1: u64,
+        arg2: u64,
+        arg3: u64,
+        arg4: u64,
+        arg5: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_u64_5_mut_bytes<'bytes>(
+        arg0: u64,
+        arg1: u64,
+        arg2: u64,
+        arg3: u64,
+        arg4: u64,
+        buffer: @mutable MutableBytesArg<'bytes>,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_mut_bytes<'bytes>(
+        buffer: @mutable MutableBytesArg<'bytes>,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_mut_bytes_mut_bytes_u64<'first, 'second>(
+        first: @mutable MutableBytesArg<'first>,
+        second: @mutable MutableBytesArg<'second>,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_mut_u64_mut_bytes_u64<'first, 'second>(
+        first: @mutable MutableU64Arg<'first>,
+        second: @mutable MutableBytesArg<'second>,
         arg2: u64,
         entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
     ) -> u64
@@ -496,6 +691,50 @@ boundary trait MacosArm64InstalledCalls: |abi|::Calling<MacosArm64InstalledCalli
     ) -> u64
         reaches |virtual_memory|::OsPageMemory;
 
+    machine call_u64_6(
+        arg0: u64,
+        arg1: u64,
+        arg2: u64,
+        arg3: u64,
+        arg4: u64,
+        arg5: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_u64_5_mut_bytes<'bytes>(
+        arg0: u64,
+        arg1: u64,
+        arg2: u64,
+        arg3: u64,
+        arg4: u64,
+        buffer: @mutable MutableBytesArg<'bytes>,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_mut_bytes<'bytes>(
+        buffer: @mutable MutableBytesArg<'bytes>,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_mut_bytes_mut_bytes_u64<'first, 'second>(
+        first: @mutable MutableBytesArg<'first>,
+        second: @mutable MutableBytesArg<'second>,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_mut_u64_mut_bytes_u64<'first, 'second>(
+        first: @mutable MutableU64Arg<'first>,
+        second: @mutable MutableBytesArg<'second>,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
     machine call_bytes_u64<'bytes>(
         haystack: @SharedBytesArg<'bytes>,
         arg1: u64,
@@ -572,6 +811,50 @@ boundary trait MacosX64InstalledCalls: |abi|::Calling<MacosX64InstalledCalling> 
     machine call_u64_3(
         arg0: u64,
         arg1: u64,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_u64_6(
+        arg0: u64,
+        arg1: u64,
+        arg2: u64,
+        arg3: u64,
+        arg4: u64,
+        arg5: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_u64_5_mut_bytes<'bytes>(
+        arg0: u64,
+        arg1: u64,
+        arg2: u64,
+        arg3: u64,
+        arg4: u64,
+        buffer: @mutable MutableBytesArg<'bytes>,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_mut_bytes<'bytes>(
+        buffer: @mutable MutableBytesArg<'bytes>,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_mut_bytes_mut_bytes_u64<'first, 'second>(
+        first: @mutable MutableBytesArg<'first>,
+        second: @mutable MutableBytesArg<'second>,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_mut_u64_mut_bytes_u64<'first, 'second>(
+        first: @mutable MutableU64Arg<'first>,
+        second: @mutable MutableBytesArg<'second>,
         arg2: u64,
         entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
     ) -> u64
@@ -658,6 +941,50 @@ boundary trait WindowsX64InstalledCalls: |abi|::Calling<WindowsX64InstalledCalli
     ) -> u64
         reaches |virtual_memory|::OsPageMemory;
 
+    machine call_u64_6(
+        arg0: u64,
+        arg1: u64,
+        arg2: u64,
+        arg3: u64,
+        arg4: u64,
+        arg5: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_u64_5_mut_bytes<'bytes>(
+        arg0: u64,
+        arg1: u64,
+        arg2: u64,
+        arg3: u64,
+        arg4: u64,
+        buffer: @mutable MutableBytesArg<'bytes>,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_mut_bytes<'bytes>(
+        buffer: @mutable MutableBytesArg<'bytes>,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_mut_bytes_mut_bytes_u64<'first, 'second>(
+        first: @mutable MutableBytesArg<'first>,
+        second: @mutable MutableBytesArg<'second>,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_mut_u64_mut_bytes_u64<'first, 'second>(
+        first: @mutable MutableU64Arg<'first>,
+        second: @mutable MutableBytesArg<'second>,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
     machine call_bytes_u64<'bytes>(
         haystack: @SharedBytesArg<'bytes>,
         arg1: u64,
@@ -734,6 +1061,50 @@ boundary trait WindowsArm64InstalledCalls: |abi|::Calling<WindowsArm64InstalledC
     machine call_u64_3(
         arg0: u64,
         arg1: u64,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_u64_6(
+        arg0: u64,
+        arg1: u64,
+        arg2: u64,
+        arg3: u64,
+        arg4: u64,
+        arg5: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_u64_5_mut_bytes<'bytes>(
+        arg0: u64,
+        arg1: u64,
+        arg2: u64,
+        arg3: u64,
+        arg4: u64,
+        buffer: @mutable MutableBytesArg<'bytes>,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_mut_bytes<'bytes>(
+        buffer: @mutable MutableBytesArg<'bytes>,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_mut_bytes_mut_bytes_u64<'first, 'second>(
+        first: @mutable MutableBytesArg<'first>,
+        second: @mutable MutableBytesArg<'second>,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_mut_u64_mut_bytes_u64<'first, 'second>(
+        first: @mutable MutableU64Arg<'first>,
+        second: @mutable MutableBytesArg<'second>,
         arg2: u64,
         entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
     ) -> u64
@@ -832,6 +1203,71 @@ public LinuxX64InstalledEntryCallHost satisfies InstalledEntryCallHost {
         reaches |virtual_memory|::OsPageMemory
     {
         LinuxX64InstalledCalls::call_u64_3(arg0, arg1, arg2, entry)
+    }
+
+    machine call_u64_6(
+        arg0: u64,
+        arg1: u64,
+        arg2: u64,
+        arg3: u64,
+        arg4: u64,
+        arg5: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        LinuxX64InstalledCalls::call_u64_6(arg0, arg1, arg2, arg3, arg4, arg5, entry)
+    }
+
+    machine call_u64_5_mut_bytes(
+        arg0: u64,
+        arg1: u64,
+        arg2: u64,
+        arg3: u64,
+        arg4: u64,
+        buffer: @mutable [u8],
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable buffer_view: MutableBytesArg = MutableBytesArg { bytes: buffer };
+        LinuxX64InstalledCalls::call_u64_5_mut_bytes(arg0, arg1, arg2, arg3, arg4, @mutable buffer_view, entry)
+    }
+
+    machine call_mut_bytes(
+        buffer: @mutable [u8],
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable buffer_view: MutableBytesArg = MutableBytesArg { bytes: buffer };
+        LinuxX64InstalledCalls::call_mut_bytes(@mutable buffer_view, entry)
+    }
+
+    machine call_mut_bytes_mut_bytes_u64(
+        first: @mutable [u8],
+        second: @mutable [u8],
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable first_view: MutableBytesArg = MutableBytesArg { bytes: first };
+        mutable second_view: MutableBytesArg = MutableBytesArg { bytes: second };
+        LinuxX64InstalledCalls::call_mut_bytes_mut_bytes_u64(@mutable first_view, @mutable second_view, arg2, entry)
+    }
+
+    machine call_mut_u64_mut_bytes_u64(
+        first: @mutable [u64],
+        second: @mutable [u8],
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable first_view: MutableU64Arg = MutableU64Arg { words: first };
+        mutable second_view: MutableBytesArg = MutableBytesArg { bytes: second };
+        LinuxX64InstalledCalls::call_mut_u64_mut_bytes_u64(@mutable first_view, @mutable second_view, arg2, entry)
     }
 
     machine call_bytes_u64(
@@ -957,6 +1393,71 @@ public LinuxArm64InstalledEntryCallHost satisfies InstalledEntryCallHost {
         LinuxArm64InstalledCalls::call_u64_3(arg0, arg1, arg2, entry)
     }
 
+    machine call_u64_6(
+        arg0: u64,
+        arg1: u64,
+        arg2: u64,
+        arg3: u64,
+        arg4: u64,
+        arg5: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        LinuxArm64InstalledCalls::call_u64_6(arg0, arg1, arg2, arg3, arg4, arg5, entry)
+    }
+
+    machine call_u64_5_mut_bytes(
+        arg0: u64,
+        arg1: u64,
+        arg2: u64,
+        arg3: u64,
+        arg4: u64,
+        buffer: @mutable [u8],
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable buffer_view: MutableBytesArg = MutableBytesArg { bytes: buffer };
+        LinuxArm64InstalledCalls::call_u64_5_mut_bytes(arg0, arg1, arg2, arg3, arg4, @mutable buffer_view, entry)
+    }
+
+    machine call_mut_bytes(
+        buffer: @mutable [u8],
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable buffer_view: MutableBytesArg = MutableBytesArg { bytes: buffer };
+        LinuxArm64InstalledCalls::call_mut_bytes(@mutable buffer_view, entry)
+    }
+
+    machine call_mut_bytes_mut_bytes_u64(
+        first: @mutable [u8],
+        second: @mutable [u8],
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable first_view: MutableBytesArg = MutableBytesArg { bytes: first };
+        mutable second_view: MutableBytesArg = MutableBytesArg { bytes: second };
+        LinuxArm64InstalledCalls::call_mut_bytes_mut_bytes_u64(@mutable first_view, @mutable second_view, arg2, entry)
+    }
+
+    machine call_mut_u64_mut_bytes_u64(
+        first: @mutable [u64],
+        second: @mutable [u8],
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable first_view: MutableU64Arg = MutableU64Arg { words: first };
+        mutable second_view: MutableBytesArg = MutableBytesArg { bytes: second };
+        LinuxArm64InstalledCalls::call_mut_u64_mut_bytes_u64(@mutable first_view, @mutable second_view, arg2, entry)
+    }
+
     machine call_bytes_u64(
         haystack: @[u8],
         arg1: u64,
@@ -1078,6 +1579,71 @@ public MacosArm64InstalledEntryCallHost satisfies InstalledEntryCallHost {
         reaches |virtual_memory|::OsPageMemory
     {
         MacosArm64InstalledCalls::call_u64_3(arg0, arg1, arg2, entry)
+    }
+
+    machine call_u64_6(
+        arg0: u64,
+        arg1: u64,
+        arg2: u64,
+        arg3: u64,
+        arg4: u64,
+        arg5: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        MacosArm64InstalledCalls::call_u64_6(arg0, arg1, arg2, arg3, arg4, arg5, entry)
+    }
+
+    machine call_u64_5_mut_bytes(
+        arg0: u64,
+        arg1: u64,
+        arg2: u64,
+        arg3: u64,
+        arg4: u64,
+        buffer: @mutable [u8],
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable buffer_view: MutableBytesArg = MutableBytesArg { bytes: buffer };
+        MacosArm64InstalledCalls::call_u64_5_mut_bytes(arg0, arg1, arg2, arg3, arg4, @mutable buffer_view, entry)
+    }
+
+    machine call_mut_bytes(
+        buffer: @mutable [u8],
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable buffer_view: MutableBytesArg = MutableBytesArg { bytes: buffer };
+        MacosArm64InstalledCalls::call_mut_bytes(@mutable buffer_view, entry)
+    }
+
+    machine call_mut_bytes_mut_bytes_u64(
+        first: @mutable [u8],
+        second: @mutable [u8],
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable first_view: MutableBytesArg = MutableBytesArg { bytes: first };
+        mutable second_view: MutableBytesArg = MutableBytesArg { bytes: second };
+        MacosArm64InstalledCalls::call_mut_bytes_mut_bytes_u64(@mutable first_view, @mutable second_view, arg2, entry)
+    }
+
+    machine call_mut_u64_mut_bytes_u64(
+        first: @mutable [u64],
+        second: @mutable [u8],
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable first_view: MutableU64Arg = MutableU64Arg { words: first };
+        mutable second_view: MutableBytesArg = MutableBytesArg { bytes: second };
+        MacosArm64InstalledCalls::call_mut_u64_mut_bytes_u64(@mutable first_view, @mutable second_view, arg2, entry)
     }
 
     machine call_bytes_u64(
@@ -1203,6 +1769,71 @@ public MacosX64InstalledEntryCallHost satisfies InstalledEntryCallHost {
         MacosX64InstalledCalls::call_u64_3(arg0, arg1, arg2, entry)
     }
 
+    machine call_u64_6(
+        arg0: u64,
+        arg1: u64,
+        arg2: u64,
+        arg3: u64,
+        arg4: u64,
+        arg5: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        MacosX64InstalledCalls::call_u64_6(arg0, arg1, arg2, arg3, arg4, arg5, entry)
+    }
+
+    machine call_u64_5_mut_bytes(
+        arg0: u64,
+        arg1: u64,
+        arg2: u64,
+        arg3: u64,
+        arg4: u64,
+        buffer: @mutable [u8],
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable buffer_view: MutableBytesArg = MutableBytesArg { bytes: buffer };
+        MacosX64InstalledCalls::call_u64_5_mut_bytes(arg0, arg1, arg2, arg3, arg4, @mutable buffer_view, entry)
+    }
+
+    machine call_mut_bytes(
+        buffer: @mutable [u8],
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable buffer_view: MutableBytesArg = MutableBytesArg { bytes: buffer };
+        MacosX64InstalledCalls::call_mut_bytes(@mutable buffer_view, entry)
+    }
+
+    machine call_mut_bytes_mut_bytes_u64(
+        first: @mutable [u8],
+        second: @mutable [u8],
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable first_view: MutableBytesArg = MutableBytesArg { bytes: first };
+        mutable second_view: MutableBytesArg = MutableBytesArg { bytes: second };
+        MacosX64InstalledCalls::call_mut_bytes_mut_bytes_u64(@mutable first_view, @mutable second_view, arg2, entry)
+    }
+
+    machine call_mut_u64_mut_bytes_u64(
+        first: @mutable [u64],
+        second: @mutable [u8],
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable first_view: MutableU64Arg = MutableU64Arg { words: first };
+        mutable second_view: MutableBytesArg = MutableBytesArg { bytes: second };
+        MacosX64InstalledCalls::call_mut_u64_mut_bytes_u64(@mutable first_view, @mutable second_view, arg2, entry)
+    }
+
     machine call_bytes_u64(
         haystack: @[u8],
         arg1: u64,
@@ -1324,6 +1955,71 @@ public WindowsX64InstalledEntryCallHost satisfies InstalledEntryCallHost {
         reaches |virtual_memory|::OsPageMemory
     {
         WindowsX64InstalledCalls::call_u64_3(arg0, arg1, arg2, entry)
+    }
+
+    machine call_u64_6(
+        arg0: u64,
+        arg1: u64,
+        arg2: u64,
+        arg3: u64,
+        arg4: u64,
+        arg5: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        WindowsX64InstalledCalls::call_u64_6(arg0, arg1, arg2, arg3, arg4, arg5, entry)
+    }
+
+    machine call_u64_5_mut_bytes(
+        arg0: u64,
+        arg1: u64,
+        arg2: u64,
+        arg3: u64,
+        arg4: u64,
+        buffer: @mutable [u8],
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable buffer_view: MutableBytesArg = MutableBytesArg { bytes: buffer };
+        WindowsX64InstalledCalls::call_u64_5_mut_bytes(arg0, arg1, arg2, arg3, arg4, @mutable buffer_view, entry)
+    }
+
+    machine call_mut_bytes(
+        buffer: @mutable [u8],
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable buffer_view: MutableBytesArg = MutableBytesArg { bytes: buffer };
+        WindowsX64InstalledCalls::call_mut_bytes(@mutable buffer_view, entry)
+    }
+
+    machine call_mut_bytes_mut_bytes_u64(
+        first: @mutable [u8],
+        second: @mutable [u8],
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable first_view: MutableBytesArg = MutableBytesArg { bytes: first };
+        mutable second_view: MutableBytesArg = MutableBytesArg { bytes: second };
+        WindowsX64InstalledCalls::call_mut_bytes_mut_bytes_u64(@mutable first_view, @mutable second_view, arg2, entry)
+    }
+
+    machine call_mut_u64_mut_bytes_u64(
+        first: @mutable [u64],
+        second: @mutable [u8],
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable first_view: MutableU64Arg = MutableU64Arg { words: first };
+        mutable second_view: MutableBytesArg = MutableBytesArg { bytes: second };
+        WindowsX64InstalledCalls::call_mut_u64_mut_bytes_u64(@mutable first_view, @mutable second_view, arg2, entry)
     }
 
     machine call_bytes_u64(
@@ -1449,6 +2145,71 @@ public WindowsArm64InstalledEntryCallHost satisfies InstalledEntryCallHost {
         WindowsArm64InstalledCalls::call_u64_3(arg0, arg1, arg2, entry)
     }
 
+    machine call_u64_6(
+        arg0: u64,
+        arg1: u64,
+        arg2: u64,
+        arg3: u64,
+        arg4: u64,
+        arg5: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        WindowsArm64InstalledCalls::call_u64_6(arg0, arg1, arg2, arg3, arg4, arg5, entry)
+    }
+
+    machine call_u64_5_mut_bytes(
+        arg0: u64,
+        arg1: u64,
+        arg2: u64,
+        arg3: u64,
+        arg4: u64,
+        buffer: @mutable [u8],
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable buffer_view: MutableBytesArg = MutableBytesArg { bytes: buffer };
+        WindowsArm64InstalledCalls::call_u64_5_mut_bytes(arg0, arg1, arg2, arg3, arg4, @mutable buffer_view, entry)
+    }
+
+    machine call_mut_bytes(
+        buffer: @mutable [u8],
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable buffer_view: MutableBytesArg = MutableBytesArg { bytes: buffer };
+        WindowsArm64InstalledCalls::call_mut_bytes(@mutable buffer_view, entry)
+    }
+
+    machine call_mut_bytes_mut_bytes_u64(
+        first: @mutable [u8],
+        second: @mutable [u8],
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable first_view: MutableBytesArg = MutableBytesArg { bytes: first };
+        mutable second_view: MutableBytesArg = MutableBytesArg { bytes: second };
+        WindowsArm64InstalledCalls::call_mut_bytes_mut_bytes_u64(@mutable first_view, @mutable second_view, arg2, entry)
+    }
+
+    machine call_mut_u64_mut_bytes_u64(
+        first: @mutable [u64],
+        second: @mutable [u8],
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable first_view: MutableU64Arg = MutableU64Arg { words: first };
+        mutable second_view: MutableBytesArg = MutableBytesArg { bytes: second };
+        WindowsArm64InstalledCalls::call_mut_u64_mut_bytes_u64(@mutable first_view, @mutable second_view, arg2, entry)
+    }
+
     machine call_bytes_u64(
         haystack: @[u8],
         arg1: u64,
@@ -1566,6 +2327,65 @@ public UnsupportedInstalledEntryCallHost satisfies InstalledEntryCallHost {
     machine call_u64_3(
         arg0: u64,
         arg1: u64,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        0u64
+    }
+
+    machine call_u64_6(
+        arg0: u64,
+        arg1: u64,
+        arg2: u64,
+        arg3: u64,
+        arg4: u64,
+        arg5: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        0u64
+    }
+
+    machine call_u64_5_mut_bytes(
+        arg0: u64,
+        arg1: u64,
+        arg2: u64,
+        arg3: u64,
+        arg4: u64,
+        buffer: @mutable [u8],
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        0u64
+    }
+
+    machine call_mut_bytes(
+        buffer: @mutable [u8],
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        0u64
+    }
+
+    machine call_mut_bytes_mut_bytes_u64(
+        first: @mutable [u8],
+        second: @mutable [u8],
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        0u64
+    }
+
+    machine call_mut_u64_mut_bytes_u64(
+        first: @mutable [u64],
+        second: @mutable [u8],
         arg2: u64,
         entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
     ) -> u64

@@ -408,6 +408,31 @@ machine configure_native_calls(
         linux_x86_64,
         installed_entry_field(|reflect|::parameter(|native_call|::LinuxX64InstalledCalls::call_u64_3::entry))
     );
+    Build::bind_native::<|native_call|::LinuxX64InstalledCalls::call_u64_6>(
+        builder,
+        linux_x86_64,
+        installed_entry_field(|reflect|::parameter(|native_call|::LinuxX64InstalledCalls::call_u64_6::entry))
+    );
+    Build::bind_native::<|native_call|::LinuxX64InstalledCalls::call_u64_5_mut_bytes>(
+        builder,
+        linux_x86_64,
+        installed_entry_field(|reflect|::parameter(|native_call|::LinuxX64InstalledCalls::call_u64_5_mut_bytes::entry))
+    );
+    Build::bind_native::<|native_call|::LinuxX64InstalledCalls::call_mut_bytes>(
+        builder,
+        linux_x86_64,
+        installed_entry_field(|reflect|::parameter(|native_call|::LinuxX64InstalledCalls::call_mut_bytes::entry))
+    );
+    Build::bind_native::<|native_call|::LinuxX64InstalledCalls::call_mut_bytes_mut_bytes_u64>(
+        builder,
+        linux_x86_64,
+        installed_entry_field(|reflect|::parameter(|native_call|::LinuxX64InstalledCalls::call_mut_bytes_mut_bytes_u64::entry))
+    );
+    Build::bind_native::<|native_call|::LinuxX64InstalledCalls::call_mut_u64_mut_bytes_u64>(
+        builder,
+        linux_x86_64,
+        installed_entry_field(|reflect|::parameter(|native_call|::LinuxX64InstalledCalls::call_mut_u64_mut_bytes_u64::entry))
+    );
     Build::bind_native::<|native_call|::LinuxX64InstalledCalls::call_bytes_u64>(
         builder,
         linux_x86_64,
@@ -464,6 +489,31 @@ machine configure_native_calls(
         builder,
         linux_arm64,
         installed_entry_field(|reflect|::parameter(|native_call|::LinuxArm64InstalledCalls::call_u64_3::entry))
+    );
+    Build::bind_native::<|native_call|::LinuxArm64InstalledCalls::call_u64_6>(
+        builder,
+        linux_arm64,
+        installed_entry_field(|reflect|::parameter(|native_call|::LinuxArm64InstalledCalls::call_u64_6::entry))
+    );
+    Build::bind_native::<|native_call|::LinuxArm64InstalledCalls::call_u64_5_mut_bytes>(
+        builder,
+        linux_arm64,
+        installed_entry_field(|reflect|::parameter(|native_call|::LinuxArm64InstalledCalls::call_u64_5_mut_bytes::entry))
+    );
+    Build::bind_native::<|native_call|::LinuxArm64InstalledCalls::call_mut_bytes>(
+        builder,
+        linux_arm64,
+        installed_entry_field(|reflect|::parameter(|native_call|::LinuxArm64InstalledCalls::call_mut_bytes::entry))
+    );
+    Build::bind_native::<|native_call|::LinuxArm64InstalledCalls::call_mut_bytes_mut_bytes_u64>(
+        builder,
+        linux_arm64,
+        installed_entry_field(|reflect|::parameter(|native_call|::LinuxArm64InstalledCalls::call_mut_bytes_mut_bytes_u64::entry))
+    );
+    Build::bind_native::<|native_call|::LinuxArm64InstalledCalls::call_mut_u64_mut_bytes_u64>(
+        builder,
+        linux_arm64,
+        installed_entry_field(|reflect|::parameter(|native_call|::LinuxArm64InstalledCalls::call_mut_u64_mut_bytes_u64::entry))
     );
     Build::bind_native::<|native_call|::LinuxArm64InstalledCalls::call_bytes_u64>(
         builder,
@@ -522,6 +572,31 @@ machine configure_native_calls(
         macos_arm64,
         installed_entry_field(|reflect|::parameter(|native_call|::MacosArm64InstalledCalls::call_u64_3::entry))
     );
+    Build::bind_native::<|native_call|::MacosArm64InstalledCalls::call_u64_6>(
+        builder,
+        macos_arm64,
+        installed_entry_field(|reflect|::parameter(|native_call|::MacosArm64InstalledCalls::call_u64_6::entry))
+    );
+    Build::bind_native::<|native_call|::MacosArm64InstalledCalls::call_u64_5_mut_bytes>(
+        builder,
+        macos_arm64,
+        installed_entry_field(|reflect|::parameter(|native_call|::MacosArm64InstalledCalls::call_u64_5_mut_bytes::entry))
+    );
+    Build::bind_native::<|native_call|::MacosArm64InstalledCalls::call_mut_bytes>(
+        builder,
+        macos_arm64,
+        installed_entry_field(|reflect|::parameter(|native_call|::MacosArm64InstalledCalls::call_mut_bytes::entry))
+    );
+    Build::bind_native::<|native_call|::MacosArm64InstalledCalls::call_mut_bytes_mut_bytes_u64>(
+        builder,
+        macos_arm64,
+        installed_entry_field(|reflect|::parameter(|native_call|::MacosArm64InstalledCalls::call_mut_bytes_mut_bytes_u64::entry))
+    );
+    Build::bind_native::<|native_call|::MacosArm64InstalledCalls::call_mut_u64_mut_bytes_u64>(
+        builder,
+        macos_arm64,
+        installed_entry_field(|reflect|::parameter(|native_call|::MacosArm64InstalledCalls::call_mut_u64_mut_bytes_u64::entry))
+    );
     Build::bind_native::<|native_call|::MacosArm64InstalledCalls::call_bytes_u64>(
         builder,
         macos_arm64,
@@ -578,6 +653,31 @@ machine configure_native_calls(
         builder,
         macos_x86_64,
         installed_entry_field(|reflect|::parameter(|native_call|::MacosX64InstalledCalls::call_u64_3::entry))
+    );
+    Build::bind_native::<|native_call|::MacosX64InstalledCalls::call_u64_6>(
+        builder,
+        macos_x86_64,
+        installed_entry_field(|reflect|::parameter(|native_call|::MacosX64InstalledCalls::call_u64_6::entry))
+    );
+    Build::bind_native::<|native_call|::MacosX64InstalledCalls::call_u64_5_mut_bytes>(
+        builder,
+        macos_x86_64,
+        installed_entry_field(|reflect|::parameter(|native_call|::MacosX64InstalledCalls::call_u64_5_mut_bytes::entry))
+    );
+    Build::bind_native::<|native_call|::MacosX64InstalledCalls::call_mut_bytes>(
+        builder,
+        macos_x86_64,
+        installed_entry_field(|reflect|::parameter(|native_call|::MacosX64InstalledCalls::call_mut_bytes::entry))
+    );
+    Build::bind_native::<|native_call|::MacosX64InstalledCalls::call_mut_bytes_mut_bytes_u64>(
+        builder,
+        macos_x86_64,
+        installed_entry_field(|reflect|::parameter(|native_call|::MacosX64InstalledCalls::call_mut_bytes_mut_bytes_u64::entry))
+    );
+    Build::bind_native::<|native_call|::MacosX64InstalledCalls::call_mut_u64_mut_bytes_u64>(
+        builder,
+        macos_x86_64,
+        installed_entry_field(|reflect|::parameter(|native_call|::MacosX64InstalledCalls::call_mut_u64_mut_bytes_u64::entry))
     );
     Build::bind_native::<|native_call|::MacosX64InstalledCalls::call_bytes_u64>(
         builder,
@@ -636,6 +736,31 @@ machine configure_native_calls(
         windows_x86_64,
         installed_entry_field(|reflect|::parameter(|native_call|::WindowsX64InstalledCalls::call_u64_3::entry))
     );
+    Build::bind_native::<|native_call|::WindowsX64InstalledCalls::call_u64_6>(
+        builder,
+        windows_x86_64,
+        installed_entry_field(|reflect|::parameter(|native_call|::WindowsX64InstalledCalls::call_u64_6::entry))
+    );
+    Build::bind_native::<|native_call|::WindowsX64InstalledCalls::call_u64_5_mut_bytes>(
+        builder,
+        windows_x86_64,
+        installed_entry_field(|reflect|::parameter(|native_call|::WindowsX64InstalledCalls::call_u64_5_mut_bytes::entry))
+    );
+    Build::bind_native::<|native_call|::WindowsX64InstalledCalls::call_mut_bytes>(
+        builder,
+        windows_x86_64,
+        installed_entry_field(|reflect|::parameter(|native_call|::WindowsX64InstalledCalls::call_mut_bytes::entry))
+    );
+    Build::bind_native::<|native_call|::WindowsX64InstalledCalls::call_mut_bytes_mut_bytes_u64>(
+        builder,
+        windows_x86_64,
+        installed_entry_field(|reflect|::parameter(|native_call|::WindowsX64InstalledCalls::call_mut_bytes_mut_bytes_u64::entry))
+    );
+    Build::bind_native::<|native_call|::WindowsX64InstalledCalls::call_mut_u64_mut_bytes_u64>(
+        builder,
+        windows_x86_64,
+        installed_entry_field(|reflect|::parameter(|native_call|::WindowsX64InstalledCalls::call_mut_u64_mut_bytes_u64::entry))
+    );
     Build::bind_native::<|native_call|::WindowsX64InstalledCalls::call_bytes_u64>(
         builder,
         windows_x86_64,
@@ -692,6 +817,31 @@ machine configure_native_calls(
         builder,
         windows_arm64,
         installed_entry_field(|reflect|::parameter(|native_call|::WindowsArm64InstalledCalls::call_u64_3::entry))
+    );
+    Build::bind_native::<|native_call|::WindowsArm64InstalledCalls::call_u64_6>(
+        builder,
+        windows_arm64,
+        installed_entry_field(|reflect|::parameter(|native_call|::WindowsArm64InstalledCalls::call_u64_6::entry))
+    );
+    Build::bind_native::<|native_call|::WindowsArm64InstalledCalls::call_u64_5_mut_bytes>(
+        builder,
+        windows_arm64,
+        installed_entry_field(|reflect|::parameter(|native_call|::WindowsArm64InstalledCalls::call_u64_5_mut_bytes::entry))
+    );
+    Build::bind_native::<|native_call|::WindowsArm64InstalledCalls::call_mut_bytes>(
+        builder,
+        windows_arm64,
+        installed_entry_field(|reflect|::parameter(|native_call|::WindowsArm64InstalledCalls::call_mut_bytes::entry))
+    );
+    Build::bind_native::<|native_call|::WindowsArm64InstalledCalls::call_mut_bytes_mut_bytes_u64>(
+        builder,
+        windows_arm64,
+        installed_entry_field(|reflect|::parameter(|native_call|::WindowsArm64InstalledCalls::call_mut_bytes_mut_bytes_u64::entry))
+    );
+    Build::bind_native::<|native_call|::WindowsArm64InstalledCalls::call_mut_u64_mut_bytes_u64>(
+        builder,
+        windows_arm64,
+        installed_entry_field(|reflect|::parameter(|native_call|::WindowsArm64InstalledCalls::call_mut_u64_mut_bytes_u64::entry))
     );
     Build::bind_native::<|native_call|::WindowsArm64InstalledCalls::call_bytes_u64>(
         builder,
