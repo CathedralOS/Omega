@@ -1272,4 +1272,80 @@ public machine test_borrow_backing_replays_selector_captures_for_returned_refs()
     let view_payload: |sources_and_formation|::BorrowBackingRouteResult = |sources_and_formation|::resolve_borrow_backing_route(view_payload_input);
     |loans_support_test|::assert_true(view_payload.status == |sources_and_formation|::STATUS_OK);
     |loans_support_test|::assert_true(view_payload.route_kind == |sources_and_formation|::BORROW_BACKING_ROUTE_CAPTURE_PAYLOAD);
+
+    // 7. `resolve_payload_effect_backing_route` (#31156 parity):
+    //    - View/descriptor field path (`library.slots`, path_length = 2) preserves full lineage with `allow_any_element`.
+    let view_effect_res: |sources_and_formation|::PayloadEffectBackingResult = |sources_and_formation|::resolve_payload_effect_backing_route(|sources_and_formation|::PayloadEffectBackingInput {
+        is_view_or_descriptor: true,
+        has_element_prefix: false,
+        element_prefix_position: 0u64,
+        path_length: 2u64,
+        element_prefix_capture: exact_storage,
+        storage_region: exact_storage
+    });
+    |loans_support_test|::assert_true(view_effect_res.status == |sources_and_formation|::STATUS_OK);
+    |loans_support_test|::assert_true(view_effect_res.route_kind == |sources_and_formation|::PAYLOAD_EFFECT_ROUTE_CAPTURE_FULL_LINEAGE);
+    |loans_support_test|::assert_true(view_effect_res.allow_any_element && view_effect_res.query_prefix_length == 2u64);
+
+    //    - Non-view beneath non-exact element prefix keeps prefix capture directly.
+    let prefix_non_exact_res: |sources_and_formation|::PayloadEffectBackingResult = |sources_and_formation|::resolve_payload_effect_backing_route(|sources_and_formation|::PayloadEffectBackingInput {
+        is_view_or_descriptor: false,
+        has_element_prefix: true,
+        element_prefix_position: 1u64,
+        path_length: 3u64,
+        element_prefix_capture: non_exact_storage,
+        storage_region: exact_storage
+    });
+    |loans_support_test|::assert_true(prefix_non_exact_res.status == |sources_and_formation|::STATUS_OK);
+    |loans_support_test|::assert_true(prefix_non_exact_res.route_kind == |sources_and_formation|::PAYLOAD_EFFECT_ROUTE_USE_ELEMENT_PREFIX_CAPTURE);
+    |loans_support_test|::assert_true(prefix_non_exact_res.allow_any_element && prefix_non_exact_res.query_prefix_length == 1u64);
+
+    //    - Non-view beneath provider element prefix keeps provider capture directly.
+    let prefix_provider_res: |sources_and_formation|::PayloadEffectBackingResult = |sources_and_formation|::resolve_payload_effect_backing_route(|sources_and_formation|::PayloadEffectBackingInput {
+        is_view_or_descriptor: false,
+        has_element_prefix: true,
+        element_prefix_position: 1u64,
+        path_length: 3u64,
+        element_prefix_capture: provider_region,
+        storage_region: exact_storage
+    });
+    |loans_support_test|::assert_true(prefix_provider_res.status == |sources_and_formation|::STATUS_OK);
+    |loans_support_test|::assert_true(prefix_provider_res.route_kind == |sources_and_formation|::PAYLOAD_EFFECT_ROUTE_USE_ELEMENT_PREFIX_CAPTURE);
+
+    //    - Non-view beneath exact pure-storage element prefix falls through to `storage_loan_region`.
+    let prefix_exact_res: |sources_and_formation|::PayloadEffectBackingResult = |sources_and_formation|::resolve_payload_effect_backing_route(|sources_and_formation|::PayloadEffectBackingInput {
+        is_view_or_descriptor: false,
+        has_element_prefix: true,
+        element_prefix_position: 1u64,
+        path_length: 3u64,
+        element_prefix_capture: exact_storage,
+        storage_region: exact_storage
+    });
+    |loans_support_test|::assert_true(prefix_exact_res.status == |sources_and_formation|::STATUS_OK);
+    |loans_support_test|::assert_true(prefix_exact_res.route_kind == |sources_and_formation|::PAYLOAD_EFFECT_ROUTE_USE_STORAGE_LOAN_REGION);
+    |loans_support_test|::assert_true(!prefix_exact_res.allow_any_element && prefix_exact_res.query_prefix_length == 3u64);
+
+    //    - Negative twin: out-of-bounds element prefix position fails closed with `STATUS_FOREIGN_IDENTITY`.
+    let prefix_oob_res: |sources_and_formation|::PayloadEffectBackingResult = |sources_and_formation|::resolve_payload_effect_backing_route(|sources_and_formation|::PayloadEffectBackingInput {
+        is_view_or_descriptor: false,
+        has_element_prefix: true,
+        element_prefix_position: 4u64,
+        path_length: 2u64,
+        element_prefix_capture: exact_storage,
+        storage_region: exact_storage
+    });
+    |loans_support_test|::assert_true(prefix_oob_res.status == |sources_and_formation|::STATUS_FOREIGN_IDENTITY);
+
+    //    - Negative twin: failing `storage_region` status propagates cleanly.
+    mutable failing_storage: |sources_and_formation|::PayloadCaptureResult = exact_storage;
+    failing_storage.status = |sources_and_formation|::STATUS_UNESTABLISHED;
+    let storage_err_res: |sources_and_formation|::PayloadEffectBackingResult = |sources_and_formation|::resolve_payload_effect_backing_route(|sources_and_formation|::PayloadEffectBackingInput {
+        is_view_or_descriptor: false,
+        has_element_prefix: false,
+        element_prefix_position: 0u64,
+        path_length: 2u64,
+        element_prefix_capture: exact_storage,
+        storage_region: failing_storage
+    });
+    |loans_support_test|::assert_true(storage_err_res.status == |sources_and_formation|::STATUS_UNESTABLISHED);
 }
