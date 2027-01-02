@@ -1494,3 +1494,83 @@ machine runtime_entry(
         target_profile: profile
     }
 }
+
+public machine test_installed_entry_issuer_provenance_positive_and_negative_twins()
+    satisfies ProviderAdmissionTests::run
+    crashes? Trap
+{
+    let valid_spec: |cb|::InstalledEntryProvenanceSpec = |cb|::InstalledEntryProvenanceSpec {
+        live_field_count: 1u64,
+        only_field_is_non_atomic_address: true,
+        entry_domain_id: 10u64,
+        entry_policy_denies_all_writes: true,
+        issuer_is_exact_machine: true,
+        issuer_inputs_contain_carrier: false,
+        issuer_has_borrowed_custody_param: true,
+        custody_domain_id: 20u64,
+        custody_policy_denies_all_writes: true
+    };
+    // `new_writable` (root creator reaching mmap), `materialize`/`install` (preserve custody),
+    // and unused `pin_entry` (dead-code pruned from module).
+    let valid_issuers: [|cb|::CustodyIssuerRow; 4] = [
+        |cb|::CustodyIssuerRow {
+            is_exact_machine_route: true,
+            present_in_module: true,
+            preserves_existing_custody: false,
+            reaches_admitted_native_binding: true
+        },
+        |cb|::CustodyIssuerRow {
+            is_exact_machine_route: true,
+            present_in_module: true,
+            preserves_existing_custody: true,
+            reaches_admitted_native_binding: true
+        },
+        |cb|::CustodyIssuerRow {
+            is_exact_machine_route: true,
+            present_in_module: true,
+            preserves_existing_custody: true,
+            reaches_admitted_native_binding: false
+        },
+        |cb|::CustodyIssuerRow {
+            is_exact_machine_route: true,
+            present_in_module: false,
+            preserves_existing_custody: false,
+            reaches_admitted_native_binding: false
+        }
+    ];
+    require_ok(|cb|::verify_installed_entry_issuer_provenance(valid_spec, @valid_issuers[..]) == |pa|::ADMIT_OK);
+
+    // Negative twin 1: fake user-authored custody domain whose root creator does NOT reach a native binding.
+    let fake_user_issuers: [|cb|::CustodyIssuerRow; 1] = [|cb|::CustodyIssuerRow { is_exact_machine_route: true, present_in_module: true, preserves_existing_custody: false, reaches_admitted_native_binding: false }];
+    require_ok(|cb|::verify_installed_entry_issuer_provenance(valid_spec, @fake_user_issuers[..]) == |cb|::STATUS_PROVENANCE);
+
+    // Negative twin 2: all-dead or cyclic custody issuers with zero verified root creators.
+    let unrooted_issuers: [|cb|::CustodyIssuerRow; 2] = [
+        |cb|::CustodyIssuerRow {
+            is_exact_machine_route: true,
+            present_in_module: false,
+            preserves_existing_custody: false,
+            reaches_admitted_native_binding: true
+        },
+        |cb|::CustodyIssuerRow {
+            is_exact_machine_route: true,
+            present_in_module: true,
+            preserves_existing_custody: true,
+            reaches_admitted_native_binding: false
+        }
+    ];
+    require_ok(|cb|::verify_installed_entry_issuer_provenance(valid_spec, @unrooted_issuers[..]) == |cb|::STATUS_PROVENANCE);
+
+    // Negative twin 3: writable entry domain, carrier laundering, or self-referential custody domain.
+    mutable writable_entry: |cb|::InstalledEntryProvenanceSpec = valid_spec;
+    writable_entry.entry_policy_denies_all_writes = false;
+    require_ok(|cb|::verify_installed_entry_issuer_provenance(writable_entry, @valid_issuers[..]) == |cb|::STATUS_PROVENANCE);
+
+    mutable laundering: |cb|::InstalledEntryProvenanceSpec = valid_spec;
+    laundering.issuer_inputs_contain_carrier = true;
+    require_ok(|cb|::verify_installed_entry_issuer_provenance(laundering, @valid_issuers[..]) == |cb|::STATUS_PROVENANCE);
+
+    mutable same_domain: |cb|::InstalledEntryProvenanceSpec = valid_spec;
+    same_domain.custody_domain_id = valid_spec.entry_domain_id;
+    require_ok(|cb|::verify_installed_entry_issuer_provenance(same_domain, @valid_issuers[..]) == |cb|::STATUS_PROVENANCE);
+}

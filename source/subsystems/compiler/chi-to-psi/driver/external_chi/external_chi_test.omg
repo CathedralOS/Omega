@@ -6,6 +6,9 @@
 // (`omega build --compare-tests`).
 
 use chi_to_psi_envelope.omg as env_api;
+use driver/external_chi/lower_bodies.omg as ext_lower;
+use driver/external_chi/origins.omg as ext_origins;
+use driver/extracted_handoff.omg as handoff_mod;
 use {compiler_chi}/admission/admission.omg as chi_admission;
 use {compiler_chi}/admission/environment.omg as chi_env;
 use {compiler_chi}/builder.omg as chi_builder;
@@ -13,6 +16,7 @@ use {compiler_chi}/ir.omg as chi_ir;
 use {compiler_chi}/vocabulary.omg as chi_vocab;
 use {compiler_chi}/wire/encoder.omg as chi_enc;
 use {compiler_chi}/wire/wire.omg as chi_wire;
+use {lowered_program_names}/publication_facts.omg as publication;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
@@ -1654,4 +1658,181 @@ public machine test_env_epoch_mismatch_and_malformed_wire_fail_closed()
     |dynamic_buffer|::release::<u8>(move psi_out);
     |chi_env|::release_receiving_environment(move env_two);
     |chi_env|::release_receiving_environment(move env_one);
+}
+
+// ---------------------------------------------------------------------------
+// 10. Multi-export Chi preserves public vs private visibility (PR #31147 parity)
+// ---------------------------------------------------------------------------
+
+data MachineVisibilityCounts [copy] {
+    public_count: u64;
+    private_count: u64;
+}
+
+machine count_public_and_private_machines_loop(
+    kinds: @[u8],
+    flags: @[u8],
+    symbol_index: u64,
+    symbol_count: u64,
+    public_count: u64,
+    private_count: u64
+) -> MachineVisibilityCounts
+    requires symbol_index <= symbol_count && symbol_count <= kinds.length && symbol_count <= flags.length
+    requires public_count <= symbol_index && private_count <= symbol_index
+    terminates by symbol_count - symbol_index
+    reaches none
+{
+    let is_machine: bool8 = symbol_index < symbol_count && kinds[symbol_index] == |publication|::KIND_MACHINE;
+    let is_public: bool8 = is_machine && (flags[symbol_index] & |publication|::PUB_FLAG_IS_PUBLIC) != 0u8;
+    let next_public: u64 = match is_public {
+        true -> public_count + 1u64,
+        false -> public_count
+    };
+    let next_private: u64 = match is_machine && !is_public {
+        true -> private_count + 1u64,
+        false -> private_count
+    };
+    transition symbol_index < symbol_count {
+        false -> MachineVisibilityCounts { public_count: public_count, private_count: private_count },
+        true -> count_public_and_private_machines_loop(kinds, flags, symbol_index + 1u64, symbol_count, next_public, next_private)
+    }
+}
+
+public machine test_multi_export_chi_preserves_public_and_private_visibility()
+    satisfies ExternalChiTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable env: |chi_env|::ReceivingEnvironment = alloc_env(7u64);
+    mutable module: |chi_ir|::ChiModule = alloc_module();
+    let origin: |chi_vocab|::ChiOrigin = |chi_vocab|::origin_none();
+
+    let s_export_one: u32 = |chi_builder|::module_intern_string(@mutable module, "export_first").id;
+    let s_export_two: u32 = |chi_builder|::module_intern_string(@mutable module, "export_second").id;
+    let s_private_helper: u32 = |chi_builder|::module_intern_string(@mutable module, "private_helper").id;
+    let s_value: u32 = |chi_builder|::module_intern_string(@mutable module, "value").id;
+
+    let t_u64: u32 = |chi_builder|::module_add_type(
+        @mutable module,
+        |chi_builder|::make_type_scalar(|chi_vocab|::SCALAR_U64, |chi_vocab|::SECRECY_PUBLIC, |chi_vocab|::OVERFLOW_EXACT)
+    ).id;
+
+    let param_arr: [|chi_ir|::ChiParam; 1] = [|chi_ir|::ChiParam { name: s_value, param_type: t_u64, borrow_mode: |chi_vocab|::BORROW_OWNED }];
+    let p_range: |chi_ir|::ChiRange = |chi_builder|::module_add_params(@mutable module, @param_arr[..]).range;
+
+    let e_param: u32 = |chi_builder|::module_add_expr(@mutable module, |chi_builder|::make_expr_param(0u32, origin)).id;
+    let st_ret: u32 = |chi_builder|::module_add_stmt(@mutable module, |chi_builder|::make_stmt_return(e_param, origin)).id;
+    let body_arr: [u32; 1] = [st_ret];
+    let body_range: |chi_ir|::ChiRange = |chi_builder|::module_add_stmt_list(@mutable module, @body_arr[..]).range;
+
+    let m_first: |chi_builder|::ChiAppendIdResult = |chi_builder|::module_add_machine(
+        @mutable module,
+        |chi_ir|::ChiMachine {
+            name: s_export_one,
+            is_public: true,
+            parent_machine: 0u32,
+            parameters: p_range,
+            return_type: t_u64,
+            requires_props: empty_range(),
+            ensures_props: empty_range(),
+            reaches_services: empty_range(),
+            crashes_causes: empty_range(),
+            ranking_tag: |chi_vocab|::RANKING_NONE,
+            ranking_term: 0u32,
+            ranking_terms: empty_range(),
+            body_stmts: body_range,
+            origin: origin
+        }
+    );
+    let m_second: |chi_builder|::ChiAppendIdResult = |chi_builder|::module_add_machine(
+        @mutable module,
+        |chi_ir|::ChiMachine {
+            name: s_export_two,
+            is_public: true,
+            parent_machine: 0u32,
+            parameters: p_range,
+            return_type: t_u64,
+            requires_props: empty_range(),
+            ensures_props: empty_range(),
+            reaches_services: empty_range(),
+            crashes_causes: empty_range(),
+            ranking_tag: |chi_vocab|::RANKING_NONE,
+            ranking_term: 0u32,
+            ranking_terms: empty_range(),
+            body_stmts: body_range,
+            origin: origin
+        }
+    );
+    let m_private: |chi_builder|::ChiAppendIdResult = |chi_builder|::module_add_machine(
+        @mutable module,
+        |chi_ir|::ChiMachine {
+            name: s_private_helper,
+            is_public: false,
+            parent_machine: 0u32,
+            parameters: p_range,
+            return_type: t_u64,
+            requires_props: empty_range(),
+            ensures_props: empty_range(),
+            reaches_services: empty_range(),
+            crashes_causes: empty_range(),
+            ranking_tag: |chi_vocab|::RANKING_NONE,
+            ranking_term: 0u32,
+            ranking_terms: empty_range(),
+            body_stmts: body_range,
+            origin: origin
+        }
+    );
+    expect(m_first.ok && m_second.ok && m_private.ok && m_first.id < 4294967295u32);
+    |chi_builder|::module_set_entry_machine(@mutable module, m_first.id + 1u32);
+
+    let admitted: |chi_admission|::AdmittedChi = admit_must_succeed(move module, @env);
+
+    // 1. Verify lowered handoff retains exact public (2) vs private (1) flags.
+    match |ext_origins|::origin_table_create() {
+        |ext_origins|::ChiOriginTableOutcome::Failed -> {
+            expect(false);
+        },
+        |ext_origins|::ChiOriginTableOutcome::Ok { table as created_origins } -> {
+            mutable origins: |ext_origins|::ChiOriginTable = move created_origins;
+            match |handoff_mod|::extracted_chi_handoff_create() {
+                |handoff_mod|::ExtractedChiHandoffCreateOutcome::Failed -> {
+                    expect(false);
+                },
+                |handoff_mod|::ExtractedChiHandoffCreateOutcome::Ok { handoff as created_handoff } -> {
+                    mutable handoff: |handoff_mod|::ExtractedChiHandoff = move created_handoff;
+                    let lowered: |ext_lower|::LowerAdmittedOutcome = |ext_lower|::lower_admitted_chi_to_handoff(
+                        @admitted,
+                        @env,
+                        @mutable handoff,
+                        @mutable origins
+                    );
+                    expect(lowered.ok);
+                    let kinds: @[u8] = |dynamic_buffer|::as_slice::<u8>(@handoff.program.types.publication.symbol_kind);
+                    let flags: @[u8] = |dynamic_buffer|::as_slice::<u8>(@handoff.program.types.publication.symbol_flags);
+                    let sym_count: u64 = handoff.program.types.publication.symbol_count as u64;
+                    expect(sym_count <= kinds.length && sym_count <= flags.length);
+                    let counts: MachineVisibilityCounts = count_public_and_private_machines_loop(kinds, flags, 0u64, sym_count, 0u64, 0u64);
+                    expect(counts.public_count == 2u64 && counts.private_count == 1u64);
+                    |handoff_mod|::extracted_chi_handoff_release(move handoff);
+                }
+            };
+            |ext_origins|::origin_table_release(move origins);
+        }
+    };
+
+    // 2. Verify full Stage 06 + Stage 07 compilation succeeds to valid PSITERM\0.
+    mutable psi_out: |dynamic_buffer|::DynamicBuffer<u8> = alloc_zeroed_bytes(TEST_PSI_BUF_BYTES);
+    mutable tag_buf: |dynamic_buffer|::DynamicBuffer<u8> = alloc_zeroed_bytes(64u64);
+    let compiled: |env_api|::ChiCompileOutcome = |env_api|::compile_admitted_chi_to_psi(
+        @admitted,
+        @env,
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable psi_out),
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable tag_buf)
+    );
+    expect(compiled.status == |env_api|::CHI_COMPILE_OK && compiled.written >= 12u64);
+
+    |dynamic_buffer|::release::<u8>(move tag_buf);
+    |dynamic_buffer|::release::<u8>(move psi_out);
+    |chi_admission|::release_admitted_chi(move admitted);
+    |chi_env|::release_receiving_environment(move env);
 }

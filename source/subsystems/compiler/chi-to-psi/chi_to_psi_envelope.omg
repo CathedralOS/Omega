@@ -125,6 +125,34 @@ public machine compile_chi_bytes_to_psiart(
     |ext_compile|::compile_chi_bytes_to_psiart(chi_bytes, environment, psiart_output, tag_output)
 }
 
+public machine admit_chi_bytes_standalone(
+    chi_bytes: @[u8]
+) -> ChiCompileOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    |ext_compile|::admit_chi_bytes_standalone(chi_bytes)
+}
+
+public machine compile_chi_bytes_to_psi_standalone(
+    chi_bytes: @[u8],
+    psi_output: @mutable [u8],
+    tag_output: @mutable [u8]
+) -> ChiCompileOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    |ext_compile|::compile_chi_bytes_to_psi_standalone(chi_bytes, psi_output, tag_output)
+}
+
+public machine compile_chi_bytes_to_psiart_standalone(
+    chi_bytes: @[u8],
+    psiart_output: @mutable [u8],
+    tag_output: @mutable [u8]
+) -> ChiCompileOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    |ext_compile|::compile_chi_bytes_to_psiart_standalone(chi_bytes, psiart_output, tag_output)
+}
+
 public machine mixed_host_bindings_create(
 ) -> MixedHostBindingsOutcome
     reaches |virtual_memory|::OsPageMemory

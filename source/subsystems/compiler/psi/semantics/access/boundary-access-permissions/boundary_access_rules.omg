@@ -1023,3 +1023,34 @@ public machine collect_packed_record_borrow_accesses(
     };
     outcome
 }
+
+// Mirrors `ungoverned_and_checks.rs::permits_shared_read` (PR #31174):
+// a write-only-restricted domain (empty `observations` and empty `reach`,
+// with writer restrictions and no interior shared mutation) permits shared
+// reads without requiring callers to hold a write capability.
+public machine permits_shared_read_for_policy(
+    has_writer_restriction: bool8,
+    readers_empty: bool8,
+    observations_empty: bool8,
+    reach_empty: bool8,
+    shared_mutation_is_none: bool8
+) -> bool8
+    reaches none
+{
+    has_writer_restriction && readers_empty && observations_empty && reach_empty && shared_mutation_is_none
+}
+
+// Mirrors `boundary_accesses.rs::non_unsafe_boundary_accesses` (PR #31174):
+// admits a `SharedBorrow` formal carrying a sealed, write-denied single
+// non-atomic `address` handle (such as `InstalledEntry in InstalledEntry::Verified`).
+public machine sealed_read_only_address_handle_admitted(
+    formal_access: u64,
+    live_field_count: u64,
+    only_field_is_non_atomic_address: bool8,
+    policy_denies_all_writes: bool8,
+    shared_mutation_is_none: bool8
+) -> bool8
+    reaches none
+{
+    formal_access == FORMAL_ACCESS_SHARED_BORROW && live_field_count == 1u64 && only_field_is_non_atomic_address && policy_denies_all_writes && shared_mutation_is_none
+}

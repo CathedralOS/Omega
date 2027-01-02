@@ -250,6 +250,7 @@ public const PROVIDER_ARG_MUTABLE_INLINE_VIEW: u64 = 1u64;
 public const PROVIDER_ARG_DIRECT_SHARED_BYTE_VIEW: u64 = 2u64;
 public const PROVIDER_ARG_STANDARD_QUERY: u64 = 3u64;
 public const PROVIDER_ARG_SHARED_BYTE_ELEMENT_VIEW: u64 = 4u64;
+public const PROVIDER_ARG_DIRECT_MUTABLE_BYTE_VIEW: u64 = 5u64;
 
 public data ProviderArgCheck [copy] {
     formal_access: u64;
@@ -469,4 +470,39 @@ public machine is_sealed_borrow_view_permission_execution(
         5u8 -> sub_op == 14u8 || sub_op == 15u8 || sub_op == 23u8 || sub_op == 24u8,
         _ -> false
     }
+}
+
+// Mirrors `ungoverned_and_checks.rs::provider_operand_call` & `ungoverned_boundary_call`
+// (PR #31174): a checked provider (`has_checked_body`) may accept an ungoverned
+// `@mutable [u8]` (`is_mutable_byte_view`) formal matching `@mutable [T]`,
+// routing its backing bytes through caller write checks (`PROVIDER_ARG_DIRECT_MUTABLE_BYTE_VIEW`).
+// Unchecked foreign boundaries, governed scalars, or operation-restricted formals fail closed.
+public machine classify_checked_provider_mutable_byte_view_arg(
+    has_checked_body: bool8,
+    formal_access: u64,
+    actual_access: u64,
+    formal_multiplicity: u64,
+    formal_has_operation_rules: bool8,
+    type_has_governed_scalar: bool8,
+    has_query: bool8,
+    is_mutable_byte_view: bool8
+) -> ProviderArgCheckOutcome
+    reaches none
+{
+    let admitted: bool8 = has_checked_body && formal_access == |boundary_access_rules|::FORMAL_ACCESS_MUTABLE_BORROW && actual_access == |boundary_access_rules|::FORMAL_ACCESS_MUTABLE_BORROW
+        && formal_multiplicity == |boundary_access_rules|::MULTIPLICITY_UNRESTRICTED && !formal_has_operation_rules && !type_has_governed_scalar
+        && has_query && is_mutable_byte_view;
+    let outcome: ProviderArgCheckOutcome = match admitted {
+        true -> ProviderArgCheckOutcome {
+                admitted: true,
+                route: PROVIDER_ARG_DIRECT_MUTABLE_BYTE_VIEW,
+                may_write: true
+            },
+        false -> ProviderArgCheckOutcome {
+                admitted: false,
+                route: PROVIDER_ARG_REJECTED,
+                may_write: false
+            }
+    };
+    outcome
 }

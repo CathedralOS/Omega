@@ -227,3 +227,57 @@ public machine boundary_access_collect_packed_record_borrow_accesses(
         out_accesses
     )
 }
+
+public machine boundary_access_permits_shared_read_for_policy(
+    has_writer_restriction: bool8,
+    readers_empty: bool8,
+    observations_empty: bool8,
+    reach_empty: bool8,
+    shared_mutation_is_none: bool8
+) -> bool8
+    reaches none
+{
+    |boundary_access_rules|::permits_shared_read_for_policy(has_writer_restriction, readers_empty, observations_empty, reach_empty, shared_mutation_is_none)
+}
+
+public machine boundary_access_sealed_read_only_address_handle_admitted(
+    formal_access: u64,
+    live_field_count: u64,
+    only_field_is_non_atomic_address: bool8,
+    policy_denies_all_writes: bool8,
+    shared_mutation_is_none: bool8
+) -> bool8
+    reaches none
+{
+    |boundary_access_rules|::sealed_read_only_address_handle_admitted(
+        formal_access,
+        live_field_count,
+        only_field_is_non_atomic_address,
+        policy_denies_all_writes,
+        shared_mutation_is_none
+    )
+}
+
+public machine boundary_access_classify_checked_provider_mutable_byte_view_arg(
+    has_checked_body: bool8,
+    formal_access: u64,
+    actual_access: u64,
+    formal_multiplicity: u64,
+    formal_has_operation_rules: bool8,
+    type_has_governed_scalar: bool8,
+    has_query: bool8,
+    is_mutable_byte_view: bool8
+) -> |operation_permission_checks|::ProviderArgCheckOutcome
+    reaches none
+{
+    |operation_permission_checks|::classify_checked_provider_mutable_byte_view_arg(
+        has_checked_body,
+        formal_access,
+        actual_access,
+        formal_multiplicity,
+        formal_has_operation_rules,
+        type_has_governed_scalar,
+        has_query,
+        is_mutable_byte_view
+    )
+}

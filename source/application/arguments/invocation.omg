@@ -186,11 +186,38 @@ public data PackagesUsageReason [copy] {
     case InvalidDirectoryMapping;
 }
 
+public data ChiUsageReason [copy] {
+    case DuplicateHelp;
+    case DuplicateTarget;
+    case DuplicateOutput;
+    case DuplicateWire;
+    case MissingValue;
+    case UnexpectedPositional;
+    case MissingInput;
+    case MissingOutput;
+    case MissingWire;
+    case OutputNotAllowedForAdmit;
+    case WireOnlyForCompileProvider;
+}
+
+public data ChiRequest [copy] {
+    action: |tokens|::ChiSubcommand;
+    input_arg_index: u64;
+    has_target: bool8;
+    target_arg_index: u64;
+    has_output: bool8;
+    output_arg_index: u64;
+    has_wire: bool8;
+    wire_arg_index: u64;
+    verbose: bool8;
+}
+
 // A rejected option keeps its bytes in the caller's argument buffer.
 // The command determines which synopsis follows the diagnostic.
 public data OptionCommand [copy] {
     case Run;
     case Inspect;
+    case Chi;
     case Analyze;
     case Complexity;
     case PackagesInstall;
@@ -238,6 +265,11 @@ public data Invocation [copy] {
     case InspectUsage(reason: InspectUsageReason);
     case InspectArtifact(length: u64, has_max_bytes: bool8, max_bytes: u64, profile_kind: ProfileActionKind, profile_arg_index: u64, verbose: bool8);
     case InspectSource(request: InspectSourceRequest);
+    case ChiHelp;
+    case MissingChi;
+    case UnknownChi(length: u64);
+    case ChiUsage(reason: ChiUsageReason);
+    case ChiRun(request: ChiRequest);
     case RunHelp;
     case RunUsage(reason: RunUsageReason);
     case RunSource(length: u64, options: RunOptions, tests: bool8);

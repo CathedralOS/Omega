@@ -674,3 +674,25 @@ public machine test_runtime_product_grants_are_exact_and_single_use()
     assert_true(launch);
     assert_true(|subcommands|::classify_grant_service(|subcommands|::GrantScope::RootBuild, "Network") in |subcommands|::GrantService::Network);
 }
+
+public machine test_chi_subcommand_and_flag_validation()
+    satisfies CliSubcommandArgumentsTests::run
+    crashes? Trap
+{
+    assert_true(|subcommands|::classify_chi_subcommand(false, "") in |subcommands|::ChiSubcommand::Missing);
+    assert_true(|subcommands|::classify_chi_subcommand(true, "admit") in |subcommands|::ChiSubcommand::Admit);
+    assert_true(|subcommands|::classify_chi_subcommand(true, "compile-psi") in |subcommands|::ChiSubcommand::CompilePsi);
+    assert_true(|subcommands|::classify_chi_subcommand(true, "compile-native") in |subcommands|::ChiSubcommand::CompileNative);
+    assert_true(|subcommands|::classify_chi_subcommand(true, "compile-provider") in |subcommands|::ChiSubcommand::CompileProvider);
+    assert_true(|subcommands|::classify_chi_subcommand(true, "--help") in |subcommands|::ChiSubcommand::Help);
+    assert_true(|subcommands|::classify_chi_subcommand(true, "bogus") in |subcommands|::ChiSubcommand::Unknown);
+
+    assert_true(|subcommands|::validate_chi_flag_combinations(|subcommands|::ChiSubcommand::Admit, true, false, false) in |subcommands|::ChiFlagValidation::Valid);
+    assert_true(|subcommands|::validate_chi_flag_combinations(|subcommands|::ChiSubcommand::Admit, true, true, false) in |subcommands|::ChiFlagValidation::OutputNotAllowedForAdmit);
+    assert_true(|subcommands|::validate_chi_flag_combinations(|subcommands|::ChiSubcommand::CompilePsi, true, true, false) in |subcommands|::ChiFlagValidation::Valid);
+    assert_true(|subcommands|::validate_chi_flag_combinations(|subcommands|::ChiSubcommand::CompilePsi, true, false, false) in |subcommands|::ChiFlagValidation::MissingOutput);
+    assert_true(|subcommands|::validate_chi_flag_combinations(|subcommands|::ChiSubcommand::CompilePsi, true, true, true) in |subcommands|::ChiFlagValidation::WireOnlyForCompileProvider);
+    assert_true(|subcommands|::validate_chi_flag_combinations(|subcommands|::ChiSubcommand::CompileProvider, true, true, true) in |subcommands|::ChiFlagValidation::Valid);
+    assert_true(|subcommands|::validate_chi_flag_combinations(|subcommands|::ChiSubcommand::CompileProvider, true, true, false) in |subcommands|::ChiFlagValidation::MissingWire);
+    assert_true(|subcommands|::validate_chi_flag_combinations(|subcommands|::ChiSubcommand::CompileProvider, false, true, true) in |subcommands|::ChiFlagValidation::MissingInput);
+}

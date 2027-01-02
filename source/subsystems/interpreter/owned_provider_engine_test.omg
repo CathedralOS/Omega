@@ -773,3 +773,150 @@ public machine test_executable_installation_quarantine_and_policy_parity(
     active_extracted_transfer.active_extracted_callable_loans = 1u64;
     expect_true(|fixed_image|::validate_owned_provider_custody_op(active_extracted_transfer, |fixed_image|::PROVIDER_OP_CUSTODY_TRANSFER) == |fixed_image|::PROVIDER_CUSTODY_ERR_ACTIVE_BORROW_LOAN);
 }
+
+public machine test_borrowed_and_mutable_byte_slice_provider_dispatch_roundtrip(
+    bufs: @mutable |fixtures|::EngineTestBufs
+)
+    satisfies OwnedProviderEngineTests::run
+    terminates?
+    crashes? Trap
+{
+    mutable sem_buffer: [u8; 4096];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    let empty_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable sem_buffer[..], 0u32);
+    let img_a_offset: u64 = writer.offset;
+    let img_a: @[u8] = "PROVIDER-BYTE-SLICE-IMAGE";
+    _ = |wire|::write_bytes(@mutable writer, @mutable sem_buffer[..], img_a);
+    let descriptor_a_offset: u64 = writer.offset;
+    let descriptor_a: @[u8] = "PROVIDER-BYTE-SLICE-DESC";
+    _ = |wire|::write_bytes(@mutable writer, @mutable sem_buffer[..], descriptor_a);
+    let crash_offset: u64 = write_trap_crash_routes(@mutable writer, @mutable sem_buffer[..]);
+    let blocks_offset: u64 = writer.offset;
+    write_load_provider_boundary_call_block(@mutable writer, @mutable sem_buffer[..], 10u64, 71u64, 100u64, 101u64, 200u64);
+    let blocks_end: u64 = writer.offset;
+    expect_true(blocks_end <= sem_buffer.length);
+
+    let cand_a: |storage|::OwnedProviderCandidate = make_valid_candidate(71u64, img_a, descriptor_a, 901u64, 1u8, 7701u64);
+    let load_ev: |engine|::RunEvent = run_load_provider_once(
+        bufs,
+        @sem_buffer[..blocks_end],
+        blocks_offset,
+        blocks_end,
+        empty_offset,
+        crash_offset,
+        true,
+        img_a_offset,
+        img_a.length,
+        descriptor_a_offset,
+        descriptor_a.length,
+        cand_a,
+        true,
+        false,
+        false
+    );
+    expect_true(load_ev in |engine|::RunEvent::CompleteUnit);
+
+    // Populate guest byte arena with "abcd" (4 bytes).
+    expect_true(|dynamic_buffer|::extend_bytes_in_place(@mutable bufs.vm.byte_arena, "abcd"));
+    bufs.vm.byte_arena_used = 4u64;
+
+    let shared_binding: |storage|::PlaceBinding = |storage|::PlaceBinding {
+        kind: |storage|::PLACE_BYTES_ARENA,
+        offset: 0u64,
+        len: 4u64,
+        cap: 4u64,
+        access: |tags|::ACCESS_SHARED_BORROW,
+        ..
+    };
+    let mutable_binding: |storage|::PlaceBinding = |storage|::PlaceBinding {
+        kind: |storage|::PLACE_BYTES_ARENA,
+        offset: 0u64,
+        len: 4u64,
+        cap: 4u64,
+        access: |tags|::ACCESS_MUTABLE_BORROW,
+        ..
+    };
+    let semantic_binding: |storage|::PlaceBinding = |storage|::PlaceBinding {
+        kind: |storage|::PLACE_BYTES_SEMANTIC,
+        offset: img_a_offset,
+        len: 4u64,
+        cap: 4u64,
+        access: |tags|::ACCESS_SHARED_BORROW,
+        ..
+    };
+    mutable staged: [u8; 16];
+
+    // 1. Unpinned era MUST fail closed for both shared and mutable byte slices.
+    let unpinned_res: |owned_provider_boundary|::ProviderSliceStageOutcome = |owned_provider_boundary|::stage_provider_borrowed_byte_slice(
+        @sem_buffer[..blocks_end],
+        @bufs.vm,
+        1u64,
+        shared_binding,
+        false,
+        @mutable staged[..]
+    );
+    expect_true(unpinned_res.status == |owned_provider_boundary|::PROVIDER_SLICE_ARG_ERR_INACTIVE_ERA);
+
+    // 2. Pin the provider era; shared borrow stages cleanly (arena & semantic), fails closed when mutable is required.
+    expect_true(|owned_provider_boundary|::begin_provider_borrow(@mutable bufs.vm, 1u64, false) == |fixed_image|::PROVIDER_CUSTODY_OK);
+    let shared_res: |owned_provider_boundary|::ProviderSliceStageOutcome = |owned_provider_boundary|::stage_provider_borrowed_byte_slice(
+        @sem_buffer[..blocks_end],
+        @bufs.vm,
+        1u64,
+        shared_binding,
+        false,
+        @mutable staged[..]
+    );
+    expect_true(shared_res.status == |owned_provider_boundary|::PROVIDER_SLICE_ARG_OK && shared_res.length == 4u64 && staged[0u64] == 0x61u8 && staged[3u64] == 0x64u8);
+    let sem_res: |owned_provider_boundary|::ProviderSliceStageOutcome = |owned_provider_boundary|::stage_provider_borrowed_byte_slice(
+        @sem_buffer[..blocks_end],
+        @bufs.vm,
+        1u64,
+        semantic_binding,
+        false,
+        @mutable staged[..]
+    );
+    expect_true(sem_res.status == |owned_provider_boundary|::PROVIDER_SLICE_ARG_OK && sem_res.length == 4u64 && staged[0u64] == 0x50u8);
+    let shared_as_mut: |owned_provider_boundary|::ProviderSliceStageOutcome = |owned_provider_boundary|::stage_provider_borrowed_byte_slice(
+        @sem_buffer[..blocks_end],
+        @bufs.vm,
+        1u64,
+        shared_binding,
+        true,
+        @mutable staged[..]
+    );
+    expect_true(shared_as_mut.status == |owned_provider_boundary|::PROVIDER_SLICE_ARG_ERR_ACCESS_MISMATCH);
+
+    // 3. Mutable borrow stages and commits mutated bytes back into guest arena in place.
+    let mut_res: |owned_provider_boundary|::ProviderSliceStageOutcome = |owned_provider_boundary|::stage_provider_borrowed_byte_slice(
+        @sem_buffer[..blocks_end],
+        @bufs.vm,
+        1u64,
+        mutable_binding,
+        true,
+        @mutable staged[..]
+    );
+    expect_true(mut_res.status == |owned_provider_boundary|::PROVIDER_SLICE_ARG_OK && mut_res.length == 4u64);
+    let mutated: [u8; 4] = [0x58u8, 0x59u8, 0x5au8, 0x5bu8];
+    let wrong_len: [u8; 3] = [1u8, 2u8, 3u8];
+    expect_true(|owned_provider_boundary|::commit_provider_mutable_byte_slice(@mutable bufs.vm, 1u64, shared_binding, @mutated[..]) == |owned_provider_boundary|::PROVIDER_SLICE_ARG_ERR_ACCESS_MISMATCH);
+    expect_true(|owned_provider_boundary|::commit_provider_mutable_byte_slice(@mutable bufs.vm, 1u64, mutable_binding, @wrong_len[..]) == |owned_provider_boundary|::PROVIDER_SLICE_ARG_ERR_LENGTH_MISMATCH);
+    expect_true(|owned_provider_boundary|::commit_provider_mutable_byte_slice(@mutable bufs.vm, 1u64, mutable_binding, @mutated[..]) == |owned_provider_boundary|::PROVIDER_SLICE_ARG_OK);
+
+    let arena_after: @[u8] = |dynamic_buffer|::as_slice::<u8>(@bufs.vm.byte_arena);
+    expect_true(arena_after.length >= 4u64 && arena_after[0u64] == 0x58u8 && arena_after[3u64] == 0x5bu8);
+
+    // 4. End borrow and retire; subsequent dispatch fails closed.
+    expect_true(|owned_provider_boundary|::end_provider_borrow(@mutable bufs.vm, 1u64, false));
+    expect_true(|owned_provider_boundary|::retire_owned_provider(@mutable bufs.vm, 1u64) == |fixed_image|::PROVIDER_CUSTODY_OK);
+    let after_retire: |owned_provider_boundary|::ProviderSliceStageOutcome = |owned_provider_boundary|::stage_provider_borrowed_byte_slice(
+        @sem_buffer[..blocks_end],
+        @bufs.vm,
+        1u64,
+        mutable_binding,
+        true,
+        @mutable staged[..]
+    );
+    expect_true(after_retire.status == |owned_provider_boundary|::PROVIDER_SLICE_ARG_ERR_INACTIVE_ERA);
+}
