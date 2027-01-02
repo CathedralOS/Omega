@@ -1,5 +1,6 @@
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use {stage03_typing_queries}/result_types.omg as results;
 // expressions/result_types.rs::instantiate_declared_call_result keeps
 // written substitutions and walks the arguments for remaining binders.
@@ -411,9 +412,23 @@ public machine binding_with_extent(
             match |dynamic_buffer|::allocate::<InferenceRow>(0) {
                 |dynamic_buffer|::CreateOutcome::Failed -> none,
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as storage } -> {
+                    mutable inline_rows: [InferenceRow; 32];
                     mutable rows: |dynamic_buffer|::DynamicBuffer<InferenceRow> = move storage;
+                    mutable spilled: bool8 = false;
+                    mutable row_count: u64 = 0u64;
                     let steps: u64 = (count *| count) *| (arguments + 2) +| 1;
-                    let found: BindingOutcome = walk(pool, binder, formal, actual, @mutable rows, 0, steps);
+                    let found: BindingOutcome = walk(
+                        pool,
+                        binder,
+                        formal,
+                        actual,
+                        @mutable inline_rows[..],
+                        @mutable rows,
+                        @mutable spilled,
+                        @mutable row_count,
+                        0,
+                        steps
+                    );
                     |dynamic_buffer|::release::<InferenceRow>(move rows);
                     found
                 }
@@ -422,6 +437,75 @@ public machine binding_with_extent(
     };
     outcome
 
+    machine push_inference_row(
+        inline_rows: @mutable [InferenceRow],
+        rows: @mutable |dynamic_buffer|::DynamicBuffer<InferenceRow>,
+        spilled: @mutable bool8,
+        row_count: @mutable u64,
+        item: InferenceRow
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let ok: bool8 = match $spilled {
+            true -> {
+                match |dynamic_buffer|::push_in_place::<InferenceRow>(rows, item) {
+                    false -> false,
+                    true -> {
+                        $row_count = rows.length;
+                        true
+                    }
+                }
+            },
+            false -> {
+                let current: u64 = $row_count;
+                match current < inline_rows.length {
+                    true -> {
+                        inline_rows[current] = item;
+                        $row_count = current + 1u64;
+                        true
+                    },
+                    false -> {
+                        let copy_limit: u64 = match current <= inline_rows.length {
+                            true -> current,
+                            false -> inline_rows.length
+                        };
+                        let copied: bool8 = copy_inline_to_buffer(@$inline_rows, copy_limit, rows, 0u64);
+                        match copied && |dynamic_buffer|::push_in_place::<InferenceRow>(rows, item) {
+                            false -> false,
+                            true -> {
+                                $spilled = true;
+                                $row_count = rows.length;
+                                true
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        ok
+
+        machine copy_inline_to_buffer(
+            src: @[InferenceRow],
+            limit: u64,
+            dst: @mutable |dynamic_buffer|::DynamicBuffer<InferenceRow>,
+            cursor: u64
+        ) -> bool8
+            requires cursor <= limit && limit <= src.length
+            reaches |virtual_memory|::OsPageMemory
+            terminates by limit - cursor
+        {
+            let done: bool8 = match cursor == limit {
+                true -> true,
+                false ->
+                    match |dynamic_buffer|::push_in_place::<InferenceRow>(dst, src[cursor]) {
+                        false -> false,
+                        true -> copy_inline_to_buffer(src, limit, dst, cursor + 1u64)
+                    }
+            };
+            done
+        }
+    }
+
     // Arguments are visited from left to right, so the first occurrence of
     // the binder selects its value. A zero formal takes the next argument.
     machine walk(
@@ -429,10 +513,14 @@ public machine binding_with_extent(
         binder: u32,
         formal: u32,
         actual: u32,
+        inline_rows: @mutable [InferenceRow],
         rows: @mutable |dynamic_buffer|::DynamicBuffer<InferenceRow>,
+        spilled: @mutable bool8,
+        row_count: @mutable u64,
         depth: u64,
         fuel: u64
     ) -> BindingOutcome
+        reaches |virtual_memory|::OsPageMemory
         terminates by fuel
     {
         let top: u64 = depth -| 1u64;
@@ -446,36 +534,59 @@ public machine binding_with_extent(
             has_u64_extent: false,
             u64_extent: 0u64
         };
+        let active_len: u64 = match $spilled {
+            true -> rows.length,
+            false -> $row_count
+        };
         let outcome: BindingOutcome = match {
             fuel == 0u64 -> none,
             formal == |types|::TYPE_NONE && depth == 0u64 -> absent,
-            formal == |types|::TYPE_NONE && top >= rows.length -> none,
+            formal == |types|::TYPE_NONE && top >= active_len -> none,
             formal == |types|::TYPE_NONE -> {
-                let inference_rows: @[InferenceRow] = |dynamic_buffer|::as_slice::<InferenceRow>(rows);
-                let rest: PendingArguments = inference_rows[top].pending;
+                let rest: PendingArguments = match $spilled {
+                    true -> |dynamic_buffer|::as_slice::<InferenceRow>(rows)[top].pending,
+                    false ->
+                        match top < inline_rows.length {
+                            true -> inline_rows[top].pending,
+                            false -> PendingArguments { .. }
+                        }
+                };
                 let formal_slot: u64 = rest.formal;
                 let actual_slot: u64 = rest.actual;
                 let used: u64 = pool.args_count as u64;
                 match {
-                    rest.remaining == 0u32 -> walk(pool, binder, |types|::TYPE_NONE, |types|::TYPE_NONE, rows, top, fuel - 1u64),
+                    rest.remaining == 0u32 ->
+                        walk(pool, binder, |types|::TYPE_NONE, |types|::TYPE_NONE, inline_rows, rows, spilled, row_count, top, fuel - 1u64),
                     formal_slot >= used || actual_slot >= used || formal_slot >= pool.args.length || actual_slot >= pool.args.length -> none,
                     _ -> {
                         let next_formal: u32 = |types|::pool_args_get(pool, formal_slot);
                         let next_actual: u32 = |types|::pool_args_get(pool, actual_slot);
-                        let active: @mutable [InferenceRow] = |dynamic_buffer|::as_mut_slice::<InferenceRow>(rows);
-                        active[top].pending = PendingArguments {
+                        let updated_pending: PendingArguments = PendingArguments {
                             formal: formal_slot +| 1u64,
                             actual: actual_slot +| 1u64,
                             remaining: rest.remaining - 1u32
                         };
-                        walk(pool, binder, next_formal, next_actual, rows, depth, fuel - 1u64)
+                        match $spilled {
+                            true -> {
+                                let active: @mutable [InferenceRow] = |dynamic_buffer|::as_mut_slice::<InferenceRow>(rows);
+                                active[top].pending = updated_pending;
+                            },
+                            false ->
+                                match top < inline_rows.length {
+                                    true -> {
+                                        inline_rows[top].pending = updated_pending;
+                                    },
+                                    false -> {}
+                                }
+                        };
+                        walk(pool, binder, next_formal, next_actual, inline_rows, rows, spilled, row_count, depth, fuel - 1u64)
                     }
                 }
             },
             formal > pool.count || actual > pool.count -> none,
-            already_seen(|dynamic_buffer|::as_slice::<InferenceRow>(rows), rows.length, formal, actual) ->
-                walk(pool, binder, |types|::TYPE_NONE, |types|::TYPE_NONE, rows, depth, fuel - 1u64),
-            !|dynamic_buffer|::push_in_place::<InferenceRow>(rows, InferenceRow { formal: formal, actual: actual,.. }) -> none,
+            match $spilled { true -> already_seen(|dynamic_buffer|::as_slice::<InferenceRow>(rows), rows.length, formal, actual), false -> already_seen(@$inline_rows, $row_count, formal, actual) } ->
+                walk(pool, binder, |types|::TYPE_NONE, |types|::TYPE_NONE, inline_rows, rows, spilled, row_count, depth, fuel - 1u64),
+            !push_inference_row(inline_rows, rows, spilled, row_count, InferenceRow { formal: formal, actual: actual,.. }) -> none,
             _ -> {
                 let kind: u8 = |types|::type_kind(pool, formal);
                 let formal_base: u32 = |types|::type_data_a(pool, formal);
@@ -484,6 +595,10 @@ public machine binding_with_extent(
                     && match |types|::array_length(pool, formal) {
                     |types|::FixedArrayLength::ConstParameter { symbol } -> symbol == binder,
                     _ -> false
+                };
+                let next_len: u64 = match $spilled {
+                    true -> rows.length,
+                    false -> $row_count
                 };
                 match {
                     kind == |types|::TY_KIND_GENERIC_PARAM && formal_base == binder ->
@@ -499,13 +614,12 @@ public machine binding_with_extent(
                             _ -> none
                         },
                     kind == |types|::type_kind(pool, actual) && (kind == |types|::TY_KIND_REFERENCE || kind == |types|::TY_KIND_SLICE || kind == |types|::TY_KIND_ARRAY) ->
-                        walk(pool, binder, formal_base, actual_base, rows, depth, fuel - 1u64),
-                    depth >= rows.length -> none,
+                        walk(pool, binder, formal_base, actual_base, inline_rows, rows, spilled, row_count, depth, fuel - 1u64),
+                    depth >= next_len -> none,
                     kind == |types|::TY_KIND_GENERIC_INSTANCE && kind == |types|::type_kind(pool, actual) && formal_base == actual_base -> {
                         let formal_count: u32 = |types|::type_data_c(pool, formal);
                         let actual_count: u32 = |types|::type_data_c(pool, actual);
-                        let active: @mutable [InferenceRow] = |dynamic_buffer|::as_mut_slice::<InferenceRow>(rows);
-                        active[depth].pending = PendingArguments {
+                        let new_pending: PendingArguments = PendingArguments {
                             formal: |types|::type_data_b(pool, formal) as u64,
                             actual: |types|::type_data_b(pool, actual) as u64,
                             remaining: match formal_count <= actual_count {
@@ -513,9 +627,27 @@ public machine binding_with_extent(
                                 false -> actual_count
                             }
                         };
-                        walk(pool, binder, |types|::TYPE_NONE, |types|::TYPE_NONE, rows, depth + 1u64, fuel - 1u64)
+                        match $spilled {
+                            true -> {
+                                let active: @mutable [InferenceRow] = |dynamic_buffer|::as_mut_slice::<InferenceRow>(rows);
+                                match depth < active.length {
+                                    true -> {
+                                        active[depth].pending = new_pending;
+                                    },
+                                    false -> {}
+                                };
+                            },
+                            false ->
+                                match depth < inline_rows.length {
+                                    true -> {
+                                        inline_rows[depth].pending = new_pending;
+                                    },
+                                    false -> {}
+                                }
+                        };
+                        walk(pool, binder, |types|::TYPE_NONE, |types|::TYPE_NONE, inline_rows, rows, spilled, row_count, depth + 1u64, fuel - 1u64)
                     },
-                    _ -> walk(pool, binder, |types|::TYPE_NONE, |types|::TYPE_NONE, rows, depth, fuel - 1u64)
+                    _ -> walk(pool, binder, |types|::TYPE_NONE, |types|::TYPE_NONE, inline_rows, rows, spilled, row_count, depth, fuel - 1u64)
                 }
             }
         };

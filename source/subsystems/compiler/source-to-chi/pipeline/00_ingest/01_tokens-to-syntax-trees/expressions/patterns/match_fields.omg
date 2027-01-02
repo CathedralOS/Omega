@@ -46,12 +46,44 @@ public machine pending_release(
     |dynamic_buffer|::release::<|values|::TableMatchField>(move items);
 }
 
+public const MATCH_FIELDS_RETAINED_BYTES: u64 = 65536u64;
+
 public machine pending_clear(
     pending: @mutable Pending
 )
     reaches none
 {
     pending.used = 0u64;
+}
+
+public machine pending_backing_bytes(
+    pending: @Pending
+) -> u64
+    reaches none
+{
+    |dynamic_buffer|::capacity::<|values|::TableMatchField>(@pending.items) *| size_of::<|values|::TableMatchField>()
+}
+
+public machine pending_reset_and_shrink(
+    pending: @mutable Pending
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    pending.used = 0u64;
+    |dynamic_buffer|::clear::<|values|::TableMatchField>(@mutable pending.items);
+    let cap: u64 = |dynamic_buffer|::capacity::<|values|::TableMatchField>(@pending.items);
+    match cap *| size_of::<|values|::TableMatchField>() > MATCH_FIELDS_RETAINED_BYTES {
+        false -> {},
+        true ->
+            match |dynamic_buffer|::allocate::<|values|::TableMatchField>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {},
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as empty } -> {
+                    let outlier: |dynamic_buffer|::DynamicBuffer<|values|::TableMatchField> = move pending.items;
+                    pending.items = move empty;
+                    |dynamic_buffer|::release::<|values|::TableMatchField>(move outlier);
+                }
+            }
+    };
 }
 
 public data TestField [copy] {

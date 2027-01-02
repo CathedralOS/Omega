@@ -1511,6 +1511,54 @@ public machine stack_create(
     }
 }
 
+public const TYPE_STACK_RETAINED_BYTES: u64 = 65536u64;
+
+machine reset_and_shrink_type_buf<Item [copy]>(
+    slot: @mutable |dynamic_buffer|::DynamicBuffer<Item>
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<Item>(slot);
+    let cap: u64 = |dynamic_buffer|::capacity::<Item>(@$slot);
+    match cap *| size_of::<Item>() > TYPE_STACK_RETAINED_BYTES {
+        false -> {},
+        true ->
+            match |dynamic_buffer|::allocate::<Item>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {},
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as empty } -> {
+                    let outlier: |dynamic_buffer|::DynamicBuffer<Item> = move $slot;
+                    $slot = move empty;
+                    |dynamic_buffer|::release::<Item>(move outlier);
+                }
+            }
+    };
+}
+
+public machine stack_backing_bytes(
+    stack: @Stack
+) -> u64
+    reaches none
+{
+    |arguments|::handle_list_backing_bytes(@stack.pending_arguments) +| |expr_state|::expression_stack_backing_bytes(@stack.expressions) +| (|dynamic_buffer|::capacity::<AnnotationFrame>(@stack.annotation_frames) *| size_of::<AnnotationFrame>()) +| (|dynamic_buffer|::capacity::<u32>(@stack.domain_parents) *| size_of::<u32>()) +| (|dynamic_buffer|::capacity::<TypeFrame>(@stack.frames) *| size_of::<TypeFrame>()) +| (|dynamic_buffer|::capacity::<ColdFrame>(@stack.frame_cold) *| size_of::<ColdFrame>()) +| (|dynamic_buffer|::capacity::<Probe>(@stack.probes) *| size_of::<Probe>()) +| (|dynamic_buffer|::capacity::<StaticTarget>(@stack.static_targets) *| size_of::<StaticTarget>()) +| (|dynamic_buffer|::capacity::<|expr_state|::TypeFallback>(@stack.type_fallbacks) *| size_of::<|expr_state|::TypeFallback>())
+}
+
+public machine stack_reset_and_shrink(
+    stack: @mutable Stack
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    stack.depth = 0u64;
+    |arguments|::handle_list_reset_and_shrink(@mutable stack.pending_arguments);
+    |expr_state|::expression_stack_reset_and_shrink(@mutable stack.expressions);
+    reset_and_shrink_type_buf::<AnnotationFrame>(@mutable stack.annotation_frames);
+    reset_and_shrink_type_buf::<u32>(@mutable stack.domain_parents);
+    reset_and_shrink_type_buf::<TypeFrame>(@mutable stack.frames);
+    reset_and_shrink_type_buf::<ColdFrame>(@mutable stack.frame_cold);
+    reset_and_shrink_type_buf::<Probe>(@mutable stack.probes);
+    reset_and_shrink_type_buf::<StaticTarget>(@mutable stack.static_targets);
+    reset_and_shrink_type_buf::<|expr_state|::TypeFallback>(@mutable stack.type_fallbacks);
+}
+
 public machine stack_release(
     stack: Stack
 )

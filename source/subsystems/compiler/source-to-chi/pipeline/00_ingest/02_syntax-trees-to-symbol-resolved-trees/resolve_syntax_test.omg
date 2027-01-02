@@ -6860,3 +6860,92 @@ public machine test_crypto_round_registration_twins()
     let swapped: |table_prims|::CryptoRoundResult = |table_prims|::checked_crypto_round_with_digest("simd/aes.omg", "aes_encrypt_round", @sha_digest);
     require_ok(!swapped.found && swapped.round == |table_prims|::CRYPTO_ROUND_NONE);
 }
+
+// Memory-retention and soundness twins for Stage 02 WorkStack inline fast path + >64 KiB shrink.
+public machine test_work_stack_inline_spill_and_shrink_twins()
+    satisfies ResolveSyntaxTests::run
+    crashes? Trap
+{
+    match |resolved_syntax_side_table|::resolved_syntax_side_table_create() {
+        |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_raw } -> {
+            match |table_prims|::work_stack_create() {
+                |table_prims|::WorkStackCreateOutcome::Failed { .. } -> {
+                    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved_raw);
+                    crash Trap;
+                },
+                |table_prims|::WorkStackCreateOutcome::Ok { stack as stack_raw } -> {
+                    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = move resolved_raw;
+                    mutable stack: |table_prims|::WorkStack = move stack_raw;
+                    |resolved_syntax_side_table|::init_side_table(@mutable resolved);
+
+                    // 1. Inline fast path: up to WORK_INLINE_CAPACITY items allocate 0 OS bytes.
+                    require_ok(|table_prims|::work_stack_backing_bytes(@stack) == 0u64);
+                    require_ok(!stack.items_spilled && !stack.machine_items_spilled);
+                    push_n_work_items(@mutable stack, @mutable resolved, 0u64, |table_prims|::WORK_INLINE_CAPACITY);
+                    require_ok(stack.len == |table_prims|::WORK_INLINE_CAPACITY && !stack.items_spilled);
+                    require_ok(|table_prims|::work_stack_backing_bytes(@stack) == 0u64);
+
+                    // 2. Outlier spike (>64 KiB) in both items and machine_items spills cleanly.
+                    require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<|table_prims|::WorkItem>(@mutable stack.items, 4096u64));
+                    require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<|table_prims|::MachineWorkItem>(@mutable stack.machine_items, 6000u64));
+                    stack.items_spilled = true;
+                    stack.machine_items_spilled = true;
+                    stack.machine_len = 2u64;
+                    require_ok(|table_prims|::work_stack_backing_bytes(@stack) > |table_prims|::RESOLVE_WORK_RETAINED_BYTES);
+
+                    // 3. Per-machine reset_work_stack shrinks items back to inline while preserving pending nested machines.
+                    |table_prims|::reset_work_stack(@mutable stack);
+                    require_ok(stack.len == 0u64 && !stack.items_spilled);
+                    require_ok(stack.machine_len == 2u64 && stack.machine_items_spilled);
+
+                    // 4. Full work_stack_reset_and_shrink returns both >64 KiB outliers to the OS and restores inline mode.
+                    |table_prims|::work_stack_reset_and_shrink(@mutable stack);
+                    require_ok(|table_prims|::work_stack_backing_bytes(@stack) == 0u64);
+                    require_ok(!stack.items_spilled && !stack.machine_items_spilled && stack.len == 0u64 && stack.machine_len == 0u64);
+
+                    // 5. Subsequent push after shrink uses the zero-syscall inline fast path cleanly.
+                    |table_prims|::push_work(
+                        @mutable stack,
+                        |table_prims|::WORK_EXPR,
+                        |relocation|::PageHandle { arena_index: 7u32, generation: 1u32 },
+                        1u32,
+                        @mutable resolved
+                    );
+                    require_ok(stack.len == 1u64 && !stack.items_spilled && |table_prims|::work_stack_backing_bytes(@stack) == 0u64);
+                    let view: @[|table_prims|::WorkItem] = |table_prims|::work_stack_items_slice(@stack);
+                    require_ok(view.length > 0u64 && view[0u64].handle.arena_index == 7u32);
+
+                    |table_prims|::work_stack_release(move stack);
+                    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+                }
+            };
+        }
+    };
+
+    machine push_n_work_items(
+        stack: @mutable |table_prims|::WorkStack,
+        resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        index: u64,
+        limit: u64
+    )
+        requires index <= limit && limit <= 1024u64
+        terminates by limit - index
+    {
+        match index < limit {
+            false -> {},
+            true -> {
+                |table_prims|::push_work(
+                    stack,
+                    |table_prims|::WORK_EXPR,
+                    |relocation|::PageHandle { arena_index: (index as u32) +| 1u32, generation: 1u32 },
+                    1u32,
+                    resolved
+                );
+                push_n_work_items(stack, resolved, index + 1u64, limit)
+            }
+        };
+    }
+}

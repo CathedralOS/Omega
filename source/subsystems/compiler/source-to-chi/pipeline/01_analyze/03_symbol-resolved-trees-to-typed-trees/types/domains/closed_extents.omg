@@ -185,6 +185,8 @@ public machine evaluate_bound(
     outcome
 }
 
+const INLINE_EXTENT_EVAL_SLOTS: u64 = 128u64;
+
 machine evaluate_binary(
     page: @|exprs|::ExpressionTable,
     id: u64,
@@ -200,11 +202,12 @@ machine evaluate_binary(
     reaches |virtual_memory|::OsPageMemory
     requires id > 0 && id <= |exprs|::EXPRESSION_SLOT_LIMIT
 {
-    let selected_outcome: |typed_syntax_side_table|::IndexValue = match evaluation_create(carrier_id, width, id) {
-        EvaluationCreateOutcome::Failed -> |typed_syntax_side_table|::IndexValue::Unknown,
-        EvaluationCreateOutcome::Ok { work as work_init } -> {
-            mutable work: Evaluation = move work_init;
-            let outcome: |typed_syntax_side_table|::IndexValue = run_eval_work(
+    let selected_outcome: |typed_syntax_side_table|::IndexValue = match id <= INLINE_EXTENT_EVAL_SLOTS {
+        true -> {
+            mutable landed_inline: [bool8; INLINE_EXTENT_EVAL_SLOTS];
+            mutable needed_inline: [bool8; INLINE_EXTENT_EVAL_SLOTS];
+            mutable values_inline: [u64; INLINE_EXTENT_EVAL_SLOTS];
+            run_eval_slices(
                 page,
                 generation,
                 id,
@@ -215,15 +218,37 @@ machine evaluate_binary(
                 kinds,
                 carriers,
                 values,
-                @mutable work
-            );
-            evaluation_release(move work);
-            outcome
-        }
+                @mutable landed_inline[..id],
+                @mutable needed_inline[..id],
+                @mutable values_inline[..id]
+            )
+        },
+        false ->
+            match evaluation_create(carrier_id, width, id) {
+                EvaluationCreateOutcome::Failed -> |typed_syntax_side_table|::IndexValue::Unknown,
+                EvaluationCreateOutcome::Ok { work as work_init } -> {
+                    mutable work: Evaluation = move work_init;
+                    let outcome: |typed_syntax_side_table|::IndexValue = run_eval_work(
+                        page,
+                        generation,
+                        id,
+                        types,
+                        carrier_id,
+                        width,
+                        bindings,
+                        kinds,
+                        carriers,
+                        values,
+                        @mutable work
+                    );
+                    evaluation_release(move work);
+                    outcome
+                }
+            }
     };
     selected_outcome
 
-    machine run_eval_work(
+    machine run_eval_slices(
         page: @|exprs|::ExpressionTable,
         generation: u32,
         id: u64,
@@ -234,13 +259,12 @@ machine evaluate_binary(
         kinds: @[u8],
         carriers: @[u32],
         values: @[|typed_syntax_side_table|::IndexValue],
-        work: @mutable Evaluation
+        landed_s: @mutable [bool8],
+        needed_s: @mutable [bool8],
+        values_s: @mutable [u64]
     ) -> |typed_syntax_side_table|::IndexValue
         requires id > 0 && id <= |exprs|::EXPRESSION_SLOT_LIMIT
     {
-        let landed_s: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable work.landed);
-        let needed_s: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable work.needed);
-        let values_s: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable work.values);
         let outcome: |typed_syntax_side_table|::IndexValue = match id <= landed_s.length && id <= needed_s.length && id <= values_s.length {
             false -> |typed_syntax_side_table|::IndexValue::Unknown,
             true -> {
@@ -260,6 +284,27 @@ machine evaluate_binary(
             }
         };
         outcome
+    }
+
+    machine run_eval_work(
+        page: @|exprs|::ExpressionTable,
+        generation: u32,
+        id: u64,
+        types: @mutable [u32],
+        carrier_id: u32,
+        width: u32,
+        bindings: @[u32],
+        kinds: @[u8],
+        carriers: @[u32],
+        values: @[|typed_syntax_side_table|::IndexValue],
+        work: @mutable Evaluation
+    ) -> |typed_syntax_side_table|::IndexValue
+        requires id > 0 && id <= |exprs|::EXPRESSION_SLOT_LIMIT
+    {
+        let landed_s: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable work.landed);
+        let needed_s: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable work.needed);
+        let values_s: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable work.values);
+        run_eval_slices(page, generation, id, types, carrier_id, width, bindings, kinds, carriers, values, landed_s, needed_s, values_s)
     }
 }
 

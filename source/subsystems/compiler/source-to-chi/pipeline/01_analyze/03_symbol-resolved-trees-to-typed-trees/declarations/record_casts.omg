@@ -694,6 +694,9 @@ public machine account_field(
     outcome
 }
 
+const INLINE_RECORD_CAST_SITES: u64 = 32u64;
+const INLINE_RECORD_CAST_DOMAINS: u64 = 64u64;
+
 machine run_account(
     source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
@@ -711,53 +714,145 @@ machine run_account(
     reaches |virtual_memory|::OsPageMemory
     requires count > 0u64 && domains > 0u64 && domains <= resolved.domains.length
 {
-    let outcome: bool8 = match |dynamic_buffer|::allocate::<|accounting|::CastSite>(count) {
-        |dynamic_buffer|::CreateOutcome::Failed -> false,
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as sites_init } -> {
-            match |dynamic_buffer|::allocate::<bool8>(domains) {
-                |dynamic_buffer|::CreateOutcome::Failed -> {
-                    |dynamic_buffer|::release::<|accounting|::CastSite>(move sites_init);
-                    false
-                },
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as seen_init } -> {
+    let outcome: bool8 = match count <= INLINE_RECORD_CAST_SITES && domains <= INLINE_RECORD_CAST_DOMAINS {
+        true -> {
+            mutable sites_inline: [|accounting|::CastSite; INLINE_RECORD_CAST_SITES];
+            mutable seen_inline: [bool8; INLINE_RECORD_CAST_DOMAINS];
+            mutable result_inline: [bool8; INLINE_RECORD_CAST_DOMAINS];
+            run_account_slices(
+                source,
+                tables,
+                resolved,
+                destination_id,
+                carrier,
+                outer,
+                base,
+                typed,
+                first,
+                count,
+                expected_single_handle,
+                domains,
+                @mutable sites_inline[..count],
+                @mutable seen_inline[..domains],
+                @mutable result_inline[..domains]
+            )
+        },
+        false ->
+            match |dynamic_buffer|::allocate::<|accounting|::CastSite>(count) {
+                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as sites_init } -> {
                     match |dynamic_buffer|::allocate::<bool8>(domains) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
-                            |dynamic_buffer|::release::<bool8>(move seen_init);
                             |dynamic_buffer|::release::<|accounting|::CastSite>(move sites_init);
                             false
                         },
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as result_init } -> {
-                            mutable sites_buf: |dynamic_buffer|::DynamicBuffer<|accounting|::CastSite> = move sites_init;
-                            mutable seen_buf: |dynamic_buffer|::DynamicBuffer<bool8> = move seen_init;
-                            mutable result_buf: |dynamic_buffer|::DynamicBuffer<bool8> = move result_init;
-                            let ok: bool8 = run_account_buffers(
-                                source,
-                                tables,
-                                resolved,
-                                destination_id,
-                                carrier,
-                                outer,
-                                base,
-                                typed,
-                                first,
-                                count,
-                                expected_single_handle,
-                                domains,
-                                @mutable sites_buf,
-                                @mutable seen_buf,
-                                @mutable result_buf
-                            );
-                            |dynamic_buffer|::release::<bool8>(move result_buf);
-                            |dynamic_buffer|::release::<bool8>(move seen_buf);
-                            |dynamic_buffer|::release::<|accounting|::CastSite>(move sites_buf);
-                            ok
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as seen_init } -> {
+                            match |dynamic_buffer|::allocate::<bool8>(domains) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<bool8>(move seen_init);
+                                    |dynamic_buffer|::release::<|accounting|::CastSite>(move sites_init);
+                                    false
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as result_init } -> {
+                                    mutable sites_buf: |dynamic_buffer|::DynamicBuffer<|accounting|::CastSite> = move sites_init;
+                                    mutable seen_buf: |dynamic_buffer|::DynamicBuffer<bool8> = move seen_init;
+                                    mutable result_buf: |dynamic_buffer|::DynamicBuffer<bool8> = move result_init;
+                                    let ok: bool8 = run_account_buffers(
+                                        source,
+                                        tables,
+                                        resolved,
+                                        destination_id,
+                                        carrier,
+                                        outer,
+                                        base,
+                                        typed,
+                                        first,
+                                        count,
+                                        expected_single_handle,
+                                        domains,
+                                        @mutable sites_buf,
+                                        @mutable seen_buf,
+                                        @mutable result_buf
+                                    );
+                                    |dynamic_buffer|::release::<bool8>(move result_buf);
+                                    |dynamic_buffer|::release::<bool8>(move seen_buf);
+                                    |dynamic_buffer|::release::<|accounting|::CastSite>(move sites_buf);
+                                    ok
+                                }
+                            }
                         }
                     }
                 }
             }
-        }
     };
     outcome
+
+    machine run_account_slices(
+        source: @|spelling_pool|::StringPool,
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        destination_id: u64,
+        carrier: u32,
+        outer: |spans|::PageHandle,
+        base: |spans|::PageHandle,
+        typed: @mutable |types|::TypedSyntaxSideTable,
+        first: u64,
+        count: u64,
+        expected_single_handle: u32,
+        domains: u64,
+        sites: @mutable [|accounting|::CastSite],
+        seen: @mutable [bool8],
+        result: @mutable [bool8]
+    ) -> bool8
+        requires count > 0u64
+            && count <= sites.length
+            && domains > 0u64
+            && domains <= seen.length
+            && domains <= result.length
+            && domains <= resolved.domains.length
+    {
+        let outcome: bool8 = match !collect(source, tables, resolved, carrier, outer, base, typed, @mutable sites[..count], count) {
+            true -> false,
+            false -> {
+                let carried: [bool8; 0] = [];
+                let plan: |accounting|::CastAccountResult = |accounting|::account_domain_cast_run(
+                    @carried[..],
+                    @sites[..count],
+                    @mutable seen[..domains],
+                    @mutable result[..domains]
+                );
+                let matched: bool8 = match {
+                    plan.status != 0u8 || plan.result_count != count -> false,
+                    expected_single_handle != 0u32 -> matches_single_destination(expected_single_handle, @mutable result[..domains]),
+                    first == 0u64 -> false,
+                    _ ->
+                        matches_destination(
+                            source,
+                            @tables.type_references,
+                            resolved,
+                            destination_id,
+                            carrier,
+                            first - 1u64,
+                            count,
+                            count,
+                            typed,
+                            @mutable result[..domains]
+                        )
+                };
+                match matched {
+                    false -> false,
+                    true -> {
+                        let dom_view: @[|symbols|::MembershipDomain] = |symbols|::domains_slice(resolved);
+                        match domains <= dom_view.length {
+                            true -> publish(@tables.expressions, @sites[..count], @dom_view[..domains], carrier, typed, 0u64),
+                            false -> false
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
 
     machine run_account_buffers(
         source: @|spelling_pool|::StringPool,
@@ -791,46 +886,23 @@ machine run_account(
                                 let sites: @mutable [|accounting|::CastSite] = |dynamic_buffer|::as_mut_slice::<|accounting|::CastSite>(sites_buf);
                                 let seen: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(seen_buf);
                                 let result: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(result_buf);
-                                match !collect(source, tables, resolved, carrier, outer, base, typed, @mutable sites[..count], count) {
-                                    true -> false,
-                                    false -> {
-                                        let carried: [bool8; 0] = [];
-                                        let plan: |accounting|::CastAccountResult = |accounting|::account_domain_cast_run(
-                                            @carried[..],
-                                            @sites[..count],
-                                            @mutable seen[..domains],
-                                            @mutable result[..domains]
-                                        );
-                                        let matched: bool8 = match {
-                                            plan.status != 0u8 || plan.result_count != count -> false,
-                                            expected_single_handle != 0u32 -> matches_single_destination(expected_single_handle, @mutable result[..domains]),
-                                            first == 0u64 -> false,
-                                            _ ->
-                                                matches_destination(
-                                                    source,
-                                                    @tables.type_references,
-                                                    resolved,
-                                                    destination_id,
-                                                    carrier,
-                                                    first - 1u64,
-                                                    count,
-                                                    count,
-                                                    typed,
-                                                    @mutable result[..domains]
-                                                )
-                                        };
-                                        match matched {
-                                            false -> false,
-                                            true -> {
-                                                let dom_view: @[|symbols|::MembershipDomain] = |symbols|::domains_slice(resolved);
-                                                match domains <= dom_view.length {
-                                                    true -> publish(@tables.expressions, @sites[..count], @dom_view[..domains], carrier, typed, 0u64),
-                                                    false -> false
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                                run_account_slices(
+                                    source,
+                                    tables,
+                                    resolved,
+                                    destination_id,
+                                    carrier,
+                                    outer,
+                                    base,
+                                    typed,
+                                    first,
+                                    count,
+                                    expected_single_handle,
+                                    domains,
+                                    sites,
+                                    seen,
+                                    result
+                                )
                             }
                         }
                     }

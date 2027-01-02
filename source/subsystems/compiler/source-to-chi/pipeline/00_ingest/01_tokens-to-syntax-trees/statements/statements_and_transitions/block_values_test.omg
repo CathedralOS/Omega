@@ -295,3 +295,38 @@ public machine test_type_reference_pages_grow_during_parsing(
     check(workspace.tables.type_references.used >= 2u64 && workspace.tables.type_references.names.length >= 2u64);
     check(workspace.tables.type_references.argument_count >= 1u64 && workspace.tables.type_references.arguments.length >= 1u64);
 }
+
+public machine test_sequence_scratch_shrink_and_compound_stack_fast_path(
+    workspace: @mutable Workspace
+)
+    satisfies ParserTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // Positive twin: compound assignment parses through the stack fast path without OS allocation.
+    check(parse(workspace, "count += 1; }") in |sequence|::Result::Parsed);
+    // Negative twin: malformed compound assignment fails closed.
+    check(parse(workspace, "count += ; }") in |sequence|::Result::Refused);
+
+    // Retention twin: an outlier spike (>64 KiB) in SequenceStack::blocks is shrunk back to 0 bytes.
+    match |sequence|::sequence_stack_create() {
+        |sequence|::SequenceStackCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sequence|::SequenceStackCreateOutcome::Ok { stack as stack_raw } -> {
+            mutable stack: |sequence|::SequenceStack = move stack_raw;
+            check(|sequence|::sequence_stack_backing_bytes(@stack) == 0u64);
+            check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|sequence|::Block>(@mutable stack.blocks, 2048u64));
+            check(|sequence|::sequence_stack_backing_bytes(@stack) > |sequence|::SEQUENCE_STACK_RETAINED_BYTES);
+            |sequence|::sequence_stack_reset_and_shrink(@mutable stack);
+            check(|sequence|::sequence_stack_backing_bytes(@stack) == 0u64);
+
+            // Reusing the shrunk stack still parses statements cleanly.
+            let source: @[u8] = "count += 1; }";
+            let cursor: |input|::ParserCursor = prepare(workspace, source);
+            check(|sequence|::parse_statements_reusing(source, @workspace.stream, cursor, 1u32, true, @mutable workspace.tables, @mutable stack) in |sequence|::Result::Parsed);
+            check(|sequence|::sequence_stack_backing_bytes(@stack) <= |sequence|::SEQUENCE_STACK_RETAINED_BYTES);
+            |sequence|::sequence_stack_release(move stack);
+        }
+    };
+}

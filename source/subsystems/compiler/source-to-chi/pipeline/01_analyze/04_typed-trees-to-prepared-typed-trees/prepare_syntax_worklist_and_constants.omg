@@ -584,24 +584,36 @@ data StaticConstWalkItem [copy] {
     depth: u64;
 }
 
-machine read_static_walk_item(
-    stack: @|dynamic_buffer|::DynamicBuffer<StaticConstWalkItem>,
-    index: u64
-) -> StaticConstWalkItem
-    requires index < stack.length
-{
-    let items: @[StaticConstWalkItem] = |dynamic_buffer|::as_slice::<StaticConstWalkItem>(stack);
-    items[index]
+const INLINE_STATIC_WALK_CAPACITY: u64 = 32u64;
+
+data StaticConstWalkStack [linear] {
+    inline_items: [StaticConstWalkItem; INLINE_STATIC_WALK_CAPACITY];
+    overflow: |dynamic_buffer|::DynamicBuffer<StaticConstWalkItem>;
+    length: u64;
 }
 
 machine pop_static_walk_item(
-    stack: @mutable |dynamic_buffer|::DynamicBuffer<StaticConstWalkItem>
+    stack: @mutable StaticConstWalkStack
 ) -> StaticConstWalkItem
     requires stack.length > 0u64
 {
     let next_length: u64 = stack.length - 1u64;
-    let item: StaticConstWalkItem = read_static_walk_item(stack, next_length);
-    |dynamic_buffer|::truncate::<StaticConstWalkItem>(stack, next_length);
+    let item: StaticConstWalkItem = match next_length < INLINE_STATIC_WALK_CAPACITY {
+        true -> stack.inline_items[next_length],
+        false -> {
+            let overflow_len: u64 = stack.overflow.length;
+            match overflow_len > 0u64 {
+                true -> {
+                    let top_idx: u64 = overflow_len - 1u64;
+                    let value: StaticConstWalkItem = |dynamic_buffer|::as_slice::<StaticConstWalkItem>(@stack.overflow)[top_idx];
+                    |dynamic_buffer|::truncate::<StaticConstWalkItem>(@mutable stack.overflow, top_idx);
+                    value
+                },
+                false -> StaticConstWalkItem { .. }
+            }
+        }
+    };
+    stack.length = next_length;
     item
 }
 
@@ -626,15 +638,25 @@ machine next_expected_generation(
 }
 
 machine push_static_walk_item(
-    stack: @mutable |dynamic_buffer|::DynamicBuffer<StaticConstWalkItem>,
+    stack: @mutable StaticConstWalkStack,
     item: StaticConstWalkItem,
     prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    match |dynamic_buffer|::push_in_place::<StaticConstWalkItem>(stack, item) {
-        true -> {},
-        false -> |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_CAPACITY, 0u64, 0u64, 0u32)
+    let pos: u64 = stack.length;
+    match pos < INLINE_STATIC_WALK_CAPACITY {
+        true -> {
+            stack.inline_items[pos] = item;
+            stack.length = pos + 1u64;
+        },
+        false ->
+            match pos < 18446744073709551615u64 && |dynamic_buffer|::push_in_place::<StaticConstWalkItem>(@mutable stack.overflow, item) {
+                true -> {
+                    stack.length = pos + 1u64;
+                },
+                false -> |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_CAPACITY, 0u64, 0u64, 0u32)
+            }
     };
 }
 
@@ -658,7 +680,11 @@ machine push_nested_static_const_expressions(
                 |dynamic_buffer|::CreateOutcome::Failed ->
                     |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_CAPACITY, 0u64, 0u64, 0u32),
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as stack_raw } -> {
-                    mutable stack: |dynamic_buffer|::DynamicBuffer<StaticConstWalkItem> = move stack_raw;
+                    mutable stack: StaticConstWalkStack = StaticConstWalkStack {
+                        inline_items: zero_value::<[StaticConstWalkItem; INLINE_STATIC_WALK_CAPACITY]>(),
+                        overflow: move stack_raw,
+                        length: 0u64
+                    };
                     let depth_limit: u64 = tables.type_references.nodes.length +| tables.expressions.static_arguments.length +| 1u64;
                     let step_budget: u64 = depth_limit *| 4u64;
                     let seed_generation: u32 = next_expected_generation(initial_handle.generation, initial_expected_generation);
@@ -673,14 +699,15 @@ machine push_nested_static_const_expressions(
                         prepared
                     );
                     drain_walk(tables, @mutable stack, depth_limit, step_budget, prepared);
-                    |dynamic_buffer|::release::<StaticConstWalkItem>(move stack);
+                    let { inline_items as _, overflow as overflow_rel, length as _ } = move stack;
+                    |dynamic_buffer|::release::<StaticConstWalkItem>(move overflow_rel);
                 }
             }
         }
     };
 
     machine push_argument_span(
-        stack: @mutable |dynamic_buffer|::DynamicBuffer<StaticConstWalkItem>,
+        stack: @mutable StaticConstWalkStack,
         base_slot: u64,
         remaining: u64,
         span_generation: u32,
@@ -713,7 +740,7 @@ machine push_nested_static_const_expressions(
 
     machine drain_walk(
         tables: @|trees|::SyntaxTreeTables,
-        stack: @mutable |dynamic_buffer|::DynamicBuffer<StaticConstWalkItem>,
+        stack: @mutable StaticConstWalkStack,
         depth_limit: u64,
         remaining_steps: u64,
         prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable

@@ -42,12 +42,44 @@ public machine pending_release(
     |dynamic_buffer|::release::<|uses|::Occurrence>(move rows);
 }
 
+public const QUALIFIER_PENDING_RETAINED_BYTES: u64 = 65536u64;
+
 public machine pending_clear(
     pending: @mutable Pending
 )
     reaches none
 {
     pending.count = 0u64;
+}
+
+public machine pending_backing_bytes(
+    pending: @Pending
+) -> u64
+    reaches none
+{
+    |dynamic_buffer|::capacity::<|uses|::Occurrence>(@pending.rows) *| size_of::<|uses|::Occurrence>()
+}
+
+public machine pending_reset_and_shrink(
+    pending: @mutable Pending
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    pending.count = 0u64;
+    |dynamic_buffer|::clear::<|uses|::Occurrence>(@mutable pending.rows);
+    let cap: u64 = |dynamic_buffer|::capacity::<|uses|::Occurrence>(@pending.rows);
+    match cap *| size_of::<|uses|::Occurrence>() > QUALIFIER_PENDING_RETAINED_BYTES {
+        false -> {},
+        true ->
+            match |dynamic_buffer|::allocate::<|uses|::Occurrence>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {},
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as empty } -> {
+                    let outlier: |dynamic_buffer|::DynamicBuffer<|uses|::Occurrence> = move pending.rows;
+                    pending.rows = move empty;
+                    |dynamic_buffer|::release::<|uses|::Occurrence>(move outlier);
+                }
+            }
+    };
 }
 
 machine ensure_pending_row_slot(

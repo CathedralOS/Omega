@@ -60,6 +60,8 @@ public machine handle_list_create(
     outcome
 }
 
+public const HANDLE_LIST_RETAINED_BYTES: u64 = 65536u64;
+
 public machine handle_list_release(
     handles: HandleList
 )
@@ -67,6 +69,36 @@ public machine handle_list_release(
 {
     let { arguments, argument_count as _ } = move handles;
     |dynamic_buffer|::release::<|spans|::PageHandle>(move arguments);
+}
+
+public machine handle_list_backing_bytes(
+    handles: @HandleList
+) -> u64
+    reaches none
+{
+    |dynamic_buffer|::capacity::<|spans|::PageHandle>(@handles.arguments) *| size_of::<|spans|::PageHandle>()
+}
+
+public machine handle_list_reset_and_shrink(
+    handles: @mutable HandleList
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    handles.argument_count = 0u64;
+    |dynamic_buffer|::clear::<|spans|::PageHandle>(@mutable handles.arguments);
+    let cap: u64 = |dynamic_buffer|::capacity::<|spans|::PageHandle>(@handles.arguments);
+    match cap *| size_of::<|spans|::PageHandle>() > HANDLE_LIST_RETAINED_BYTES {
+        false -> {},
+        true ->
+            match |dynamic_buffer|::allocate::<|spans|::PageHandle>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {},
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as empty } -> {
+                    let outlier: |dynamic_buffer|::DynamicBuffer<|spans|::PageHandle> = move handles.arguments;
+                    handles.arguments = move empty;
+                    |dynamic_buffer|::release::<|spans|::PageHandle>(move outlier);
+                }
+            }
+    };
 }
 
 public machine arguments_slice(
