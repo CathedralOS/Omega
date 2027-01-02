@@ -1,0 +1,633 @@
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sym_arena;
+use {lowered_program_names}/values/values.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use symbolic_adapter.omg;
+
+public trait SymbolicAdapterTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool8
+)
+    reaches none
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine intern_u64_int_type(
+    arena: @mutable |sym_arena|::SymbolicPropArena
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |sym_arena|::symbolic_arena_intern_int_type(
+        arena,
+        |sym_arena|::IntTypeRow {
+            carrier: |values|::INT_CARRIER_FIXED,
+            sign: |values|::SYMBOLIC_INT_SIGN_UNSIGNED,
+            bits: 64u16
+        }
+    )
+}
+
+machine intern_u64_scalar_type(
+    arena: @mutable |sym_arena|::SymbolicPropArena
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |sym_arena|::symbolic_arena_intern_scalar_type(
+        arena,
+        |sym_arena|::ScalarTypeRow {
+            kind: |values|::SCALAR_TYPE_INTEGER,
+            int_carrier: |values|::INT_CARRIER_FIXED,
+            int_sign: |values|::SYMBOLIC_INT_SIGN_UNSIGNED,
+            float_format: 0u8,
+            int_bits: 64u16,
+            callable_contract_id: 0u64
+        }
+    )
+}
+
+// Positive + fail-closed negative twins for binary-search midpoint overflow:
+// `low + (high - low) / 2 <= u64::MAX` via `MATH_KIND_ADD(EMBED(low), EMBED(quotient)) <= u64::MAX`.
+// Negative twin: divisor `0` or unrelated difference `other - low` must fail closed.
+machine test_remaining_capacity_midpoint_quotient_twins()
+    satisfies SymbolicAdapterTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sym_arena|::symbolic_arena_create() {
+        |sym_arena|::SymbolicPropArenaCreateOutcome::Failed -> require_ok(false),
+        |sym_arena|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } -> {
+            mutable arena: |sym_arena|::SymbolicPropArena = move arena_init;
+            let u64_int: u32 = intern_u64_int_type(@mutable arena);
+            let u64_scalar: u32 = intern_u64_scalar_type(@mutable arena);
+
+            let low_term: u32 = |sym_arena|::symbolic_arena_intern_scalar_value(@mutable arena, 10u32, u64_scalar);
+            let high_term: u32 = |sym_arena|::symbolic_arena_intern_scalar_value(@mutable arena, 11u32, u64_scalar);
+            let gap_term: u32 = |sym_arena|::symbolic_arena_intern_scalar_value(@mutable arena, 12u32, u64_scalar);
+            let quotient_term: u32 = |sym_arena|::symbolic_arena_intern_scalar_value(@mutable arena, 13u32, u64_scalar);
+            let bad_quotient_term: u32 = |sym_arena|::symbolic_arena_intern_scalar_value(@mutable arena, 14u32, u64_scalar);
+            let other_term: u32 = |sym_arena|::symbolic_arena_intern_scalar_value(@mutable arena, 15u32, u64_scalar);
+            let lit_two: u32 = |sym_arena|::symbolic_arena_intern_scalar_int(@mutable arena, u64_int, 2u64, false);
+            let lit_zero: u32 = |sym_arena|::symbolic_arena_intern_scalar_int(@mutable arena, u64_int, 0u64, false);
+
+            let diff_expr: u32 = |sym_arena|::symbolic_arena_intern_scalar_binary(
+                @mutable arena,
+                |scalar_terms|::SCALAR_KIND_EXACT_SUBTRACT,
+                high_term,
+                low_term,
+                u64_int
+            );
+            let div_expr: u32 = |sym_arena|::symbolic_arena_intern_scalar_binary(
+                @mutable arena,
+                |scalar_terms|::SCALAR_KIND_EXACT_DIVIDE,
+                gap_term,
+                lit_two,
+                u64_int
+            );
+            let bad_div_expr: u32 = |sym_arena|::symbolic_arena_intern_scalar_binary(
+                @mutable arena,
+                |scalar_terms|::SCALAR_KIND_EXACT_DIVIDE,
+                gap_term,
+                lit_zero,
+                u64_int
+            );
+
+            let ax_gap: u32 = |sym_arena|::symbolic_arena_intern_scalar_relation(@mutable arena, |sym_arena|::PROP_NODE_EQUAL, gap_term, diff_expr);
+            let ax_div: u32 = |sym_arena|::symbolic_arena_intern_scalar_relation(@mutable arena, |sym_arena|::PROP_NODE_EQUAL, quotient_term, div_expr);
+            let ax_bad_div: u32 = |sym_arena|::symbolic_arena_intern_scalar_relation(
+                @mutable arena,
+                |sym_arena|::PROP_NODE_EQUAL,
+                bad_quotient_term,
+                bad_div_expr
+            );
+
+            let u64_max_math: u32 = |sym_arena|::symbolic_arena_intern_math_literal_inline(@mutable arena, 18446744073709551615u64, false);
+            let embed_low: u32 = |sym_arena|::symbolic_arena_intern_math_embed(@mutable arena, low_term);
+            let embed_quotient: u32 = |sym_arena|::symbolic_arena_intern_math_embed(@mutable arena, quotient_term);
+            let embed_bad_quotient: u32 = |sym_arena|::symbolic_arena_intern_math_embed(@mutable arena, bad_quotient_term);
+            let embed_other: u32 = |sym_arena|::symbolic_arena_intern_math_embed(@mutable arena, other_term);
+
+            let goal_sum_ok: u32 = |sym_arena|::symbolic_arena_intern_math_binary(@mutable arena, |scalar_terms|::MATH_KIND_ADD, embed_low, embed_quotient);
+            let goal_ok: u32 = |sym_arena|::symbolic_arena_intern_math_relation(
+                @mutable arena,
+                |sym_arena|::PROP_NODE_MATH_LESS_OR_EQUAL,
+                goal_sum_ok,
+                u64_max_math
+            );
+
+            let goal_sum_zero_div: u32 = |sym_arena|::symbolic_arena_intern_math_binary(
+                @mutable arena,
+                |scalar_terms|::MATH_KIND_ADD,
+                embed_low,
+                embed_bad_quotient
+            );
+            let goal_zero_div: u32 = |sym_arena|::symbolic_arena_intern_math_relation(
+                @mutable arena,
+                |sym_arena|::PROP_NODE_MATH_LESS_OR_EQUAL,
+                goal_sum_zero_div,
+                u64_max_math
+            );
+
+            let goal_sum_other: u32 = |sym_arena|::symbolic_arena_intern_math_binary(@mutable arena, |scalar_terms|::MATH_KIND_ADD, embed_low, embed_other);
+            let goal_other: u32 = |sym_arena|::symbolic_arena_intern_math_relation(
+                @mutable arena,
+                |sym_arena|::PROP_NODE_MATH_LESS_OR_EQUAL,
+                goal_sum_other,
+                u64_max_math
+            );
+
+            let empty_assumptions: [u32; 0] = [];
+            let axioms: [u32; 3] = [ax_gap, ax_div, ax_bad_div];
+            require_ok(|symbolic_adapter|::symbolic_prove_ranges_goal(@arena, goal_ok, @empty_assumptions[..], @axioms[..]));
+            require_ok(!|symbolic_adapter|::symbolic_prove_ranges_goal(@arena, goal_zero_div, @empty_assumptions[..], @axioms[..]));
+            require_ok(!|symbolic_adapter|::symbolic_prove_ranges_goal(@arena, goal_other, @empty_assumptions[..], @axioms[..]));
+            |sym_arena|::symbolic_arena_release(move arena);
+        }
+    };
+}
+
+// Positive + fail-closed negative twins for interior-sum `+ 1` overflow with 2-hop transitivity:
+// Given `ip_open < ip_close` and `ip_close <= trace_len - event_offset`,
+// `(event_offset + ip_open) + 1 <= u64::MAX` is proved; replacing `<` with `<=` fails closed.
+machine test_remaining_capacity_interior_plus_one_twins()
+    satisfies SymbolicAdapterTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sym_arena|::symbolic_arena_create() {
+        |sym_arena|::SymbolicPropArenaCreateOutcome::Failed -> require_ok(false),
+        |sym_arena|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } -> {
+            mutable arena: |sym_arena|::SymbolicPropArena = move arena_init;
+            let u64_int: u32 = intern_u64_int_type(@mutable arena);
+            let u64_scalar: u32 = intern_u64_scalar_type(@mutable arena);
+
+            let event_offset: u32 = |sym_arena|::symbolic_arena_intern_scalar_value(@mutable arena, 20u32, u64_scalar);
+            let ip_open: u32 = |sym_arena|::symbolic_arena_intern_scalar_value(@mutable arena, 21u32, u64_scalar);
+            let ip_close: u32 = |sym_arena|::symbolic_arena_intern_scalar_value(@mutable arena, 22u32, u64_scalar);
+            let gap_term: u32 = |sym_arena|::symbolic_arena_intern_scalar_value(@mutable arena, 23u32, u64_scalar);
+            let partial_sum: u32 = |sym_arena|::symbolic_arena_intern_scalar_value(@mutable arena, 24u32, u64_scalar);
+            let empty_segs: [|sym_arena|::PathSegmentRow; 0] = [];
+            let trace_len: u32 = |sym_arena|::symbolic_arena_intern_scalar_field_or_extent(
+                @mutable arena,
+                |scalar_terms|::SCALAR_KIND_VIEW_EXTENT,
+                |scalar_terms|::PLACE_VERSION_CURRENT,
+                0u8,
+                500u64,
+                u64_int,
+                @empty_segs[..]
+            );
+            let lit_one: u32 = |sym_arena|::symbolic_arena_intern_scalar_int(@mutable arena, u64_int, 1u64, false);
+
+            let diff_expr: u32 = |sym_arena|::symbolic_arena_intern_scalar_binary(
+                @mutable arena,
+                |scalar_terms|::SCALAR_KIND_EXACT_SUBTRACT,
+                trace_len,
+                event_offset,
+                u64_int
+            );
+            let sum_expr: u32 = |sym_arena|::symbolic_arena_intern_scalar_binary(
+                @mutable arena,
+                |scalar_terms|::SCALAR_KIND_EXACT_ADD,
+                event_offset,
+                ip_open,
+                u64_int
+            );
+
+            let ax_gap: u32 = |sym_arena|::symbolic_arena_intern_scalar_relation(@mutable arena, |sym_arena|::PROP_NODE_EQUAL, gap_term, diff_expr);
+            let ax_sum: u32 = |sym_arena|::symbolic_arena_intern_scalar_relation(@mutable arena, |sym_arena|::PROP_NODE_EQUAL, partial_sum, sum_expr);
+            let assump_lt: u32 = |sym_arena|::symbolic_arena_intern_scalar_relation(@mutable arena, |sym_arena|::PROP_NODE_LESS_THAN, ip_open, ip_close);
+            let assump_le_weak: u32 = |sym_arena|::symbolic_arena_intern_scalar_relation(
+                @mutable arena,
+                |sym_arena|::PROP_NODE_LESS_OR_EQUAL,
+                ip_open,
+                ip_close
+            );
+            let assump_close_le_gap: u32 = |sym_arena|::symbolic_arena_intern_scalar_relation(
+                @mutable arena,
+                |sym_arena|::PROP_NODE_LESS_OR_EQUAL,
+                ip_close,
+                gap_term
+            );
+
+            let u64_max_math: u32 = |sym_arena|::symbolic_arena_intern_math_literal_inline(@mutable arena, 18446744073709551615u64, false);
+            let embed_partial: u32 = |sym_arena|::symbolic_arena_intern_math_embed(@mutable arena, partial_sum);
+            let embed_one: u32 = |sym_arena|::symbolic_arena_intern_math_embed(@mutable arena, lit_one);
+            let goal_sum: u32 = |sym_arena|::symbolic_arena_intern_math_binary(@mutable arena, |scalar_terms|::MATH_KIND_ADD, embed_partial, embed_one);
+            let goal: u32 = |sym_arena|::symbolic_arena_intern_math_relation(@mutable arena, |sym_arena|::PROP_NODE_MATH_LESS_OR_EQUAL, goal_sum, u64_max_math);
+
+            let axioms: [u32; 2] = [ax_gap, ax_sum];
+            let good_assumptions: [u32; 2] = [assump_lt, assump_close_le_gap];
+            let weak_assumptions: [u32; 2] = [assump_le_weak, assump_close_le_gap];
+            require_ok(|symbolic_adapter|::symbolic_prove_ranges_goal(@arena, goal, @good_assumptions[..], @axioms[..]));
+            require_ok(!|symbolic_adapter|::symbolic_prove_ranges_goal(@arena, goal, @weak_assumptions[..], @axioms[..]));
+            |sym_arena|::symbolic_arena_release(move arena);
+        }
+    };
+}
+
+// Positive + fail-closed negative twins for `SCALAR_KIND_VIEW_EXTENT` and
+// `SCALAR_KIND_INTEGER_FIELD` atoms in linear arithmetic proving.
+machine test_linear_view_extent_and_integer_field_atoms_twins()
+    satisfies SymbolicAdapterTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sym_arena|::symbolic_arena_create() {
+        |sym_arena|::SymbolicPropArenaCreateOutcome::Failed -> require_ok(false),
+        |sym_arena|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } -> {
+            mutable arena: |sym_arena|::SymbolicPropArena = move arena_init;
+            let u64_int: u32 = intern_u64_int_type(@mutable arena);
+            let u64_scalar: u32 = intern_u64_scalar_type(@mutable arena);
+
+            // 1. View extent: `position < text.length - 2` => `position + 3 <= text.length`,
+            //    while `position + 4 <= text.length` must fail closed.
+            let position_term: u32 = |sym_arena|::symbolic_arena_intern_scalar_value(@mutable arena, 30u32, u64_scalar);
+            let empty_segs: [|sym_arena|::PathSegmentRow; 0] = [];
+            let text_len: u32 = |sym_arena|::symbolic_arena_intern_scalar_field_or_extent(
+                @mutable arena,
+                |scalar_terms|::SCALAR_KIND_VIEW_EXTENT,
+                |scalar_terms|::PLACE_VERSION_CURRENT,
+                0u8,
+                600u64,
+                u64_int,
+                @empty_segs[..]
+            );
+            let lit_two: u32 = |sym_arena|::symbolic_arena_intern_scalar_int(@mutable arena, u64_int, 2u64, false);
+            let lit_three: u32 = |sym_arena|::symbolic_arena_intern_scalar_int(@mutable arena, u64_int, 3u64, false);
+            let lit_four: u32 = |sym_arena|::symbolic_arena_intern_scalar_int(@mutable arena, u64_int, 4u64, false);
+
+            let len_minus_two: u32 = |sym_arena|::symbolic_arena_intern_scalar_binary(
+                @mutable arena,
+                |scalar_terms|::SCALAR_KIND_EXACT_SUBTRACT,
+                text_len,
+                lit_two,
+                u64_int
+            );
+            let pos_plus_three: u32 = |sym_arena|::symbolic_arena_intern_scalar_binary(
+                @mutable arena,
+                |scalar_terms|::SCALAR_KIND_EXACT_ADD,
+                position_term,
+                lit_three,
+                u64_int
+            );
+            let pos_plus_four: u32 = |sym_arena|::symbolic_arena_intern_scalar_binary(
+                @mutable arena,
+                |scalar_terms|::SCALAR_KIND_EXACT_ADD,
+                position_term,
+                lit_four,
+                u64_int
+            );
+
+            let assump_scan: u32 = |sym_arena|::symbolic_arena_intern_scalar_relation(
+                @mutable arena,
+                |sym_arena|::PROP_NODE_LESS_THAN,
+                position_term,
+                len_minus_two
+            );
+            let goal_scan_ok: u32 = |sym_arena|::symbolic_arena_intern_scalar_relation(
+                @mutable arena,
+                |sym_arena|::PROP_NODE_LESS_OR_EQUAL,
+                pos_plus_three,
+                text_len
+            );
+            let goal_scan_bad: u32 = |sym_arena|::symbolic_arena_intern_scalar_relation(
+                @mutable arena,
+                |sym_arena|::PROP_NODE_LESS_OR_EQUAL,
+                pos_plus_four,
+                text_len
+            );
+
+            let scan_assumps: [u32; 1] = [assump_scan];
+            let empty_axioms: [u32; 0] = [];
+            require_ok(|symbolic_adapter|::symbolic_prove_linear_goal(@arena, goal_scan_ok, @scan_assumps[..], @empty_axioms[..]));
+            require_ok(!|symbolic_adapter|::symbolic_prove_linear_goal(@arena, goal_scan_bad, @scan_assumps[..], @empty_axioms[..]));
+
+            // 2. Integer field: `post.stack_len <= old.stack_len + 1` and `old.stack_len <= 50 + lane`
+            //    => `post.stack_len <= 50 + (lane + 1)`, while `post.stack_len <= 50 + lane` fails closed.
+            let lane_term: u32 = |sym_arena|::symbolic_arena_intern_scalar_value(@mutable arena, 31u32, u64_scalar);
+            let lit_one: u32 = |sym_arena|::symbolic_arena_intern_scalar_int(@mutable arena, u64_int, 1u64, false);
+            let lit_fifty: u32 = |sym_arena|::symbolic_arena_intern_scalar_int(@mutable arena, u64_int, 50u64, false);
+            let field_seg: [|sym_arena|::PathSegmentRow; 1] = [|sym_arena|::PathSegmentRow { kind: |scalar_terms|::PATH_SEG_FIELD, payload: 77u64 }];
+            let old_stack_len: u32 = |sym_arena|::symbolic_arena_intern_scalar_field_or_extent(
+                @mutable arena,
+                |scalar_terms|::SCALAR_KIND_INTEGER_FIELD,
+                |scalar_terms|::PLACE_VERSION_ENTRY,
+                0u8,
+                700u64,
+                u64_int,
+                @field_seg[..]
+            );
+            let post_stack_len: u32 = |sym_arena|::symbolic_arena_intern_scalar_field_or_extent(
+                @mutable arena,
+                |scalar_terms|::SCALAR_KIND_INTEGER_FIELD,
+                |scalar_terms|::PLACE_VERSION_CURRENT,
+                0u8,
+                700u64,
+                u64_int,
+                @field_seg[..]
+            );
+
+            let old_plus_one: u32 = |sym_arena|::symbolic_arena_intern_scalar_binary(
+                @mutable arena,
+                |scalar_terms|::SCALAR_KIND_EXACT_ADD,
+                old_stack_len,
+                lit_one,
+                u64_int
+            );
+            let bound_cur: u32 = |sym_arena|::symbolic_arena_intern_scalar_binary(
+                @mutable arena,
+                |scalar_terms|::SCALAR_KIND_EXACT_ADD,
+                lit_fifty,
+                lane_term,
+                u64_int
+            );
+            let lane_plus_one: u32 = |sym_arena|::symbolic_arena_intern_scalar_binary(
+                @mutable arena,
+                |scalar_terms|::SCALAR_KIND_EXACT_ADD,
+                lane_term,
+                lit_one,
+                u64_int
+            );
+            let bound_next: u32 = |sym_arena|::symbolic_arena_intern_scalar_binary(
+                @mutable arena,
+                |scalar_terms|::SCALAR_KIND_EXACT_ADD,
+                lit_fifty,
+                lane_plus_one,
+                u64_int
+            );
+
+            let assump_step: u32 = |sym_arena|::symbolic_arena_intern_scalar_relation(
+                @mutable arena,
+                |sym_arena|::PROP_NODE_LESS_OR_EQUAL,
+                post_stack_len,
+                old_plus_one
+            );
+            let assump_pre: u32 = |sym_arena|::symbolic_arena_intern_scalar_relation(
+                @mutable arena,
+                |sym_arena|::PROP_NODE_LESS_OR_EQUAL,
+                old_stack_len,
+                bound_cur
+            );
+            let goal_field_ok: u32 = |sym_arena|::symbolic_arena_intern_scalar_relation(
+                @mutable arena,
+                |sym_arena|::PROP_NODE_LESS_OR_EQUAL,
+                post_stack_len,
+                bound_next
+            );
+            let goal_field_bad: u32 = |sym_arena|::symbolic_arena_intern_scalar_relation(
+                @mutable arena,
+                |sym_arena|::PROP_NODE_LESS_OR_EQUAL,
+                post_stack_len,
+                bound_cur
+            );
+
+            let field_assumps: [u32; 2] = [assump_step, assump_pre];
+            require_ok(|symbolic_adapter|::symbolic_prove_linear_goal(@arena, goal_field_ok, @field_assumps[..], @empty_axioms[..]));
+            require_ok(!|symbolic_adapter|::symbolic_prove_linear_goal(@arena, goal_field_bad, @field_assumps[..], @empty_axioms[..]));
+
+            |sym_arena|::symbolic_arena_release(move arena);
+        }
+    };
+}
+
+// Positive + fail-closed negative twins for distinct `OP_LOAD_LOCAL` value aliases
+// of the same variable (`low_load_a == low_param`, `low_load_b == low_param`,
+// `gap == high - low_load_a`, `half == gap / 2` => `embed(low_load_b) + embed(half) <= u64::MAX`).
+machine test_remaining_capacity_aliased_loads_twins()
+    satisfies SymbolicAdapterTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sym_arena|::symbolic_arena_create() {
+        |sym_arena|::SymbolicPropArenaCreateOutcome::Failed -> require_ok(false),
+        |sym_arena|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } -> {
+            mutable arena: |sym_arena|::SymbolicPropArena = move arena_init;
+            let u64_int: u32 = intern_u64_int_type(@mutable arena);
+            let u64_scalar: u32 = intern_u64_scalar_type(@mutable arena);
+
+            let low_param: u32 = |sym_arena|::symbolic_arena_intern_scalar_value(@mutable arena, 40u32, u64_scalar);
+            let low_load_a: u32 = |sym_arena|::symbolic_arena_intern_scalar_value(@mutable arena, 41u32, u64_scalar);
+            let low_load_b: u32 = |sym_arena|::symbolic_arena_intern_scalar_value(@mutable arena, 42u32, u64_scalar);
+            let high_val: u32 = |sym_arena|::symbolic_arena_intern_scalar_value(@mutable arena, 43u32, u64_scalar);
+            let gap_val: u32 = |sym_arena|::symbolic_arena_intern_scalar_value(@mutable arena, 44u32, u64_scalar);
+            let half_val: u32 = |sym_arena|::symbolic_arena_intern_scalar_value(@mutable arena, 45u32, u64_scalar);
+            let lit_two: u32 = |sym_arena|::symbolic_arena_intern_scalar_int(@mutable arena, u64_int, 2u64, false);
+
+            let diff_expr: u32 = |sym_arena|::symbolic_arena_intern_scalar_binary(
+                @mutable arena,
+                |scalar_terms|::SCALAR_KIND_EXACT_SUBTRACT,
+                high_val,
+                low_load_a,
+                u64_int
+            );
+            let div_expr: u32 = |sym_arena|::symbolic_arena_intern_scalar_binary(
+                @mutable arena,
+                |scalar_terms|::SCALAR_KIND_EXACT_DIVIDE,
+                gap_val,
+                lit_two,
+                u64_int
+            );
+
+            let ax_alias_a: u32 = |sym_arena|::symbolic_arena_intern_scalar_relation(@mutable arena, |sym_arena|::PROP_NODE_EQUAL, low_load_a, low_param);
+            let ax_alias_b: u32 = |sym_arena|::symbolic_arena_intern_scalar_relation(@mutable arena, |sym_arena|::PROP_NODE_EQUAL, low_load_b, low_param);
+            let ax_gap: u32 = |sym_arena|::symbolic_arena_intern_scalar_relation(@mutable arena, |sym_arena|::PROP_NODE_EQUAL, gap_val, diff_expr);
+            let ax_half: u32 = |sym_arena|::symbolic_arena_intern_scalar_relation(@mutable arena, |sym_arena|::PROP_NODE_EQUAL, half_val, div_expr);
+
+            let u64_max_math: u32 = |sym_arena|::symbolic_arena_intern_math_literal_inline(@mutable arena, 18446744073709551615u64, false);
+            let embed_low_b: u32 = |sym_arena|::symbolic_arena_intern_math_embed(@mutable arena, low_load_b);
+            let embed_half: u32 = |sym_arena|::symbolic_arena_intern_math_embed(@mutable arena, half_val);
+            let goal_sum: u32 = |sym_arena|::symbolic_arena_intern_math_binary(@mutable arena, |scalar_terms|::MATH_KIND_ADD, embed_low_b, embed_half);
+            let goal: u32 = |sym_arena|::symbolic_arena_intern_math_relation(@mutable arena, |sym_arena|::PROP_NODE_MATH_LESS_OR_EQUAL, goal_sum, u64_max_math);
+
+            let empty_assumptions: [u32; 0] = [];
+            let linked_axioms: [u32; 4] = [ax_alias_a, ax_alias_b, ax_gap, ax_half];
+            let unlinked_axioms: [u32; 3] = [ax_alias_a, ax_gap, ax_half];
+            require_ok(|symbolic_adapter|::symbolic_prove_ranges_goal(@arena, goal, @empty_assumptions[..], @linked_axioms[..]));
+            require_ok(!|symbolic_adapter|::symbolic_prove_ranges_goal(@arena, goal, @empty_assumptions[..], @unlinked_axioms[..]));
+
+            |sym_arena|::symbolic_arena_release(move arena);
+        }
+    };
+}
+
+// Positive + fail-closed negative twins for strict binary-search midpoint:
+// `low < high`, `gap = high - low`, `half = gap / 2`, `mid = low + half`, `high <= arr.length`
+// => `mid < arr.length` AND `embed(mid) + 1 <= u64::MAX` AND `mid + 1 <= high`.
+// Negative twins: `low <= high` (not strict) and divisor `1` MUST both fail closed!
+machine test_remaining_capacity_midpoint_strict_and_plus_one_twins()
+    satisfies SymbolicAdapterTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sym_arena|::symbolic_arena_create() {
+        |sym_arena|::SymbolicPropArenaCreateOutcome::Failed -> require_ok(false),
+        |sym_arena|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } -> {
+            mutable arena: |sym_arena|::SymbolicPropArena = move arena_init;
+            let u64_int: u32 = intern_u64_int_type(@mutable arena);
+            let u64_scalar: u32 = intern_u64_scalar_type(@mutable arena);
+
+            let low_val: u32 = |sym_arena|::symbolic_arena_intern_scalar_value(@mutable arena, 50u32, u64_scalar);
+            let high_val: u32 = |sym_arena|::symbolic_arena_intern_scalar_value(@mutable arena, 51u32, u64_scalar);
+            let gap_val: u32 = |sym_arena|::symbolic_arena_intern_scalar_value(@mutable arena, 52u32, u64_scalar);
+            let half_val: u32 = |sym_arena|::symbolic_arena_intern_scalar_value(@mutable arena, 53u32, u64_scalar);
+            let mid_val: u32 = |sym_arena|::symbolic_arena_intern_scalar_value(@mutable arena, 54u32, u64_scalar);
+            let mid_load: u32 = |sym_arena|::symbolic_arena_intern_scalar_value(@mutable arena, 55u32, u64_scalar);
+            let empty_segs: [|sym_arena|::PathSegmentRow; 0] = [];
+            let arr_len: u32 = |sym_arena|::symbolic_arena_intern_scalar_field_or_extent(
+                @mutable arena,
+                |scalar_terms|::SCALAR_KIND_VIEW_EXTENT,
+                |scalar_terms|::PLACE_VERSION_CURRENT,
+                0u8,
+                800u64,
+                u64_int,
+                @empty_segs[..]
+            );
+            let lit_one: u32 = |sym_arena|::symbolic_arena_intern_scalar_int(@mutable arena, u64_int, 1u64, false);
+            let lit_two: u32 = |sym_arena|::symbolic_arena_intern_scalar_int(@mutable arena, u64_int, 2u64, false);
+
+            let diff_expr: u32 = |sym_arena|::symbolic_arena_intern_scalar_binary(
+                @mutable arena,
+                |scalar_terms|::SCALAR_KIND_EXACT_SUBTRACT,
+                high_val,
+                low_val,
+                u64_int
+            );
+            let div_two_expr: u32 = |sym_arena|::symbolic_arena_intern_scalar_binary(
+                @mutable arena,
+                |scalar_terms|::SCALAR_KIND_EXACT_DIVIDE,
+                gap_val,
+                lit_two,
+                u64_int
+            );
+            let div_one_expr: u32 = |sym_arena|::symbolic_arena_intern_scalar_binary(
+                @mutable arena,
+                |scalar_terms|::SCALAR_KIND_EXACT_DIVIDE,
+                gap_val,
+                lit_one,
+                u64_int
+            );
+            let mid_expr: u32 = |sym_arena|::symbolic_arena_intern_scalar_binary(
+                @mutable arena,
+                |scalar_terms|::SCALAR_KIND_EXACT_ADD,
+                low_val,
+                half_val,
+                u64_int
+            );
+
+            let ax_gap: u32 = |sym_arena|::symbolic_arena_intern_scalar_relation(@mutable arena, |sym_arena|::PROP_NODE_EQUAL, gap_val, diff_expr);
+            let ax_half_two: u32 = |sym_arena|::symbolic_arena_intern_scalar_relation(@mutable arena, |sym_arena|::PROP_NODE_EQUAL, half_val, div_two_expr);
+            let ax_half_one: u32 = |sym_arena|::symbolic_arena_intern_scalar_relation(@mutable arena, |sym_arena|::PROP_NODE_EQUAL, half_val, div_one_expr);
+            let ax_mid: u32 = |sym_arena|::symbolic_arena_intern_scalar_relation(@mutable arena, |sym_arena|::PROP_NODE_EQUAL, mid_val, mid_expr);
+            let ax_mid_load: u32 = |sym_arena|::symbolic_arena_intern_scalar_relation(@mutable arena, |sym_arena|::PROP_NODE_EQUAL, mid_load, mid_val);
+
+            let assump_low_lt_high: u32 = |sym_arena|::symbolic_arena_intern_scalar_relation(
+                @mutable arena,
+                |sym_arena|::PROP_NODE_LESS_THAN,
+                low_val,
+                high_val
+            );
+            let assump_low_le_high: u32 = |sym_arena|::symbolic_arena_intern_scalar_relation(
+                @mutable arena,
+                |sym_arena|::PROP_NODE_LESS_OR_EQUAL,
+                low_val,
+                high_val
+            );
+            let assump_high_le_len: u32 = |sym_arena|::symbolic_arena_intern_scalar_relation(
+                @mutable arena,
+                |sym_arena|::PROP_NODE_LESS_OR_EQUAL,
+                high_val,
+                arr_len
+            );
+
+            let u64_max_math: u32 = |sym_arena|::symbolic_arena_intern_math_literal_inline(@mutable arena, 18446744073709551615u64, false);
+            let embed_mid: u32 = |sym_arena|::symbolic_arena_intern_math_embed(@mutable arena, mid_load);
+            let embed_one: u32 = |sym_arena|::symbolic_arena_intern_math_embed(@mutable arena, lit_one);
+            let mid_plus_one_math: u32 = |sym_arena|::symbolic_arena_intern_math_binary(@mutable arena, |scalar_terms|::MATH_KIND_ADD, embed_mid, embed_one);
+            let goal_plus_one_nowrap: u32 = |sym_arena|::symbolic_arena_intern_math_relation(
+                @mutable arena,
+                |sym_arena|::PROP_NODE_MATH_LESS_OR_EQUAL,
+                mid_plus_one_math,
+                u64_max_math
+            );
+            let goal_mid_lt_len: u32 = |sym_arena|::symbolic_arena_intern_scalar_relation(@mutable arena, |sym_arena|::PROP_NODE_LESS_THAN, mid_load, arr_len);
+            let embed_low: u32 = |sym_arena|::symbolic_arena_intern_math_embed(@mutable arena, low_val);
+            let embed_high: u32 = |sym_arena|::symbolic_arena_intern_math_embed(@mutable arena, high_val);
+            let mid_minus_low: u32 = |sym_arena|::symbolic_arena_intern_math_binary(@mutable arena, |scalar_terms|::MATH_KIND_SUBTRACT, embed_mid, embed_low);
+            let high_minus_low: u32 = |sym_arena|::symbolic_arena_intern_math_binary(@mutable arena, |scalar_terms|::MATH_KIND_SUBTRACT, embed_high, embed_low);
+            let goal_rank_lt: u32 = |sym_arena|::symbolic_arena_intern_math_relation(
+                @mutable arena,
+                |sym_arena|::PROP_NODE_MATH_LESS_THAN,
+                mid_minus_low,
+                high_minus_low
+            );
+            let mid_plus_one_val: u32 = |sym_arena|::symbolic_arena_intern_scalar_value(@mutable arena, 56u32, u64_scalar);
+            let mid_plus_one_sc: u32 = |sym_arena|::symbolic_arena_intern_scalar_binary(
+                @mutable arena,
+                |scalar_terms|::SCALAR_KIND_EXACT_ADD,
+                mid_load,
+                lit_one,
+                u64_int
+            );
+            let ax_mid_plus_one: u32 = |sym_arena|::symbolic_arena_intern_scalar_relation(
+                @mutable arena,
+                |sym_arena|::PROP_NODE_EQUAL,
+                mid_plus_one_val,
+                mid_plus_one_sc
+            );
+            let embed_mid_plus_one: u32 = |sym_arena|::symbolic_arena_intern_math_embed(@mutable arena, mid_plus_one_val);
+            let high_minus_mid_p1: u32 = |sym_arena|::symbolic_arena_intern_math_binary(
+                @mutable arena,
+                |scalar_terms|::MATH_KIND_SUBTRACT,
+                embed_high,
+                embed_mid_plus_one
+            );
+            let high_minus_mid: u32 = |sym_arena|::symbolic_arena_intern_math_binary(@mutable arena, |scalar_terms|::MATH_KIND_SUBTRACT, embed_high, embed_mid);
+            let goal_rank_right_ok: u32 = |sym_arena|::symbolic_arena_intern_math_relation(
+                @mutable arena,
+                |sym_arena|::PROP_NODE_MATH_LESS_THAN,
+                high_minus_mid_p1,
+                high_minus_low
+            );
+            let goal_rank_right_bad: u32 = |sym_arena|::symbolic_arena_intern_math_relation(
+                @mutable arena,
+                |sym_arena|::PROP_NODE_MATH_LESS_THAN,
+                high_minus_mid,
+                high_minus_low
+            );
+
+            let good_assumps: [u32; 2] = [assump_low_lt_high, assump_high_le_len];
+            let weak_assumps: [u32; 2] = [assump_low_le_high, assump_high_le_len];
+            let good_axioms: [u32; 5] = [ax_gap, ax_half_two, ax_mid, ax_mid_load, ax_mid_plus_one];
+            let div_one_axioms: [u32; 5] = [ax_gap, ax_half_one, ax_mid, ax_mid_load, ax_mid_plus_one];
+
+            // Positive twins: `low < high` + `gap / 2` proves `mid + 1 <= u64::MAX`, `mid < arr.length`,
+            // `embed(mid) - embed(low) < embed(high) - embed(low)`, and `embed(high) - embed(mid + 1) < embed(high) - embed(low)`.
+            require_ok(|symbolic_adapter|::symbolic_prove_ranges_goal(@arena, goal_plus_one_nowrap, @good_assumps[..], @good_axioms[..]));
+            require_ok(|symbolic_adapter|::symbolic_prove_ranges_goal(@arena, goal_mid_lt_len, @good_assumps[..], @good_axioms[..]));
+            require_ok(|symbolic_adapter|::symbolic_prove_ranges_goal(@arena, goal_rank_lt, @good_assumps[..], @good_axioms[..]));
+            require_ok(|symbolic_adapter|::symbolic_prove_ranges_goal(@arena, goal_rank_right_ok, @good_assumps[..], @good_axioms[..]));
+
+            // Negative twins: `low <= high` (not strict), divisor `1`, and unincremented `high - mid < high - low` must fail closed!
+            require_ok(!|symbolic_adapter|::symbolic_prove_ranges_goal(@arena, goal_plus_one_nowrap, @weak_assumps[..], @good_axioms[..]));
+            require_ok(!|symbolic_adapter|::symbolic_prove_ranges_goal(@arena, goal_mid_lt_len, @weak_assumps[..], @good_axioms[..]));
+            require_ok(!|symbolic_adapter|::symbolic_prove_ranges_goal(@arena, goal_rank_lt, @weak_assumps[..], @good_axioms[..]));
+            require_ok(!|symbolic_adapter|::symbolic_prove_ranges_goal(@arena, goal_plus_one_nowrap, @good_assumps[..], @div_one_axioms[..]));
+            require_ok(!|symbolic_adapter|::symbolic_prove_ranges_goal(@arena, goal_mid_lt_len, @good_assumps[..], @div_one_axioms[..]));
+            require_ok(!|symbolic_adapter|::symbolic_prove_ranges_goal(@arena, goal_rank_lt, @good_assumps[..], @div_one_axioms[..]));
+            require_ok(!|symbolic_adapter|::symbolic_prove_ranges_goal(@arena, goal_rank_right_bad, @good_assumps[..], @good_axioms[..]));
+
+            |sym_arena|::symbolic_arena_release(move arena);
+        }
+    };
+}

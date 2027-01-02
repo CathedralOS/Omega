@@ -1843,10 +1843,12 @@ public machine resolve_scoped_type(
         false -> {
             let base: u32 = unwrap_policy_type(@typed.pool, declared);
             let kind: u8 = |typed_side|::type_kind(@typed.pool, base);
-            let is_concrete_leaf: bool8 = kind == |typed_side|::TY_KIND_INT || kind == |typed_side|::TY_KIND_BOOL || kind == |typed_side|::TY_KIND_FLOAT
-                || kind == |typed_side|::TY_KIND_UNIT || kind == |typed_side|::TY_KIND_NEVER || kind == |typed_side|::TY_KIND_STR || kind == |typed_side|::TY_KIND_UNTYPED_INT
-                || kind == |typed_side|::TY_KIND_CONST_INTEGER || kind == |typed_side|::TY_KIND_MATHEMATICAL_INTEGER;
-            match is_concrete_leaf {
+            let is_ref_to_generic_param: bool8 = kind == |typed_side|::TY_KIND_REFERENCE && |typed_side|::type_kind(
+                @typed.pool,
+                unwrap_policy_type(@typed.pool, |typed_side|::type_data_a(@typed.pool, base))
+            ) == |typed_side|::TY_KIND_GENERIC_PARAM;
+            let should_apply: bool8 = kind == |typed_side|::TY_KIND_GENERIC_PARAM || is_ref_to_generic_param;
+            match !should_apply {
                 true -> declared,
                 false -> {
                     let applied: u32 = |instance_types|::applied_type(resolved, typed, prepared, scope.spec_id, scope.spec_id, base);
