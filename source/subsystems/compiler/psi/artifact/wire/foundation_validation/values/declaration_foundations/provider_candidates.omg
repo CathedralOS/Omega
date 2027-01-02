@@ -341,7 +341,7 @@ machine check_surface(
             let listed: @[u8] = @bytes[row.members_start..row.end];
             match {
                 !link_members(bytes, names, identities, candidates, row, listed, 0, links) -> false,
-                !link_methods(bytes, decoded.first_method, row.member_count, links) -> false,
+                !link_methods(bytes, decoded.owner, decoded.first_method, row.member_count, links) -> false,
                 !link_receivers(bytes, names, identities, candidates, decoded.header.offset, decoded.header.value.receiver_count, links) -> false,
                 _ -> complete(links)
             }
@@ -440,6 +440,7 @@ machine link_members(
 
 machine link_methods(
     bytes: @[u8],
+    owner: |method|::OwnerScope,
     offset: u64,
     remaining: u64,
     members: @mutable [Member]
@@ -449,7 +450,7 @@ machine link_methods(
     let outcome: bool8 = match remaining == 0 {
         true -> true,
         false -> {
-            let item: |method|::Decoded = |method|::decode(bytes, offset);
+            let item: |method|::Decoded = |method|::decode_member(bytes, offset, owner);
             let requirement: u64 = item.header.value.requirement_identity as u64;
             match {
                 item.status != |codec|::CODEC_OK || requirement == 0 || requirement > members.length -> false,
@@ -459,7 +460,7 @@ machine link_methods(
                     members[requirement - 1].owner = item.header.requirement_owner;
                     members[requirement - 1].has_package = item.header.value.has_owner_package;
                     members[requirement - 1].package = item.header.value.owner_package;
-                    link_methods(bytes, item.offset, remaining - 1, members)
+                    link_methods(bytes, owner, item.offset, remaining - 1, members)
                 }
             }
         }

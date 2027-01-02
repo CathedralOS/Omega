@@ -1032,7 +1032,7 @@ machine methods(
         left == 0 -> cursor == schema_row.offset,
         counts.provider_candidate_count > tables.provider_candidates.length -> false,
         _ -> {
-            let item: |method|::Decoded = |method|::decode(bytes, cursor);
+            let item: |method|::Decoded = |method|::decode_member(bytes, cursor, schema_row.owner);
             let key: u32 = item.header.value.requirement_identity;
             let count: u64 = match item.status == 0 && key != 0 && key <= schema_row.header.identity_count {
                 false -> surface.methods.length +| 1,

@@ -207,53 +207,163 @@ wire_record! {
         subject_projections: List<Text>,
         establishment_routes: List<ProgressRoute>,
     }
-    Method: ServiceMethod {
-        completion: Completion,
-        name: Text,
-        requirement_owner: Text,
-        requirement_owner_package_identity: BoundaryPackage,
-        requirement_identity: ProviderIdentity,
-        parameter_count: Count,
-        parameter_type_identities: List<ProviderIdentity>,
-        declared_type_signature: Digest,
-        entry_claims: List<EntryClaim>,
-        has_result: Flag,
-        result_type_identity: ProviderIdentity,
-        result_claims: List<ResultClaim>,
-        domain_memberships: List<DomainMembership>,
-        service_reach: List<Text>,
-        synchronous_invocations: List<SynchronousInvocation>,
-        may_suspend: Flag,
-        may_block: Flag,
-        admitted_same_stack_bytes: crate::wire_fields::U64,
-        terminates_guarantee: Flag,
-        termination_premises: List<ProgressPremise>,
+}
+
+// Keep the same field order for the logical commitment and the artifact.
+// Only the latter can borrow the enclosing service name. The package always
+// belongs to the method, including when its name equals the service name.
+macro_rules! method_fields {
+    ($($field:ident: $kind:ty,)*) => {
+        fn write_method(
+            writer: &mut Writer,
+            method: &ServiceMethod,
+            enclosing: &str,
+        ) -> Result<(), CodecError> {
+            let ServiceMethod { completion, name, requirement_owner, $($field,)* } = method;
+            if requirement_owner.is_empty() {
+                return Err(CodecError::MalformedStructuralFoundation("empty service method owner"));
+            }
+            Completion::write(writer, completion)?;
+            Text::write(writer, name)?;
+            if requirement_owner.as_ref() == enclosing {
+                writer.u32(0);
+            } else {
+                Text::write(writer, requirement_owner)?;
+            }
+            $(<$kind as Field<_>>::write(writer, $field)?;)*
+            Ok(())
+        }
+
+        fn read_method(
+            reader: &mut Reader<'_>,
+            enclosing: &str,
+            account: &mut crate::LoadAccount,
+        ) -> Result<ServiceMethod, CodecError> {
+            let completion = Completion::read(reader)?;
+            let name = Text::read(reader)?;
+            let literal: Box<str> = Text::read(reader)?;
+            let requirement_owner = if literal.is_empty() {
+                if enclosing.is_empty() {
+                    return Err(CodecError::MalformedStructuralFoundation("absent service method owner"));
+                }
+                account.charge_bytes("restore service method owner", enclosing.len())?;
+                Box::from(enclosing)
+            } else if literal.as_ref() == enclosing {
+                return Err(CodecError::NonCanonicalOrder("repeated service method owner"));
+            } else {
+                literal
+            };
+            Ok(ServiceMethod {
+                completion,
+                name,
+                requirement_owner,
+                $($field: <$kind as Field<_>>::read(reader)?,)*
+            })
+        }
+    };
+}
+
+method_fields! {
+    requirement_owner_package_identity: BoundaryPackage,
+    requirement_identity: ProviderIdentity,
+    parameter_count: Count,
+    parameter_type_identities: List<ProviderIdentity>,
+    declared_type_signature: Digest,
+    entry_claims: List<EntryClaim>,
+    has_result: Flag,
+    result_type_identity: ProviderIdentity,
+    result_claims: List<ResultClaim>,
+    domain_memberships: List<DomainMembership>,
+    service_reach: List<Text>,
+    synchronous_invocations: List<SynchronousInvocation>,
+    may_suspend: Flag,
+    may_block: Flag,
+    admitted_same_stack_bytes: crate::wire_fields::U64,
+    terminates_guarantee: Flag,
+    termination_premises: List<ProgressPremise>,
+}
+
+pub(crate) struct Schemas;
+
+impl Schemas {
+    pub(crate) fn write(
+        writer: &mut Writer,
+        rows: &[TerminalServiceSchema],
+        layout: Layout,
+    ) -> Result<(), CodecError> {
+        writer.len("service schemas", rows.len())?;
+        for TerminalServiceSchema {
+            declaration,
+            application,
+            surface,
+        } in rows
+        {
+            Index::write(writer, declaration)?;
+            Index::write(writer, application)?;
+            let ServiceSurface {
+                trait_name,
+                identities,
+                trait_package_identity,
+                receiver_applications,
+                methods,
+            } = surface.as_ref();
+            ProviderIdentity::write(writer, trait_name)?;
+            Identities::write(writer, identities)?;
+            BoundaryPackage::write(writer, trait_package_identity)?;
+            List::<Receiver>::write(writer, receiver_applications)?;
+            writer.len("service methods", methods.len())?;
+            let enclosing = match layout {
+                Layout::Artifact => identities.text(*trait_name),
+                Layout::Commitment => "",
+            };
+            for method in methods {
+                write_method(writer, method, enclosing)?;
+            }
+        }
+        Ok(())
     }
-    Surface: ServiceSurface {
-        trait_name: ProviderIdentity,
-        identities: Identities,
-        trait_package_identity: BoundaryPackage,
-        receiver_applications: List<Receiver>,
-        methods: List<Method>,
+
+    pub(crate) fn read(
+        reader: &mut Reader<'_>,
+        account: &mut crate::LoadAccount,
+    ) -> Result<Vec<TerminalServiceSchema>, CodecError> {
+        let count = bounded_count(reader, 25)?;
+        let mut schemas = Vec::with_capacity(count);
+        for _ in 0..count {
+            let declaration = Index::read(reader)?;
+            let application = Index::read(reader)?;
+            let trait_name = ProviderIdentity::read(reader)?;
+            let identities = Identities::read(reader)?;
+            let trait_package_identity = BoundaryPackage::read(reader)?;
+            let receiver_applications = List::<Receiver>::read(reader)?;
+            let enclosing = identities.text(trait_name);
+            let method_count = bounded_count(reader, 54)?;
+            let mut methods = Vec::with_capacity(method_count);
+            for _ in 0..method_count {
+                methods.push(read_method(reader, enclosing, account)?);
+            }
+            schemas.push(TerminalServiceSchema {
+                declaration,
+                application,
+                surface: Arc::new(ServiceSurface {
+                    trait_name,
+                    identities,
+                    trait_package_identity,
+                    receiver_applications,
+                    methods,
+                }),
+            });
+        }
+        Ok(schemas)
     }
 }
 
-struct SharedSurface;
-impl Field<Arc<ServiceSurface>> for SharedSurface {
-    fn write(writer: &mut Writer, value: &Arc<ServiceSurface>) -> Result<(), CodecError> {
-        Surface::write(writer, value)
-    }
-    fn read(reader: &mut Reader<'_>) -> Result<Arc<ServiceSurface>, CodecError> {
-        Ok(Arc::new(Surface::read(reader)?))
-    }
+pub(crate) enum Layout {
+    Artifact,
+    Commitment,
 }
 
 wire_record! {
-    Schema: TerminalServiceSchema {
-        declaration: Index,
-        application: Index,
-        surface: SharedSurface,
-    }
     EntryContract: TerminalProgramEntryContract {
         target: Text,
         entry: Id,
@@ -289,6 +399,60 @@ wire_record! {
 mod tests {
     use super::*;
     use terminal_psi::{TerminalIdentityTableBuilder, TerminalModule};
+
+    #[test]
+    fn service_owner_is_a_name_reference_not_a_package_or_authority() {
+        let local = ServiceMethod {
+            requirement_owner: "Service".into(),
+            requirement_owner_package_identity:
+                semantic_vocabulary::PackageKeyIdentity::from_digest([17; 32]),
+            ..ServiceMethod::default()
+        };
+        let mut inherited = local.clone();
+        inherited.requirement_owner = "Parent".into();
+        let mut writer = Writer::default();
+        write_method(&mut writer, &local, "Service").unwrap();
+        write_method(&mut writer, &inherited, "Service").unwrap();
+        let bytes = writer.finish();
+        let mut account = crate::LoadAccount::open(
+            crate::PsiLoadLimits {
+                work_units: 7,
+                ..Default::default()
+            },
+            bytes.len(),
+        )
+        .unwrap();
+        let mut reader = Reader::new(&bytes);
+        assert_eq!(
+            read_method(&mut reader, "Service", &mut account).unwrap(),
+            local
+        );
+        assert_eq!(account.used(), 7);
+        assert_eq!(
+            read_method(&mut reader, "Service", &mut account).unwrap(),
+            inherited
+        );
+        assert_eq!(reader.remaining(), 0);
+        assert!(matches!(
+            read_method(&mut Reader::new(&bytes), "Service", &mut account),
+            Err(CodecError::LoadWorkExhausted { .. })
+        ));
+        assert!(matches!(
+            read_method(&mut Reader::new(&bytes), "", &mut account),
+            Err(CodecError::MalformedStructuralFoundation(_))
+        ));
+
+        let mut writer = Writer::default();
+        write_method(&mut writer, &local, "").unwrap();
+        let literal = writer.finish();
+        assert!(matches!(
+            read_method(&mut Reader::new(&literal), "Service", &mut account),
+            Err(CodecError::NonCanonicalOrder(_))
+        ));
+        assert!(
+            write_method(&mut Writer::default(), &ServiceMethod::default(), "Service").is_err()
+        );
+    }
 
     #[test]
     fn complete_service_contract_and_source_choices_survive_transport() {
@@ -410,12 +574,16 @@ mod tests {
                 semantic_vocabulary::compiler_evaluation::DeclarationCustody::Toolchain,
         };
         let mut writer = Writer::default();
-        Schema::write(&mut writer, &schema).unwrap();
+        Schemas::write(&mut writer, std::slice::from_ref(&schema), Layout::Artifact).unwrap();
         EntryContract::write(&mut writer, &entry).unwrap();
         ProviderSelection::write(&mut writer, &selection).unwrap();
         let bytes = writer.finish();
         let mut reader = Reader::new(&bytes);
-        let decoded = Schema::read(&mut reader).unwrap();
+        let mut account = crate::LoadAccount::open(Default::default(), bytes.len()).unwrap();
+        let decoded = Schemas::read(&mut reader, &mut account)
+            .unwrap()
+            .pop()
+            .unwrap();
         assert_eq!(decoded, schema);
         assert_eq!(EntryContract::read(&mut reader).unwrap(), entry);
         assert_eq!(ProviderSelection::read(&mut reader).unwrap(), selection);
