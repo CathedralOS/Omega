@@ -13005,7 +13005,12 @@ machine build_machine_with_scratch(
                         match !is_mut_arg || arg_inst_id == 0u32 || (arg_inst_id as u64) > program.insts.length {
                             true -> true,
                             false -> {
-                                let ai: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@$program, (arg_inst_id - 1u32) as u64);
+                                let raw_ai: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@$program, (arg_inst_id - 1u32) as u64);
+                                let ai: |lowered_program|::LoweredInst = match raw_ai.op == |lowered_program|::OP_CAST && raw_ai.arg_a > 0u32
+                                        && (raw_ai.arg_a as u64) <= program.insts.length {
+                                    true -> |lowered_program|::insts_at(@$program, (raw_ai.arg_a - 1u32) as u64),
+                                    false -> raw_ai
+                                };
                                 let is_field_borrow: bool8 = (ai.op == |lowered_program|::OP_BORROW || ai.op == |lowered_program|::OP_BORROW_AT
                                     || ai.op == |lowered_program|::OP_UPGRADE_MUTABILITY) && ai.arg_a > 0u32 && (ai.arg_a as u64) <= program.insts.length
                                     && |lowered_program|::insts_at(@$program, (ai.arg_a - 1u32) as u64).op == |lowered_program|::OP_FIELD_READ;
@@ -13212,11 +13217,21 @@ machine build_machine_with_scratch(
                                                     post_place
                                                 )
                                         };
-                                        let al_own_call: u32 = match upd_arg_ok && arg_local != 0u32 {
+                                        let post_inv_ok: bool8 = match upd_arg_ok && post_place != 0u32 && nominal_data_symbol_for_type(
+                                                @program.types.pool,
+                                                ref_ty
+                                            ) != 0u32 {
+                                            false -> upd_arg_ok,
+                                            true -> assume_data_invariants_at_point(program, pt_after, post_place, ref_ty, 0u64)
+                                        };
+                                        let dirty_direct_ok: bool8 = match post_inv_ok && arg_local != 0u32 {
+                                            false -> post_inv_ok,
+                                            true -> write_u8_map(@mutable scratch.extra.mut_state.block_domain_dirty, arg_local, 0u8)
+                                        };
+                                        let al_own_call: u32 = match dirty_direct_ok && arg_local != 0u32 {
                                             true -> read_u32_map(@scratch.extra.mut_state.block_mut_alias_owner, arg_local),
                                             false -> 0u32
                                         };
-                                        let dirty_direct_ok: bool8 = upd_arg_ok;
                                         match !dirty_direct_ok || al_own_call == 0u32 {
                                             true -> dirty_direct_ok,
                                             false -> {
@@ -13796,12 +13811,16 @@ machine build_machine_with_scratch(
 
     // A whole value must satisfy its domain before it escapes into another
     // value or call. A field read inside a restoration window is not an escape.
+    // For calls, `@T` and `@mutable T` arguments also require `T`'s data
+    // invariants to be restored before entry (`@write T` is initialized by the
+    // callee).
     machine restore_consumed_local(
         program: @mutable |lowered_program|::LoweredProgram,
-        scratch: @WaveBuilderScratch,
+        scratch: @mutable WaveBuilderScratch,
         source: u32,
         consumer: u32,
         operation: u8,
+        restore_refs: bool8,
         before: |lp_obl|::ProgramPoint
     ) -> bool8
         reaches |virtual_memory|::OsPageMemory
@@ -13811,12 +13830,23 @@ machine build_machine_with_scratch(
             false -> true,
             true -> {
                 let source_type: u32 = read_u32_map(@scratch.extra.inst_type_ids, source);
-                let place: u32 = eff_place_for_inst(scratch, source);
+                let place: u32 = eff_place_for_inst(@$scratch, source);
+                let is_ref: bool8 = |lowered_types|::type_kind(@program.types.pool, source_type) == |lowered_types|::TY_KIND_REFERENCE;
+                let ref_access: u32 = match is_ref {
+                    true -> |lowered_types|::type_data_b(@program.types.pool, source_type),
+                    false -> 0u32
+                };
+                let ref_needs_restore: bool8 = restore_refs && (ref_access == |lowered_types|::REF_ACCESS_SHARED || ref_access == |lowered_types|::REF_ACCESS_MUTABLE);
                 match {
                     source_type == 0u32 -> false,
-                    peel_ref_type_once(@program.types.pool, source_type) != source_type -> true,
+                    is_ref && !ref_needs_restore -> true,
                     nominal_data_symbol_for_type(@program.types.pool, source_type) == 0u32 -> true,
-                    _ -> place != 0u32 && emit_data_invariants_for_type(program, consumer, place, source_type, operation, before, 0u64)
+                    _ ->
+                        place != 0u32 && emit_data_invariants_for_type(program, consumer, place, source_type, operation, before, 0u64) && write_u8_map(
+                            @mutable scratch.extra.mut_state.block_domain_dirty,
+                            local,
+                            0u8
+                        )
                 }
             }
         };
@@ -13825,11 +13855,12 @@ machine build_machine_with_scratch(
 
     machine restore_consumed_arguments(
         program: @mutable |lowered_program|::LoweredProgram,
-        scratch: @WaveBuilderScratch,
+        scratch: @mutable WaveBuilderScratch,
         start: u64,
         remaining: u64,
         consumer: u32,
         operation: u8,
+        restore_refs: bool8,
         before: |lp_obl|::ProgramPoint
     ) -> bool8
         reaches |virtual_memory|::OsPageMemory
@@ -13840,9 +13871,9 @@ machine build_machine_with_scratch(
             start >= program.args.length -> false,
             _ -> {
                 let source: u32 = |lowered_program|::args_at(@$program, start);
-                match restore_consumed_local(program, scratch, source, consumer, operation, before) {
+                match restore_consumed_local(program, scratch, source, consumer, operation, restore_refs, before) {
                     false -> false,
-                    true -> restore_consumed_arguments(program, scratch, start +| 1u64, remaining - 1u64, consumer, operation, before)
+                    true -> restore_consumed_arguments(program, scratch, start +| 1u64, remaining - 1u64, consumer, operation, restore_refs, before)
                 }
             }
         };
@@ -13868,13 +13899,13 @@ machine build_machine_with_scratch(
     {
         let op: u8 = inst.op;
         let ok: bool8 = match {
-            (op == |lowered_program|::OP_STRUCT_INIT || op == |lowered_program|::OP_CASE_INIT || op == |lowered_program|::OP_ARRAY_INIT) && !restore_consumed_arguments(program, @$scratch, inst.arg_a as u64, inst.arg_b as u64, inst_id, op, before) ->
+            (op == |lowered_program|::OP_STRUCT_INIT || op == |lowered_program|::OP_CASE_INIT || op == |lowered_program|::OP_ARRAY_INIT) && !restore_consumed_arguments(program, scratch, inst.arg_a as u64, inst.arg_b as u64, inst_id, op, false, before) ->
                 false,
-            (op == |lowered_program|::OP_CALL || op == |lowered_program|::OP_BOUNDARY_CALL || op == |lowered_program|::OP_INDIRECT_CALL) && !restore_consumed_arguments(program, @$scratch, inst.arg_b as u64, inst.imm_u64, inst_id, op, before) ->
+            (op == |lowered_program|::OP_CALL || op == |lowered_program|::OP_BOUNDARY_CALL || op == |lowered_program|::OP_INDIRECT_CALL) && !restore_consumed_arguments(program, scratch, inst.arg_b as u64, inst.imm_u64, inst_id, op, true, before) ->
                 false,
-            (op == |lowered_program|::OP_STORE_LOCAL || op == |lowered_program|::OP_FIELD_WRITE) && !restore_consumed_local(program, @$scratch, inst.arg_b, inst_id, op, before) ->
+            (op == |lowered_program|::OP_STORE_LOCAL || op == |lowered_program|::OP_FIELD_WRITE) && !restore_consumed_local(program, scratch, inst.arg_b, inst_id, op, false, before) ->
                 false,
-            op == |lowered_program|::OP_INDEX_WRITE && (inst.imm_u64 > 4294967295u64 || !restore_consumed_local(program, @$scratch, (inst.imm_u64 & 4294967295u64) as u32, inst_id, op, before)) ->
+            op == |lowered_program|::OP_INDEX_WRITE && (inst.imm_u64 > 4294967295u64 || !restore_consumed_local(program, scratch, (inst.imm_u64 & 4294967295u64) as u32, inst_id, op, false, before)) ->
                 false,
             // --- Constants ---
             op == |lowered_program|::OP_CONST_UINT -> {
@@ -15625,7 +15656,7 @@ machine build_machine_with_scratch(
                     false -> inst.type_id
                 };
                 let cast_src_local: u32 = match is_mut_or_write_ref_type(@program.types.pool, inst.type_id) {
-                    true -> peel_root_local_for_write(@$program, @$scratch, inst.arg_a, 6u32),
+                    true -> read_u32_map(@scratch.extra.mut_state.inst_source_local, inst.arg_a),
                     false -> 0u32
                 };
                 let place_ok: bool8 = (src_place == 0u32 || write_u32_map(@mutable scratch.inst_place_ids, inst_id, src_place)) && (cast_src_local == 0u32
@@ -16752,21 +16783,6 @@ machine build_machine_with_scratch(
                     true -> intern_nonneg_prop_if_signed(@mutable program.wave_tables.body_props, idx_term),
                     false -> |sa|::SYMBOLIC_NONE
                 };
-                let idx_nonneg_ok: bool8 = match idx_nonneg_prop == |sa|::SYMBOLIC_NONE {
-                    true -> true,
-                    false ->
-                        |lp_obl|::obligation_table_push(
-                            @mutable program.wave_tables.obligations,
-                            |lp_obl|::ObligationRow {
-                                kind: |lp_obl|::OBL_OPERATION_SAFETY,
-                                primary_id: inst_id as u64,
-                                secondary_id: idx_nonneg_prop as u64,
-                                aux_tag: |lowered_program|::OP_CAST,
-                                aux_id: inst.arg_b as u64,
-                                created_at: before
-                            }
-                        ) != 0u32
-                };
                 let stop_inst_id: u32 = (inst.imm_u64 & 4294967295u64) as u32;
                 let win_start_term: u32 = match op == |lowered_program|::OP_COLLECTION_WINDOW && inst.arg_b == 0u32 {
                     true -> |sa|::symbolic_arena_intern_scalar_int(@mutable program.wave_tables.body_props, u64_ity, 0u64, false),
@@ -16780,7 +16796,7 @@ machine build_machine_with_scratch(
                             false -> read_u32_map(@scratch.inst_scalar_terms, stop_inst_id)
                         }
                 };
-                let bounds_goal: u32 = match op == |lowered_program|::OP_COLLECTION_WINDOW {
+                let raw_bounds_goal: u32 = match op == |lowered_program|::OP_COLLECTION_WINDOW {
                     true ->
                         match win_start_term != |sa|::SYMBOLIC_NONE && win_stop_term != |sa|::SYMBOLIC_NONE && ext_term != |sa|::SYMBOLIC_NONE {
                             false -> |sa|::SYMBOLIC_NONE,
@@ -16812,21 +16828,28 @@ machine build_machine_with_scratch(
                             true -> intern_scalar_rel_or_math(@mutable program.wave_tables.body_props, |sa|::PROP_NODE_LESS_THAN, idx_term, ext_term)
                         }
                 };
-                let safe_obl: u32 = match !idx_nonneg_ok {
-                    true -> 0u32,
+                let bounds_goal: u32 = match idx_nonneg_prop == |sa|::SYMBOLIC_NONE {
+                    true -> raw_bounds_goal,
                     false ->
-                        |lp_obl|::obligation_table_push(
-                            @mutable program.wave_tables.obligations,
-                            |lp_obl|::ObligationRow {
-                                kind: |lp_obl|::OBL_OPERATION_SAFETY,
-                                primary_id: inst_id as u64,
-                                secondary_id: bounds_goal as u64,
-                                aux_tag: op,
-                                aux_id: inst.arg_b as u64,
-                                created_at: before
+                        match raw_bounds_goal == |sa|::SYMBOLIC_NONE {
+                            true -> idx_nonneg_prop,
+                            false -> {
+                                let pair_nn: [u32; 2] = [idx_nonneg_prop, raw_bounds_goal];
+                                |sa|::symbolic_arena_intern_conjunction(@mutable program.wave_tables.body_props, @pair_nn[..])
                             }
-                        )
+                        }
                 };
+                let safe_obl: u32 = |lp_obl|::obligation_table_push(
+                    @mutable program.wave_tables.obligations,
+                    |lp_obl|::ObligationRow {
+                        kind: |lp_obl|::OBL_OPERATION_SAFETY,
+                        primary_id: inst_id as u64,
+                        secondary_id: bounds_goal as u64,
+                        aux_tag: op,
+                        aux_id: inst.arg_b as u64,
+                        created_at: before
+                    }
+                );
                 let prim_kind: u8 = match {
                     op == |lowered_program|::OP_INDEX_READ -> COLL_PRIM_INDEX_READ,
                     op == |lowered_program|::OP_INDEX_WRITE -> COLL_PRIM_INDEX_WRITE,

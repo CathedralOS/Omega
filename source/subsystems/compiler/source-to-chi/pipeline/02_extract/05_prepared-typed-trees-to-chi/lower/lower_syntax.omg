@@ -8620,7 +8620,7 @@ machine emit_assign_store(
                                 },
                                 false -> {
                                     let coll_value: u32 = get_expr_val(val_map, expression.collection);
-                                    let index_value: u32 = get_expr_val(val_map, expression.index);
+                                    let index_value: u32 = collection_index(program, block_id, val_map, expression.index);
                                     _ = |lowered_program|::append_inst(
                                         program,
                                         block_id,
