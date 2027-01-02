@@ -276,6 +276,14 @@ pub(crate) fn decode_register_access(reader: &mut Reader<'_>) -> Result<Operatio
         RegisterOperation::MemoryFence(kind) => RegisterAccessEvent::MemoryFence { kind },
         RegisterOperation::CpuPause => RegisterAccessEvent::CpuPause,
         RegisterOperation::CpuNop => RegisterAccessEvent::CpuNop,
+        RegisterOperation::Aarch64ReadDit => RegisterAccessEvent::Aarch64ReadDit,
+        RegisterOperation::Aarch64EnableDit => RegisterAccessEvent::Aarch64EnableDit,
+        RegisterOperation::Aarch64RestoreDit => RegisterAccessEvent::Aarch64RestoreDit {
+            value: reader.id("ValueId")?,
+        },
+        RegisterOperation::Aarch64SpeculationBarrier => {
+            RegisterAccessEvent::Aarch64SpeculationBarrier
+        }
         RegisterOperation::PrefetchRead { streaming } => RegisterAccessEvent::PrefetchRead {
             source: reader.id("PlaceId")?,
             streaming,

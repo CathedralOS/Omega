@@ -470,6 +470,7 @@ pub enum AsmInstructionShape {
     SystemRegisterRead(AsmSystemRegister),
     SystemRegisterWrite(AsmSystemRegister),
     InstructionSerialization(AsmInstructionSerializationKind),
+    TimingState(AsmTimingStateKind),
     SchedulingHint(AsmSchedulingHintKind),
     CacheOperation(AsmCacheOperationKind),
     DescriptorTableLoad,
@@ -966,6 +967,16 @@ fn arm_transfer(mnemonic: &str) -> Option<(AsmMemoryTransferKind, IndexMode)> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AsmTimingStateKind {
+    /// AArch64 `mrs Xt, DIT` (`FEAT_DIT`).
+    ReadDit,
+    /// AArch64 `msr DIT, #1` / `msr DIT, Xt` / rejected `msr DIT, #0` (`FEAT_DIT`).
+    WriteDit,
+    /// AArch64 `sb` (`FEAT_SB`).
+    SpeculationBarrier,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AsmInstructionSerializationKind {
     Serialize,                         // x86_64 `serialize`
     InstructionSynchronizationBarrier, // AArch64 `isb`
@@ -1356,13 +1367,21 @@ pub struct AsmInstructionContract {
 
 impl AsmInstructionContract {
     pub fn word_feature(self) -> Option<crate::cpu_features::CpuFeature> {
-        use crate::cpu_features::{CpuFeature, X86TargetFeature};
+        use crate::cpu_features::{Aarch64TargetFeature, CpuFeature, X86TargetFeature};
+        if let AsmInstructionShape::TimingState(kind) = self.shape {
+            return Some(match kind {
+                AsmTimingStateKind::ReadDit | AsmTimingStateKind::WriteDit => {
+                    CpuFeature::Aarch64(Aarch64TargetFeature::Dit)
+                }
+                AsmTimingStateKind::SpeculationBarrier => {
+                    CpuFeature::Aarch64(Aarch64TargetFeature::Sb)
+                }
+            });
+        }
         if matches!(self.shape, AsmInstructionShape::Atomic(_))
             && self.target == AsmTargetApplicability::Aarch64
         {
-            return Some(CpuFeature::Aarch64(
-                crate::cpu_features::Aarch64TargetFeature::Lse,
-            ));
+            return Some(CpuFeature::Aarch64(Aarch64TargetFeature::Lse));
         }
         if let AsmInstructionShape::Arithmetic(form) = self.shape {
             return match form.operation {
@@ -2124,6 +2143,18 @@ pub fn resolve_asm_form(
         )),
         "isb" => Contract(AsmInstructionContract::without_side_effects(
             InstructionSerialization(InstructionSynchronizationBarrier),
+            Aarch64,
+        )),
+        "mrs" => Contract(AsmInstructionContract::without_side_effects(
+            AsmInstructionShape::TimingState(AsmTimingStateKind::ReadDit),
+            Aarch64,
+        )),
+        "msr" => Contract(AsmInstructionContract::without_side_effects(
+            AsmInstructionShape::TimingState(AsmTimingStateKind::WriteDit),
+            Aarch64,
+        )),
+        "sb" => Contract(AsmInstructionContract::without_side_effects(
+            AsmInstructionShape::TimingState(AsmTimingStateKind::SpeculationBarrier),
             Aarch64,
         )),
         "pause" => Contract(AsmInstructionContract::without_side_effects(

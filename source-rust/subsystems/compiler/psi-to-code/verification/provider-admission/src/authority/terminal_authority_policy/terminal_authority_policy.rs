@@ -440,6 +440,10 @@ fn classify_parameterized_intrinsic(
         | CompilerIntrinsicExecutionIdentity::HostedExitProcessI32
         | CompilerIntrinsicExecutionIdentity::TaskRegisterActivate
         | CompilerIntrinsicExecutionIdentity::TaskRegisterRead
+        | CompilerIntrinsicExecutionIdentity::Aarch64ReadDit
+        | CompilerIntrinsicExecutionIdentity::Aarch64EnableDit
+        | CompilerIntrinsicExecutionIdentity::Aarch64RestoreDit
+        | CompilerIntrinsicExecutionIdentity::Aarch64SpeculationBarrier
         | CompilerIntrinsicExecutionIdentity::SegmentReload(_)
         | CompilerIntrinsicExecutionIdentity::SegmentRead(_)
         | CompilerIntrinsicExecutionIdentity::HostedWriteByteI32

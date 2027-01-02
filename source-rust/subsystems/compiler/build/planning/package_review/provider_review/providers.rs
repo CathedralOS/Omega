@@ -189,7 +189,11 @@ pub(super) fn project_compiler_intrinsic_execution(
         Exec::WasmMemoryGrow
         | Exec::WasmAtomicWait32
         | Exec::WasmAtomicWait64
-        | Exec::WasmAtomicNotify => Ok(None),
+        | Exec::WasmAtomicNotify
+        | Exec::Aarch64ReadDit
+        | Exec::Aarch64EnableDit
+        | Exec::Aarch64RestoreDit
+        | Exec::Aarch64SpeculationBarrier => Ok(None),
         Exec::FixedActivation(_)
         | Exec::AlphaConsoleReadByte
         | Exec::AlphaConsoleWriteByte

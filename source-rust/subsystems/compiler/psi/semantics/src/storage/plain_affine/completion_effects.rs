@@ -143,6 +143,10 @@ pub(super) fn observed_in(
         | Event::ModelSpecificEntryWrite { .. } => {}
         Event::CpuPause
         | Event::CpuNop
+        | Event::Aarch64ReadDit
+        | Event::Aarch64EnableDit
+        | Event::Aarch64RestoreDit { .. }
+        | Event::Aarch64SpeculationBarrier
         | Event::PrefetchRead { .. }
         | Event::ProcessorHalt
         | Event::SwapGsBase

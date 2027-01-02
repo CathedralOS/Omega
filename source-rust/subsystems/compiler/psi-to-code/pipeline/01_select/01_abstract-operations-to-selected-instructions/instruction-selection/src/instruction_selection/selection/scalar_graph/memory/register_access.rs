@@ -166,8 +166,12 @@ pub(crate) fn emit(
         RegisterOperation::SystemWrite(terminal_psi::SystemRegister::Control(_)) => {
             keys.control_register_write
         }
-        RegisterOperation::SystemRead(_) => keys.system_register_read,
-        RegisterOperation::SystemWrite(_) => keys.system_register_write,
+        RegisterOperation::SystemRead(_) | RegisterOperation::Aarch64ReadDit => {
+            keys.system_register_read
+        }
+        RegisterOperation::SystemWrite(_) | RegisterOperation::Aarch64RestoreDit => {
+            keys.system_register_write
+        }
         RegisterOperation::PortRead
         | RegisterOperation::PortRead16
         | RegisterOperation::PortRead32 => keys.port_register_read,
@@ -185,7 +189,9 @@ pub(crate) fn emit(
         RegisterOperation::SwapGsBase => keys.swap_gs_base,
         RegisterOperation::SoftwareInterrupt(_) => keys.software_interrupt,
         RegisterOperation::InterruptControl(_) => keys.interrupt_control,
-        RegisterOperation::MemoryFence(_) => keys.memory_fence,
+        RegisterOperation::MemoryFence(_)
+        | RegisterOperation::Aarch64EnableDit
+        | RegisterOperation::Aarch64SpeculationBarrier => keys.memory_fence,
     }
     .ok_or_else(|| SelectedInstructionError::unsupported_shape(function))?;
     let mut registers = Vec::new();

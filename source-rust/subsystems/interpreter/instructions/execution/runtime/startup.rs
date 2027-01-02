@@ -226,6 +226,7 @@ impl<'artifact> TerminalExecution<'artifact> {
         let mut execution = Self {
             failure: None,
             x86_flags: installation.and_then(|supplies| supplies.x86_flags),
+            aarch64_dit_state: 0,
             memory_ordering: installation.and_then(|supplies| supplies.memory_ordering),
             processor_state: installation.and_then(|supplies| supplies.processor_state.clone()),
             activation_storage: RuntimeActivationStorage::new_local(local_account.as_ref()),

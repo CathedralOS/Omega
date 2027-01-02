@@ -215,15 +215,65 @@ pub fn verify_selected_function_data_oblivious(
 /// Mandatory data-oblivious timing verifier returning `Ok(true)` when the
 /// compiler must establish and restore an automatic AArch64 `PSTATE.DIT` + `sb`
 /// frame interval around `function`.
+///
+/// Runs unconditionally on every function that EITHER carries live secret
+/// registers OR emits explicit checked timing-state operations (`mrs Xt, DIT`,
+/// `msr DIT, #1`, `msr DIT, Xt`, `sb`), even with zero secret registers.
 pub fn verify_selected_function_data_oblivious_with_features(
     architecture: target::Architecture,
     aarch64_features: target::Aarch64FeatureSet,
     aarch64_disabled_features: target::Aarch64FeatureSet,
     function: &selected_instructions::SelectedFunction,
 ) -> Result<bool, RegisterAllocationError> {
-    if !function.payloads.has_secret_registers() {
+    let (has_explicit_dit, has_explicit_sb) = scan_explicit_aarch64_timing_ops(function);
+    let has_explicit_timing = has_explicit_dit || has_explicit_sb;
+    let has_secret_registers = function.payloads.has_secret_registers();
+
+    if !has_secret_registers && !has_explicit_timing {
         return Ok(false);
     }
+
+    if has_explicit_timing {
+        if architecture != target::Architecture::Aarch64 {
+            return Err(RegisterAllocationError::Admission(
+                AllocationAdmissionError::DataObliviousTimingViolation {
+                    machine: function.machine,
+                    instruction: None,
+                    kind: target::SecretTimingViolationKind::UnsupportedTargetArchitecture(
+                        architecture,
+                    ),
+                    detail: "AArch64 DIT/SB timing-state instructions are only valid on AArch64",
+                },
+            ));
+        }
+        if has_explicit_dit && aarch64_disabled_features.contains(target::Aarch64TargetFeature::Dit)
+        {
+            return Err(RegisterAllocationError::Admission(
+                AllocationAdmissionError::DataObliviousTimingViolation {
+                    machine: function.machine,
+                    instruction: None,
+                    kind: target::SecretTimingViolationKind::MissingTimingFeature,
+                    detail: "AArch64 `Feature::Dit` is disabled by target policy",
+                },
+            ));
+        }
+        if has_explicit_sb && aarch64_disabled_features.contains(target::Aarch64TargetFeature::Sb) {
+            return Err(RegisterAllocationError::Admission(
+                AllocationAdmissionError::DataObliviousTimingViolation {
+                    machine: function.machine,
+                    instruction: None,
+                    kind: target::SecretTimingViolationKind::MissingTimingFeature,
+                    detail: "AArch64 `Feature::Sb` is disabled by target policy",
+                },
+            ));
+        }
+    }
+
+    if !has_secret_registers {
+        verify_selected_function_explicit_timing_state(function, aarch64_features, false)?;
+        return Ok(false);
+    }
+
     match target::DataObliviousTimingModel::for_architecture(architecture) {
         target::DataObliviousTimingModel::X86_64Doit => {
             target_x86_64::verify_x86_64_doit_function(function).map_err(|violation| {
@@ -282,7 +332,15 @@ pub fn verify_selected_function_data_oblivious_with_features(
                     },
                 ));
             }
-            if has_dit && has_sb {
+            let automatic_frame = has_dit && has_sb;
+            if has_explicit_timing {
+                verify_selected_function_explicit_timing_state(
+                    function,
+                    aarch64_features,
+                    automatic_frame,
+                )?;
+            }
+            if automatic_frame {
                 // Opaque calls lacking a timing-preservation contract cannot execute
                 // inside an open compiler-owned prologue/epilogue DIT interval.
                 for block in &function.blocks {
@@ -320,6 +378,387 @@ pub fn verify_selected_function_data_oblivious_with_features(
             ))
         }
     }
+}
+
+fn scan_explicit_aarch64_timing_ops(
+    function: &selected_instructions::SelectedFunction,
+) -> (bool, bool) {
+    let mut has_dit = false;
+    let mut has_sb = false;
+    for block in &function.blocks {
+        for instruction in &block.instructions {
+            if let selected_instructions::SelectedInstructionKind::RegisterAccess { operation } =
+                instruction.kind
+            {
+                if matches!(
+                    operation,
+                    selected_instructions::RegisterOperation::Aarch64ReadDit
+                        | selected_instructions::RegisterOperation::Aarch64EnableDit
+                        | selected_instructions::RegisterOperation::Aarch64RestoreDit
+                ) {
+                    has_dit = true;
+                } else if matches!(
+                    operation,
+                    selected_instructions::RegisterOperation::Aarch64SpeculationBarrier
+                ) {
+                    has_sb = true;
+                }
+            }
+        }
+    }
+    (has_dit, has_sb)
+}
+
+fn verify_selected_function_explicit_timing_state(
+    function: &selected_instructions::SelectedFunction,
+    aarch64_features: target::Aarch64FeatureSet,
+    inherited_protection: bool,
+) -> Result<(), RegisterAllocationError> {
+    use register_model::RegisterOperandAccess;
+    use selected_instructions::{RegisterOperation, SelectedInstructionKind, SelectedTerminator};
+    use std::collections::{BTreeMap, VecDeque};
+    use target::{SaveCarrier, TimingFeatureEvidence, TimingStateEvent, TimingStateTracker};
+
+    if function.blocks.is_empty() {
+        return Ok(());
+    }
+
+    let block_index_by_id: BTreeMap<selected_instructions::SelectedBlockId, usize> = function
+        .blocks
+        .iter()
+        .enumerate()
+        .map(|(idx, block)| (block.id, idx))
+        .collect();
+
+    // Runtime-guarded `cpu_supports` paths are checked by Chi/Psi; in the CFG tracker,
+    // admit evidence for explicitly authored `mrs`/`msr`/`sb` instructions so we verify
+    // save/enable/synchronize/restore/join/exit discipline uniformly on both Guaranteed
+    // and Runtime-guarded builds (Disabled is already rejected above).
+    let _ = aarch64_features;
+    let evidence = TimingFeatureEvidence::aarch64_full();
+
+    let map_violation = |instruction: Option<selected_instructions::SelectedInstructionId>,
+                         err: target::TimingStateError| {
+        RegisterAllocationError::Admission(AllocationAdmissionError::DataObliviousTimingViolation {
+            machine: function.machine,
+            instruction,
+            kind: err.kind,
+            detail: err.detail,
+        })
+    };
+
+    // Track both `TimingStateTracker` AND the exact `SaveCarrier` holding each live save
+    // so `EnableFromSave` picks the latest unread save carrier deterministically.
+    #[derive(Clone, PartialEq, Eq)]
+    struct BlockTimingState {
+        tracker: TimingStateTracker,
+        live_save_vregs: Vec<u16>,
+    }
+
+    let vreg_carrier = |vreg: selected_instructions::VirtualRegisterId| -> Option<u16> {
+        u16::try_from(vreg.0).ok()
+    };
+
+    let mut entry_states: Vec<Option<BlockTimingState>> = vec![None; function.blocks.len()];
+    entry_states[0] = Some(BlockTimingState {
+        tracker: TimingStateTracker::new(
+            target::Architecture::Aarch64,
+            evidence,
+            inherited_protection,
+        ),
+        live_save_vregs: Vec::new(),
+    });
+    let mut worklist = VecDeque::new();
+    worklist.push_back(0usize);
+
+    while let Some(block_idx) = worklist.pop_front() {
+        let mut state = entry_states[block_idx]
+            .clone()
+            .expect("queued block has entry timing state");
+        let block = &function.blocks[block_idx];
+
+        for instruction in &block.instructions {
+            if matches!(
+                instruction.kind,
+                SelectedInstructionKind::RegisterAccess {
+                    operation: RegisterOperation::Aarch64ReadDit,
+                }
+            ) {
+                if let Some(dst_vreg) = instruction
+                    .operands
+                    .iter()
+                    .find(|op| op.access.writes())
+                    .and_then(|op| vreg_carrier(op.virtual_register))
+                {
+                    state
+                        .tracker
+                        .apply(TimingStateEvent::ReadState {
+                            dest: SaveCarrier::Register(dst_vreg),
+                        })
+                        .map_err(|err| map_violation(Some(instruction.id), err))?;
+                    state.live_save_vregs.retain(|&r| r != dst_vreg);
+                    state.live_save_vregs.push(dst_vreg);
+                }
+            } else if matches!(
+                instruction.kind,
+                SelectedInstructionKind::RegisterAccess {
+                    operation: RegisterOperation::Aarch64EnableDit,
+                }
+            ) {
+                let save_vreg = state.live_save_vregs.last().copied().ok_or_else(|| {
+                    RegisterAllocationError::Admission(
+                        AllocationAdmissionError::DataObliviousTimingViolation {
+                            machine: function.machine,
+                            instruction: Some(instruction.id),
+                            kind: target::SecretTimingViolationKind::InvalidTimingRestore,
+                            detail: "AArch64 `msr DIT, #1` requires a live saved DIT register from `mrs Xt, DIT`",
+                        },
+                    )
+                })?;
+                state
+                    .tracker
+                    .apply(TimingStateEvent::EnableFromSave {
+                        save_source: SaveCarrier::Register(save_vreg),
+                    })
+                    .map_err(|err| map_violation(Some(instruction.id), err))?;
+            } else if matches!(
+                instruction.kind,
+                SelectedInstructionKind::RegisterAccess {
+                    operation: RegisterOperation::Aarch64SpeculationBarrier,
+                }
+            ) {
+                state
+                    .tracker
+                    .apply(TimingStateEvent::Synchronize)
+                    .map_err(|err| map_violation(Some(instruction.id), err))?;
+            } else if matches!(
+                instruction.kind,
+                SelectedInstructionKind::RegisterAccess {
+                    operation: RegisterOperation::Aarch64RestoreDit,
+                }
+            ) {
+                let src_vreg = instruction
+                    .operands
+                    .iter()
+                    .find(|op| op.access.reads())
+                    .and_then(|op| vreg_carrier(op.virtual_register))
+                    .ok_or_else(|| {
+                        RegisterAllocationError::Admission(
+                            AllocationAdmissionError::DataObliviousTimingViolation {
+                                machine: function.machine,
+                                instruction: Some(instruction.id),
+                                kind: target::SecretTimingViolationKind::InvalidTimingRestore,
+                                detail: "AArch64 `msr DIT, Xt` is missing its source register",
+                            },
+                        )
+                    })?;
+                state
+                    .tracker
+                    .apply(TimingStateEvent::RestoreFromSave {
+                        save_source: SaveCarrier::Register(src_vreg),
+                    })
+                    .map_err(|err| map_violation(Some(instruction.id), err))?;
+                state.live_save_vregs.retain(|&r| r != src_vreg);
+            } else if matches!(instruction.kind, SelectedInstructionKind::CopyI64) {
+                let src = instruction
+                    .operands
+                    .iter()
+                    .find(|op| op.access == RegisterOperandAccess::Use)
+                    .and_then(|op| vreg_carrier(op.virtual_register));
+                let dst = instruction
+                    .operands
+                    .iter()
+                    .find(|op| op.access == RegisterOperandAccess::Def)
+                    .and_then(|op| vreg_carrier(op.virtual_register));
+                if let (Some(src), Some(dst)) = (src, dst) {
+                    if state.live_save_vregs.contains(&src) {
+                        state
+                            .tracker
+                            .apply(TimingStateEvent::MoveSave {
+                                src: SaveCarrier::Register(src),
+                                dst: SaveCarrier::Register(dst),
+                            })
+                            .map_err(|err| map_violation(Some(instruction.id), err))?;
+                        state.live_save_vregs.retain(|&r| r != dst);
+                        state.live_save_vregs.push(dst);
+                    } else {
+                        state
+                            .tracker
+                            .apply(TimingStateEvent::OverwriteCarrier {
+                                dst: SaveCarrier::Register(dst),
+                            })
+                            .map_err(|err| map_violation(Some(instruction.id), err))?;
+                        state.live_save_vregs.retain(|&r| r != dst);
+                    }
+                }
+            } else if matches!(
+                instruction.kind,
+                SelectedInstructionKind::NormalizedForeignCall { .. }
+            ) {
+                state
+                    .tracker
+                    .apply(TimingStateEvent::Call {
+                        preserves_timing_state: false,
+                    })
+                    .map_err(|err| map_violation(Some(instruction.id), err))?;
+            } else {
+                for op in instruction.operands.iter() {
+                    if op.access.writes()
+                        && let Some(dst) = vreg_carrier(op.virtual_register)
+                    {
+                        state
+                            .tracker
+                            .apply(TimingStateEvent::OverwriteCarrier {
+                                dst: SaveCarrier::Register(dst),
+                            })
+                            .map_err(|err| map_violation(Some(instruction.id), err))?;
+                        state.live_save_vregs.retain(|&r| r != dst);
+                    }
+                }
+            }
+        }
+
+        let mut successors: Vec<&selected_instructions::SelectedSuccessor> = Vec::new();
+        match &block.terminator {
+            SelectedTerminator::Return { instruction, .. }
+            | SelectedTerminator::TailCall { instruction, .. } => {
+                state
+                    .tracker
+                    .apply(TimingStateEvent::NonTerminalExit)
+                    .map_err(|err| map_violation(Some(instruction.id), err))?;
+            }
+            SelectedTerminator::Crash { instruction, .. }
+            | SelectedTerminator::OperationTrap { instruction, .. }
+            | SelectedTerminator::EliminateEmpty { instruction, .. }
+            | SelectedTerminator::InvokeNoNormal { instruction, .. }
+            | SelectedTerminator::OperationInvokeNoNormal { instruction, .. }
+            | SelectedTerminator::HostedExitProcess { instruction, .. }
+            | SelectedTerminator::PrivilegeExit { instruction, .. } => {
+                state
+                    .tracker
+                    .apply(TimingStateEvent::TerminalExit)
+                    .map_err(|err| map_violation(Some(instruction.id), err))?;
+            }
+            SelectedTerminator::Jump { successor, .. } => {
+                successors.push(successor);
+            }
+            SelectedTerminator::ConditionalBranch {
+                when_nonzero,
+                when_zero,
+                ..
+            } => {
+                successors.push(when_nonzero);
+                successors.push(when_zero);
+            }
+            SelectedTerminator::ConditionalBranchZero {
+                when_zero,
+                when_nonzero,
+                ..
+            } => {
+                successors.push(when_zero);
+                successors.push(when_nonzero);
+            }
+            SelectedTerminator::ConditionalBranchU64LessThan {
+                when_less,
+                when_not_less,
+                ..
+            }
+            | SelectedTerminator::ConditionalBranchI64LessThan {
+                when_less,
+                when_not_less,
+                ..
+            } => {
+                successors.push(when_less);
+                successors.push(when_not_less);
+            }
+            SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
+                when_not_less,
+                when_less,
+                ..
+            }
+            | SelectedTerminator::ConditionalBranchI64GreaterOrEqual {
+                when_not_less,
+                when_less,
+                ..
+            } => {
+                successors.push(when_not_less);
+                successors.push(when_less);
+            }
+            SelectedTerminator::ConditionalBranchU64LessOrEqual {
+                when_less_or_equal,
+                when_greater,
+                ..
+            } => {
+                successors.push(when_less_or_equal);
+                successors.push(when_greater);
+            }
+            SelectedTerminator::ConditionalBranchU64GreaterThan {
+                when_greater,
+                when_less_or_equal,
+                ..
+            } => {
+                successors.push(when_greater);
+                successors.push(when_less_or_equal);
+            }
+        }
+
+        for succ in successors {
+            let Some(&succ_idx) = block_index_by_id.get(&succ.block) else {
+                continue;
+            };
+            let mut edge_state = state.clone();
+            for binding in &succ.bindings {
+                if let selected_instructions::SelectedValueTransport::Registers {
+                    argument,
+                    parameter,
+                } = binding.transport
+                    && let (Some(src), Some(dst)) =
+                        (vreg_carrier(argument), vreg_carrier(parameter))
+                    && src != dst
+                {
+                    if edge_state.live_save_vregs.contains(&src) {
+                        edge_state
+                            .tracker
+                            .apply(TimingStateEvent::MoveSave {
+                                src: SaveCarrier::Register(src),
+                                dst: SaveCarrier::Register(dst),
+                            })
+                            .map_err(|err| map_violation(None, err))?;
+                        edge_state.live_save_vregs.retain(|&r| r != dst);
+                        edge_state.live_save_vregs.push(dst);
+                    } else {
+                        edge_state
+                            .tracker
+                            .apply(TimingStateEvent::OverwriteCarrier {
+                                dst: SaveCarrier::Register(dst),
+                            })
+                            .map_err(|err| map_violation(None, err))?;
+                        edge_state.live_save_vregs.retain(|&r| r != dst);
+                    }
+                }
+            }
+            if let Some(existing) = &mut entry_states[succ_idx] {
+                let joined = existing
+                    .tracker
+                    .join(&edge_state.tracker)
+                    .map_err(|err| map_violation(None, err))?;
+                let mut joined_vregs = existing.live_save_vregs.clone();
+                joined_vregs.retain(|r| edge_state.live_save_vregs.contains(r));
+                let next_state = BlockTimingState {
+                    tracker: joined,
+                    live_save_vregs: joined_vregs,
+                };
+                if next_state != *existing {
+                    *existing = next_state;
+                    worklist.push_back(succ_idx);
+                }
+            } else {
+                entry_states[succ_idx] = Some(edge_state);
+                worklist.push_back(succ_idx);
+            }
+        }
+    }
+    Ok(())
 }
 
 impl RegisterAllocationError {

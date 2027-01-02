@@ -2595,6 +2595,10 @@ pub(in crate::wasm::lower) fn lower_operation(
                     output_instructions.push(Instruction::LocalSet(destination));
                 }
                 terminal_psi::RegisterAccessEvent::ProcessorHalt
+                | terminal_psi::RegisterAccessEvent::Aarch64ReadDit
+                | terminal_psi::RegisterAccessEvent::Aarch64EnableDit
+                | terminal_psi::RegisterAccessEvent::Aarch64RestoreDit { .. }
+                | terminal_psi::RegisterAccessEvent::Aarch64SpeculationBarrier
                 | terminal_psi::RegisterAccessEvent::SwapGsBase
                 | terminal_psi::RegisterAccessEvent::SoftwareInterrupt { .. }
                 | terminal_psi::RegisterAccessEvent::MemoryFence { .. }

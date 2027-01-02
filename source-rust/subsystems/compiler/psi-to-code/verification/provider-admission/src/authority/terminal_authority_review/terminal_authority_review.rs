@@ -208,6 +208,10 @@ pub(crate) fn physical_authority_use(operation: &AbstractOperation) -> PhysicalA
                 | terminal_psi::RegisterAccessEvent::PortWrite32 { port, .. } => Some(*port),
                 terminal_psi::RegisterAccessEvent::CpuPause
                 | terminal_psi::RegisterAccessEvent::CpuNop
+                | terminal_psi::RegisterAccessEvent::Aarch64ReadDit
+                | terminal_psi::RegisterAccessEvent::Aarch64EnableDit
+                | terminal_psi::RegisterAccessEvent::Aarch64RestoreDit { .. }
+                | terminal_psi::RegisterAccessEvent::Aarch64SpeculationBarrier
                 | terminal_psi::RegisterAccessEvent::PrefetchRead { .. }
                 | terminal_psi::RegisterAccessEvent::ProcessorHalt
                 | terminal_psi::RegisterAccessEvent::SwapGsBase

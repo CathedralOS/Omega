@@ -186,6 +186,10 @@ pub(super) fn callee_is_sound_to_inline(
                     | RegisterAccessEvent::ModelSpecificWrite { .. } => return false,
                     RegisterAccessEvent::CpuPause
                     | RegisterAccessEvent::CpuNop
+                    | RegisterAccessEvent::Aarch64ReadDit
+                    | RegisterAccessEvent::Aarch64EnableDit
+                    | RegisterAccessEvent::Aarch64RestoreDit { .. }
+                    | RegisterAccessEvent::Aarch64SpeculationBarrier
                     | RegisterAccessEvent::PrefetchRead { .. }
                     | RegisterAccessEvent::MemoryFence { .. }
                     | RegisterAccessEvent::CpuFeatureProbe(_)

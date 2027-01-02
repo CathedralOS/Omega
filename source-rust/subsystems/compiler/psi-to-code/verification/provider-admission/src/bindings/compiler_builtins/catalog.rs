@@ -34,6 +34,10 @@ fn compiler_builtin_execution(
     match identity {
         CompilerIntrinsicExecutionIdentity::TaskRegisterActivate
         | CompilerIntrinsicExecutionIdentity::TaskRegisterRead
+        | CompilerIntrinsicExecutionIdentity::Aarch64ReadDit
+        | CompilerIntrinsicExecutionIdentity::Aarch64EnableDit
+        | CompilerIntrinsicExecutionIdentity::Aarch64RestoreDit
+        | CompilerIntrinsicExecutionIdentity::Aarch64SpeculationBarrier
         | CompilerIntrinsicExecutionIdentity::SegmentReload(_)
         | CompilerIntrinsicExecutionIdentity::SegmentRead(_) => None,
         CompilerIntrinsicExecutionIdentity::StaticInterrupt(operation) => {

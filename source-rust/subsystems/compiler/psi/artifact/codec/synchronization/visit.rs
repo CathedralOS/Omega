@@ -276,6 +276,9 @@ pub(super) fn emit_machine_rows<'a>(
                                 service: None,
                                 event: terminal_psi::RegisterAccessEvent::CpuPause
                                     | terminal_psi::RegisterAccessEvent::CpuNop
+                                    | terminal_psi::RegisterAccessEvent::Aarch64EnableDit
+                                    | terminal_psi::RegisterAccessEvent::Aarch64RestoreDit { .. }
+                                    | terminal_psi::RegisterAccessEvent::Aarch64SpeculationBarrier
                                     | terminal_psi::RegisterAccessEvent::PrefetchRead { .. },
                             }
                         )
@@ -373,6 +376,20 @@ fn modeled_processor_effect(
     {
         return machine.assembly_target_requirement == kind.target()
             && operation.result == terminal_psi::OperationResult::Unit
+            && operation.static_reach_binding.is_none()
+            && operation.required_contract.is_none()
+            && operation.suspension_crossing.is_none();
+    }
+    if let OperationKind::RegisterAccess {
+        service: None,
+        event:
+            RegisterAccessEvent::Aarch64ReadDit
+            | RegisterAccessEvent::Aarch64EnableDit
+            | RegisterAccessEvent::Aarch64RestoreDit { .. }
+            | RegisterAccessEvent::Aarch64SpeculationBarrier,
+    } = &operation.kind
+    {
+        return machine.assembly_target_requirement == RegisterTargetApplicability::Aarch64
             && operation.static_reach_binding.is_none()
             && operation.required_contract.is_none()
             && operation.suspension_crossing.is_none();

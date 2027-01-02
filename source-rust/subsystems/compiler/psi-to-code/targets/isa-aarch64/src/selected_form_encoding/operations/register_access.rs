@@ -36,10 +36,20 @@ pub(crate) fn encode(operation: RegisterOperation, registers: &[u8]) -> Result<V
         return Err(Error::AlternativeMismatch);
     }
     let (base, register) = match operation {
+        RegisterOperation::Aarch64ReadDit => {
+            let word = crate::MRS_DIT_BASE | u32::from(*operand);
+            return Ok(word.to_le_bytes().to_vec());
+        }
+        RegisterOperation::Aarch64RestoreDit => {
+            let word = crate::MSR_DIT_REG_BASE | u32::from(*operand);
+            return Ok(word.to_le_bytes().to_vec());
+        }
         RegisterOperation::SystemRead(system_register) => (0xd520_0000_u32, system_register),
         RegisterOperation::SystemWrite(system_register) => (0xd500_0000_u32, system_register),
         RegisterOperation::CpuPause
         | RegisterOperation::CpuNop
+        | RegisterOperation::Aarch64EnableDit
+        | RegisterOperation::Aarch64SpeculationBarrier
         | RegisterOperation::PrefetchRead { .. }
         | RegisterOperation::ProcessorHalt
         | RegisterOperation::SwapGsBase

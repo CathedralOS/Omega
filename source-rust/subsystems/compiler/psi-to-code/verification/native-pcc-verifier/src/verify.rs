@@ -2816,6 +2816,18 @@ fn verify_aarch64_function(
             }
         }
 
+        if insn.kind == Aarch64InsnKind::SystemOrBarrier
+            && let Some(word) = read_word(record.offset)
+            && crate::aarch64_decode::decode_aarch64_timing_state_op(word)
+                == Some(crate::aarch64_decode::Aarch64TimingStateOp::ClearDitImm0)
+        {
+            return Err(NativePccError::Aarch64DecodeFailed {
+                machine_id,
+                offset: record.offset,
+                error: Aarch64DecodeError::UnknownEncoding(word),
+            });
+        }
+
         // Branch target checks for intra-function AArch64 branches.
         if matches!(
             insn.kind,

@@ -80,6 +80,10 @@ pub fn semantic(operation: Operation) -> Option<Semantic> {
         Operation::MemoryFence(_)
         | Operation::SystemRead(_)
         | Operation::SystemWrite(_)
+        | Operation::Aarch64ReadDit
+        | Operation::Aarch64EnableDit
+        | Operation::Aarch64RestoreDit
+        | Operation::Aarch64SpeculationBarrier
         | Operation::ModelSpecificEntryWrite => return None,
     })
 }
@@ -186,6 +190,10 @@ pub fn scratch(operation: Operation) -> &'static [&'static str] {
         Operation::TimeStampCounterRead => &["rax", "rdx"],
         Operation::CpuPause
         | Operation::CpuNop
+        | Operation::Aarch64ReadDit
+        | Operation::Aarch64EnableDit
+        | Operation::Aarch64RestoreDit
+        | Operation::Aarch64SpeculationBarrier
         | Operation::PrefetchRead { .. }
         | Operation::ProcessorHalt
         | Operation::SwapGsBase
@@ -231,6 +239,10 @@ pub fn effects(operation: Operation) -> MachineEncodedEffects {
             | Operation::SystemWrite(_)
             | Operation::CpuPause
             | Operation::CpuNop
+            | Operation::Aarch64ReadDit
+            | Operation::Aarch64EnableDit
+            | Operation::Aarch64RestoreDit
+            | Operation::Aarch64SpeculationBarrier
             | Operation::PrefetchRead { .. }
             | Operation::ProcessorHalt
             | Operation::InterruptControl(_)
@@ -375,6 +387,10 @@ pub fn effects(operation: Operation) -> MachineEncodedEffects {
         }
         Operation::CpuPause
         | Operation::CpuNop
+        | Operation::Aarch64ReadDit
+        | Operation::Aarch64EnableDit
+        | Operation::Aarch64RestoreDit
+        | Operation::Aarch64SpeculationBarrier
         | Operation::PrefetchRead { .. }
         | Operation::ProcessorHalt
         | Operation::SwapGsBase

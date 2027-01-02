@@ -445,6 +445,10 @@ impl<'a> ResolvedBuiltin<'a> {
             Intrinsic::HostedExitProcessI32
             | Intrinsic::TaskRegisterActivate
             | Intrinsic::TaskRegisterRead
+            | Intrinsic::Aarch64ReadDit
+            | Intrinsic::Aarch64EnableDit
+            | Intrinsic::Aarch64RestoreDit
+            | Intrinsic::Aarch64SpeculationBarrier
             | Intrinsic::SegmentReload(_)
             | Intrinsic::SegmentRead(_)
             | Intrinsic::HostedWriteByteI32

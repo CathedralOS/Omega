@@ -63,6 +63,8 @@ pub struct TerminalExecution<'artifact> {
     pub(crate) program:
         std::sync::Arc<crate::embedding::program::AdmittedTerminalProgram<'artifact>>,
     pub(crate) x86_flags: Option<crate::boundary::effects::TerminalX86FlagsEnvironment>,
+    /// Modeled architectural AArch64 `PSTATE.DIT` register image (bit 24 = `1 << 24`).
+    pub(crate) aarch64_dit_state: u64,
     pub(crate) memory_ordering: Option<crate::TerminalMemoryOrderingEnvironment>,
     pub(crate) processor_state: Option<crate::TerminalProcessorStateEnvironment>,
     pub(crate) boundary_supplies:

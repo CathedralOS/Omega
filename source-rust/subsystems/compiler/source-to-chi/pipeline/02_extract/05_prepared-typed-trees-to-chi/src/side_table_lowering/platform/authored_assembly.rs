@@ -6,9 +6,9 @@ use arena::Handle;
 use language_core::inline_assembly::{
     AsmAuthorityRequirement, AsmCatalogEntry, AsmFenceKind, AsmFlagsDataFlow,
     AsmInstructionContract, AsmInstructionShape, AsmMemoryTransferKind, AsmRegisterOperation,
-    AsmRegisterView, AsmSchedulingHintKind, AsmTargetApplicability, CarryChain, FlagEffects,
-    FlagTest, IndexMode, ProductForm, TransformInputs, WordOperands, WordOperation, WordTransform,
-    resolve_asm_form, scratch_register,
+    AsmRegisterView, AsmSchedulingHintKind, AsmTargetApplicability, AsmTimingStateKind, CarryChain,
+    FlagEffects, FlagTest, IndexMode, ProductForm, TransformInputs, WordOperands, WordOperation,
+    WordTransform, resolve_asm_form, scratch_register,
 };
 use semantic_vocabulary::{
     CanonicalStructuralPathSegment, ContentPlaceVersion, IntegerSign, IntegerType, IntegerValue,
@@ -581,6 +581,8 @@ pub(super) fn lower_authored_assembly(
     } else {
         None
     };
+    verify_authored_assembly_timing_state(lowerer.machine_id, &lowered_blocks, asm_source)?;
+
     out.push(Statement::AssemblyGraph {
         hardware_entry,
         scratch_slots: std::sync::Arc::from(scratch_slots),
@@ -1093,6 +1095,160 @@ fn lower_block_instructions(
                 };
                 push_register_access(out, operation, &[], None, None, None, instr_source);
             }
+            AsmInstructionShape::TimingState(kind) => match kind {
+                AsmTimingStateKind::ReadDit => {
+                    let &[destination_handle, sysreg_handle] = operand_handles.as_ref() else {
+                        return Err(reject(
+                            lowerer.machine_id,
+                            instr_source,
+                            "assembly `mrs` requires two operands: `mrs Xt, DIT`",
+                        ));
+                    };
+                    let Some(sysreg_name) = bare_identifier(lowerer.context.syntax, sysreg_handle)
+                    else {
+                        return Err(reject(
+                            lowerer.machine_id,
+                            instr_source,
+                            "assembly `mrs` only admits the EL0 timing-state register `DIT`",
+                        ));
+                    };
+                    if !sysreg_name.eq_ignore_ascii_case("DIT") {
+                        return Err(reject(
+                            lowerer.machine_id,
+                            instr_source,
+                            format!(
+                                "assembly `mrs` only admits `DIT` at EL0; `{sysreg_name}` is not admitted"
+                            ),
+                        ));
+                    }
+                    let Some(dest_view) = view_of(lowerer, destination_handle) else {
+                        return Err(reject(
+                            lowerer.machine_id,
+                            instr_source,
+                            "assembly `mrs Xt, DIT` destination must be a 64-bit AArch64 register",
+                        ));
+                    };
+                    if dest_view.target() != AsmTargetApplicability::Aarch64
+                        || dest_view.bits() != 64
+                    {
+                        return Err(reject(
+                            lowerer.machine_id,
+                            instr_source,
+                            "assembly `mrs Xt, DIT` destination must be a 64-bit AArch64 `x` register",
+                        ));
+                    }
+                    let read_expr = register_access_expr(
+                        AsmRegisterOperation::Aarch64ReadDit,
+                        &[],
+                        None,
+                        None,
+                        u64_ty,
+                        instr_source,
+                    );
+                    out.push(register_slots.write(dest_view, read_expr, instr_source));
+                }
+                AsmTimingStateKind::WriteDit => {
+                    let &[sysreg_handle, source_handle] = operand_handles.as_ref() else {
+                        return Err(reject(
+                            lowerer.machine_id,
+                            instr_source,
+                            "assembly `msr` requires two operands: `msr DIT, #1` or `msr DIT, Xt`",
+                        ));
+                    };
+                    let Some(sysreg_name) = bare_identifier(lowerer.context.syntax, sysreg_handle)
+                    else {
+                        return Err(reject(
+                            lowerer.machine_id,
+                            instr_source,
+                            "assembly `msr` only admits the EL0 timing-state register `DIT`",
+                        ));
+                    };
+                    if !sysreg_name.eq_ignore_ascii_case("DIT") {
+                        return Err(reject(
+                            lowerer.machine_id,
+                            instr_source,
+                            format!(
+                                "assembly `msr` only admits `DIT` at EL0; `{sysreg_name}` is not admitted"
+                            ),
+                        ));
+                    }
+                    if let ExpressionNode::Integer(literal) =
+                        lowerer.context.syntax.expressions.expression(source_handle)
+                    {
+                        match literal.value_u64() {
+                            Some(1) => {
+                                push_register_access(
+                                    out,
+                                    AsmRegisterOperation::Aarch64EnableDit,
+                                    &[],
+                                    None,
+                                    None,
+                                    None,
+                                    instr_source,
+                                );
+                            }
+                            Some(0) => {
+                                return Err(reject(
+                                    lowerer.machine_id,
+                                    instr_source,
+                                    "assembly `msr DIT, #0` is forbidden; restore the saved state with `msr DIT, Xt`",
+                                ));
+                            }
+                            _ => {
+                                return Err(reject(
+                                    lowerer.machine_id,
+                                    instr_source,
+                                    "assembly `msr DIT` immediate operand must be `#1`",
+                                ));
+                            }
+                        }
+                    } else if let Some(src_view) = view_of(lowerer, source_handle) {
+                        if src_view.target() != AsmTargetApplicability::Aarch64
+                            || src_view.bits() != 64
+                        {
+                            return Err(reject(
+                                lowerer.machine_id,
+                                instr_source,
+                                "assembly `msr DIT, Xt` source must be a 64-bit AArch64 `x` register",
+                            ));
+                        }
+                        let src_expr = register_slots.read(src_view, instr_source);
+                        push_register_access(
+                            out,
+                            AsmRegisterOperation::Aarch64RestoreDit,
+                            &[src_expr],
+                            None,
+                            None,
+                            None,
+                            instr_source,
+                        );
+                    } else {
+                        return Err(reject(
+                            lowerer.machine_id,
+                            instr_source,
+                            "assembly `msr DIT` expects `#1` or a 64-bit AArch64 register `Xt`",
+                        ));
+                    }
+                }
+                AsmTimingStateKind::SpeculationBarrier => {
+                    if !operand_handles.is_empty() {
+                        return Err(reject(
+                            lowerer.machine_id,
+                            instr_source,
+                            "assembly `sb` takes no operands",
+                        ));
+                    }
+                    push_register_access(
+                        out,
+                        AsmRegisterOperation::Aarch64SpeculationBarrier,
+                        &[],
+                        None,
+                        None,
+                        None,
+                        instr_source,
+                    );
+                }
+            },
             AsmInstructionShape::SchedulingHint(kind) => {
                 if !operand_handles.is_empty() {
                     return Err(reject(
@@ -2922,4 +3078,229 @@ fn strict_bin(
         Some(result),
         source,
     )
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct AuthoredTimingState {
+    active_stack: Vec<u32>,
+    synchronized: bool,
+    slot_saves: std::collections::BTreeMap<usize, u32>,
+}
+
+fn statement_has_timing_op(statement: &Statement) -> bool {
+    match statement {
+        Statement::RegisterAccess { operation, .. } => matches!(
+            operation,
+            AsmRegisterOperation::Aarch64ReadDit
+                | AsmRegisterOperation::Aarch64EnableDit
+                | AsmRegisterOperation::Aarch64RestoreDit
+                | AsmRegisterOperation::Aarch64SpeculationBarrier
+        ),
+        Statement::Bind { value, .. } => matches!(
+            value.kind,
+            ExpressionKind::RegisterAccess {
+                operation: AsmRegisterOperation::Aarch64ReadDit
+                    | AsmRegisterOperation::Aarch64EnableDit
+                    | AsmRegisterOperation::Aarch64RestoreDit
+                    | AsmRegisterOperation::Aarch64SpeculationBarrier,
+                ..
+            }
+        ),
+        _ => false,
+    }
+}
+
+fn extract_full_slot(expr: &Expression) -> Option<usize> {
+    match &expr.kind {
+        ExpressionKind::Slot(slot) => Some(*slot),
+        ExpressionKind::Cast(inner) => {
+            if inner.result == expr.result {
+                extract_full_slot(inner)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+fn verify_authored_assembly_timing_state(
+    machine_id: semantic_vocabulary::MachineId,
+    blocks: &[AssemblyGraphBlock],
+    asm_source: SourceOrigin,
+) -> Checked<()> {
+    let has_timing_ops = blocks
+        .iter()
+        .any(|block| block.statements.iter().any(statement_has_timing_op));
+    if !has_timing_ops || blocks.is_empty() {
+        return Ok(());
+    }
+
+    let mut entry_states: Vec<Option<AuthoredTimingState>> = vec![None; blocks.len()];
+    entry_states[0] = Some(AuthoredTimingState {
+        active_stack: Vec::new(),
+        synchronized: false,
+        slot_saves: std::collections::BTreeMap::new(),
+    });
+    let mut worklist = std::collections::VecDeque::new();
+    worklist.push_back(0usize);
+    let mut next_save_id: u32 = 1;
+
+    while let Some(block_index) = worklist.pop_front() {
+        let mut state = entry_states[block_index]
+            .clone()
+            .expect("queued block has entry timing state");
+        let block = &blocks[block_index];
+
+        for statement in block.statements.iter() {
+            match statement {
+                Statement::Bind { slot, value } => {
+                    if matches!(
+                        value.kind,
+                        ExpressionKind::RegisterAccess {
+                            operation: AsmRegisterOperation::Aarch64ReadDit,
+                            ..
+                        }
+                    ) {
+                        let id = next_save_id;
+                        next_save_id = next_save_id.saturating_add(1);
+                        state.slot_saves.insert(*slot, id);
+                    } else if let Some(src_slot) = extract_full_slot(value)
+                        && let Some(&save_id) = state.slot_saves.get(&src_slot)
+                    {
+                        state.slot_saves.insert(*slot, save_id);
+                    } else {
+                        state.slot_saves.remove(slot);
+                    }
+                }
+                Statement::RegisterAccess {
+                    operation,
+                    inputs,
+                    source,
+                    ..
+                } => match operation {
+                    AsmRegisterOperation::Aarch64EnableDit => {
+                        let candidate = state
+                            .slot_saves
+                            .values()
+                            .copied()
+                            .filter(|id| !state.active_stack.contains(id))
+                            .max();
+                        let Some(save_id) = candidate else {
+                            return Err(reject(
+                                machine_id,
+                                *source,
+                                "assembly `msr DIT, #1` requires a live saved DIT value from `mrs Xt, DIT`",
+                            ));
+                        };
+                        state.active_stack.push(save_id);
+                        state.synchronized = false;
+                    }
+                    AsmRegisterOperation::Aarch64SpeculationBarrier => {
+                        if !state.active_stack.is_empty() {
+                            state.synchronized = true;
+                        }
+                    }
+                    AsmRegisterOperation::Aarch64RestoreDit => {
+                        let Some(expected_id) = state.active_stack.pop() else {
+                            return Err(reject(
+                                machine_id,
+                                *source,
+                                "assembly `msr DIT, Xt` restores DIT without an active owned DIT interval",
+                            ));
+                        };
+                        let src_slot = inputs.first().and_then(extract_full_slot);
+                        if src_slot.and_then(|s| state.slot_saves.get(&s).copied())
+                            != Some(expected_id)
+                        {
+                            return Err(reject(
+                                machine_id,
+                                *source,
+                                "assembly `msr DIT, Xt` operand does not hold the live saved value for the innermost DIT interval",
+                            ));
+                        }
+                        // Consume the save identity across all aliases so copies never duplicate restoration rights.
+                        state.slot_saves.retain(|_, id| *id != expected_id);
+                        if state.active_stack.is_empty() {
+                            state.synchronized = false;
+                        }
+                    }
+                    _ => {}
+                },
+                _ => {}
+            }
+        }
+
+        let mut successors = Vec::new();
+        match block.exit {
+            AssemblyGraphExit::Return | AssemblyGraphExit::PrivilegeExit => {
+                if !state.active_stack.is_empty() {
+                    return Err(reject(
+                        machine_id,
+                        asm_source,
+                        "assembly exits with an unrestored DIT interval; restore with `msr DIT, Xt` before exiting",
+                    ));
+                }
+            }
+            AssemblyGraphExit::Jump(target) => {
+                successors.push(target);
+            }
+            AssemblyGraphExit::Fallthrough => {
+                if block_index + 1 < blocks.len() {
+                    successors.push(block_index + 1);
+                } else if !state.active_stack.is_empty() {
+                    return Err(reject(
+                        machine_id,
+                        asm_source,
+                        "assembly completes with an unrestored DIT interval; restore with `msr DIT, Xt` before exiting",
+                    ));
+                }
+            }
+            AssemblyGraphExit::ZeroFlag { target, .. } => {
+                successors.push(target);
+                if block_index + 1 < blocks.len() {
+                    successors.push(block_index + 1);
+                } else if !state.active_stack.is_empty() {
+                    return Err(reject(
+                        machine_id,
+                        asm_source,
+                        "assembly completes with an unrestored DIT interval; restore with `msr DIT, Xt` before exiting",
+                    ));
+                }
+            }
+        }
+
+        for succ in successors {
+            if let Some(existing) = &mut entry_states[succ] {
+                if existing.active_stack != state.active_stack {
+                    return Err(reject(
+                        machine_id,
+                        asm_source,
+                        "assembly control-flow join has mismatched active DIT restoration obligations",
+                    ));
+                }
+                let mut changed = false;
+                let new_sync = existing.synchronized && state.synchronized;
+                if new_sync != existing.synchronized {
+                    existing.synchronized = new_sync;
+                    changed = true;
+                }
+                let before_len = existing.slot_saves.len();
+                existing
+                    .slot_saves
+                    .retain(|slot, id| state.slot_saves.get(slot) == Some(id));
+                if existing.slot_saves.len() != before_len {
+                    changed = true;
+                }
+                if changed {
+                    worklist.push_back(succ);
+                }
+            } else {
+                entry_states[succ] = Some(state.clone());
+                worklist.push_back(succ);
+            }
+        }
+    }
+
+    Ok(())
 }

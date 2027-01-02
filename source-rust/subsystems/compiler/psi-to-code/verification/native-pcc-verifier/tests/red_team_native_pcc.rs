@@ -2879,9 +2879,9 @@ fn aarch64_dit_prologue_epilogue_verifies_and_rejects_tampering() {
     let artifact = build_two_machine_artifact(true);
     let identity = artifact.view().identity();
     let mut text = Vec::new();
-    // Machine 2: AArch64 DIT prologue (24 bytes) + epilogue (16 bytes) + ret (4 bytes)
+    // Machine 2: AArch64 DIT prologue (24 bytes) + body nop (4 bytes) + epilogue (16 bytes) + ret (4 bytes)
     let m2_start = text.len() as u32;
-    let m2_words: [u32; 11] = [
+    let m2_words: [u32; 12] = [
         // Prologue: sub sp, #16; str x30, [sp]; mrs x9, DIT; str x9, [sp, #8]; msr DIT, #1; sb
         0xd100_43ff,
         0xf900_03fe,
@@ -2889,6 +2889,8 @@ fn aarch64_dit_prologue_epilogue_verifies_and_rejects_tampering() {
         0xf900_07e9,
         0xd503_415f,
         0xd503_30ff,
+        // Body: nop
+        0xd503_201f,
         // Epilogue: ldr x9, [sp, #8]; msr DIT, x9; ldr x30, [sp]; add sp, #16
         0xf940_07e9,
         0xd51b_42a9,
@@ -2933,12 +2935,18 @@ fn aarch64_dit_prologue_epilogue_verifies_and_rejects_tampering() {
                 OpSpan {
                     psi_op_id: 0,
                     code_offset: 24,
+                    code_len: 4,
+                    flags: 0,
+                },
+                OpSpan {
+                    psi_op_id: 0,
+                    code_offset: 28,
                     code_len: 16,
                     flags: OP_SPAN_FLAG_EPILOGUE,
                 },
                 OpSpan {
                     psi_op_id: 0,
-                    code_offset: 40,
+                    code_offset: 44,
                     code_len: 4,
                     flags: OP_SPAN_FLAG_RETURN,
                 },
@@ -2962,9 +2970,9 @@ fn aarch64_dit_prologue_epilogue_verifies_and_rejects_tampering() {
         NativePccError::PrologueInvariantViolation { machine_id: 2, .. }
     ));
 
-    // Tamper 2: replace `msr DIT, x9` (word index 7 in m2) with `msr DIT, #0` -> MUST REJECT!
+    // Tamper 2: replace `msr DIT, x9` (word index 8 in m2) with `msr DIT, #0` -> MUST REJECT!
     let mut clear_imm0 = text.clone();
-    let restore_pos = (m2_start as usize) + 7 * 4;
+    let restore_pos = (m2_start as usize) + 8 * 4;
     clear_imm0[restore_pos..restore_pos + 4].copy_from_slice(&0xd503_405fu32.to_le_bytes());
     let mut w2 = witness.clone();
     recompute_witness_outer_hashes(&mut w2, &clear_imm0).unwrap();
@@ -2981,5 +2989,20 @@ fn aarch64_dit_prologue_epilogue_verifies_and_rejects_tampering() {
     assert!(matches!(
         verify_native_body(&artifact, &missing_restore, &w3).unwrap_err(),
         NativePccError::EpilogueInvariantViolation { machine_id: 2, .. }
+    ));
+
+    // Tamper 4: inject `msr DIT, #0` inside body span of machine 2 (offset 24) -> MUST REJECT!
+    let mut body_clear = text.clone();
+    let body_pos = (m2_start as usize) + 6 * 4;
+    body_clear[body_pos..body_pos + 4].copy_from_slice(&0xd503_405fu32.to_le_bytes());
+    let mut w4 = witness.clone();
+    recompute_witness_outer_hashes(&mut w4, &body_clear).unwrap();
+    assert!(matches!(
+        verify_native_body(&artifact, &body_clear, &w4).unwrap_err(),
+        NativePccError::Aarch64DecodeFailed {
+            machine_id: 2,
+            offset: 24,
+            ..
+        }
     ));
 }

@@ -480,6 +480,10 @@ fn family_and_operand_count(kind: Kind) -> Result<(Fam, usize), Error> {
             (Fam::MemoryFence, 0)
         }
         Kind::RegisterAccess {
+            operation:
+                RegisterOperation::Aarch64EnableDit | RegisterOperation::Aarch64SpeculationBarrier,
+        } => (Fam::MemoryFence, 0),
+        Kind::RegisterAccess {
             operation: RegisterOperation::PrefetchRead { .. },
         } => (Fam::PrefetchRead, 1),
         Kind::RegisterAccess {
@@ -660,6 +664,22 @@ fn encode_words(kind: Kind, registers: &[u8]) -> Result<Vec<u8>, Error> {
             }
             return super::super::register_access::encode_fence(fence)
                 .ok_or(Error::AlternativeMismatch);
+        }
+        Kind::RegisterAccess {
+            operation: RegisterOperation::Aarch64EnableDit,
+        } => {
+            if !registers.is_empty() {
+                return Err(Error::OperandCountMismatch);
+            }
+            return Ok(crate::MSR_DIT_IMM1.to_le_bytes().to_vec());
+        }
+        Kind::RegisterAccess {
+            operation: RegisterOperation::Aarch64SpeculationBarrier,
+        } => {
+            if !registers.is_empty() {
+                return Err(Error::OperandCountMismatch);
+            }
+            return Ok(crate::SB_BARRIER.to_le_bytes().to_vec());
         }
         Kind::RegisterAccess {
             operation: RegisterOperation::PrefetchRead { streaming },
@@ -1056,7 +1076,10 @@ fn try_footprint(kind: Kind, operands: &[RegisterViewId]) -> Option<Footprint> {
                 }
             }
             Kind::RegisterAccess {
-                operation: RegisterOperation::MemoryFence(_),
+                operation:
+                    RegisterOperation::MemoryFence(_)
+                    | RegisterOperation::Aarch64EnableDit
+                    | RegisterOperation::Aarch64SpeculationBarrier,
             }
             | Kind::ReturnScalar
             | Kind::ReturnAggregate { .. }
@@ -1223,7 +1246,10 @@ fn try_footprint(kind: Kind, operands: &[RegisterViewId]) -> Option<Footprint> {
                 operation: RegisterOperation::CpuPause | RegisterOperation::CpuNop,
             } => MachineEncodedEffects::fallthrough_v1(Vec::new(), Vec::new()),
             Kind::RegisterAccess {
-                operation: RegisterOperation::MemoryFence(_),
+                operation:
+                    RegisterOperation::MemoryFence(_)
+                    | RegisterOperation::Aarch64EnableDit
+                    | RegisterOperation::Aarch64SpeculationBarrier,
             } => MachineEncodedEffects::catalog_fence_v1(),
             Kind::RegisterAccess {
                 operation: RegisterOperation::CpuFeatureProbe(_),

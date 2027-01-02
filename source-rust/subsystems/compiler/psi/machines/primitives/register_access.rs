@@ -9,6 +9,12 @@ use semantic_vocabulary::{MachineId, PlaceId, ValueId};
 pub enum RegisterAccessEvent<Operand = ValueId> {
     CpuPause,
     CpuNop,
+    Aarch64ReadDit,
+    Aarch64EnableDit,
+    Aarch64RestoreDit {
+        value: Operand,
+    },
+    Aarch64SpeculationBarrier,
     PrefetchRead {
         source: PlaceId,
         streaming: bool,
@@ -74,6 +80,10 @@ impl<Operand> RegisterAccessEvent<Operand> {
             Self::ProcessorHalt => AsmRegisterOperation::ProcessorHalt,
             Self::CpuPause => AsmRegisterOperation::CpuPause,
             Self::CpuNop => AsmRegisterOperation::CpuNop,
+            Self::Aarch64ReadDit => AsmRegisterOperation::Aarch64ReadDit,
+            Self::Aarch64EnableDit => AsmRegisterOperation::Aarch64EnableDit,
+            Self::Aarch64RestoreDit { .. } => AsmRegisterOperation::Aarch64RestoreDit,
+            Self::Aarch64SpeculationBarrier => AsmRegisterOperation::Aarch64SpeculationBarrier,
             Self::PrefetchRead { streaming, .. } => AsmRegisterOperation::PrefetchRead {
                 streaming: *streaming,
             },
@@ -107,12 +117,15 @@ impl<Operand> RegisterAccessEvent<Operand> {
             | Self::ProcessorHalt
             | Self::CpuPause
             | Self::CpuNop
+            | Self::Aarch64ReadDit
+            | Self::Aarch64EnableDit
+            | Self::Aarch64SpeculationBarrier
             | Self::PrefetchRead { .. }
             | Self::SwapGsBase
             | Self::SoftwareInterrupt { .. }
             | Self::InterruptControl { .. }
             | Self::MemoryFence { .. } => [None, None],
-            Self::Write { value, .. } => [Some(value), None],
+            Self::Write { value, .. } | Self::Aarch64RestoreDit { value } => [Some(value), None],
             Self::PortRead { port } | Self::PortRead16 { port } | Self::PortRead32 { port } => {
                 [Some(port), None]
             }
@@ -135,6 +148,12 @@ impl<Operand> RegisterAccessEvent<Operand> {
             Self::ProcessorHalt => RegisterAccessEvent::ProcessorHalt,
             Self::CpuPause => RegisterAccessEvent::CpuPause,
             Self::CpuNop => RegisterAccessEvent::CpuNop,
+            Self::Aarch64ReadDit => RegisterAccessEvent::Aarch64ReadDit,
+            Self::Aarch64EnableDit => RegisterAccessEvent::Aarch64EnableDit,
+            Self::Aarch64RestoreDit { value } => {
+                RegisterAccessEvent::Aarch64RestoreDit { value: map(value)? }
+            }
+            Self::Aarch64SpeculationBarrier => RegisterAccessEvent::Aarch64SpeculationBarrier,
             Self::PrefetchRead { source, streaming } => RegisterAccessEvent::PrefetchRead {
                 source: *source,
                 streaming: *streaming,
@@ -193,6 +212,9 @@ impl<Operand: Copy> RegisterAccessEvent<Operand> {
         match self {
             Self::CpuPause
             | Self::CpuNop
+            | Self::Aarch64ReadDit
+            | Self::Aarch64EnableDit
+            | Self::Aarch64SpeculationBarrier
             | Self::PrefetchRead { .. }
             | Self::ProcessorHalt
             | Self::SwapGsBase
@@ -202,7 +224,7 @@ impl<Operand: Copy> RegisterAccessEvent<Operand> {
             | Self::Read { .. }
             | Self::CpuFeatureProbe(_)
             | Self::TimeStampCounterRead => {}
-            Self::Write { value, .. } => *value = map(*value),
+            Self::Write { value, .. } | Self::Aarch64RestoreDit { value } => *value = map(*value),
             Self::PortRead { port } | Self::PortRead16 { port } | Self::PortRead32 { port } => {
                 *port = map(*port);
             }

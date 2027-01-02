@@ -242,6 +242,10 @@ fn classify_streaming_fence_instruction(kind: &Kind) -> StreamingFenceAction {
             | RegisterOperation::TaskRegisterRead => StreamingFenceAction::Preserve,
             RegisterOperation::InterruptControl(_)
             | RegisterOperation::SystemWrite(_)
+            | RegisterOperation::Aarch64ReadDit
+            | RegisterOperation::Aarch64EnableDit
+            | RegisterOperation::Aarch64RestoreDit
+            | RegisterOperation::Aarch64SpeculationBarrier
             | RegisterOperation::PrivilegeExit(_)
             | RegisterOperation::ModelSpecificRead
             | RegisterOperation::ModelSpecificWrite

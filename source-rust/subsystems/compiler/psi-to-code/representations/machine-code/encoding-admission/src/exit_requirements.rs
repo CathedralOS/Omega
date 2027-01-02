@@ -1123,7 +1123,10 @@ fn unaddressed_effects_match(
         }
         (
             SelectedInstructionKind::RegisterAccess {
-                operation: selected_instructions::RegisterOperation::MemoryFence(_),
+                operation:
+                    selected_instructions::RegisterOperation::MemoryFence(_)
+                    | selected_instructions::RegisterOperation::Aarch64EnableDit
+                    | selected_instructions::RegisterOperation::Aarch64SpeculationBarrier,
             },
             MachineEncodedMemoryEffect::CatalogFenceV1,
         ) => effects == &selected_instructions::MachineEncodedEffects::catalog_fence_v1(),
@@ -1151,7 +1154,9 @@ fn unaddressed_memory_kind_match(
                 operation:
                     selected_instructions::RegisterOperation::SegmentReload(_)
                     | selected_instructions::RegisterOperation::TaskRegisterActivate
-                    | selected_instructions::RegisterOperation::MemoryFence(_),
+                    | selected_instructions::RegisterOperation::MemoryFence(_)
+                    | selected_instructions::RegisterOperation::Aarch64EnableDit
+                    | selected_instructions::RegisterOperation::Aarch64SpeculationBarrier,
             }
             | SelectedInstructionKind::AtomicFence,
             _,

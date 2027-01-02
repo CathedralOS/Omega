@@ -763,6 +763,10 @@ fn check_reach(
                         event:
                             terminal_psi::RegisterAccessEvent::CpuPause
                             | terminal_psi::RegisterAccessEvent::CpuNop
+                            | terminal_psi::RegisterAccessEvent::Aarch64ReadDit
+                            | terminal_psi::RegisterAccessEvent::Aarch64EnableDit
+                            | terminal_psi::RegisterAccessEvent::Aarch64RestoreDit { .. }
+                            | terminal_psi::RegisterAccessEvent::Aarch64SpeculationBarrier
                             | terminal_psi::RegisterAccessEvent::PrefetchRead { .. },
                         ..
                     } => None,

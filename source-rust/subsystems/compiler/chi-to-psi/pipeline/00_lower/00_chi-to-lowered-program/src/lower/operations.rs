@@ -701,6 +701,9 @@ impl Lowering<'_> {
                     (AsmRegisterOperation::SystemRead(register), []) => {
                         terminal_psi::RegisterAccessEvent::Read { register }
                     }
+                    (AsmRegisterOperation::Aarch64ReadDit, []) => {
+                        terminal_psi::RegisterAccessEvent::Aarch64ReadDit
+                    }
                     (AsmRegisterOperation::PortRead, [port]) => {
                         terminal_psi::RegisterAccessEvent::PortRead { port: *port }
                     }

@@ -1283,7 +1283,21 @@ fn fence_event_identity_keeps_target_mask_and_authority_separate() {
         assert!(contract.clobbers.is_empty() && contract.operands.is_empty());
         assert_eq!(contract.target, kind.target());
     }
-    assert_eq!(AsmRegisterOperation::from_catalog_tag(0x50a), None);
+    assert_eq!(AsmRegisterOperation::from_catalog_tag(0x50e), None);
+    for (tag, operation) in [
+        (0x50a, AsmRegisterOperation::Aarch64ReadDit),
+        (0x50b, AsmRegisterOperation::Aarch64EnableDit),
+        (0x50c, AsmRegisterOperation::Aarch64RestoreDit),
+        (0x50d, AsmRegisterOperation::Aarch64SpeculationBarrier),
+    ] {
+        assert_eq!(operation.catalog_tag(), tag);
+        assert_eq!(AsmRegisterOperation::from_catalog_tag(tag), Some(operation));
+        assert_eq!(
+            operation.target_applicability(),
+            AsmTargetApplicability::Aarch64
+        );
+        assert!(!operation.requires_service_authority());
+    }
     for option in ["ish", "osh", "nsh", "0", "", "SY"] {
         assert_eq!(AsmFenceKind::from_aarch64_option(option), None);
     }
@@ -1613,6 +1627,7 @@ fn catalog_exposure_counts_distinguish_aliases_and_refused_forms() {
             | ControlRegisterWrite(_)
             | SystemRegisterRead(_)
             | SystemRegisterWrite(_)
+            | TimingState(_)
             | SchedulingHint(_)
             | GlobalDescriptorTable(_)
             | FxState(_)
