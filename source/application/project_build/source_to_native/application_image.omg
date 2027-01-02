@@ -2,7 +2,6 @@ use {compiler_facade}/compile_request.omg as facade;
 use {omega}/language/core/collections/slice.omg;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 use {native_team}/native_team.omg;
-use {canonical_native_pipeline}/canonical_native_pipeline.omg as native_pipeline;
 use {compiler_foundation}/optimization-selections/selections.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg as canonical;
 use {psi_artifact_codec}/envelope.omg;
@@ -1863,7 +1862,7 @@ machine target_supports_parallel_strips(
 }
 
 machine emission_from_native_result(
-    result: |native_pipeline|::CanonicalNativeResult
+    result: |native_team|::ParallelEmission
 ) -> |native|::Emission {
     |native|::Emission {
         admitted: result.admitted,

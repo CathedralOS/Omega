@@ -1,8 +1,4 @@
-use {canonical_native_pipeline}/canonical_native_pipeline.omg as pipeline;
-use {canonical_native_pipeline}/components.omg;
-use {canonical_native_pipeline}/provider_checks.omg;
-use {canonical_native_pipeline}/psiart_to_canonical_native.omg as bridge;
-use {admit_native_pipeline}/external_imports.omg as admission;
+use {compiler_psi_to_code}/driver/strip_driver.omg as pipeline;
 use {psiart_to_admitted_input}/psiart_to_admitted_input.omg as admitted_bridge;
 use {psiart_to_admitted_input}/hosted_storage.omg as psiart_storage;
 use {native_pcc_verifier}/psi_extract.omg as pcc_psi;
@@ -109,6 +105,7 @@ machine absorb_one_worker_strip(
     reaches |memory|::OsPageMemory
 {
     let slots_all: @[|pipeline|::CompiledFunctionSlot] = |dynamic_buffer|::as_slice::<|pipeline|::CompiledFunctionSlot>(@strip_worker.slots);
+    let merged_so_far: u64 = |pipeline|::strip_merger_merged_functions(merger);
     let outcome: |pipeline|::NativeStripAbsorbOutcome = match {
         !strip_result.ok ->
             |pipeline|::NativeStripAbsorbOutcome {
@@ -116,15 +113,15 @@ machine absorb_one_worker_strip(
                 failed_stage: strip_result.failed_stage,
                 status_code: strip_result.status_code,
                 refusal_site: strip_result.refusal_site,
-                merged_functions: merger.merged_functions
+                merged_functions: merged_so_far
             },
         strip_result.compiled_functions != strip_count || strip_count > slots_all.length ->
             |pipeline|::NativeStripAbsorbOutcome {
                 ok: false,
                 failed_stage: |pipeline|::STAGE_EMIT,
                 status_code: |pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
-                refusal_site: merger.merged_functions,
-                merged_functions: merger.merged_functions
+                refusal_site: merged_so_far,
+                merged_functions: merged_so_far
             },
         _ -> |pipeline|::absorb_native_strip(merger, plan, @slots_all[..strip_count], @strip_worker.arena)
     };
@@ -186,13 +183,64 @@ machine failed_native_result(
     }
 }
 
-machine discard_product(
-    product: |components|::Product
-) {
-    match move product {
-        |components|::Product::Executable { identifier as _ } -> {},
-        |components|::Product::Shared { library as _ } -> {}
-    };
+public data ParallelStageValidatorVerdicts [copy] {
+    available: bool8;
+    object_binding_ok: bool8;
+    root_target_op_ok: bool8;
+    root_fixed_frame_ok: bool8;
+    root_fact_transport_ok: bool8;
+}
+
+public data ParallelEmission [copy] {
+    admitted: bool8;
+    failed_stage: u8;
+    status_code: u32;
+    refusal_site: u64;
+    entry_machine_id: u64;
+    machine_count: u64;
+    abstract_operation_count: u64;
+    selected_instruction_count: u64;
+    allocated_vreg_count: u64;
+    encoded_instruction_count: u64;
+    target_profile: u8;
+    object_format: u8;
+    architecture: u8;
+    text_byte_length: u64;
+    image_byte_length: u64;
+    wit_byte_length: u64;
+    program_fingerprint: [u8; 32];
+    stage_validators: ParallelStageValidatorVerdicts;
+}
+
+machine parallel_emission_from_result(
+    result: |pipeline|::CanonicalNativeResult
+) -> ParallelEmission {
+    ParallelEmission {
+        admitted: result.admitted,
+        failed_stage: result.failed_stage,
+        status_code: result.status_code,
+        refusal_site: result.refusal_site,
+        entry_machine_id: result.entry_machine_id,
+        machine_count: result.machine_count,
+        abstract_operation_count: result.abstract_operation_count,
+        selected_instruction_count: result.selected_instruction_count,
+        allocated_vreg_count: result.allocated_vreg_count,
+        encoded_instruction_count: result.encoded_instruction_count,
+        target_profile: result.target_profile,
+        object_format: result.object_format,
+        architecture: result.architecture,
+        text_byte_length: result.text_byte_length,
+        image_byte_length: result.image_byte_length,
+        wit_byte_length: result.wit_byte_length,
+        program_fingerprint: result.program_fingerprint,
+        stage_validators: ParallelStageValidatorVerdicts {
+            available: result.stage_validators.available,
+            object_binding_ok: result.stage_validators.object_binding_ok,
+            root_target_op_ok: result.stage_validators.root_target_op_ok,
+            root_fixed_frame_ok: result.stage_validators.root_fixed_frame_ok,
+            root_fact_transport_ok: result.stage_validators.root_fact_transport_ok
+        }
+    }
 }
 
 // Compiles an admitted native input program across up to `requested_workers`
@@ -201,7 +249,7 @@ machine discard_product(
 // strictly ascending `machine_id` order, and linking + verifying with TCB #2
 // Native PCC using the supplied checked Psi index.
 public machine compile_admitted_with_checked_psi_workers(
-    product: |components|::Product,
+    identifier: @[u8],
     literal_bytes: @[u8],
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     import_entries: @[|publication|::ExternalImportEntry],
@@ -241,10 +289,8 @@ public machine compile_admitted_with_checked_psi_workers(
             selected_profile,
             selections
         ) {
-        |pipeline|::NativeStripPlanOutcome::Failed { failed_stage, status_code, refusal_site } -> {
-            discard_product(move product);
-            failed_native_result(failed_stage, status_code, refusal_site, input.entry_machine_id, input.function_count, selected_profile)
-        },
+        |pipeline|::NativeStripPlanOutcome::Failed { failed_stage, status_code, refusal_site } ->
+            failed_native_result(failed_stage, status_code, refusal_site, input.entry_machine_id, input.function_count, selected_profile),
         |pipeline|::NativeStripPlanOutcome::Ready { plan as owned_plan } -> {
             let plan: |pipeline|::NativeStripPlan = move owned_plan;
             let fn_count: u64 = |pipeline|::strip_plan_function_count(@plan);
@@ -262,8 +308,7 @@ public machine compile_admitted_with_checked_psi_workers(
             |pool|::fill_ranges(@mutable starts, @mutable counts, workers, safe_fn_count / workers, safe_fn_count % workers, 0u64, 0u64);
             let max_strip_count: u64 = counts[0];
             let compiled: |pipeline|::CanonicalNativeResult = match fn_count == 0u64 {
-                true -> {
-                    discard_product(move product);
+                true ->
                     failed_native_result(
                         |pipeline|::STAGE_ADMIT,
                         |pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
@@ -271,14 +316,11 @@ public machine compile_admitted_with_checked_psi_workers(
                         input.entry_machine_id,
                         input.function_count,
                         selected_profile
-                    )
-                },
+                    ),
                 false ->
                     match |pipeline|::create_native_strip_merger(@plan) {
-                        |pipeline|::NativeStripMergerOutcome::Failed { failed_stage, status_code } -> {
-                            discard_product(move product);
-                            failed_native_result(failed_stage, status_code, 0u64, input.entry_machine_id, input.function_count, selected_profile)
-                        },
+                        |pipeline|::NativeStripMergerOutcome::Failed { failed_stage, status_code } ->
+                            failed_native_result(failed_stage, status_code, 0u64, input.entry_machine_id, input.function_count, selected_profile),
                         |pipeline|::NativeStripMergerOutcome::Ready { merger as owned_merger } -> {
                             mutable merger: |pipeline|::NativeStripMerger = move owned_merger;
                             match workers == 1u64 {
@@ -286,7 +328,6 @@ public machine compile_admitted_with_checked_psi_workers(
                                     match |worker|::create(@plan, fn_count) {
                                         |worker|::Allocation::Failed -> {
                                             |pipeline|::release_native_strip_merger(move merger);
-                                            discard_product(move product);
                                             failed_native_result(
                                                 |pipeline|::STAGE_EMIT,
                                                 |pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
@@ -331,7 +372,6 @@ public machine compile_admitted_with_checked_psi_workers(
                                             match !absorbed.ok {
                                                 true -> {
                                                     |pipeline|::release_native_strip_merger(move merger);
-                                                    discard_product(move product);
                                                     failed_native_result(
                                                         absorbed.failed_stage,
                                                         absorbed.status_code,
@@ -342,10 +382,10 @@ public machine compile_admitted_with_checked_psi_workers(
                                                     )
                                                 },
                                                 false ->
-                                                    |pipeline|::finalize_native_strip_merge_with_checked_psi(
+                                                    |pipeline|::finalize_native_strip_merge_executable_with_checked_psi(
                                                         move merger,
                                                         @plan,
-                                                        move product,
+                                                        identifier,
                                                         literal_bytes,
                                                         input,
                                                         import_entries,
@@ -364,7 +404,6 @@ public machine compile_admitted_with_checked_psi_workers(
                                     match create_team(@plan, max_strip_count) {
                                         TeamAllocation::Failed -> {
                                             |pipeline|::release_native_strip_merger(move merger);
-                                            discard_product(move product);
                                             failed_native_result(
                                                 |pipeline|::STAGE_EMIT,
                                                 |pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
@@ -506,7 +545,6 @@ public machine compile_admitted_with_checked_psi_workers(
                                             match !absorbed.ok {
                                                 true -> {
                                                     |pipeline|::release_native_strip_merger(move merger);
-                                                    discard_product(move product);
                                                     failed_native_result(
                                                         absorbed.failed_stage,
                                                         absorbed.status_code,
@@ -517,10 +555,10 @@ public machine compile_admitted_with_checked_psi_workers(
                                                     )
                                                 },
                                                 false ->
-                                                    |pipeline|::finalize_native_strip_merge_with_checked_psi(
+                                                    |pipeline|::finalize_native_strip_merge_executable_with_checked_psi(
                                                         move merger,
                                                         @plan,
-                                                        move product,
+                                                        identifier,
                                                         literal_bytes,
                                                         input,
                                                         import_entries,
@@ -902,36 +940,6 @@ machine uses_external_exit(
     outcome
 }
 
-machine clone_and_complete_imports(
-    imports: @|bridge|::ExternalImports,
-    profile: u8,
-    needs_exit: bool8,
-    blocks: @[|scalar_body|::ScalarBlock],
-    block_count: u64
-) -> |admission|::ExternalImportStorageOutcome
-    reaches |memory|::OsPageMemory
-{
-    let outcome: |admission|::ExternalImportStorageOutcome = match |admission|::clone_external_import_storage(@imports.storage) {
-        |admission|::ExternalImportStorageOutcome::Failed -> |admission|::ExternalImportStorageOutcome::Failed,
-        |admission|::ExternalImportStorageOutcome::Ok { storage as raw_cloned } -> {
-            mutable cloned: |admission|::ExternalImportStorage = move raw_cloned;
-            let ok: bool8 = |provider_checks|::retained_imports(profile, @imports.storage, @cloned) && |admission|::complete_imports_dynamic(
-                @mutable cloned,
-                profile,
-                needs_exit
-            ) && (!needs_exit || |provider_checks|::completed_exits(profile, imports.storage.table.count, @cloned, blocks, block_count));
-            match ok {
-                true -> |admission|::ExternalImportStorageOutcome::Ok { storage: move cloned },
-                false -> {
-                    |admission|::release_external_import_storage(move cloned);
-                    |admission|::ExternalImportStorageOutcome::Failed
-                }
-            }
-        }
-    };
-    outcome
-}
-
 // Parallel multi-core native executable emission from a verified `ScalarProgram`.
 // Mirrors `psiart_to_canonical_native::emit_inspected_program_with_ad` for
 // hosted executable products, fanning out function strips across up to 4 OS
@@ -941,7 +949,7 @@ public machine compile_verified_psi_parallel(
     selected_profile: u8,
     optimizations: |selections|::OptimizationSelections,
     requested_workers: u64,
-    imports: @|bridge|::ExternalImports,
+    imports: @|pipeline|::ExternalImports,
     program: @mutable |scalar_inspection|::ScalarProgram,
     rl_places: @[|retained|::Place],
     rl_fields: @[|retained|::Field],
@@ -959,9 +967,9 @@ public machine compile_verified_psi_parallel(
     proof_rows: @[[u64; 4]],
     rt_rows: @mutable [|scalar_body|::RuntimeIndex],
     rr_rows: @[|inputs|::RecordResult],
-    workspace: @mutable |bridge|::PsiartCanonicalNativeWorkspace,
+    workspace: @mutable |pipeline|::PsiartCanonicalNativeWorkspace,
     image_output: @mutable [u8]
-) -> |pipeline|::CanonicalNativeResult
+) -> ParallelEmission
     blocks?
     terminates?
     reaches |memory|::OsPageMemory + |wait|::WaitWake
@@ -972,17 +980,17 @@ public machine compile_verified_psi_parallel(
         false -> false
     };
     let outcome: |pipeline|::CanonicalNativeResult = match !blocks_ok {
-        true -> failed_native_result(|bridge|::BRIDGE_STAGE_DECODE, |bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE, 0u64, 0u64, 0u64, selected_profile),
+        true -> failed_native_result(|pipeline|::BRIDGE_STAGE_DECODE, |pipeline|::BRIDGE_ERR_UNSUPPORTED_SHAPE, 0u64, 0u64, 0u64, selected_profile),
         false ->
-            match clone_and_complete_imports(imports, selected_profile, needs_exit, @block_rows[..], program.blocks.count) {
-                |admission|::ExternalImportStorageOutcome::Failed ->
-                    failed_native_result(|bridge|::BRIDGE_STAGE_DECODE, |bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE, 0u64, 0u64, 0u64, selected_profile),
-                |admission|::ExternalImportStorageOutcome::Ok { storage as raw_completed } -> {
-                    let completed_imports: |admission|::ExternalImportStorage = move raw_completed;
+            match |pipeline|::clone_and_complete_imports(imports, selected_profile, needs_exit, @block_rows[..], program.blocks.count) {
+                |pipeline|::ExternalImportStorageOutcome::Failed ->
+                    failed_native_result(|pipeline|::BRIDGE_STAGE_DECODE, |pipeline|::BRIDGE_ERR_UNSUPPORTED_SHAPE, 0u64, 0u64, 0u64, selected_profile),
+                |pipeline|::ExternalImportStorageOutcome::Ok { storage as raw_completed } -> {
+                    let completed_imports: |pipeline|::ExternalImportStorage = move raw_completed;
                     let ad_caps: AdmittedInputCapacities = compute_admitted_capacities(program, machines, @block_rows[..], @operations[..]);
                     let compiled: |pipeline|::CanonicalNativeResult = match allocate_admitted_buffers(ad_caps) {
                         AdmittedInputBuffersOutcome::Failed ->
-                            failed_native_result(|bridge|::BRIDGE_STAGE_DECODE, |bridge|::BRIDGE_ERR_INVALID_PSIART, 0u64, 0u64, 0u64, selected_profile),
+                            failed_native_result(|pipeline|::BRIDGE_STAGE_DECODE, |pipeline|::BRIDGE_ERR_INVALID_PSIART, 0u64, 0u64, 0u64, selected_profile),
                         AdmittedInputBuffersOutcome::Ok { bufs as raw_ad } -> {
                             mutable admitted_buffers: AdmittedInputBuffers = move raw_ad;
                             let admitted_types: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable admitted_buffers.types);
@@ -1001,7 +1009,7 @@ public machine compile_verified_psi_parallel(
                                 true ->
                                     |admitted_bridge|::BlockTranslationStatus {
                                         ok: false,
-                                        error_code: |bridge|::BRIDGE_ERR_INVALID_PSIART,
+                                        error_code: |pipeline|::BRIDGE_ERR_INVALID_PSIART,
                                         error_site: 0u64,
                                         ..
                                     },
@@ -1015,9 +1023,9 @@ public machine compile_verified_psi_parallel(
                                         rl_domains,
                                         rl_clauses,
                                         machines,
-                                        completed_imports.table,
-                                        |admission|::storage_entries(@completed_imports),
-                                        |admission|::storage_params(@completed_imports),
+                                        |pipeline|::storage_table(@completed_imports),
+                                        |pipeline|::storage_entries(@completed_imports),
+                                        |pipeline|::storage_params(@completed_imports),
                                         parameters,
                                         operations,
                                         arguments,
@@ -1028,7 +1036,7 @@ public machine compile_verified_psi_parallel(
                                         proof_rows,
                                         rt_rows,
                                         rr_rows,
-                                        @mutable workspace.input_program,
+                                        |pipeline|::workspace_input_program_mut(workspace),
                                         admitted_types,
                                         admitted_bindings,
                                         admitted_arguments,
@@ -1039,14 +1047,15 @@ public machine compile_verified_psi_parallel(
                                         admitted_operations
                                     )
                             };
-                            let literal_count: u64 = workspace.input_program.literals.count;
+                            let |pipeline|::WorkspaceSplit { input as ws_input, pipeline as ws_pipeline } = |pipeline|::split_workspace(workspace);
+                            let literal_count: u64 = ws_input.literals.count;
                             let emitted: |pipeline|::CanonicalNativeResult = match {
                                 !lowered.ok ->
-                                    failed_native_result(|bridge|::BRIDGE_STAGE_DECODE, lowered.error_code, lowered.error_site, 0u64, 0u64, selected_profile),
+                                    failed_native_result(|pipeline|::BRIDGE_STAGE_DECODE, lowered.error_code, lowered.error_site, 0u64, 0u64, selected_profile),
                                 literal_count > block_literals.length ->
                                     failed_native_result(
-                                        |bridge|::BRIDGE_STAGE_DECODE,
-                                        |bridge|::BRIDGE_ERR_INVALID_PSIART,
+                                        |pipeline|::BRIDGE_STAGE_DECODE,
+                                        |pipeline|::BRIDGE_ERR_INVALID_PSIART,
                                         literal_count,
                                         0u64,
                                         0u64,
@@ -1066,20 +1075,20 @@ public machine compile_verified_psi_parallel(
                                                 |pipeline|::STAGE_EMIT,
                                                 |pipeline|::EMIT_REFUSAL_NATIVE_PCC,
                                                 2u64,
-                                                workspace.input_program.entry_machine_id,
-                                                workspace.input_program.function_count,
+                                                ws_input.entry_machine_id,
+                                                ws_input.function_count,
                                                 selected_profile
                                             ),
                                         |pcc_psi|::PsiExtractOutcome::Ok { index as checked_psi } -> {
                                             mutable empty_text: [u8; 0];
                                             mutable empty_wit: [u8; 0];
                                             let pcc_res: |pipeline|::CanonicalNativeResult = blocks? compile_admitted_with_checked_psi_workers(
-                                                |components|::Product::Executable { identifier: identifier },
+                                                identifier,
                                                 @block_literals[..literal_count],
-                                                @workspace.input_program,
-                                                |admission|::storage_entries(@completed_imports),
-                                                |admission|::storage_names(@completed_imports),
-                                                |admission|::storage_params(@completed_imports),
+                                                ws_input,
+                                                |pipeline|::storage_entries(@completed_imports),
+                                                |pipeline|::storage_names(@completed_imports),
+                                                |pipeline|::storage_params(@completed_imports),
                                                 @admitted_types[..],
                                                 @admitted_bindings[..],
                                                 @admitted_arguments[..],
@@ -1091,7 +1100,7 @@ public machine compile_verified_psi_parallel(
                                                 selected_profile,
                                                 optimizations,
                                                 requested_workers,
-                                                @mutable workspace.pipeline_workspace,
+                                                ws_pipeline,
                                                 image_output,
                                                 @checked_psi,
                                                 @mutable empty_text[..],
@@ -1106,10 +1115,10 @@ public machine compile_verified_psi_parallel(
                             emitted
                         }
                     };
-                    |admission|::release_external_import_storage(move completed_imports);
+                    |pipeline|::release_external_import_storage(move completed_imports);
                     compiled
                 }
             }
     };
-    outcome
+    parallel_emission_from_result(outcome)
 }
